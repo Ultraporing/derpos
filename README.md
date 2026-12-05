@@ -40,6 +40,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
+- DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`;
+  see [docs/derpfs.md](docs/derpfs.md)
 - ext4 and NTFS, read-only
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested; not yet checked with Windows)
@@ -54,6 +56,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `mem`, `memtest`, `uptime` | memory and time |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
+| `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
 | `write <file> <text>`, `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
@@ -63,7 +66,6 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 
 ## Limitations of the Rust kernel
 - No multitasking, user mode, programs or graphical UI yet
-- No DerpFS yet (it exists in the C kernel, see [docs/derpfs.md](docs/derpfs.md))
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - The firmware's page tables stay in use; no ACPI

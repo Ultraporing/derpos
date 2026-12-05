@@ -4,14 +4,20 @@ use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{console, exfat, ext4, fat32, ntfs, pci, print, println, text};
+use crate::{console, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, text};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
-const DRIVERS: [Mounter; 4] = [fat32::mount, exfat::mount, ext4::mount, ntfs::mount];
+const DRIVERS: [(&str, Mounter); 5] = [
+    ("DerpFS", derpfs::mount),
+    ("FAT32", fat32::mount),
+    ("exFAT", exfat::mount),
+    ("ext4", ext4::mount),
+    ("NTFS", ntfs::mount),
+];
 
 pub struct Files {
     volumes: Vec<Volume>,
@@ -73,14 +79,55 @@ impl Files {
         };
         let writable = flag == "-w";
         self.unmount()?;
-        for driver in DRIVERS {
-            if let Some(fs) = driver(&volume, writable)? {
-                println!("mounted {name} ({}) {}", fs.name(), if writable { "read-write" } else { "read-only" });
-                self.mounted = Some(fs);
-                return Ok(());
+        let mut error = "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS)";
+        for (driver, mount) in DRIVERS {
+            match mount(&volume, writable) {
+                Ok(Some(fs)) => {
+                    println!("mounted {name} ({}) {}", fs.name(), if writable { "read-write" } else { "read-only" });
+                    self.mounted = Some(fs);
+                    return Ok(());
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    // recognized, but could not mount
+                    print!("{driver}: ");
+                    error = e;
+                }
             }
         }
-        Err("no supported filesystem")
+        Err(error)
+    }
+
+    fn mkfs(&mut self, mut args: &str) -> Result<()> {
+        let (name, flag) = (word(&mut args), word(&mut args));
+        let volume = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned();
+        let (Some(volume), "" | "--force") = (volume, flag) else {
+            println!("usage: mkfs <volume from lsblk> [--force]");
+            return Ok(());
+        };
+        let force = flag == "--force";
+        if self.mounted.is_some() {
+            self.unmount()?;
+            println!("unmounted the current volume");
+        }
+        let found = DRIVERS.iter().find(|(_, mount)| matches!(mount(&volume, false), Ok(Some(_)))).map(|d| d.0);
+        println!(
+            "{name}: {} MiB, partition type {}, {}{}",
+            volume.sectors / 2048,
+            volume.kind,
+            if found.is_some() { "contains " } else { "no filesystem recognized" },
+            found.unwrap_or("")
+        );
+        // Only a partition typed DerpFS that holds no filesystem may be
+        // formatted without --force.
+        if !force && (volume.kind != "DerpFS" || found.is_some()) {
+            println!("refusing: this would destroy all data on {name}. Use: mkfs {name} --force");
+            return Ok(());
+        }
+        println!("erasing {name} and creating DerpFS...");
+        derpfs::format(&volume)?;
+        println!("done. mount {name} -w");
+        Ok(())
     }
 
     fn run(&mut self, command: &str, mut args: &str) -> Result<()> {
@@ -88,6 +135,7 @@ impl Files {
             "lspci" => pci::list(),
             "lsblk" => part::list(&self.volumes),
             "mount" => self.mount(args)?,
+            "mkfs" => self.mkfs(args)?,
             "umount" => self.unmount()?,
             "pwd" => println!("{}", self.cwd),
             "cd" => {

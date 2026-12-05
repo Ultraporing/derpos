@@ -71,6 +71,7 @@ lspci     PCI devices
 lsusb     USB devices
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
+mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 ls cd pwd cat sum cp mkdir rm, write <file> <text>
 crc32 sha256 sha512 <file>
 selftest  check checksum and compression code";
