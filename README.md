@@ -1,30 +1,74 @@
 # DerpOS
 
-A small x86-64 hobby kernel that boots directly via UEFI. It started as an
-experiment with https://littleosbook.github.io; that 32-bit GRUB/Bochs version
-is kept in `legacy/`.
+An own x86-64 operating system for modern PCs that boots directly via UEFI.
+It is being ported from C to Rust. Goals and status: [ROADMAP.md](ROADMAP.md).
+Branch workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+It started as an experiment with https://littleosbook.github.io; that 32-bit
+GRUB/Bochs version is kept in `legacy/`.
+
+**Experimental.** Tested in QEMU only. Do not give it write access to disks with
+data you care about.
+
+## Two kernels
+| | Rust (`kernel/`) | C (`src/`, tag `c-reference`) |
+|---|---|---|
+| Role | current development | reference until the port is complete |
+| Build | `kernel\build.bat` | `build.bat` |
+| Run in QEMU | `kernel\run.bat` | `run.bat` |
 
 ## Requirements (Windows)
-- Visual Studio or Build Tools with the C++ x64 tools (`cl`, `ml64`, `link`)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
+- Rust kernel: [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi`
+- C kernel: Visual Studio or Build Tools with the C++ x64 tools (`cl`, `ml64`, `link`)
+- Test tools: Python 3
 
 ## Build and run
-    build.bat
-    run.bat
+    kernel\run.bat
 
-## Features
-- UEFI boot, the EFI application is the kernel
-- Framebuffer text console (8x16 font), mirrored to COM1
-- Own GDT/TSS and IDT with exception reports
-- PIT timer and PS/2 keyboard (German layout) via the legacy PIC
-- Physical page allocator and a 4 MiB kernel heap
-- Shell (keyboard or serial): `help`, `clear`, `echo`, `mem`, `memtest`, `uptime`,
-  `int3`, `crash`, `reboot`, `shutdown`
+To attach a test disk (FAT32 and an empty Linux partition):
 
-## Limitations
-No own page tables yet (the firmware's identity mapping stays), no APIC, no
-userspace or multitasking, no disk or file system. PS/2 only, no USB driver.
-Secure Boot must be off.
+    python -I tools\mkdisk.py disk.img
+    kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
+
+Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
+
+## Features of the Rust kernel
+- UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
+- Own GDT/TSS and IDT, local APIC timer, kernel heap
+- PS/2 and USB keyboard (German layout)
+- SATA (AHCI), NVMe and USB mass storage (xHCI)
+- GPT and MBR partitions
+- FAT32 read and write (new files need 8.3 names)
+- ext4 and NTFS, read-only
+
+### Shell commands
+| Command | Purpose |
+|---|---|
+| `help`, `clear`, `echo` | basics |
+| `mem`, `memtest`, `uptime` | memory and time |
+| `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
+| `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
+| `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
+| `write <file> <text>`, `cp`, `mkdir`, `rm` | change files |
+| `int3`, `crash` | test exception handling |
+| `reboot`, `shutdown` | power |
+
+## Limitations of the Rust kernel
+- No multitasking, user mode, programs or graphical UI yet
+- No DerpFS or exFAT yet (DerpFS exists in the C kernel, see [docs/derpfs.md](docs/derpfs.md))
+- No USB hubs, hot plug or key repeat
+- One mounted volume at a time; disks with 4 KiB sectors show no partitions
+- The firmware's page tables stay in use; no ACPI
+- Secure Boot must be off
+
+## Testing
+    python -I tools\regress.py build-rs <empty work dir> [linuxwin.img]
+
+Boots headless in QEMU and checks the shell, timer and FAT32 on AHCI, NVMe and
+USB. The optional image is a disk with an NTFS and an ext4 partition created by
+real Windows/Linux tools; it is not part of the repository.
 
 ## Font
-`src/font.h` is extracted from SeaVGABIOS (LGPL) with `tools/mkfont.py`.
+`src/font.h` and `kernel/src/font8x16.bin` come from SeaVGABIOS (LGPL), extracted
+with `tools/mkfont.py`.
