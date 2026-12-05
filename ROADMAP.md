@@ -19,6 +19,7 @@ Shell commands and output formats stay identical.
 | PS/2 keyboard | done | done (polled) |
 | Own page tables and stack, all RAM, firmware memory reclaimed | partly verified | done (QEMU, up to 16 GiB) |
 | ACPI, IOAPIC | partly verified | open |
+| Multitasking | none | two preemptive kernel tasks (desktop plus command worker) |
 | Block cache | unfinished | open |
 | PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |
 | USB keyboard and storage (no hubs, hot plug, key repeat) | done | done |

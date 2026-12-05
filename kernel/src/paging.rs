@@ -51,6 +51,30 @@ unsafe fn map(root: *mut u64, start: u64, end: u64, flags: u64) {
     }
 }
 
+/// Makes one 4 KiB page of the identity map inaccessible (stack guard).
+pub fn unmap_page(address: u64) {
+    unsafe {
+        let root: u64;
+        asm!("mov {}, cr3", out(reg) root);
+        let index = |shift: u32| (address >> shift & 511) as usize;
+        let pdpt = next(((root & ADDRESS) as *mut u64).add(index(39)));
+        let directory = next(pdpt.add(index(30)));
+        let entry = directory.add(index(21));
+        if *entry & HUGE != 0 {
+            // split, keeping address and caching
+            let base = *entry & ADDRESS & !(LARGE - 1);
+            let flags = *entry & (PRESENT_WRITE | UNCACHED);
+            let pages = table();
+            for i in 0..512 {
+                *pages.add(i) = (base + i as u64 * 4096) | flags;
+            }
+            *entry = pages as u64 | PRESENT_WRITE;
+        }
+        *next(entry).add(index(12)) = 0;
+        asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _); // flush the TLB
+    }
+}
+
 /// Builds the tables and switches to them. `map_bytes` is the UEFI memory map.
 pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuffer_size: u64) {
     let root = table();

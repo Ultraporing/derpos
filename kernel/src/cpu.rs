@@ -79,7 +79,7 @@ global_asm!(
     "mov rcx, rsp",
     "sub rsp, 32",
     "call {handler}",
-    "add rsp, 32",
+    "mov rsp, rax", // the frame to resume, possibly another task's
     "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
     "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
     "add rsp, 16",
@@ -91,8 +91,9 @@ unsafe extern "C" {
     static isr_stubs: u8;
 }
 
+/// Registers of an interrupted task, as pushed by the CPU and the stubs.
 #[repr(C)]
-struct Frame {
+pub struct Frame {
     saved: [u64; 15],
     vector: u64,
     error: u64,
@@ -102,6 +103,15 @@ struct Frame {
     rsp: u64,
     ss: u64,
 }
+
+impl Frame {
+    /// A task that has not run yet: kernel segments, interrupts on.
+    pub fn new(entry: u64, stack: u64) -> Frame {
+        Frame { saved: [0; 15], vector: 0, error: 0, rip: entry, cs: 0x08, rflags: 0x202, rsp: stack, ss: 0x10 }
+    }
+}
+
+const YIELD_VECTOR: u32 = 0x81;
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static TSC_PER_SECOND: AtomicU64 = AtomicU64::new(0);
@@ -119,7 +129,8 @@ impl Deadline {
 }
 static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
 
-extern "win64" fn interrupt(frame: &Frame) {
+extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
+    let frame = unsafe { &*pointer };
     let vector = frame.vector as u32;
     if vector < 32 {
         let cr2: u64;
@@ -132,7 +143,10 @@ extern "win64" fn interrupt(frame: &Frame) {
             halt_forever();
         }
         crate::console::set_color(crate::console::LIGHT_GREY, crate::console::BLACK);
-        return;
+        return pointer;
+    }
+    if vector == YIELD_VECTOR {
+        return crate::task::switch(pointer); // software interrupt: no EOI
     }
     if vector == TIMER_VECTOR {
         TICKS.fetch_add(1, Ordering::Relaxed);
@@ -140,6 +154,7 @@ extern "win64" fn interrupt(frame: &Frame) {
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
     }
+    if vector == TIMER_VECTOR { crate::task::switch(pointer) } else { pointer }
 }
 
 pub fn ticks() -> u64 {

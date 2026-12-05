@@ -8,7 +8,7 @@ mod storage;
 mod xhci;
 
 use crate::gui::mouse::Event;
-use crate::sync::Lock;
+use crate::sync::Mutex;
 use crate::{block, cpu, pci, println};
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -25,7 +25,7 @@ struct Usb {
     moved: VecDeque<Event>,
 }
 
-static USB: Lock<Usb> = Lock::new(Usb {
+static USB: Mutex<Usb> = Mutex::new(Usb {
     controllers: Vec::new(),
     keyboards: Vec::new(),
     typed: VecDeque::new(),
