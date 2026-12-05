@@ -18,3 +18,5 @@ Published history is never rewritten (no force push).
 
 Parallel work (people or agents): each works in a separate copy or `git worktree`.
 Shared files (`main.rs`, `files.rs`, `shell.rs`, `ROADMAP.md`) are wired up at merge time.
+
+- README.md, ROADMAP.md and docs/ are updated on every feature branch, before it is merged.
