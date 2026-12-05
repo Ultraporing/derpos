@@ -93,3 +93,9 @@ real Windows/Linux tools; it is not part of the repository.
 ## Font
 `src/font.h` and `kernel/src/font8x16.bin` come from SeaVGABIOS (LGPL), extracted
 with `tools/mkfont.py`.
+
+## Continuous integration
+
+GitHub Actions builds the Rust kernel and runs `tools/macref/` on a real x86-64 macOS
+runner, to record how macOS behaves for later interop work. It does not boot DerpOS and
+does not replace the QEMU tests.

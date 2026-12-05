@@ -1,0 +1,29 @@
+name: ci
+on:
+  push:
+    branches: [development, master, 'chore/**', 'feature/**', 'fix/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the Rust kernel
+        working-directory: kernel
+        run: |
+          rustup target add x86_64-unknown-uefi
+          cargo build --release
+  macos-reference:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - name: Observe macOS behaviour
+        run: |
+          clang -Wall -Werror -o syscall tools/macref/syscall.c
+          ./syscall
+          # annotations are readable without signing in, logs are not
+          echo "::notice title=system::$(sw_vers -productVersion) $(uname -m) Darwin $(uname -r)"
+          echo "::notice title=syscall::write and EBADF behave as expected"
+          echo "::notice title=mach-o::$(otool -l syscall | awk '$1=="cmd"{printf "%s ", $2}')"
