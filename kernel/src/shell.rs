@@ -1,7 +1,10 @@
 //! The interactive shell. Input comes from PS/2 or COM1 as CP437 bytes.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, text, usb};
+use crate::{acpi, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
+use crate::sync::Mutex;
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU64, Ordering};
 use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -11,7 +14,7 @@ fn read_char() -> u8 {
         if let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
             return c;
         }
-        cpu::halt(); // woken at the latest by the next timer tick
+        task::sleep(1);
     }
 }
 
@@ -57,12 +60,51 @@ fn selftest() {
     println!("selftest: {passed} of {} passed", results.len());
 }
 
+/// Runs threads that share the heap and a counter, and reports where they ran.
+fn threadtest() {
+    const THREADS: usize = 16;
+    const ROUNDS: usize = 2000;
+    let counter = Arc::new(Mutex::new(0usize));
+    let cpus_used = Arc::new(AtomicU64::new(0));
+    let broken = Arc::new(AtomicU64::new(0));
+    let started = cpu::ticks();
+    let handles: Vec<task::Handle> = (0..THREADS)
+        .map(|n| {
+            let (counter, cpus_used, broken) = (counter.clone(), cpus_used.clone(), broken.clone());
+            task::spawn(move || {
+                for round in 0..ROUNDS {
+                    let data = alloc::vec![(n + round) as u8; 512 + round % 3000];
+                    if crypto::sha256::sha256(&data) != crypto::sha256::sha256(&data.clone()) {
+                        broken.fetch_add(1, Ordering::Relaxed);
+                    }
+                    *counter.lock() += 1;
+                    cpus_used.fetch_or(1 << task::current_cpu(), Ordering::Relaxed);
+                    if round % 500 == 0 {
+                        task::sleep(1);
+                    }
+                }
+            })
+        })
+        .collect();
+    handles.iter().for_each(task::Handle::join);
+    let total = *counter.lock();
+    let ok = total == THREADS * ROUNDS && broken.load(Ordering::Relaxed) == 0;
+    println!(
+        "threadtest: {} ({total} steps, {} CPU(s) used, {} ticks)",
+        if ok { "OK" } else { "FAILED" },
+        cpus_used.load(Ordering::Relaxed).count_ones(),
+        cpu::ticks() - started
+    );
+}
+
 const HELP: &str = "help      this text
 gui       graphical desktop (Esc returns)
 clear     clear the screen
 echo ..   print text
 mem       memory usage
 memtest   test the kernel heap
+cpus      running CPU cores
+threadtest  run threads on all cores
 uptime    time since boot
 int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
@@ -94,6 +136,12 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("{} MiB free of {} MiB", free >> 20, total >> 20);
         }
         "memtest" => println!("memtest: {}", if memtest() { "OK" } else { "FAILED" }),
+        "cpus" => {
+            for (n, (id, switches)) in task::cpus().iter().enumerate() {
+                println!("CPU {n}: APIC id {id}, {switches} context switches");
+            }
+        }
+        "threadtest" => threadtest(),
         "uptime" => println!("{} s ({} ticks)", cpu::ticks() / cpu::TIMER_HZ, cpu::ticks()),
         "int3" => {
             unsafe { core::arch::asm!("int3") }

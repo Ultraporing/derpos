@@ -9,7 +9,6 @@ mod terminal;
 
 use crate::files::Files;
 use crate::{console, cpu, efi, keyboard, print, println, serial, shell, task, text, usb};
-use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
@@ -55,6 +54,7 @@ struct Desktop<'a> {
     canvas: Canvas,
     files: *mut Files, // the running command's while `running`
     runtime: &'a efi::RuntimeServices,
+    job: Option<task::Handle>, // the running command
     running: bool,
     typed_ahead: VecDeque<u8>,
     windows: Vec<Window>, // back to front; the last one has the keyboard
@@ -80,17 +80,27 @@ impl Desktop<'_> {
     /// Runs a command line on the worker task.
     fn start_command(&mut self, line: String) {
         let (files, runtime) = (self.files as usize, self.runtime as *const efi::RuntimeServices as usize);
-        self.running = task::start(Box::new(move || {
+        // firmware runtime calls stay on the boot CPU, where the desktop runs
+        let inline = matches!(line.trim(), "reboot" | "shutdown" | "poweroff-acpi");
+        let job = move || {
             // Sound because the desktop does not touch `files` while the job
             // runs, and does not return before it has finished.
             let (files, runtime) = unsafe { (&mut *(files as *mut Files), &*(runtime as *const efi::RuntimeServices)) };
             shell::execute(&line, runtime, files);
-        }));
+        };
+        if inline {
+            job();
+            print!("derp> ");
+        } else {
+            self.job = Some(task::spawn(job));
+            self.running = true;
+        }
     }
 
     /// The command is done: prompt, new listing, keys typed meanwhile.
     fn finish_command(&mut self) {
         self.running = false;
+        self.job = None;
         self.collect_output();
         print!("derp> ");
         if self.windows.iter().any(|w| w.app == App::Files) {
@@ -350,7 +360,7 @@ impl Desktop<'_> {
         // leaving waits for the running command
         while !self.quit || self.running {
             let mut input = false;
-            let finished = self.running && !task::busy();
+            let finished = self.job.as_ref().is_some_and(task::Handle::finished);
             if finished {
                 self.finish_command();
             }
@@ -404,6 +414,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
                 files,
                 runtime,
+                job: None,
                 running: false,
                 typed_ahead: VecDeque::new(),
                 windows: Vec::new(),
