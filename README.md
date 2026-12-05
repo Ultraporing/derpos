@@ -44,6 +44,9 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested; not yet checked with Windows)
 
+- Library: CRC32, CRC32C, SHA-256, SHA-512, HMAC-SHA256; DEFLATE/zlib/gzip
+  decompression, LZ4 compression and decompression (no encryption ciphers yet)
+
 ### Shell commands
 | Command | Purpose |
 |---|---|
@@ -53,6 +56,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
 | `write <file> <text>`, `cp`, `mkdir`, `rm` | change files |
+| `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
+| `selftest` | known-answer tests of the checksum and compression code |
 | `int3`, `crash` | test exception handling |
 | `reboot`, `shutdown` | power |
 

@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from PS/2 or COM1 as CP437 bytes.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{cpu, efi, keyboard, mem, print, println, serial, text, usb};
+use crate::{cpu, crypto, efi, keyboard, mem, print, println, serial, text, usb};
 use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -48,6 +48,15 @@ fn memtest() -> bool {
     mem::stats().0 == before
 }
 
+fn selftest() {
+    let results = crypto::selftest::run();
+    for (name, _) in results.iter().filter(|(_, passed)| !passed) {
+        println!("FAILED: {name}");
+    }
+    let passed = results.iter().filter(|(_, passed)| *passed).count();
+    println!("selftest: {passed} of {} passed", results.len());
+}
+
 const HELP: &str = "help      this text
 clear     clear the screen
 echo ..   print text
@@ -62,12 +71,15 @@ lspci     PCI devices
 lsusb     USB devices
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
-ls cd pwd cat sum cp mkdir rm, write <file> <text>";
+ls cd pwd cat sum cp mkdir rm, write <file> <text>
+crc32 sha256 sha512 <file>
+selftest  check checksum and compression code";
 
 fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
     match command {
         "" => {}
+        "selftest" => selftest(),
         "lsusb" => usb::list(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),

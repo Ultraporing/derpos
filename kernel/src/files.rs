@@ -1,6 +1,7 @@
 //! Shell commands for disks and files.
 
 use crate::block::Result;
+use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{FileSystem, Kind};
 use crate::part::{self, Volume};
 use crate::{console, exfat, ext4, fat32, ntfs, pci, print, println, text};
@@ -122,6 +123,19 @@ impl Files {
                 let data = self.fs()?.read_file(&path)?;
                 let sum = data.iter().fold(0u32, |s, &b| s.wrapping_add(b as u32));
                 println!("{} bytes, sum {sum}", data.len());
+            }
+            "crc32" | "sha256" | "sha512" => {
+                let path = self.absolute(word(&mut args));
+                let data = self.fs()?.read_file(&path)?;
+                let digest = match command {
+                    "crc32" => crc32(&data).to_be_bytes().to_vec(),
+                    "sha256" => sha256(&data).to_vec(),
+                    _ => sha512(&data).to_vec(),
+                };
+                for byte in digest {
+                    print!("{byte:02x}");
+                }
+                println!("  {path}");
             }
             "write" => {
                 let name = word(&mut args);

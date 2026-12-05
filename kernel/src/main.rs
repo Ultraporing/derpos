@@ -10,6 +10,7 @@ mod ahci;
 mod block;
 mod console;
 mod cpu;
+mod crypto;
 mod dma;
 mod efi;
 mod exfat;
