@@ -9,5 +9,5 @@ rem   run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,dri
 "%QEMU_DIR%\qemu-system-x86_64.exe" -machine q35 -m 256 -net none -serial stdio ^
   -drive "if=pflash,format=raw,readonly=on,file=%QEMU_DIR%\share\edk2-x86_64-code.fd" ^
   -drive if=pflash,format=raw,file=build\vars.fd ^
-  -drive format=raw,file=fat:build\esp,if=none,id=boot -device ide-hd,drive=boot,bus=ide.0,bootindex=1 ^
+  -drive format=raw,file=fat:build\esp,if=none,id=boot,readonly=on -device virtio-blk-pci,drive=boot,bootindex=1 ^
   %*
