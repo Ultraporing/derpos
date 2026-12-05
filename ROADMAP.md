@@ -24,7 +24,7 @@ Shell commands and output formats stay identical.
 | GPT/MBR, FAT32 | done | done |
 | ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images; NTFS also with a Windows-written stick |
 | DerpFS | smoke-tested | done, checked with `tools/mkderpfs.py` |
-| exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; not with Windows) |
+| exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; Windows reads the result, chkdsk open) |
 | Checksums, cryptography, compression | not started | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## After parity
@@ -39,6 +39,12 @@ Shell commands and output formats stay identical.
 - **Per-program route:** a Linux system call layer that runs programs from an
   installed distribution. Doing the same for Windows programs is far harder.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
+
+### Notes from testing on Windows
+- Windows Defender "Controlled folder access" blocks raw disk writes by other
+  programs. A future Windows-side installer for DerpOS must expect that.
+- Real PCs often have Secure Boot on: DerpOS needs a signed boot path before it
+  can be started there without changing firmware settings.
 
 ### Data safety rules
 - A partition is either mounted by DerpOS or owned by a running guest, never both.
