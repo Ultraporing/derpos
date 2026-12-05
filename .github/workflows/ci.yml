@@ -9,7 +9,7 @@ jobs:
   kernel:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build the Rust kernel
         working-directory: kernel
         run: |
@@ -18,7 +18,7 @@ jobs:
   macos-reference:
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Observe macOS behaviour
         run: |
           clang -Wall -Werror -o syscall tools/macref/syscall.c
