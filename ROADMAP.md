@@ -19,8 +19,8 @@ Shell commands and output formats stay identical.
 | PS/2 keyboard | done | done (polled) |
 | Own page tables and stack, all RAM, firmware memory reclaimed | partly verified | done (QEMU, up to 16 GiB) |
 | ACPI (tables, CPUs, power off, reset) | partly verified | done (QEMU) |
-| IOAPIC, further CPU cores | partly verified | open |
-| Multitasking | none | two preemptive kernel tasks (desktop plus command worker) |
+| IOAPIC (device interrupts) | partly verified | open (devices are polled) |
+| All CPU cores, kernel threads | none | done (QEMU, up to 8 CPUs) |
 | Block cache | unfinished | open |
 | PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |
 | USB keyboard and storage (no hubs, hot plug, key repeat) | done | done |

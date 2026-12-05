@@ -1,7 +1,7 @@
 //! Port I/O, GDT/TSS, IDT, local APIC timer.
 
 use core::arch::{asm, global_asm};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 pub const TIMER_HZ: u64 = 100;
 const TIMER_VECTOR: u32 = 32;
@@ -79,7 +79,13 @@ global_asm!(
     "mov rcx, rsp",
     "sub rsp, 32",
     "call {handler}",
-    "mov rsp, rax", // the frame to resume, possibly another task's
+    "mov rsp, rax", // the frame to resume, possibly another thread's
+    // after a switch the error slot points to the old thread's on_cpu flag
+    "mov rax, [rsp + 128]",
+    "test rax, rax",
+    "jz 3f",
+    "mov byte ptr [rax], 0",
+    "3:",
     "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
     "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
     "add rsp, 16",
@@ -96,7 +102,7 @@ unsafe extern "C" {
 pub struct Frame {
     saved: [u64; 15],
     vector: u64,
-    error: u64,
+    pub error: u64,
     rip: u64,
     cs: u64,
     rflags: u64,
@@ -105,15 +111,21 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// A task that has not run yet: kernel segments, interrupts on.
-    pub fn new(entry: u64, stack: u64) -> Frame {
-        Frame { saved: [0; 15], vector: 0, error: 0, rip: entry, cs: 0x08, rflags: 0x202, rsp: stack, ss: 0x10 }
+    /// A thread that has not run yet: kernel segments, interrupts on, and
+    /// `argument` in rcx.
+    pub fn new(entry: u64, stack: u64, argument: u64) -> Frame {
+        let mut saved = [0; 15];
+        saved[12] = argument;
+        Frame { saved, vector: 0, error: 0, rip: entry, cs: 0x08, rflags: 0x202, rsp: stack, ss: 0x10 }
     }
 }
 
 const YIELD_VECTOR: u32 = 0x81;
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
+static BOOT_APIC_ID: AtomicU32 = AtomicU32::new(0);
+static TIMER_COUNT: AtomicU32 = AtomicU32::new(0);
+static HALTING: AtomicBool = AtomicBool::new(false);
 static TSC_PER_SECOND: AtomicU64 = AtomicU64::new(0);
 
 /// A timeout that also expires while interrupts are off (drivers hold locks).
@@ -132,7 +144,13 @@ static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     let frame = unsafe { &*pointer };
     let vector = frame.vector as u32;
+    if vector == 2 && HALTING.load(Ordering::SeqCst) {
+        halt_forever(); // another CPU failed
+    }
     if vector < 32 {
+        if vector != 3 {
+            stop_other_cpus();
+        }
         let cr2: u64;
         unsafe { asm!("mov {}, cr2", out(reg) cr2) }
         crate::console::CONSOLE.force_unlock();
@@ -148,7 +166,8 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     if vector == YIELD_VECTOR {
         return crate::task::switch(pointer); // software interrupt: no EOI
     }
-    if vector == TIMER_VECTOR {
+    // one CPU keeps the time
+    if vector == TIMER_VECTOR && apic_id() == BOOT_APIC_ID.load(Ordering::Relaxed) {
         TICKS.fetch_add(1, Ordering::Relaxed);
     }
     if vector != SPURIOUS_VECTOR {
@@ -199,17 +218,14 @@ static mut FAULT_STACK: Stack = Stack([0; 8192]);
 static mut IDT: [IdtEntry; 256] =
     [IdtEntry { offset_low: 0, selector: 0, ist: 0, flags: 0, offset_mid: 0, offset_high: 0, zero: 0 }; 256];
 
-/// Must run once, with interrupts disabled.
-unsafe fn load_tables() {
+/// Fills in the TSS descriptor and loads GDT, segments and task register.
+unsafe fn load_gdt(gdt: &mut [u64; 5], tss: &Tss) {
+    let base = tss as *const Tss as u64;
+    let limit = size_of::<Tss>() as u64 - 1;
+    gdt[3] = limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
+    gdt[4] = base >> 32;
     unsafe {
-        let tss = &raw mut TSS;
-        (*tss).ist[0] = (&raw mut FAULT_STACK) as u64 + 8192;
-        let base = tss as u64;
-        let limit = size_of::<Tss>() as u64 - 1;
-        let gdt = &raw mut GDT;
-        (*gdt)[3] = limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
-        (*gdt)[4] = base >> 32;
-        let gdtr = TablePointer { limit: 39, base: gdt as u64 };
+        let gdtr = TablePointer { limit: 39, base: gdt.as_ptr() as u64 };
         asm!(
             "lgdt [{gdtr}]",
             "push 0x08",
@@ -225,6 +241,15 @@ unsafe fn load_tables() {
             tmp = out(reg) _,
             out("rax") _,
         );
+    }
+}
+
+/// Must run once, with interrupts disabled.
+unsafe fn load_tables() {
+    unsafe {
+        let tss = &raw mut TSS;
+        (*tss).ist[0] = (&raw mut FAULT_STACK) as u64 + 8192;
+        load_gdt(&mut *(&raw mut GDT), &*tss);
 
         let idt = &raw mut IDT;
         let stubs = &raw const isr_stubs as u64;
@@ -240,9 +265,13 @@ unsafe fn load_tables() {
                 zero: 0,
             };
         }
-        let idtr = TablePointer { limit: 4095, base: idt as u64 };
-        asm!("lidt [{}]", in(reg) &idtr);
+        load_idt();
     }
+}
+
+unsafe fn load_idt() {
+    let idtr = TablePointer { limit: 4095, base: &raw const IDT as u64 };
+    unsafe { asm!("lidt [{}]", in(reg) &idtr) }
 }
 
 fn apic_write(reg: u32, value: u32) {
@@ -250,6 +279,59 @@ fn apic_write(reg: u32, value: u32) {
         0 => wrmsr(0x800 + (reg >> 4), value as u64),
         base => unsafe { ((base + reg as u64) as *mut u32).write_volatile(value) },
     }
+}
+
+fn apic_read(reg: u32) -> u32 {
+    match APIC_BASE.load(Ordering::Relaxed) {
+        0 => rdmsr(0x800 + (reg >> 4)) as u32,
+        base => unsafe { ((base + reg as u64) as *const u32).read_volatile() },
+    }
+}
+
+pub fn apic_id() -> u32 {
+    let id = apic_read(0x20);
+    if APIC_BASE.load(Ordering::Relaxed) == 0 { id } else { id >> 24 }
+}
+
+fn send_ipi(destination: u32, command: u32) {
+    if APIC_BASE.load(Ordering::Relaxed) == 0 {
+        wrmsr(0x830, (destination as u64) << 32 | command as u64);
+    } else {
+        apic_write(0x310, destination << 24);
+        apic_write(0x300, command);
+        let limit = Deadline::after_ms(10);
+        while apic_read(0x300) & 0x1000 != 0 && !limit.expired() {
+            core::hint::spin_loop();
+        }
+    }
+}
+
+fn wait_us(microseconds: u64) {
+    let end = rdtsc() + TSC_PER_SECOND.load(Ordering::Relaxed) / 1_000_000 * microseconds;
+    while rdtsc() < end {
+        core::hint::spin_loop();
+    }
+}
+
+/// INIT, then two start-up IPIs: the CPU begins at `page` * 4096 in real mode.
+pub fn start_ap(apic: u32, page: u8) {
+    send_ipi(apic, 0x4500);
+    wait_us(10_000);
+    for _ in 0..2 {
+        send_ipi(apic, 0x4600 | page as u32);
+        wait_us(200);
+    }
+}
+
+/// For fatal errors: an NMI halts every other CPU.
+pub fn stop_other_cpus() {
+    if !HALTING.swap(true, Ordering::SeqCst) {
+        send_ipi(0, 0xC4400); // NMI, all excluding self
+    }
+}
+
+pub fn efer() -> u64 {
+    rdmsr(0xC000_0080)
 }
 
 /// Local APIC periodic timer, calibrated against the TSC. The 8259 and PIT are
@@ -275,8 +357,34 @@ fn timer_init(tsc_per_second: u64) {
         0 => rdmsr(0x839) as u32,
         base => unsafe { ((base + 0x390) as *const u32).read_volatile() },
     };
+    TIMER_COUNT.store((u32::MAX - current).max(1), Ordering::Relaxed);
+    BOOT_APIC_ID.store(apic_id(), Ordering::Relaxed);
+    timer_start();
+}
+
+fn timer_start() {
     apic_write(0x320, 0x20000 | TIMER_VECTOR);
-    apic_write(0x380, (u32::MAX - current).max(1));
+    apic_write(0x380, TIMER_COUNT.load(Ordering::Relaxed));
+}
+
+/// Tables, local APIC and timer of an additional CPU. Interrupts are off.
+pub fn init_ap() {
+    // each CPU needs its own TSS, and so its own GDT and fault stack
+    let tss = alloc::boxed::Box::leak(alloc::boxed::Box::new(Tss {
+        reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104,
+    }));
+    let stack = alloc::boxed::Box::leak(alloc::boxed::Box::new(Stack([0; 8192])));
+    tss.ist[0] = stack as *mut Stack as u64 + 8192;
+    let gdt = alloc::boxed::Box::leak(alloc::boxed::Box::new([0, 0x00AF9A000000FFFF, 0x00CF92000000FFFF, 0, 0]));
+    unsafe {
+        load_gdt(gdt, tss);
+        load_idt();
+    }
+    wrmsr(0x1B, rdmsr(0x1B) | 0x800 | if APIC_BASE.load(Ordering::Relaxed) == 0 { 0x400 } else { 0 });
+    apic_write(0xF0, 0x100 | SPURIOUS_VECTOR);
+    apic_write(0x350, 0x10000);
+    apic_write(0x3E0, 3);
+    timer_start();
 }
 
 pub fn init(tsc_per_second: u64) {

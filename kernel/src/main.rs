@@ -31,6 +31,7 @@ mod part;
 mod pci;
 mod serial;
 mod shell;
+mod smp;
 mod sync;
 mod task;
 mod text;
@@ -49,6 +50,7 @@ struct Boot {
     descriptor_size: usize,
     width: u32,
     height: u32,
+    low_page: Option<u64>, // for starting the other CPUs
 }
 
 #[unsafe(export_name = "efi_main")]
@@ -111,6 +113,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
         descriptor_size,
         width: info.width,
         height: info.height,
+        low_page: smp::find_low_page(memory, descriptor_size),
     };
     let stack = alloc::vec![0u128; STACK_SIZE / 16].leak();
     let top = stack.as_mut_ptr_range().end;
@@ -133,6 +136,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     console::enable_shadow();
     task::init();
     cpu::sti();
+    smp::init(boot.low_page);
     ahci::init();
     nvme::init();
     usb::init();
@@ -140,7 +144,8 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.3 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
-    println!("Framebuffer {}x{}, {} MiB heap. Type 'help'.\n", boot.width, boot.height, mem::stats().1 >> 20);
+    println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.\n", boot.width, boot.height,
+             mem::stats().1 >> 20, task::cpus().len());
 
     shell::run(boot.runtime)
 }
@@ -148,6 +153,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     cpu::cli();
+    cpu::stop_other_cpus();
     console::CONSOLE.force_unlock();
     console::set_color(console::WHITE, console::RED);
     println!("\nkernel panic: {info}");

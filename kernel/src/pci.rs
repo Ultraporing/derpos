@@ -1,7 +1,10 @@
 //! PCI configuration space through ports 0xCF8/0xCFC.
 
 use crate::println;
+use crate::sync::Lock;
 use core::arch::asm;
+
+static PORTS: Lock<()> = Lock::new(());
 
 fn outl(port: u16, value: u32) {
     unsafe { asm!("out dx, eax", in("dx") port, in("eax") value, options(nostack)) }
@@ -18,11 +21,13 @@ pub struct Function(u32);
 
 impl Function {
     pub fn read(self, reg: u32) -> u32 {
+        let _ports = PORTS.lock();
         outl(0xCF8, self.0 | (reg & 0xFC));
         inl(0xCFC)
     }
 
     pub fn write(self, reg: u32, value: u32) {
+        let _ports = PORTS.lock();
         outl(0xCF8, self.0 | (reg & 0xFC));
         outl(0xCFC, value);
     }

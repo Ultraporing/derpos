@@ -28,7 +28,7 @@ def boot(extra, steps):
     shutil.rmtree(os.path.join(work, "esp"), ignore_errors=True)
     shutil.copytree(os.path.join(build, "esp"), os.path.join(work, "esp"))
     p = subprocess.Popen(
-        [os.path.join(qemu, "qemu-system-x86_64.exe"), "-machine", "q35", "-m", "512", "-net", "none",
+        [os.path.join(qemu, "qemu-system-x86_64.exe"), "-machine", "q35", "-m", "512", "-smp", "4", "-net", "none",
          "-display", "none", "-serial", f"tcp:127.0.0.1:{port},server=on,wait=off",
          "-drive", "if=pflash,format=raw,readonly=on,file=" + os.path.join(qemu, "share", "edk2-x86_64-code.fd"),
          "-drive", "if=pflash,format=raw,file=vars.fd",
@@ -111,6 +111,10 @@ for kind, args in attach.items():
           "written by DerpOS" in o[8] and "Hello from FAT32!" in o[9] and "overwritten" in o[10]
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
+
+o = boot([], ["cpus", "threadtest"])
+check("four CPUs started", "CPU 3: APIC id 3" in o[0])
+check("threads on all CPUs", "threadtest: OK" in o[1] and "4 CPU(s) used" in o[1])
 
 o = boot([], ["selftest"])
 check("checksum and compression selftest", "selftest: 23 of 23 passed" in o[0])

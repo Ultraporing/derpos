@@ -7,6 +7,7 @@
 
 use crate::efi::MemoryDescriptor;
 use crate::pci;
+use crate::sync::Lock;
 use alloc::alloc::{Layout, alloc_zeroed};
 use core::arch::asm;
 
@@ -51,8 +52,18 @@ unsafe fn map(root: *mut u64, start: u64, end: u64, flags: u64) {
     }
 }
 
+/// Per-CPU part: PAT entry 4 = write combining, the others keep their
+/// power-on values.
+pub fn init_cpu() {
+    unsafe { asm!("wrmsr", in("ecx") 0x277u32, in("eax") 0x0007_0406u32, in("edx") 0x0007_0401u32) }
+}
+
+static TABLES: Lock<()> = Lock::new(());
+
 /// Makes one 4 KiB page of the identity map inaccessible (stack guard).
 pub fn unmap_page(address: u64) {
+    // Other CPUs keep stale TLB entries: they merely delay the guard there.
+    let _tables = TABLES.lock();
     unsafe {
         let root: u64;
         asm!("mov {}, cr3", out(reg) root);
@@ -137,8 +148,7 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
             }
         });
 
-        // PAT entry 4 = write combining; the others keep their power-on values.
-        asm!("wrmsr", in("ecx") 0x277u32, in("eax") 0x0007_0406u32, in("edx") 0x0007_0401u32);
+        init_cpu();
         map(root, framebuffer, framebuffer.saturating_add(framebuffer_size), PAT_HUGE);
 
         asm!("wbinvd", "mov cr3, {}", in(reg) root as u64);
