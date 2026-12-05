@@ -1,5 +1,5 @@
-//! Kernel heap: first-fit free list over the largest free RAM region.
-//! The firmware's identity mapping stays in place, so physical == virtual.
+//! Kernel heap: first-fit free list over all usable RAM. Memory is identity
+//! mapped (paging.rs), so physical == virtual.
 
 use crate::efi::{CONVENTIONAL_MEMORY, MemoryDescriptor};
 use crate::sync::Lock;
@@ -98,31 +98,41 @@ unsafe fn insert(heap: &mut Heap, block: *mut Block) {
     }
 }
 
-/// `map` is the memory map returned by GetMemoryMap.
-pub fn init(map: &[u8], descriptor_size: usize) {
-    let (mut best, mut best_len) = (0usize, 0usize);
+const BOOT_SERVICES_CODE: u32 = 3;
+const BOOT_SERVICES_DATA: u32 = 4;
+
+/// Adds every region of the given types above 1 MiB to the heap.
+fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
+    let mut heap = HEAP.lock();
     for chunk in map.chunks_exact(descriptor_size) {
         let d = unsafe { (chunk.as_ptr() as *const MemoryDescriptor).read_unaligned() };
-        if d.kind != CONVENTIONAL_MEMORY {
+        if !kinds.contains(&d.kind) {
             continue;
         }
         let start = (d.physical_start as usize).max(0x10_0000);
         let end = d.physical_start as usize + d.pages as usize * 4096;
-        if end > start && end - start > best_len {
-            best = start;
-            best_len = end - start;
+        if end > start {
+            let len = end - start;
+            let block = start as *mut Block;
+            unsafe {
+                block.write(Block { size: len, next: null_mut() });
+                insert(&mut heap, block);
+            }
+            heap.total += len;
+            heap.available += len;
         }
     }
-    let mut heap = HEAP.lock();
-    heap.total = best_len;
-    heap.available = best_len;
-    if best_len > 0 {
-        let block = best as *mut Block;
-        unsafe {
-            block.write(Block { size: best_len, next: null_mut() });
-            insert(&mut heap, block);
-        }
-    }
+}
+
+/// `map` is the memory map returned by GetMemoryMap. Only free memory is used:
+/// the firmware's stack and page tables are still live in boot services memory.
+pub fn init(map: &[u8], descriptor_size: usize) {
+    add_regions(map, descriptor_size, &[CONVENTIONAL_MEMORY]);
+}
+
+/// Call once the kernel runs on its own stack and page tables.
+pub fn reclaim_boot_services(map: &[u8], descriptor_size: usize) {
+    add_regions(map, descriptor_size, &[BOOT_SERVICES_CODE, BOOT_SERVICES_DATA]);
 }
 
 /// (free bytes, total bytes)

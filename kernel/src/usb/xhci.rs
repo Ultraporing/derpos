@@ -727,6 +727,12 @@ pub fn start(function: pci::Function) -> Option<Controller> {
     }
 
     let mut dcbaa = Dma::new(4096)?;
+    // Controllers without 64-bit addressing: the heap hands out low memory
+    // first, so a page above 4 GiB here means DMA would not work.
+    if hcc1 & 1 == 0 && dcbaa.addr() >> 32 != 0 {
+        println!("xhci: controller cannot address this memory");
+        return None;
+    }
     let mut table = Dma::new(4096)?;
     let events = Dma::new(4096)?;
     let command_ring = Ring::new()?;
