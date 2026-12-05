@@ -9,6 +9,7 @@ extern crate alloc;
 mod acpi;
 mod ahci;
 mod block;
+mod cache;
 mod console;
 mod cpu;
 mod crc32c;

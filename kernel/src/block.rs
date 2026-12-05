@@ -19,6 +19,7 @@ pub trait BlockDevice: Send + Sync {
 static DEVICES: Lock<Vec<Arc<dyn BlockDevice>>> = Lock::new(Vec::new());
 
 pub fn register(device: Arc<dyn BlockDevice>) {
+    let device = crate::cache::wrap(device);
     DEVICES.lock().push(device);
 }
 

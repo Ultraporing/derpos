@@ -64,4 +64,4 @@ Shell commands and output formats stay identical.
   firmware before touching real machines).
 - ARM64 builds in addition to x86-64. This is a port of its own (interrupts, paging,
   CPU startup). 32-bit x86 and 32-bit ARM are not planned.
-- Remove the C kernel once the port is complete (block cache is the open item).
+- Remove the C kernel once the port is complete (block cache done).

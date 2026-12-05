@@ -38,6 +38,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
+- Write-through block cache (16 MiB per disk) with read-ahead
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - PS/2 and USB keyboard (German layout), PS/2 and USB mouse
@@ -84,7 +85,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - Everything runs in kernel mode with one identity map; ACPI tables are read, but the
-  IOAPIC is not used yet; no block cache
+  IOAPIC is not used yet
 - Secure Boot must be off
 
 ## Testing
