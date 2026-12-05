@@ -23,7 +23,7 @@ Shell commands and output formats stay identical.
 | GPT/MBR, FAT32 | done | done |
 | ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images |
 | DerpFS | smoke-tested | open |
-| exFAT | unfinished (`wip/exfat.c`) | open |
+| exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; not with Windows) |
 | Checksums, cryptography, compression | not started | open |
 
 ## After parity

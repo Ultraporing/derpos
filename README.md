@@ -41,6 +41,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
 - ext4 and NTFS, read-only
+- exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
+  clusters tested; not yet checked with Windows)
 
 ### Shell commands
 | Command | Purpose |
@@ -56,7 +58,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 
 ## Limitations of the Rust kernel
 - No multitasking, user mode, programs or graphical UI yet
-- No DerpFS or exFAT yet (DerpFS exists in the C kernel, see [docs/derpfs.md](docs/derpfs.md))
+- No DerpFS yet (it exists in the C kernel, see [docs/derpfs.md](docs/derpfs.md))
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - The firmware's page tables stay in use; no ACPI

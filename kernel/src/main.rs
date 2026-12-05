@@ -12,6 +12,7 @@ mod console;
 mod cpu;
 mod dma;
 mod efi;
+mod exfat;
 mod ext4;
 mod fat32;
 mod files;
