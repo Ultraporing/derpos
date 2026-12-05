@@ -22,7 +22,7 @@ Shell commands and output formats stay identical.
 | USB keyboard and storage (no hubs, hot plug, key repeat) | done | done |
 | GPT/MBR, FAT32 | done | done |
 | ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images |
-| DerpFS | smoke-tested | open |
+| DerpFS | smoke-tested | done, checked with `tools/mkderpfs.py` |
 | exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; not with Windows) |
 | Checksums, cryptography, compression | not started | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
