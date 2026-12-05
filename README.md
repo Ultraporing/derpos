@@ -47,7 +47,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   Windows 10 (compressed files are refused)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
-  identical contents; a Windows `chkdsk` of such a volume is still open
+  identical contents and its drive scan finds no errors
 
 - Library: CRC32, CRC32C, SHA-256, SHA-512, HMAC-SHA256; DEFLATE/zlib/gzip
   decompression, LZ4 compression and decompression (no encryption ciphers yet)

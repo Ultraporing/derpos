@@ -24,7 +24,7 @@ Shell commands and output formats stay identical.
 | GPT/MBR, FAT32 | done | done |
 | ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images; NTFS also with a Windows-written stick |
 | DerpFS | smoke-tested | done, checked with `tools/mkderpfs.py` |
-| exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; Windows reads the result, chkdsk open) |
+| exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; Windows reads the result and its drive scan finds no errors) |
 | Checksums, cryptography, compression | not started | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## After parity
