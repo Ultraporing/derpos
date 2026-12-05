@@ -38,6 +38,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
+- Preemptive multitasking, first step: desktop commands run on a worker task with a
+  guard-paged stack, so the desktop stays usable while they run
 - PS/2 and USB keyboard (German layout), PS/2 and USB mouse
 - A first desktop (`gui`): movable windows, terminal, file browser, text viewer
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
@@ -74,10 +76,11 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `reboot`, `shutdown` | power |
 
 ## Limitations of the Rust kernel
-- No multitasking, user mode or programs yet; a running command freezes the desktop
+- No user mode or programs yet; one CPU core, two fixed kernel tasks; one command at a
+  time, and it cannot be cancelled; the file browser ignores input while it runs
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
-- Everything runs in kernel mode with one identity map; no ACPI, one CPU core, no block cache
+- Everything runs in kernel mode with one identity map; no ACPI, no block cache
 - Secure Boot must be off
 
 ## Testing

@@ -31,6 +31,7 @@ mod pci;
 mod serial;
 mod shell;
 mod sync;
+mod task;
 mod text;
 mod usb;
 
@@ -125,6 +126,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
 extern "win64" fn run(boot: &'static Boot) -> ! {
     mem::reclaim_boot_services(boot.map, boot.descriptor_size);
     console::enable_shadow();
+    task::init();
     cpu::sti();
     ahci::init();
     nvme::init();

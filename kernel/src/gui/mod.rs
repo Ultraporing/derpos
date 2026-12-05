@@ -1,6 +1,6 @@
-//! The desktop (shell command `gui`): windows, taskbar, mouse cursor. The
-//! kernel is single-tasking, so this is one polling event loop; a command typed
-//! in the terminal window blocks it until it finishes.
+//! The desktop (shell command `gui`): windows, taskbar, mouse cursor. One
+//! polling event loop; a command typed in the terminal window runs on the worker
+//! task. While it runs it owns `files`, so the file browser ignores input.
 
 mod browser;
 mod draw;
@@ -8,7 +8,9 @@ pub mod mouse;
 mod terminal;
 
 use crate::files::Files;
-use crate::{console, cpu, efi, keyboard, print, println, serial, shell, text, usb};
+use crate::{console, cpu, efi, keyboard, print, println, serial, shell, task, text, usb};
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -51,8 +53,10 @@ impl Window {
 
 struct Desktop<'a> {
     canvas: Canvas,
-    files: &'a mut Files,
+    files: *mut Files, // the running command's while `running`
     runtime: &'a efi::RuntimeServices,
+    running: bool,
+    typed_ahead: VecDeque<u8>,
     windows: Vec<Window>, // back to front; the last one has the keyboard
     terminal: Terminal,
     line: String, // command being typed
@@ -67,6 +71,37 @@ struct Desktop<'a> {
 }
 
 impl Desktop<'_> {
+    fn refresh_browser(&mut self) {
+        if !self.running {
+            self.browser.refresh(unsafe { &mut *self.files });
+        }
+    }
+
+    /// Runs a command line on the worker task.
+    fn start_command(&mut self, line: String) {
+        let (files, runtime) = (self.files as usize, self.runtime as *const efi::RuntimeServices as usize);
+        self.running = task::start(Box::new(move || {
+            // Sound because the desktop does not touch `files` while the job
+            // runs, and does not return before it has finished.
+            let (files, runtime) = unsafe { (&mut *(files as *mut Files), &*(runtime as *const efi::RuntimeServices)) };
+            shell::execute(&line, runtime, files);
+        }));
+    }
+
+    /// The command is done: prompt, new listing, keys typed meanwhile.
+    fn finish_command(&mut self) {
+        self.running = false;
+        self.collect_output();
+        print!("derp> ");
+        if self.windows.iter().any(|w| w.app == App::Files) {
+            self.refresh_browser();
+        }
+        while !self.running {
+            let Some(c) = self.typed_ahead.pop_front() else { break };
+            self.type_in_terminal(c);
+        }
+    }
+
     /// Opens a window, or raises it if it is open.
     fn open(&mut self, app: App) {
         self.drag = None;
@@ -85,7 +120,7 @@ impl Desktop<'_> {
         let frame = Rect::new(x.clamp(0, width - w), y.clamp(0, height - h), w, h);
         self.windows.push(Window { app, frame });
         if app == App::Files {
-            self.browser.refresh(self.files);
+            self.refresh_browser();
         }
     }
 
@@ -107,17 +142,18 @@ impl Desktop<'_> {
     }
 
     fn type_in_terminal(&mut self, c: u8) {
+        if self.running {
+            if self.typed_ahead.len() < 256 {
+                self.typed_ahead.push_back(c);
+            }
+            return;
+        }
         match c {
             b'\r' | b'\n' => {
                 console::put(b'\n');
                 let line = core::mem::take(&mut self.line);
                 self.collect_output();
-                self.render(); // the command may take a while
-                shell::execute(&line, self.runtime, self.files);
-                print!("derp> ");
-                if self.windows.iter().any(|w| w.app == App::Files) {
-                    self.browser.refresh(self.files);
-                }
+                self.start_command(line);
             }
             8 | 127 => {
                 if self.line.pop().is_some() {
@@ -141,7 +177,7 @@ impl Desktop<'_> {
         let content = window.content();
         match window.app {
             App::Terminal => self.type_in_terminal(c),
-            App::Files if c == 8 => self.browser.up(self.files),
+            App::Files if c == 8 && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
             App::Viewer => {
                 if let Some(v) = &mut self.viewer
@@ -210,9 +246,10 @@ impl Desktop<'_> {
         }
         match app {
             App::Terminal => {}
+            App::Files if self.running => {}
             App::Files => {
                 self.collect_output();
-                let viewer = self.browser.click(self.files, content, x, y);
+                let viewer = self.browser.click(unsafe { &mut *self.files }, content, x, y);
                 // mounting from the browser prints: keep it off the prompt line
                 // and show the prompt and the typed text again
                 let output = console::take_capture();
@@ -292,7 +329,8 @@ impl Desktop<'_> {
             self.canvas.button(r, &title, color);
         }
         let seconds = cpu::ticks() / cpu::TIMER_HZ;
-        let status = format!("Esc: text mode   up {}:{:02}", seconds / 60, seconds % 60);
+        let busy = if self.running { "working...   " } else { "" };
+        let status = format!("{busy}Esc: text mode   up {}:{:02}", seconds / 60, seconds % 60);
         self.canvas.label(width - 8 - status.len() as i32 * 8, bar.y + 7, &status, 40, BLACK);
 
         if self.menu {
@@ -308,14 +346,17 @@ impl Desktop<'_> {
 
     fn run(&mut self) {
         let (mut second, mut last_input) = (u64::MAX, 0);
-        while !self.quit {
+        let mut last_render = 0;
+        // leaving waits for the running command
+        while !self.quit || self.running {
             let mut input = false;
+            let finished = self.running && !task::busy();
+            if finished {
+                self.finish_command();
+            }
             while let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
                 self.key(c);
                 input = true;
-                if self.quit {
-                    return;
-                }
             }
             // bounded, so that a mouse that never pauses cannot stop redraws
             for _ in 0..64 {
@@ -329,9 +370,14 @@ impl Desktop<'_> {
             if input {
                 last_input = now;
             }
-            if input || output || now / cpu::TIMER_HZ != second {
+            // output of a running command redraws at most 20 times a second
+            let redraw = input || finished || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
+            if redraw || now / cpu::TIMER_HZ != second {
                 second = now / cpu::TIMER_HZ;
+                last_render = now;
                 self.render();
+            } else if self.running {
+                task::yield_now();
             } else if now - last_input < cpu::TIMER_HZ / 5 {
                 // The PS/2 controller holds one byte: keep draining while the
                 // mouse moves instead of sleeping until the next tick.
@@ -358,6 +404,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
                 files,
                 runtime,
+                running: false,
+                typed_ahead: VecDeque::new(),
                 windows: Vec::new(),
                 terminal: Terminal::new(),
                 line: String::new(),
