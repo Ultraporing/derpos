@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from PS/2 or COM1 as CP437 bytes.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
+use crate::{acpi, cache, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
 use crate::sync::Mutex;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -134,6 +134,8 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "mem" => {
             let (free, total) = mem::stats();
             println!("{} MiB free of {} MiB", free >> 20, total >> 20);
+            let (hits, misses) = (cache::HITS.load(Ordering::Relaxed), cache::MISSES.load(Ordering::Relaxed));
+            println!("disk cache: {hits} hits, {misses} misses");
         }
         "memtest" => println!("memtest: {}", if memtest() { "OK" } else { "FAILED" }),
         "cpus" => {
