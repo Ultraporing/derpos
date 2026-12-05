@@ -61,10 +61,10 @@ impl Controller {
         self.write32(reg + 4, (value >> 32) as u32);
     }
 
-    fn wait_ready(&self, ready: u32, ticks: u64) -> bool {
-        let end = cpu::ticks() + ticks;
+    fn wait_ready(&self, ready: u32, ms: u64) -> bool {
+        let end = cpu::Deadline::after_ms(ms);
         while self.read32(0x1C) & 1 != ready {
-            if cpu::ticks() > end || self.read32(0x1C) & 2 != 0 {
+            if end.expired() || self.read32(0x1C) & 2 != 0 {
                 return false;
             }
             core::hint::spin_loop();
@@ -96,14 +96,14 @@ impl Controller {
         };
         doorbell(2 * q.id, q.tail);
 
-        let end = cpu::ticks() + 10 * cpu::TIMER_HZ;
+        let end = cpu::Deadline::after_ms(10_000);
         let status = loop {
             let entry = (q.complete.addr() as usize + q.head * 16 + 14) as *const u16;
             let status = unsafe { entry.read_volatile() };
             if status & 1 == q.phase {
                 break status >> 1;
             }
-            if cpu::ticks() > end {
+            if end.expired() {
                 self.dead = true;
                 println!("nvme: command timed out, controller disabled");
                 return Err("I/O error");
@@ -210,7 +210,7 @@ fn start(base: usize) -> Option<()> {
     let mut c = Controller { base, stride: 4, admin, io, bounce: Dma::new(BOUNCE)?, prp_list: Dma::new(4096)?, max_bytes: BOUNCE, dead: false };
     let (cap_low, cap_high) = (c.read32(0), c.read32(4));
     c.stride = 4 << (cap_high & 0xF);
-    let timeout = ((cap_low >> 24) as u64 + 1) * cpu::TIMER_HZ / 2;
+    let timeout = ((cap_low >> 24) as u64 + 1) * 500;
     if cap_high >> 16 & 0xF != 0 || (cap_low & 0xFFFF) + 1 < DEPTH as u32 {
         return None; // needs pages above 4 KiB or very short queues
     }

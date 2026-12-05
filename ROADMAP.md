@@ -18,10 +18,10 @@ Shell commands and output formats stay identical.
 | GDT/IDT, exceptions, APIC timer, heap | done | done |
 | PS/2 keyboard | done | done (polled) |
 | ACPI, IOAPIC, own page tables, reclaim firmware memory | partly verified | open |
-| PCI, AHCI, NVMe, block cache | done / tuning unfinished | open |
+| PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |
 | USB keyboard and storage | done (hubs unfinished) | open |
-| GPT/MBR, FAT32 | done | open |
-| ext4 (read), NTFS (read) | done, checked against Linux-made images | open |
+| GPT/MBR, FAT32 | done | done |
+| ext4 (read), NTFS (read) | done, checked against Linux-made images | ext4 done, NTFS open |
 | DerpFS | smoke-tested | open |
 | exFAT | unfinished (`wip/exfat.c`) | open |
 | Checksums, cryptography, compression | not started | open |

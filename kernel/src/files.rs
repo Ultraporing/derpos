@@ -3,14 +3,14 @@
 use crate::block::Result;
 use crate::fs::{FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{console, fat32, pci, print, println, text};
+use crate::{console, ext4, fat32, pci, print, println, text};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
-const DRIVERS: [Mounter; 1] = [fat32::mount];
+const DRIVERS: [Mounter; 2] = [fat32::mount, ext4::mount];
 
 pub struct Files {
     volumes: Vec<Volume>,

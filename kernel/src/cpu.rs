@@ -104,6 +104,19 @@ struct Frame {
 }
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
+static TSC_PER_SECOND: AtomicU64 = AtomicU64::new(0);
+
+/// A timeout that also expires while interrupts are off (drivers hold locks).
+pub struct Deadline(u64);
+
+impl Deadline {
+    pub fn after_ms(ms: u64) -> Deadline {
+        Deadline(rdtsc().saturating_add(TSC_PER_SECOND.load(Ordering::Relaxed) / 1000 * ms))
+    }
+    pub fn expired(&self) -> bool {
+        rdtsc() > self.0
+    }
+}
 static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
 
 extern "win64" fn interrupt(frame: &Frame) {
@@ -253,6 +266,7 @@ fn timer_init(tsc_per_second: u64) {
 
 pub fn init(tsc_per_second: u64) {
     cli();
+    TSC_PER_SECOND.store(tsc_per_second, Ordering::Relaxed);
     unsafe { load_tables() }
     timer_init(tsc_per_second);
 }

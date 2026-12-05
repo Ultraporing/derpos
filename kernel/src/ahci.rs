@@ -30,9 +30,9 @@ impl Regs {
         unsafe { ((self.0 + reg) as *mut u32).write_volatile(value) }
     }
     fn wait_clear(self, reg: usize, mask: u32, seconds: u64) -> bool {
-        let end = cpu::ticks() + seconds * cpu::TIMER_HZ;
+        let end = cpu::Deadline::after_ms(seconds * 1000);
         while self.read(reg) & mask != 0 {
-            if cpu::ticks() > end {
+            if end.expired() {
                 return false;
             }
             core::hint::spin_loop();
@@ -71,8 +71,8 @@ impl Port {
         self.regs.write(IS, u32::MAX);
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         self.regs.write(CI, 1);
-        let end = cpu::ticks() + 10 * cpu::TIMER_HZ;
-        while self.regs.read(CI) & 1 != 0 && self.regs.read(IS) & 0x4000_0000 == 0 && cpu::ticks() <= end {
+        let end = cpu::Deadline::after_ms(10_000);
+        while self.regs.read(CI) & 1 != 0 && self.regs.read(IS) & 0x4000_0000 == 0 && !end.expired() {
             core::hint::spin_loop();
         }
         if self.regs.read(CI) & 1 != 0 || self.regs.read(TFD) & 0x21 != 0 || self.regs.read(IS) & 0x7800_0000 != 0 {
@@ -157,8 +157,8 @@ fn port_init(regs: Regs, wide: bool) {
     regs.write(CMD, regs.read(CMD) | 1);
 
     // The signature is only valid once FIS receive is on and the device is ready.
-    let end = cpu::ticks() + cpu::TIMER_HZ;
-    while (regs.read(SIG) == u32::MAX || regs.read(TFD) & 0x80 != 0) && cpu::ticks() < end {
+    let end = cpu::Deadline::after_ms(1000);
+    while (regs.read(SIG) == u32::MAX || regs.read(TFD) & 0x80 != 0) && !end.expired() {
         core::hint::spin_loop();
     }
     let mut port = Port { regs, page, bounce, dead: false };
