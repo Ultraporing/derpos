@@ -1,49 +1,47 @@
 # DerpOS roadmap
 
-Goal: an own x86-64 OS (no Linux code) that runs on real modern PCs, first in
-text mode, later with a graphical UI. It can mount Windows and Linux partitions;
-its own native filesystem is DerpFS.
+## Vision
+An own x86-64 operating system (no Linux code), written in Rust, for real modern
+PCs. Text mode first, graphical UI later. It has its own filesystem (DerpFS),
+can use Windows and Linux partitions, and is meant to become an interop layer to
+the other operating systems installed on the same PC: running their programs
+with their own installations, kernels and drivers, as close to native as possible.
 
-Status legend: [x] done and tested in QEMU, [~] in progress, [ ] open.
+## Port to Rust (`kernel/`, build with `kernel\build.bat`)
+The C kernel in `src/` (tag `c-reference`) is the reference until the Rust kernel
+reaches parity. Test both with `python -I tools/regress.py <build dir> <work dir> [image]`.
+Shell commands and output formats stay identical.
 
-## 1. Boot and platform
-- [x] UEFI boot, EFI app is the kernel (MSVC build, `build.bat`, `run.bat`)
-- [x] Framebuffer text console + serial mirror, 8x16 font
-- [x] GDT/TSS, IDT, CPU exception reports
-- [x] Physical page allocator, kernel heap (64 MiB)
-- [~] ACPI tables, LAPIC/IOAPIC, LAPIC timer (HPET/PM-timer calibrated)
-- [~] Own page tables, memory above 4 GiB, reclaim boot services memory
-- [~] Shadow framebuffer (no VRAM reads)
-- [ ] SMP (start the other cores), real-time clock
+| Part | C reference | Rust |
+|---|---|---|
+| UEFI boot, console, serial, shell | done | done |
+| GDT/IDT, exceptions, APIC timer, heap | done | done |
+| PS/2 keyboard | done | done (polled) |
+| ACPI, IOAPIC, own page tables, reclaim firmware memory | partly verified | open |
+| PCI, AHCI, NVMe, block cache | done / tuning unfinished | open |
+| USB keyboard and storage | done (hubs unfinished) | open |
+| GPT/MBR, FAT32 | done | open |
+| ext4 (read), NTFS (read) | done, checked against Linux-made images | open |
+| DerpFS | smoke-tested | open |
+| exFAT | unfinished (`wip/exfat.c`) | open |
+| Checksums, cryptography, compression | not started | open |
 
-## 2. Input
-- [x] PS/2 keyboard (German layout), serial console input
-- [x] USB: xHCI, HID boot keyboard (German layout incl. AltGr), `lsusb`
-- [ ] USB hubs, hot plug, key repeat
-- [ ] USB mouse / tablet (needed for the GUI)
+## After parity
+1. Scheduler, threads, user mode, system calls, ELF loader, VFS with several mounts
+2. GUI: mouse, window manager, terminal, file browser
 
-## 3. Storage
-- [x] PCI enumeration (`lspci`)
-- [x] AHCI/SATA
-- [x] NVMe (polled, 512 B and 4K LBA namespaces, several controllers)
-- [x] USB mass storage (Bulk-Only, SCSI, > 2 TiB)
-- [~] IDE/PATA, HDD robustness, fast I/O (NCQ, deep NVMe queues, block cache)
-- [x] GPT and MBR partitions (`lsblk`)
+## Interop with installed operating systems
+- **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux
+  from its own partition as a guest (AMD-V/SVM or VT-x, nested paging, IOMMU
+  pass-through for GPU and USB) and later shows its programs in DerpOS windows.
+  Their kernels and drivers run unmodified.
+- **Per-program route:** a Linux system call layer that runs programs from an
+  installed distribution. Doing the same for Windows programs is far harder.
+- **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 
-## 4. Filesystems
-- [x] Filesystem driver interface, shell: mount/umount/ls/cd/pwd/cat/write/cp/mkdir/rm/sum
-- [x] FAT32 read-write (8.3 names on create, long names read)
-- [x] ext4 read-only (extents, block maps, 64bit, meta_bg, htree dirs read linearly) - verified against a real mkfs.ext4 image (e2fsprogs 1.47.4, metadata_csum, 1 KiB blocks): all sizes and byte sums match
-- [ ] ext4: follow symlinks, show UTF-8 names beyond German umlauts
-- [~] NTFS read-only (Windows partitions)
-- [~] DerpFS: native copy-on-write filesystem with checksums
-- [ ] Write support for ext4 / NTFS (only after read paths are proven on real images)
-
-## 5. Core OS
-- [ ] Scheduler, kernel threads
-- [ ] User mode (ring 3), system calls, ELF loader, processes
-- [ ] Virtual memory per process
-- [ ] File descriptors / VFS with several mounts at once
-
-## 6. GUI
-- [ ] Mouse, window manager on the shadow framebuffer, terminal window, file browser
+### Data safety rules
+- A partition is either mounted by DerpOS or owned by a running guest, never both.
+- No writes to NTFS while Windows is hibernated or Fast Startup is active.
+- Booting Windows through DerpOS changes TPM measurements: with BitLocker, have
+  the recovery key before any experiment.
+- Foreign filesystems stay read-only until proven on real images.

@@ -39,3 +39,4 @@ build/
 .vs/
 build*/
 __pycache__/
+kernel/target/
