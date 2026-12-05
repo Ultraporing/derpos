@@ -43,7 +43,10 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - FAT32 read and write (new files need 8.3 names)
 - DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`;
   see [docs/derpfs.md](docs/derpfs.md)
-- ext4 and NTFS, read-only; NTFS reading also checked with a USB stick written by
+- ext4 read and write (`mount <v> -w`; clean ext4 only, results checked with Linux
+  `e2fsck`). It does not use the journal: after a crash during a write, Linux may need a
+  manual `e2fsck`. No new files in large (hash-indexed) directories.
+- NTFS, read-only; NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
