@@ -21,7 +21,7 @@ Shell commands and output formats stay identical.
 | PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |
 | USB keyboard and storage | done (hubs unfinished) | open |
 | GPT/MBR, FAT32 | done | done |
-| ext4 (read), NTFS (read) | done, checked against Linux-made images | ext4 done, NTFS open |
+| ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images |
 | DerpFS | smoke-tested | open |
 | exFAT | unfinished (`wip/exfat.c`) | open |
 | Checksums, cryptography, compression | not started | open |

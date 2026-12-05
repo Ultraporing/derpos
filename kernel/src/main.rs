@@ -18,6 +18,7 @@ mod files;
 mod fs;
 mod keyboard;
 mod mem;
+mod ntfs;
 mod nvme;
 mod part;
 mod pci;
