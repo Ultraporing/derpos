@@ -26,7 +26,7 @@ Shell commands and output formats stay identical.
 | USB keyboard and storage (no hubs, hot plug, key repeat) | done | done |
 | GPT/MBR, FAT32 | done | done |
 | ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images; NTFS also with a Windows-written stick |
-| ext4 write | none | done without journaling, checked with `e2fsck`; no inserts into hashed directories |
+| ext4 write | none | done without journaling, checked with `e2fsck`; including hashed directories |
 | DerpFS | smoke-tested | done, checked with `tools/mkderpfs.py` |
 | exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; Windows reads the result and its drive scan finds no errors) |
 | Checksums, cryptography, compression | not started | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
@@ -57,3 +57,11 @@ Shell commands and output formats stay identical.
 - Booting Windows through DerpOS changes TPM measurements: with BitLocker, have
   the recovery key before any experiment.
 - Foreign filesystems stay read-only until proven on real images.
+
+## Requested next (2026-12-05)
+
+- Boot with Secure Boot enabled (signed boot path; test in QEMU with a Secure Boot
+  firmware before touching real machines).
+- ARM64 builds in addition to x86-64. This is a port of its own (interrupts, paging,
+  CPU startup). 32-bit x86 and 32-bit ARM are not planned.
+- Remove the C kernel once the port is complete (block cache is the open item).

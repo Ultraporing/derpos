@@ -13,8 +13,13 @@
 //! the flag clear and e2fsck checks the filesystem at the next boot. After a
 //! failed write the mount refuses further changes.
 //!
+//! Blocks that nothing refers to yet (new directory and extent tree blocks) are
+//! written together with the file content in step 2.
+//!
 //! Every structure's checksum is verified before it is modified. Features that
 //! are not fully maintained make the writable mount (or the operation) fail.
+
+mod htree;
 
 use super::{Ext4, TYPE_DIR, TYPE_FILE, TYPE_LINK, TYPE_MASK, rd16, rd32};
 use crate::block::Result;
@@ -208,6 +213,10 @@ struct Tx<'a> {
     blocks: BTreeMap<u64, Vec<u8>>,
     /// Directory blocks among them, to order the writes.
     directories: BTreeSet<u64>,
+    /// Newly allocated blocks among them, written before anything refers to them.
+    fresh: BTreeSet<u64>,
+    /// Blocks written last, one by one in this order (htree splits).
+    ordered: Vec<u64>,
     /// File content for newly allocated blocks: (first block, bytes).
     data: Vec<(u64, &'a [u8])>,
     free_blocks: u64,
@@ -253,6 +262,8 @@ impl Writer {
         Tx {
             blocks: BTreeMap::new(),
             directories: BTreeSet::new(),
+            fresh: BTreeSet::new(),
+            ordered: Vec::new(),
             data: Vec::new(),
             free_blocks: free,
             free_inodes: rd32(&self.superblock, 0x10),
@@ -767,6 +778,7 @@ impl Writer {
                     let sum = crc32c::update(seed, &leaf[..tail]);
                     wr32(&mut leaf, tail, sum);
                 }
+                tx.fresh.insert(block);
                 tx.blocks.insert(block, leaf);
                 wr32(&mut root, 12 + i * 12, chunk[0].logical as u32);
                 wr32(&mut root, 16 + i * 12, block as u32);
@@ -812,7 +824,10 @@ impl Writer {
         if dir.flags() & EXTENTS == 0 {
             return Err("block-mapped (pre-ext4) directories cannot be changed");
         }
-        if size == 0 || size % bs != 0 || size > MAX_DIR_BYTES {
+        if size > MAX_DIR_BYTES {
+            return Err("directory too large");
+        }
+        if size == 0 || size % bs != 0 {
             return Err(DAMAGED);
         }
         let mut out = Vec::new();
@@ -885,6 +900,13 @@ impl Writer {
         Ok(Some((data, records)))
     }
 
+    /// `store_leaf` for a block that was just allocated.
+    fn store_new(&self, tx: &mut Tx, dir: &Node, block: u64, data: Vec<u8>) {
+        self.store_leaf(tx, dir, block, data);
+        tx.directories.remove(&block);
+        tx.fresh.insert(block);
+    }
+
     fn store_leaf(&self, tx: &mut Tx, dir: &Node, block: u64, mut data: Vec<u8>) {
         if self.metadata_csum() {
             let end = self.leaf_end();
@@ -953,7 +975,7 @@ impl Writer {
     /// Adds an entry; the caller stores `dir` afterwards.
     fn insert(&self, tx: &mut Tx, dir: &mut Node, name: &[u8], inode: u32, kind: u8) -> Result<()> {
         if dir.flags() & INDEX != 0 {
-            return Err("cannot add to a hash-indexed (htree) directory yet");
+            return self.insert_indexed(tx, dir, name, inode, kind);
         }
         let need = record_size(name.len());
         let blocks = self.directory_blocks(tx, dir)?;
@@ -973,33 +995,41 @@ impl Writer {
             }
         }
         // Every block is full: append one.
-        let size = dir.size() + self.bs() as u64;
-        if size > MAX_DIR_BYTES {
-            return Err("directory too large");
-        }
-        let goal = self.goal_of(dir);
-        let new = self.allocate(tx, 1, goal)?[0].0;
-        let (mut extents, index) = self.extents(tx, dir)?;
-        let logical = blocks.len() as u64;
-        match extents.last_mut() {
-            Some(x) if x.physical + x.length == new && x.length < 32768 => x.length += 1,
-            _ => extents.push(Extent { logical, physical: new, length: 1, unwritten: false }),
-        }
-        let leaves = self.build_tree(tx, dir, &extents, goal)?;
-        for block in index {
-            self.release(tx, block, 1)?;
-        }
+        let new = self.grow(tx, dir, &blocks, 1)?[0];
         let end = self.leaf_end();
         let mut data = alloc::vec![0u8; self.bs()];
         put_record(&mut data, 0, end, inode, name, kind);
         if self.metadata_csum() {
             put_record(&mut data, end, 12, 0, b"", 0xDE);
         }
-        self.store_leaf(tx, dir, new, data);
+        self.store_new(tx, dir, new, data);
+        Ok(())
+    }
+
+    /// Appends `count` blocks to a directory (their content is up to the
+    /// caller). At most once per directory and transaction.
+    fn grow(&self, tx: &mut Tx, dir: &mut Node, blocks: &[u64], count: usize) -> Result<Vec<u64>> {
+        let size = dir.size() + (count * self.bs()) as u64;
+        if size > MAX_DIR_BYTES {
+            return Err("directory too large");
+        }
+        let goal = self.goal_of(dir);
+        let new: Vec<u64> = self.allocate(tx, count as u64, goal)?.into_iter().flat_map(|(start, length)| start..start + length).collect();
+        let (mut extents, index) = self.extents(tx, dir)?;
+        for (i, &block) in new.iter().enumerate() {
+            match extents.last_mut() {
+                Some(x) if x.physical + x.length == block && x.length < 32768 => x.length += 1,
+                _ => extents.push(Extent { logical: (blocks.len() + i) as u64, physical: block, length: 1, unwritten: false }),
+            }
+        }
+        let leaves = self.build_tree(tx, dir, &extents, goal)?;
+        for block in index {
+            self.release(tx, block, 1)?;
+        }
         dir.set_size(size);
         let xattr = (dir.xattr_block() != 0) as u64;
-        dir.set_blocks(logical + 1 + leaves + xattr, self.bs());
-        Ok(())
+        dir.set_blocks((blocks.len() + count) as u64 + leaves + xattr, self.bs());
+        Ok(new)
     }
 
     fn delete_entry(&self, tx: &mut Tx, dir: &Node, name: &[u8]) -> Result<()> {
@@ -1132,7 +1162,7 @@ impl Writer {
         if self.metadata_csum() {
             put_record(&mut data, end, 12, 0, b"", 0xDE);
         }
-        self.store_leaf(tx, &node, block, data);
+        self.store_new(tx, &node, block, data);
         self.store(tx, &mut node)?;
         self.insert(tx, &mut dir, name, node.number, 2)?;
         // A link count of 1 means "too many to count" (dir_nlink).
@@ -1247,10 +1277,14 @@ impl Writer {
         self.write_superblock(false)?;
         for directories in [tx.unlink, !tx.unlink] {
             for (&block, data) in &tx.blocks {
-                if tx.directories.contains(&block) == directories {
+                if tx.directories.contains(&block) == directories && !tx.fresh.contains(&block) && !tx.ordered.contains(&block) {
                     self.write_block_run(block, data)?;
                 }
             }
+            self.ext.volume.flush()?;
+        }
+        for block in &tx.ordered {
+            self.write_block_run(*block, tx.blocks.get(block).ok_or(DAMAGED)?)?;
             self.ext.volume.flush()?;
         }
         wr32(&mut self.superblock, 0x0C, tx.free_blocks as u32);
@@ -1262,9 +1296,12 @@ impl Writer {
     }
 
     fn commit(&mut self, tx: Tx) -> Result<()> {
-        // Content goes to blocks nothing refers to yet.
+        // Content and new blocks go where nothing refers to yet.
         for &(block, data) in &tx.data {
             self.write_block_run(block, data)?;
+        }
+        for block in &tx.fresh {
+            self.write_block_run(*block, tx.blocks.get(block).ok_or(DAMAGED)?)?;
         }
         self.ext.volume.flush()?;
         let result = self.write_metadata(&tx);
