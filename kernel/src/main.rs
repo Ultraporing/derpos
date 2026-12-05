@@ -20,6 +20,7 @@ mod ext4;
 mod fat32;
 mod files;
 mod fs;
+mod gui;
 mod keyboard;
 mod mem;
 mod ntfs;

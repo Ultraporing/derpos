@@ -438,11 +438,14 @@ impl Controller {
         self.devices[device].input.write32(at, value);
     }
 
-    /// Configures the endpoints of an interface and then the device itself.
+    /// Configures the endpoints of an interface and then the device itself. May
+    /// be called again for another interface of a composite device.
     pub fn configure(&mut self, device: usize, interface: &Interface) -> Result<()> {
         let speed = self.devices[device].speed;
         self.devices[device].input.bytes().fill(0);
-        let (mut add, mut max_dci) = (1u32, 1);
+        // context entries so far: above 1 once an interface has been configured
+        let current = (self.devices[device].output.read32(0) >> 27) as usize;
+        let (mut add, mut max_dci) = (1u32, current.max(1));
         for info in &interface.endpoints {
             let (kind, index) = ((info.attributes & 3) as u32, dci(info.address));
             if info.address & 15 == 0 || kind < 2 {
@@ -496,8 +499,11 @@ impl Controller {
         }
         let (input, slot) = (self.devices[device].input.addr(), self.devices[device].slot);
         self.command(input, CONFIGURE_ENDPOINT << 10 | (slot as u32) << 24)?;
-        let value = *self.devices[device].config.get(5).ok_or(Error::Failed)?;
-        self.control(device, 0x00, 9, value as u16, 0, &mut [])?; // SET_CONFIGURATION
+        // SET_CONFIGURATION only once: it would reset endpoints already in use
+        if current <= 1 {
+            let value = *self.devices[device].config.get(5).ok_or(Error::Failed)?;
+            self.control(device, 0x00, 9, value as u16, 0, &mut [])?;
+        }
         Ok(())
     }
 

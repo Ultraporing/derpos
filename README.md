@@ -36,7 +36,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 ## Features of the Rust kernel
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
 - Own GDT/TSS and IDT, local APIC timer, kernel heap
-- PS/2 and USB keyboard (German layout)
+- PS/2 and USB keyboard (German layout), PS/2 and USB mouse
+- A first desktop (`gui`): movable windows, terminal, file browser, text viewer
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
@@ -63,11 +64,12 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `write <file> <text>`, `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
+| `gui` | start the desktop (Esc returns to text mode) |
 | `int3`, `crash` | test exception handling |
 | `reboot`, `shutdown` | power |
 
 ## Limitations of the Rust kernel
-- No multitasking, user mode, programs or graphical UI yet
+- No multitasking, user mode or programs yet; a running command freezes the desktop
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - The firmware's page tables stay in use; no ACPI

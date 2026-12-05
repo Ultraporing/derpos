@@ -1,25 +1,37 @@
-//! USB: xHCI host controller (xhci.rs) with keyboard and mass storage drivers.
+//! USB: xHCI host controller (xhci.rs) with keyboard, mouse and mass storage
+//! drivers.
 //! Everything is polled. Root ports only: no hubs, no hot plug, no key repeat.
 
 mod keyboard;
+mod mouse;
 mod storage;
 mod xhci;
 
+use crate::gui::mouse::Event;
 use crate::sync::Lock;
 use crate::{block, cpu, pci, println};
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use keyboard::Keyboard;
+use mouse::Mouse;
 use xhci::Controller;
 
 struct Usb {
     controllers: Vec<Controller>,
     keyboards: Vec<Keyboard>,
     typed: VecDeque<u8>,
+    mice: Vec<Mouse>,
+    moved: VecDeque<Event>,
 }
 
-static USB: Lock<Usb> = Lock::new(Usb { controllers: Vec::new(), keyboards: Vec::new(), typed: VecDeque::new() });
+static USB: Lock<Usb> = Lock::new(Usb {
+    controllers: Vec::new(),
+    keyboards: Vec::new(),
+    typed: VecDeque::new(),
+    mice: Vec::new(),
+    moved: VecDeque::new(),
+});
 
 pub fn delay_ms(ms: u64) {
     let end = cpu::Deadline::after_ms(ms);
@@ -45,6 +57,9 @@ pub fn init() {
                 if let Some(k) = keyboard::start(&mut controller, index, device) {
                     usb.keyboards.push(k);
                 }
+                if let Some(m) = mouse::start(&mut controller, index, device) {
+                    usb.mice.push(m);
+                }
                 if let Some(d) = storage::start(&mut controller, index, device) {
                     disks.push(d);
                 }
@@ -61,11 +76,25 @@ pub fn init() {
 /// Next character typed on a USB keyboard (CP437).
 pub fn get_char() -> Option<u8> {
     let mut usb = USB.lock();
-    let Usb { controllers, keyboards, typed } = &mut *usb;
+    let Usb { controllers, keyboards, typed, .. } = &mut *usb;
     for k in keyboards {
         k.poll(&mut controllers[k.controller], typed);
     }
     typed.pop_front()
+}
+
+/// Next report of a USB mouse.
+pub fn get_mouse() -> Option<Event> {
+    let mut usb = USB.lock();
+    let Usb { controllers, mice, moved, .. } = &mut *usb;
+    for m in mice {
+        m.poll(&mut controllers[m.controller], moved);
+    }
+    moved.pop_front()
+}
+
+pub fn has_mouse() -> bool {
+    !USB.lock().mice.is_empty()
 }
 
 pub fn list() {
@@ -79,5 +108,9 @@ pub fn list() {
     let reports: u64 = usb.keyboards.iter().map(|k| k.reports).sum();
     if reports > 0 {
         println!("USB keyboard reports received: {reports}");
+    }
+    let reports: u64 = usb.mice.iter().map(|m| m.reports).sum();
+    if reports > 0 {
+        println!("USB mouse reports received: {reports}");
     }
 }
