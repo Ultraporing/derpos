@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+mod acpi;
 mod ahci;
 mod block;
 mod console;
@@ -70,6 +71,8 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     (boot.stall)(100_000);
     let tsc_per_second = (cpu::rdtsc() - start) * 10;
 
+    let rsdp = acpi::find_rsdp(system);
+
     let map = &raw mut MEMORY_MAP as *mut u8;
     let (mut size, mut key, mut descriptor_size, mut version);
     (key, descriptor_size, version) = (0, 0, 0);
@@ -98,6 +101,8 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, mode.fb_base, mode.fb_size as u64);
+    // Copies what it needs before boot services memory is reclaimed.
+    acpi::init(rsdp, memory, descriptor_size);
 
     // Move to an own stack; the firmware's lies in memory that gets reclaimed.
     let boot_info = Boot {

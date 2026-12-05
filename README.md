@@ -72,6 +72,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
 | `gui` | start the desktop (Esc returns to text mode) |
+| `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `int3`, `crash` | test exception handling |
 | `reboot`, `shutdown` | power |
 
@@ -80,7 +81,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   time, and it cannot be cancelled; the file browser ignores input while it runs
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
-- Everything runs in kernel mode with one identity map; no ACPI, no block cache
+- Everything runs in kernel mode with one identity map; ACPI tables are read, but the
+  IOAPIC and further CPU cores are not used yet; no block cache
 - Secure Boot must be off
 
 ## Testing
