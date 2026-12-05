@@ -31,3 +31,11 @@
 # Debug files
 *.dSYM/
 *.su
+# Build output
+build/
+*.efi
+
+# Local
+.vs/
+build*/
+__pycache__/
