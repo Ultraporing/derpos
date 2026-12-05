@@ -1,5 +1,7 @@
-//! ext2/3/4, read-only. Offsets follow the kernel.org ext4 disk layout
+//! ext2/3/4; writing (ext4 only) is in `ext4/write.rs`. Offsets follow the kernel.org ext4 disk layout
 //! documentation. Every on-disk value is untrusted.
+
+mod write;
 
 use crate::block::Result;
 use crate::fs::{DirEntry, FileSystem, Kind};
@@ -300,9 +302,6 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         return Ok(None);
     }
     let (log_block, incompat) = (rd32(&sb, 0x18), rd32(&sb, 0x60));
-    if writable {
-        return Err("ext4 is read-only in DerpOS");
-    }
     if incompat & !SUPPORTED != 0 {
         return Err("unsupported ext4 features");
     }
@@ -339,6 +338,9 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     }
     if ext.inode(2)?.mode & TYPE_MASK != TYPE_DIR {
         return Err("damaged ext4: no root directory");
+    }
+    if writable {
+        return Ok(Some(write::mount(ext, sb)?));
     }
     Ok(Some(Box::new(ext)))
 }
