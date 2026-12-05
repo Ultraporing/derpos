@@ -29,7 +29,8 @@ Shell commands and output formats stay identical.
 
 ## After parity
 1. Scheduler, threads, user mode, system calls, ELF loader, VFS with several mounts
-2. GUI: mouse, window manager, terminal, file browser
+2. GUI: first version done (mouse, windows, terminal, file browser, text viewer);
+   open: resizing, several terminals, scrolling, file operations in the browser
 
 ## Interop with installed operating systems
 - **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux

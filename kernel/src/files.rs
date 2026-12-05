@@ -2,7 +2,7 @@
 
 use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
-use crate::fs::{FileSystem, Kind};
+use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
 use crate::{console, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, text};
 use alloc::boxed::Box;
@@ -40,6 +40,30 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
 impl Files {
     pub fn new() -> Files {
         Files { volumes: part::scan(), mounted: None, cwd: String::from("/") }
+    }
+
+    pub fn mounted_name(&self) -> Option<&'static str> {
+        self.mounted.as_ref().map(|fs| fs.name())
+    }
+
+    /// (name for `mount`, description) of every volume.
+    pub fn volume_list(&self) -> Vec<(String, String)> {
+        self.volumes.iter()
+            .map(|v| {
+                let name = format!("d{}p{}", v.disk, v.number);
+                let text = format!("{name}  {} MiB  {}", v.sectors / 2048, v.kind);
+                (name, text)
+            })
+            .collect()
+    }
+
+    /// `path` must be absolute and normalized.
+    pub fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>> {
+        self.fs()?.list(path)
+    }
+
+    pub fn read(&mut self, path: &str) -> Result<Vec<u8>> {
+        self.fs()?.read_file(path)
     }
 
     /// Joins cwd and path and resolves "." and "..".

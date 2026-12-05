@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from PS/2 or COM1 as CP437 bytes.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{cpu, crypto, efi, keyboard, mem, print, println, serial, text, usb};
+use crate::{cpu, crypto, efi, gui, keyboard, mem, print, println, serial, text, usb};
 use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -58,6 +58,7 @@ fn selftest() {
 }
 
 const HELP: &str = "help      this text
+gui       graphical desktop (Esc returns)
 clear     clear the screen
 echo ..   print text
 mem       memory usage
@@ -76,10 +77,11 @@ ls cd pwd cat sum cp mkdir rm, write <file> <text>
 crc32 sha256 sha512 <file>
 selftest  check checksum and compression code";
 
-fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
     match command {
         "" => {}
+        "gui" => gui::run(runtime, files),
         "selftest" => selftest(),
         "lsusb" => usb::list(),
         "help" => println!("{HELP}"),

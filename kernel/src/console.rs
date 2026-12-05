@@ -13,6 +13,7 @@ pub const WHITE: u32 = 0xFFFFFF;
 pub const BLUE: u32 = 0x0000AA;
 pub const RED: u32 = 0xAA0000;
 pub const BLACK: u32 = 0;
+const CAPTURE_LIMIT: usize = 64 * 1024;
 
 pub struct Console {
     fb: *mut u32,
@@ -25,6 +26,8 @@ pub struct Console {
     cy: usize,
     fg: u32,
     bg: u32,
+    /// While the desktop runs: output is collected here instead of drawn.
+    capture: Option<Vec<u8>>,
 }
 
 unsafe impl Send for Console {}
@@ -40,6 +43,7 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     cy: 0,
     fg: LIGHT_GREY,
     bg: BLACK,
+    capture: None,
 });
 
 impl Console {
@@ -78,6 +82,12 @@ impl Console {
         }
     }
 
+    fn restore(&mut self) {
+        if !self.shadow.is_empty() {
+            unsafe { core::ptr::copy_nonoverlapping(self.shadow.as_ptr(), self.fb, self.shadow.len()) }
+        }
+    }
+
     fn newline(&mut self) {
         self.cx = 0;
         self.cy += 1;
@@ -98,7 +108,19 @@ impl Console {
         self.fill((rows - 1) * 16, rows * 16);
     }
 
+    fn collect(&mut self, c: u8) -> bool {
+        let Some(capture) = &mut self.capture else { return false };
+        if capture.len() >= CAPTURE_LIMIT {
+            capture.drain(..CAPTURE_LIMIT / 2); // only the newest output matters
+        }
+        capture.push(c);
+        true
+    }
+
     pub fn clear(&mut self) {
+        if self.collect(0x0C) {
+            return;
+        }
         self.cx = 0;
         self.cy = 0;
         if !self.fb.is_null() {
@@ -116,7 +138,7 @@ impl Console {
             crate::serial::put(b' ');
             crate::serial::put(8);
         }
-        if self.fb.is_null() {
+        if self.collect(c) || self.fb.is_null() {
             return;
         }
         self.glyph(b' ', false); // remove cursor
@@ -173,6 +195,34 @@ pub fn set_color(fg: u32, bg: u32) {
     let mut c = CONSOLE.lock();
     c.fg = fg;
     c.bg = bg;
+    // A red background announces a panic or fatal exception: it must be seen.
+    if bg == RED && c.capture.is_some() {
+        core::mem::forget(c.capture.take()); // the heap may be what failed
+        c.restore();
+    }
+}
+
+/// (video memory, width, height, stride, BGR), once there is a shadow buffer.
+pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
+    let c = CONSOLE.lock();
+    (!c.fb.is_null() && !c.shadow.is_empty()).then(|| (c.fb, c.width, c.height, c.stride, c.bgr))
+}
+
+/// Stops drawing text (the serial mirror continues) until `end_capture`.
+pub fn start_capture() {
+    CONSOLE.lock().capture = Some(Vec::new());
+}
+
+/// Output since the last call, CP437; 0x0C means "clear".
+pub fn take_capture() -> Vec<u8> {
+    CONSOLE.lock().capture.as_mut().map(core::mem::take).unwrap_or_default()
+}
+
+/// Back to text mode: shows the screen as it was.
+pub fn end_capture() {
+    let mut c = CONSOLE.lock();
+    c.capture = None;
+    c.restore();
 }
 
 pub fn put(byte: u8) {
