@@ -25,6 +25,7 @@ mod keyboard;
 mod mem;
 mod ntfs;
 mod nvme;
+mod paging;
 mod part;
 mod pci;
 mod serial;
@@ -36,6 +37,17 @@ mod usb;
 use core::ptr::null_mut;
 
 static mut MEMORY_MAP: [u64; 8192] = [0; 8192];
+
+const STACK_SIZE: usize = 512 * 1024;
+
+/// What the kernel needs after leaving the firmware's stack.
+struct Boot {
+    runtime: &'static efi::RuntimeServices,
+    map: &'static [u8],
+    descriptor_size: usize,
+    width: u32,
+    height: u32,
+}
 
 #[unsafe(export_name = "efi_main")]
 extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -> efi::Status {
@@ -82,7 +94,36 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     serial::init();
     console::init(mode.fb_base as *mut u32, info.width as usize, info.height as usize, info.stride as usize, info.pixel_format == 1);
     cpu::init(tsc_per_second);
-    mem::init(unsafe { core::slice::from_raw_parts(map, size) }, descriptor_size);
+    let memory = unsafe { core::slice::from_raw_parts(map, size) };
+    mem::init(memory, descriptor_size);
+    paging::init(memory, descriptor_size, mode.fb_base, mode.fb_size as u64);
+
+    // Move to an own stack; the firmware's lies in memory that gets reclaimed.
+    let boot_info = Boot {
+        runtime: unsafe { &*system.runtime },
+        map: memory,
+        descriptor_size,
+        width: info.width,
+        height: info.height,
+    };
+    let stack = alloc::vec![0u128; STACK_SIZE / 16].leak();
+    let top = stack.as_mut_ptr_range().end;
+    let boot_info = alloc::boxed::Box::leak(alloc::boxed::Box::new(boot_info));
+    unsafe {
+        core::arch::asm!(
+            "mov rsp, {top}",
+            "sub rsp, 32",
+            "call {run}",
+            top = in(reg) top,
+            run = sym run,
+            in("rcx") boot_info as *const Boot,
+            options(noreturn),
+        )
+    }
+}
+
+extern "win64" fn run(boot: &'static Boot) -> ! {
+    mem::reclaim_boot_services(boot.map, boot.descriptor_size);
     console::enable_shadow();
     cpu::sti();
     ahci::init();
@@ -92,9 +133,9 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.3 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
-    println!("Framebuffer {}x{}, {} MiB heap. Type 'help'.\n", info.width, info.height, mem::stats().1 >> 20);
+    println!("Framebuffer {}x{}, {} MiB heap. Type 'help'.\n", boot.width, boot.height, mem::stats().1 >> 20);
 
-    shell::run(unsafe { &*system.runtime })
+    shell::run(boot.runtime)
 }
 
 #[panic_handler]
