@@ -35,7 +35,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 
 ## Features of the Rust kernel
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
-- Own GDT/TSS, IDT, page tables and stack, local APIC timer
+- Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
+  uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
 - PS/2 and USB keyboard (German layout), PS/2 and USB mouse
 - A first desktop (`gui`): movable windows, terminal, file browser, text viewer
