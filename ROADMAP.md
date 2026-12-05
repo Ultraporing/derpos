@@ -24,7 +24,7 @@ Shell commands and output formats stay identical.
 | ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images |
 | DerpFS | smoke-tested | open |
 | exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; not with Windows) |
-| Checksums, cryptography, compression | not started | open |
+| Checksums, cryptography, compression | not started | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## After parity
 1. Scheduler, threads, user mode, system calls, ELF loader, VFS with several mounts
