@@ -74,7 +74,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 ## Testing
     python -I tools\regress.py build-rs <empty work dir> [linuxwin.img]
 
-Boots headless in QEMU and checks the shell, timer and FAT32 on AHCI, NVMe and
+Boots headless in QEMU and checks the shell, timer, selftest, DerpFS and FAT32 on AHCI, NVMe and
 USB. The optional image is a disk with an NTFS and an ext4 partition created by
 real Windows/Linux tools; it is not part of the repository.
 

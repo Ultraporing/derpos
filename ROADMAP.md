@@ -17,7 +17,8 @@ Shell commands and output formats stay identical.
 | UEFI boot, console, serial, shell | done | done |
 | GDT/IDT, exceptions, APIC timer, heap | done | done |
 | PS/2 keyboard | done | done (polled) |
-| ACPI, IOAPIC, own page tables, reclaim firmware memory | partly verified | open |
+| ACPI, IOAPIC, own page tables, reclaim firmware memory | partly verified | open (heap uses only the largest free region) |
+| Block cache | unfinished | open |
 | PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |
 | USB keyboard and storage (no hubs, hot plug, key repeat) | done | done |
 | GPT/MBR, FAT32 | done | done |

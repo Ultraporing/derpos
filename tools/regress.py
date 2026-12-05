@@ -112,6 +112,18 @@ for kind, args in attach.items():
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
 
+o = boot([], ["selftest"])
+check("checksum and compression selftest", "selftest: 23 of 23 passed" in o[0])
+
+disk = new_disk("derpfs.img")
+o = boot(attach["ahci"](os.path.basename(disk)),
+         ["mkfs d0p2 --force", "mount d0p2 -w", "mkdir d", "write d/a.txt kept", "cp d/a.txt b.txt",
+          "rm d/a.txt", "mount d0p2", "cat b.txt", "ls d"])
+check("DerpFS: write and re-read", "kept" in o[7] and "a.txt" not in o[8])
+check("DerpFS: structure", subprocess.run(
+    [sys.executable, "-I", os.path.join(root, "tools", "mkderpfs.py"), "check", disk, "2"],
+    capture_output=True).returncode == 0)
+
 if image:
     args = ["-drive", f"format=raw,file={image},if=none,id=d1,snapshot=on", "-device", "ide-hd,drive=d1,bus=ide.1"]
     for part, fs, hello_sum, long_sum, umlaut_sum in (("d0p2", "ext4", 1432, 2869, 3559),
