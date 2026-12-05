@@ -17,6 +17,7 @@ mod files;
 mod fs;
 mod keyboard;
 mod mem;
+mod nvme;
 mod part;
 mod pci;
 mod serial;
@@ -77,6 +78,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     console::enable_shadow();
     cpu::sti();
     ahci::init();
+    nvme::init();
 
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.3 (x86-64, UEFI, Rust) ");
