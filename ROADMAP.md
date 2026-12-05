@@ -18,7 +18,8 @@ Shell commands and output formats stay identical.
 | GDT/IDT, exceptions, APIC timer, heap | done | done |
 | PS/2 keyboard | done | done (polled) |
 | Own page tables and stack, all RAM, firmware memory reclaimed | partly verified | done (QEMU, up to 16 GiB) |
-| ACPI, IOAPIC | partly verified | open |
+| ACPI (tables, CPUs, power off, reset) | partly verified | done (QEMU) |
+| IOAPIC, further CPU cores | partly verified | open |
 | Multitasking | none | two preemptive kernel tasks (desktop plus command worker) |
 | Block cache | unfinished | open |
 | PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |

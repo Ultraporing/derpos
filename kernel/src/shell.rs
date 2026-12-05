@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from PS/2 or COM1 as CP437 bytes.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{cpu, crypto, efi, gui, keyboard, mem, print, println, serial, text, usb};
+use crate::{acpi, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, text, usb};
 use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -68,6 +68,8 @@ int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
 reboot    restart the machine
 shutdown  power off
+acpi      ACPI tables, processors, IOAPIC
+poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
 lsusb     USB devices
 lsblk     disks and partitions
@@ -98,8 +100,17 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("returned from breakpoint");
         }
         "crash" => unsafe { core::arch::asm!("ud2") },
-        "reboot" => (runtime.reset_system)(efi::RESET_COLD, 0, 0, core::ptr::null()),
-        "shutdown" => (runtime.reset_system)(efi::RESET_SHUTDOWN, 0, 0, core::ptr::null()),
+        // The ACPI calls are only reached if the firmware returns.
+        "reboot" => {
+            (runtime.reset_system)(efi::RESET_COLD, 0, 0, core::ptr::null());
+            println!("reboot failed: {}", acpi::reset());
+        }
+        "shutdown" => {
+            (runtime.reset_system)(efi::RESET_SHUTDOWN, 0, 0, core::ptr::null());
+            println!("shutdown failed: {}", acpi::power_off());
+        }
+        "acpi" => acpi::print_info(),
+        "poweroff-acpi" => println!("poweroff-acpi failed: {}", acpi::power_off()),
         _ => files.execute(command, args),
     }
 }
