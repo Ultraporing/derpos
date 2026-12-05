@@ -5,7 +5,7 @@ It is being ported from C to Rust. Goals and status: [ROADMAP.md](ROADMAP.md).
 Branch workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 It started as an experiment with https://littleosbook.github.io; that 32-bit
-GRUB/Bochs version is kept in `legacy/`.
+GRUB/Bochs version remains in the history (branch `master` up to commit 805f677).
 
 **Experimental.** Tested in QEMU only. Do not give it write access to disks with
 data you care about.
