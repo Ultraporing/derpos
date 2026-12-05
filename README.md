@@ -42,7 +42,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - FAT32 read and write (new files need 8.3 names)
 - DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`;
   see [docs/derpfs.md](docs/derpfs.md)
-- ext4 and NTFS, read-only
+- ext4 and NTFS, read-only; NTFS reading also checked with a USB stick written by
+  Windows 10 (compressed files are refused)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested; not yet checked with Windows)
 
