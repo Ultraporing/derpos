@@ -2,6 +2,7 @@
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
 use crate::{cpu, efi, keyboard, mem, print, println, serial, text};
+use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -56,9 +57,13 @@ uptime    time since boot
 int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
 reboot    restart the machine
-shutdown  power off";
+shutdown  power off
+lspci     PCI devices
+lsblk     disks and partitions
+mount <v> [-w]  mount a volume (read-only unless -w), umount
+ls cd pwd cat sum cp mkdir rm, write <file> <text>";
 
-fn execute(line: &str, runtime: &efi::RuntimeServices) {
+fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
     match command {
         "" => {}
@@ -78,16 +83,17 @@ fn execute(line: &str, runtime: &efi::RuntimeServices) {
         "crash" => unsafe { core::arch::asm!("ud2") },
         "reboot" => (runtime.reset_system)(efi::RESET_COLD, 0, 0, core::ptr::null()),
         "shutdown" => (runtime.reset_system)(efi::RESET_SHUTDOWN, 0, 0, core::ptr::null()),
-        _ => println!("unknown command: {command} (try 'help')"),
+        _ => files.execute(command, args),
     }
 }
 
 pub fn run(runtime: &efi::RuntimeServices) -> ! {
+    let mut files = Files::new();
     loop {
         console::set_color(LIGHT_GREEN, BLACK);
         print!("derp> ");
         console::set_color(LIGHT_GREY, BLACK);
         let line = read_line();
-        execute(&line, runtime);
+        execute(&line, runtime, &mut files);
     }
 }

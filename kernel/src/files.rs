@@ -1,0 +1,163 @@
+//! Shell commands for disks and files.
+
+use crate::block::Result;
+use crate::fs::{FileSystem, Kind};
+use crate::part::{self, Volume};
+use crate::{console, fat32, pci, print, println, text};
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
+const DRIVERS: [Mounter; 1] = [fat32::mount];
+
+pub struct Files {
+    volumes: Vec<Volume>,
+    mounted: Option<Box<dyn FileSystem>>,
+    cwd: String,
+}
+
+/// Cuts the next word, or a "quoted string", off `rest`.
+fn word<'a>(rest: &mut &'a str) -> &'a str {
+    let s = rest.trim_start();
+    let (stop, s) = match s.strip_prefix('"') {
+        Some(inner) => ('"', inner),
+        None => (' ', s),
+    };
+    let (head, tail) = s.split_once(stop).unwrap_or((s, ""));
+    *rest = tail;
+    head
+}
+
+impl Files {
+    pub fn new() -> Files {
+        Files { volumes: part::scan(), mounted: None, cwd: String::from("/") }
+    }
+
+    /// Joins cwd and path and resolves "." and "..".
+    fn absolute(&self, path: &str) -> String {
+        let joined = if path.starts_with('/') { String::from(path) } else { format!("{}/{path}", self.cwd) };
+        let mut parts: Vec<&str> = Vec::new();
+        for p in joined.split('/') {
+            match p {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                _ => parts.push(p),
+            }
+        }
+        format!("/{}", parts.join("/"))
+    }
+
+    fn fs(&mut self) -> Result<&mut Box<dyn FileSystem>> {
+        self.mounted.as_mut().ok_or("nothing mounted")
+    }
+
+    fn unmount(&mut self) -> Result<()> {
+        self.cwd = String::from("/");
+        match self.mounted.take() {
+            Some(mut fs) => fs.sync(),
+            None => Ok(()),
+        }
+    }
+
+    fn mount(&mut self, mut args: &str) -> Result<()> {
+        let (name, flag) = (word(&mut args), word(&mut args));
+        let volume = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned();
+        let (Some(volume), "" | "-w") = (volume, flag) else {
+            println!("usage: mount <volume from lsblk> [-w]");
+            return Ok(());
+        };
+        let writable = flag == "-w";
+        self.unmount()?;
+        for driver in DRIVERS {
+            if let Some(fs) = driver(&volume, writable)? {
+                println!("mounted {name} ({}) {}", fs.name(), if writable { "read-write" } else { "read-only" });
+                self.mounted = Some(fs);
+                return Ok(());
+            }
+        }
+        Err("no supported filesystem")
+    }
+
+    fn run(&mut self, command: &str, mut args: &str) -> Result<()> {
+        match command {
+            "lspci" => pci::list(),
+            "lsblk" => part::list(&self.volumes),
+            "mount" => self.mount(args)?,
+            "umount" => self.unmount()?,
+            "pwd" => println!("{}", self.cwd),
+            "cd" => {
+                let path = self.absolute(word(&mut args));
+                self.fs()?.list(&path)?;
+                self.cwd = path;
+            }
+            "ls" => {
+                let arg = word(&mut args);
+                let path = self.absolute(arg);
+                for e in self.fs()?.list(&path)? {
+                    match e.kind {
+                        Kind::Directory => println!("     <DIR>  {}", e.name),
+                        Kind::Symlink(target) => println!("     <LNK>  {} -> {target}", e.name),
+                        Kind::File => println!("{}  {}", e.size, e.name),
+                    }
+                }
+            }
+            "cat" => {
+                let path = self.absolute(word(&mut args));
+                let data = self.fs()?.read_file(&path)?;
+                for c in String::from_utf8_lossy(&data).chars() {
+                    if c == '\n' || c >= ' ' {
+                        console::put(text::to_cp437(c));
+                    }
+                }
+                if data.last().is_some_and(|&b| b != b'\n') {
+                    print!("\n");
+                }
+            }
+            "sum" => {
+                let path = self.absolute(word(&mut args));
+                let data = self.fs()?.read_file(&path)?;
+                let sum = data.iter().fold(0u32, |s, &b| s.wrapping_add(b as u32));
+                println!("{} bytes, sum {sum}", data.len());
+            }
+            "write" => {
+                let name = word(&mut args);
+                if name.is_empty() {
+                    println!("usage: write <file> <text>");
+                } else {
+                    let path = self.absolute(name);
+                    self.fs()?.write_file(&path, format!("{args}\n").as_bytes())?;
+                }
+            }
+            "cp" => {
+                let (from, to) = (word(&mut args), word(&mut args));
+                if from.is_empty() || to.is_empty() {
+                    println!("usage: cp <from> <to>");
+                } else {
+                    let (from, to) = (self.absolute(from), self.absolute(to));
+                    let data = self.fs()?.read_file(&from)?;
+                    self.fs()?.write_file(&to, &data)?;
+                }
+            }
+            "mkdir" => {
+                let path = self.absolute(word(&mut args));
+                self.fs()?.mkdir(&path)?;
+            }
+            "rm" => {
+                let path = self.absolute(word(&mut args));
+                self.fs()?.remove(&path)?;
+            }
+            _ => println!("unknown command: {command} (try 'help')"),
+        }
+        Ok(())
+    }
+
+    pub fn execute(&mut self, command: &str, args: &str) {
+        if let Err(e) = self.run(command, args) {
+            println!("error: {e}");
+        }
+    }
+}

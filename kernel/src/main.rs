@@ -6,13 +6,19 @@
 
 extern crate alloc;
 
+mod ahci;
 mod block;
 mod console;
 mod cpu;
+mod dma;
 mod efi;
+mod fat32;
+mod files;
 mod fs;
 mod keyboard;
 mod mem;
+mod part;
+mod pci;
 mod serial;
 mod shell;
 mod sync;
@@ -70,6 +76,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     mem::init(unsafe { core::slice::from_raw_parts(map, size) }, descriptor_size);
     console::enable_shadow();
     cpu::sti();
+    ahci::init();
 
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.3 (x86-64, UEFI, Rust) ");
