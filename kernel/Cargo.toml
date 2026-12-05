@@ -1,0 +1,12 @@
+[package]
+name = "derpos"
+version = "0.3.0"
+edition = "2024"
+
+[dependencies]
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+overflow-checks = true

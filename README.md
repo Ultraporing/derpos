@@ -1,16 +1,91 @@
 # DerpOS
-## This is just me testing this book: https://littleosbook.github.io
 
-### Prerequisites:
-- Bochs
-- A GCC compiler, NASM and be able to execute makefiles
-- global-6.4
+An own x86-64 operating system for modern PCs that boots directly via UEFI.
+It is being ported from C to Rust. Goals and status: [ROADMAP.md](ROADMAP.md).
+Branch workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-### Install Prerequisites:
-- On Ubuntu/Debian, run instDepends.sh with sudo
+It started as an experiment with https://littleosbook.github.io; that 32-bit
+GRUB/Bochs version remains in the history (branch `master` up to commit 805f677).
 
-### Features:
-- Can write text to screen, handles line breaks
-- Screen clear to color
-- Console background color
-- More in development
+**Experimental.** Tested in QEMU only. Do not give it write access to disks with
+data you care about.
+
+## Two kernels
+| | Rust (`kernel/`) | C (`src/`, tag `c-reference`) |
+|---|---|---|
+| Role | current development | reference until the port is complete |
+| Build | `kernel\build.bat` | `build.bat` |
+| Run in QEMU | `kernel\run.bat` | `run.bat` |
+
+## Requirements (Windows)
+- QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
+- Rust kernel: [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi`
+- C kernel: Visual Studio or Build Tools with the C++ x64 tools (`cl`, `ml64`, `link`)
+- Test tools: Python 3
+
+## Build and run
+    kernel\run.bat
+
+To attach a test disk (FAT32 and an empty Linux partition):
+
+    python -I tools\mkdisk.py disk.img
+    kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
+
+Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
+
+## Features of the Rust kernel
+- UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
+- Own GDT/TSS, IDT, page tables and stack, local APIC timer
+- Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
+- PS/2 and USB keyboard (German layout), PS/2 and USB mouse
+- A first desktop (`gui`): movable windows, terminal, file browser, text viewer
+- SATA (AHCI), NVMe and USB mass storage (xHCI)
+- GPT and MBR partitions
+- FAT32 read and write (new files need 8.3 names)
+- DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`;
+  see [docs/derpfs.md](docs/derpfs.md)
+- ext4 read and write (`mount <v> -w`; clean ext4 only, results checked with Linux
+  `e2fsck`). It does not use the journal: after a crash during a write, Linux may need a
+  manual `e2fsck`. No new files in large (hash-indexed) directories.
+- NTFS, read-only; NTFS reading also checked with a USB stick written by
+  Windows 10 (compressed files are refused)
+- exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
+  clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
+  identical contents and its drive scan finds no errors
+
+- Library: CRC32, CRC32C, SHA-256, SHA-512, HMAC-SHA256; DEFLATE/zlib/gzip
+  decompression, LZ4 compression and decompression (no encryption ciphers yet)
+
+### Shell commands
+| Command | Purpose |
+|---|---|
+| `help`, `clear`, `echo` | basics |
+| `mem`, `memtest`, `uptime` | memory and time |
+| `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
+| `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
+| `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
+| `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
+| `write <file> <text>`, `cp`, `mkdir`, `rm` | change files |
+| `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
+| `selftest` | known-answer tests of the checksum and compression code |
+| `gui` | start the desktop (Esc returns to text mode) |
+| `int3`, `crash` | test exception handling |
+| `reboot`, `shutdown` | power |
+
+## Limitations of the Rust kernel
+- No multitasking, user mode or programs yet; a running command freezes the desktop
+- No USB hubs, hot plug or key repeat
+- One mounted volume at a time; disks with 4 KiB sectors show no partitions
+- Everything runs in kernel mode with one identity map; no ACPI, one CPU core, no block cache
+- Secure Boot must be off
+
+## Testing
+    python -I tools\regress.py build-rs <empty work dir> [linuxwin.img]
+
+Boots headless in QEMU and checks the shell, timer, selftest, DerpFS and FAT32 on AHCI, NVMe and
+USB. The optional image is a disk with an NTFS and an ext4 partition created by
+real Windows/Linux tools; it is not part of the repository.
+
+## Font
+`src/font.h` and `kernel/src/font8x16.bin` come from SeaVGABIOS (LGPL), extracted
+with `tools/mkfont.py`.

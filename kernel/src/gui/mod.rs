@@ -1,0 +1,388 @@
+//! The desktop (shell command `gui`): windows, taskbar, mouse cursor. The
+//! kernel is single-tasking, so this is one polling event loop; a command typed
+//! in the terminal window blocks it until it finishes.
+
+mod browser;
+mod draw;
+pub mod mouse;
+mod terminal;
+
+use crate::files::Files;
+use crate::{console, cpu, efi, keyboard, print, println, serial, shell, text, usb};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use browser::{Browser, Viewer};
+use core::sync::atomic::{AtomicBool, Ordering};
+use draw::{BLACK, Canvas, Rect, WHITE};
+use terminal::Terminal;
+
+const TITLE: i32 = 22;
+const TASKBAR: i32 = 30;
+const MENU: [&str; 3] = ["Terminal", "Files", "Text mode"];
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, PartialEq)]
+enum App {
+    Terminal,
+    Files,
+    Viewer,
+}
+
+struct Window {
+    app: App,
+    frame: Rect,
+}
+
+impl Window {
+    fn title_bar(&self) -> Rect {
+        Rect::new(self.frame.x + 2, self.frame.y + 2, self.frame.w - 4, TITLE)
+    }
+
+    fn close_button(&self) -> Rect {
+        Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
+    }
+
+    fn content(&self) -> Rect {
+        Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, self.frame.h - 4 - TITLE)
+    }
+}
+
+struct Desktop<'a> {
+    canvas: Canvas,
+    files: &'a mut Files,
+    runtime: &'a efi::RuntimeServices,
+    windows: Vec<Window>, // back to front; the last one has the keyboard
+    terminal: Terminal,
+    line: String, // command being typed
+    browser: Browser,
+    viewer: Option<Viewer>,
+    x: i32,
+    y: i32,
+    left: bool,
+    drag: Option<(i32, i32)>, // pointer offset in the top window's frame
+    menu: bool,
+    quit: bool,
+}
+
+impl Desktop<'_> {
+    /// Opens a window, or raises it if it is open.
+    fn open(&mut self, app: App) {
+        self.drag = None;
+        if let Some(i) = self.windows.iter().position(|w| w.app == app) {
+            let window = self.windows.remove(i);
+            self.windows.push(window);
+            return;
+        }
+        let (width, height) = (self.canvas.width, self.canvas.height - TASKBAR);
+        let (x, y, w, h) = match app {
+            App::Terminal => (40, 40, 652, 412),
+            App::Files => (width - 520, 90, 480, 360),
+            App::Viewer => (220, 180, 560, 360),
+        };
+        let (w, h) = (w.min(width), h.min(height));
+        let frame = Rect::new(x.clamp(0, width - w), y.clamp(0, height - h), w, h);
+        self.windows.push(Window { app, frame });
+        if app == App::Files {
+            self.browser.refresh(self.files);
+        }
+    }
+
+    fn title(&self, app: App) -> &str {
+        match app {
+            App::Terminal => "Terminal",
+            App::Files => "Files",
+            App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| &v.name),
+        }
+    }
+
+    /// Moves what the kernel printed into the terminal window.
+    fn collect_output(&mut self) -> bool {
+        let output = console::take_capture();
+        for &byte in &output {
+            self.terminal.feed(byte);
+        }
+        !output.is_empty()
+    }
+
+    fn type_in_terminal(&mut self, c: u8) {
+        match c {
+            b'\r' | b'\n' => {
+                console::put(b'\n');
+                let line = core::mem::take(&mut self.line);
+                self.collect_output();
+                self.render(); // the command may take a while
+                shell::execute(&line, self.runtime, self.files);
+                print!("derp> ");
+                if self.windows.iter().any(|w| w.app == App::Files) {
+                    self.browser.refresh(self.files);
+                }
+            }
+            8 | 127 => {
+                if self.line.pop().is_some() {
+                    console::put(8);
+                }
+            }
+            c if c >= 32 && self.line.len() < 200 => {
+                self.line.push(text::from_cp437(c));
+                console::put(c);
+            }
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, c: u8) {
+        if c == 0x1B {
+            self.quit = true;
+            return;
+        }
+        let Some(window) = self.windows.last() else { return };
+        let content = window.content();
+        match window.app {
+            App::Terminal => self.type_in_terminal(c),
+            App::Files if c == 8 => self.browser.up(self.files),
+            App::Files => {}
+            App::Viewer => {
+                if let Some(v) = &mut self.viewer
+                    && (c == b' ' || c == 8)
+                {
+                    v.scroll(content, c == b' ');
+                }
+            }
+        }
+    }
+
+    fn menu_button(&self) -> Rect {
+        Rect::new(3, self.canvas.height - TASKBAR + 3, 72, TASKBAR - 6)
+    }
+
+    fn menu_entry(&self, n: usize) -> Rect {
+        let top = self.canvas.height - TASKBAR - MENU.len() as i32 * 26;
+        Rect::new(3, top + n as i32 * 26, 140, 26)
+    }
+
+    /// Taskbar buttons of the open windows, in a fixed order.
+    fn task_buttons(&self) -> Vec<(App, Rect)> {
+        [App::Terminal, App::Files, App::Viewer]
+            .into_iter()
+            .filter(|&app| self.windows.iter().any(|w| w.app == app))
+            .enumerate()
+            .map(|(n, app)| (app, Rect::new(84 + n as i32 * 124, self.canvas.height - TASKBAR + 3, 120, TASKBAR - 6)))
+            .collect()
+    }
+
+    /// The left button went down at the pointer.
+    fn press(&mut self) {
+        let (x, y) = (self.x, self.y);
+        if core::mem::take(&mut self.menu) {
+            match (0..MENU.len()).find(|&n| self.menu_entry(n).contains(x, y)) {
+                Some(0) => self.open(App::Terminal),
+                Some(1) => self.open(App::Files),
+                Some(_) => self.quit = true,
+                None => {} // closes the menu
+            }
+            return;
+        }
+        if y >= self.canvas.height - TASKBAR {
+            if self.menu_button().contains(x, y) {
+                self.menu = true;
+            } else if let Some((app, _)) = self.task_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
+                self.open(app);
+            }
+            return;
+        }
+        let Some(i) = self.windows.iter().rposition(|w| w.frame.contains(x, y)) else { return };
+        let window = self.windows.remove(i);
+        if window.close_button().contains(x, y) {
+            if window.app == App::Viewer {
+                self.viewer = None;
+            }
+            return;
+        }
+        let (app, content) = (window.app, window.content());
+        if window.title_bar().contains(x, y) {
+            self.drag = Some((x - window.frame.x, y - window.frame.y));
+        }
+        self.windows.push(window);
+        if !content.contains(x, y) {
+            return;
+        }
+        match app {
+            App::Terminal => {}
+            App::Files => {
+                self.collect_output();
+                let viewer = self.browser.click(self.files, content, x, y);
+                // mounting from the browser prints: keep it off the prompt line
+                // and show the prompt and the typed text again
+                let output = console::take_capture();
+                if !output.is_empty() {
+                    self.terminal.feed(b'\n');
+                    output.into_iter().for_each(|byte| self.terminal.feed(byte));
+                    // not via the console: serial has had its prompt already
+                    for c in "derp> ".chars().chain(self.line.chars()) {
+                        self.terminal.feed(text::to_cp437(c));
+                    }
+                }
+                if let Some(viewer) = viewer {
+                    // a new file replaces the one shown
+                    self.viewer = Some(viewer);
+                    self.open(App::Viewer);
+                }
+            }
+            App::Viewer => {
+                if let Some(v) = &mut self.viewer {
+                    v.click(content, x, y);
+                }
+            }
+        }
+    }
+
+    fn pointer(&mut self, event: mouse::Event) {
+        self.x = (self.x + event.dx).clamp(0, self.canvas.width - 1);
+        self.y = (self.y + event.dy).clamp(0, self.canvas.height - 1);
+        let was_down = core::mem::replace(&mut self.left, event.left);
+        if event.left && !was_down {
+            self.press();
+        }
+        if !event.left {
+            self.drag = None;
+        }
+        if let (Some((ox, oy)), Some(window)) = (self.drag, self.windows.last_mut()) {
+            // part of the title bar must stay reachable
+            window.frame.x = (self.x - ox).clamp(60 - window.frame.w, self.canvas.width - 60);
+            window.frame.y = (self.y - oy).clamp(0, self.canvas.height - TASKBAR - TITLE);
+        }
+    }
+
+    fn render(&mut self) {
+        let (width, height) = (self.canvas.width, self.canvas.height);
+        self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.3", 10, 0x9CC0D8);
+        for (n, window) in self.windows.iter().enumerate() {
+            let focused = n + 1 == self.windows.len();
+            let title = String::from(self.title(window.app));
+            let canvas = &mut self.canvas;
+            canvas.fill(window.frame, 0xC0C0C0);
+            canvas.frame(window.frame, 0x202020);
+            canvas.fill(window.title_bar(), if focused { 0x1C3F94 } else { 0x707880 });
+            canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 36) / 8, WHITE);
+            canvas.button(window.close_button(), "x", 0xE08080);
+            let content = window.content();
+            match window.app {
+                App::Terminal => self.terminal.draw(canvas, content),
+                App::Files => self.browser.draw(canvas, content),
+                App::Viewer => {
+                    if let Some(v) = &self.viewer {
+                        v.draw(canvas, content);
+                    }
+                }
+            }
+        }
+
+        let bar = Rect::new(0, height - TASKBAR, width, TASKBAR);
+        self.canvas.fill(bar, 0xC0C0C0);
+        self.canvas.fill(Rect::new(0, bar.y, width, 1), WHITE);
+        let button = self.menu_button();
+        self.canvas.button(button, "DerpOS", if self.menu { 0x90A8D0 } else { 0xE0E0E0 });
+        let top = self.windows.last().map(|w| w.app);
+        for (app, r) in self.task_buttons() {
+            let color = if top == Some(app) { 0x90A8D0 } else { 0xE0E0E0 };
+            let title = String::from(self.title(app));
+            self.canvas.button(r, &title, color);
+        }
+        let seconds = cpu::ticks() / cpu::TIMER_HZ;
+        let status = format!("Esc: text mode   up {}:{:02}", seconds / 60, seconds % 60);
+        self.canvas.label(width - 8 - status.len() as i32 * 8, bar.y + 7, &status, 40, BLACK);
+
+        if self.menu {
+            for (n, name) in MENU.iter().enumerate() {
+                let r = self.menu_entry(n);
+                let hover = r.contains(self.x, self.y);
+                self.canvas.button(r, name, if hover { 0x90A8D0 } else { 0xE8E8E8 });
+            }
+        }
+        self.canvas.cursor(self.x, self.y);
+        self.canvas.present();
+    }
+
+    fn run(&mut self) {
+        let (mut second, mut last_input) = (u64::MAX, 0);
+        while !self.quit {
+            let mut input = false;
+            while let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
+                self.key(c);
+                input = true;
+                if self.quit {
+                    return;
+                }
+            }
+            // bounded, so that a mouse that never pauses cannot stop redraws
+            for _ in 0..64 {
+                keyboard::poll();
+                let Some(event) = mouse::get().or_else(usb::get_mouse) else { break };
+                self.pointer(event);
+                input = true;
+            }
+            let output = self.collect_output();
+            let now = cpu::ticks();
+            if input {
+                last_input = now;
+            }
+            if input || output || now / cpu::TIMER_HZ != second {
+                second = now / cpu::TIMER_HZ;
+                self.render();
+            } else if now - last_input < cpu::TIMER_HZ / 5 {
+                // The PS/2 controller holds one byte: keep draining while the
+                // mouse moves instead of sleeping until the next tick.
+                core::hint::spin_loop();
+            } else {
+                cpu::halt();
+            }
+        }
+    }
+}
+
+/// Runs the desktop until Esc or the menu's "Text mode".
+pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
+    if ACTIVE.swap(true, Ordering::Relaxed) {
+        println!("the desktop is already running (Esc leaves it)");
+        return;
+    }
+    match console::framebuffer() {
+        Some((fb, width, height, stride, bgr)) if width >= 640 && height >= 480 => {
+            let ps2 = mouse::enable();
+            while usb::get_mouse().is_some() {} // movement from before
+            console::start_capture();
+            let mut desktop = Desktop {
+                canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
+                files,
+                runtime,
+                windows: Vec::new(),
+                terminal: Terminal::new(),
+                line: String::new(),
+                browser: Browser::new(),
+                viewer: None,
+                x: width as i32 / 2,
+                y: height as i32 / 2,
+                left: false,
+                drag: None,
+                menu: false,
+                quit: false,
+            };
+            println!("DerpOS terminal. Type 'help'. Esc returns to text mode.");
+            if !ps2 && !usb::has_mouse() {
+                println!("no mouse found");
+            }
+            print!("derp> ");
+            desktop.open(App::Files);
+            desktop.open(App::Terminal);
+            desktop.run();
+            mouse::disable();
+            console::end_capture();
+            println!("back in text mode");
+        }
+        _ => println!("gui: needs a framebuffer of at least 640x480"),
+    }
+    ACTIVE.store(false, Ordering::Relaxed);
+}
