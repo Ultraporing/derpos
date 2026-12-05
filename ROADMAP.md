@@ -19,7 +19,7 @@ Shell commands and output formats stay identical.
 | PS/2 keyboard | done | done (polled) |
 | ACPI, IOAPIC, own page tables, reclaim firmware memory | partly verified | open |
 | PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |
-| USB keyboard and storage | done (hubs unfinished) | open |
+| USB keyboard and storage (no hubs, hot plug, key repeat) | done | done |
 | GPT/MBR, FAT32 | done | done |
 | ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images |
 | DerpFS | smoke-tested | open |

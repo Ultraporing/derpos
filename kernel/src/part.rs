@@ -130,7 +130,7 @@ pub fn scan() -> Vec<Volume> {
 pub fn list(volumes: &[Volume]) {
     let devices = block::devices();
     if devices.is_empty() {
-        println!("no disks found (SATA and NVMe are supported)");
+        println!("no disks found (SATA, NVMe and USB are supported)");
     }
     for (n, d) in devices.iter().enumerate() {
         println!("d{n}  {} MiB", d.sector_count() * d.sector_size() as u64 >> 20);

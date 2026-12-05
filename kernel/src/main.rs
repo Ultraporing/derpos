@@ -26,6 +26,7 @@ mod serial;
 mod shell;
 mod sync;
 mod text;
+mod usb;
 
 use core::ptr::null_mut;
 
@@ -81,6 +82,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     cpu::sti();
     ahci::init();
     nvme::init();
+    usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.3 (x86-64, UEFI, Rust) ");

@@ -27,6 +27,11 @@ impl Function {
         outl(0xCFC, value);
     }
 
+    /// bus, device, function
+    pub fn location(self) -> (u32, u32, u32) {
+        (self.0 >> 16 & 0xFF, self.0 >> 11 & 31, self.0 >> 8 & 7)
+    }
+
     /// class, subclass and programming interface
     pub fn class(self) -> u32 {
         self.read(8) >> 8

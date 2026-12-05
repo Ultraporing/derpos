@@ -1,14 +1,14 @@
 //! The interactive shell. Input comes from PS/2 or COM1 as CP437 bytes.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{cpu, efi, keyboard, mem, print, println, serial, text};
+use crate::{cpu, efi, keyboard, mem, print, println, serial, text, usb};
 use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 fn read_char() -> u8 {
     loop {
-        if let Some(c) = keyboard::get().or_else(serial::get) {
+        if let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
             return c;
         }
         cpu::halt(); // woken at the latest by the next timer tick
@@ -59,6 +59,7 @@ crash     trigger an invalid opcode (halts)
 reboot    restart the machine
 shutdown  power off
 lspci     PCI devices
+lsusb     USB devices
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 ls cd pwd cat sum cp mkdir rm, write <file> <text>";
@@ -67,6 +68,7 @@ fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
     match command {
         "" => {}
+        "lsusb" => usb::list(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),
         "echo" => println!("{args}"),
