@@ -1,5 +1,7 @@
 # DerpOS
 
+[![ci](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml)
+
 An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
 UEFI. Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -9,6 +11,12 @@ GRUB/Bochs version remains in the history (branch `master` up to commit 805f677)
 
 **Experimental.** Tested in QEMU only. Do not give it write access to disks with
 data you care about.
+
+| Desktop | Text mode |
+|---|---|
+| ![Desktop with terminal, file browser and viewer](docs/screenshots/desktop.png) | ![Shell with an ext4 volume mounted](docs/screenshots/terminal.png) |
+
+More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)

@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.4.0 - 2026-12-06
+- All CPU cores, preemptive kernel threads; the desktop stays usable during commands
+- Own page tables with explicit cache types, heap over all RAM, ACPI
+- ext4: entries in hashed directories; block cache
+- The C kernel is removed (tag `c-reference`)
+- Continuous integration, including a macOS reference run
+
+## 0.3.0 - 2026-12-05
+- First milestone of the Rust kernel: UEFI boot, shell, SATA/NVMe/USB, FAT32,
+  exFAT, ext4, NTFS (read), DerpFS, checksums and compression, first desktop
