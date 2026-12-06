@@ -118,6 +118,11 @@ jobs:
           ntfscp fs.img small small.bin
           ntfscp fs.img old gone1.bin
           ntfscp fs.img small gone2.txt
+          # DerpOS cannot grow the MFT yet: Linux grows it with files and frees the records again
+          mkdir mnt
+          sudo mount -t ntfs-3g -o loop fs.img mnt
+          sudo sh -c 'for i in $(seq 1 320); do : > mnt/pad_$i; done; rm mnt/pad_*'
+          sudo umount mnt
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           # enough new files to split directory indexes: a folder that had only a root in its file record, and the volume's root
           steps=()
