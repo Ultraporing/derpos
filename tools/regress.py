@@ -153,11 +153,13 @@ for kind, args in attach.items():
           "written by DerpOS" in o[8] and "Hello from FAT32!" in o[9] and "overwritten" in o[10]
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
-    if kind == "nvme":
-        # completions arrive as MSI-X interrupts (QEMU's NVMe has them), none is lost to a timeout
+    if kind in ("nvme", "ahci"):
+        # completions arrive as MSI-X (NVMe) or MSI (AHCI) interrupts, none is lost to a timeout
         import re as _re
-        count = _re.search(r"vector 0x40: (\d+) interrupts", o[12])
-        check("nvme: completion interrupts arrive", count is not None and int(count.group(1)) > 10)
+        # q35 has an AHCI controller of its own that takes a vector too: the busiest vector counts
+        counts = [int(n) for n in _re.findall(r"vector 0x[0-9a-f]+: (\d+) interrupts", o[12])]
+        count = max(counts, default=0)
+        check(f"{kind}: completion interrupts arrive", count > 10)
 
 # the programs and the demo stick the file and sound tests use
 demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "demo")
