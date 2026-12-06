@@ -291,6 +291,17 @@ check("system survives", "alive" in o[7])
 ot2 = boot(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"], ["dhcp", f"twoconn 10.0.2.2:{web_port} /big.txt"])
 check("two TCP connections at once", "two connections:" in ot2[1] and len(set(ot2[1].split("two connections:")[1].split(" bytes")[0].strip().split(" and "))) == 1 and "twoconn:" not in ot2[1])
 
+# the desktop's text editor: open a file with the mouse, type, save with Ctrl+S
+dwork = os.path.join(work, "editor")
+shutil.rmtree(dwork, ignore_errors=True)
+os.makedirs(dwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", dwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1", "click", "wait:1",
+                    "key:end", "key:shift-1", "key:home", "key:a", "key:b", "key:ctrl-s", "wait:1", "key:esc", "wait:1", "cmd:cat note.txt", "expect:abhello!"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop editor edits and saves a file", r.returncode == 0)
+
 o = boot([], ["selftest"])
 check("checksum, compression and TLS crypto selftest", "selftest: 44 of 44 passed" in o[0])
 

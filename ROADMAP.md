@@ -33,7 +33,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 ## Next
 1. More system calls (files, memory), kernel moved to the high half so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
-2. GUI: first version done (mouse, windows, terminal, file browser, text viewer);
+2. GUI: first version done (mouse, windows, terminal, file browser, text editor);
    open: resizing, several terminals, scrolling, renaming, drag and drop
 
 ## Interop with installed operating systems
