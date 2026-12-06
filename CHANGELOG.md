@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `fetch <url> [file]`: downloads over http or https into a file, follows redirects, handles chunked answers and checks the length; shared web code in `web.rs`
 
 ## 0.11.0
 - Network: driver for virtio-net (modern PCI interface; QEMU `virtio-net-pci`, KVM, most clouds) next to the e1000; `net` shows which card is used

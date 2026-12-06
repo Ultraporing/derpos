@@ -142,42 +142,7 @@ fn threadtest() {
     );
 }
 
-/// The connection of one web request: plain or inside TLS.
-enum Link {
-    Plain(net::Socket),
-    Tls(crate::tls::Session),
-}
-
-impl Link {
-    fn open(secure: bool, name: &str, ip: net::Ip, port: u16) -> Result<Link, String> {
-        if secure {
-            crate::tls::connect(name, ip, port).map(Link::Tls)
-        } else {
-            net::tcp_connect(ip, port).map(Link::Plain).map_err(String::from)
-        }
-    }
-
-    fn send(&mut self, data: &[u8]) -> Result<(), String> {
-        match self {
-            Link::Plain(socket) => net::tcp_send(*socket, data).map_err(String::from),
-            Link::Tls(session) => session.send(data),
-        }
-    }
-
-    fn receive(&mut self) -> Result<Option<Vec<u8>>, String> {
-        match self {
-            Link::Plain(socket) => net::tcp_receive(*socket, 5000).map_err(String::from),
-            Link::Tls(session) => session.receive(5000),
-        }
-    }
-
-    fn close(self) {
-        match self {
-            Link::Plain(socket) => net::tcp_close(socket),
-            Link::Tls(session) => session.close(),
-        }
-    }
-}
+use crate::web::Link;
 
 /// `http` and `https <[name@]host[:port]> [path]`: one request, the answer printed.
 /// With `name@address` the connection goes to the address and the certificate must be for the name.
@@ -273,6 +238,30 @@ Connection: close
     }
 }
 
+/// `fetch <url> [file]`: downloads a file over http or https into a file.
+fn fetch(args: &str, files: &mut Files) {
+    let mut words = args.split_whitespace();
+    let Some(address) = words.next() else {
+        println!("usage: fetch <http(s)://host/path> [file]");
+        return;
+    };
+    let name = match words.next() {
+        Some(n) => String::from(n),
+        None => {
+            let last = address.split('#').next().unwrap_or("").split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("");
+            if last.is_empty() || last.contains(':') { String::from("index.html") } else { String::from(last) }
+        }
+    };
+    println!("fetching {address} ...");
+    match crate::web::fetch(address, 64 << 20) {
+        Ok(data) => match files.write(&name, &data) {
+            Ok(()) => println!("{} bytes saved to {name}", data.len()),
+            Err(e) => println!("fetch: got {} bytes but cannot save them: {e}", data.len()),
+        },
+        Err(e) => println!("fetch: {e}"),
+    }
+}
+
 /// `ping <a.b.c.d>`: four echo requests.
 fn ping(args: &str) {
     let name = args.trim();
@@ -352,6 +341,7 @@ net       network card and address
 ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page
 https <[name@]host[:port]> [path]  the same over TLS 1.3, the certificate is checked
+fetch <url> [file]  download over http or https into a file (follows redirects)
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
 sound     the sound card; beep [hz] [ms], play <file.wav>
@@ -396,6 +386,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         },
         "http" => http(args, false),
         "https" => http(args, true),
+        "fetch" => fetch(args, files),
         "twoconn" => two_connections(args),
         "trust" => match args.trim() {
             "" => println!("{} trusted root certificates (built in and added)", crate::tls::root_count()),
