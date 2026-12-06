@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: a click on the selected `.exe` or `.elf` file in the file browser runs it in the topmost terminal (as `run <path>`), so Windows and Linux programs start without typing
 - Windows programs get check boxes (BUTTON with BS_CHECKBOX or BS_AUTOCHECKBOX: a click toggles, `WM_COMMAND` goes to the parent, `BM_GETCHECK`/`BM_SETCHECK` through `SendMessage`, `IsDlgButtonChecked`, `CheckDlgButton`). Radio buttons, list boxes and menus are still missing
 - Windows programs get EDIT controls (one line): a click gives the focus, typed text and backspace edit it, the parent gets `EN_CHANGE` through `WM_COMMAND`, and `GetWindowText`/`GetWindowTextLength` read the text. Check boxes, list boxes and menus are still missing
 - Windows programs get child controls: `CreateWindowEx` with the classes BUTTON and STATIC and a parent window makes a button or a text that the desktop draws; a click on a button reaches the parent as `WM_COMMAND` (`GetDlgItem`, `SetWindowText` on a control work). EDIT, check boxes, list boxes and menus are not there yet

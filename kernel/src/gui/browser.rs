@@ -65,6 +65,7 @@ pub struct Browser {
     clipboard: Option<String>,   // the path that Copy took
     renaming: Option<(String, String)>, // path being renamed, the new name typed so far
     grabbed: Option<usize>,      // the row the mouse button went down on
+    pub launch: Option<String>, // a program the user opened: the desktop runs it in a terminal
     open_on_release: bool,       // it was already selected: a click without dragging opens it
 }
 
@@ -82,6 +83,7 @@ impl Browser {
             clipboard: None,
             renaming: None,
             grabbed: None,
+            launch: None,
             open_on_release: false,
         }
     }
@@ -330,6 +332,10 @@ impl Browser {
                 self.refresh(files);
             }
             Kind::Symlink(_) => self.status = String::from("symbolic links are not followed"),
+            Kind::File if { let n = entry.name.to_ascii_lowercase(); n.ends_with(".exe") || n.ends_with(".elf") } => {
+                self.status = format!("running {}", entry.name);
+                self.launch = Some(path);
+            }
             Kind::File if entry.size > VIEW_LIMIT => self.status = String::from("file too large to view"),
             Kind::File => match files.read(&path) {
                 Ok(data) => {

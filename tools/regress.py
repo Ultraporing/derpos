@@ -357,6 +357,14 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
 check("desktop: a second terminal window", r.returncode == 0)
 om = boot(["-smp", "16", "-m", "16384"], ["mem", "cpus", "memtest", "threadtest"])
 check("16 CPUs and 16 GiB are used", "free of 16" in om[0] and "CPU 15: APIC id 15" in om[1] and "memtest: OK" in om[2] and "16 CPU(s) used" in om[3])
+lwork = os.path.join(work, "gui-launch")
+shutil.rmtree(lwork, ignore_errors=True)
+os.makedirs(lwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", lwork, "--disk", udisk, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46102",
+                    "cmd:mount d0p1", "type:gui", "wait:2", "move:850,390", "click", "wait:1", "click", "wait:3", "expect:Hello from Rust std on Windows"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: opening a program in the file browser runs it", r.returncode == 0)
 gwork = os.path.join(work, "gui-win")
 shutil.rmtree(gwork, ignore_errors=True)
 os.makedirs(gwork)

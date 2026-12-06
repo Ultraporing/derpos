@@ -308,6 +308,18 @@ impl Desktop<'_> {
         }
     }
 
+    /// A program opened in the file browser runs in the topmost terminal, as if its path was typed after `run`.
+    fn launch_program(&mut self) {
+        let Some(path) = self.browser.launch.take() else { return };
+        let terminal = self.windows.iter().rev().find_map(|w| if let App::Terminal(n) = w.app { Some(n) } else { None });
+        if let Some(n) = terminal {
+            for c in alloc::format!("run \"{path}\"
+").chars() {
+                self.type_in_terminal(n, c);
+            }
+        }
+    }
+
     /// Opens a window for every program window that appeared and closes the ones that are gone.
     fn sync_native(&mut self) {
         self.natives = native::list();
@@ -437,6 +449,7 @@ impl Desktop<'_> {
                     self.viewer = Some(viewer);
                     self.open(App::Viewer);
                 }
+                self.launch_program();
             }
             App::Viewer => {
                 if let Some(v) = &mut self.viewer {
@@ -459,6 +472,7 @@ impl Desktop<'_> {
             self.viewer = Some(viewer);
             self.open(App::Viewer);
         }
+        self.launch_program();
     }
 
     fn pointer(&mut self, event: mouse::Event) {
