@@ -115,7 +115,7 @@ impl Xfs {
     }
 
     /// Writes bytes at any position: the sectors around them are read and written back.
-    fn write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+    fn write_raw(&self, offset: u64, data: &[u8]) -> Result<()> {
         let first = offset / 512;
         let skip = (offset % 512) as usize;
         let sectors = (skip + data.len()).div_ceil(512);
@@ -209,7 +209,7 @@ impl Xfs {
             let crc = crate::crc32c::crc32c(&raw);
             raw[100..104].copy_from_slice(&crc.to_le_bytes());
         }
-        self.write_at(offset, &raw)
+        self.write_raw(offset, &raw)
     }
 
     fn decode_extent(record: &[u8]) -> Result<Extent> {
@@ -472,7 +472,7 @@ impl FileSystem for Xfs {
             let mut buffer = alloc::vec![0u8; length];
             let n = length.min(data.len() - at);
             buffer[..n].copy_from_slice(&data[at..at + n]);
-            self.write_at(self.block_offset(block)?, &buffer)?;
+            self.write_raw(self.block_offset(block)?, &buffer)?;
             at += n;
         }
         self.set_size(inode.number, data.len() as u64)

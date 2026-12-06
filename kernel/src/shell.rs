@@ -362,6 +362,9 @@ shutdown  power off
 secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
 irq       device interrupts per vector
+peek      peek <file> <offset> [length]: hex dump of a range
+poke      poke <file> <offset> <text>: write text inside a file
+truncate  truncate <file> <length>: cut or extend a file
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
 lsusb     USB devices

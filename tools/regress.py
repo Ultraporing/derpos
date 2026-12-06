@@ -202,6 +202,11 @@ check("touch, wc and head", "t.txt" in o[14] and "1 lines, 1 words, 4 bytes" in 
 check("rm -r removes folders", "<DIR>" not in o[14])
 check("rm -r / is refused", "refusing" in o[15])
 
+# positional access: read a range, write inside a file, grow it with a gap, cut it
+o = boot([], ["mount d0p1 -w", "write range.txt 0123456789", "peek range.txt 2 5", "poke range.txt 3 ABC", "cat range.txt",
+              "poke range.txt 14 Z", "stat range.txt", "truncate range.txt 4", "cat range.txt", "stat range.txt"])
+check("positional I/O (peek, poke, truncate)", "23456" in o[2] and "012ABC6789" in o[4] and "file, 15 bytes" in o[6] and "012A" in o[8] and "file, 4 bytes" in o[9])
+
 # long names on FAT32: created, listed, read back after a remount, removed
 o = boot(["-drive", "format=raw,file=early.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
          ["mount d0p1 -w", "write MixedCase.txt one", "mkdir Dokumente_und_Bilder", "write Dokumente_und_Bilder/Datei_äöü_€.txt two",
