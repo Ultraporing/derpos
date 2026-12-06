@@ -152,8 +152,8 @@ jobs:
           ntfsls -l after.img | grep -E " 3000 .* shrink.bin"
           ntfsls -l after.img | grep -E " 61000 .* grow.bin"
           # the grown indexes: ntfs-3g finds the files through the B+trees, and a checker walks the trees
-          test "$(ntfsls after.img newdir | grep -c file_with_a_rather_long_name_)" = 200
-          test "$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_)" = 80
+          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 200
+          n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 80
           for i in 1 100 200; do ntfscat after.img "newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt" | cmp - small; done
           for i in 1 40 80; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
           python3 -I "$GITHUB_WORKSPACE/tools/ntfs_check.py" after.img 0 newdir inside.txt
