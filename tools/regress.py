@@ -114,6 +114,16 @@ for kind, args in attach.items():
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
 
+# file commands on a FAT32 volume: recursive copy, move into a folder, recursive remove
+o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+         ["mount d0p1 -w", "mkdir a", "write a/x.txt one", "mkdir a/b", "write a/b/y.txt two", "cp -r a c", "cat c/b/y.txt",
+          "mv hello.txt c", "ls c", "touch t.txt", "wc a/x.txt", "head -1 a/b/y.txt", "rm -r a", "rm -r c", "ls", "rm -r /"])
+check("cp -r copies a folder tree", "two" in o[6])
+check("mv moves a file into a folder", "hello.txt" in o[8] and "hello.txt" not in o[14].lower())
+check("touch, wc and head", "t.txt" in o[14] and "1 lines, 1 words, 4 bytes" in o[10] and "two" in o[11])
+check("rm -r removes folders", "<DIR>" not in o[14])
+check("rm -r / is refused", "refusing" in o[15])
+
 # command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
 o = boot([], ["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"])
 check("Up recalls the last command", o[2].count("second") == 2)
