@@ -24,6 +24,27 @@ fn main() {
             Ok(m) => println!("{} is {} bytes", args[2], m.len()),
             Err(e) => println!("{}: {e}", args[2]),
         },
+        Some("threads") => {
+            use std::sync::{Arc, Mutex, mpsc};
+            let total = Arc::new(Mutex::new(0u64));
+            let (tx, rx) = mpsc::channel();
+            let workers: Vec<_> = (0..4u64)
+                .map(|n| {
+                    let (total, tx) = (total.clone(), tx.clone());
+                    std::thread::spawn(move || {
+                        let part: u64 = (n * 1000 + 1..=n * 1000 + 1000).sum();
+                        *total.lock().unwrap() += part;
+                        tx.send(n).unwrap();
+                        part
+                    })
+                })
+                .collect();
+            drop(tx);
+            let joined: u64 = workers.into_iter().map(|w| w.join().unwrap()).sum();
+            let mut seen: Vec<u64> = rx.iter().collect();
+            seen.sort();
+            println!("threads: total {} joined {} seen {:?}", total.lock().unwrap(), joined, seen);
+        }
         _ => {
             let v: Vec<u64> = (1..=10).collect();
             let s: u64 = v.iter().sum();

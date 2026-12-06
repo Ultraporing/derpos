@@ -126,6 +126,14 @@ const USER_CODE: u64 = 0x33; // as on Linux
 const USER_DATA: u64 = 0x2B;
 
 impl Frame {
+    /// The registers of a new thread made by `clone`: the same, except that it
+    /// gets its own stack and sees 0 as the result of the system call.
+    pub fn thread_copy(&self, stack: u64) -> Frame {
+        let mut saved = self.saved;
+        saved[14] = 0;
+        Frame { saved, vector: 0, error: 0, rip: self.rip, cs: self.cs, rflags: self.rflags, rsp: stack, ss: self.ss }
+    }
+
     /// A thread that starts in user mode.
     pub fn user(entry: u64, stack: u64) -> Frame {
         Frame { saved: [0; 15], vector: 0, error: 0, rip: entry, cs: USER_CODE, rflags: 0x202, rsp: stack, ss: USER_DATA }

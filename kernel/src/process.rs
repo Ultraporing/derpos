@@ -97,7 +97,37 @@ struct Shared {
     response: Lock<Option<Response>>,
     input: Lock<Vec<u8>>, // finished lines the program has not read yet
     input_end: AtomicBool,
+    busy: AtomicBool,           // the process is inside a system call: one thread at a time
+    exiting: AtomicBool,        // the whole program is ending
+    live: AtomicU32,            // threads that have not ended
+    threads: Lock<Vec<task::Handle>>, // all but the first
 }
+
+impl Shared {
+    fn lock(&self) {
+        while self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            task::yield_now();
+        }
+    }
+
+    fn unlock(&self) {
+        self.busy.store(false, Ordering::Release);
+    }
+}
+
+/// Threads waiting in `futex`.
+struct Waiter {
+    process: u32,
+    address: u64,
+    ticket: u64,
+    woken: bool,
+}
+
+static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());
+const EAGAIN: i64 = -11;
+const EINTR: i64 = -4;
+const ETIMEDOUT: i64 = -110;
+const THREAD_LIMIT: u32 = 16;
 
 fn page_layout() -> Layout {
     Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
@@ -470,6 +500,138 @@ impl Process {
     }
 
     /// Standard input: waits for a line typed in the terminal.
+    /// Lets the other threads of the program run for a moment.
+    fn sleep_unlocked(&self) {
+        self.shared.unlock();
+        task::sleep(1);
+        self.shared.lock();
+    }
+
+    /// Wakes up to `count` threads waiting at `address`.
+    fn futex_wake(&self, address: u64, count: u64) -> i64 {
+        let mut woken = 0;
+        for waiter in FUTEX.lock().iter_mut().filter(|w| w.process == self.id && w.address == address && !w.woken) {
+            if woken >= count {
+                break;
+            }
+            waiter.woken = true;
+            woken += 1;
+        }
+        woken as i64
+    }
+
+    /// futex wait: sleeps while the word at `address` still has the value `expected`.
+    /// `timeout` is a user pointer to a timespec or 0; `absolute` says what it means.
+    fn futex_wait(&mut self, address: u64, expected: u64, timeout: u64, absolute: bool, realtime: bool) -> i64 {
+        if address % 4 != 0 || !self.accessible(address, 4, false) {
+            return EFAULT;
+        }
+        if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+            return EAGAIN;
+        }
+        let mut deadline = None;
+        if timeout != 0 {
+            if !self.accessible(timeout, 16, false) {
+                return EFAULT;
+            }
+            let [seconds, nanoseconds] = unsafe { (timeout as *const [u64; 2]).read_unaligned() };
+            let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ) + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+            deadline = Some(if !absolute {
+                cpu::ticks() + ticks
+            } else if realtime {
+                cpu::ticks() + ticks.saturating_sub(crate::clock::unix_time().saturating_mul(cpu::TIMER_HZ))
+            } else {
+                ticks
+            });
+        }
+        static TICKET: AtomicU32 = AtomicU32::new(1);
+        let ticket = TICKET.fetch_add(1, Ordering::Relaxed) as u64;
+        FUTEX.lock().push(Waiter { process: self.id, address, ticket, woken: false });
+        let mut spins = 0;
+        let result = loop {
+            self.shared.unlock();
+            if spins < 50 {
+                spins += 1;
+                task::yield_now();
+            } else {
+                task::sleep(1);
+            }
+            self.shared.lock();
+            if FUTEX.lock().iter().any(|w| w.ticket == ticket && w.woken) {
+                break 0;
+            }
+            if self.shared.kill.load(Ordering::Acquire) || self.shared.exiting.load(Ordering::Acquire) {
+                break EINTR;
+            }
+            if deadline.is_some_and(|d| cpu::ticks() >= d) {
+                break ETIMEDOUT;
+            }
+        };
+        FUTEX.lock().retain(|w| w.ticket != ticket);
+        result
+    }
+
+    /// The running thread ends. The last one decides the exit code; exit_group ends all.
+    fn thread_exit(&mut self, group: bool, code: i32) {
+        let last = self.shared.live.fetch_sub(1, Ordering::AcqRel) == 1;
+        if group || last {
+            self.shared.exit_code.store(code, Ordering::Release);
+        }
+        if group {
+            self.shared.exiting.store(true, Ordering::Release);
+        }
+        // a thread that waits for this one (pthread_join) listens here
+        let address = task::clear_tid();
+        if address != 0 && self.accessible(address, 4, true) {
+            unsafe { (address as *mut u32).write_volatile(0) }
+            self.futex_wake(address, u64::MAX);
+        }
+    }
+
+    /// clone for a new thread of this program.
+    fn spawn_thread(&mut self, frame: &Frame, flags: u64, stack: u64, parent_tid: u64, child_tid: u64, tls: u64) -> i64 {
+        const NEEDED: u64 = 0x100 | 0x10000; // CLONE_VM | CLONE_THREAD: no fork yet
+        if flags & NEEDED != NEEDED {
+            return ENOSYS;
+        }
+        if !(BASE..END).contains(&stack) {
+            return EINVAL;
+        }
+        if self.shared.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+            return EAGAIN;
+        }
+        let tls = if flags & 0x80000 != 0 { tls } else { task::fs_base() };
+        let clear = if flags & 0x200000 != 0 { child_tid } else { 0 };
+        let pointer = self as *mut Process as usize;
+        let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);
+        self.shared.live.fetch_add(1, Ordering::AcqRel);
+        self.shared.threads.lock().push(handle);
+        for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
+            if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {
+                unsafe { (address as *mut u32).write_volatile(tid) }
+            }
+        }
+        tid as i64
+    }
+
+    /// mprotect: pages only become writable here, never less.
+    fn protect(&mut self, address: u64, length: u64, protection: u64) -> i64 {
+        if address % PAGE != 0 || length > 1 << 32 {
+            return EINVAL;
+        }
+        let mut page = address;
+        while page < address + length.div_ceil(PAGE) * PAGE {
+            if !(BASE..END).contains(&page) {
+                return ENOMEM;
+            }
+            if protection & 2 != 0 && self.map(page, true, protection & 4 != 0).is_err() {
+                return ENOMEM;
+            }
+            page += PAGE;
+        }
+        0
+    }
+
     fn read_input(&mut self, address: u64, length: u64) -> i64 {
         let length = length.min(4096);
         if !self.accessible(address, length, true) {
@@ -487,7 +649,7 @@ impl Process {
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 return data.len() as i64;
             }
-            task::sleep(1);
+            self.sleep_unlocked();
         }
     }
 
@@ -686,10 +848,11 @@ pub fn run(
     let shared = process.shared.clone();
     // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
+    shared.live.store(1, Ordering::Release);
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
-    while !handle.finished() {
+    while !(handle.finished() && shared.threads.lock().iter().all(|h| h.finished())) {
         while let Some(c) = keys.as_mut().and_then(|k| k()) {
             match c {
                 '\x1b' | '\x03' => shared.kill.store(true, Ordering::Release),
@@ -736,6 +899,7 @@ fn current() -> Option<&'static mut Process> {
 fn end(code: i32) {
     if let Some(p) = current() {
         p.shared.exit_code.store(code, Ordering::Release);
+        p.shared.exiting.store(true, Ordering::Release); // the other threads follow
     }
     task::exit_user();
 }
@@ -751,6 +915,10 @@ pub fn fault(frame: &Frame, address: u64) {
 pub fn killed() -> bool {
     if current().is_some_and(|p| p.shared.kill.load(Ordering::Acquire)) {
         end(130);
+        return true;
+    }
+    if current().is_some_and(|p| p.shared.exiting.load(Ordering::Acquire)) {
+        task::exit_user(); // another thread ended the program
         return true;
     }
     false
@@ -782,16 +950,34 @@ fn random_bytes<const N: usize>() -> [u8; N] {
     out
 }
 
+fn a_op(op: u64) -> u64 {
+    op & 127
+}
+
+fn d_val(value: u64) -> u64 {
+    value
+}
+
+fn e_timeout(pointer: u64) -> u64 {
+    pointer
+}
+
 pub fn syscall(frame: &mut Frame) -> bool {
     // rax; arguments rdi, rsi, rdx, r10
     let number = frame.saved[14];
     let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
+    let e = frame.saved[7]; // r8
     let Some(process) = current() else { return false };
+    let shared = process.shared.clone();
+    cpu::sti();
+    shared.lock();
     if number == 60 || number == 231 {
-        end(a as i32 & 0xFF);
+        process.thread_exit(number == 231, a as i32 & 0xFF);
+        shared.unlock();
+        cpu::cli();
+        task::exit_user();
         return true;
     }
-    cpu::sti();
     let result: i64 = match number {
         0 => process.read(a, b, c),
         1 => process.write(a, b, c),
@@ -829,7 +1015,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         12 => process.set_brk(a),
         // mprotect and munmap are accepted and ignored: pages stay as they are
-        10 | 11 => 0,
+        10 => process.protect(a, b, c),
+        11 => 0,
         // signals are never delivered, so setting them up always works
         13 | 14 | 131 => 0,
         16 => ENOTTY,
@@ -877,7 +1064,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
         102 | 104 | 107 | 108 => 0,
         110 => 1,
         // set_tid_address and set_robust_list
-        218 => process.id as i64,
+        218 => {
+            task::set_clear_tid(a);
+            task::current_tid() as i64
+        }
         273 => 0,
         8 => process.seek(a, b, c),
         // mmap: anonymous memory only, at an address of the kernel's choice
@@ -896,7 +1086,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             }
         }
         24 => {
-            task::yield_now();
+            process.sleep_unlocked();
             0
         }
         // nanosleep
@@ -905,15 +1095,30 @@ pub fn syscall(frame: &mut Frame) -> bool {
                 let [seconds, nanoseconds] = unsafe { (a as *const [u64; 2]).read_unaligned() };
                 let ticks = seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
                 let until = cpu::ticks() + ticks;
-                while cpu::ticks() < until && !process.shared.kill.load(Ordering::Acquire) {
-                    task::sleep(1);
+                while cpu::ticks() < until && !process.shared.kill.load(Ordering::Acquire) && !process.shared.exiting.load(Ordering::Acquire) {
+                    process.sleep_unlocked();
                 }
                 0
             } else {
                 EFAULT
             }
         }
-        39 | 186 => process.id as i64,
+        39 => process.id as i64,
+        186 => task::current_tid() as i64,
+        56 => process.spawn_thread(frame, a, b, c, d, e),
+        // futex: wait, wake and their bit set forms
+        202 => match a_op(b) {
+            0 | 9 => process.futex_wait(a, d_val(c), e_timeout(d), b & 127 == 9, b & 256 != 0),
+            1 | 10 => process.futex_wake(a, c.min(1 << 20)),
+            _ => ENOSYS,
+        },
+        28 => 0, // madvise
+        // the CPUs the program may run on: all of them
+        204 if b >= 8 && process.accessible(c, 8, true) => {
+            let cpus = task::cpus().len().clamp(1, 64) as u32;
+            unsafe { (c as *mut u64).write_unaligned(if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 }) }
+            8
+        }
         // arch_prctl(ARCH_SET_FS): thread local storage
         158 if a == 0x1002 && b < END => {
             task::set_fs_base(b);
@@ -921,6 +1126,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         _ => ENOSYS,
     };
+    shared.unlock();
     cpu::cli();
     frame.saved[14] = result as u64;
     killed()

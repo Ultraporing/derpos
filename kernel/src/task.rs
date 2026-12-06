@@ -9,7 +9,7 @@ use alloc::alloc::{Layout, alloc_zeroed};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicU64, Ordering};
 
 const STACK_SIZE: usize = 512 * 1024;
 const GUARD: usize = 4096;
@@ -44,6 +44,8 @@ struct User {
     fs_base: u64,
     process: usize,
     done: Arc<AtomicBool>,
+    tid: u32,
+    clear_tid: u64, // written with 0 (and woken) when the thread ends
 }
 
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
@@ -277,11 +279,22 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
 
 /// A thread that starts in user mode with the page tables `root`.
 pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Handle {
+    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0).0
+}
+
+/// Another thread of a process, starting with `frame`. Returns its handle and thread id.
+pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
+    spawn_frame(frame, root, process, fs_base, clear_tid)
+}
+
+fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
+    static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
     let mut fpu = [0; 512];
     fpu[0..2].copy_from_slice(&0x037Fu16.to_le_bytes()); // x87 control word
     fpu[24..28].copy_from_slice(&0x1F80u32.to_le_bytes()); // MXCSR
-    let user = Box::new(User { fpu, root, fs_base: 0, process, done: done.clone() });
+    let tid = TID.fetch_add(1, Ordering::Relaxed);
+    let user = Box::new(User { fpu, root, fs_base, process, done: done.clone(), tid, clear_tid });
     let reusable = |t: &Thread| t.state == State::Done && t.on_cpu.load(Ordering::Acquire) == 0;
     let free = {
         let mut s = SCHEDULER.lock();
@@ -293,7 +306,7 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Han
     };
     let stack = free.map_or_else(new_stack, |f| f.1);
     let frame = (stack - 256) as *mut Frame;
-    unsafe { frame.write(Frame::user(entry, user_stack)) }
+    unsafe { frame.write(first) }
     let mut s = SCHEDULER.lock();
     match free {
         Some((i, _)) => {
@@ -306,7 +319,7 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Han
             s.threads.push(t);
         }
     }
-    Handle(done)
+    (Handle(done), tid)
 }
 
 fn with_user<R>(act: impl FnOnce(&mut User) -> R) -> Option<R> {
@@ -322,6 +335,24 @@ fn with_user<R>(act: impl FnOnce(&mut User) -> R) -> Option<R> {
 /// The `process` value of the running user thread, or 0.
 pub fn current_process() -> usize {
     with_user(|u| u.process).unwrap_or(0)
+}
+
+/// The thread id of the running user thread.
+pub fn current_tid() -> u32 {
+    with_user(|u| u.tid).unwrap_or(0)
+}
+
+/// Where the running thread wants a 0 written when it ends (0: nowhere).
+pub fn set_clear_tid(address: u64) {
+    with_user(|u| u.clear_tid = address);
+}
+
+pub fn clear_tid() -> u64 {
+    with_user(|u| u.clear_tid).unwrap_or(0)
+}
+
+pub fn fs_base() -> u64 {
+    with_user(|u| u.fs_base).unwrap_or(0)
 }
 
 pub fn set_fs_base(value: u64) {
