@@ -25,6 +25,8 @@ pub mod sha512;
 pub mod tlstest;
 pub mod vectors;
 pub mod x509;
+pub mod zstd;
+mod zstdtest;
 pub mod x25519;
 
 use alloc::vec::Vec;
