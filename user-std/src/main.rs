@@ -78,6 +78,54 @@ fn main() {
             let sums: Vec<f64> = workers.into_iter().map(|w| w.join().unwrap()).collect();
             println!("avx: sums {:?}", sums);
         }
+        Some("pipe") => {
+            use std::ffi::{CString, c_char, c_void};
+            unsafe extern "C" {
+                fn pipe(fds: *mut i32) -> i32;
+                fn fork() -> i32;
+                fn dup2(old: i32, new: i32) -> i32;
+                fn close(fd: i32) -> i32;
+                fn read(fd: i32, buffer: *mut c_void, length: usize) -> isize;
+                fn write(fd: i32, buffer: *const c_void, length: usize) -> isize;
+                fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+                fn execv(path: *const c_char, argv: *const *const c_char) -> i32;
+                fn _exit(code: i32) -> !;
+            }
+            let mut fds = [0i32; 2];
+            unsafe { pipe(fds.as_mut_ptr()) };
+            let child = unsafe { fork() };
+            if child == 0 {
+                // the child's output goes into the pipe, also after execv
+                unsafe {
+                    dup2(fds[1], 1);
+                    close(fds[0]);
+                    close(fds[1]);
+                }
+                let (program, one, two) = (CString::new("musl.elf").unwrap(), CString::new("size").unwrap(), CString::new("hello.txt").unwrap());
+                let argv = [program.as_ptr(), one.as_ptr(), two.as_ptr(), std::ptr::null()];
+                unsafe { execv(program.as_ptr(), argv.as_ptr()) };
+                unsafe { _exit(111) }
+            }
+            unsafe { close(fds[1]) };
+            let mut text = Vec::new();
+            let mut buffer = [0u8; 16]; // small, so that reading takes several rounds
+            loop {
+                let n = unsafe { read(fds[0], buffer.as_mut_ptr().cast(), buffer.len()) };
+                if n <= 0 {
+                    break; // end: the child has closed its end
+                }
+                text.extend_from_slice(&buffer[..n as usize]);
+            }
+            let mut status = 0;
+            unsafe { waitpid(child, &mut status, 0) };
+            println!("pipe: got {:?}, status {}", String::from_utf8_lossy(&text).trim_end(), status >> 8);
+            // a write to a pipe nobody reads fails
+            let mut broken = [0i32; 2];
+            unsafe { pipe(broken.as_mut_ptr()) };
+            unsafe { close(broken[0]) };
+            let n = unsafe { write(broken[1], b"x".as_ptr().cast(), 1) };
+            println!("pipe: write without reader {}", n);
+        }
         Some("threads") => {
             use std::sync::{Arc, Mutex, mpsc};
             let total = Arc::new(Mutex::new(0u64));
