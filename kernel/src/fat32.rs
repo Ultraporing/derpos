@@ -257,9 +257,15 @@ impl Fat32 {
 
     /// Allocates one cluster as end of chain and links it after `previous`.
     fn allocate(&mut self, previous: Option<u32>) -> Result<u32> {
+        self.allocate_from(previous, 2)
+    }
+
+    /// Like `allocate`, searching from cluster `start` on (a hint that avoids rescanning the front of the FAT).
+    fn allocate_from(&mut self, previous: Option<u32>, start: u32) -> Result<u32> {
+        let start = start.max(2);
         let mut s = [0u8; 512];
-        for c in 2..self.clusters + 2 {
-            if c % 128 == 0 || c == 2 {
+        for c in start..self.clusters + 2 {
+            if c % 128 == 0 || c == start {
                 s = self.sector(self.fat_start + c as u64 / 128)?;
             }
             if rd32(&s, (c % 128) as usize * 4) & 0x0FFF_FFFF != 0 {
@@ -516,6 +522,170 @@ impl Fat32 {
     fn writable_check(&self) -> Result<()> {
         if self.writable { Ok(()) } else { Err("read-only (use: mount <volume> -w)") }
     }
+
+    // ---- positional access ----
+
+    fn cluster_bytes(&self) -> u64 {
+        self.spc as u64 * 512
+    }
+
+    /// The cluster after `c` in its chain; an error at the end or in a damaged chain.
+    fn step(&self, c: u32) -> Result<u32> {
+        let next = self.fat_get(c)?;
+        if self.valid(next) { Ok(next) } else { Err("damaged cluster chain") }
+    }
+
+    /// The cluster `n` links behind `c`.
+    fn walk(&self, mut c: u32, n: u64) -> Result<u32> {
+        for _ in 0..n {
+            c = self.step(c)?;
+        }
+        if self.valid(c) { Ok(c) } else { Err("damaged cluster chain") }
+    }
+
+    /// Reads `out` from byte `a` of cluster `c`.
+    fn read_seg(&self, c: u32, a: usize, out: &mut [u8]) -> Result<()> {
+        let lba = self.cluster_sector(c) + (a / 512) as u64;
+        if a % 512 == 0 && out.len() % 512 == 0 {
+            return self.volume.read(lba, out);
+        }
+        let mut buf = alloc::vec![0u8; (a % 512 + out.len()).div_ceil(512) * 512];
+        self.volume.read(lba, &mut buf)?;
+        out.copy_from_slice(&buf[a % 512..a % 512 + out.len()]);
+        Ok(())
+    }
+
+    /// Writes file bytes `pos..pos + l` into cluster `c` at byte `a`. They come from `data`, which starts at
+    /// file offset `offset`; everything outside of it is zero. `old`: the cluster already holds file data
+    /// around the segment, which must stay.
+    fn write_seg(&self, c: u32, a: usize, l: usize, pos: u64, offset: u64, data: &[u8], old: bool) -> Result<()> {
+        let lba = self.cluster_sector(c) + (a / 512) as u64;
+        let inside = pos >= offset && pos + l as u64 <= offset + data.len() as u64;
+        if a % 512 == 0 && l % 512 == 0 && inside {
+            let from = (pos - offset) as usize;
+            return self.put(lba, &data[from..from + l]);
+        }
+        let base = a % 512;
+        let mut buf = alloc::vec![0u8; (base + l).div_ceil(512) * 512];
+        if old {
+            if base != 0 {
+                self.volume.read(lba, &mut buf[..512])?;
+            }
+            if (base + l) % 512 != 0 {
+                let last = buf.len() - 512;
+                self.volume.read(lba + (last / 512) as u64, &mut buf[last..])?;
+            }
+        }
+        let dst = &mut buf[base..base + l];
+        dst.fill(0);
+        let (lo, hi) = (pos.max(offset), (pos + l as u64).min(offset + data.len() as u64));
+        if lo < hi {
+            dst[(lo - pos) as usize..(hi - pos) as usize].copy_from_slice(&data[(lo - offset) as usize..(hi - offset) as usize]);
+        }
+        self.put(lba, &buf)
+    }
+
+    /// A file that may be written to.
+    fn file_entry(&self, path: &str) -> Result<Entry> {
+        let e = self.resolve(path)?;
+        if e.attr & (DIRECTORY | READ_ONLY) != 0 {
+            return Err("is a directory or write protected");
+        }
+        Ok(e)
+    }
+
+    /// Stores first cluster and size in the directory entry.
+    fn update_entry(&self, e: &Entry, cluster: u32, size: u32) -> Result<()> {
+        let mut raw = self.dir_get(e.dir, e.index)?;
+        wr16(&mut raw, 20, cluster >> 16);
+        wr16(&mut raw, 26, cluster);
+        wr32(&mut raw, 28, size);
+        raw[11] |= ARCHIVE;
+        let stamp = crate::clock::dos_stamp();
+        wr16(&mut raw, 22, stamp & 0xFFFF);
+        for at in [18, 24] {
+            wr16(&mut raw, at, stamp >> 16);
+        }
+        self.dir_put(e.dir, e.index, &raw)
+    }
+
+    /// Writes `data` at `offset`, growing the chain if the file gets longer (a gap is filled with zeros).
+    /// The directory entry is only touched when size or first cluster change.
+    fn write_core(&mut self, e: &Entry, offset: u64, data: &[u8]) -> Result<()> {
+        let cb = self.cluster_bytes();
+        let size = e.size as u64;
+        let end = offset.checked_add(data.len() as u64).filter(|&n| n <= u32::MAX as u64).ok_or("file too large")?;
+        let new_size = end.max(size);
+        let (old_n, new_n) = (size.div_ceil(cb), new_size.div_ceil(cb));
+        let mut first = if old_n == 0 { 0 } else { e.cluster };
+        if new_n > old_n {
+            let tail = if old_n > 0 { Some(self.walk(first, old_n - 1)?) } else { None };
+            let mut new_first = None;
+            let (mut previous, mut hint) = (tail, 2);
+            for _ in old_n..new_n {
+                match self.allocate_from(previous, hint).or_else(|_| self.allocate_from(previous, 2)) {
+                    Ok(c) => {
+                        new_first.get_or_insert(c);
+                        (previous, hint) = (Some(c), c + 1);
+                    }
+                    Err(err) => {
+                        if let Some(nf) = new_first {
+                            if let Some(t) = tail {
+                                let _ = self.fat_set(t, 0x0FFF_FFFF);
+                            }
+                            self.free_chain(nf);
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            if old_n == 0 {
+                first = new_first.ok_or("disk full")?;
+            }
+        }
+        // Everything between the old end and the new data reads as zero.
+        let from = offset.min(size);
+        if from < end {
+            let (mut idx, mut pos) = (from / cb, from);
+            let mut c = self.walk(first, idx)?;
+            loop {
+                let start = idx * cb;
+                let l = (end - pos).min(start + cb - pos);
+                self.write_seg(c, (pos - start) as usize, l as usize, pos, offset, data, idx < old_n)?;
+                pos += l;
+                if pos >= end {
+                    break;
+                }
+                idx += 1;
+                c = self.step(c)?;
+            }
+        }
+        if first != e.cluster || new_size != size {
+            self.update_entry(e, first, new_size as u32)?;
+        }
+        Ok(())
+    }
+
+    /// Cuts the file to `len` bytes (less than its size) and frees the clusters behind.
+    fn shrink(&mut self, e: &Entry, len: u64) -> Result<()> {
+        let new_n = len.div_ceil(self.cluster_bytes());
+        if new_n == 0 {
+            self.update_entry(e, 0, 0)?;
+            self.invalidate_info()?;
+            self.free_chain(e.cluster);
+            return Ok(());
+        }
+        let tail = self.walk(e.cluster, new_n - 1)?;
+        let next = self.fat_get(tail)?;
+        // Entry first: a crash then only loses clusters, never shares them.
+        self.update_entry(e, e.cluster, len as u32)?;
+        self.invalidate_info()?;
+        self.fat_set(tail, 0x0FFF_FFFF)?;
+        if self.valid(next) {
+            self.free_chain(next);
+        }
+        Ok(())
+    }
 }
 
 impl FileSystem for Fat32 {
@@ -593,6 +763,71 @@ impl FileSystem for Fat32 {
                     return Err(e);
                 }
             }
+        }
+        self.volume.flush()
+    }
+
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let e = self.resolve(path)?;
+        Ok(DirEntry {
+            kind: if e.attr & DIRECTORY != 0 { Kind::Directory } else { Kind::File },
+            size: e.size as u64,
+            name: if e.dir == 0 { String::from("/") } else { e.name },
+        })
+    }
+
+    fn ranges(&self) -> bool {
+        true
+    }
+
+    fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let e = self.resolve(path)?;
+        if e.attr & DIRECTORY != 0 {
+            return Err("is a directory");
+        }
+        let size = e.size as u64;
+        if offset >= size || out.is_empty() {
+            return Ok(0);
+        }
+        let n = out.len().min((size - offset) as usize);
+        let cb = self.cluster_bytes();
+        let mut c = self.walk(e.cluster, offset / cb)?;
+        let (mut a, mut done) = ((offset % cb) as usize, 0);
+        while done < n {
+            // Clusters that follow each other are read in one go.
+            let (mut last, mut avail, mut next) = (c, cb as usize - a, 0);
+            while done + avail < n {
+                next = self.step(last)?;
+                if next != last + 1 {
+                    break;
+                }
+                (last, avail) = (next, avail + cb as usize);
+            }
+            let len = avail.min(n - done);
+            self.read_seg(c, a, &mut out[done..done + len])?;
+            done += len;
+            (c, a) = (next, 0);
+        }
+        Ok(n)
+    }
+
+    fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        self.writable_check()?;
+        let e = self.file_entry(path)?;
+        self.write_core(&e, offset, data)?;
+        self.volume.flush()
+    }
+
+    fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.writable_check()?;
+        let e = self.file_entry(path)?;
+        if len > u32::MAX as u64 {
+            return Err("file too large");
+        }
+        match len.cmp(&(e.size as u64)) {
+            core::cmp::Ordering::Equal => return Ok(()),
+            core::cmp::Ordering::Greater => self.write_core(&e, len, &[])?,
+            core::cmp::Ordering::Less => self.shrink(&e, len)?,
         }
         self.volume.flush()
     }
