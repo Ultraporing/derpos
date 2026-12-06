@@ -95,16 +95,24 @@ fn threadtest() {
 
 /// `ping <a.b.c.d>`: four echo requests.
 fn ping(args: &str) {
-    let Some(ip) = net::parse_ip(args.trim()) else {
-        println!("usage: ping <a.b.c.d>");
+    let name = args.trim();
+    if name.is_empty() {
+        println!("usage: ping <address or name>");
         return;
+    }
+    let ip = match net::resolve(name) {
+        Ok(ip) => ip,
+        Err(e) => {
+            println!("ping: {e}");
+            return;
+        }
     };
     let mut answered = 0;
     for sequence in 1..=4 {
         match net::ping(ip, sequence) {
             Ok(ticks) => {
                 answered += 1;
-                println!("reply from {args}: seq={sequence} time={} ms", ticks * 1000 / cpu::TIMER_HZ);
+                println!("reply from {}: seq={sequence} time={} ms", net::ip_text(ip), ticks * 1000 / cpu::TIMER_HZ);
             }
             Err(e) => println!("seq={sequence}: {e}"),
         }
@@ -159,7 +167,9 @@ lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
-ping <a.b.c.d>  send echo requests
+ping <name|a.b.c.d>  send echo requests
+dns <name>  look up an address
+dhcp      ask for an address again
 run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
 ls cd pwd cat sum cp mkdir rm, write <file> <text>
 crc32 sha256 sha512 <file>
@@ -192,6 +202,11 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             None => println!("no network card (QEMU: -netdev user,id=n0 -device e1000,netdev=n0)"),
         },
         "ping" => ping(args),
+        "dns" => match net::resolve(args.trim()) {
+            Ok(ip) => println!("{} = {}", args.trim(), net::ip_text(ip)),
+            Err(e) => println!("dns: {e}"),
+        },
+        "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
         "run" => run_program(args, files),
         "uptime" => println!("{} s ({} ticks)", cpu::ticks() / cpu::TIMER_HZ, cpu::ticks()),

@@ -149,6 +149,7 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2"])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])
+check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
 check("ping gets answers", "4 of 4 answered" in o[20])
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])
 check("program reads a file", "Hello from FAT32" in o[11])
