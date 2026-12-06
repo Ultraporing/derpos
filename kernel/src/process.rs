@@ -5,13 +5,16 @@
 //! collects it there and `close` stores it. The mounted volume belongs to the
 //! thread waiting in `run`, which serves these requests.
 //!
-//! The kernel's identity map occupies the low addresses, so programs live in a
-//! window high up and must be position independent. Programs linked at fixed low
-//! addresses (most non-PIE Linux binaries) cannot run yet.
+//! The kernel's identity map occupies the low addresses, so programs normally live
+//! in a window high up and must be position independent. Programs linked at fixed
+//! addresses (ELF type EXEC, most older Linux binaries) can run if they fit in
+//! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
+//! program's private page tables map its pages there in place of the identity map.
 
 use crate::cpu::Frame;
 use crate::sync::Lock;
-use crate::{console, cpu, println, task, text};
+use crate::mem::LOW_START;
+use crate::{console, cpu, mem, println, task, text};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -113,10 +116,12 @@ const PRESENT: u64 = 1;
 const WRITABLE: u64 = 2;
 const USER: u64 = 4;
 const NO_EXECUTE: u64 = 1 << 63;
+const HUGE: u64 = 0x80;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
+    low: bool, // the first GiB of its page tables is private (see mem::LOW_START)
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     brk: u64,
@@ -227,6 +232,7 @@ impl Process {
         static NEXT: AtomicU32 = AtomicU32::new(1);
         let mut p = Box::new(Process {
             root: 0,
+            low: false,
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
@@ -275,6 +281,14 @@ impl Process {
                     }
                     *entry = self.page()? | PRESENT | WRITABLE | USER;
                 }
+                if shift < 39 && *entry & HUGE != 0 {
+                    // the kernel's 2 MiB identity pages: only the first GiB of a program that
+                    // is not position independent gets its own page tables instead
+                    if !create || !self.low || !(LOW_START..mem::low_end()).contains(&address) || shift != 21 {
+                        return Ok(None);
+                    }
+                    *entry = self.page()? | PRESENT | WRITABLE | USER;
+                }
                 table = *entry & ADDRESS;
             }
         }
@@ -283,8 +297,38 @@ impl Process {
 
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
+    fn user_address(&self, address: u64) -> bool {
+        (BASE..END).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+    }
+
+    /// Private page tables for the first GiB, where programs that are not position independent live.
+    fn prepare_low(&mut self) -> Result<(), &'static str> {
+        if self.low {
+            return Ok(());
+        }
+        if !mem::low_reserved() {
+            return Err("the memory for programs that are not position independent is in use by the firmware");
+        }
+        unsafe {
+            let pml4 = self.root as *mut u64;
+            let old_pdpt = *pml4 & ADDRESS;
+            if *pml4 & PRESENT == 0 || *(old_pdpt as *const u64) & HUGE != 0 {
+                return Err("unexpected kernel page tables");
+            }
+            let pdpt = self.page()?;
+            core::ptr::copy_nonoverlapping(old_pdpt as *const u64, pdpt as *mut u64, 512);
+            let old_pd = *(pdpt as *const u64) & ADDRESS;
+            let pd = self.page()?;
+            core::ptr::copy_nonoverlapping(old_pd as *const u64, pd as *mut u64, 512);
+            *(pdpt as *mut u64) = pd | PRESENT | WRITABLE | USER;
+            *pml4 = pdpt | PRESENT | WRITABLE | USER;
+        }
+        self.low = true;
+        Ok(())
+    }
+
     fn map(&mut self, address: u64, writable: bool, executable: bool) -> Result<u64, &'static str> {
-        if !(BASE..END).contains(&address) {
+        if !self.user_address(address) {
             return Err("address outside the user window");
         }
         let entry = self.entry(address, true)?.ok_or("no page table")?;
@@ -304,7 +348,7 @@ impl Process {
 
     /// The physical address of a byte the program may read (and write).
     fn translate(&mut self, address: u64, write: bool) -> Option<u64> {
-        if !(BASE..END).contains(&address) {
+        if !self.user_address(address) {
             return None;
         }
         let entry = unsafe { *self.entry(address, false).ok()?? };
@@ -315,7 +359,7 @@ impl Process {
     /// Is every byte of the range accessible to the program?
     fn accessible(&mut self, address: u64, length: u64, write: bool) -> bool {
         let Some(end) = address.checked_add(length) else { return false };
-        if address < BASE || end > END {
+        if !(address >= BASE && end <= END || self.low && address >= LOW_START && end <= mem::low_end()) {
             return false;
         }
         let mut page = address & !(PAGE - 1);
@@ -361,9 +405,15 @@ impl Process {
         if bytes(0, 6)? != b"\x7fELF\x02\x01" || number(18, 2)? != 0x3E {
             return Err("not a 64-bit x86 ELF program");
         }
-        if number(16, 2)? != 3 {
-            return Err("only position independent programs can run yet");
+        let fixed = match number(16, 2)? {
+            3 => false,
+            2 => true,
+            _ => return Err("not an executable ELF program"),
+        };
+        if fixed {
+            self.prepare_low()?;
         }
+        let image = if fixed { 0 } else { IMAGE }; // where address 0 of the program lies
         let (headers, size, count) = (number(32, 8)?, number(54, 2)?, number(56, 2)?);
         let (mut dynamic, mut loaded) = (None, false);
         for i in 0..count.min(64) {
@@ -375,11 +425,14 @@ impl Process {
                 3 => return Err("dynamically linked programs cannot run yet"),
                 2 => dynamic = Some((offset, in_file)),
                 1 => {
-                    if in_file > in_memory || address > 1 << 27 || in_memory > 1 << 26 {
+                    if in_file > in_memory || in_memory > 1 << 26 || (!fixed && address > 1 << 27) {
                         return Err(BAD);
                     }
+                    if fixed && !(address >= LOW_START && address.checked_add(in_memory).is_some_and(|e| e <= mem::low_end())) {
+                        return Err("the program is linked outside the addresses the range kept free (see memmap)");
+                    }
                     let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
-                    let start = IMAGE + address;
+                    let start = image + address;
                     let mut page = start & !(PAGE - 1);
                     while page < start + in_memory {
                         self.map(page, write, execute)?;
@@ -397,8 +450,8 @@ impl Process {
         if !loaded {
             return Err(BAD);
         }
-        // R_X86_64_RELATIVE relocations
-        if let Some((offset, length)) = dynamic {
+        // R_X86_64_RELATIVE relocations (a fixed program has none to apply)
+        if let Some((offset, length)) = dynamic.filter(|_| !fixed) {
             let (mut table, mut total) = (0, 0);
             for i in 0..(length / 16).min(256) {
                 let at = offset.checked_add(i * 16).filter(|&a| a < 1 << 32).ok_or(BAD)?;
@@ -427,7 +480,7 @@ impl Process {
                 }
             }
         }
-        let entry = IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
+        let entry = image.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS && (!fixed || (LOW_START..mem::low_end()).contains(&e))).ok_or(BAD)?;
         self.aux[1..4].copy_from_slice(&[size, count, entry]);
         Ok(entry)
     }
@@ -823,6 +876,25 @@ impl Process {
             return Ok(());
         }
         let level = |table: u64, i: usize| unsafe { *(table as *const u64).add(i) };
+        if self.low {
+            // the private first GiB: only the 2 MiB slots of the fixed range hold program pages
+            child.prepare_low()?;
+            let pd = level(level(self.root, 0) & ADDRESS, 0) & ADDRESS;
+            for j in (LOW_START >> 21) as usize..(mem::low_end() >> 21) as usize {
+                let entry = level(pd, j);
+                if entry & PRESENT == 0 || entry & HUGE != 0 {
+                    continue;
+                }
+                for k in 0..512 {
+                    let pte = level(entry & ADDRESS, k);
+                    if pte & PRESENT != 0 {
+                        let address = (j as u64) << 21 | (k as u64) << 12;
+                        let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
+                        unsafe { core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) }
+                    }
+                }
+            }
+        }
         for i in 0..512 {
             let pd = level(pdpt & ADDRESS, i);
             for j in (0..512).filter(|_| pd & PRESENT != 0) {
@@ -896,6 +968,7 @@ impl Process {
         let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
+        core::mem::swap(&mut self.low, &mut new.low);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
@@ -959,7 +1032,7 @@ impl Process {
         }
         let mut page = address;
         while page < address + length.div_ceil(PAGE) * PAGE {
-            if !(BASE..END).contains(&page) {
+            if !self.user_address(page) {
                 return ENOMEM;
             }
             if protection & 2 != 0 && self.map(page, true, protection & 4 != 0).is_err() {

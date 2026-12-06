@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Programs linked at a fixed address (ELF type EXEC, like most static Linux binaries) can run: the kernel keeps RAM from 2 MiB up to the first firmware-used 2 MiB slot out of its heap and maps the program's pages there in its own page tables (fork, threads, signals work); new `memmap` command shows the firmware memory map and whether this is possible. Dynamically linked programs still cannot run
 
 ## 0.12.0
 - Desktop file browser: drag a file or folder onto a folder (or onto Up, for the parent) to move it; opening a selected row now happens when the button goes up

@@ -3,6 +3,7 @@
 
 use crate::efi::{CONVENTIONAL_MEMORY, MemoryDescriptor};
 use crate::sync::Lock;
+use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
 
@@ -101,6 +102,60 @@ unsafe fn insert(heap: &mut Heap, block: *mut Block) {
 const BOOT_SERVICES_CODE: u32 = 3;
 const BOOT_SERVICES_DATA: u32 = 4;
 
+/// Programs that are not position independent (ELF type EXEC) are linked to
+/// addresses from `LOW_START` up. Their pages replace the identity mapping of the same
+/// addresses in their own page tables, so the kernel must never use the RAM that
+/// lies there: it is kept out of the heap. The range ends at the first 2 MiB slot the
+/// firmware uses (at most `LOW_LIMIT`) and must be at least 4 MiB.
+pub const LOW_START: u64 = 0x20_0000;
+const LOW_LIMIT: u64 = 0x200_0000;
+static LOW_END: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+static MAP: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
+
+/// The firmware's memory map from boot, one line per region, for `memmap`.
+pub fn map_lines() -> Vec<alloc::string::String> {
+    let names = ["reserved", "loader code", "loader data", "boot code", "boot data", "runtime code", "runtime data", "free", "unusable", "ACPI", "ACPI NVS", "MMIO", "MMIO ports", "PAL"];
+    MAP.lock()
+        .iter()
+        .map(|&(kind, start, pages)| {
+            alloc::format!("{start:#012x} {:>8} KiB  {}", pages * 4, names.get(kind as usize).copied().unwrap_or("other"))
+        })
+        .collect()
+}
+
+/// End of the range kept free for programs that are not position independent (0: none).
+pub fn low_end() -> u64 {
+    LOW_END.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn low_reserved() -> bool {
+    low_end() != 0
+}
+
+/// How far does free memory (no firmware data, loaded image or device) reach from `LOW_START`?
+fn low_range_end(map: &[u8], descriptor_size: usize) -> u64 {
+    let free = |from: u64, to: u64| {
+        let mut covered = 0;
+        for chunk in map.chunks_exact(descriptor_size) {
+            let d = unsafe { (chunk.as_ptr() as *const MemoryDescriptor).read_unaligned() };
+            let (start, end) = (d.physical_start.max(from), (d.physical_start + d.pages * 4096).min(to));
+            if start < end {
+                if ![CONVENTIONAL_MEMORY, BOOT_SERVICES_CODE, BOOT_SERVICES_DATA].contains(&d.kind) {
+                    return false;
+                }
+                covered += end - start;
+            }
+        }
+        covered == to - from
+    };
+    let mut end = LOW_START;
+    while end < LOW_LIMIT && free(end, end + (2 << 20)) {
+        end += 2 << 20;
+    }
+    if end - LOW_START >= 4 << 20 { end } else { 0 }
+}
+
 /// Adds every region of the given types above 1 MiB to the heap.
 fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
     let mut heap = HEAP.lock();
@@ -111,15 +166,20 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
         }
         let start = (d.physical_start as usize).max(0x10_0000);
         let end = d.physical_start as usize + d.pages as usize * 4096;
-        if end > start {
-            let len = end - start;
-            let block = start as *mut Block;
-            unsafe {
-                block.write(Block { size: len, next: null_mut() });
-                insert(&mut heap, block);
+        // without the range that non-PIE programs use
+        let (low_start, low_end) = (LOW_START as usize, self::low_end() as usize);
+        let pieces = if low_reserved() { [(start, end.min(low_start)), (start.max(low_end), end)] } else { [(start, end), (0, 0)] };
+        for (start, end) in pieces {
+            if end > start {
+                let len = end - start;
+                let block = start as *mut Block;
+                unsafe {
+                    block.write(Block { size: len, next: null_mut() });
+                    insert(&mut heap, block);
+                }
+                heap.total += len;
+                heap.available += len;
             }
-            heap.total += len;
-            heap.available += len;
         }
     }
 }
@@ -127,11 +187,18 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
 /// `map` is the memory map returned by GetMemoryMap. Only free memory is used:
 /// the firmware's stack and page tables are still live in boot services memory.
 pub fn init(map: &[u8], descriptor_size: usize) {
+    LOW_END.store(low_range_end(map, descriptor_size), core::sync::atomic::Ordering::Relaxed);
     add_regions(map, descriptor_size, &[CONVENTIONAL_MEMORY]);
 }
 
 /// Call once the kernel runs on its own stack and page tables.
 pub fn reclaim_boot_services(map: &[u8], descriptor_size: usize) {
+    let mut regions = Vec::new();
+    for chunk in map.chunks_exact(descriptor_size) {
+        let d = unsafe { (chunk.as_ptr() as *const MemoryDescriptor).read_unaligned() };
+        regions.push((d.kind, d.physical_start, d.pages));
+    }
+    *MAP.lock() = regions;
     add_regions(map, descriptor_size, &[BOOT_SERVICES_CODE, BOOT_SERVICES_DATA]);
 }
 

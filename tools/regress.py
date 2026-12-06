@@ -222,6 +222,12 @@ check("console alive after Unicode", "\nok\n" in o[6])
 
 demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "demo")
 musl = os.path.join(root, "user-std", "target", "x86_64-unknown-linux-musl", "release", "hello-std")
+# the same program linked at a fixed address (ELF type EXEC), built into its own target directory
+nopie_dir = os.path.join(work, "nopie")
+env = dict(os.environ, CARGO_TARGET_DIR=nopie_dir,
+           RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie")
+subprocess.run(["cargo", "build", "--release"], cwd=os.path.join(root, "user-std"), env=env, check=True, capture_output=True)
+nopie = os.path.join(nopie_dir, "x86_64-unknown-linux-musl", "release", "hello-std")
 # a web server on the loopback; QEMU's user network reaches it as 10.0.2.2
 www = os.path.join(work, "www")
 os.makedirs(www, exist_ok=True)
@@ -245,7 +251,7 @@ if os.path.exists(udisk):
 nl = chr(10)
 open(os.path.join(work, "s.sh"), "w", newline=nl).write("# a test script" + nl + "set WHO=world" + nl + "" + nl + "echo hello $WHO" + nl + "echo ${WHO}wide | rev" + nl)
 open(os.path.join(work, "r.sh"), "w", newline=nl).write("source R.SH" + nl)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "TONE.WAV=" + tone, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "NOPIE.ELF=" + nopie, "TONE.WAV=" + tone, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
 o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
           "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
@@ -260,6 +266,11 @@ ov = boot(["-cpu", "max", "-drive", "format=raw,file=user.img,if=none,id=u", "-d
 check("AVX registers survive task switches", "avx: sums [2400000.0, 4800000.0, 7200000.0, 9600000.0]" in ov[1])
 ov = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], ["mount d0p1", "run musl.elf avx"])
 check("without AVX the program notices", "avx: not available" in ov[1])
+on = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+          ["mount d0p1", "run nopie.elf a b", "run nopie.elf fork", "run nopie.elf threads", "run nopie.elf signal", "run nopie.elf ls /", "memmap", "memtest"])
+check("program linked at a fixed address runs", 'sum 55, args ["nopie.elf", "a", "b"]' in on[1] and "NOPIE.ELF" in on[5] and "memtest: OK" in on[7])
+check("fixed address program: fork, threads, signals", "child sees 99" in on[2] and "joined 8002000" in on[3] and "child ended by signal 15" in on[4])
+check("memmap shows the reserved range", "is kept free" in on[6])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
