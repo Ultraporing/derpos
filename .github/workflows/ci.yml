@@ -453,7 +453,8 @@ jobs:
             'cmd:run winstd.exe a b' 'expect:Hello from Rust std on Windows, sum 55, args ["A", "B"]' \
             'cmd:run winstd.exe size HELLO.TXT' 'expect:HELLO.TXT is 18 bytes' \
             'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \
-            'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000' \n            'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 1 2, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42'
+            'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000' \
+            'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 1 2, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42'
 
   ntfs-chkdsk:
     needs: ntfs-write
