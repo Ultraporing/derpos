@@ -353,6 +353,8 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
                     "type:echo second", "wait:1", "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again"],
                    capture_output=True, text=True, timeout=240)
 check("desktop: a second terminal window", r.returncode == 0)
+om = boot(["-smp", "16", "-m", "16384"], ["mem", "cpus", "memtest", "threadtest"])
+check("16 CPUs and 16 GiB are used", "free of 16" in om[0] and "CPU 15: APIC id 15" in om[1] and "memtest: OK" in om[2] and "16 CPU(s) used" in om[3])
 owin = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
             ["mount d0p1 -w", "run win.exe one \"two three\"", "cat WINOUT.TXT", "rm WINOUT.TXT", "run winstd.exe a b", "run winstd.exe size HELLO.TXT", "run winstd.exe copy HELLO.TXT W.TXT", "cat W.TXT", "rm W.TXT"])
 check("Windows program with Rust std and the MSVC runtime", 'sum 55, args ["A", "B"]' in owin[4] and "HELLO.TXT is 18 bytes" in owin[5] and "copied 18 bytes" in owin[6] and "Hello from FAT32!" in owin[7])

@@ -58,6 +58,8 @@ const API: &[&str] = &[
     "_register_onexit_function", "_initialize_onexit_table", "_crt_atexit", "__setusermatherr", "_set_fmode", "__p__commode",
     "_configthreadlocale", "_set_new_mode", "free", "SetConsoleCtrlHandler", "GetACP", "IsDebuggerPresent",
     "GetSystemInfo", "GetProcessAffinityMask", "SwitchToThread", "GetCurrentDirectoryA",
+    "IsProcessorFeaturePresent", "GetStartupInfoW", "GetSystemTimePreciseAsFileTime", "TerminateProcess", "UnhandledExceptionFilter",
+    "EncodePointer", "DecodePointer", "RtlUnwindEx", "RtlPcToFileHeader", "RaiseException",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 const UNKNOWN: u64 = 1000;
@@ -483,6 +485,18 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
         "ExitProcess" | "exit" | "_exit" | "terminate" => Done::Exit(a[0] as i32),
+        "TerminateProcess" => Done::Exit(a[1] as i32),
+        // a few features the C runtime asks about: SSE2 and the ones every x86-64 CPU has; no fast fail
+        "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
+        "GetStartupInfoW" => {
+            if p.accessible(a[0], 104, true) {
+                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 104) }
+                p.store_dword(a[0], 104);
+            }
+            none
+        }
+        "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
+        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RtlPcToFileHeader" | "RaiseException" => none,
         // GetStdHandle: -10 input, -11 output, -12 error
         "GetStdHandle" => Done::Return(match a[0] as u32 {
             0xFFFF_FFF6 => HANDLE_BASE,
@@ -673,7 +687,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             p.store_qword(a[0], 1_000_000);
             Done::Return(1)
         }
-        "GetSystemTimeAsFileTime" => {
+        "GetSystemTimeAsFileTime" | "GetSystemTimePreciseAsFileTime" => {
             p.store_qword(a[0], crate::clock::unix_time() * 10_000_000 + 116_444_736_000_000_000);
             none
         }
