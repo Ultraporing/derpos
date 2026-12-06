@@ -168,8 +168,7 @@ jobs:
           python3 -I - <<'EOF'
           import os
           m = "mnt/"
-          open(m + "small.txt", "wb").write(b"tiny xfs file
-")
+          open(m + "small.txt", "wb").write(b"tiny xfs file")
           open(m + "medium.bin", "wb").write(bytes(range(256)) * 300)
           # two files written in turns: many extents, so the extent tree is a B+tree
           a, b = open(m + "frag_a.bin", "wb"), open(m + "frag_b.bin", "wb")
