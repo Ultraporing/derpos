@@ -143,7 +143,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.3 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.4 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.\n", boot.width, boot.height,
              mem::stats().1 >> 20, task::cpus().len());

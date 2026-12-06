@@ -27,3 +27,16 @@ jobs:
           echo "::notice title=system::$(sw_vers -productVersion) $(uname -m) Darwin $(uname -r)"
           echo "::notice title=syscall::write and EBADF behave as expected"
           echo "::notice title=mach-o::$(otool -l syscall | awk '$1=="cmd"{printf "%s ", $2}')"
+  boot-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU and UEFI firmware
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Build and boot DerpOS
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" \
+            'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:23 of 23 passed' \
+            'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
+            'expect:Hello from FAT32' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
