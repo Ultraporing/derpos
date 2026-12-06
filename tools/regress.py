@@ -166,7 +166,7 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt"])
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc"])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
@@ -174,6 +174,7 @@ check("ping gets answers", "4 of 4 answered" in o[20])
 check("web page over TCP", "200 OK" in o[21] and "DerpOS TCP test OK" in o[21])
 import re
 size = re.search(r"\[(\d+) bytes in all", o[22])
+check("C library style system calls", "libc OK" in o[23])
 check("large answer over TCP", bool(size) and int(size.group(1)) >= 60000)
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])
 check("program reads a file", "Hello from FAT32" in o[11])
