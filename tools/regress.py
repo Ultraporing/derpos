@@ -299,7 +299,7 @@ of = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd
           ["mount d0p1 -w", "dhcp", f"fetch http://10.0.2.2:{web_port}/big.txt got.bin", "ls", f"fetch http://10.0.2.2:{web_port}/sub redir.txt", "cat redir.txt", f"fetch http://10.0.2.2:{web_port}/nothing.txt", "fetch ftp://x/y"])
 op = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
           ["mount d0p1 -w", "echo hello > r.txt", "cat r.txt", "echo more >> r.txt", "cat r.txt | wc", "ls | grep -i demo", "ls | sort -r | head -2",
-           'echo "a|b > c"', "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt", "echo apple banana | rev", "grep hello r.txt", "echo a > ", "source S.SH", "echo $WHO", "set", "unset WHO", "echo [$WHO]", "source R.SH", "source nothing.sh"])
+           'echo "a|b > c"', "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt", "echo apple banana | rev", "grep hello r.txt", "echo a > ", "source S.SH", "echo $WHO", "set", "unset WHO", "echo [$WHO]", "source R.SH", "source nothing.sh", "find tone", "find / -", "du", "stat hello.txt", "hexdump hello.txt 16", "cmp hello.txt hello.txt", "cmp hello.txt demo.elf"])
 check("redirect: > and >> write files", "hello" in op[2] and "hello" in op[2])
 check("pipe: cat | wc", "2 lines, 2 words" in op[4])
 check("pipe: ls | grep", "DEMO.ELF" in op[5] and "MUSL.ELF" not in op[5])
@@ -309,6 +309,8 @@ check("pipe into a non-filter is refused", "cannot read from a pipe" in op[8])
 check("source: runs a script with variables", "hello world" in op[14] and "ediwdlrow" in op[14] and "a test script" not in op[14])
 check("variables: $NAME, set and unset", "world" in op[15] and "WHO=world" in op[16] and "[]" in op[18])
 check("source: nesting is limited, missing file reported", "nested too deeply" in op[19] and "source:" in op[20])
+check("find and du", "/TONE.WAV" in op[21] and "1 found" in op[21] and "bytes in" in op[23] and "files" in op[23])
+check("stat, hexdump and cmp", "file, 18 bytes" in op[24] and "00000000  " in op[25] and "identical, 18 bytes" in op[26] and "differ at byte" in op[27])
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])
