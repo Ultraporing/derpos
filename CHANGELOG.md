@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: programs in the background get their files while the desktop is idle (`run file &` in the desktop terminal)
 - Programs in the background: `run file &`, `ps` (or `jobs`), `kill <number>`; their file requests are served while the shell waits at the prompt (not while a foreground program runs)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: variables (`set NAME=value`, `unset`, `$NAME`, `${NAME}`) and scripts (`source file`, `#` comments, nesting limited to 8)
