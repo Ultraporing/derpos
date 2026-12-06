@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Disks with 4096-byte sectors: GPT and MBR read in native sectors, filesystems see 512-byte sectors
 - Network: e1000 driver, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS; `net`, `ping`, `dns`, `dhcp`, `http`
 - NTFS: folders can be created and deleted
 
