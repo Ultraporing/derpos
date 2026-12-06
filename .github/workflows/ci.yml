@@ -198,6 +198,54 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
 
+  # DerpOS reads btrfs made by mkfs.btrfs: compressed files, big directories, a subvolume.
+  btrfs-read:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU, firmware and btrfs tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf btrfs-progs
+      - name: Read files and directories from btrfs
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cd "$RUNNER_TEMP"
+          truncate -s 256M fs.img
+          mkfs.btrfs -q fs.img
+          mkdir mnt
+          sudo mount -o loop,compress=zlib fs.img mnt
+          sudo chown "$USER" mnt
+          sudo btrfs subvolume create mnt/sub
+          sudo chown "$USER" mnt/sub
+          python3 -I - <<'EOF'
+          import os
+          m = "mnt/"
+          open(m + "small.txt", "wb").write(b"tiny btrfs file")
+          open(m + "medium.bin", "wb").write(bytes(range(256)) * 300)
+          open(m + "text.txt", "wb").write(b"compressible line of text " * 40000)
+          open(m + "sub/inside.txt", "wb").write(b"inside the subvolume")
+          a, b = open(m + "frag_a.bin", "wb"), open(m + "frag_b.bin", "wb")
+          for i in range(200):
+              a.write(os.urandom(4096)); a.flush(); os.fsync(a.fileno())
+              b.write(os.urandom(4096)); b.flush(); os.fsync(b.fileno())
+          a.close(); b.close()
+          os.mkdir(m + "many")
+          for i in range(2000):
+              open(m + "many/file_with_a_rather_long_name_%05d" % i, "wb").write(b"y")
+          os.symlink("small.txt", m + "link")
+          EOF
+          sync
+          sudo umount mnt
+          btrfs check --readonly fs.img
+          sudo mount -o loop,ro fs.img mnt
+          small=$(sha256sum mnt/small.txt | cut -d' ' -f1)
+          medium=$(sha256sum mnt/medium.bin | cut -d' ' -f1)
+          text=$(sha256sum mnt/text.txt | cut -d' ' -f1)
+          fa=$(sha256sum mnt/frag_a.bin | cut -d' ' -f1)
+          inside=$(sha256sum mnt/sub/inside.txt | cut -d' ' -f1)
+          sudo umount mnt
+          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(btrfs) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
+
   # Windows itself judges the volume DerpOS has written to.
   ntfs-chkdsk:
     needs: ntfs-write

@@ -334,7 +334,7 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
                     "type:echo second", "wait:1", "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again"],
                    capture_output=True, text=True, timeout=240)
 check("desktop: a second terminal window", r.returncode == 0)
-# signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, btrfs in partition 2
+# signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
 det = os.path.join(work, "detect.img")
 shutil.copy(udisk, det)
 with open(det, "r+b") as img:
@@ -343,11 +343,11 @@ with open(det, "r+b") as img:
     starts = [struct.unpack_from("<Q", entries, 128 * i + 32)[0] for i in range(2)]
     img.seek(starts[0] * 512 + 3)
     img.write(b"-FVE-FS-")
-    img.seek((starts[1] + 128) * 512 + 64)
-    img.write(b"_BHRfS_M")
+    img.seek(starts[1] * 512 + 32)
+    img.write(b"NXSB")
 od = boot(["-drive", "format=raw,file=detect.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], ["lsblk", "mount d0p1", "mount d0p2"])
-check("lsblk names BitLocker and btrfs", "BitLocker" in od[0] and "btrfs" in od[0])
-check("mount explains an unsupported volume", "btrfs" in od[2] and "not supported yet" in od[2])
+check("lsblk names BitLocker and APFS", "BitLocker" in od[0] and "APFS" in od[0])
+check("mount explains an unsupported volume", "APFS" in od[2] and "not supported yet" in od[2])
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])
