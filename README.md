@@ -117,7 +117,7 @@ Secure Boot has its own test, `tools/sbtest.py`; see
 
 ## License
 DerpOS is free software under the GNU General Public License, version 2 or (at your
-option) any later version, see [LICENSE](LICENSE). Copyright (C) 2026 Tobias Lenz. The font
+option) any later version, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright (C) 2026 Tobias Lenz. The font
 data has its own license, see below.
 
 ## Font
