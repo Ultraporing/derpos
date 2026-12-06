@@ -57,6 +57,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - FAT32 and exFAT: files get the time of the battery clock (UTC)
 - FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
 - GUI file browser: select, open, New folder, Copy, Paste, Delete (asks twice); needs a volume mounted with -w
+- GUI terminal: command history with Up and Down, shared with text mode
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with

@@ -20,8 +20,28 @@ fn read_char() -> char {
 
 static HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Remembers a command line (not an empty one, not the same twice in a row).
+pub fn remember(line: &str) {
+    if line.trim().is_empty() {
+        return;
+    }
+    let mut history = HISTORY.lock();
+    if history.last().map(String::as_str) != Some(line) {
+        history.push(String::from(line));
+        if history.len() > 50 {
+            history.remove(0);
+        }
+    }
+}
+
+/// The command `back` steps ago (1 is the last).
+pub fn recall(back: usize) -> Option<String> {
+    let history = HISTORY.lock();
+    back.checked_sub(1).and_then(|n| history.len().checked_sub(n + 1)).map(|i| history[i].clone())
+}
+
 /// Shows `new` in place of what is typed so far.
-fn replace_line(line: &mut String, new: &str) {
+pub fn replace_line(line: &mut String, new: &str) {
     while !line.is_empty() {
         console::erase(text::erase_char(line));
     }
@@ -39,11 +59,7 @@ fn read_line() -> String {
     loop {
         match read_char() {
             text::UP => {
-                let old = {
-                    let history = HISTORY.lock();
-                    (back < history.len()).then(|| history[history.len() - back - 1].clone())
-                };
-                if let Some(old) = old {
+                if let Some(old) = recall(back + 1) {
                     back += 1;
                     replace_line(&mut line, &old);
                 }
@@ -51,8 +67,7 @@ fn read_line() -> String {
             text::DOWN => {
                 if back > 0 {
                     back -= 1;
-                    let new = if back == 0 { String::new() } else { let h = HISTORY.lock(); h[h.len() - back].clone() };
-                    replace_line(&mut line, &new);
+                    replace_line(&mut line, &recall(back).unwrap_or_default());
                 }
             }
             '\r' | '\n' => break,
@@ -65,15 +80,7 @@ fn read_line() -> String {
         }
     }
     console::put('\n');
-    if !line.trim().is_empty() {
-        let mut history = HISTORY.lock();
-        if history.last() != Some(&line) {
-            history.push(line.clone());
-            if history.len() > 50 {
-                history.remove(0);
-            }
-        }
-    }
+    remember(&line);
     line
 }
 

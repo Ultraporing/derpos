@@ -60,6 +60,7 @@ struct Desktop<'a> {
     windows: Vec<Window>, // back to front; the last one has the keyboard
     terminal: Terminal,
     line: String, // command being typed
+    back: usize,  // steps back in the history while browsing it
     browser: Browser,
     viewer: Option<Viewer>,
     x: i32,
@@ -159,9 +160,23 @@ impl Desktop<'_> {
             return;
         }
         match c {
+            text::UP => {
+                if let Some(old) = shell::recall(self.back + 1) {
+                    self.back += 1;
+                    shell::replace_line(&mut self.line, &old);
+                }
+            }
+            text::DOWN => {
+                if self.back > 0 {
+                    self.back -= 1;
+                    shell::replace_line(&mut self.line, &shell::recall(self.back).unwrap_or_default());
+                }
+            }
             '\r' | '\n' => {
                 console::put('\n');
                 let line = core::mem::take(&mut self.line);
+                shell::remember(&line);
+                self.back = 0;
                 self.collect_output();
                 self.start_command(line);
             }
@@ -416,6 +431,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 windows: Vec::new(),
                 terminal: Terminal::new(),
                 line: String::new(),
+                back: 0,
                 browser: Browser::new(),
                 viewer: None,
                 x: width as i32 / 2,
