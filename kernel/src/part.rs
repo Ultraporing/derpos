@@ -31,9 +31,6 @@ impl Volume {
         if &first[3..7] == b"ReFS" {
             return Some("ReFS (Windows, not supported)");
         }
-        if &first[0..4] == b"XFSB" {
-            return Some("XFS (Linux, not supported yet)");
-        }
         if &first[0..6] == b"LUKS\xba\xbe" {
             return Some("LUKS (encrypted Linux volume, cannot be unlocked)");
         }

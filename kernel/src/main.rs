@@ -47,6 +47,7 @@ mod tls;
 mod usb;
 mod virtio;
 mod web;
+mod xfs;
 
 use core::ptr::null_mut;
 
