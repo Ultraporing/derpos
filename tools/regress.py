@@ -114,6 +114,16 @@ for kind, args in attach.items():
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
 
+# a disk with 4096-byte sectors (NVMe): partitions, reading and writing through the 512-byte view
+d512 = new_disk("d512.img")
+d4k = os.path.join(work, "d4k.img")
+subprocess.run([sys.executable, "-I", os.path.join(root, "tools", "mk4k.py"), d512, d4k], check=True)
+o = boot(["-drive", "format=raw,file=d4k.img,if=none,id=d1",
+          "-device", "nvme,drive=d1,serial=derp4k,logical_block_size=4096,physical_block_size=4096"],
+         ["lsblk", "mount d0p1 -w", "write new.txt written on 4K", "cp hello.txt copy.txt", "mount d0p1", "cat new.txt", "cat copy.txt"])
+check("4K sectors: partitions found", "d0p1" in o[0] and "d0p2" in o[0])
+check("4K sectors: FAT32 write and re-read", "written on 4K" in o[5] and "Hello from FAT32!" in o[6])
+
 o = boot([], ["cpus", "threadtest"])
 check("four CPUs started", "CPU 3: APIC id 3" in o[0])
 check("threads on all CPUs", "threadtest: OK" in o[1] and "4 CPU(s) used" in o[1])

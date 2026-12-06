@@ -22,7 +22,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | All CPU cores, kernel threads | done (up to 8 CPUs) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
-| PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks show no partitions |
+| PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write (no journaling), checked with `e2fsck` |

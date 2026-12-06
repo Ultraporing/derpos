@@ -32,6 +32,7 @@ parser.add_argument("--shots", help="default: <work>")
 parser.add_argument("--efi", default=os.path.join(ROOT, "kernel", "target", "x86_64-unknown-uefi", "release", "derpos.efi"))
 parser.add_argument("--disk", help="raw image to attach (a copy is used)")
 parser.add_argument("--smp", default="4")
+parser.add_argument("--nvme4k", action="store_true", help="attach the disk as NVMe with 4096-byte sectors")
 parser.add_argument("--net", action="store_true", help="attach an e1000 on QEMU's user network")
 parser.add_argument("--port", type=int, default=45900)
 parser.add_argument("steps", nargs="*")
@@ -59,7 +60,7 @@ qemu = subprocess.Popen(
      "-drive", "if=pflash,format=raw,readonly=on,file=" + CODE, "-drive", "if=pflash,format=raw,file=vars.fd",
      "-drive", "format=raw,file=fat:esp,if=none,id=boot,readonly=on",
      "-device", "virtio-blk-pci,drive=boot,bootindex=1",
-     "-drive", "format=raw,file=disk.img,if=none,id=d1", "-device", "ide-hd,drive=d1,bus=ide.1"], cwd=work)
+     "-drive", "format=raw,file=disk.img,if=none,id=d1"] + (["-device", "nvme,drive=d1,serial=derp4k,logical_block_size=4096,physical_block_size=4096"] if args.nvme4k else ["-device", "ide-hd,drive=d1,bus=ide.1"]), cwd=work)
 
 
 def connect(port):
