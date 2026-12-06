@@ -18,6 +18,51 @@ pub struct Volume {
 }
 
 impl Volume {
+    /// Names a filesystem or container that DerpOS cannot mount, from its signature.
+    pub fn identify(&self) -> Option<&'static str> {
+        let sector = |n: u64| {
+            let mut buffer = [0u8; 512];
+            self.read(n, &mut buffer).ok().map(|()| buffer)
+        };
+        let first = sector(0)?;
+        if &first[3..11] == b"-FVE-FS-" {
+            return Some("BitLocker (encrypted Windows volume, cannot be unlocked)");
+        }
+        if &first[3..7] == b"ReFS" {
+            return Some("ReFS (Windows, not supported)");
+        }
+        if &first[0..4] == b"XFSB" {
+            return Some("XFS (Linux, not supported yet)");
+        }
+        if &first[0..6] == b"LUKS\xba\xbe" {
+            return Some("LUKS (encrypted Linux volume, cannot be unlocked)");
+        }
+        if &first[32..36] == b"NXSB" {
+            return Some("APFS (macOS, not supported yet)");
+        }
+        if let Some(second) = sector(1)
+            && &second[0..8] == b"LABELONE"
+        {
+            return Some("LVM (Linux volume manager, not supported)");
+        }
+        if let Some(third) = sector(2)
+            && (third[0..2] == [0x48, 0x2B] || third[0..2] == [0x48, 0x58])
+        {
+            return Some("HFS+ (macOS, not supported yet)");
+        }
+        if let Some(swap) = sector(7)
+            && &swap[502..512] == b"SWAPSPACE2"
+        {
+            return Some("Linux swap");
+        }
+        if let Some(btrfs) = sector(128)
+            && &btrfs[64..72] == b"_BHRfS_M"
+        {
+            return Some("btrfs (Linux, not supported yet)");
+        }
+        None
+    }
+
     fn check(&self, lba: u64, len: usize) -> Result<()> {
         let count = (len / 512) as u64;
         if lba >= self.sectors || count > self.sectors - lba {
@@ -188,7 +233,10 @@ pub fn list(volumes: &[Volume]) {
     for (n, d) in devices.iter().enumerate() {
         println!("d{n}  {} MiB", d.sector_count() * d.sector_size() as u64 >> 20);
         for v in volumes.iter().filter(|v| v.disk == n) {
-            println!("  d{n}p{}  {} MiB  {}", v.number, v.sectors / 2048, v.kind);
+            match v.identify() {
+                Some(name) => println!("  d{n}p{}  {} MiB  {}  [{name}]", v.number, v.sectors / 2048, v.kind),
+                None => println!("  d{n}p{}  {} MiB  {}", v.number, v.sectors / 2048, v.kind),
+            }
         }
     }
 }
