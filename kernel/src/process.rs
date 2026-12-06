@@ -46,6 +46,10 @@ pub enum Request {
     Store(String, Vec<u8>),
     /// A directory: the answer is made by `encode_listing`.
     List(String),
+    /// Removes a file or an empty folder.
+    Remove(String),
+    Mkdir(String),
+    Rename(String, String),
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
@@ -594,7 +598,7 @@ impl Process {
         // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
         let writing = match flags & 3 {
             0 => false,
-            1 => true,
+            1 | 2 => true,
             _ => return EINVAL,
         };
         let data = if writing {
@@ -1141,6 +1145,65 @@ impl Process {
         start as i64
     }
 
+    /// An error answer from the file server as a system call result.
+    fn errno(error: &str) -> i64 {
+        match error {
+            "not found" => ENOENT,
+            "file exists" => EEXIST,
+            "read-only filesystem" => -30,
+            e if e.contains("not empty") => -39,
+            _ => EIO,
+        }
+    }
+
+    /// unlink, rmdir, mkdir: one request with a path.
+    fn change(&mut self, path: u64, make: fn(String) -> Request) -> i64 {
+        let Some(path) = self.path(path) else { return EFAULT };
+        match self.ask(make(path)) {
+            Ok(_) => 0,
+            Err(e) => Self::errno(e),
+        }
+    }
+
+    fn rename(&mut self, from: u64, to: u64) -> i64 {
+        let (Some(from), Some(to)) = (self.path(from), self.path(to)) else { return EFAULT };
+        match self.ask(Request::Rename(from, to)) {
+            Ok(_) => 0,
+            Err(e) => Self::errno(e),
+        }
+    }
+
+    /// 0 if the path exists, else the error.
+    fn exists(&mut self, path: u64) -> i64 {
+        match self.path(path).map(|p| self.lookup(&p)) {
+            Some(Ok(_)) => 0,
+            Some(Err(e)) => e,
+            None => EFAULT,
+        }
+    }
+
+    /// ftruncate and fsync: the data of a file open for writing.
+    fn truncate(&mut self, descriptor: u64, length: u64) -> i64 {
+        let Some(file) = self.file(descriptor).filter(|f| f.writing) else { return EBADF };
+        if length as usize > FILE_LIMIT {
+            return EFBIG;
+        }
+        file.data.resize(length as usize, 0);
+        0
+    }
+
+    fn sync_file(&mut self, descriptor: u64) -> i64 {
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        if !file.writing {
+            return 0;
+        }
+        let (path, data) = (file.path.clone(), file.data.clone());
+        match self.ask(Request::Store(path, data)) {
+            Ok(_) => 0,
+            Err(_) => EIO,
+        }
+    }
+
     /// pread64: reads at an offset, the position stays.
     fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
         let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else { return EBADF };
@@ -1219,7 +1282,7 @@ impl Process {
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
             return self.read_pipe(&end, address, length);
         }
-        let Some(file) = self.file(descriptor).filter(|f| !f.writing) else { return EBADF };
+        let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return EBADF };
         let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
         let length = (length as usize).min(available);
         if !self.accessible(address, length as u64, true) {
@@ -1966,9 +2029,21 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         273 => 0,
         // chmod, fchmod, chown, fchown, lchown, umask, utime, utimes, utimensat, fchmodat: accepted, nothing is kept
-        90..=95 | 132 | 235 | 280 | 268 => 0,
+        91 | 93 | 95 => 0,
+        // by path: the file has to exist (touch creates it when this says it does not)
+        90 | 92 | 94 | 132 | 235 => process.exists(a),
+        268 | 280 | 261 if b != 0 => process.exists(b),
+        280 | 261 | 268 => 0,
         8 => process.seek(a, b, c),
         17 => process.pread(a, b, c, d),
+        87 | 263 if number == 87 || a as i32 == -100 => process.change(if number == 87 { a } else { b }, Request::Remove),
+        84 => process.change(a, Request::Remove),
+        83 => process.change(a, Request::Mkdir),
+        258 if a as i32 == -100 => process.change(b, Request::Mkdir),
+        82 => process.rename(a, b),
+        264 | 316 if a as i32 == -100 && c as i32 == -100 => process.rename(b, d),
+        77 => process.truncate(a, b),
+        74 | 75 => process.sync_file(a),
         9 => process.mmap(a, b, c, d, e, f),
         24 => {
             task::yield_now();

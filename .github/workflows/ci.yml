@@ -357,6 +357,11 @@ jobs:
             'cmd:mount d0p1' 'cmd:run busybox.elf echo dynamic hello' 'expect:dynamic hello' \
             'cmd:run busybox.elf uname -s' 'expect:Linux' \
             'cmd:run busybox.elf sha256sum /HELLO.TXT' 'expect:5f56dfde76e8d0add012d7c4b659e6ab61bb599f1096b40b962410806339d480'
+      - name: Create, move, copy and remove files from a Linux program
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" files.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot5" --disk files.img             'cmd:mount d0p1 -w' 'cmd:run busybox.elf mkdir /d1' 'cmd:run busybox.elf mv /HELLO.TXT /d1/H2.TXT'             'cmd:run busybox.elf cp /d1/H2.TXT /d1/H3.TXT' 'cmd:run busybox.elf rm /d1/H2.TXT'             'cmd:run busybox.elf ls /d1' 'expect:H3.TXT' 'cmd:run busybox.elf touch /new.txt'             "cmd:run busybox.elf sh -c 'echo one > /y.txt; echo two >> /y.txt'" 'cmd:cat /y.txt' 'expect:two' 'cmd:ls' 'expect:new.txt'
       - name: Run bzip2, which loads a second shared library (libbz2)
         run: |
           cd "$RUNNER_TEMP"

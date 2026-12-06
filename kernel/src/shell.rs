@@ -299,6 +299,9 @@ fn serve_request(files: &mut Files, request: process::Request) -> process::Respo
         process::Request::Load(path) => files.read(&path),
         process::Request::List(path) => files.list(&path).map(|entries| process::encode_listing(&entries)),
         process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
+        process::Request::Remove(path) => files.remove_entry(&path).map(|()| Vec::new()),
+        process::Request::Mkdir(path) => files.make_dir(&path).map(|()| Vec::new()),
+        process::Request::Rename(from, to) => files.move_any(&from, &to).map(|()| Vec::new()),
     }
 }
 

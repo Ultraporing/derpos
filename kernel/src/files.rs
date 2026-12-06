@@ -153,6 +153,15 @@ impl Files {
         self.fs()?.mkdir(&path)
     }
 
+    /// Removes one file or one empty folder (what unlink and rmdir do).
+    pub fn remove_entry(&mut self, path: &str) -> Result<()> {
+        let path = self.absolute(path);
+        if path == "/" {
+            return Err("refusing to remove the root");
+        }
+        self.fs()?.remove(&path)
+    }
+
     /// Removes a file, or a folder with everything in it.
     pub fn remove_all(&mut self, path: &str) -> Result<()> {
         let path = self.absolute(path);
