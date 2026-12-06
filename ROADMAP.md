@@ -28,7 +28,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write (no journaling), checked with `e2fsck` |
 | NTFS | read; overwrite, create and delete files and folders, growing allowed. CI checks the result with chkdsk. Next: bigger directories, journal |
-| APFS, HFS+, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS and btrfs are read-only supported) |
+| APFS, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS, btrfs and HFS+ are read-only supported) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## Next
