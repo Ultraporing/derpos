@@ -57,13 +57,17 @@ Design:
 - **Identity store per guest.** Linux: `/etc/passwd`, `/etc/group`, `/etc/shadow` (password hashes: sha512crypt,
   later yescrypt), uid, gid and supplementary groups. Windows: the SAM and SYSTEM registry hives (NT hashes,
   boot key), SIDs and group membership, domain or Microsoft-account users only as far as cached verifiers allow
-  (what cannot be verified offline is refused, never guessed). macOS later.
-- **Two ways to log in.** *Offline* (the main way, because an installed guest is switched off while DerpOS runs):
-  the guest's own account store is read from its disk. *Online* (optional, later): DerpOS logs in to a guest that
-  is running elsewhere (a server, a machine on the network) with its own protocol, SSH or SMB, as a client; then
-  the guest itself decides what the user may do, including two-factor login and domain accounts, and DerpOS only
-  shows the result. DerpOS never offers a login service of its own (no SSH server, no remote access: that would be
-  attack surface).
+  (an account that cannot be verified offline gets no guest login; the user can still choose the unverified
+  mode below, never silently). macOS later.
+- **The gate is DerpOS's own login.** Anyone who can boot a Linux live stick reaches every unencrypted file on a
+  disk, so DerpOS does not pretend to be stricter than that. What protects the data is that a session in DerpOS
+  needs the DerpOS user's login (and that encrypted volumes need their key). Within that session the user chooses:
+  *guest login* (act as one guest user and keep to that guest's rules, where the credentials can be checked
+  offline) or *unverified mode* (no guest identity, full access, like today). Fail open is therefore allowed
+  when the DerpOS user asks for it; it is never the silent default for programs.
+- **Remote guests need nothing from DerpOS.** A guest that runs elsewhere (a server, a machine on the network) is
+  reached over its own protocols (SSH, SMB), and its own account service decides what a user may do. DerpOS
+  never offers a login service of its own (no SSH server, no remote access: that would be attack surface).
 - **Authentication.** The password is checked against the guest's own hash, offline and read-only; the typed
   password and keys are never stored or logged. Without a successful login no foreign volume is opened for
   data (listing the partition table stays possible).

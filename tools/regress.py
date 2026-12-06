@@ -597,6 +597,8 @@ if image:
             check("ext4: truncating a file with several extents", "20000 bytes, sum 240" in o[10] and "100 bytes, sum 107" in o[12])
             check("ext4: several-extent changes survive a remount", "100 bytes, sum 107" in o[14])
             check("ext4: positional changes survive a remount", "9000 bytes, sum 733" in o[15] and "41 42 43 44 45 46 47 48" in o[16])
+            if "positional changes survive a remount" in failures[-1:]:
+                print("   got:", repr(o[14:]))
 
 if image:
     # positional I/O on NTFS (a copy of the Linux made image, checked from outside after the writes): resident files
