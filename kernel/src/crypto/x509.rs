@@ -11,7 +11,7 @@ use super::hash::Hash;
 use super::rsa;
 use alloc::vec::Vec;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Key<'a> {
     Rsa { modulus: &'a [u8], exponent: &'a [u8] },
     Ec { curve: Curve, point: &'a [u8] },
@@ -257,45 +257,74 @@ impl<'a> Certificate<'a> {
 
 /// Checks a chain as the server sent it (the certificate of the server first)
 /// against trusted root certificates. `now` is a Unix time.
+///
+/// A certificate of the chain is trusted when it is one of the roots (the same
+/// name and key, which also covers roots that were cross-signed by another
+/// authority) or when it was issued by one; what follows it in the chain is
+/// then not needed.
 pub fn verify_chain(chain: &[&[u8]], host: &str, now: u64, roots: &[&[u8]]) -> Result<(), &'static str> {
     let certificates: Vec<Certificate> = chain.iter().map(|c| Certificate::parse(c)).collect::<Option<_>>().ok_or("damaged certificate")?;
-    let (leaf, top) = (certificates.first().ok_or("no certificate")?, certificates.last().ok_or("no certificate")?);
+    if certificates.is_empty() {
+        return Err("no certificate");
+    }
     if certificates.len() > 8 {
         return Err("certificate chain too long");
     }
-    if !leaf.matches_host(host) {
+    if !certificates[0].matches_host(host) {
         return Err("the certificate is not for this host");
     }
     if certificates.iter().any(|c| !c.valid_at(now)) {
         return Err("certificate expired or not yet valid");
     }
-    for (i, pair) in certificates.windows(2).enumerate() {
-        let (below, above) = (&pair[0], &pair[1]);
-        if below.issuer != above.subject {
+    let anchors: Vec<Certificate> = roots.iter().filter_map(|r| Certificate::parse(r)).filter(|a| a.valid_at(now)).collect();
+    for (k, certificate) in certificates.iter().enumerate() {
+        for anchor in &anchors {
+            if certificate.subject == anchor.subject && certificate.key == anchor.key && certificate.key != Key::Unsupported {
+                return Ok(());
+            }
+            if certificate.issuer == anchor.subject && anchor.may_sign_certificates() && certificate.signed_by(anchor) {
+                return Ok(());
+            }
+        }
+        let Some(above) = certificates.get(k + 1) else { break };
+        if certificate.issuer != above.subject {
             return Err("the chain is broken");
         }
         if !above.may_sign_certificates() {
             return Err("a certificate in the chain is not a CA");
         }
-        if above.path_length.is_some_and(|limit| (i as u64) > limit) {
+        if above.path_length.is_some_and(|limit| (k as u64) > limit) {
             return Err("path length exceeded");
         }
-        if !below.signed_by(above) {
+        if !certificate.signed_by(above) {
             return Err("bad signature in the chain");
         }
     }
-    for root in roots {
-        let Some(anchor) = Certificate::parse(root) else { continue };
-        if !anchor.valid_at(now) {
-            continue;
-        }
-        // the server may send the root itself
-        if top.tbs == anchor.tbs && top.signature == anchor.signature {
-            return Ok(());
-        }
-        if top.issuer == anchor.subject && anchor.may_sign_certificates() && top.signed_by(&anchor) {
-            return Ok(());
-        }
-    }
     Err("the certificate is not signed by a trusted authority")
+}
+
+/// The common name inside a Name, for messages.
+fn common_name(name: &[u8]) -> alloc::string::String {
+    let oid = [0x06, 0x03, 0x55, 0x04, 0x03];
+    let Some(at) = name.windows(5).position(|w| w == oid) else { return alloc::string::String::from("?") };
+    match der::read(&name[at + 5..]) {
+        Some((_, text, _)) => alloc::string::String::from_utf8_lossy(text).into_owned(),
+        None => alloc::string::String::from("?"),
+    }
+}
+
+/// One line about a certificate, for error messages: who issued it and what key and signature it has.
+pub fn describe(data: &[u8]) -> alloc::string::String {
+    let Some(c) = Certificate::parse(data) else { return alloc::string::String::from("(damaged)") };
+    let key = match c.key {
+        Key::Rsa { modulus, .. } => alloc::format!("RSA-{}", modulus.len() * 8),
+        Key::Ec { curve, .. } => alloc::format!("{curve:?}"),
+        Key::Unsupported => alloc::string::String::from("unsupported key"),
+    };
+    let scheme = match c.scheme {
+        Scheme::Pkcs1(h) => alloc::format!("RSA/{h:?}"),
+        Scheme::Ecdsa(h) => alloc::format!("ECDSA/{h:?}"),
+        Scheme::Unsupported => alloc::string::String::from("unsupported signature"),
+    };
+    alloc::format!("{} (issued by {}, key {key}, signed with {scheme})", common_name(c.subject), common_name(c.issuer))
 }

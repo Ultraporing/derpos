@@ -51,8 +51,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
 - Sound: Intel HD Audio driver (QEMU's `hda-duplex`); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
 - Network: driver for the e1000 card QEMU emulates, ARP, IPv4, ICMP, UDP, TCP (one connection at a time), a DHCP
-  client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`.
-  In QEMU's user network this reaches the internet; no TLS, so no https
+  client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`, `https <[name@]host[:port]> [path]`, `trust [file]`.
+  In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
   poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes

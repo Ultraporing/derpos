@@ -1474,19 +1474,9 @@ const EMFILE: i64 = -24;
 const EFBIG: i64 = -27;
 const ENOSYS: i64 = -38;
 
-/// Handles `syscall`. True if the thread has ended. Interrupts are off on entry
-/// and on return.
-/// Not cryptographic: the time stamp counter run through a mixer.
+/// Random bytes for the auxiliary vector and `getrandom`.
 fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut state = unsafe { core::arch::x86_64::_rdtsc() } ^ 0x9E37_79B9_7F4A_7C15;
-    let mut out = [0; N];
-    for byte in &mut out {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        *byte = (state >> 24) as u8;
-    }
-    out
+    crate::rng::bytes()
 }
 
 fn a_op(op: u64) -> u64 {
@@ -1501,6 +1491,8 @@ fn e_timeout(pointer: u64) -> u64 {
     pointer
 }
 
+/// Handles `syscall`. True if the thread has ended. Interrupts are off on entry
+/// and on return.
 pub fn syscall(frame: &mut Frame) -> bool {
     // rax; arguments rdi, rsi, rdx, r10
     let number = frame.saved[14];

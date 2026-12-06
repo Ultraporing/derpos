@@ -31,6 +31,7 @@ mod hda;
 mod net;
 mod nvme;
 mod paging;
+mod rng;
 mod part;
 mod process;
 mod pci;
@@ -41,6 +42,7 @@ mod smp;
 mod sync;
 mod task;
 mod text;
+mod tls;
 mod usb;
 
 use core::ptr::null_mut;
