@@ -317,6 +317,32 @@ jobs:
             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb" \
             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:1500' 'cmd:umount'
 
+  # A real Linux program, Alpine's static busybox, runs on DerpOS.
+  busybox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU and firmware
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf
+      - name: Run busybox applets
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cd "$RUNNER_TEMP"
+          base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
+          name=$(curl -fsS "$base/" | grep -o 'busybox-static-[0-9][^"]*\.apk' | head -1)
+          curl -fsS -O "$base/$name"
+          mkdir pkg && tar -xzf "$name" -C pkg 2>/dev/null
+          printf 'one\ntwo\nthree\n' > list.txt
+          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" disk.img BUSYBOX.ELF=pkg/bin/busybox.static LIST.TXT=list.txt
+          sum=$(sha256sum list.txt | cut -d' ' -f1)
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+            'cmd:mount d0p1' 'cmd:run busybox.elf echo hello busybox' 'expect:hello busybox' \
+            'cmd:run busybox.elf uname -s' 'expect:Linux' \
+            'cmd:run busybox.elf wc -l /LIST.TXT' 'expect:3 /LIST.TXT' \
+            "cmd:run busybox.elf sha256sum /LIST.TXT" "expect:$sum" \
+            'cmd:run busybox.elf sort -r /LIST.TXT' 'expect:two' \
+            "cmd:run busybox.elf sh -c 'for i in 1 2 3; do echo n\$i; done; echo \$((6*7))'" 'expect:n3' 'expect:42'
+
   # Windows itself judges the volume DerpOS has written to.
   ntfs-chkdsk:
     needs: ntfs-write

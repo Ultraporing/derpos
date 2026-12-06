@@ -311,7 +311,8 @@ pub fn serve_background(files: &mut Files) {
 }
 
 fn run_program(args: &str, files: &mut Files) {
-    let words: Vec<&str> = args.split_whitespace().collect();
+    let owned = crate::pipe::words(args); // "double" and 'single' quotes group words
+    let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let Some(&path) = words.first() else {
         println!("usage: run <file> [arguments]");
         return;
@@ -387,13 +388,16 @@ selftest  check checksum, compression and TLS crypto code";
 static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
 static SCRIPT_DEPTH: AtomicU64 = AtomicU64::new(0);
 
-/// Replaces `$NAME` and `${NAME}` by the variable's value (nothing if unset).
+/// Replaces `$NAME` and `${NAME}` by the variable's value (nothing if unset), except inside 'single quotes'.
 fn expand(line: &str) -> String {
     let mut out = String::new();
     let chars: Vec<char> = line.chars().collect();
-    let mut i = 0;
+    let (mut i, mut single) = (0, false);
     while i < chars.len() {
-        if chars[i] != '$' {
+        if chars[i] == '\'' {
+            single = !single; // inside 'single quotes' nothing is replaced
+        }
+        if chars[i] != '$' || single {
             out.push(chars[i]);
             i += 1;
             continue;
@@ -563,7 +567,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "lsusb" => usb::list(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),
-        "echo" => println!("{args}"),
+        "echo" => println!("{}", crate::pipe::words(args).join(" ")),
         "mem" => {
             let (free, total) = mem::stats();
             println!("{} MiB free of {} MiB", free >> 20, total >> 20);
