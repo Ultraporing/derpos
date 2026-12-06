@@ -290,6 +290,13 @@ check("system survives", "alive" in o[7])
 
 ot2 = boot(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"], ["dhcp", f"twoconn 10.0.2.2:{web_port} /big.txt"])
 check("two TCP connections at once", "two connections:" in ot2[1] and len(set(ot2[1].split("two connections:")[1].split(" bytes")[0].strip().split(" and "))) == 1 and "twoconn:" not in ot2[1])
+os.makedirs(os.path.join(www, "sub"), exist_ok=True)
+open(os.path.join(www, "sub", "index.html"), "w").write("redirect target OK" + chr(10))
+of = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1", "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
+          ["mount d0p1 -w", "dhcp", f"fetch http://10.0.2.2:{web_port}/big.txt got.bin", "ls", f"fetch http://10.0.2.2:{web_port}/sub redir.txt", "cat redir.txt", f"fetch http://10.0.2.2:{web_port}/nothing.txt", "fetch ftp://x/y"])
+check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
+check("fetch: follows a redirect", "redirect target OK" in of[5])
+check("fetch: errors are reported", "answered 404" in of[6] and "must start with http" in of[7])
 ov2 = boot(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"], ["net", "ping 10.0.2.2", f"http 10.0.2.2:{web_port} /big.txt"])
 check("virtio-net: found, address by DHCP", "virtio-net" in ov2[0] and "link up" in ov2[0] and "10.0.2.15" in ov2[0])
 check("virtio-net: ping and a 60 KB page over TCP", "4 of 4 answered" in ov2[1] and "bytes in all" in ov2[2])
