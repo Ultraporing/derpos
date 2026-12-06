@@ -198,6 +198,7 @@ impl Desktop<'_> {
         let content = window.content();
         match window.app {
             App::Terminal => self.type_in_terminal(c),
+            App::Files if self.browser.is_renaming() && !self.running => self.browser.key(unsafe { &mut *self.files }, c),
             App::Files if c == '\x08' && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
             App::Viewer => {

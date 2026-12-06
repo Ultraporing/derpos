@@ -5,7 +5,7 @@ use super::draw::{BLACK, Canvas, Rect, WHITE};
 use crate::files::Files;
 use crate::fs::{DirEntry, Kind};
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 const ROW: i32 = 18;
@@ -41,14 +41,15 @@ fn browser_rows(area: Rect) -> usize {
     (browser_list(area).h / ROW).max(2) as usize
 }
 
-/// New, Delete, Copy, Paste.
-fn actions(area: Rect) -> [Rect; 4] {
+/// New, Delete, Copy, Paste, Rename.
+fn actions(area: Rect) -> [Rect; 5] {
     let y = area.y + 27;
     [
         Rect::new(area.x + 4, y, 56, 20),
         Rect::new(area.x + 64, y, 64, 20),
         Rect::new(area.x + 132, y, 48, 20),
         Rect::new(area.x + 184, y, 56, 20),
+        Rect::new(area.x + 244, y, 64, 20),
     ]
 }
 
@@ -62,6 +63,7 @@ pub struct Browser {
     selected: Option<usize>,
     armed: bool,                 // Delete was pressed once
     clipboard: Option<String>,   // the path that Copy took
+    renaming: Option<(String, String)>, // path being renamed, the new name typed so far
 }
 
 impl Browser {
@@ -76,6 +78,7 @@ impl Browser {
             selected: None,
             armed: false,
             clipboard: None,
+            renaming: None,
         }
     }
 
@@ -122,11 +125,57 @@ impl Browser {
         self.refresh(files);
     }
 
+    pub fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
+    /// A key while a name is typed: Enter renames, an empty name cancels.
+    pub fn key(&mut self, files: &mut Files, c: char) {
+        let Some((from, name)) = &mut self.renaming else { return };
+        match c {
+            '\r' | '\n' => {
+                let (from, name) = (from.clone(), name.trim().to_string());
+                self.renaming = None;
+                let old = from.rsplit('/').next().unwrap_or("").to_string();
+                if name.is_empty() || name == old {
+                    return;
+                }
+                let target = format!("{}/{name}", self.path.trim_end_matches('/'));
+                let result = if name.contains('/') || name == "." || name == ".." {
+                    Err("a name cannot contain / or be . or ..")
+                } else if files.exists(&target) {
+                    Err("that name is taken")
+                } else {
+                    files.copy_any(&from, &target).and_then(|()| files.remove_all(&from))
+                };
+                self.refresh(files);
+                self.status = match result {
+                    Ok(()) => format!("renamed to {name}"),
+                    Err(e) => format!("error: {e}"),
+                };
+            }
+            '\x08' | '\x7F' => {
+                name.pop();
+            }
+            c if !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && name.len() < 200 => name.push(c),
+            _ => {}
+        }
+    }
+
     /// Returns a viewer when the click opened a file.
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
         let [up, unmount, previous, next] = buttons(area);
         let page = browser_rows(area);
-        let [new, delete, copy, paste] = actions(area);
+        let [new, delete, copy, paste, rename] = actions(area);
+        self.renaming = None; // any click ends the typing
+        if self.mounted && rename.contains(x, y) {
+            let selected = self.selected.and_then(|n| self.entries.get(n)).map(|e| (format!("{}/{}", self.path.trim_end_matches('/'), e.name), e.name.clone()));
+            match selected {
+                Some(entry) => self.renaming = Some(entry),
+                None => self.status = String::from("select something first"),
+            }
+            return None;
+        }
         if self.mounted && (new.contains(x, y) || delete.contains(x, y) || copy.contains(x, y) || paste.contains(x, y)) {
             let was_armed = core::mem::take(&mut self.armed);
             let selected = self.selected.and_then(|n| self.entries.get(n)).map(|e| format!("{}/{}", self.path.trim_end_matches('/'), e.name));
@@ -255,13 +304,17 @@ impl Browser {
         canvas.glyph_button(previous, '↑');
         canvas.glyph_button(next, '↓');
         if self.mounted {
-            let [new, delete, copy, paste] = actions(area);
+            let [new, delete, copy, paste, rename] = actions(area);
+            canvas.button(rename, "Rename", if self.renaming.is_some() { 0xB8D0F0 } else { 0xF0F0F0 });
             canvas.button(new, "New", 0xF0F0F0);
             canvas.button(delete, if self.armed { "Sure?" } else { "Delete" }, if self.armed { 0xF0B0B0 } else { 0xF0F0F0 });
             canvas.button(copy, "Copy", 0xF0F0F0);
             canvas.button(paste, "Paste", 0xF0F0F0);
         }
-        let title = if !self.status.is_empty() {
+        let prompt = self.renaming.as_ref().map(|(_, name)| format!("New name: {name}_"));
+        let title = if let Some(prompt) = &prompt {
+            prompt
+        } else if !self.status.is_empty() {
             &self.status
         } else if self.mounted {
             &self.path

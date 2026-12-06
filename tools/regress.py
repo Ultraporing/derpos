@@ -301,6 +301,15 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
                     "key:end", "key:shift-1", "key:home", "key:a", "key:b", "key:ctrl-s", "wait:1", "key:esc", "wait:1", "cmd:cat note.txt", "expect:abhello!"],
                    capture_output=True, text=True, timeout=240)
 check("desktop editor edits and saves a file", r.returncode == 0)
+# renaming in the desktop's file browser: select a file, press Rename, append a letter, Enter
+shutil.rmtree(dwork, ignore_errors=True)
+os.makedirs(dwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", dwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1",
+                    "move:1032,153", "click", "wait:1", "key:x", "key:ret", "wait:1", "key:esc", "wait:1", "cmd:cat note.txtx", "expect:hello", "cmd:ls", "expect:note.txtx"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop file browser renames a file", r.returncode == 0)
 
 o = boot([], ["selftest"])
 check("checksum, compression and TLS crypto selftest", "selftest: 44 of 44 passed" in o[0])
