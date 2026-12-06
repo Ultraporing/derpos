@@ -285,7 +285,7 @@ impl FileSystem for Hfs {
             let kind = if e.folder {
                 Kind::Directory
             } else if e.mode & 0xF000 == 0xA000 {
-                Kind::Symlink(String::new())
+                Kind::Symlink(self.data(&e, 4096).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default())
             } else {
                 Kind::File
             };
@@ -308,15 +308,20 @@ impl FileSystem for Hfs {
         if entry.size > MAX_FILE {
             return Err("file too big for DerpOS (64 MiB)");
         }
-        let extents_tree = self.extents_fork()?;
-        let fork = self.complete(&entry.fork, entry.id, &extents_tree)?;
-        let mut out = alloc::vec![0u8; entry.size as usize];
-        self.read_fork(&fork, 0, &mut out)?;
-        Ok(out)
+        self.data(&entry, MAX_FILE)
     }
 }
 
 impl Hfs {
+    /// The data fork of a file, at most `max` bytes.
+    fn data(&self, entry: &Entry, max: u64) -> Result<Vec<u8>> {
+        let extents_tree = self.extents_fork()?;
+        let fork = self.complete(&entry.fork, entry.id, &extents_tree)?;
+        let mut out = alloc::vec![0u8; entry.size.min(max) as usize];
+        self.read_fork(&fork, 0, &mut out)?;
+        Ok(out)
+    }
+
     fn extents_fork(&self) -> Result<Fork> {
         let mut sb = [0u8; 1024];
         self.read_at(1024, &mut sb)?;

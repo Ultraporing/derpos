@@ -342,6 +342,22 @@ jobs:
             "cmd:run busybox.elf sha256sum /LIST.TXT" "expect:$sum" \
             'cmd:run busybox.elf sort -r /LIST.TXT' 'expect:two' \
             "cmd:run busybox.elf sh -c 'for i in 1 2 3; do echo n\$i; done; echo \$((6*7))'" 'expect:n3' 'expect:42'
+      - name: Run busybox from an ext4 root with symbolic links
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf root && mkdir -p root/bin root/etc root/usr
+          cp pkg/bin/busybox.static root/bin/busybox
+          for a in ls cat wc sort; do ln -s busybox "root/bin/$a"; done
+          ln -s ../bin root/usr/bin
+          printf 'one\ntwo\nthree\n' > root/etc/list.txt
+          ln -s etc/list.txt root/list-link
+          truncate -s 64M root.img
+          mkfs.ext4 -q -d root root.img
+          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" root.img rootdisk.img
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot2" --disk rootdisk.img \
+            'cmd:mount d0p1' 'cmd:cat /list-link' 'expect:three' 'cmd:ls /usr/bin' 'expect:busybox' \
+            'cmd:run /bin/cat /list-link' 'expect:two' 'cmd:run /usr/bin/wc -l /etc/list.txt' 'expect:3 /etc/list.txt' \
+            "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'expect:list.txt' 'expect:3 /list-link'
 
   # Windows itself judges the volume DerpOS has written to.
   ntfs-chkdsk:

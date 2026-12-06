@@ -14,7 +14,7 @@
 use crate::cpu::Frame;
 use crate::sync::Lock;
 use crate::mem::LOW_START;
-use crate::{console, cpu, mem, println, task, text};
+use crate::{console, cpu, mem, println, procfs, task, text};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -527,7 +527,7 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
-            let Ok(listing) = self.list(&path) else { return ENOENT };
+            let Ok(listing) = procfs::list(&path).map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
                 data.extend_from_slice(&[b'd', 0, 0, 0, 0, 0, 0, 0, 0, dot.len() as u8, 0]);
@@ -550,6 +550,8 @@ impl Process {
         };
         let data = if writing {
             Vec::new()
+        } else if let Some(data) = procfs::file(&path) {
+            data
         } else {
             match self.ask(Request::Load(path.clone())) {
                 Ok(data) if data.len() <= FILE_LIMIT => data,
@@ -589,6 +591,12 @@ impl Process {
 
     /// What `path` is, by looking in its directory: (kind, size).
     fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
+        if path.trim_end_matches('/') == "/proc" {
+            return Ok((b'd', 0));
+        }
+        if let Some(data) = procfs::file(path) {
+            return Ok((b'f', data.len() as u64));
+        }
         let trimmed = path.trim_end_matches('/');
         let (parent, name) = match trimmed.rsplit_once('/') {
             Some(("", name)) => ("/", name),
@@ -640,10 +648,24 @@ impl Process {
     }
 
     /// stat, lstat and newfstatat with a path.
-    fn stat_path(&mut self, path: u64, address: u64) -> i64 {
+    /// `follow`: stat, not lstat: a symbolic link shows what it points to.
+    fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
         let Some(path) = self.path(path) else { return EFAULT };
-        match self.lookup(&path) {
-            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100644 }, size),
+        let mut found = self.lookup(&path);
+        if follow && matches!(found, Ok((b'l', _))) {
+            // a folder if it can be listed, else a file of the size it has when read
+            found = if self.list(&path).is_ok() {
+                Ok((b'd', 0))
+            } else {
+                match self.ask(Request::Load(path.clone())) {
+                    Ok(data) => Ok((b'f', data.len() as u64)),
+                    Err("not found") => Err(ENOENT),
+                    Err(_) => Err(EIO),
+                }
+            };
+        }
+        match found {
+            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100755 }, size),
             Err(e) => e,
         }
     }
@@ -1253,7 +1275,7 @@ impl Process {
         } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
             (0o010600, 0) // a pipe
         } else if let Some(file) = self.file(descriptor) {
-            if file.dir { (0o040755, 0) } else { (0o100644, file.data.len() as u64) }
+            if file.dir { (0o040755, 0) } else { (0o100755, file.data.len() as u64) }
         } else {
             return EBADF;
         };
@@ -1728,8 +1750,9 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // newfstatat on an open descriptor (empty path); other paths are not supported
         262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => process.fstat(a, c),
         // stat, lstat, newfstatat with a path, access
-        4 | 6 => process.stat_path(a, b),
-        262 => process.stat_path(b, c),
+        4 => process.stat_path(a, b, true),
+        6 => process.stat_path(a, b, false),
+        262 => process.stat_path(b, c, d & 0x100 == 0), // AT_SYMLINK_NOFOLLOW
         21 => match process.path(a).map(|p| process.lookup(&p)) {
             Some(Ok(_)) => 0,
             Some(Err(e)) => e,
@@ -1779,6 +1802,18 @@ pub fn syscall(frame: &mut Frame) -> bool {
                 fields[i * 65..i * 65 + text.len()].copy_from_slice(text.as_bytes());
             }
             unsafe { core::ptr::copy_nonoverlapping(fields.as_ptr(), a as *mut u8, 390) }
+            0
+        }
+        // sysinfo: uptime, memory (in bytes, mem_unit 1)
+        99 if process.accessible(a, 112, true) => {
+            let (free, total) = mem::stats();
+            let mut out = [0u64; 14];
+            out[0] = cpu::ticks() / cpu::TIMER_HZ;
+            out[4] = total as u64;
+            out[5] = free as u64;
+            out[10] = 1; // procs
+            out[13] = 1; // mem_unit, at byte 104
+            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr() as *const u8, a as *mut u8, 112) }
             0
         }
         // getcwd: files are all found from the shell's directory, shown as "/"
