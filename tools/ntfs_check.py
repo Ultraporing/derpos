@@ -193,10 +193,12 @@ def check_dir(vol, number, expected):
         fail("bitmap without an index allocation")
     names, seen, total_blocks = [], set(), (len(alloc_data) // block_size if alloc_data else 0)
     previous = [None]
+    deepest = [0]
 
     def visit(entries, label, depth):
         if depth > 12:
             fail("tree too deep")
+        deepest[0] = max(deepest[0], depth)
         for key, ref, child in entries:
             if child is not None:
                 descend(child, depth + 1)
@@ -246,7 +248,7 @@ def check_dir(vol, number, expected):
     for want in expected:
         if want not in found:
             fail("missing entry %r" % want)
-    print("NTFS CHECK OK: %d entries, %d blocks in use of %d, tree depth ok" % (len(names), len(seen), total_blocks))
+    print("NTFS CHECK OK: %d entries, %d blocks in use of %d, %d levels of blocks" % (len(names), len(seen), total_blocks, deepest[0]))
 
 
 def main():
