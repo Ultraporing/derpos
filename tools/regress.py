@@ -208,12 +208,12 @@ check("threads on all CPUs", "threadtest: OK" in o[1] and "4 CPU(s) used" in o[1
 text = "€ éà ΔЖ 中文 é \U0001f600"
 o = boot([], [f"echo {text}",
               b"echo a\xffb\xe2\x82",  # invalid byte, truncated sequence before Enter
-              b"echo \xc0\xaf|\xed\xa0\x80|\xf4\x90\x80\x80",  # overlong, surrogate, too large
+              b"echo \xc0\xaf/\xed\xa0\x80/\xf4\x90\x80\x80",  # overlong, surrogate, too large
               "echo x中\x7f\x7fy", "echo xé\x7fy", "echo " + "中" * 90 + ".", "echo ok"])
 check("UTF-8 echo", o[0].count(text) == 2)
 check("invalid UTF-8 shows U+FFFD", "\na�b�\n" in o[1])
 check("overlong, surrogate and too large are rejected",
-      "\n" + "�" * 2 + "|" + "�" * 3 + "|" + "�" * 4 + "\n" in o[2])
+      "\n" + "�" * 2 + "/" + "�" * 3 + "/" + "�" * 4 + "\n" in o[2])
 # DEL removes the wide character (two columns), the next one the space or x before it
 check("backspace over a wide character", "x中" + "\b \b" * 3 + "y\ny\n" in o[3])
 check("backspace over a combining mark", "xé\b \by\nxy\n" in o[4])
@@ -294,6 +294,16 @@ os.makedirs(os.path.join(www, "sub"), exist_ok=True)
 open(os.path.join(www, "sub", "index.html"), "w").write("redirect target OK" + chr(10))
 of = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1", "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
           ["mount d0p1 -w", "dhcp", f"fetch http://10.0.2.2:{web_port}/big.txt got.bin", "ls", f"fetch http://10.0.2.2:{web_port}/sub redir.txt", "cat redir.txt", f"fetch http://10.0.2.2:{web_port}/nothing.txt", "fetch ftp://x/y"])
+op = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+          ["mount d0p1 -w", "echo hello > r.txt", "cat r.txt", "echo more >> r.txt", "cat r.txt | wc", "ls | grep -i demo", "ls | sort -r | head -2",
+           'echo "a|b > c"', "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt", "echo apple banana | rev", "grep hello r.txt", "echo a > "])
+check("redirect: > and >> write files", "hello" in op[2] and "hello" in op[2])
+check("pipe: cat | wc", "2 lines, 2 words" in op[4])
+check("pipe: ls | grep", "DEMO.ELF" in op[5] and "MUSL.ELF" not in op[5])
+check("pipe: ls | sort -r | head -2", op[6].count(chr(10)) == 3)
+check("quotes protect | and >", "a|b > c" in op[7])
+check("pipe into a non-filter is refused", "cannot read from a pipe" in op[8])
+check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])
 check("fetch: errors are reported", "answered 404" in of[6] and "must start with http" in of[7])
