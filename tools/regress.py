@@ -580,5 +580,129 @@ if image:
             o = boot(args, [f"mount {part} -w", f'write "{name}" Inhalt', f"mount {part}", "ls", f'cat "{name}"'])
             check("ext4: non-ASCII name round-trip", f"  {name}\n" in o[3] and "Inhalt\n" in o[4])
 
+if image:
+    # positional I/O on NTFS (a copy of the Linux made image, checked from outside after the writes): resident files
+    # that stay in the record or move out, fragmented files, gaps, shrinking and growing again, remount
+    import hashlib, re as _re, runpy
+    with open(image, "rb") as f:
+        f.seek(1024)
+        ntfs_start = struct.unpack("<Q", f.read(128)[32:40])[0]
+    checker = os.path.join(root, "tools", "ntfs_check.py")
+    saved = sys.argv
+    sys.argv = ["ntfs_check", image, str(ntfs_start), ""]
+    lib = runpy.run_path(checker, run_name="ntfs_check_lib")
+    sys.argv = saved
+    ref = lib["Volume"](image, ntfs_start)
+    ref_names = {n: r for n, r, _ in lib["check_dir"](ref, 5, [])}
+
+    def ref_data(name):
+        return ref.attr_data(ref.mft_record(ref_names[name]), 0x80, "")[0]
+
+    nimg = os.path.join(work, "ntfsrange.img")
+    shutil.copyfile(image, nimg)
+    model = {"hello.txt": bytearray(ref_data("hello.txt")), "big.bin": bytearray(ref_data("big.bin"))}
+    ops, marks = ["mount d0p1 -w"], [None]
+
+    def op(cmd, mark):
+        ops.append(cmd)
+        marks.append(mark)
+
+    def mk(name, text):
+        model[name] = bytearray(text.encode() + b"\n")
+        op(f"write {name} {text}", None)
+
+    def poke(name, off, text):
+        m = model[name]
+        if len(m) < off:
+            m.extend(bytes(off - len(m)))
+        m[off:off + len(text)] = text.encode()
+        op(f"poke {name} {off} {text}", f"wrote {len(text.encode())} bytes at {off}")
+
+    def trunc(name, n):
+        m = model[name]
+        m[n:] = bytes(max(0, n - len(m))) if n > len(m) else b""
+        op(f"truncate {name} {n}", "is now")
+
+    # resident: in the record, with a gap, shorter, longer
+    mk("r1.txt", "hello")
+    poke("r1.txt", 2, "XY")
+    poke("r1.txt", 10, "Q")
+    trunc("r1.txt", 3)
+    trunc("r1.txt", 20)
+    # resident that outgrows its record: a gap, then bytes across a cluster boundary, then the head
+    mk("r2.txt", "hello")
+    poke("r2.txt", 5000, "TAIL")
+    poke("r2.txt", 4090, "ACROSS-BOUNDARY")
+    poke("r2.txt", 0, "H")
+    # an existing resident file from Linux tools becomes a file of clusters through a plain extension
+    poke("hello.txt", 0, "J")
+    poke("hello.txt", 9000, "END")
+    # a file of clusters: grows, is cut short, is extended again (what was cut off must read as zeros), emptied
+    mk("c.bin", "start")
+    poke("c.bin", 20000, "AAAAAAAAAAAAAAAAAAAAAAAA")
+    trunc("c.bin", 100)
+    trunc("c.bin", 30000)
+    poke("c.bin", 8190, "CROSS")
+    trunc("c.bin", 0)
+    poke("c.bin", 0, "Z")
+    mk("d.bin", "start")
+    poke("d.bin", 20000, "AAAAAAAAAAAAAAAAAAAAAAAA")
+    trunc("d.bin", 100)
+    trunc("d.bin", 30000)
+    poke("d.bin", 8190, "CROSS")
+    poke("d.bin", 29990, "TAIL-TAIL-TAIL-TAIL")
+    # two files that grow in turns: many fragments
+    for name in ("a.bin", "b.bin"):
+        mk(name, "x")
+        poke(name, 5000, name)
+    for i in range(1, 8):
+        for name in ("a.bin", "b.bin"):
+            poke(name, 4096 * (1 + i) + 100, f"{name}-{i}-")
+    poke("a.bin", 8092, "inside-over-bound-" * 8)
+    # a long gap
+    mk("g.bin", "g")
+    poke("g.bin", 1000000, "END-OF-GAP")
+    poke("g.bin", 500000, "middle")
+    # a file made by Linux tools: in place, across its clusters, past its end, cut short
+    poke("big.bin", 4090, "in-place-across-cluster")
+    poke("big.bin", 1048570, "MiB")
+    poke("big.bin", len(model["big.bin"]) + 5000, "past-the-end")
+    names = list(model)
+    op("umount", None)
+    o = boot(["-drive", f"format=raw,file={os.path.basename(nimg)},if=none,id=d1", "-device", "ide-hd,drive=d1,bus=ide.1"], ops)
+    check("NTFS positional writes ran", all(m is None or m in o[i] for i, m in enumerate(marks)))
+    sizes = " ".join(f"file:{n}={len(model[n])}:{hashlib.sha256(bytes(model[n])).hexdigest()}" for n in names)
+    chk = subprocess.run([sys.executable, "-I", checker, nimg, str(ntfs_start), ""] + sizes.split(), capture_output=True, text=True)
+    print(chk.stdout[-600:], chk.stderr[-300:])
+    check("NTFS positional writes: structure, sizes and content checked from outside", chk.returncode == 0 and chk.stdout.count("NTFS FILE OK") == len(names))
+
+    def hexbytes(text):
+        out = bytearray()
+        for line in text.split("\n"):
+            if _re.match(r"[0-9a-f]{8}  ", line):
+                out += bytes.fromhex(line[10:58].replace(" ", ""))
+        return bytes(out)
+
+    # the kernel reads it back by ranges after a remount
+    reads = []
+    for n in names:
+        size = len(model[n])
+        offsets = {0, max(0, size - 70), 4090, 4096 * 3 - 5, size - 1, size}
+        if size <= 70000:
+            offsets |= set(range(0, size, 4096))
+        for off in sorted(offsets):
+            reads.append((n, off, 64))
+        reads.append((n, size + 10, 8))  # beyond the end
+    o = boot(["-drive", f"format=raw,file={os.path.basename(nimg)},if=none,id=d1,snapshot=on", "-device", "ide-hd,drive=d1,bus=ide.1"],
+             ["mount d0p1"] + [f"peek {n} {off} {ln}" for n, off, ln in reads] + [f"stat {n}" for n in names])
+    good = True
+    for i, (n, off, ln) in enumerate(reads):
+        want = bytes(model[n][off:off + ln])
+        if hexbytes(o[1 + i]) != want:
+            good = False
+            print("peek mismatch", n, off, hexbytes(o[1 + i])[:40], want[:40])
+    check("NTFS read_at: ranges over clusters, fragments, gaps and the end", good)
+    check("NTFS stat sizes", all(f"file, {len(model[n])} bytes" in o[1 + len(reads) + i] for i, n in enumerate(names)))
+
 print("FAILURES:" if failures else "all passed", ", ".join(failures))
 sys.exit(1 if failures else 0)
