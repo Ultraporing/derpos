@@ -291,7 +291,7 @@ impl Btrfs {
                 data.truncate(ram as usize);
                 Ok(data)
             }
-            2 => {
+            3 => {
                 let mut data = zstd::decompress(raw, ram.min(MAX_FILE) as usize + 65536)?;
                 data.truncate(ram as usize);
                 Ok(data)
