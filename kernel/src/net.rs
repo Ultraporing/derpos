@@ -1,6 +1,7 @@
 //! Networking: a driver for the Intel e1000 (the network card QEMU emulates by
-//! default), Ethernet, ARP, IPv4 and ICMP echo. Polled, no interrupts. The
-//! address is fixed to the one QEMU's user network hands out until DHCP exists.
+//! default), Ethernet, ARP, IPv4, ICMP echo, UDP, a DHCP client and a DNS
+//! resolver. Polled, no interrupts. If DHCP gets no answer the address of QEMU's
+//! user network is used.
 
 use crate::dma::Dma;
 use crate::sync::Mutex;
@@ -162,6 +163,9 @@ struct Net {
     arp: Vec<(Ip, Mac)>,
     replies: Vec<(u16, u16, Ip)>, // echo replies: identifier, sequence, sender
     next_id: u16,
+    dns: Ip,
+    dhcp: bool,
+    udp: Vec<(u16, Ip, u16, Vec<u8>)>, // received datagrams: local port, sender, its port, data
 }
 
 static NET: Mutex<Option<Net>> = Mutex::new(None);
@@ -237,10 +241,15 @@ impl Net {
                     return;
                 }
                 let (source, destination): (Ip, Ip) = (body[12..16].try_into().unwrap(), body[16..20].try_into().unwrap());
-                if destination != self.ip && destination != [255; 4] {
+                if self.ip != [0; 4] && destination != self.ip && destination != [255; 4] {
                     return;
                 }
                 let payload = &body[header..total];
+                if body[9] == 17 && payload.len() >= 8 && self.udp.len() < 16 {
+                    let length = (u16::from_be_bytes([payload[4], payload[5]]) as usize).clamp(8, payload.len());
+                    self.udp.push((u16::from_be_bytes([payload[2], payload[3]]), source, u16::from_be_bytes([payload[0], payload[1]]), payload[8..length].to_vec()));
+                    return;
+                }
                 if body[9] == 1 && payload.len() >= 8 && checksum(payload) == 0 {
                     match payload[0] {
                         8 => {
@@ -263,6 +272,67 @@ impl Net {
             }
             _ => {}
         }
+    }
+
+    fn udp_send(&mut self, to: Mac, destination: Ip, source_port: u16, port: u16, data: &[u8]) -> bool {
+        let mut p = Vec::with_capacity(8 + data.len());
+        p.extend_from_slice(&source_port.to_be_bytes());
+        p.extend_from_slice(&port.to_be_bytes());
+        p.extend_from_slice(&((8 + data.len()) as u16).to_be_bytes());
+        p.extend_from_slice(&[0, 0]); // no checksum
+        p.extend_from_slice(data);
+        self.ipv4(to, destination, 17, &p)
+    }
+
+    /// The next datagram for `port`, waiting up to `ms`.
+    fn udp_wait(&mut self, port: u16, ms: u64, mut wanted: impl FnMut(&Ip, &[u8]) -> bool) -> Option<(Ip, Vec<u8>)> {
+        let end = cpu::Deadline::after_ms(ms);
+        loop {
+            self.poll();
+            if let Some(at) = self.udp.iter().position(|d| d.0 == port && wanted(&d.1, &d.3)) {
+                let datagram = self.udp.remove(at);
+                return Some((datagram.1, datagram.3));
+            }
+            if end.expired() {
+                return None;
+            }
+            task::sleep(1);
+        }
+    }
+
+    /// Asks a DHCP server for an address. True if the answer was applied.
+    fn dhcp(&mut self) -> bool {
+        let xid = (cpu::ticks() as u32).wrapping_mul(2654435761) ^ 0x4445_5250;
+        let old = self.ip;
+        self.ip = [0; 4];
+        self.udp.clear();
+        let mut success = false;
+        for _ in 0..2 {
+            let discover = dhcp_message(self.nic.mac, xid, 1, None);
+            self.udp_send(BROADCAST, [255; 4], 68, 67, &discover);
+            let Some((_, offer)) = self.udp_wait(68, 1000, |_, d| dhcp_parse(d, xid).is_some_and(|o| o.kind == 2)) else {
+                continue;
+            };
+            let offer = dhcp_parse(&offer, xid).unwrap();
+            let request = dhcp_message(self.nic.mac, xid, 3, Some((offer.address, offer.server)));
+            self.udp_send(BROADCAST, [255; 4], 68, 67, &request);
+            let Some((_, ack)) = self.udp_wait(68, 1000, |_, d| dhcp_parse(d, xid).is_some_and(|o| o.kind == 5)) else {
+                continue;
+            };
+            let lease = dhcp_parse(&ack, xid).unwrap();
+            self.ip = lease.address;
+            self.mask = lease.mask.unwrap_or([255, 255, 255, 0]);
+            self.gateway = lease.router.unwrap_or(lease.server);
+            self.dns = lease.dns.unwrap_or(self.gateway);
+            self.arp.clear();
+            self.dhcp = true;
+            success = true;
+            break;
+        }
+        if !success {
+            self.ip = old;
+        }
+        success
     }
 
     fn poll(&mut self) {
@@ -291,6 +361,78 @@ impl Net {
     }
 }
 
+struct Lease {
+    kind: u8,
+    address: Ip,
+    server: Ip,
+    mask: Option<Ip>,
+    router: Option<Ip>,
+    dns: Option<Ip>,
+}
+
+/// A DHCP message of kind 1 (discover) or 3 (request).
+fn dhcp_message(mac: Mac, xid: u32, kind: u8, request: Option<(Ip, Ip)>) -> Vec<u8> {
+    let mut m = alloc::vec![0u8; 236];
+    m[0] = 1; // request
+    m[1] = 1; // Ethernet
+    m[2] = 6;
+    m[4..8].copy_from_slice(&xid.to_be_bytes());
+    m[10] = 0x80; // answer by broadcast: we have no address yet
+    m[28..34].copy_from_slice(&mac);
+    m.extend_from_slice(&[99, 130, 83, 99]); // magic cookie
+    m.extend_from_slice(&[53, 1, kind]);
+    if let Some((address, server)) = request {
+        m.extend_from_slice(&[50, 4]);
+        m.extend_from_slice(&address);
+        m.extend_from_slice(&[54, 4]);
+        m.extend_from_slice(&server);
+    }
+    m.extend_from_slice(&[55, 3, 1, 3, 6, 255]); // want: mask, router, DNS
+    m.resize(300, 0);
+    m
+}
+
+fn dhcp_parse(m: &[u8], xid: u32) -> Option<Lease> {
+    if m.len() < 241 || m[0] != 2 || m[4..8] != xid.to_be_bytes() || m[236..240] != [99, 130, 83, 99] {
+        return None;
+    }
+    let mut lease = Lease { kind: 0, address: m[16..20].try_into().ok()?, server: m[20..24].try_into().ok()?, mask: None, router: None, dns: None };
+    let mut at = 240;
+    while at + 1 < m.len() && m[at] != 255 {
+        if m[at] == 0 {
+            at += 1;
+            continue;
+        }
+        let (code, length) = (m[at], m[at + 1] as usize);
+        let value = m.get(at + 2..at + 2 + length)?;
+        let first = value.get(..4).and_then(|v| <Ip>::try_from(v).ok());
+        match code {
+            53 => lease.kind = *value.first()?,
+            54 => lease.server = first?,
+            1 => lease.mask = first,
+            3 => lease.router = first,
+            6 => lease.dns = first,
+            _ => {}
+        }
+        at += 2 + length;
+    }
+    (lease.kind != 0).then_some(lease)
+}
+
+/// Skips a name in a DNS message; returns the position behind it.
+fn skip_name(m: &[u8], mut at: usize) -> Option<usize> {
+    loop {
+        let length = *m.get(at)? as usize;
+        if length & 0xC0 == 0xC0 {
+            return Some(at + 2);
+        }
+        if length == 0 {
+            return Some(at + 1);
+        }
+        at += length + 1;
+    }
+}
+
 pub fn init() {
     let mut cards = Vec::new();
     pci::for_each(|f| {
@@ -315,7 +457,13 @@ pub fn init() {
                     arp: Vec::new(),
                     replies: Vec::new(),
                     next_id: 1,
+                    dns: [10, 0, 2, 3],
+                    dhcp: false,
+                    udp: Vec::new(),
                 });
+                if let Some(net) = NET.lock().as_mut() {
+                    net.dhcp();
+                }
                 return;
             }
             None => println!("net: the network card could not be started"),
@@ -323,7 +471,7 @@ pub fn init() {
     }
 }
 
-fn ip_text(ip: Ip) -> String {
+pub fn ip_text(ip: Ip) -> String {
     let mut s = String::new();
     let _ = write!(s, "{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
     s
@@ -344,8 +492,9 @@ pub fn status() -> Option<String> {
     let net = net.as_mut()?;
     let m = net.nic.mac;
     Some(alloc::format!(
-        "e1000 {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {}, gateway {}",
-        m[0], m[1], m[2], m[3], m[4], m[5], if net.nic.link_up() { "up" } else { "down" }, ip_text(net.ip), ip_text(net.gateway)
+        "e1000 {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {} ({}), gateway {}, DNS {}",
+        m[0], m[1], m[2], m[3], m[4], m[5], if net.nic.link_up() { "up" } else { "down" }, ip_text(net.ip),
+        if net.dhcp { "DHCP" } else { "static" }, ip_text(net.gateway), ip_text(net.dns)
     ))
 }
 
@@ -375,4 +524,63 @@ pub fn ping(destination: Ip, sequence: u16) -> Result<u64, &'static str> {
         task::sleep(1);
     }
     Err("timed out")
+}
+
+/// Asks the DHCP server again.
+pub fn renew() -> bool {
+    NET.lock().as_mut().is_some_and(|net| net.dhcp())
+}
+
+/// An address for a name: a dotted number as it is, or an A record from the DNS server.
+pub fn resolve(name: &str) -> Result<Ip, &'static str> {
+    if let Some(ip) = parse_ip(name) {
+        return Ok(ip);
+    }
+    let valid = !name.is_empty() && name.len() <= 253 && name.split('.').all(|l| {
+        (1..=63).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    });
+    if !valid {
+        return Err("not an address or a valid name");
+    }
+    let mut guard = NET.lock();
+    let net = guard.as_mut().ok_or("no network card")?;
+    let server = net.dns;
+    let mac = net.resolve(server).ok_or("no answer from the network (DNS server not reachable)")?;
+    static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(49152);
+    for attempt in 0..2 {
+        let port = PORT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) | 0xC000;
+        let id = (cpu::ticks() as u16).wrapping_add(attempt);
+        let mut query = Vec::new();
+        query.extend_from_slice(&id.to_be_bytes());
+        query.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]); // ask recursively, one question
+        for label in name.split('.') {
+            query.push(label.len() as u8);
+            query.extend_from_slice(label.as_bytes());
+        }
+        query.extend_from_slice(&[0, 0, 1, 0, 1]); // type A, class IN
+        net.udp_send(mac, server, port, 53, &query);
+        let Some((_, answer)) = net.udp_wait(port, 2000, |from, d| *from == server && d.len() >= 12 && d[0..2] == id.to_be_bytes()) else {
+            continue;
+        };
+        if answer[2] & 0x80 == 0 || answer[3] & 15 != 0 {
+            return Err("the name does not exist");
+        }
+        let (questions, answers) = (u16::from_be_bytes([answer[4], answer[5]]), u16::from_be_bytes([answer[6], answer[7]]));
+        let mut at = 12;
+        for _ in 0..questions {
+            at = skip_name(&answer, at).ok_or("damaged DNS answer")? + 4;
+        }
+        for _ in 0..answers {
+            at = skip_name(&answer, at).ok_or("damaged DNS answer")?;
+            let record = answer.get(at..at + 10).ok_or("damaged DNS answer")?;
+            let (kind, class, length) = (u16::from_be_bytes([record[0], record[1]]), u16::from_be_bytes([record[2], record[3]]), u16::from_be_bytes([record[8], record[9]]) as usize);
+            let data = answer.get(at + 10..at + 10 + length).ok_or("damaged DNS answer")?;
+            if kind == 1 && class == 1 && length == 4 {
+                return Ok(data.try_into().unwrap());
+            }
+            at += 10 + length;
+        }
+        return Err("the name has no address");
+    }
+    Err("no answer from the DNS server")
 }
