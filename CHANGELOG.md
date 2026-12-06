@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- NTFS: existing files can be overwritten with content of the same size
+
 ## 0.6.0
 - User mode with own address spaces, `run`, first Linux system calls
 - Programs can read and write files on the mounted volume

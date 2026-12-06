@@ -54,3 +54,28 @@ jobs:
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:23 of 23 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
             'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+  # DerpOS writes to NTFS; the ntfs-3g tools check the result.
+  ntfs-write:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install QEMU, firmware and NTFS tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf ntfs-3g
+      - name: Overwrite a file on NTFS
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cd "$RUNNER_TEMP"
+          python3 -I -c 'open("old","wb").write(b"old content\n" * 5000); open("new","wb").write(b"NEW CONTENT\n" * 5000)'
+          truncate -s 64M fs.img
+          mkntfs -F -Q -q -s 512 -p 2048 -H 255 -S 63 fs.img
+          ntfscp fs.img old target.bin
+          ntfscp fs.img new source.bin
+          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
+          # the driver works on a copy of the disk, which it leaves in its work directory
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:umount'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          ntfscat after.img target.bin | cmp - new
+          ntfscat after.img source.bin | cmp - new
+          ntfsfix --no-action after.img
+
