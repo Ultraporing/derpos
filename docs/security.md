@@ -15,6 +15,60 @@ checked.
 | USB, PCI and firmware tables (ACPI) | the device | same as disks |
 | File names and paths | the disk, the program | escape a folder, collide with special names |
 
+## The main goal: DerpOS must not be an attack vector
+
+DerpOS reads and writes the data of other systems without the login of those systems. That makes DerpOS itself
+the weakest door to them: whoever gets a session in DerpOS (at the keyboard, over the network, through a program
+it runs, through a USB stick it boots from) would get every file on every mounted disk, and could plant code on
+the guest systems. The hardening therefore has two halves:
+
+- **Keep strangers out of DerpOS**: no network service listens by default; nothing runs automatically from a
+  foreign disk (no autorun, no execution of programs found on a volume unless the user starts them); Secure
+  Boot with a signed image where available; a session in DerpOS is protected by its own login, and mounting a
+  foreign volume, mounting it with `-w`, and running programs need that session (planned, see below).
+- **Respect what the guest protects**: encrypted volumes (BitLocker, LUKS, FileVault) are not bypassed, they are
+  opened only with the key from the user; when the guest's own rules are known, a session acts as one guest user
+  (uid/gid or SID, mode bits and ACLs) after that user has proven themselves with the guest's own credentials.
+
+Planned order: (1) an optional DerpOS login (off by default so that tests and the first start work; set on the
+ESP or with a command), checked before `mount`, `mount -w`, `run` and the desktop; (2) a clear refusal to open
+encrypted volumes without a key, then support for unlocking with the key; (3) guest identities (section below).
+
+## Guest identities and rights (requirement)
+
+Every guest system has its own user management and its own rules for what a user may read, write, create, delete
+and start. When DerpOS works on a mounted guest system it must act as a real user of that system, log in with
+that user's real credentials, and keep to that system's rules for every action: listing, reading, writing,
+creating, deleting, renaming, and starting programs. Acceptance example: on a Windows guest the user `test` may
+act only inside the folders `xy` and `cc` on drive D and may start only `test.exe`; a session logged in as `test`
+must be refused everything else, whatever DerpOS itself could technically do.
+
+Design:
+
+- **Identity store per guest.** Linux: `/etc/passwd`, `/etc/group`, `/etc/shadow` (password hashes: sha512crypt,
+  later yescrypt), uid, gid and supplementary groups. Windows: the SAM and SYSTEM registry hives (NT hashes,
+  boot key), SIDs and group membership, domain or Microsoft-account users only as far as cached verifiers allow
+  (what cannot be verified offline is refused, never guessed). macOS later.
+- **Authentication.** The password is checked against the guest's own hash, offline and read-only; the typed
+  password and keys are never stored or logged. Without a successful login no foreign volume is opened for
+  data (listing the partition table stays possible).
+- **Access checks in one place.** Every path operation of the shell, the desktop and every guest program goes
+  through one function `access(identity, path, right)` before a driver is called. Linux: owner/group/other
+  mode bits, POSIX ACLs, setuid/sticky rules, `noexec`. Windows: the access check of the NT security model on the
+  file's security descriptor (owner, DACL with allow and deny entries, inheritance, token groups, privileges
+  such as backup). A refusal gives the error the guest system would give (permission denied, access denied).
+- **Program start.** The execute right of the file, then the guest's own program rules: on Windows the software
+  restriction and AppLocker rules in the registry (path and hash rules: "only `test.exe`"), on Linux the `x` bit
+  and mount options. A program started by a session has that session's identity for everything it does.
+- **Maintenance mode.** Today's behavior (no identity, everything allowed) stays available as an explicit,
+  clearly marked administrator mode that needs the DerpOS login; it is the only way to touch a volume without a
+  guest identity, and it is off for programs.
+- **Writers keep metadata**: owner, mode, ACL and security descriptor stay as they are when a file is changed
+  (new files get the owner and inherited rights of the session user).
+
+Order: Linux guests first (the file system drivers and the hash format are simple, and `ext4` is complete), then
+Windows (NT security descriptors from NTFS `$Secure`, SAM and boot key, AppLocker rules), then macOS.
+
 Out of scope for now: physical attacks, side channels between processes on one CPU, a malicious firmware.
 
 ## What is in place
