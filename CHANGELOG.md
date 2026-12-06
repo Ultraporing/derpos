@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+- User mode with own address spaces, `run`, first Linux system calls
+- Programs can read and write files on the mounted volume
+
 ## 0.5.0 - 2026-12-06
 - Unicode (UTF-8) everywhere with GNU Unifont; serial input and output are UTF-8
 - Secure Boot: signing tool, SBAT section, `secureboot` command, QEMU test,

@@ -15,6 +15,18 @@ jobs:
         run: |
           rustup target add x86_64-unknown-uefi
           cargo build --release
+      - name: The test program also runs on Linux
+        working-directory: user
+        run: |
+          rustup target add x86_64-unknown-none
+          cargo build --release
+          demo=target/x86_64-unknown-none/release/demo
+          $demo | grep "Hello from user mode"
+          $demo memory | grep "memory OK"
+          $demo count | grep "5 done"
+          echo "file contents" > in.txt
+          $demo copy in.txt out.txt | grep copied
+          $demo cat out.txt | grep "file contents"
   macos-reference:
     runs-on: macos-15-intel
     steps:
@@ -36,7 +48,9 @@ jobs:
       - name: Build and boot DerpOS
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" \
+          (cd user && rustup target add x86_64-unknown-none && cargo build --release)
+          python3 -I tools/mkdisk.py "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo
+          python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:23 of 23 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
-            'expect:Hello from FAT32' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'

@@ -1,0 +1,217 @@
+//! Test program for DerpOS user mode. It uses the Linux x86-64 system call ABI;
+//! CI also runs the same binary on Linux.
+
+#![no_std]
+#![no_main]
+
+use core::arch::{asm, global_asm};
+
+const READ: u64 = 0;
+const WRITE: u64 = 1;
+const OPEN: u64 = 2;
+const CLOSE: u64 = 3;
+const MMAP: u64 = 9;
+const NANOSLEEP: u64 = 35;
+const GETPID: u64 = 39;
+const EXIT_GROUP: u64 = 231;
+
+fn syscall(number: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64 {
+    let result;
+    unsafe {
+        asm!("syscall", inlateout("rax") number => result, in("rdi") a, in("rsi") b, in("rdx") c,
+             in("r10") d, in("r8") e, in("r9") f, out("rcx") _, out("r11") _, options(nostack));
+    }
+    result
+}
+
+/// `path` must end with a NUL byte.
+fn open(path: *const u8, flags: u64) -> i64 {
+    syscall(OPEN, path as u64, flags, 0o644, 0, 0, 0)
+}
+
+/// Copies `from` to descriptor `to`; false on a read or write error.
+fn copy(from: i64, to: i64) -> bool {
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = syscall(READ, from as u64, buffer.as_mut_ptr() as u64, buffer.len() as u64, 0, 0, 0);
+        if n <= 0 {
+            return n == 0;
+        }
+        if syscall(WRITE, to as u64, buffer.as_ptr() as u64, n as u64, 0, 0, 0) != n {
+            return false;
+        }
+    }
+}
+
+fn close(descriptor: i64) -> i64 {
+    syscall(CLOSE, descriptor as u64, 0, 0, 0, 0, 0)
+}
+
+fn write(data: &[u8]) -> i64 {
+    syscall(WRITE, 1, data.as_ptr() as u64, data.len() as u64, 0, 0, 0)
+}
+
+fn print(text: &str) {
+    write(text.as_bytes());
+}
+
+fn number(mut n: u64) {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    write(&digits[at..]);
+}
+
+fn exit(code: u64) -> ! {
+    loop {
+        syscall(EXIT_GROUP, code, 0, 0, 0, 0, 0);
+    }
+}
+
+fn sleep_ms(ms: u64) {
+    let time = [ms / 1000, ms % 1000 * 1_000_000];
+    syscall(NANOSLEEP, time.as_ptr() as u64, 0, 0, 0, 0, 0);
+}
+
+// The kernel starts a program with argc, argv.. on the stack, as Linux does.
+global_asm!(
+    ".global _start",
+    "_start:",
+    "mov rdi, rsp",
+    "lea rsi, [rip + __ehdr_start]", // where the image was loaded
+    "lea rdx, [rip + _DYNAMIC]",
+    "and rsp, -16",
+    "call start",
+);
+
+/// A static PIE has to relocate itself: Linux does not do it. Must run before
+/// anything that uses a stored address.
+unsafe fn relocate(base: u64, mut dynamic: *const [u64; 2]) {
+    unsafe {
+        let (mut table, mut size) = (0, 0);
+        while (*dynamic)[0] != 0 {
+            match (*dynamic)[0] {
+                7 => table = (*dynamic)[1], // DT_RELA
+                8 => size = (*dynamic)[1],  // DT_RELASZ
+                _ => {}
+            }
+            dynamic = dynamic.add(1);
+        }
+        let mut entry = (base + table) as *const [u64; 3];
+        for _ in 0..size / 24 {
+            let [offset, kind, addend] = *entry;
+            if kind & 0xFFFF_FFFF == 8 {
+                *((base + offset) as *mut u64) = base + addend; // R_X86_64_RELATIVE
+            }
+            entry = entry.add(1);
+        }
+    }
+}
+
+/// Argument `n` as bytes.
+unsafe fn argument<'a>(stack: *const u64, n: u64) -> &'a [u8] {
+    unsafe {
+        if n >= *stack {
+            return b"";
+        }
+        let start = *stack.add(1 + n as usize) as *const u8;
+        let mut length = 0;
+        while *start.add(length) != 0 {
+            length += 1;
+        }
+        core::slice::from_raw_parts(start, length)
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> ! {
+    unsafe { relocate(base, dynamic) }
+    match unsafe { argument(stack, 1) } {
+        b"" => {
+            // a static table of pointers: checks that relocations were applied
+            static WORDS: [&str; 3] = ["Hello ", "from ", "user mode"];
+            WORDS.iter().for_each(|w| print(w));
+            print(", pid ");
+            number(syscall(GETPID, 0, 0, 0, 0, 0, 0) as u64);
+            print(" — äöü €\n");
+            exit(0)
+        }
+        b"fault" => {
+            print("reading kernel memory\n");
+            unsafe { core::ptr::read_volatile(0x10_0000 as *const u64) };
+            print("NOT STOPPED\n");
+        }
+        b"priv" => {
+            print("executing cli\n");
+            unsafe { asm!("cli") };
+            print("NOT STOPPED\n");
+        }
+        b"badptr" => {
+            // the kernel must refuse to read its own memory for a program
+            let result = syscall(WRITE, 1, 0x10_0000, 16, 0, 0, 0);
+            print(if result == -14 { "bad pointer refused\n" } else { "NOT REFUSED\n" });
+            let unknown = syscall(9999, 0, 0, 0, 0, 0, 0);
+            print(if unknown == -38 { "unknown call refused\n" } else { "NOT REFUSED\n" });
+            exit(0)
+        }
+        b"memory" => {
+            let size = 8 << 20;
+            let at = syscall(MMAP, 0, size, 3, 0x22, u64::MAX, 0);
+            if at > 0 {
+                let words = unsafe { core::slice::from_raw_parts_mut(at as *mut u64, size as usize / 8) };
+                words.iter_mut().enumerate().for_each(|(i, w)| *w = i as u64);
+                let sum: u64 = words.iter().sum();
+                let n = words.len() as u64;
+                print(if sum == n * (n - 1) / 2 { "memory OK\n" } else { "memory BROKEN\n" });
+                exit(0)
+            }
+            print("mmap failed\n");
+        }
+        b"count" => {
+            for i in 1..=5 {
+                number(i);
+                print(" ");
+                sleep_ms(100);
+            }
+            print("done\n");
+            exit(7)
+        }
+        b"spin" => {
+            print("spinning\n");
+            loop {
+                core::hint::spin_loop();
+            }
+        }
+        b"cat" => {
+            // arguments are NUL terminated in memory, as `open` needs them
+            let file = open(unsafe { argument(stack, 2) }.as_ptr(), 0);
+            if file >= 0 && copy(file, 1) && close(file) == 0 {
+                exit(0)
+            }
+            print("cat failed\n");
+        }
+        b"copy" => {
+            let from = open(unsafe { argument(stack, 2) }.as_ptr(), 0);
+            let to = open(unsafe { argument(stack, 3) }.as_ptr(), 0o1101); // write, create, truncate
+            if from >= 0 && to >= 0 && copy(from, to) && close(from) == 0 && close(to) == 0 {
+                print("copied\n");
+                exit(0)
+            }
+            print("copy failed\n");
+        }
+        _ => print("unknown mode\n"),
+    }
+    exit(1)
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    exit(101)
+}
