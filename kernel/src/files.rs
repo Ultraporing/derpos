@@ -63,7 +63,14 @@ impl Files {
     }
 
     pub fn read(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.fs()?.read_file(path)
+        let path = self.absolute(path);
+        self.fs()?.read_file(&path)
+    }
+
+    /// Creates or replaces a file.
+    pub fn write(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        let path = self.absolute(path);
+        self.fs()?.write_file(&path, data)
     }
 
     /// Joins cwd and path and resolves "." and "..".

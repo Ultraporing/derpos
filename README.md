@@ -44,7 +44,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
 - Write-through block cache (16 MiB per disk) with read-ahead
 - User mode: `run` starts a static, position independent 64-bit ELF program in its own
-  address space. First system calls of the Linux ABI: write, exit, mmap (anonymous),
+  address space. First system calls of the Linux ABI: open, read, write, close (whole files, no seeking),
+  exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
@@ -91,7 +92,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `reboot`, `shutdown` | power |
 
 ## Limitations
-- Programs have no file access or input yet; non-PIE and dynamically linked binaries do
+- Programs get no keyboard input; files are read or replaced as a whole (up to 16 MiB); non-PIE and dynamically linked binaries do
   not run; no thread priorities; one command at a time, and it cannot
   be cancelled; the file browser ignores input while it runs; devices are polled
 - No USB hubs, hot plug or key repeat

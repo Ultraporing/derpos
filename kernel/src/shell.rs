@@ -103,7 +103,11 @@ fn run_program(args: &str, files: &mut Files) {
     };
     let foreground = !console::capturing();
     let result = files.read(path).map_err(String::from).and_then(|file| {
-        process::run(&file, &words, || {
+        let serve = |request| match request {
+            process::Request::Load(path) => files.read(&path),
+            process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
+        };
+        process::run(&file, &words, serve, || {
             foreground && matches!(keyboard::get().or_else(usb::get_char).or_else(serial::get), Some('\x1b' | '\x03'))
         })
     });

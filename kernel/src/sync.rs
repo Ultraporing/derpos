@@ -18,6 +18,12 @@ pub struct Guard<'a, T> {
     interrupts_were_on: bool,
 }
 
+impl<T: Default> Default for Lock<T> {
+    fn default() -> Self {
+        Lock::new(T::default())
+    }
+}
+
 impl<T> Lock<T> {
     pub const fn new(value: T) -> Self {
         Lock { taken: AtomicBool::new(false), value: UnsafeCell::new(value) }
