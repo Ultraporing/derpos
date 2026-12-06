@@ -8,7 +8,7 @@ pub mod mouse;
 mod terminal;
 
 use crate::files::Files;
-use crate::{console, cpu, efi, keyboard, print, println, serial, shell, task, text, usb};
+use crate::{console, cpu, efi, keyboard, print, println, process, serial, shell, task, text, usb};
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
@@ -62,11 +62,12 @@ struct Term {
     line: String, // command being typed
     back: usize,  // steps back in the history while browsing it
     typed_ahead: VecDeque<char>,
+    job: Option<u32>, // a program this terminal runs: keys go to it
 }
 
 impl Term {
     fn new() -> Term {
-        Term { terminal: Terminal::new(), line: String::new(), back: 0, typed_ahead: VecDeque::new() }
+        Term { terminal: Terminal::new(), line: String::new(), back: 0, typed_ahead: VecDeque::new(), job: None }
     }
 }
 
@@ -187,6 +188,12 @@ impl Desktop<'_> {
 
     /// A key for terminal `n`. While a command runs (in any terminal) it is kept for later.
     fn type_in_terminal(&mut self, n: usize, c: char) {
+        if let Some(id) = self.terms[n].job {
+            if c != text::UP && c != text::DOWN {
+                process::job_key(id, c);
+            }
+            return;
+        }
         if self.running {
             if self.terms[n].typed_ahead.len() < 256 {
                 self.terms[n].typed_ahead.push_back(c);
@@ -218,7 +225,20 @@ impl Desktop<'_> {
                 self.terms[n].back = 0;
                 self.collect_output();
                 console::set_origin(n as u8);
-                self.start_command(line);
+                let words = crate::pipe::words(line.trim());
+                // a program with nothing piped or redirected has its own thread: terminals run them side by side
+                if words.first().map(String::as_str) == Some("run")
+                    && words.len() > 1
+                    && words.last().map(String::as_str) != Some("&")
+                    && !line.contains(['|', '>'])
+                {
+                    match process::start_interactive(words[1..].to_vec(), n as u8) {
+                        Ok(id) => self.terms[n].job = Some(id),
+                        Err(e) => print!("error: {e}\nderp> "),
+                    }
+                } else {
+                    self.start_command(line);
+                }
             }
             '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.terms[n].line)),
             c => {
@@ -401,7 +421,7 @@ impl Desktop<'_> {
     fn render(&mut self) {
         let (width, height) = (self.canvas.width, self.canvas.height);
         self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.13", 10, 0x9CC0D8);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.13", 11, 0x9CC0D8);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);
@@ -462,6 +482,12 @@ impl Desktop<'_> {
         // leaving waits for the running command
         while !self.quit || self.running {
             let mut input = false;
+            for (terminal, _, text) in process::take_finished() {
+                if let Some(term) = self.terms.get_mut(terminal as usize) {
+                    term.job = None;
+                }
+                console::print_for(terminal, &alloc::format!("{text}derp> "));
+            }
             let finished = self.job.as_ref().is_some_and(task::Handle::finished);
             if finished {
                 self.finish_command();
