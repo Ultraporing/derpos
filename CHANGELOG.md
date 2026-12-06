@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Shell: command history (Up and Down)
 - User mode: directories can be opened and listed (getdents64), stat/lstat/access on paths
 
 ## 0.8.0

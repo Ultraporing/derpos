@@ -59,6 +59,8 @@ impl Keyboard {
                 let table = if shift { SHIFTED } else { NORMAL };
                 table.chars().nth(usage as usize - 4).unwrap_or('\0')
             }
+            0x51 => crate::text::DOWN,
+            0x52 => crate::text::UP,
             0x54..=0x63 => b"/*-+\n1234567890,"[usage as usize - 0x54] as char,
             0x64 => if shift { '>' } else { '<' },
             _ => '\0',

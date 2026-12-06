@@ -18,10 +18,43 @@ fn read_char() -> char {
     }
 }
 
+static HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Shows `new` in place of what is typed so far.
+fn replace_line(line: &mut String, new: &str) {
+    while !line.is_empty() {
+        console::erase(text::erase_char(line));
+    }
+    for c in new.chars() {
+        if text::type_char(line, c) {
+            console::put(c);
+        }
+    }
+}
+
 fn read_line() -> String {
     let mut line = String::new();
+    // while browsing the history: the number of steps back
+    let mut back = 0;
     loop {
         match read_char() {
+            text::UP => {
+                let old = {
+                    let history = HISTORY.lock();
+                    (back < history.len()).then(|| history[history.len() - back - 1].clone())
+                };
+                if let Some(old) = old {
+                    back += 1;
+                    replace_line(&mut line, &old);
+                }
+            }
+            text::DOWN => {
+                if back > 0 {
+                    back -= 1;
+                    let new = if back == 0 { String::new() } else { let h = HISTORY.lock(); h[h.len() - back].clone() };
+                    replace_line(&mut line, &new);
+                }
+            }
             '\r' | '\n' => break,
             '\x08' | '\x7F' => console::erase(text::erase_char(&mut line)),
             c => {
@@ -32,6 +65,15 @@ fn read_line() -> String {
         }
     }
     console::put('\n');
+    if !line.trim().is_empty() {
+        let mut history = HISTORY.lock();
+        if history.last() != Some(&line) {
+            history.push(line.clone());
+            if history.len() > 50 {
+                history.remove(0);
+            }
+        }
+    }
     line
 }
 

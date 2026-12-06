@@ -114,6 +114,12 @@ for kind, args in attach.items():
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
 
+# command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
+o = boot([], ["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"])
+check("Up recalls the last command", o[2].count("second") == 2)
+check("Up twice recalls an older one", o[3].count("first") == 2)
+check("Down returns to an empty line", "\nfirst\n" not in o[4] and "\nsecond\n" not in o[4])
+
 # a disk with 4096-byte sectors (NVMe): partitions, reading and writing through the 512-byte view
 d512 = new_disk("d512.img")
 d4k = os.path.join(work, "d4k.img")
