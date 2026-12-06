@@ -108,11 +108,16 @@ for kind, args in attach.items():
     o = boot(args(os.path.basename(disk)),
              ["mount d0p1 -w", "write new.txt written by DerpOS", "mkdir docs", "cp hello.txt docs/copy.txt",
               "write hello.txt overwritten", "write tmp.txt x", "rm tmp.txt", "mount d0p1",
-              "cat new.txt", "cat docs/copy.txt", "cat hello.txt", "ls"])
+              "cat new.txt", "cat docs/copy.txt", "cat hello.txt", "ls", "irq"])
     check(f"{kind}: FAT32 write and re-read",
           "written by DerpOS" in o[8] and "Hello from FAT32!" in o[9] and "overwritten" in o[10]
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
+    if kind == "nvme":
+        # completions arrive as MSI-X interrupts (QEMU's NVMe has them), none is lost to a timeout
+        import re as _re
+        count = _re.search(r"vector 0x40: (\d+) interrupts", o[12])
+        check("nvme: completion interrupts arrive", count is not None and int(count.group(1)) > 10)
 
 # the programs and the demo stick the file and sound tests use
 demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "demo")

@@ -267,6 +267,11 @@ pub fn yield_now() {
     }
 }
 
+/// Does the scheduler run? Before that, nothing can sleep.
+pub fn running() -> bool {
+    SCHEDULER.lock().cpus > 0
+}
+
 /// Blocks the calling thread for at least `ticks` timer ticks.
 pub fn sleep(ticks: u64) {
     wait(0, ticks)

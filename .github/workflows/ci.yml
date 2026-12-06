@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [development, master, 'chore/**', 'feature/**', 'fix/**']
+    branches: [development, master] # topic branches are tested locally (tools/regress.py) before they are pushed
   workflow_dispatch:
 permissions:
   contents: read
