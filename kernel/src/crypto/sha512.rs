@@ -109,6 +109,17 @@ impl Sha512 {
     }
 }
 
+/// SHA-384: the same function from other starting values, cut to 48 bytes.
+pub fn sha384(data: &[u8]) -> [u8; 48] {
+    let mut hash = Sha512::new();
+    hash.state = [
+        0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939,
+        0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4,
+    ];
+    hash.update(data);
+    hash.finish()[..48].try_into().unwrap()
+}
+
 pub fn sha512(data: &[u8]) -> [u8; 64] {
     let mut hash = Sha512::new();
     hash.update(data);
