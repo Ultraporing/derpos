@@ -144,7 +144,7 @@ fn threadtest() {
 
 /// The connection of one web request: plain or inside TLS.
 enum Link {
-    Plain,
+    Plain(net::Socket),
     Tls(crate::tls::Session),
 }
 
@@ -153,27 +153,27 @@ impl Link {
         if secure {
             crate::tls::connect(name, ip, port).map(Link::Tls)
         } else {
-            net::tcp_connect(ip, port).map(|()| Link::Plain).map_err(String::from)
+            net::tcp_connect(ip, port).map(Link::Plain).map_err(String::from)
         }
     }
 
     fn send(&mut self, data: &[u8]) -> Result<(), String> {
         match self {
-            Link::Plain => net::tcp_send(data).map_err(String::from),
+            Link::Plain(socket) => net::tcp_send(*socket, data).map_err(String::from),
             Link::Tls(session) => session.send(data),
         }
     }
 
     fn receive(&mut self) -> Result<Option<Vec<u8>>, String> {
         match self {
-            Link::Plain => net::tcp_receive(5000).map_err(String::from),
+            Link::Plain(socket) => net::tcp_receive(*socket, 5000).map_err(String::from),
             Link::Tls(session) => session.receive(5000),
         }
     }
 
     fn close(self) {
         match self {
-            Link::Plain => net::tcp_close(),
+            Link::Plain(socket) => net::tcp_close(socket),
             Link::Tls(session) => session.close(),
         }
     }
@@ -233,6 +233,43 @@ fn http(args: &str, secure: bool) {
             }
         }
         Err(e) => println!("{command}: {e}"),
+    }
+}
+
+/// `twoconn <host[:port]> [path]`: two connections open at once, both answered; a test of the TCP stack.
+fn two_connections(args: &str) {
+    let mut words = args.split_whitespace();
+    let Some(target) = words.next() else {
+        println!("usage: twoconn <host[:port]> [path]");
+        return;
+    };
+    let path = words.next().unwrap_or("/");
+    let (host, port) = match target.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().unwrap_or(80)),
+        None => (target, 80),
+    };
+    let result: Result<(usize, usize), String> = net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
+        let a = net::tcp_connect(ip, port)?;
+        let b = net::tcp_connect(ip, port)?;
+        let request = alloc::format!("GET {path} HTTP/1.0
+Host: {host}
+Connection: close
+
+");
+        net::tcp_send(a, request.as_bytes())?;
+        net::tcp_send(b, request.as_bytes())?;
+        let (mut na, mut nb) = (0, 0);
+        for (socket, total) in [(b, &mut nb), (a, &mut na)] {
+            while let Some(data) = net::tcp_receive(socket, 5000)? {
+                *total += data.len();
+            }
+            net::tcp_close(socket);
+        }
+        Ok((na, nb))
+    });
+    match result {
+        Ok((a, b)) => println!("two connections: {a} and {b} bytes"),
+        Err(e) => println!("twoconn: {e}"),
     }
 }
 
@@ -315,6 +352,7 @@ net       network card and address
 ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page
 https <[name@]host[:port]> [path]  the same over TLS 1.3, the certificate is checked
+twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
 sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
@@ -358,6 +396,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         },
         "http" => http(args, false),
         "https" => http(args, true),
+        "twoconn" => two_connections(args),
         "trust" => match args.trim() {
             "" => println!("{} trusted root certificates (built in and added)", crate::tls::root_count()),
             path => match files.read(path.trim_matches('"')).map_err(String::from).and_then(|data| crate::tls::trust(&data)) {

@@ -166,11 +166,13 @@ struct Net {
     dns: Ip,
     dhcp: bool,
     udp: Vec<(u16, Ip, u16, Vec<u8>)>, // received datagrams: local port, sender, its port, data
-    conn: Option<Conn>,
+    conns: Vec<Conn>,
+    next_socket: u32,
 }
 
-/// The one TCP connection.
+/// A TCP connection.
 struct Conn {
+    id: u32,
     mac: Mac,
     remote: Ip,
     local_port: u16,
@@ -293,8 +295,8 @@ impl Net {
         }
     }
 
-    fn tcp_segment(&mut self, flags: u8, data: &[u8], options: &[u8]) -> bool {
-        let Some(c) = &self.conn else { return false };
+    fn tcp_segment(&mut self, at: usize, flags: u8, data: &[u8], options: &[u8]) -> bool {
+        let Some(c) = self.conns.get(at) else { return false };
         let (mac, remote) = (c.mac, c.remote);
         let mut p = Vec::with_capacity(20 + options.len() + data.len());
         p.extend_from_slice(&c.local_port.to_be_bytes());
@@ -314,14 +316,15 @@ impl Net {
 
     fn tcp_input(&mut self, source: Ip, segment: &[u8]) {
         let local = self.ip;
-        let Some(c) = &mut self.conn else { return };
-        if segment.len() < 20 || c.remote != source || tcp_checksum(source, local, segment) != 0 {
+        if segment.len() < 20 || tcp_checksum(source, local, segment) != 0 {
             return;
         }
         let (sport, dport) = (u16::from_be_bytes([segment[0], segment[1]]), u16::from_be_bytes([segment[2], segment[3]]));
+        let Some(at) = self.conns.iter().position(|c| c.remote == source && c.remote_port == sport && c.local_port == dport) else { return };
+        let c = &mut self.conns[at];
         let (seq, ack) = (u32::from_be_bytes(segment[4..8].try_into().unwrap()), u32::from_be_bytes(segment[8..12].try_into().unwrap()));
         let (offset, flags) = ((segment[12] >> 4) as usize * 4, segment[13]);
-        if sport != c.remote_port || dport != c.local_port || offset < 20 || offset > segment.len() {
+        if offset < 20 || offset > segment.len() {
             return;
         }
         let data = &segment[offset..];
@@ -335,7 +338,7 @@ impl Net {
                 c.seq = ack; // the SYN used one number
                 c.una = ack;
                 c.state = 2;
-                self.tcp_segment(0x10, &[], &[]);
+                self.tcp_segment(at, 0x10, &[], &[]);
             }
             2 => {
                 if flags & 0x10 != 0 && ack.wrapping_sub(c.una) < 1 << 31 {
@@ -355,7 +358,7 @@ impl Net {
                     reply = true;
                 }
                 if reply {
-                    self.tcp_segment(0x10, &[], &[]);
+                    self.tcp_segment(at, 0x10, &[], &[]);
                 }
             }
             _ => {}
@@ -559,7 +562,8 @@ pub fn init() {
                     dns: [10, 0, 2, 3],
                     dhcp: false,
                     udp: Vec::new(),
-                    conn: None,
+                    conns: Vec::new(),
+                    next_socket: 1,
                 });
                 if let Some(net) = NET.lock().as_mut() {
                     net.dhcp();
@@ -685,53 +689,82 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
     Err("no answer from the DNS server")
 }
 
-/// Opens the connection (there is only one). Waits up to three seconds.
-pub fn tcp_connect(destination: Ip, port: u16) -> Result<(), &'static str> {
+/// One open TCP connection.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Socket(u32);
+
+/// Runs `f` on the connection while holding the network lock only for that moment,
+/// so that other connections (and threads) are served while this one waits.
+fn with_conn<T>(socket: Socket, f: impl FnOnce(&mut Net, usize) -> T) -> Result<T, &'static str> {
     let mut guard = NET.lock();
     let net = guard.as_mut().ok_or("no network card")?;
-    if net.conn.as_ref().is_some_and(|c| c.state != 0) {
-        return Err("a connection is already open");
-    }
-    let mac = net.resolve(destination).ok_or("no answer to the address request")?;
-    static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(40000);
-    let local_port = PORT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % 20000 + 40000;
-    let start = (cpu::ticks() as u32).wrapping_mul(2654435761);
-    net.conn = Some(Conn { mac, remote: destination, local_port, remote_port: port, state: 1, seq: start, ack: 0, una: start, buffer: Vec::new(), fin: false });
+    let at = net.conns.iter().position(|c| c.id == socket.0).ok_or("not connected")?;
+    Ok(f(net, at))
+}
+
+/// Opens a connection. Waits up to three seconds.
+pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
+    let id = {
+        let mut guard = NET.lock();
+        let net = guard.as_mut().ok_or("no network card")?;
+        if net.conns.len() >= 8 {
+            return Err("too many connections");
+        }
+        let mac = net.resolve(destination).ok_or("no answer to the address request")?;
+        static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(40000);
+        let local_port = PORT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % 20000 + 40000;
+        let start = (cpu::ticks() as u32).wrapping_mul(2654435761);
+        let id = net.next_socket;
+        net.next_socket += 1;
+        net.conns.push(Conn { id, mac, remote: destination, local_port, remote_port: port, state: 1, seq: start, ack: 0, una: start, buffer: Vec::new(), fin: false });
+        id
+    };
+    let socket = Socket(id);
     for _ in 0..3 {
-        net.tcp_segment(0x02, &[], &[2, 4, 0x05, 0xB4]); // SYN, maximum segment size 1460
+        with_conn(socket, |net, at| net.tcp_segment(at, 0x02, &[], &[2, 4, 0x05, 0xB4]))?; // SYN, maximum segment size 1460
         let end = cpu::Deadline::after_ms(1000);
         while !end.expired() {
-            net.poll();
-            let state = net.conn.as_ref().map_or(0, |c| c.state);
+            let state = with_conn(socket, |net, _| {
+                net.poll();
+                net.conns.iter().find(|c| c.id == id).map_or(0, |c| c.state)
+            })?;
             if state == 2 {
-                return Ok(());
+                return Ok(socket);
             }
             if state == 0 {
-                net.conn = None;
+                forget(id);
                 return Err("connection refused");
             }
             task::sleep(1);
         }
     }
-    net.conn = None;
+    forget(id);
     Err("no answer from the server")
 }
 
+fn forget(id: u32) {
+    if let Some(net) = NET.lock().as_mut() {
+        net.conns.retain(|c| c.id != id);
+    }
+}
+
 /// Sends data and waits until it is acknowledged.
-pub fn tcp_send(data: &[u8]) -> Result<(), &'static str> {
-    let mut guard = NET.lock();
-    let net = guard.as_mut().ok_or("no network card")?;
+pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
     for chunk in data.chunks(1000) {
-        let target = net.conn.as_ref().ok_or("not connected")?.seq.wrapping_add(chunk.len() as u32);
+        let target = with_conn(socket, |net, at| net.conns[at].seq.wrapping_add(chunk.len() as u32))?;
         let mut acknowledged = false;
         for _ in 0..6 {
-            net.tcp_segment(0x18, chunk, &[]); // push, ack
+            with_conn(socket, |net, at| net.tcp_segment(at, 0x18, chunk, &[]))?; // push, ack
             let end = cpu::Deadline::after_ms(500);
             while !end.expired() {
-                net.poll();
-                match &net.conn {
-                    Some(c) if c.state == 2 => {
-                        if c.una == target {
+                let state = with_conn(socket, |net, _| {
+                    net.poll();
+                    let c = net.conns.iter().find(|c| c.id == socket.0);
+                    c.map(|c| (c.state, c.una))
+                })?;
+                match state {
+                    Some((2, una)) => {
+                        if una == target {
                             acknowledged = true;
                             break;
                         }
@@ -747,27 +780,29 @@ pub fn tcp_send(data: &[u8]) -> Result<(), &'static str> {
         if !acknowledged {
             return Err("the server does not acknowledge");
         }
-        if let Some(c) = &mut net.conn {
-            c.seq = target;
-        }
+        with_conn(socket, |net, at| net.conns[at].seq = target)?;
     }
     Ok(())
 }
 
 /// Received data: Ok(Some) with bytes, Ok(None) when the server has closed,
 /// Err after `ms` without anything.
-pub fn tcp_receive(ms: u64) -> Result<Option<Vec<u8>>, &'static str> {
-    let mut guard = NET.lock();
-    let net = guard.as_mut().ok_or("no network card")?;
+pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static str> {
     let end = cpu::Deadline::after_ms(ms);
     loop {
-        net.poll();
-        let c = net.conn.as_mut().ok_or("not connected")?;
-        if !c.buffer.is_empty() {
-            return Ok(Some(core::mem::take(&mut c.buffer)));
-        }
-        if c.fin || c.state == 0 {
-            return Ok(None);
+        let got = with_conn(socket, |net, _| {
+            net.poll();
+            let c = net.conns.iter_mut().find(|c| c.id == socket.0)?;
+            if !c.buffer.is_empty() {
+                Some(Some(core::mem::take(&mut c.buffer)))
+            } else if c.fin || c.state == 0 {
+                Some(None)
+            } else {
+                None
+            }
+        })?;
+        if let Some(result) = got {
+            return Ok(result);
         }
         if end.expired() {
             return Err("timed out");
@@ -776,17 +811,29 @@ pub fn tcp_receive(ms: u64) -> Result<Option<Vec<u8>>, &'static str> {
     }
 }
 
-pub fn tcp_close() {
-    let mut guard = NET.lock();
-    let Some(net) = guard.as_mut() else { return };
-    if net.conn.as_ref().is_some_and(|c| c.state == 2) {
-        let target = net.conn.as_ref().map_or(0, |c| c.seq.wrapping_add(1));
-        net.tcp_segment(0x11, &[], &[]); // FIN, ack
+pub fn tcp_close(socket: Socket) {
+    let open = with_conn(socket, |net, at| {
+        let c = &net.conns[at];
+        if c.state == 2 {
+            let target = c.seq.wrapping_add(1);
+            net.tcp_segment(at, 0x11, &[], &[]); // FIN, ack
+            Some(target)
+        } else {
+            None
+        }
+    });
+    if let Ok(Some(target)) = open {
         let end = cpu::Deadline::after_ms(1000);
-        while !end.expired() && net.conn.as_ref().is_some_and(|c| c.state == 2 && c.una != target) {
-            net.poll();
+        while !end.expired() {
+            let waiting = with_conn(socket, |net, _| {
+                net.poll();
+                net.conns.iter().any(|c| c.id == socket.0 && c.state == 2 && c.una != target)
+            });
+            if waiting != Ok(true) {
+                break;
+            }
             task::sleep(1);
         }
     }
-    net.conn = None;
+    forget(socket.0);
 }

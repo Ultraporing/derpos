@@ -288,6 +288,9 @@ check("user memory", "memory OK" in o[5])
 check("sleep and exit code", "5 done" in o[6] and "exit code 7" in o[6])
 check("system survives", "alive" in o[7])
 
+ot2 = boot(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"], ["dhcp", f"twoconn 10.0.2.2:{web_port} /big.txt"])
+check("two TCP connections at once", "two connections:" in ot2[1] and len(set(ot2[1].split("two connections:")[1].split(" bytes")[0].strip().split(" and "))) == 1 and "twoconn:" not in ot2[1])
+
 o = boot([], ["selftest"])
 check("checksum, compression and TLS crypto selftest", "selftest: 44 of 44 passed" in o[0])
 

@@ -137,6 +137,7 @@ impl Keys {
 }
 
 pub struct Session {
+    socket: net::Socket,
     send: Keys,
     receive: Keys,
     send_secret: Vec<u8>,
@@ -167,7 +168,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn read_record(inbuf: &mut Vec<u8>) -> Result<(Vec<u8>, Vec<u8>)> {
+fn read_record(socket: net::Socket, inbuf: &mut Vec<u8>) -> Result<(Vec<u8>, Vec<u8>)> {
     loop {
         if inbuf.len() >= 5 {
             let length = (inbuf[3] as usize) << 8 | inbuf[4] as usize;
@@ -179,7 +180,7 @@ fn read_record(inbuf: &mut Vec<u8>) -> Result<(Vec<u8>, Vec<u8>)> {
                 return Ok((record[..5].to_vec(), record[5..].to_vec()));
             }
         }
-        match net::tcp_receive(10_000) {
+        match net::tcp_receive(socket, 10_000) {
             Ok(Some(data)) => inbuf.extend_from_slice(&data),
             Ok(None) => return Err("the server closed the connection".into()),
             Err(e) => return Err(format!("no answer: {e}")),
@@ -229,7 +230,7 @@ fn client_hello(host: &str, public: &[u8; 32]) -> Vec<u8> {
 }
 
 /// The message of a handshake that arrives in pieces, one at a time.
-fn next_message(inbuf: &mut Vec<u8>, pending: &mut Vec<u8>, keys: &mut Option<&mut Keys>) -> Result<Vec<u8>> {
+fn next_message(socket: net::Socket, inbuf: &mut Vec<u8>, pending: &mut Vec<u8>, keys: &mut Option<&mut Keys>) -> Result<Vec<u8>> {
     loop {
         if pending.len() >= 4 {
             let length = (pending[1] as usize) << 16 | (pending[2] as usize) << 8 | pending[3] as usize;
@@ -237,7 +238,7 @@ fn next_message(inbuf: &mut Vec<u8>, pending: &mut Vec<u8>, keys: &mut Option<&m
                 return Ok(pending.drain(..4 + length).collect());
             }
         }
-        let (header, body) = read_record(inbuf)?;
+        let (header, body) = read_record(socket, inbuf)?;
         match (header[0], keys.as_deref_mut()) {
             (20, _) => {} // change cipher spec, only for middleboxes
             (21, _) => return Err(alert_text(&body)),
@@ -283,15 +284,15 @@ pub fn connect(host: &str, address: net::Ip, port: u16) -> Result<Session> {
     if now == 0 {
         return Err("the clock does not work, so certificates cannot be checked".into());
     }
-    net::tcp_connect(address, port).map_err(String::from)?;
-    let result = handshake(host, now);
+    let socket = net::tcp_connect(address, port).map_err(String::from)?;
+    let result = handshake(socket, host, now);
     if result.is_err() {
-        net::tcp_close();
+        net::tcp_close(socket);
     }
     result
 }
 
-fn handshake(host: &str, now: u64) -> Result<Session> {
+fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Session> {
     let secret = rng::bytes::<32>();
     let public = x25519::x25519_public(&secret);
     let hello = client_hello(host, &public);
@@ -300,10 +301,10 @@ fn handshake(host: &str, now: u64) -> Result<Session> {
     let mut record = alloc::vec![22, 3, 1];
     record.extend_from_slice(&(hello.len() as u16).to_be_bytes());
     record.extend_from_slice(&hello);
-    net::tcp_send(&record).map_err(String::from)?;
+    net::tcp_send(socket, &record).map_err(String::from)?;
 
     let (mut inbuf, mut pending) = (Vec::new(), Vec::new());
-    let server_hello = next_message(&mut inbuf, &mut pending, &mut None)?;
+    let server_hello = next_message(socket, &mut inbuf, &mut pending, &mut None)?;
     if server_hello[0] != 2 {
         return Err("the server did not answer with a ServerHello".into());
     }
@@ -359,7 +360,7 @@ fn handshake(host: &str, now: u64) -> Result<Session> {
     let mut certificate_hash = [0u8; 32];
     let finished_hash;
     loop {
-        let message = next_message(&mut inbuf, &mut pending, &mut Some(&mut server_keys))?;
+        let message = next_message(socket, &mut inbuf, &mut pending, &mut Some(&mut server_keys))?;
         match message[0] {
             8 => transcript.update(&message), // EncryptedExtensions
             11 => {
@@ -413,12 +414,13 @@ fn handshake(host: &str, now: u64) -> Result<Session> {
     let finished = handshake_header(20, &verify);
     let mut out = alloc::vec![20, 3, 3, 0, 1, 1]; // a dummy change cipher spec
     out.extend_from_slice(&client_keys.encrypt(22, &finished));
-    net::tcp_send(&out).map_err(String::from)?;
+    net::tcp_send(socket, &out).map_err(String::from)?;
     let derived = expand_label(&handshake_secret, "derived", &empty_hash, 32);
     let master = hkdf_extract(&derived, &[0u8; 32]);
     let client_ap = expand_label(&master, "c ap traffic", &finished_hash, 32);
     let server_ap = expand_label(&master, "s ap traffic", &finished_hash, 32);
     Ok(Session {
+        socket,
         send: Keys::from_secret(&client_ap),
         receive: Keys::from_secret(&server_ap),
         send_secret: client_ap,
@@ -433,7 +435,7 @@ impl Session {
     pub fn send(&mut self, data: &[u8]) -> Result<()> {
         for chunk in data.chunks(8192) {
             let record = self.send.encrypt(23, chunk);
-            net::tcp_send(&record).map_err(String::from)?;
+            net::tcp_send(self.socket, &record).map_err(String::from)?;
         }
         Ok(())
     }
@@ -449,7 +451,7 @@ impl Session {
             if self.closed {
                 return Ok(None);
             }
-            let (header, body) = match read_record(&mut self.inbuf) {
+            let (header, body) = match read_record(self.socket, &mut self.inbuf) {
                 Ok(r) => r,
                 Err(e) if e == "the server closed the connection" => return Ok(None),
                 Err(e) => return Err(e),
@@ -488,7 +490,7 @@ impl Session {
                 self.receive = Keys::from_secret(&self.receive_secret);
                 if message.get(4) == Some(&1) {
                     let update = self.send.encrypt(22, &handshake_header(24, &[0]));
-                    net::tcp_send(&update).map_err(String::from)?;
+                    net::tcp_send(self.socket, &update).map_err(String::from)?;
                     self.send_secret = expand_label(&self.send_secret, "traffic upd", &[], 32);
                     self.send = Keys::from_secret(&self.send_secret);
                 }
@@ -499,7 +501,7 @@ impl Session {
 
     pub fn close(mut self) {
         let alert = self.send.encrypt(21, &[1, 0]);
-        let _ = net::tcp_send(&alert);
-        net::tcp_close();
+        let _ = net::tcp_send(self.socket, &alert);
+        net::tcp_close(self.socket);
     }
 }
