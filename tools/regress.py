@@ -242,7 +242,10 @@ with wave.open(tone, "wb") as w:
     w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 800 * i / 22050))) for i in range(int(22050 * 0.4))))
 if os.path.exists(udisk):
     os.remove(udisk)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "TONE.WAV=" + tone], check=True, capture_output=True)
+nl = chr(10)
+open(os.path.join(work, "s.sh"), "w", newline=nl).write("# a test script" + nl + "set WHO=world" + nl + "" + nl + "echo hello $WHO" + nl + "echo ${WHO}wide | rev" + nl)
+open(os.path.join(work, "r.sh"), "w", newline=nl).write("source R.SH" + nl)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "TONE.WAV=" + tone, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
 o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
           "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
@@ -296,13 +299,16 @@ of = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd
           ["mount d0p1 -w", "dhcp", f"fetch http://10.0.2.2:{web_port}/big.txt got.bin", "ls", f"fetch http://10.0.2.2:{web_port}/sub redir.txt", "cat redir.txt", f"fetch http://10.0.2.2:{web_port}/nothing.txt", "fetch ftp://x/y"])
 op = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
           ["mount d0p1 -w", "echo hello > r.txt", "cat r.txt", "echo more >> r.txt", "cat r.txt | wc", "ls | grep -i demo", "ls | sort -r | head -2",
-           'echo "a|b > c"', "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt", "echo apple banana | rev", "grep hello r.txt", "echo a > "])
+           'echo "a|b > c"', "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt", "echo apple banana | rev", "grep hello r.txt", "echo a > ", "source S.SH", "echo $WHO", "set", "unset WHO", "echo [$WHO]", "source R.SH", "source nothing.sh"])
 check("redirect: > and >> write files", "hello" in op[2] and "hello" in op[2])
 check("pipe: cat | wc", "2 lines, 2 words" in op[4])
 check("pipe: ls | grep", "DEMO.ELF" in op[5] and "MUSL.ELF" not in op[5])
 check("pipe: ls | sort -r | head -2", op[6].count(chr(10)) == 3)
 check("quotes protect | and >", "a|b > c" in op[7])
 check("pipe into a non-filter is refused", "cannot read from a pipe" in op[8])
+check("source: runs a script with variables", "hello world" in op[14] and "ediwdlrow" in op[14] and "a test script" not in op[14])
+check("variables: $NAME, set and unset", "world" in op[15] and "WHO=world" in op[16] and "[]" in op[18])
+check("source: nesting is limited, missing file reported", "nested too deeply" in op[19] and "source:" in op[20])
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])
