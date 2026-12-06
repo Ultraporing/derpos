@@ -1,5 +1,5 @@
-//! Networking: a driver for the Intel e1000 (the network card QEMU emulates by
-//! default), Ethernet, ARP, IPv4, ICMP echo, UDP, a DHCP client, a DNS resolver
+//! Networking: drivers for the Intel e1000 (the network card QEMU emulates by
+//! default) and virtio-net, Ethernet, ARP, IPv4, ICMP echo, UDP, a DHCP client, a DNS resolver
 //! and TCP with one connection at a time (stop and wait, no window scaling). Polled, no interrupts. If DHCP gets no answer the address of QEMU's
 //! user network is used.
 
@@ -36,7 +36,8 @@ pub type Ip = [u8; 4];
 type Mac = [u8; 6];
 const BROADCAST: Mac = [0xFF; 6];
 
-struct Nic {
+/// The Intel e1000.
+struct E1000 {
     base: usize,
     mac: Mac,
     rx: Dma,
@@ -47,7 +48,7 @@ struct Nic {
     tx_at: usize,
 }
 
-impl Nic {
+impl E1000 {
     fn read(&self, reg: usize) -> u32 {
         unsafe { ((self.base + reg) as *const u32).read_volatile() }
     }
@@ -56,8 +57,8 @@ impl Nic {
         unsafe { ((self.base + reg) as *mut u32).write_volatile(value) }
     }
 
-    fn start(base: usize) -> Option<Nic> {
-        let mut nic = Nic {
+    fn start(base: usize) -> Option<E1000> {
+        let mut nic = E1000 {
             base,
             mac: [0; 6],
             rx: Dma::new(RX * 16)?,
@@ -155,6 +156,48 @@ impl Nic {
     }
 }
 
+enum Nic {
+    Intel(E1000),
+    Virtio(crate::virtio::Net),
+}
+
+impl Nic {
+    fn mac(&self) -> Mac {
+        match self {
+            Nic::Intel(n) => n.mac,
+            Nic::Virtio(n) => n.mac,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Nic::Intel(_) => "e1000",
+            Nic::Virtio(_) => "virtio-net",
+        }
+    }
+
+    fn link_up(&self) -> bool {
+        match self {
+            Nic::Intel(n) => n.link_up(),
+            Nic::Virtio(_) => true,
+        }
+    }
+
+    fn send(&mut self, frame: &[u8]) -> bool {
+        match self {
+            Nic::Intel(n) => n.send(frame),
+            Nic::Virtio(n) => n.send(frame),
+        }
+    }
+
+    fn receive(&mut self) -> Option<Vec<u8>> {
+        match self {
+            Nic::Intel(n) => n.receive(),
+            Nic::Virtio(n) => n.receive(),
+        }
+    }
+}
+
 struct Net {
     nic: Nic,
     ip: Ip,
@@ -202,7 +245,7 @@ impl Net {
     fn ethernet(&mut self, to: Mac, kind: u16, payload: &[u8]) -> bool {
         let mut frame = Vec::with_capacity(14 + payload.len());
         frame.extend_from_slice(&to);
-        frame.extend_from_slice(&self.nic.mac);
+        frame.extend_from_slice(&self.nic.mac());
         frame.extend_from_slice(&kind.to_be_bytes());
         frame.extend_from_slice(payload);
         self.nic.send(&frame)
@@ -212,7 +255,7 @@ impl Net {
         let mut p = Vec::with_capacity(28);
         p.extend_from_slice(&[0, 1, 8, 0, 6, 4]);
         p.extend_from_slice(&operation.to_be_bytes());
-        p.extend_from_slice(&self.nic.mac);
+        p.extend_from_slice(&self.nic.mac());
         p.extend_from_slice(&self.ip);
         p.extend_from_slice(&target_mac);
         p.extend_from_slice(&target_ip);
@@ -399,13 +442,13 @@ impl Net {
         self.udp.clear();
         let mut success = false;
         for _ in 0..2 {
-            let discover = dhcp_message(self.nic.mac, xid, 1, None);
+            let discover = dhcp_message(self.nic.mac(), xid, 1, None);
             self.udp_send(BROADCAST, [255; 4], 68, 67, &discover);
             let Some((_, offer)) = self.udp_wait(68, 1000, |_, d| dhcp_parse(d, xid).is_some_and(|o| o.kind == 2)) else {
                 continue;
             };
             let offer = dhcp_parse(&offer, xid).unwrap();
-            let request = dhcp_message(self.nic.mac, xid, 3, Some((offer.address, offer.server)));
+            let request = dhcp_message(self.nic.mac(), xid, 3, Some((offer.address, offer.server)));
             self.udp_send(BROADCAST, [255; 4], 68, 67, &request);
             let Some((_, ack)) = self.udp_wait(68, 1000, |_, d| dhcp_parse(d, xid).is_some_and(|o| o.kind == 5)) else {
                 continue;
@@ -538,18 +581,23 @@ fn skip_name(m: &[u8], mut at: usize) -> Option<usize> {
 pub fn init() {
     let mut cards = Vec::new();
     pci::for_each(|f| {
-        // 82540EM and 82545EM
-        if matches!(f.read(0), 0x100E_8086 | 0x100F_8086) {
+        // 82540EM and 82545EM, and virtio network cards
+        if matches!(f.read(0), 0x100E_8086 | 0x100F_8086) || crate::virtio::Net::matches(f) {
             cards.push(f);
         }
     });
     for f in cards {
-        let base = (f.read(0x10) & !0xF) as usize;
-        if base == 0 {
-            continue;
-        }
-        f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
-        match Nic::start(base) {
+        let nic = if crate::virtio::Net::matches(f) {
+            crate::virtio::Net::start(f).map(Nic::Virtio)
+        } else {
+            let base = (f.read(0x10) & !0xF) as usize;
+            if base == 0 {
+                continue;
+            }
+            f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
+            E1000::start(base).map(Nic::Intel)
+        };
+        match nic {
             Some(nic) => {
                 *NET.lock() = Some(Net {
                     nic,
@@ -594,10 +642,10 @@ pub fn parse_ip(text: &str) -> Option<Ip> {
 pub fn status() -> Option<String> {
     let mut net = NET.lock();
     let net = net.as_mut()?;
-    let m = net.nic.mac;
+    let m = net.nic.mac();
     Some(alloc::format!(
-        "e1000 {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {} ({}), gateway {}, DNS {}",
-        m[0], m[1], m[2], m[3], m[4], m[5], if net.nic.link_up() { "up" } else { "down" }, ip_text(net.ip),
+        "{} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {} ({}), gateway {}, DNS {}",
+        net.nic.name(), m[0], m[1], m[2], m[3], m[4], m[5], if net.nic.link_up() { "up" } else { "down" }, ip_text(net.ip),
         if net.dhcp { "DHCP" } else { "static" }, ip_text(net.gateway), ip_text(net.dns)
     ))
 }
