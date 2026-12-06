@@ -52,3 +52,4 @@ user/target/
 *.pfx
 *.p12
 *.p8
+user-std/target/

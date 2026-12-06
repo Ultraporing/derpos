@@ -52,7 +52,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   In QEMU's user network this reaches the internet; no TLS, so no https
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
-  poll, ...), so that the start-up of a C library has what it asks for; not yet tried with a real libc
+  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
