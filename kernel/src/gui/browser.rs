@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 const ROW: i32 = 18;
 const BAR: i32 = 26;
+const BROWSER_BAR: i32 = 50; // the file browser has a second row of buttons
 const VIEW_LIMIT: u64 = 256 * 1024;
 
 /// Buttons in the bar above the list: Up, Unmount, scroll up, scroll down.
@@ -31,6 +32,26 @@ fn visible_rows(area: Rect) -> usize {
     (list_area(area).h / ROW).max(2) as usize
 }
 
+/// The browser's list lies lower: New, Delete, Copy and Paste are in a row of their own.
+fn browser_list(area: Rect) -> Rect {
+    Rect::new(area.x, area.y + BROWSER_BAR, area.w, area.h - BROWSER_BAR)
+}
+
+fn browser_rows(area: Rect) -> usize {
+    (browser_list(area).h / ROW).max(2) as usize
+}
+
+/// New, Delete, Copy, Paste.
+fn actions(area: Rect) -> [Rect; 4] {
+    let y = area.y + 27;
+    [
+        Rect::new(area.x + 4, y, 56, 20),
+        Rect::new(area.x + 64, y, 64, 20),
+        Rect::new(area.x + 132, y, 48, 20),
+        Rect::new(area.x + 184, y, 56, 20),
+    ]
+}
+
 pub struct Browser {
     path: String,
     mounted: bool,
@@ -38,6 +59,9 @@ pub struct Browser {
     volumes: Vec<(String, String)>, // name, description
     scroll: usize,
     status: String,
+    selected: Option<usize>,
+    armed: bool,                 // Delete was pressed once
+    clipboard: Option<String>,   // the path that Copy took
 }
 
 impl Browser {
@@ -49,12 +73,17 @@ impl Browser {
             volumes: Vec::new(),
             scroll: 0,
             status: String::new(),
+            selected: None,
+            armed: false,
+            clipboard: None,
         }
     }
 
     /// Reads the current directory again (the shell may have changed things).
     pub fn refresh(&mut self, files: &mut Files) {
         self.status.clear();
+        self.selected = None;
+        self.armed = false;
         self.mounted = files.mounted_name().is_some();
         self.entries.clear();
         if !self.mounted {
@@ -86,6 +115,7 @@ impl Browser {
     }
 
     pub fn up(&mut self, files: &mut Files) {
+        self.selected = None;
         let at = self.path.rfind('/').unwrap_or(0).max(1);
         self.path.truncate(at);
         self.scroll = 0;
@@ -95,7 +125,67 @@ impl Browser {
     /// Returns a viewer when the click opened a file.
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
         let [up, unmount, previous, next] = buttons(area);
-        let page = visible_rows(area);
+        let page = browser_rows(area);
+        let [new, delete, copy, paste] = actions(area);
+        if self.mounted && (new.contains(x, y) || delete.contains(x, y) || copy.contains(x, y) || paste.contains(x, y)) {
+            let was_armed = core::mem::take(&mut self.armed);
+            let selected = self.selected.and_then(|n| self.entries.get(n)).map(|e| format!("{}/{}", self.path.trim_end_matches('/'), e.name));
+            let outcome: Result<String, &str> = if new.contains(x, y) {
+                let mut name = String::from("NewDir");
+                let mut n = 1;
+                while files.exists(&format!("{}/{name}", self.path.trim_end_matches('/'))) {
+                    n += 1;
+                    name = format!("NewDir{n}");
+                }
+                files.make_dir(&format!("{}/{name}", self.path.trim_end_matches('/'))).map(|()| format!("created {name}"))
+            } else if delete.contains(x, y) {
+                match selected.clone() {
+                    None => Err("select something first"),
+                    Some(_) if !was_armed => {
+                        self.armed = true;
+                        Ok(String::from("press Delete again to remove it"))
+                    }
+                    Some(path) => files.remove_all(&path).map(|()| String::from("deleted")),
+                }
+            } else if copy.contains(x, y) {
+                match selected.clone() {
+                    None => Err("select something first"),
+                    Some(path) => {
+                        let message = format!("copied {path}");
+                        self.clipboard = Some(path);
+                        Ok(message)
+                    }
+                }
+            } else {
+                match self.clipboard.clone() {
+                    None => Err("nothing copied yet"),
+                    Some(from) => {
+                        let name = from.rsplit('/').next().unwrap_or("copy");
+                        let dir = self.path.trim_end_matches('/');
+                        let mut target = format!("{dir}/{name}");
+                        let mut n = 1;
+                        while files.exists(&target) {
+                            n += 1;
+                            target = format!("{dir}/{}", numbered(name, n));
+                        }
+                        files.copy_any(&from, &target).map(|()| String::from("pasted"))
+                    }
+                }
+            };
+            let armed = self.armed;
+            let clipboard = self.clipboard.clone();
+            self.refresh(files);
+            self.armed = armed;
+            self.clipboard = clipboard;
+            self.status = match outcome {
+                Ok(message) => message,
+                Err(e) => format!("error: {e}"),
+            };
+            if armed {
+                self.selected = selected_index(&self.entries, &self.path, selected.as_deref());
+            }
+            return None;
+        }
         if up.contains(x, y) {
             self.up(files);
         } else if unmount.contains(x, y) && self.mounted {
@@ -108,9 +198,17 @@ impl Browser {
             if self.scroll + page < self.rows() {
                 self.scroll += page - 1;
             }
-        } else if list_area(area).contains(x, y) {
-            let n = self.scroll + ((y - list_area(area).y) / ROW) as usize;
-            return self.activate(files, n);
+        } else if browser_list(area).contains(x, y) {
+            let n = self.scroll + ((y - browser_list(area).y) / ROW) as usize;
+            if !self.mounted || self.selected == Some(n) {
+                return self.activate(files, n);
+            }
+            // the first click selects, a click on the selected row opens it
+            if n < self.rows() {
+                self.selected = Some(n);
+                self.armed = false;
+                self.status.clear();
+            }
         }
         None
     }
@@ -151,10 +249,18 @@ impl Browser {
         canvas.fill(area, WHITE);
         canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
         let [up, unmount, previous, next] = buttons(area);
+        canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), 0xD8D8D8);
         canvas.button(up, "Up", 0xF0F0F0);
         canvas.button(unmount, "Unmount", 0xF0F0F0);
         canvas.glyph_button(previous, '↑');
         canvas.glyph_button(next, '↓');
+        if self.mounted {
+            let [new, delete, copy, paste] = actions(area);
+            canvas.button(new, "New", 0xF0F0F0);
+            canvas.button(delete, if self.armed { "Sure?" } else { "Delete" }, if self.armed { 0xF0B0B0 } else { 0xF0F0F0 });
+            canvas.button(copy, "Copy", 0xF0F0F0);
+            canvas.button(paste, "Paste", 0xF0F0F0);
+        }
         let title = if !self.status.is_empty() {
             &self.status
         } else if self.mounted {
@@ -164,11 +270,12 @@ impl Browser {
         };
         canvas.label(area.x + 128, area.y + 5, title, (area.w - 128 - 56) / 8, BLACK);
 
-        let list = list_area(area);
+        let list = browser_list(area);
         let columns = (list.w - 8) / 8;
         for (row, n) in (self.scroll..self.rows()).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
-            canvas.fill(Rect::new(list.x, y, list.w, ROW), if row % 2 == 0 { WHITE } else { 0xEEF2F8 });
+            let background = if self.selected == Some(n) { 0xB8D0F0 } else if row % 2 == 0 { WHITE } else { 0xEEF2F8 };
+            canvas.fill(Rect::new(list.x, y, list.w, ROW), background);
             if !self.mounted {
                 canvas.label(list.x + 4, y + 1, &self.volumes[n].1, columns, BLACK);
                 continue;
@@ -243,4 +350,20 @@ impl Viewer {
             canvas.text(list.x + 4, y + 1, line.iter().copied(), (list.w - 8) / 8, BLACK);
         }
     }
+}
+
+/// The row of a path in the listing, if it is still there.
+fn selected_index(entries: &[DirEntry], dir: &str, path: Option<&str>) -> Option<usize> {
+    let path = path?;
+    entries.iter().position(|e| format!("{}/{}", dir.trim_end_matches('/'), e.name) == path)
+}
+
+/// A name with a number in front of the extension: short enough for 8.3 names (REPORT.TXT -> REPORT~2.TXT).
+fn numbered(name: &str, n: u32) -> String {
+    let (stem, extension) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let stem: String = if stem.chars().count() > 6 { stem.chars().take(6).collect() } else { String::from(stem) };
+    format!("{stem}~{n}{extension}")
 }
