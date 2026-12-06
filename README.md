@@ -47,6 +47,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
+- Network: driver for the e1000 card QEMU emulates, ARP, IPv4 and ICMP; `net` and `ping`.
+  The address is fixed to QEMU's user network (10.0.2.15) until DHCP exists
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
