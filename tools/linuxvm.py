@@ -2,7 +2,7 @@
 the real tools (mkfs.ext4, mkfs.xfs, mkfs.btrfs, e2fsck, xfs_repair, ...) and to check what DerpOS wrote. No hardware
 virtualization is needed (QEMU's TCG), and everything stays in the project folder (.scratch/linux).
 
-    python -I tools/linuxvm.py [--disk image] [--pkg e2fsprogs ...] 'command' ['command' ...]
+    python -I tools/linuxvm.py [--disk image] [--pkg e2fsprogs,sfdisk] 'command' ['command' ...]
 
 The disk image (a raw file, attached as the second IDE drive, seen as /dev/sda in the VM) is changed in place.
 Each command's output is printed, the exit code of the last failing command is the exit code of this script.
@@ -18,7 +18,7 @@ BASE = "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--disk")
-ap.add_argument("--pkg", nargs="*", default=["e2fsprogs"])
+ap.add_argument("--pkg", default="e2fsprogs", help="comma separated Alpine packages")
 ap.add_argument("--mem", default="1024")
 ap.add_argument("commands", nargs="+")
 args = ap.parse_args()
@@ -103,7 +103,7 @@ try:
             code = int(found.group(1))
 
     run("ip link set eth0 up; udhcpc -i eth0 -q -n >/dev/null 2>&1; echo net=$?")
-    run("echo https://dl-cdn.alpinelinux.org/alpine/latest-stable/main > /etc/apk/repositories; apk add -q " + " ".join(args.pkg) + " 2>&1 | tail -3")
+    run("echo https://dl-cdn.alpinelinux.org/alpine/latest-stable/main > /etc/apk/repositories; apk add -q " + " ".join(args.pkg.split(",")) + " 2>&1 | tail -3")
     for line in args.commands:
         run(line)
     sock.sendall(b"poweroff\n")

@@ -36,6 +36,7 @@ parser.add_argument("--smp", default="4")
 parser.add_argument("--mem", default="512", help="RAM in MiB")
 parser.add_argument("--cpu", help="QEMU CPU model, e.g. max (RDRAND, AVX); needed for https")
 parser.add_argument("--sound", help="attach an HDA sound card that records what is played to this WAV file")
+parser.add_argument("--gdb", type=int, help="open QEMU's debug port (gdbstub) on this TCP port, for lldb: gdb-remote 127.0.0.1:<port>")
 parser.add_argument("--nvme4k", action="store_true", help="attach the disk as NVMe with 4096-byte sectors")
 parser.add_argument("--net", action="store_true", help="attach an e1000 on QEMU's user network")
 parser.add_argument("--nic", default="e1000", help="network card model with --net (e1000 or virtio-net-pci)")
@@ -73,7 +74,7 @@ else:
                    capture_output=True)
 
 qemu = subprocess.Popen(
-    [QEMU, "-machine", "q35", "-m", args.mem, "-smp", args.smp, *(["-cpu", args.cpu] if args.cpu else []), *(["-netdev", "user,id=n0", "-device", args.nic + ",netdev=n0"] if args.net else ["-net", "none"]), "-display", "none", *(["-audiodev", "wav,id=snd0,path=" + os.path.abspath(args.sound), "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"] if args.sound else []),
+    [QEMU, "-machine", "q35", "-m", args.mem, "-smp", args.smp, *(["-cpu", args.cpu] if args.cpu else []), *(["-netdev", "user,id=n0", "-device", args.nic + ",netdev=n0"] if args.net else ["-net", "none"]), "-display", "none", *(["-gdb", f"tcp:127.0.0.1:{args.gdb}"] if args.gdb else []), *(["-audiodev", "wav,id=snd0,path=" + os.path.abspath(args.sound), "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"] if args.sound else []),
      "-serial", f"tcp:127.0.0.1:{args.port},server=on,wait=off",
      "-monitor", f"tcp:127.0.0.1:{args.port + 1},server=on,wait=off",
      "-drive", "if=pflash,format=raw,readonly=on,file=" + CODE, "-drive", "if=pflash,format=raw,file=vars.fd",
