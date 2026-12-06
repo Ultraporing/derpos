@@ -385,7 +385,7 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
 check("desktop file browser renames a file", r.returncode == 0)
 
 o = boot([], ["selftest"])
-check("checksum, compression and TLS crypto selftest", "selftest: 54 of 54 passed" in o[0])
+check("checksum, compression and TLS crypto selftest", "selftest: 56 of 56 passed" in o[0])
 
 # https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust
 import shutil as _sh

@@ -5,7 +5,7 @@
 //! verified, the log tree is not replayed. Every on-disk value is untrusted.
 
 use crate::block::Result;
-use crate::crypto::{inflate, zstd};
+use crate::crypto::{inflate, lzo, zstd};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::Volume;
 use alloc::boxed::Box;
@@ -282,6 +282,30 @@ impl Btrfs {
         Ok(out)
     }
 
+    /// btrfs LZO: a total length, then pieces of one sector each (length and LZO1X data),
+    /// none of which crosses a 4 KiB page.
+    fn lzo(raw: &[u8], ram: u64) -> Result<Vec<u8>> {
+        let total = (le32(raw, 0)? as usize).min(raw.len());
+        let mut out = Vec::new();
+        let mut at = 4;
+        while at + 4 <= total && (out.len() as u64) < ram {
+            if 4096 - at % 4096 < 4 {
+                at = at.next_multiple_of(4096);
+                continue;
+            }
+            let length = le32(raw, at)? as usize;
+            at += 4;
+            let piece = raw.get(at..at + length).ok_or(BAD)?;
+            out.extend_from_slice(&lzo::decompress(piece, 8192)?);
+            at += length;
+            if out.len() as u64 > ram.min(MAX_FILE) + 8192 {
+                return Err(BAD);
+            }
+        }
+        out.truncate(ram as usize);
+        Ok(out)
+    }
+
     fn decode(raw: &[u8], compression: u8, ram: u64) -> Result<Vec<u8>> {
         match compression {
             0 => Ok(raw.to_vec()),
@@ -296,7 +320,8 @@ impl Btrfs {
                 data.truncate(ram as usize);
                 Ok(data)
             }
-            _ => Err("btrfs: LZO compressed file (not supported yet)"),
+            2 => Self::lzo(raw, ram),
+            _ => Err("btrfs: unknown compression"),
         }
     }
 }
