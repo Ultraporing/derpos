@@ -42,7 +42,9 @@ const OFF_MASK: u64 = 0x00FF_FFFF_FFFF_FFFF;
 const INODE_SIZE: usize = 48;
 const CACHE_SIZE: usize = 512;
 const MAX_BLOCKS: u64 = 1 << 34; // 64 TiB; the bitmaps must also fit in memory
-const MAX_FILE: u64 = 32 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 
 const DISK_FULL: &str = "disk full";
 const NO_MEMORY: &str = "out of memory";
@@ -1237,8 +1239,8 @@ impl FileSystem for DerpFs {
         if o.kind != KIND_FILE {
             return Err("is a directory");
         }
-        if o.size > MAX_FILE {
-            return Err("file too large (limit 32 MiB)");
+        if o.size > max_file() {
+            return Err("file too large");
         }
         let size = o.size as usize;
         let alloc = size.div_ceil(BS) * BS;

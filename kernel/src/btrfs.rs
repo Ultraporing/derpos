@@ -12,7 +12,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 const BAD: &str = "damaged btrfs filesystem";
 const SUPER_OFFSET: u64 = 0x10000;
 const HEADER: usize = 101;
@@ -259,7 +261,7 @@ impl Btrfs {
                     if disk == 0 {
                         continue; // a hole
                     }
-                    if num > MAX_FILE || disk_len > 2 * MAX_FILE || skip > ram.max(num) + disk_len {
+                    if num > max_file() || disk_len > 2 * max_file() || skip > ram.max(num) + disk_len {
                         return Err(BAD);
                     }
                     if compression == 0 {
@@ -298,7 +300,7 @@ impl Btrfs {
             let piece = raw.get(at..at + length).ok_or(BAD)?;
             out.extend_from_slice(&lzo::decompress(piece, 8192)?);
             at += length;
-            if out.len() as u64 > ram.min(MAX_FILE) + 8192 {
+            if out.len() as u64 > ram.min(max_file()) + 8192 {
                 return Err(BAD);
             }
         }
@@ -311,12 +313,12 @@ impl Btrfs {
             0 => Ok(raw.to_vec()),
             1 => {
                 // the stream may hold the zero padding of the last page: cut at ram_bytes
-                let mut data = inflate::zlib_decompress(raw, ram.min(MAX_FILE) as usize + 65536)?;
+                let mut data = inflate::zlib_decompress(raw, ram.min(max_file()) as usize + 65536)?;
                 data.truncate(ram as usize);
                 Ok(data)
             }
             3 => {
-                let mut data = zstd::decompress(raw, ram.min(MAX_FILE) as usize + 65536)?;
+                let mut data = zstd::decompress(raw, ram.min(max_file()) as usize + 65536)?;
                 data.truncate(ram as usize);
                 Ok(data)
             }
@@ -354,10 +356,10 @@ impl FileSystem for Btrfs {
         let inode = self.inode(node)?;
         match inode.mode & 0xF000 {
             0x8000 => {
-                if inode.size > MAX_FILE {
+                if inode.size > max_file() {
                     return Err("file too big for DerpOS (64 MiB)");
                 }
-                self.content(node, MAX_FILE)
+                self.content(node, max_file())
             }
             0x4000 => Err("is a directory"),
             0xA000 => Err("is a symbolic link (not followed yet)"),

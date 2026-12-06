@@ -10,7 +10,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MAX_FILE: u64 = 32 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 const MAX_DIR: u64 = 32 * 1024 * 1024;
 const MAX_BITMAP: u64 = 32 * 1024 * 1024;
 const END_OF_CHAIN: u32 = 0xFFFF_FFFF;
@@ -741,8 +743,8 @@ impl FileSystem for ExFat {
             return Err("is a directory");
         }
         let s = e.stream;
-        if s.length > MAX_FILE {
-            return Err("file too large (limit 32 MiB)");
+        if s.length > max_file() {
+            return Err("file too large");
         }
         if s.valid > s.length {
             return Err("damaged file entry");
