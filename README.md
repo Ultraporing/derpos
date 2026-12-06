@@ -44,7 +44,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
 - Write-through block cache (16 MiB per disk) with read-ahead
 - User mode: `run` starts a static, position independent 64-bit ELF program in its own
-  address space. First system calls of the Linux ABI: open, read, write, close (whole files, no seeking),
+  address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
@@ -62,7 +62,9 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   `e2fsck`). It does not use the journal: after a crash during a write, Linux may need a
   manual `e2fsck`. New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
-- NTFS, read-only; NTFS reading also checked with a USB stick written by
+- NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created
+  where the directory index has room, and files can be deleted (not on
+  dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
@@ -92,7 +94,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `reboot`, `shutdown` | power |
 
 ## Limitations
-- Programs get no keyboard input; files are read or replaced as a whole (up to 16 MiB); non-PIE and dynamically linked binaries do
+- Programs get line input from the keyboard (not inside the desktop); files are loaded or
+  replaced as a whole (up to 16 MiB); non-PIE and dynamically linked binaries do
   not run; no thread priorities; one command at a time, and it cannot
   be cancelled; the file browser ignores input while it runs; devices are polled
 - No USB hubs, hot plug or key repeat
@@ -111,6 +114,11 @@ real Windows/Linux tools; it is not part of the repository.
 
 Secure Boot has its own test, `tools/sbtest.py`; see
 [docs/secureboot.md](docs/secureboot.md).
+
+## License
+DerpOS is free software under the GNU General Public License, version 2 or (at your
+option) any later version, see [LICENSE](LICENSE). Copyright (C) 2026 Tobias Lenz. The font
+data has its own license, see below.
 
 ## Font
 The console and desktop use GNU Unifont 18.0.02 (Basic Multilingual Plane) under the SIL

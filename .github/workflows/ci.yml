@@ -5,11 +5,15 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# a newer push replaces a run that is still going, to spare minutes
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   kernel:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Build the Rust kernel
         working-directory: kernel
         run: |
@@ -27,10 +31,14 @@ jobs:
           echo "file contents" > in.txt
           $demo copy in.txt out.txt | grep copied
           $demo cat out.txt | grep "file contents"
+          $demo seek seek.txt | grep "seek OK"
+          printf 'typed\n' | $demo echo | grep "got: typed"
   macos-reference:
+    # macOS minutes cost the most: only for the branches that matter
+    if: github.ref_name == 'development' || github.ref_name == 'master'
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Observe macOS behaviour
         run: |
           clang -Wall -Werror -o syscall tools/macref/syscall.c
@@ -42,7 +50,7 @@ jobs:
   boot-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install QEMU and UEFI firmware
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
       - name: Build and boot DerpOS
@@ -53,4 +61,86 @@ jobs:
           python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:23 of 23 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
-            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+  # DerpOS writes to NTFS; the ntfs-3g tools check the result.
+  ntfs-write:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU, firmware and NTFS tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf ntfs-3g
+      - name: Overwrite a file on NTFS
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cd "$RUNNER_TEMP"
+          python3 -I -c 'open("old","wb").write(b"old content\n" * 5000); open("new","wb").write(b"NEW CONTENT\n" * 5000); open("short","wb").write(b"short\n" * 500); open("long","wb").write(b"L" * 61000); open("huge","wb").write(bytes(range(256)) * 2000); open("small","wb").write(b"tiny file" + bytes([10]))'
+          truncate -s 64M fs.img
+          mkntfs -F -Q -q -s 512 -p 2048 -H 255 -S 63 fs.img
+          ntfscp fs.img old target.bin
+          ntfscp fs.img new source.bin
+          ntfscp fs.img old shrink.bin
+          ntfscp fs.img old grow.bin
+          ntfscp fs.img short short.bin
+          ntfscp fs.img long long.bin
+          ntfscp fs.img old grow2.bin
+          ntfscp fs.img huge huge.bin
+          ntfscp fs.img small small.bin
+          ntfscp fs.img old gone1.bin
+          ntfscp fs.img small gone2.txt
+          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
+          # the driver works on a copy of the disk, which it leaves in its work directory
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:umount'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          ntfscat after.img target.bin | cmp - new
+          ntfscat after.img source.bin | cmp - new
+          ntfscat after.img shrink.bin | cmp - short
+          ntfscat after.img grow.bin | cmp - long
+          ntfscat after.img grow2.bin | cmp - huge
+          ntfsls after.img > listing
+          ! grep -E "^(gone1.bin|gone2.txt|tmp_created.txt)$" listing
+          grep -x reused.txt listing
+          ntfscat after.img reused.txt | cmp - small
+          ntfscat after.img created_small.txt | cmp - small
+          ntfscat after.img created_long.bin | cmp - long
+          ntfscat after.img Created_Huge.bin | cmp - huge
+          ntfsls -l after.img | grep -E " 10 .* created_small.txt"
+          ntfsls -l after.img | grep -E " 512000 .* grow2.bin"
+          ntfsls -l after.img | grep -E " 3000 .* shrink.bin"
+          ntfsls -l after.img | grep -E " 61000 .* grow.bin"
+          ntfsfix --no-action after.img
+          qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ntfs-written
+          path: ${{ runner.temp }}/ntfs.vhd
+          retention-days: 3
+
+  # Windows itself judges the volume DerpOS has written to.
+  ntfs-chkdsk:
+    needs: ntfs-write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ntfs-written
+      - name: Check the volume with chkdsk
+        shell: pwsh
+        run: |
+          $image = (Resolve-Path ntfs.vhd).Path
+          fsutil sparse setflag $image 0
+          Mount-DiskImage -ImagePath $image | Out-Null
+          $partition = Get-DiskImage -ImagePath $image | Get-Disk | Get-Partition | Select-Object -First 1
+          if (-not $partition.DriveLetter) {
+            $partition | Add-PartitionAccessPath -AssignDriveLetter
+            $partition = Get-Partition -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber
+          }
+          $drive = "$($partition.DriveLetter):"
+          chkdsk $drive
+          $result = $LASTEXITCODE
+          $content = Get-Content "$drive/target.bin" -TotalCount 1
+          Dismount-DiskImage -ImagePath $image | Out-Null
+          if ($result -ne 0) { throw "chkdsk exit code $result" }
+          if ($content -ne "NEW CONTENT") { throw "unexpected content: $content" }
+          echo "::notice title=chkdsk::no problems on the volume written by DerpOS"
+

@@ -11,7 +11,7 @@
 
 use crate::cpu::Frame;
 use crate::sync::Lock;
-use crate::{console, cpu, println, task};
+use crate::{console, cpu, println, task, text};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -71,6 +71,8 @@ struct Shared {
     kill: AtomicBool,
     request: Lock<Option<Request>>,
     response: Lock<Option<Response>>,
+    input: Lock<Vec<u8>>, // finished lines the program has not read yet
+    input_end: AtomicBool,
 }
 
 fn page_layout() -> Layout {
@@ -335,9 +337,50 @@ impl Process {
         self.files.get_mut(usize::try_from(descriptor.checked_sub(3)?).ok()?)?.as_mut()
     }
 
+    /// Standard input: waits for a line typed in the terminal.
+    fn read_input(&mut self, address: u64, length: u64) -> i64 {
+        let length = length.min(4096);
+        if !self.accessible(address, length, true) {
+            return EFAULT;
+        }
+        loop {
+            // the end is looked at first: lines typed before it are still read
+            let end = self.shared.input_end.load(Ordering::Acquire) || self.shared.kill.load(Ordering::Acquire);
+            let data: Vec<u8> = {
+                let mut input = self.shared.input.lock();
+                let n = input.len().min(length as usize);
+                input.drain(..n).collect()
+            };
+            if !data.is_empty() || length == 0 || end {
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                return data.len() as i64;
+            }
+            task::sleep(1);
+        }
+    }
+
+    /// lseek. Seeking past the end of a written file fills it with zeros on the
+    /// next write.
+    fn seek(&mut self, descriptor: u64, offset: u64, whence: u64) -> i64 {
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        let base = match whence {
+            0 => 0,
+            1 => file.at,
+            2 => file.data.len(),
+            _ => return EINVAL,
+        };
+        match (base as i64).checked_add(offset as i64) {
+            Some(at) if (0..=FILE_LIMIT as i64).contains(&at) => {
+                file.at = at as usize;
+                at
+            }
+            _ => EINVAL,
+        }
+    }
+
     fn read(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
         if descriptor == 0 {
-            return 0; // standard input is at its end
+            return self.read_input(address, length);
         }
         let Some(file) = self.file(descriptor).filter(|f| !f.writing) else { return EBADF };
         let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
@@ -365,10 +408,15 @@ impl Process {
         if console {
             console::print_str(&String::from_utf8_lossy(&data));
         } else if let Some(file) = self.file(descriptor) {
-            if file.data.len() + data.len() > FILE_LIMIT {
+            let end = file.at + data.len();
+            if end > FILE_LIMIT {
                 return EFBIG;
             }
-            file.data.extend_from_slice(&data);
+            if end > file.data.len() {
+                file.data.resize(end, 0);
+            }
+            file.data[file.at..end].copy_from_slice(&data);
+            file.at = end;
         }
         length as i64
     }
@@ -416,14 +464,15 @@ impl Drop for Process {
     }
 }
 
-/// Runs a program and waits for it, serving its file requests. `interrupted` is
-/// polled meanwhile; once it returns true the program is killed. Files still
+/// Runs a program and waits for it, serving its file requests. Characters from
+/// `keys` become its standard input, line by line; Ctrl+D ends the input, Esc or
+/// Ctrl+C kills the program. Without `keys` the input is empty. Files still
 /// open for writing at the end are not stored. Returns the exit code.
 pub fn run(
     file: &[u8],
     arguments: &[&str],
     mut serve: impl FnMut(Request) -> Response,
-    mut interrupted: impl FnMut() -> bool,
+    mut keys: Option<impl FnMut() -> Option<char>>,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     let entry = process.load(file)?;
@@ -432,9 +481,33 @@ pub fn run(
     // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
+    shared.input_end.store(keys.is_none(), Ordering::Release);
+    let mut line = String::new();
     while !handle.finished() {
-        if interrupted() {
-            shared.kill.store(true, Ordering::Release);
+        while let Some(c) = keys.as_mut().and_then(|k| k()) {
+            match c {
+                '\x1b' | '\x03' => shared.kill.store(true, Ordering::Release),
+                '\x04' => {
+                    shared.input.lock().extend_from_slice(line.as_bytes());
+                    line.clear();
+                    shared.input_end.store(true, Ordering::Release);
+                }
+                '\r' | '\n' => {
+                    console::put('\n');
+                    line.push('\n');
+                    let mut input = shared.input.lock();
+                    if input.len() + line.len() <= 1 << 16 {
+                        input.extend_from_slice(line.as_bytes());
+                    }
+                    line.clear();
+                }
+                '\x08' | '\x7F' => console::erase(text::erase_char(&mut line)),
+                c => {
+                    if line.len() < 4096 && text::type_char(&mut line, c) {
+                        console::put(c);
+                    }
+                }
+            }
         }
         let request = shared.request.lock().take();
         if let Some(request) = request {
@@ -506,6 +579,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // openat, relative to the current directory only (AT_FDCWD)
         257 if a as i32 == -100 => process.open(b, c),
         3 => process.close(a),
+        8 => process.seek(a, b, c),
         // mmap: anonymous memory only, at an address of the kernel's choice
         9 => {
             let pages = b.div_ceil(PAGE);

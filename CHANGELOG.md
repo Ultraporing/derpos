@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+- License: GPL-2.0-or-later
+- Programs get keyboard input (line by line) and can seek in files
+- NTFS: existing files can be overwritten, made larger or smaller, created and deleted
+
 ## 0.6.0
 - User mode with own address spaces, `run`, first Linux system calls
 - Programs can read and write files on the mounted volume
