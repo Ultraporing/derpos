@@ -92,6 +92,7 @@ struct User {
     fpu: VectorState,
     root: u64,      // page tables
     fs_base: u64,
+    gs_base: u64, // a Windows program's TEB
     process: usize,
     done: Arc<AtomicBool>,
     tid: u32,
@@ -246,6 +247,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
         Some(user) => {
             user.fpu.restore();
             cpu::set_fs_base(user.fs_base);
+            cpu::set_gs_base(user.gs_base);
             cpu::set_kernel_stack(cpu, stack);
             load_root(user.root);
         }
@@ -353,21 +355,21 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
 }
 
 /// A thread that starts in user mode with the page tables `root`.
-pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Handle {
-    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0).0
+pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> Handle {
+    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base).0
 }
 
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
 pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
-    spawn_frame(frame, root, process, fs_base, clear_tid)
+    spawn_frame(frame, root, process, fs_base, clear_tid, cpu::gs_base_now())
 }
 
-fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
+fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64, gs_base: u64) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
     let fpu = VectorState::new();
     let tid = TID.fetch_add(1, Ordering::Relaxed);
-    let user = Box::new(User { fpu, root, fs_base, process, done: done.clone(), tid, clear_tid });
+    let user = Box::new(User { fpu, root, fs_base, gs_base, process, done: done.clone(), tid, clear_tid });
     let reusable = |t: &Thread| t.state == State::Done && t.on_cpu.load(Ordering::Acquire) == 0;
     let free = {
         let mut s = SCHEDULER.lock();
@@ -437,6 +439,11 @@ pub fn set_root(root: u64) {
 pub fn set_fs_base(value: u64) {
     with_user(|u| u.fs_base = value);
     cpu::set_fs_base(value);
+}
+
+pub fn set_gs_base(value: u64) {
+    with_user(|u| u.gs_base = value);
+    cpu::set_gs_base(value);
 }
 
 /// Ends the running user thread. The caller must switch away and never return

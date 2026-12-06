@@ -14,7 +14,7 @@ data you care about.
 
 | Desktop | Text mode |
 |---|---|
-| ![Desktop with terminal, file browser and viewer](docs/screenshots/desktop.png) | ![Shell with an ext4 volume mounted](docs/screenshots/terminal.png) |
+| ![Desktop: two terminals run a Linux sleep and a Windows program side by side, with the file browser](docs/screenshots/desktop-0.13.png) | ![Text mode: lsblk and Alpine's Linux busybox, dynamically linked](docs/screenshots/text-linux-0.13.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 

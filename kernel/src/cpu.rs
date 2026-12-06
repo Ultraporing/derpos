@@ -215,6 +215,16 @@ pub fn set_fs_base(value: u64) {
     wrmsr(0xC000_0100, value);
 }
 
+/// The user GS base of the running thread (what `set_gs_base` last wrote).
+pub fn gs_base_now() -> u64 {
+    rdmsr(0xC000_0101)
+}
+
+/// The base of GS in user mode (the kernel's own is swapped in only inside `syscall_entry`).
+pub fn set_gs_base(value: u64) {
+    wrmsr(0xC000_0101, value);
+}
+
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static BOOT_APIC_ID: AtomicU32 = AtomicU32::new(0);
 static TIMER_COUNT: AtomicU32 = AtomicU32::new(0);
