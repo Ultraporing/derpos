@@ -348,6 +348,14 @@ with open(det, "r+b") as img:
 od = boot(["-drive", "format=raw,file=detect.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], ["lsblk", "mount d0p1", "mount d0p2"])
 check("lsblk names BitLocker and APFS", "BitLocker" in od[0] and "APFS" in od[0])
 check("mount explains an unsupported volume", "APFS" in od[2] and "not supported yet" in od[2])
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 2 &", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
+                    "type:echo second", "wait:4", "expect:second", "expect:[1] musl.elf finished"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: background output with a second terminal open", r.returncode == 0)
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: what a background program prints (and its finish message) goes to the terminal window it was started in, not the one in use
 - zstd decompression (new `crypto/zstd.rs`, checked against libzstd frames in `selftest`); btrfs files compressed with zstd can be read
 - btrfs can be read: one device (single, DUP, RAID1), subvolumes as folders, plain, zlib and zstd compressed files; no writing, no log replay, no LZO yet
 - XFS (versions 4 and 5) can be read: short-form, block, leaf and node directories, local, extent and B+tree files; no writing, no log replay
