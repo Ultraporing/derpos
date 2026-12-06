@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Network: e1000 driver, ARP, IPv4, ICMP, UDP, DHCP, DNS; `net`, `ping`, `dns`, `dhcp`
+- Network: e1000 driver, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS; `net`, `ping`, `dns`, `dhcp`, `http`
 - NTFS: folders can be created and deleted
 
 ## 0.7.0
