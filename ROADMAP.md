@@ -22,6 +22,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control) |
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
+| Device interrupts | MSI/MSI-X: NVMe and AHCI done; USB, virtio, PS/2, serial, HDA still polled, no IOAPIC |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |

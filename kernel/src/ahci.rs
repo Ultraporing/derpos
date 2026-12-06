@@ -1,10 +1,12 @@
-//! AHCI (SATA): polled, one command at a time, through a bounce buffer.
+//! AHCI (SATA): one command at a time, through a bounce buffer. Completions arrive as an MSI message when the
+//! controller has one (the thread sleeps meanwhile), else the command is polled.
 
 use crate::block::{self, BlockDevice, Result};
 use crate::dma::Dma;
 use crate::sync::Mutex;
-use crate::{cpu, pci, println};
+use crate::{cpu, irq, pci, println};
 use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const BOUNCE: usize = 64 * 1024;
 
@@ -18,6 +20,31 @@ const SIG: usize = 0x24;
 const SSTS: usize = 0x28;
 const SERR: usize = 0x30;
 const CI: usize = 0x38;
+const IE: usize = 0x14;
+const PORT_EVENTS: u32 = 0x7800_0001; // D2H register FIS (a command is done) and the error interrupts
+
+/// What the interrupt handler needs: the HBA registers and, per port, the interrupt status it has collected.
+struct Hba {
+    regs: Regs,
+    pending: [AtomicU32; 32],
+}
+
+/// MSI handler: moves each port's interrupt status into `pending` and acknowledges it, so that the controller
+/// (level triggered inside) can raise the next message.
+fn interrupt(data: u64) -> bool {
+    let hba = unsafe { &*(data as *const Hba) };
+    let status = hba.regs.read(0x08);
+    for i in 0..32 {
+        if status & (1 << i) != 0 {
+            let port = Regs(hba.regs.0 + 0x100 + i * 0x80);
+            let bits = port.read(IS);
+            port.write(IS, bits);
+            hba.pending[i].fetch_or(bits, Ordering::AcqRel);
+        }
+    }
+    hba.regs.write(0x08, status);
+    true
+}
 
 #[derive(Clone, Copy)]
 struct Regs(usize);
@@ -46,6 +73,7 @@ struct Port {
     page: Dma, // +0 command list, +1024 received FIS, +2048 command table
     bounce: Dma,
     dead: bool,
+    irq: Option<(&'static Hba, usize)>, // completions by interrupt
 }
 
 impl Port {
@@ -69,13 +97,18 @@ impl Port {
         self.page.write32(12, (table >> 32) as u32);
 
         self.regs.write(IS, u32::MAX);
+        if let Some((hba, n)) = self.irq {
+            hba.pending[n].store(0, Ordering::Release);
+        }
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         self.regs.write(CI, 1);
-        let end = cpu::Deadline::after_ms(10_000);
-        while self.regs.read(CI) & 1 != 0 && self.regs.read(IS) & 0x4000_0000 == 0 && !end.expired() {
-            core::hint::spin_loop();
-        }
-        if self.regs.read(CI) & 1 != 0 || self.regs.read(TFD) & 0x21 != 0 || self.regs.read(IS) & 0x7800_0000 != 0 {
+        let regs = self.regs;
+        let status = || self.irq.map_or(0, |(hba, n)| hba.pending[n].load(Ordering::Acquire));
+        let key = self.irq.map_or(0, |(hba, _)| hba as *const Hba as usize);
+        irq::wait_for(key, 10_000, self.irq.is_some(), || {
+            regs.read(CI) & 1 == 0 || (regs.read(IS) | status()) & 0x4000_0000 != 0
+        });
+        if self.regs.read(CI) & 1 != 0 || self.regs.read(TFD) & 0x21 != 0 || (self.regs.read(IS) | status()) & 0x7800_0000 != 0 {
             self.dead = true;
             println!("ahci: command {cmd:x} failed at LBA {lba}, drive disabled");
             return Err("I/O error");
@@ -132,7 +165,7 @@ impl BlockDevice for Drive {
     }
 }
 
-fn port_init(regs: Regs, wide: bool) {
+fn port_init(regs: Regs, wide: bool, hba: Option<(&'static Hba, usize)>) {
     if regs.read(SSTS) & 0xF != 3 {
         return;
     }
@@ -161,7 +194,7 @@ fn port_init(regs: Regs, wide: bool) {
     while (regs.read(SIG) == u32::MAX || regs.read(TFD) & 0x80 != 0) && !end.expired() {
         core::hint::spin_loop();
     }
-    let mut port = Port { regs, page, bounce, dead: false };
+    let mut port = Port { regs, page, bounce, dead: false, irq: hba };
     let usable = regs.read(SIG) == 0x101 && port.command(0xEC, 0, 0, 512, false).is_ok();
     let mut sectors = 0;
     if usable {
@@ -179,6 +212,10 @@ fn port_init(regs: Regs, wide: bool) {
             core::mem::forget(port); // the controller may still write into it
         }
         return;
+    }
+    if hba.is_some() {
+        regs.write(IS, u32::MAX);
+        regs.write(IE, PORT_EVENTS);
     }
     block::register(Arc::new(Drive { port: Mutex::new(port), sectors }));
 }
@@ -203,10 +240,17 @@ pub fn init() {
             hba.wait_clear(0x28, 1, 2);
         }
         let (implemented, wide) = (hba.read(0x0C), hba.read(0) >> 31 != 0);
+        // one MSI message for the whole controller; the structure stays for good (the controller keeps its pointers)
+        let shared: &'static Hba = alloc::boxed::Box::leak(alloc::boxed::Box::new(Hba { regs: hba, pending: [const { AtomicU32::new(0) }; 32] }));
+        let message = f.message_interrupt(interrupt, shared as *const Hba as u64).is_some();
         for i in 0..32 {
             if implemented & (1 << i) != 0 {
-                port_init(Regs(bar as usize + 0x100 + i * 0x80), wide);
+                port_init(Regs(bar as usize + 0x100 + i * 0x80), wide, message.then_some((shared, i)));
             }
+        }
+        if message {
+            hba.write(0x08, u32::MAX);
+            hba.write(4, hba.read(4) | 2); // global interrupt enable
         }
     }
 }
