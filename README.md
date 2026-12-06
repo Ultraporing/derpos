@@ -110,7 +110,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `selftest` | known-answer tests of the checksum and compression code |
 | `gui` | start the desktop (Esc returns to text mode) |
 | `cpus`, `threadtest` | CPU cores; run threads on all of them |
-| `run <file> [args]` | start a program from the mounted volume (Esc kills it) |
+| `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Esc kills it) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |

@@ -43,7 +43,9 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
   pass-through for GPU and USB) and later shows its programs in DerpOS windows.
   Their kernels and drivers run unmodified.
 - **Per-program route:** a Linux system call layer that runs programs from an
-  installed distribution. Doing the same for Windows programs is far harder.
+  installed distribution. Windows programs: a first step runs 64-bit PE executables with a
+  small kernel32 (console, files, memory); no C runtime programs yet, no user32/GDI, no
+  registry, and not the installed Windows' own DLLs and drivers.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 
 ### Notes from testing on Windows

@@ -123,6 +123,8 @@ env = dict(os.environ, CARGO_TARGET_DIR=nopie_dir,
            RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie")
 subprocess.run(["cargo", "build", "--release"], cwd=os.path.join(root, "user-std"), env=env, check=True, capture_output=True)
 nopie = os.path.join(nopie_dir, "x86_64-unknown-linux-musl", "release", "hello-std")
+subprocess.run(["cargo", "build", "--release"], cwd=os.path.join(root, "user-win"), check=True, capture_output=True)
+winexe = os.path.join(root, "user-win", "target", "x86_64-pc-windows-msvc", "release", "hello-win.exe")
 udisk = os.path.join(work, "user.img")
 # a WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit
 import math, wave
@@ -137,7 +139,7 @@ if os.path.exists(udisk):
 nl = chr(10)
 open(os.path.join(work, "s.sh"), "w", newline=nl).write("# a test script" + nl + "set WHO=world" + nl + "" + nl + "echo hello $WHO" + nl + "echo ${WHO}wide | rev" + nl)
 open(os.path.join(work, "r.sh"), "w", newline=nl).write("source R.SH" + nl)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "NOPIE.ELF=" + nopie, "TONE.WAV=" + tone, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "NOPIE.ELF=" + nopie, "TONE.WAV=" + tone, "WIN.EXE=" + winexe, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
 new_disk("early.img")  # these tests change the stick; the demo stick stays as it is
 # file commands on a FAT32 volume: recursive copy, move into a folder, recursive remove
 o = boot(["-drive", "format=raw,file=early.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
@@ -349,6 +351,9 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
                     "type:echo second", "wait:1", "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again"],
                    capture_output=True, text=True, timeout=240)
 check("desktop: a second terminal window", r.returncode == 0)
+owin = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+            ["mount d0p1 -w", "run win.exe one \"two three\"", "cat WINOUT.TXT", "rm WINOUT.TXT"])
+check("Windows program: PE loaded, kernel32 calls, files", "Hello from a Windows program" in owin[1] and 'command line: win.exe one "two three"' in owin[1] and "HELLO.TXT has 18 bytes: Hello from FAT32!" in owin[1] and "exit code 7" in owin[1] and "written by a Windows program" in owin[2])
 # signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
 det = os.path.join(work, "detect.img")
 shutil.copy(udisk, det)

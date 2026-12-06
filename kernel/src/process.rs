@@ -11,6 +11,9 @@
 //! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
 //! program's private page tables map its pages there in place of the identity map.
 
+#[path = "winapi.rs"]
+mod winapi;
+
 use crate::cpu::Frame;
 use crate::sync::Lock;
 use crate::mem::LOW_START;
@@ -131,6 +134,10 @@ pub struct Process {
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     brk: u64,
+    windows: bool,       // a Windows program: its system calls are Win32 stubs (winapi.rs)
+    win_error: u32,      // GetLastError
+    cmdline: u64,        // GetCommandLineA
+    win_names: Vec<String>, // imports that are not implemented
     aux: [u64; 5], // for the start-up code: program headers, their size, count, entry point, interpreter base
     id: u32,
     output_terminal: u8, // the desktop terminal that gets what it prints
@@ -242,6 +249,10 @@ impl Process {
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
+            windows: false,
+            win_error: 0,
+            cmdline: 0,
+            win_names: Vec::new(),
             aux: [0; 5],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             output_terminal: console::NO_TERMINAL,
@@ -401,6 +412,9 @@ impl Process {
     /// its entry point. The file is untrusted.
     fn load(&mut self, file: &[u8], fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<u64, &'static str> {
         const BAD: &str = "damaged ELF file";
+        if file.starts_with(b"MZ") {
+            return self.load_pe(file);
+        }
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
             file.get(usize::try_from(at).map_err(|_| BAD)?..usize::try_from(end).map_err(|_| BAD)?).ok_or(BAD)
@@ -571,6 +585,10 @@ impl Process {
 
     fn open(&mut self, path: u64, flags: u64) -> i64 {
         let Some(path) = self.path(path) else { return EFAULT };
+        self.open_named(path, flags)
+    }
+
+    fn open_named(&mut self, path: String, flags: u64) -> i64 {
         let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         if free >= OPEN_LIMIT {
             return EMFILE;
@@ -1053,6 +1071,8 @@ impl Process {
         core::mem::swap(&mut self.pages, &mut new.pages);
         core::mem::swap(&mut self.low, &mut new.low);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
+        (self.windows, self.cmdline, self.win_error) = (new.windows, new.cmdline, 0);
+        core::mem::swap(&mut self.win_names, &mut new.win_names);
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
                 *action = SigAction::default(); // caught signals go back to the default
@@ -1528,6 +1548,31 @@ impl Process {
             at += PAGE;
         }
         let mut top = STACK_TOP;
+        if self.windows {
+            // the command line (GetCommandLineA), then the stack as a Win64 entry point expects it:
+            // a return address (none), 32 bytes of shadow space, and rsp + 8 aligned to 16
+            let mut line = String::new();
+            for (i, argument) in arguments.iter().take(32).enumerate() {
+                if i > 0 {
+                    line.push(' ');
+                }
+                if argument.contains(' ') {
+                    line.push('"');
+                    line.push_str(argument);
+                    line.push('"');
+                } else {
+                    line.push_str(argument);
+                }
+            }
+            let mut text = line.into_bytes();
+            text.truncate(1000);
+            text.push(0);
+            top = (top - 16 - text.len() as u64) & !15;
+            self.copy_in(top, &text, true, false)?;
+            self.cmdline = top;
+            let rsp = (top - 0x40) & !15;
+            return Ok(rsp - 8);
+        }
         let mut pointers = Vec::new();
         for argument in arguments.iter().take(32) {
             let mut text: Vec<u8> = argument.bytes().take(256).collect();
@@ -1967,6 +2012,9 @@ pub fn syscall(frame: &mut Frame) -> bool {
     cpu::sti();
     // These touch nothing of the process that another thread could change, so
     // threads do not wait for each other in them (futex, clocks, sleep, ids).
+    if process.windows {
+        return winapi::dispatch(process, own, frame);
+    }
     let free = matches!(number, 24 | 35 | 230 | 39 | 186 | 202 | 28 | 204 | 228 | 318 | 96 | 158 | 218);
     if !free {
         own.lock();
