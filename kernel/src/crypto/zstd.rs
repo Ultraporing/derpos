@@ -489,7 +489,8 @@ impl Decoder {
 /// Decompresses one or more zstd frames (skippable frames are skipped).
 pub fn decompress(mut data: &[u8], max_out: usize) -> Result<Vec<u8>> {
     let mut d = Decoder { out: Vec::new(), max_out, huffman: None, tables: [None, None, None], repeat: [1, 4, 8] };
-    while !data.is_empty() {
+    // the zero padding btrfs adds to its extents is not a frame
+    while !data.is_empty() && !(data.iter().all(|&b| b == 0) && !d.out.is_empty()) {
         let magic = u32::from_le_bytes(data.get(..4).ok_or(BAD)?.try_into().unwrap());
         if magic & 0xFFFF_FFF0 == SKIPPABLE {
             let size = u32::from_le_bytes(data.get(4..8).ok_or(BAD)?.try_into().unwrap()) as usize;
