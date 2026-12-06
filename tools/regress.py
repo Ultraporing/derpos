@@ -326,6 +326,14 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
                     "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf ls / &", "wait:3", "type:ps", "wait:1", "expect:HELLO.TXT", "expect:[1] musl.elf finished", "expect:done (0)"],
                    capture_output=True, text=True, timeout=240)
 check("background program from the desktop terminal", r.returncode == 0)
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "type:gui", "wait:2", "type:echo first", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
+                    "type:echo second", "wait:1", "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: a second terminal window", r.returncode == 0)
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])

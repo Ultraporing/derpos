@@ -20,13 +20,14 @@ use terminal::Terminal;
 
 const TITLE: i32 = 22;
 const TASKBAR: i32 = 30;
-const MENU: [&str; 3] = ["Terminal", "Files", "Text mode"];
+const MENU: [&str; 4] = ["Terminal", "New terminal", "Files", "Text mode"];
+const MAX_TERMINALS: usize = 4;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq)]
 enum App {
-    Terminal,
+    Terminal(usize),
     Files,
     Viewer,
 }
@@ -47,11 +48,25 @@ impl Window {
 
     /// The corner that resizes the window; the terminal has a fixed size.
     fn grip(&self) -> Option<Rect> {
-        (self.app != App::Terminal).then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
+        (!matches!(self.app, App::Terminal(_))).then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
     }
 
     fn content(&self) -> Rect {
         Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, self.frame.h - 4 - TITLE)
+    }
+}
+
+/// One terminal window's text, the line being typed and what was typed during a command.
+struct Term {
+    terminal: Terminal,
+    line: String, // command being typed
+    back: usize,  // steps back in the history while browsing it
+    typed_ahead: VecDeque<char>,
+}
+
+impl Term {
+    fn new() -> Term {
+        Term { terminal: Terminal::new(), line: String::new(), back: 0, typed_ahead: VecDeque::new() }
     }
 }
 
@@ -61,11 +76,9 @@ struct Desktop<'a> {
     runtime: &'a efi::RuntimeServices,
     job: Option<task::Handle>, // the running command
     running: bool,
-    typed_ahead: VecDeque<char>,
     windows: Vec<Window>, // back to front; the last one has the keyboard
-    terminal: Terminal,
-    line: String, // command being typed
-    back: usize,  // steps back in the history while browsing it
+    terms: Vec<Term>,
+    out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
     viewer: Option<Viewer>,
     x: i32,
@@ -113,9 +126,11 @@ impl Desktop<'_> {
         if self.windows.iter().any(|w| w.app == App::Files) {
             self.refresh_browser();
         }
-        while !self.running {
-            let Some(c) = self.typed_ahead.pop_front() else { break };
-            self.type_in_terminal(c);
+        for n in 0..self.terms.len() {
+            while !self.running {
+                let Some(c) = self.terms[n].typed_ahead.pop_front() else { break };
+                self.type_in_terminal(n, c);
+            }
         }
     }
 
@@ -129,7 +144,7 @@ impl Desktop<'_> {
         }
         let (width, height) = (self.canvas.width, self.canvas.height - TASKBAR);
         let (x, y, w, h) = match app {
-            App::Terminal => (40, 40, 652, 412),
+            App::Terminal(n) => (40 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
             App::Files => (width - 520, 90, 480, 360),
             App::Viewer => (220, 180, 560, 360),
         };
@@ -141,54 +156,61 @@ impl Desktop<'_> {
         }
     }
 
-    fn title(&self, app: App) -> &str {
-        match app {
-            App::Terminal => "Terminal",
+    fn title(&self, app: App) -> String {
+        String::from(match app {
+            App::Terminal(0) => "Terminal",
+            App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
             App::Files => "Files",
             App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
-        }
+        })
     }
 
     /// Moves what the kernel printed into the terminal window.
     fn collect_output(&mut self) -> bool {
         let output = console::take_capture();
         for &c in &output {
-            self.terminal.feed(c);
+            self.terms[self.out].terminal.feed(c);
         }
         !output.is_empty()
     }
 
-    fn type_in_terminal(&mut self, c: char) {
+    /// A key for terminal `n`. While a command runs (in any terminal) it is kept for later.
+    fn type_in_terminal(&mut self, n: usize, c: char) {
         if self.running {
-            if self.typed_ahead.len() < 256 {
-                self.typed_ahead.push_back(c);
+            if self.terms[n].typed_ahead.len() < 256 {
+                self.terms[n].typed_ahead.push_back(c);
             }
             return;
         }
+        if self.out != n {
+            self.collect_output(); // what is left belongs to the one before
+            self.out = n;
+        }
         match c {
             text::UP => {
-                if let Some(old) = shell::recall(self.back + 1) {
-                    self.back += 1;
-                    shell::replace_line(&mut self.line, &old);
+                if let Some(old) = shell::recall(self.terms[n].back + 1) {
+                    self.terms[n].back += 1;
+                    shell::replace_line(&mut self.terms[n].line, &old);
                 }
             }
             text::DOWN => {
-                if self.back > 0 {
-                    self.back -= 1;
-                    shell::replace_line(&mut self.line, &shell::recall(self.back).unwrap_or_default());
+                if self.terms[n].back > 0 {
+                    self.terms[n].back -= 1;
+                    let back = self.terms[n].back;
+                    shell::replace_line(&mut self.terms[n].line, &shell::recall(back).unwrap_or_default());
                 }
             }
             '\r' | '\n' => {
                 console::put('\n');
-                let line = core::mem::take(&mut self.line);
+                let line = core::mem::take(&mut self.terms[n].line);
                 shell::remember(&line);
-                self.back = 0;
+                self.terms[n].back = 0;
                 self.collect_output();
                 self.start_command(line);
             }
-            '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.line)),
+            '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.terms[n].line)),
             c => {
-                if text::type_char(&mut self.line, c) {
+                if text::type_char(&mut self.terms[n].line, c) {
                     console::put(c);
                 }
             }
@@ -203,7 +225,7 @@ impl Desktop<'_> {
         let Some(window) = self.windows.last() else { return };
         let content = window.content();
         match window.app {
-            App::Terminal => self.type_in_terminal(c),
+            App::Terminal(n) => self.type_in_terminal(n, c),
             App::Files if self.browser.is_renaming() && !self.running => self.browser.key(unsafe { &mut *self.files }, c),
             App::Files if c == '\x08' && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
@@ -226,9 +248,13 @@ impl Desktop<'_> {
 
     /// Taskbar buttons of the open windows, in a fixed order.
     fn task_buttons(&self) -> Vec<(App, Rect)> {
-        [App::Terminal, App::Files, App::Viewer]
-            .into_iter()
-            .filter(|&app| self.windows.iter().any(|w| w.app == app))
+        let mut apps: Vec<App> = self.windows.iter().map(|w| w.app).collect();
+        apps.sort_by_key(|a| match a {
+            App::Terminal(n) => (0, *n),
+            App::Files => (1, 0),
+            App::Viewer => (2, 0),
+        });
+        apps.into_iter()
             .enumerate()
             .map(|(n, app)| (app, Rect::new(84 + n as i32 * 124, self.canvas.height - TASKBAR + 3, 120, TASKBAR - 6)))
             .collect()
@@ -239,8 +265,17 @@ impl Desktop<'_> {
         let (x, y) = (self.x, self.y);
         if core::mem::take(&mut self.menu) {
             match (0..MENU.len()).find(|&n| self.menu_entry(n).contains(x, y)) {
-                Some(0) => self.open(App::Terminal),
-                Some(1) => self.open(App::Files),
+                Some(0) => self.open(App::Terminal(0)),
+                Some(1) if self.terms.len() < MAX_TERMINALS => {
+                    let mut term = Term::new();
+                    for c in "derp> ".chars() {
+                        term.terminal.feed(c);
+                    }
+                    self.terms.push(term);
+                    self.open(App::Terminal(self.terms.len() - 1));
+                }
+                Some(1) => {}
+                Some(2) => self.open(App::Files),
                 Some(_) => self.quit = true,
                 None => {} // closes the menu
             }
@@ -276,7 +311,7 @@ impl Desktop<'_> {
             return;
         }
         match app {
-            App::Terminal => {}
+            App::Terminal(_) => {}
             App::Files if self.running => {}
             App::Files => {
                 self.collect_output();
@@ -285,11 +320,13 @@ impl Desktop<'_> {
                 // and show the prompt and the typed text again
                 let output = console::take_capture();
                 if !output.is_empty() {
-                    self.terminal.feed('\n');
-                    output.into_iter().for_each(|c| self.terminal.feed(c));
+                    let n = self.out;
+                    self.terms[n].terminal.feed('\n');
+                    output.into_iter().for_each(|c| self.terms[n].terminal.feed(c));
                     // not via the console: serial has had its prompt already
-                    for c in "derp> ".chars().chain(self.line.chars()) {
-                        self.terminal.feed(c);
+                    let line = self.terms[n].line.clone();
+                    for c in "derp> ".chars().chain(line.chars()) {
+                        self.terms[n].terminal.feed(c);
                     }
                 }
                 if let Some(viewer) = viewer {
@@ -337,7 +374,7 @@ impl Desktop<'_> {
         self.canvas.label(width - 12 * 8, 10, "DerpOS 0.11", 10, 0x9CC0D8);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
-            let title = String::from(self.title(window.app));
+            let title = self.title(window.app);
             let canvas = &mut self.canvas;
             canvas.fill(window.frame, 0xC0C0C0);
             canvas.frame(window.frame, 0x202020);
@@ -352,7 +389,7 @@ impl Desktop<'_> {
             }
             let content = window.content();
             match window.app {
-                App::Terminal => self.terminal.draw(canvas, content),
+                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content),
                 App::Files => self.browser.draw(canvas, content),
                 App::Viewer => {
                     if let Some(v) = &self.viewer {
@@ -370,7 +407,7 @@ impl Desktop<'_> {
         let top = self.windows.last().map(|w| w.app);
         for (app, r) in self.task_buttons() {
             let color = if top == Some(app) { 0x90A8D0 } else { 0xE0E0E0 };
-            let title = String::from(self.title(app));
+            let title = self.title(app);
             self.canvas.button(r, &title, color);
         }
         let seconds = cpu::ticks() / cpu::TIMER_HZ;
@@ -455,11 +492,9 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 runtime,
                 job: None,
                 running: false,
-                typed_ahead: VecDeque::new(),
                 windows: Vec::new(),
-                terminal: Terminal::new(),
-                line: String::new(),
-                back: 0,
+                terms: alloc::vec![Term::new()],
+                out: 0,
                 browser: Browser::new(),
                 viewer: None,
                 x: width as i32 / 2,
@@ -476,7 +511,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             }
             print!("derp> ");
             desktop.open(App::Files);
-            desktop.open(App::Terminal);
+            desktop.open(App::Terminal(0));
             desktop.run();
             mouse::disable();
             console::end_capture();
