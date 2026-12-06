@@ -1,6 +1,6 @@
-//! NTFS. Writing is limited to replacing the content of an existing file within
-//! the clusters it already has: nothing is allocated or freed. A size change
-//! updates the file's MFT record and its directory index entries. Layouts follow the Linux-NTFS project documentation: boot
+//! NTFS. Writing is limited to replacing the content of an existing file. A file
+//! that grows gets free clusters from $Bitmap; clusters are never freed. A size
+//! change updates the file's MFT record and its directory index entries. Layouts follow the Linux-NTFS project documentation: boot
 //! sector, MFT records with update sequence fixups, attributes and runlists,
 //! $ATTRIBUTE_LIST and $I30 B+tree indexes. Every on-disk value is untrusted;
 //! slicing goes through `get`, so damage yields an error instead of a panic.
@@ -13,6 +13,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+const REC_BITMAP: u64 = 6;
 const AT_STANDARD_INFO: u32 = 0x10;
 const AT_FILE_NAME: u32 = 0x30;
 const AT_BITMAP: u32 = 0xB0;
@@ -254,7 +255,7 @@ impl Ntfs {
 
     /// Prepares the metadata writes for a new size of file `number`: its record
     /// and the copies of the size in the directory index. Nothing is written.
-    fn resize(&self, number: u64, record: &[u8], size: u64) -> Result<Vec<Update>> {
+    fn resize(&self, number: u64, record: &[u8], size: u64, plan: &mut Plan) -> Result<Vec<Update>> {
         const HARD: &str = "NTFS: this file's size cannot be changed yet";
         // records the mirror of the MFT covers would need a second write
         let mirrored = (self.cluster / self.record_size as u64).max(4);
@@ -294,10 +295,11 @@ impl Ntfs {
             }
             found += at.len();
             for entry in at {
+                put(&mut directory_record, entry + 16 + 0x28, plan.alloc)?;
                 put(&mut directory_record, entry + 16 + 0x30, size)?;
             }
             let offset = directory * self.record_size as u64;
-            updates.push(Update { runs: self.mft.clone(), offset, data: directory_record });
+            updates.push(Update { runs: self.mft.clone(), offset, data: directory_record, protect: true });
         }
         // entries in index blocks that are in use
         if let Some(alloc) = self.attr(directory, AT_INDEX_ALLOC, "$I30")? {
@@ -325,9 +327,10 @@ impl Ntfs {
                 }
                 found += at.len();
                 for entry in at {
+                    put(&mut block, entry + 16 + 0x28, plan.alloc)?;
                     put(&mut block, entry + 16 + 0x30, size)?;
                 }
-                updates.push(Update { runs: alloc.runs.clone(), offset: i * block_size, data: block });
+                updates.push(Update { runs: alloc.runs.clone(), offset: i * block_size, data: block, protect: true });
             }
         }
         if found != names {
@@ -337,13 +340,93 @@ impl Ntfs {
         let mut record = record.to_vec();
         let a = find_in_record(&record, AT_DATA, "", None).filter(|a| a[8] != 0).ok_or(HARD)?;
         let data_at = a.as_ptr() as usize - record.as_ptr() as usize;
+        if let Some(mapping) = plan.mapping.take() {
+            // a new attribute with the longer runlist replaces the old one
+            if le(a, 0x20, 2)? != 0x40 || a[9] != 0 {
+                return Err(HARD);
+            }
+            let (old_len, used) = (le(a, 4, 4)? as usize, le(&record, 0x18, 4)? as usize);
+            let mut new = a[..0x40].to_vec();
+            new.extend_from_slice(&mapping);
+            new.resize(new.len().next_multiple_of(8), 0);
+            let new_used = used - old_len + new.len();
+            if new_used > le(&record, 0x1C, 4)? as usize || data_at + old_len > used {
+                return Err("NTFS: no room in the file record for more fragments");
+            }
+            put(&mut new, 0x18, plan.alloc / self.cluster - 1)?;
+            let length = new.len() as u32;
+            new[4..8].copy_from_slice(&length.to_le_bytes());
+            let tail = record[data_at + old_len..used].to_vec();
+            record.truncate(data_at);
+            record.extend_from_slice(&new);
+            record.extend_from_slice(&tail);
+            record.resize(self.record_size, 0);
+            record[0x18..0x1C].copy_from_slice(&(new_used as u32).to_le_bytes());
+            put(&mut record, data_at + 0x28, plan.alloc)?;
+        }
         put(&mut record, data_at + 0x30, size)?;
         put(&mut record, data_at + 0x38, size)?;
-        updates.push(Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data: record });
-        for update in &mut updates {
+        updates.push(Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data: record, protect: true });
+        for update in updates.iter_mut().filter(|u| u.protect) {
             protect(&mut update.data)?;
         }
+        updates.extend(plan.bitmap.take());
         Ok(updates)
+    }
+
+    /// Gets free clusters for a file that grows to `size`. Nothing is written.
+    fn grow(&self, a: &Attr, size: u64) -> Result<Plan> {
+        const ROOM: &str = "NTFS: not enough free space, or too fragmented";
+        let last = *a.runs.last().ok_or(DAMAGED)?;
+        let total = size.div_ceil(self.cluster);
+        let mut need = total.checked_sub(a.end_vcn).ok_or(DAMAGED)?;
+        let bitmap = self.attr(REC_BITMAP, AT_DATA, "")?.ok_or(DAMAGED)?;
+        if bitmap.resident || bitmap.size > 16 << 20 || bitmap.size * 8 < self.clusters
+            || bitmap.flags & (COMPRESSED_OR_ENCRYPTED | SPARSE_FLAG) != 0
+        {
+            return Err("NTFS: cannot use this volume's cluster bitmap");
+        }
+        let mut bits = alloc::vec![0; bitmap.size as usize];
+        self.read_attr(&bitmap, 0, &mut bits)?;
+        // free clusters, starting behind the file, in at most four pieces
+        let near = (last.lcn + last.len).min(self.clusters);
+        let mut pieces: Vec<(u64, u64)> = Vec::new();
+        let (mut low, mut high) = (usize::MAX, 0);
+        for cluster in (near..self.clusters).chain(0..near) {
+            if need == 0 {
+                break;
+            }
+            let (byte, bit) = (cluster as usize / 8, cluster % 8);
+            if bits[byte] >> bit & 1 != 0 {
+                continue;
+            }
+            bits[byte] |= 1 << bit;
+            (low, high) = (low.min(byte), high.max(byte));
+            need -= 1;
+            let pieces_now = pieces.len();
+            match pieces.last_mut() {
+                Some(p) if p.0 + p.1 == cluster => p.1 += 1,
+                _ if pieces_now == 4 => return Err(ROOM),
+                _ => pieces.push((cluster, 1)),
+            }
+        }
+        if need != 0 {
+            return Err(ROOM);
+        }
+        let mut runs = a.runs.clone();
+        let mut vcn = a.end_vcn;
+        for (lcn, len) in pieces {
+            match runs.last_mut() {
+                Some(r) if r.lcn != SPARSE && r.lcn + r.len == lcn => r.len += len,
+                _ => runs.push(Run { vcn, len, lcn }),
+            }
+            vcn += len;
+        }
+        let first = low & !511;
+        let end = (high + 1).min(bits.len());
+        let update = Update { runs: bitmap.runs, offset: first as u64, data: bits[first..end].to_vec(), protect: false };
+        let mapping = encode_runs(&runs);
+        Ok(Plan { runs, alloc: total * self.cluster, mapping: Some(mapping), bitmap: Some(update) })
     }
 
     /// Decodes a mapping pairs array starting at `vcn`; returns the next VCN.
@@ -673,6 +756,44 @@ struct Update {
     runs: Vec<Run>,
     offset: u64,
     data: Vec<u8>,
+    protect: bool, // a record or index block with an update sequence array
+}
+
+/// Where the data of a file goes, and what its change needs besides.
+struct Plan {
+    runs: Vec<Run>,
+    alloc: u64, // allocated size in bytes
+    mapping: Option<Vec<u8>>, // the new mapping pairs array, if the runs changed
+    bitmap: Option<Update>,
+}
+
+/// The mapping pairs array for `runs` (no holes).
+fn encode_runs(runs: &[Run]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut previous = 0i64;
+    for run in runs {
+        let mut length = run.len.to_le_bytes().to_vec();
+        while length.len() > 1 && length.last() == Some(&0) {
+            length.pop();
+        }
+        if length.last().is_some_and(|&b| b >= 0x80) {
+            length.push(0); // the length is signed
+        }
+        let delta = run.lcn as i64 - previous;
+        previous = run.lcn as i64;
+        let mut offset = delta.to_le_bytes().to_vec();
+        while offset.len() > 1
+            && (offset[offset.len() - 1] == 0 && offset[offset.len() - 2] < 0x80
+                || offset[offset.len() - 1] == 0xFF && offset[offset.len() - 2] >= 0x80)
+        {
+            offset.pop();
+        }
+        out.push((offset.len() as u8) << 4 | length.len() as u8);
+        out.extend_from_slice(&length);
+        out.extend_from_slice(&offset);
+    }
+    out.push(0);
+    out
 }
 
 fn put(b: &mut [u8], at: usize, value: u64) -> Result<()> {
@@ -735,7 +856,7 @@ impl FileSystem for Ntfs {
     }
 
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
-        const ONLY: &str = "NTFS: only an existing file can be overwritten, within its allocated size";
+        const ONLY: &str = "NTFS: only an existing file can be overwritten";
         if !self.writable {
             return Err("read-only filesystem");
         }
@@ -756,12 +877,21 @@ impl FileSystem for Ntfs {
             return Err("NTFS: partly initialized files cannot be written yet");
         }
         let size = data.len() as u64;
-        if size > a.end_vcn.saturating_mul(self.cluster) {
-            return Err(ONLY);
-        }
         // everything is checked and prepared before the first write
-        let updates = if size == a.size { Vec::new() } else { self.resize(number, &record, size)? };
-        self.write_runs(&a.runs, 0, data)?;
+        let allocated = a.end_vcn.saturating_mul(self.cluster);
+        let mut plan = if size > allocated {
+            self.grow(&a, size)?
+        } else {
+            Plan { runs: a.runs.clone(), alloc: allocated, mapping: None, bitmap: None }
+        };
+        let changed = size != a.size || plan.mapping.is_some();
+        let updates = if changed { self.resize(number, &record, size, &mut plan)? } else { Vec::new() };
+        // new clusters are filled up with zeros
+        let mut padded = data.to_vec();
+        if size > allocated {
+            padded.resize(plan.alloc as usize, 0);
+        }
+        self.write_runs(&plan.runs, 0, &padded)?;
         self.volume.flush()?;
         for update in updates {
             self.write_runs(&update.runs, update.offset, &update.data)?;
@@ -876,7 +1006,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         if !clean {
             return Err("NTFS: not writing to a dirty or hibernated volume, mount without -w");
         }
-        println!("NTFS: only existing files can be overwritten, within their allocated size");
+        println!("NTFS: only existing files can be overwritten (they may grow, never shrink their space)");
     }
     Ok(Some(Box::new(fs)))
 }
