@@ -24,6 +24,8 @@ const PAGE: u64 = 4096;
 const BASE: u64 = 0x7F80_0000_0000;
 const END: u64 = BASE + (1 << 30);
 const IMAGE: u64 = BASE + 0x40_0000;
+const BRK_BASE: u64 = BASE + 0x0800_0000;
+const BRK_LIMIT: u64 = 64 << 20;
 const MAPPINGS: u64 = BASE + 0x1000_0000;
 const STACK_TOP: u64 = END - PAGE;
 const STACK_SIZE: u64 = 256 * 1024;
@@ -58,6 +60,8 @@ pub struct Process {
     root: u64,
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
+    brk: u64,
+    aux: [u64; 4], // for the start-up code: program headers, their count, entry point
     id: u32,
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
     shared: Arc<Shared>,
@@ -86,6 +90,8 @@ impl Process {
             root: 0,
             pages: Vec::new(),
             next_mapping: MAPPINGS,
+            brk: BRK_BASE,
+            aux: [0; 4],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             files: Vec::new(),
             shared: Arc::default(),
@@ -237,6 +243,9 @@ impl Process {
                         page += PAGE;
                     }
                     self.copy_in(start, bytes(offset, in_file)?, write, execute)?;
+                    if (offset..offset + in_file).contains(&headers) {
+                        self.aux[0] = start + (headers - offset); // the headers are part of this segment
+                    }
                     loaded = true;
                 }
                 _ => {}
@@ -275,7 +284,9 @@ impl Process {
                 }
             }
         }
-        IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)
+        let entry = IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
+        self.aux[1..4].copy_from_slice(&[size, count, entry]);
+        Ok(entry)
     }
 
     /// Hands a request to the thread in `run` and waits for the answer.
@@ -421,6 +432,69 @@ impl Process {
         length as i64
     }
 
+    /// `struct stat` for a descriptor: type, size and block size.
+    fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
+        let (mode, size) = if descriptor <= 2 {
+            (0o020620u32, 0u64) // a terminal
+        } else if let Some(file) = self.file(descriptor) {
+            (0o100644, file.data.len() as u64)
+        } else {
+            return EBADF;
+        };
+        if !self.accessible(address, 144, true) {
+            return EFAULT;
+        }
+        let mut stat = [0u8; 144];
+        stat[16..24].copy_from_slice(&1u64.to_le_bytes()); // one link
+        stat[24..28].copy_from_slice(&mode.to_le_bytes());
+        stat[48..56].copy_from_slice(&size.to_le_bytes());
+        stat[56..64].copy_from_slice(&4096u64.to_le_bytes());
+        stat[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
+        unsafe { core::ptr::copy_nonoverlapping(stat.as_ptr(), address as *mut u8, 144) }
+        0
+    }
+
+    /// readv and writev: the vectors one after the other, stopping at a short transfer.
+    fn vectored(&mut self, write: bool, descriptor: u64, vectors: u64, count: u64) -> i64 {
+        if count > 16 {
+            return EINVAL;
+        }
+        if !self.accessible(vectors, count * 16, false) {
+            return EFAULT;
+        }
+        let mut total = 0;
+        for i in 0..count {
+            let [address, length] = unsafe { (vectors as *const [u64; 2]).add(i as usize).read_unaligned() };
+            if length == 0 {
+                continue;
+            }
+            let done = if write { self.write(descriptor, address, length) } else { self.read(descriptor, address, length) };
+            if done < 0 {
+                return if total > 0 { total } else { done };
+            }
+            total += done;
+            if (done as u64) < length {
+                break;
+            }
+        }
+        total
+    }
+
+    /// brk: the heap grows in pages and never shrinks.
+    fn set_brk(&mut self, address: u64) -> i64 {
+        if address > self.brk && address <= BRK_BASE + BRK_LIMIT {
+            let mut page = self.brk.div_ceil(PAGE) * PAGE;
+            while page < address {
+                if self.map(page, true, false).is_err() {
+                    return self.brk as i64;
+                }
+                page += PAGE;
+            }
+            self.brk = address;
+        }
+        self.brk as i64
+    }
+
     fn close(&mut self, descriptor: u64) -> i64 {
         let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
         let Some(file) = slot.and_then(Option::take) else { return EBADF };
@@ -446,9 +520,16 @@ impl Process {
             self.copy_in(top, &text, true, false)?;
             pointers.push(top);
         }
+        let random = random_bytes::<16>();
+        top -= 16;
+        self.copy_in(top, &random, true, false)?;
         let mut words = alloc::vec![pointers.len() as u64];
         words.extend_from_slice(&pointers);
-        words.extend_from_slice(&[0, 0, 6, PAGE, 0, 0]); // argv, envp, AT_PAGESZ, AT_NULL
+        words.extend_from_slice(&[0, 0, 6, PAGE, 25, top, 23, 0]); // argv, envp, AT_PAGESZ, AT_RANDOM, AT_SECURE
+        if self.aux[0] != 0 {
+            words.extend_from_slice(&[3, self.aux[0], 4, self.aux[1], 5, self.aux[2], 9, self.aux[3]]); // AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY
+        }
+        words.extend_from_slice(&[0, 0]); // AT_NULL
         top = (top - words.len() as u64 * 8) & !15;
         let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         self.copy_in(top, &data, true, false)?;
@@ -555,6 +636,7 @@ const EIO: i64 = -5;
 const EBADF: i64 = -9;
 const ENOMEM: i64 = -12;
 const EFAULT: i64 = -14;
+const ENOTTY: i64 = -25;
 const EINVAL: i64 = -22;
 const EMFILE: i64 = -24;
 const EFBIG: i64 = -27;
@@ -562,6 +644,19 @@ const ENOSYS: i64 = -38;
 
 /// Handles `syscall`. True if the thread has ended. Interrupts are off on entry
 /// and on return.
+/// Not cryptographic: the time stamp counter run through a mixer.
+fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut state = unsafe { core::arch::x86_64::_rdtsc() } ^ 0x9E37_79B9_7F4A_7C15;
+    let mut out = [0; N];
+    for byte in &mut out {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *byte = (state >> 24) as u8;
+    }
+    out
+}
+
 pub fn syscall(frame: &mut Frame) -> bool {
     // rax; arguments rdi, rsi, rdx, r10
     let number = frame.saved[14];
@@ -579,6 +674,77 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // openat, relative to the current directory only (AT_FDCWD)
         257 if a as i32 == -100 => process.open(b, c),
         3 => process.close(a),
+        5 => process.fstat(a, b),
+        // newfstatat on an open descriptor (empty path); other paths are not supported
+        262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => process.fstat(a, c),
+        4 | 6 | 21 | 89 | 262 => ENOENT,
+        19 => process.vectored(false, a, b, c),
+        20 => process.vectored(true, a, b, c),
+        // poll: standard descriptors and open files are ready
+        7 if b <= 16 && process.accessible(a, b * 8, true) => {
+            let mut ready = 0;
+            for i in 0..b {
+                let entry = (a + i * 8) as *mut u8;
+                let (descriptor, events) = unsafe { ((entry as *const i32).read_unaligned(), (entry.add(4) as *const i16).read_unaligned()) };
+                let valid = (0..=2).contains(&descriptor) || (descriptor >= 3 && process.file(descriptor as u64).is_some());
+                let revents: i16 = if valid { events & 5 } else { 0x20 };
+                unsafe { (entry.add(6) as *mut i16).write_unaligned(revents) }
+                ready += (revents != 0) as i64;
+            }
+            ready
+        }
+        12 => process.set_brk(a),
+        // mprotect and munmap are accepted and ignored: pages stay as they are
+        10 | 11 => 0,
+        // signals are never delivered, so setting them up always works
+        13 | 14 | 131 => 0,
+        16 => ENOTTY,
+        // uname
+        63 if process.accessible(a, 390, true) => {
+            let mut fields = [0u8; 390];
+            for (i, text) in ["Linux", "derpos", "5.10.0-derpos", "DerpOS", "x86_64", "(none)"].iter().enumerate() {
+                fields[i * 65..i * 65 + text.len()].copy_from_slice(text.as_bytes());
+            }
+            unsafe { core::ptr::copy_nonoverlapping(fields.as_ptr(), a as *mut u8, 390) }
+            0
+        }
+        // getcwd: files are all found from the shell's directory, shown as "/"
+        79 if b >= 2 && process.accessible(a, 2, true) => {
+            unsafe { core::ptr::copy_nonoverlapping(b"/\0".as_ptr(), a as *mut u8, 2) }
+            2
+        }
+        // gettimeofday and clock_gettime
+        96 if process.accessible(a, 16, true) => {
+            unsafe { (a as *mut [u64; 2]).write_unaligned([crate::clock::unix_time(), 0]) }
+            0
+        }
+        228 if process.accessible(b, 16, true) && a <= 7 => {
+            let ticks = cpu::ticks();
+            let (seconds, nanoseconds) = if a == 0 || a == 5 || a == 8 {
+                (crate::clock::unix_time(), ticks % cpu::TIMER_HZ * (1_000_000_000 / cpu::TIMER_HZ))
+            } else {
+                (ticks / cpu::TIMER_HZ, ticks % cpu::TIMER_HZ * (1_000_000_000 / cpu::TIMER_HZ))
+            };
+            unsafe { (b as *mut [u64; 2]).write_unaligned([seconds, nanoseconds]) }
+            0
+        }
+        // getrandom: not for cryptography
+        318 if b <= 1 << 20 && process.accessible(a, b, true) => {
+            let mut done = 0;
+            while done < b {
+                let chunk = random_bytes::<64>();
+                let n = (b - done).min(64) as usize;
+                unsafe { core::ptr::copy_nonoverlapping(chunk.as_ptr(), (a + done) as *mut u8, n) }
+                done += n as u64;
+            }
+            b as i64
+        }
+        // user ids: everything runs as root
+        102 | 104 | 107 | 108 => 0,
+        110 => 1,
+        // set_tid_address and set_robust_list
+        218 => process.id as i64,
+        273 => 0,
         8 => process.seek(a, b, c),
         // mmap: anonymous memory only, at an address of the kernel's choice
         9 => {

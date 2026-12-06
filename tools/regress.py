@@ -5,7 +5,7 @@
 The optional image is a disk made by real Linux tools (NTFS p1, ext4 p2).
 QEMU_DIR and PORT can be overridden. Everything runs headless.
 """
-import os, shutil, socket, subprocess, sys, time
+import functools, http.server, os, shutil, socket, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 build, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -114,6 +114,16 @@ for kind, args in attach.items():
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
 
+# a disk with 4096-byte sectors (NVMe): partitions, reading and writing through the 512-byte view
+d512 = new_disk("d512.img")
+d4k = os.path.join(work, "d4k.img")
+subprocess.run([sys.executable, "-I", os.path.join(root, "tools", "mk4k.py"), d512, d4k], check=True)
+o = boot(["-drive", "format=raw,file=d4k.img,if=none,id=d1",
+          "-device", "nvme,drive=d1,serial=derp4k,logical_block_size=4096,physical_block_size=4096"],
+         ["lsblk", "mount d0p1 -w", "write new.txt written on 4K", "cp hello.txt copy.txt", "mount d0p1", "cat new.txt", "cat copy.txt"])
+check("4K sectors: partitions found", "d0p1" in o[0] and "d0p2" in o[0])
+check("4K sectors: FAT32 write and re-read", "written on 4K" in o[5] and "Hello from FAT32!" in o[6])
+
 o = boot([], ["cpus", "threadtest"])
 check("four CPUs started", "CPU 3: APIC id 3" in o[0])
 check("threads on all CPUs", "threadtest: OK" in o[1] and "4 CPU(s) used" in o[1])
@@ -135,18 +145,39 @@ check("long line of wide characters", "\n" + "中" * 90 + ".\n" in o[5])
 check("console alive after Unicode", "\nok\n" in o[6])
 
 demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "demo")
+musl = os.path.join(root, "user-std", "target", "x86_64-unknown-linux-musl", "release", "hello-std")
+# a web server on the loopback; QEMU's user network reaches it as 10.0.2.2
+www = os.path.join(work, "www")
+os.makedirs(www, exist_ok=True)
+open(os.path.join(www, "index.html"), "w").write("DerpOS TCP test OK" + chr(10))
+open(os.path.join(www, "big.txt"), "w").write(("x" * 79 + chr(10)) * 750)  # 60000 bytes
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=www))
+server.RequestHandlerClass.log_message = lambda *a: None
+threading.Thread(target=server.serve_forever, daemon=True).start()
+web_port = server.server_address[1]
 udisk = os.path.join(work, "user.img")
 if os.path.exists(udisk):
     os.remove(udisk)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo], check=True, capture_output=True)
-o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl], check=True, capture_output=True)
+o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
+          "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
           "run demo.elf memory", "run demo.elf count", "echo alive",
           "mount d0p1 -w", "run demo.elf copy hello.txt copy.txt", "cat copy.txt", "run demo.elf cat copy.txt",
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
-          "mount d0p1 -w", "run demo.elf seek seek.txt"])
+          "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b"])
 check("program seeks", "seek OK" in o[18])
+check("network card found", "e1000" in o[19] and "link up" in o[19])
+check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
+check("ping gets answers", "4 of 4 answered" in o[20])
+check("web page over TCP", "200 OK" in o[21] and "DerpOS TCP test OK" in o[21])
+import re
+size = re.search(r"\[(\d+) bytes in all", o[22])
+check("C library style system calls", "libc OK" in o[23])
+check("Rust std program with musl", "sum 55" in o[24] and '["musl.elf", "a", "b"]' in o[24])
+check("large answer over TCP", bool(size) and int(size.group(1)) >= 60000)
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])
 check("program reads a file", "Hello from FAT32" in o[11])
 check("program sees a missing file", "cat failed" in o[12])

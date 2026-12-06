@@ -1,7 +1,8 @@
-//! GPT and MBR partition tables.
+//! GPT and MBR partition tables, also on disks with 4096-byte sectors.
 
 use crate::block::{self, BlockDevice, Result};
 use crate::println;
+use crate::sync::Mutex;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -37,6 +38,43 @@ impl Volume {
     }
 }
 
+/// A disk with larger sectors as one with 512-byte sectors, so that the
+/// filesystems need not care. Writes read and rewrite the sectors around them.
+struct Emulated {
+    device: Arc<dyn BlockDevice>,
+    native: usize,
+    writing: Mutex<()>,
+}
+
+impl BlockDevice for Emulated {
+    fn sector_size(&self) -> usize {
+        512
+    }
+    fn sector_count(&self) -> u64 {
+        self.device.sector_count() * (self.native / 512) as u64
+    }
+    fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
+        let (first, skip) = (lba * 512 / self.native as u64, (lba * 512 % self.native as u64) as usize);
+        let mut data = alloc::vec![0; (skip + buf.len()).div_ceil(self.native) * self.native];
+        self.device.read(first, &mut data)?;
+        buf.copy_from_slice(&data[skip..skip + buf.len()]);
+        Ok(())
+    }
+    fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
+        let _guard = self.writing.lock();
+        let (first, skip) = (lba * 512 / self.native as u64, (lba * 512 % self.native as u64) as usize);
+        let mut data = alloc::vec![0; (skip + buf.len()).div_ceil(self.native) * self.native];
+        if skip != 0 || buf.len() % self.native != 0 {
+            self.device.read(first, &mut data)?;
+        }
+        data[skip..skip + buf.len()].copy_from_slice(buf);
+        self.device.write(first, &data)
+    }
+    fn flush(&self) -> Result<()> {
+        self.device.flush()
+    }
+}
+
 const GPT_TYPES: [(u128, &str); 7] = [
     (0xC12A7328_F81F_11D2_BA4B_00A0C93EC93B, "EFI system"),
     (0xE3C9E316_0B5C_4DB8_817D_F92DF00215AE, "Microsoft reserved"),
@@ -63,24 +101,28 @@ fn le64(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().unwrap())
 }
 
-fn add(out: &mut Vec<Volume>, device: &Arc<dyn BlockDevice>, disk: usize, number: usize, start: u64, sectors: u64, kind: &'static str) {
-    let total = device.sector_count();
+/// `start` and `sectors` are in sectors of the disk itself; `view` has 512-byte sectors.
+fn add(out: &mut Vec<Volume>, view: &Arc<dyn BlockDevice>, ratio: u64, disk: usize, number: usize, start: u64, sectors: u64, kind: &'static str) {
+    let (Some(start), Some(sectors)) = (start.checked_mul(ratio), sectors.checked_mul(ratio)) else { return };
+    let total = view.sector_count();
     if start != 0 && sectors != 0 && start < total && sectors <= total - start {
-        out.push(Volume { device: device.clone(), start, sectors, disk, number, kind });
+        out.push(Volume { device: view.clone(), start, sectors, disk, number, kind });
     }
 }
 
-fn scan_gpt(out: &mut Vec<Volume>, device: &Arc<dyn BlockDevice>, disk: usize) -> Result<()> {
-    let mut sector = [0u8; 512];
+fn scan_gpt(out: &mut Vec<Volume>, device: &Arc<dyn BlockDevice>, view: &Arc<dyn BlockDevice>, disk: usize) -> Result<()> {
+    let native = device.sector_size();
+    let ratio = (native / 512) as u64;
+    let mut sector = alloc::vec![0u8; native];
     device.read(1, &mut sector)?;
     if &sector[..8] != b"EFI PART" {
         return Ok(());
     }
     let (table, count, size) = (le64(&sector, 72), le32(&sector, 80) as usize, le32(&sector, 84) as usize);
-    if !(128..=512).contains(&size) || 512 % size != 0 || count > 1024 {
+    if !(128..=512).contains(&size) || native % size != 0 || count > 1024 {
         return Ok(());
     }
-    let per = 512 / size;
+    let per = native / size;
     for i in 0..count {
         if i % per == 0 {
             device.read(table.saturating_add((i / per) as u64), &mut sector)?;
@@ -92,7 +134,7 @@ fn scan_gpt(out: &mut Vec<Volume>, device: &Arc<dyn BlockDevice>, disk: usize) -
         let kind = GPT_TYPES.iter().find(|t| t.0 == guid(e)).map_or("unknown", |t| t.1);
         let (first, last) = (le64(e, 32), le64(e, 40));
         if last >= first && last < u64::MAX {
-            add(out, device, disk, i + 1, first, last - first + 1, kind);
+            add(out, view, ratio, disk, i + 1, first, last - first + 1, kind);
         }
     }
     Ok(())
@@ -101,13 +143,24 @@ fn scan_gpt(out: &mut Vec<Volume>, device: &Arc<dyn BlockDevice>, disk: usize) -
 pub fn scan() -> Vec<Volume> {
     let mut out = Vec::new();
     for (disk, device) in block::devices().iter().enumerate() {
-        let mut mbr = [0u8; 512];
-        if device.sector_size() != 512 || device.read(0, &mut mbr).is_err() || mbr[510..] != [0x55, 0xAA] {
+        let native = device.sector_size();
+        if native < 512 || native > 4096 || !native.is_power_of_two() {
             continue;
         }
+        let ratio = (native / 512) as u64;
+        let view: Arc<dyn BlockDevice> = if native == 512 {
+            device.clone()
+        } else {
+            Arc::new(Emulated { device: device.clone(), native, writing: Mutex::new(()) })
+        };
+        let mut sector = alloc::vec![0u8; native];
+        if device.read(0, &mut sector).is_err() || sector[510..512] != [0x55, 0xAA] {
+            continue;
+        }
+        let mbr = &sector[..512];
         let entries: Vec<&[u8]> = mbr[446..510].chunks(16).collect();
         if entries.iter().any(|e| e[4] == 0xEE) {
-            let _ = scan_gpt(&mut out, device, disk);
+            let _ = scan_gpt(&mut out, device, &view, disk);
             continue;
         }
         for (i, e) in entries.iter().enumerate() {
@@ -120,7 +173,7 @@ pub fn scan() -> Vec<Volume> {
                 _ => "unknown",
             };
             if e[4] != 0 && (e[0] == 0 || e[0] == 0x80) {
-                add(&mut out, device, disk, i + 1, le32(e, 8), le32(e, 12), kind);
+                add(&mut out, &view, ratio, disk, i + 1, le32(e, 8), le32(e, 12), kind);
             }
         }
     }

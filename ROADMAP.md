@@ -17,15 +17,16 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | Secure Boot (own key, or shim with MOK) | works in QEMU; open on real PCs |
 | Own page tables and stack, heap over all RAM | done (up to 16 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
-| User mode, system calls, ELF loader | first step: static PIE programs, a few Linux system calls |
+| Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | one connection, stop and wait; no TLS; only the QEMU card |
+| User mode, system calls, ELF loader | static PIE programs, about 40 Linux system calls; a Rust std + musl program runs (single thread) |
 | All CPU cores, kernel threads | done (up to 8 CPUs) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
-| PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks show no partitions |
+| PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write (no journaling), checked with `e2fsck` |
-| NTFS | read; overwrite, create and delete files, growing allowed. CI checks the result with chkdsk. Next: folders, bigger directories |
+| NTFS | read; overwrite, create and delete files and folders, growing allowed. CI checks the result with chkdsk. Next: bigger directories, journal |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## Next

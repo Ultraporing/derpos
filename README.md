@@ -47,6 +47,12 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
+- Network: driver for the e1000 card QEMU emulates, ARP, IPv4, ICMP, UDP, TCP (one connection at a time), a DHCP
+  client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`.
+  In QEMU's user network this reaches the internet; no TLS, so no https
+- Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
+- User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
+  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
@@ -63,7 +69,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   manual `e2fsck`. New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
 - NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created
-  where the directory index has room, and files can be deleted (not on
+  where the directory index has room, files and empty folders can be deleted, and folders created (not on
   dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
@@ -117,7 +123,7 @@ Secure Boot has its own test, `tools/sbtest.py`; see
 
 ## License
 DerpOS is free software under the GNU General Public License, version 2 or (at your
-option) any later version, see [LICENSE](LICENSE). Copyright (C) 2026 Tobias Lenz. The font
+option) any later version, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright (C) 2026 Tobias Lenz. The font
 data has its own license, see below.
 
 ## Font

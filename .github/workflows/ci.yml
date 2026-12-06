@@ -32,7 +32,14 @@ jobs:
           $demo copy in.txt out.txt | grep copied
           $demo cat out.txt | grep "file contents"
           $demo seek seek.txt | grep "seek OK"
+          $demo libc | grep "libc OK"
           printf 'typed\n' | $demo echo | grep "got: typed"
+      - name: A program with Rust's standard library and musl runs on Linux
+        working-directory: user-std
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release
+          ./target/x86_64-unknown-linux-musl/release/hello-std x | grep "sum 55"
   macos-reference:
     # macOS minutes cost the most: only for the branches that matter
     if: github.ref_name == 'development' || github.ref_name == 'master'
@@ -55,13 +62,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
       - name: Build and boot DerpOS
         run: |
+          mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
+          python3 -I -m http.server 8099 --bind 127.0.0.1 --directory "$RUNNER_TEMP/www" > /dev/null 2>&1 &
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
           (cd user && rustup target add x86_64-unknown-none && cargo build --release)
-          python3 -I tools/mkdisk.py "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo
-          python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" \
+          (cd user-std && rustup target add x86_64-unknown-linux-musl && cargo build --release)
+          python3 -I tools/mkdisk.py "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std
+          python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" --net \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:23 of 23 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
-            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
   # DerpOS writes to NTFS; the ntfs-3g tools check the result.
   ntfs-write:
     runs-on: ubuntu-latest
@@ -90,7 +100,7 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           # the driver works on a copy of the disk, which it leaves in its work directory
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
-            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:umount'
+            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:mkdir newdir' 'cmd:cp small.bin newdir/inside.txt' 'cmd:mkdir tmpdir' 'cmd:rm tmpdir' 'cmd:umount'
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
           ntfscat after.img target.bin | cmp - new
           ntfscat after.img source.bin | cmp - new
@@ -101,6 +111,9 @@ jobs:
           ! grep -E "^(gone1.bin|gone2.txt|tmp_created.txt)$" listing
           grep -x reused.txt listing
           ntfscat after.img reused.txt | cmp - small
+          grep -x newdir listing
+          ! grep -x tmpdir listing
+          ntfscat after.img newdir/inside.txt | cmp - small
           ntfscat after.img created_small.txt | cmp - small
           ntfscat after.img created_long.bin | cmp - long
           ntfscat after.img Created_Huge.bin | cmp - huge

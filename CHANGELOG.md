@@ -1,9 +1,16 @@
 # Changelog
 
+## 0.8.0
+- User mode: a Rust std program built for musl runs (program headers in the auxiliary vector)
+- User mode: brk, readv/writev, fstat, poll, uname, getcwd, time and random system calls, AT_RANDOM
+- Disks with 4096-byte sectors: GPT and MBR read in native sectors, filesystems see 512-byte sectors
+- Network: e1000 driver, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS; `net`, `ping`, `dns`, `dhcp`, `http`
+- NTFS: folders can be created and deleted
+
 ## 0.7.0
 - License: GPL-2.0-or-later
 - Programs get keyboard input (line by line) and can seek in files
-- NTFS: existing files can be overwritten, made larger or smaller, created and deleted
+- NTFS: existing files can be overwritten, made larger or smaller, created and deleted, folders created and deleted
 
 ## 0.6.0
 - User mode with own address spaces, `run`, first Linux system calls
