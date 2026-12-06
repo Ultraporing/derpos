@@ -134,6 +134,22 @@ check("backspace over a combining mark", "xé\b \by\nxy\n" in o[4])
 check("long line of wide characters", "\n" + "中" * 90 + ".\n" in o[5])
 check("console alive after Unicode", "\nok\n" in o[6])
 
+demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "demo")
+udisk = os.path.join(work, "user.img")
+if os.path.exists(udisk):
+    os.remove(udisk)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo], check=True, capture_output=True)
+o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+         ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
+          "run demo.elf memory", "run demo.elf count", "echo alive"])
+check("user program", "Hello from user mode" in o[1])
+check("user cannot read kernel memory", "exception 14" in o[2] and "NOT STOPPED" not in o[2])
+check("user cannot use cli", "exception 13" in o[3] and "NOT STOPPED" not in o[3])
+check("system calls refuse bad input", "bad pointer refused" in o[4] and "unknown call refused" in o[4])
+check("user memory", "memory OK" in o[5])
+check("sleep and exit code", "5 done" in o[6] and "exit code 7" in o[6])
+check("system survives", "alive" in o[7])
+
 o = boot([], ["selftest"])
 check("checksum and compression selftest", "selftest: 23 of 23 passed" in o[0])
 

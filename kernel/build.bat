@@ -5,6 +5,10 @@ cd /d "%~dp0"
 if not defined OUT set "OUT=..\build-rs"
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cargo build --release || exit /b 1
+rem user mode test program (needs: rustup target add x86_64-unknown-none)
+pushd ..\user
+cargo build --release || (popd & exit /b 1)
+popd
 if not exist "%OUT%\esp\EFI\BOOT" mkdir "%OUT%\esp\EFI\BOOT"
 copy /y target\x86_64-unknown-uefi\release\derpos.efi "%OUT%\esp\EFI\BOOT\BOOTX64.EFI" >nul || exit /b 1
 rem Secure Boot: set SB_KEY and SB_CERT (PEM files outside the repository) to sign.

@@ -40,6 +40,7 @@ build/
 build*/
 __pycache__/
 kernel/target/
+user/target/
 
 # Claude Code: only the shared skills are tracked
 .claude/*

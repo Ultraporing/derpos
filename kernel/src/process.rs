@@ -1,0 +1,401 @@
+//! User mode: loads a static 64-bit ELF program into its own address space and
+//! serves a first few system calls of the Linux x86-64 ABI.
+//!
+//! The kernel's identity map occupies the low addresses, so programs live in a
+//! window high up and must be position independent. Programs linked at fixed low
+//! addresses (most non-PIE Linux binaries) cannot run yet.
+
+use crate::cpu::Frame;
+use crate::{console, cpu, println, task};
+use alloc::alloc::{Layout, alloc_zeroed, dealloc};
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+
+const PAGE: u64 = 4096;
+/// The user window: 1 GiB in PML4 slot 255.
+const BASE: u64 = 0x7F80_0000_0000;
+const END: u64 = BASE + (1 << 30);
+const IMAGE: u64 = BASE + 0x40_0000;
+const MAPPINGS: u64 = BASE + 0x1000_0000;
+const STACK_TOP: u64 = END - PAGE;
+const STACK_SIZE: u64 = 256 * 1024;
+const PAGE_LIMIT: usize = 64 * 1024 * 1024 / 4096;
+
+const PRESENT: u64 = 1;
+const WRITABLE: u64 = 2;
+const USER: u64 = 4;
+const NO_EXECUTE: u64 = 1 << 63;
+const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
+
+pub struct Process {
+    root: u64,
+    pages: Vec<u64>, // everything allocated for it
+    next_mapping: u64,
+    id: u32,
+    exit_code: AtomicI32,
+    kill: AtomicBool,
+}
+
+fn page_layout() -> Layout {
+    Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
+}
+
+impl Process {
+    fn new() -> Result<Box<Process>, &'static str> {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let mut p = Box::new(Process {
+            root: 0,
+            pages: Vec::new(),
+            next_mapping: MAPPINGS,
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            exit_code: AtomicI32::new(0),
+            kill: AtomicBool::new(false),
+        });
+        p.root = p.page()?;
+        // share the kernel's mappings; without the user bit they stay private
+        unsafe {
+            core::ptr::copy_nonoverlapping(task::kernel_root() as *const u64, p.root as *mut u64, 512);
+            if *(p.root as *const u64).add((BASE >> 39) as usize) != 0 {
+                return Err("the user window is in use by the kernel");
+            }
+        }
+        Ok(p)
+    }
+
+    fn page(&mut self) -> Result<u64, &'static str> {
+        if self.pages.len() >= PAGE_LIMIT {
+            return Err("program uses too much memory");
+        }
+        let page = unsafe { alloc_zeroed(page_layout()) } as u64;
+        if page == 0 {
+            return Err("out of memory");
+        }
+        self.pages.push(page);
+        Ok(page)
+    }
+
+    /// The page table entry for `address`; `None` if there is no table and
+    /// `create` is off.
+    fn entry(&mut self, address: u64, create: bool) -> Result<Option<*mut u64>, &'static str> {
+        let mut table = self.root;
+        for shift in [39, 30, 21] {
+            let entry = unsafe { (table as *mut u64).add((address >> shift & 511) as usize) };
+            unsafe {
+                if *entry & PRESENT == 0 {
+                    if !create {
+                        return Ok(None);
+                    }
+                    *entry = self.page()? | PRESENT | WRITABLE | USER;
+                }
+                table = *entry & ADDRESS;
+            }
+        }
+        Ok(Some(unsafe { (table as *mut u64).add((address >> 12 & 511) as usize) }))
+    }
+
+    /// Makes the page at `address` usable and returns its physical address.
+    /// Permissions of an already mapped page are widened.
+    fn map(&mut self, address: u64, writable: bool, executable: bool) -> Result<u64, &'static str> {
+        if !(BASE..END).contains(&address) {
+            return Err("address outside the user window");
+        }
+        let entry = self.entry(address, true)?.ok_or("no page table")?;
+        unsafe {
+            if *entry & PRESENT == 0 {
+                *entry = self.page()? | PRESENT | USER | NO_EXECUTE;
+            }
+            if writable {
+                *entry |= WRITABLE;
+            }
+            if executable {
+                *entry &= !NO_EXECUTE;
+            }
+            Ok(*entry & ADDRESS)
+        }
+    }
+
+    /// The physical address of a byte the program may read (and write).
+    fn translate(&mut self, address: u64, write: bool) -> Option<u64> {
+        if !(BASE..END).contains(&address) {
+            return None;
+        }
+        let entry = unsafe { *self.entry(address, false).ok()?? };
+        let needed = PRESENT | USER | if write { WRITABLE } else { 0 };
+        (entry & needed == needed).then_some((entry & ADDRESS) + address % PAGE)
+    }
+
+    /// Is every byte of the range accessible to the program?
+    fn accessible(&mut self, address: u64, length: u64, write: bool) -> bool {
+        let Some(end) = address.checked_add(length) else { return false };
+        if address < BASE || end > END {
+            return false;
+        }
+        let mut page = address & !(PAGE - 1);
+        while page < end {
+            if self.translate(page, write).is_none() {
+                return false;
+            }
+            page += PAGE;
+        }
+        true
+    }
+
+    /// Copies into the (not necessarily active) address space, mapping pages.
+    fn copy_in(&mut self, mut address: u64, mut data: &[u8], write: bool, execute: bool) -> Result<(), &'static str> {
+        while !data.is_empty() {
+            let offset = address % PAGE;
+            let length = data.len().min((PAGE - offset) as usize);
+            let physical = self.map(address - offset, write, execute)?;
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), (physical + offset) as *mut u8, length) }
+            address += length as u64;
+            data = &data[length..];
+        }
+        Ok(())
+    }
+
+    /// An aligned word of the loaded image.
+    fn read_word(&mut self, address: u64) -> Result<u64, &'static str> {
+        let physical = self.translate(address, false).filter(|_| address % 8 == 0).ok_or("damaged ELF file")?;
+        Ok(unsafe { *(physical as *const u64) })
+    }
+
+    /// Loads the segments of a position independent ELF64 program and returns
+    /// its entry point. The file is untrusted.
+    fn load(&mut self, file: &[u8]) -> Result<u64, &'static str> {
+        const BAD: &str = "damaged ELF file";
+        let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
+            let end = at.checked_add(n).ok_or(BAD)?;
+            file.get(usize::try_from(at).map_err(|_| BAD)?..usize::try_from(end).map_err(|_| BAD)?).ok_or(BAD)
+        };
+        let number = |at: u64, n: u64| -> Result<u64, &'static str> {
+            Ok(bytes(at, n)?.iter().rev().fold(0, |value, &b| value << 8 | b as u64))
+        };
+        if bytes(0, 6)? != b"\x7fELF\x02\x01" || number(18, 2)? != 0x3E {
+            return Err("not a 64-bit x86 ELF program");
+        }
+        if number(16, 2)? != 3 {
+            return Err("only position independent programs can run yet");
+        }
+        let (headers, size, count) = (number(32, 8)?, number(54, 2)?, number(56, 2)?);
+        let (mut dynamic, mut loaded) = (None, false);
+        for i in 0..count.min(64) {
+            let h = headers.checked_add(i * size).filter(|&h| h < 1 << 32).ok_or(BAD)?;
+            let (kind, flags) = (number(h, 4)?, number(h + 4, 4)?);
+            let (offset, address) = (number(h + 8, 8)?, number(h + 16, 8)?);
+            let (in_file, in_memory) = (number(h + 32, 8)?, number(h + 40, 8)?);
+            match kind {
+                3 => return Err("dynamically linked programs cannot run yet"),
+                2 => dynamic = Some((offset, in_file)),
+                1 => {
+                    if in_file > in_memory || address > 1 << 27 || in_memory > 1 << 26 {
+                        return Err(BAD);
+                    }
+                    let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
+                    let start = IMAGE + address;
+                    let mut page = start & !(PAGE - 1);
+                    while page < start + in_memory {
+                        self.map(page, write, execute)?;
+                        page += PAGE;
+                    }
+                    self.copy_in(start, bytes(offset, in_file)?, write, execute)?;
+                    loaded = true;
+                }
+                _ => {}
+            }
+        }
+        if !loaded {
+            return Err(BAD);
+        }
+        // R_X86_64_RELATIVE relocations
+        if let Some((offset, length)) = dynamic {
+            let (mut table, mut total) = (0, 0);
+            for i in 0..(length / 16).min(256) {
+                let at = offset.checked_add(i * 16).filter(|&a| a < 1 << 32).ok_or(BAD)?;
+                match number(at, 8)? {
+                    0 => break,
+                    7 => table = number(at + 8, 8)?,
+                    8 => total = number(at + 8, 8)?,
+                    _ => {}
+                }
+            }
+            if table > 1 << 27 || total > 1 << 24 {
+                return Err(BAD);
+            }
+            // the table lies in a loaded segment: read it from memory
+            for i in 0..total / 24 {
+                let at = IMAGE + table + i * 24;
+                match self.read_word(at + 8)? & 0xFFFF_FFFF {
+                    0 => {}
+                    8 => {
+                        let target = IMAGE.checked_add(self.read_word(at)?).ok_or(BAD)?;
+                        let value = IMAGE.wrapping_add(self.read_word(at + 16)?);
+                        let physical = self.translate(target, false).filter(|_| target % 8 == 0).ok_or(BAD)?;
+                        unsafe { *(physical as *mut u64) = value }
+                    }
+                    _ => return Err("unsupported relocation"),
+                }
+            }
+        }
+        IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)
+    }
+
+    /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
+    fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+        let mut at = STACK_TOP - STACK_SIZE;
+        while at < STACK_TOP {
+            self.map(at, true, false)?;
+            at += PAGE;
+        }
+        let mut top = STACK_TOP;
+        let mut pointers = Vec::new();
+        for argument in arguments.iter().take(32) {
+            let mut text: Vec<u8> = argument.bytes().take(256).collect();
+            text.push(0);
+            top -= text.len() as u64;
+            self.copy_in(top, &text, true, false)?;
+            pointers.push(top);
+        }
+        let mut words = alloc::vec![pointers.len() as u64];
+        words.extend_from_slice(&pointers);
+        words.extend_from_slice(&[0, 0, 6, PAGE, 0, 0]); // argv, envp, AT_PAGESZ, AT_NULL
+        top = (top - words.len() as u64 * 8) & !15;
+        let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        self.copy_in(top, &data, true, false)?;
+        Ok(top)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        for &page in &self.pages {
+            unsafe { dealloc(page as *mut u8, page_layout()) }
+        }
+    }
+}
+
+/// Runs a program and waits for it. `interrupted` is polled meanwhile; once it
+/// returns true the program is killed. Returns the exit code.
+pub fn run(file: &[u8], arguments: &[&str], mut interrupted: impl FnMut() -> bool) -> Result<i32, String> {
+    let mut process = Process::new()?;
+    let entry = process.load(file)?;
+    let stack = process.build_stack(arguments)?;
+    let pointer = &mut *process as *mut Process;
+    let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
+    while !handle.finished() {
+        if interrupted() {
+            process.kill.store(true, Ordering::Release);
+        }
+        task::sleep(1);
+    }
+    Ok(process.exit_code.load(Ordering::Acquire))
+}
+
+/// The process of the running thread, if it is a user thread.
+fn current() -> Option<&'static mut Process> {
+    // A process has one thread, and `run` keeps it alive until that has ended.
+    unsafe { (task::current_process() as *mut Process).as_mut() }
+}
+
+/// Ends the running user thread. Interrupts must be off; the caller switches.
+fn end(code: i32) {
+    if let Some(p) = current() {
+        p.exit_code.store(code, Ordering::Release);
+    }
+    task::exit_user();
+}
+
+/// A CPU exception in user mode ends the program, not the system.
+pub fn fault(frame: &Frame, address: u64) {
+    println!("program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
+             frame.vector, frame.error, frame.rip);
+    end(139);
+}
+
+/// Called before returning to user mode: true if the thread was ended instead.
+pub fn killed() -> bool {
+    if current().is_some_and(|p| p.kill.load(Ordering::Acquire)) {
+        end(130);
+        return true;
+    }
+    false
+}
+
+const EBADF: i64 = -9;
+const ENOMEM: i64 = -12;
+const EFAULT: i64 = -14;
+const EINVAL: i64 = -22;
+const ENOSYS: i64 = -38;
+
+/// Handles `syscall`. True if the thread has ended. Interrupts are off on entry
+/// and on return.
+pub fn syscall(frame: &mut Frame) -> bool {
+    // rax; arguments rdi, rsi, rdx, r10
+    let number = frame.saved[14];
+    let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
+    let Some(process) = current() else { return false };
+    if number == 60 || number == 231 {
+        end(a as i32 & 0xFF);
+        return true;
+    }
+    cpu::sti();
+    let result: i64 = match number {
+        0 if a == 0 => 0, // read: standard input is at its end
+        1 if a == 1 || a == 2 => {
+            let length = c.min(4096);
+            if process.accessible(b, length, false) {
+                // copied, so that user memory is not read under the console lock
+                let data = unsafe { core::slice::from_raw_parts(b as *const u8, length as usize) }.to_vec();
+                console::print_str(&String::from_utf8_lossy(&data));
+                length as i64
+            } else {
+                EFAULT
+            }
+        }
+        0 | 1 => EBADF,
+        // mmap: anonymous memory only, at an address of the kernel's choice
+        9 => {
+            let pages = b.div_ceil(PAGE);
+            if d & 0x20 == 0 || pages == 0 || pages > PAGE_LIMIT as u64 {
+                EINVAL
+            } else {
+                let start = process.next_mapping;
+                if (0..pages).all(|i| process.map(start + i * PAGE, c & 2 != 0, false).is_ok()) {
+                    process.next_mapping += (pages + 1) * PAGE;
+                    start as i64
+                } else {
+                    ENOMEM
+                }
+            }
+        }
+        24 => {
+            task::yield_now();
+            0
+        }
+        // nanosleep
+        35 => {
+            if process.accessible(a, 16, false) {
+                let [seconds, nanoseconds] = unsafe { (a as *const [u64; 2]).read_unaligned() };
+                let ticks = seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+                let until = cpu::ticks() + ticks;
+                while cpu::ticks() < until && !process.kill.load(Ordering::Acquire) {
+                    task::sleep(1);
+                }
+                0
+            } else {
+                EFAULT
+            }
+        }
+        39 | 186 => process.id as i64,
+        // arch_prctl(ARCH_SET_FS): thread local storage
+        158 if a == 0x1002 && b < END => {
+            task::set_fs_base(b);
+            0
+        }
+        _ => ENOSYS,
+    };
+    cpu::cli();
+    frame.saved[14] = result as u64;
+    killed()
+}
