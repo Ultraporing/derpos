@@ -39,9 +39,18 @@ encrypted volumes without a key, then support for unlocking with the key; (3) gu
 Every guest system has its own user management and its own rules for what a user may read, write, create, delete
 and start. When DerpOS works on a mounted guest system it must act as a real user of that system, log in with
 that user's real credentials, and keep to that system's rules for every action: listing, reading, writing,
-creating, deleting, renaming, and starting programs. Acceptance example: on a Windows guest the user `test` may
-act only inside the folders `xy` and `cc` on drive D and may start only `test.exe`; a session logged in as `test`
-must be refused everything else, whatever DerpOS itself could technically do.
+creating, deleting, renaming, and starting programs.
+
+Acceptance scenario:
+
+- *Setup.* A Windows guest has a user `test`. By the guest's own rules, `test` may read and write only in the
+  folders `xy` and `cc` on drive D, and may start only the program `test.exe`.
+- *Expected.* After `test` logs in to DerpOS with the correct password, everything inside `D:\xy` and `D:\cc` works
+  as it does in Windows (list, read, write, create, delete). Every other path is refused with the answer Windows
+  would give ("Access is denied"). `test.exe` starts; any other program is refused, as Windows would refuse it.
+- *Counter checks.* A wrong password gives no session and no data. A different user gets that user's rights, not
+  those of `test`. The result is the same as a session of `test` in Windows itself, even though DerpOS could
+  technically read and write everything on the disk.
 
 Design:
 
