@@ -107,6 +107,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     serial::init();
     console::init(mode.fb_base as *mut u32, info.width as usize, info.height as usize, info.stride as usize, info.pixel_format == 1);
     cpu::init(tsc_per_second);
+    println!("Vector units: {}", cpu::vector_text());
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, mode.fb_base, mode.fb_size as u64);
@@ -151,7 +152,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.9 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.10 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.", boot.width, boot.height,
              mem::stats().1 >> 20, task::cpus().len());

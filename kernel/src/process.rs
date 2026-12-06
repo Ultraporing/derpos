@@ -17,7 +17,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 const PAGE: u64 = 4096;
 /// The user window: 1 GiB in PML4 slot 255.
@@ -32,7 +32,8 @@ const STACK_SIZE: u64 = 256 * 1024;
 const PAGE_LIMIT: usize = 64 * 1024 * 1024 / 4096;
 
 const FILE_LIMIT: usize = 16 << 20;
-const OPEN_LIMIT: usize = 16;
+const OPEN_LIMIT: usize = 64;
+const PIPE_SIZE: usize = 64 * 1024;
 
 /// What the program asks of the thread that owns the volume.
 pub enum Request {
@@ -62,7 +63,45 @@ pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
 /// The loaded data (empty after storing) or an error.
 pub type Response = Result<Vec<u8>, &'static str>;
 
+/// A pipe: bytes written at one end are read at the other.
+#[derive(Default)]
+struct Pipe {
+    bytes: Lock<alloc::collections::VecDeque<u8>>,
+    readers: AtomicU32,
+    writers: AtomicU32,
+}
+
+/// One end of a pipe. Copies (dup, fork) count, so the other end sees the last close.
+struct PipeEnd {
+    pipe: Arc<Pipe>,
+    write: bool,
+}
+
+impl PipeEnd {
+    fn new(pipe: &Arc<Pipe>, write: bool) -> PipeEnd {
+        let count = if write { &pipe.writers } else { &pipe.readers };
+        count.fetch_add(1, Ordering::AcqRel);
+        PipeEnd { pipe: pipe.clone(), write }
+    }
+}
+
+impl Clone for PipeEnd {
+    fn clone(&self) -> PipeEnd {
+        PipeEnd::new(&self.pipe, self.write)
+    }
+}
+
+impl Drop for PipeEnd {
+    fn drop(&mut self) {
+        let count = if self.write { &self.pipe.writers } else { &self.pipe.readers };
+        count.fetch_sub(1, Ordering::AcqRel);
+        task::wake(key(&*self.pipe)); // the other end sees the close
+    }
+}
+
+#[derive(Clone)]
 struct OpenFile {
+    pipe: Option<PipeEnd>,
     path: String,
     data: Vec<u8>,
     at: usize,
@@ -84,20 +123,99 @@ pub struct Process {
     aux: [u64; 4], // for the start-up code: program headers, their count, entry point
     id: u32,
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
+    stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
+    own: Arc<Own>,
+    handlers: [SigAction; 65], // by signal number
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
 /// borrows exclusively while it handles a system call.
 #[derive(Default)]
 struct Shared {
-    exit_code: AtomicI32,
     kill: AtomicBool,
     request: Lock<Option<Request>>,
     response: Lock<Option<Response>>,
     input: Lock<Vec<u8>>, // finished lines the program has not read yet
     input_end: AtomicBool,
+    asking: AtomicBool,         // one request at a time, from any process
+    family: Lock<Vec<Child>>,   // everything started with fork
+    table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
 }
+
+/// What belongs to one process (the first and the ones made by fork).
+#[derive(Default)]
+struct Own {
+    exit_code: AtomicI32,
+    busy: AtomicBool,           // the process is inside a system call: one thread at a time
+    exiting: AtomicBool,        // the whole process is ending
+    live: AtomicU32,            // threads that have not ended
+    pending: AtomicU64,         // signals sent, not yet delivered (bit n-1 is signal n)
+    blocked: AtomicU64,
+    threads: Lock<Vec<task::Handle>>, // all but the first
+}
+
+/// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
+#[derive(Clone, Copy, Default)]
+struct SigAction {
+    handler: u64, // 0 default, 1 ignore, else the function
+    flags: u64,
+    restorer: u64,
+    mask: u64,
+}
+
+const SA_NODEFER: u64 = 0x4000_0000;
+const SA_RESETHAND: u64 = 0x8000_0000;
+/// Signals that cannot be caught, blocked or ignored: SIGKILL and SIGSTOP.
+const UNCATCHABLE: u64 = 1 << 8 | 1 << 18;
+/// Words of a saved context on the user stack: 15 registers, rip, rsp, rflags, old mask.
+const CONTEXT_WORDS: u64 = 19;
+
+/// The address of something, as the key threads wait and wake each other by.
+fn key<T>(x: &T) -> usize {
+    x as *const T as usize
+}
+
+/// A process made by fork. The box keeps its memory alive until `run` is over.
+struct Child {
+    id: u32,
+    parent: u32,
+    own: Arc<Own>,
+    handle: task::Handle,
+    reaped: bool,
+    #[allow(dead_code)]
+    process: Box<Process>,
+}
+
+impl Own {
+    fn lock(&self) {
+        while self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            task::yield_now();
+        }
+    }
+
+    fn unlock(&self) {
+        self.busy.store(false, Ordering::Release);
+    }
+}
+
+/// Threads waiting in `futex`.
+struct Waiter {
+    process: u32,
+    address: u64,
+    ticket: u64,
+    woken: bool,
+}
+
+static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());
+const EAGAIN: i64 = -11;
+const ECHILD: i64 = -10;
+const EPIPE: i64 = -32;
+const ESRCH: i64 = -3;
+const ENOEXEC: i64 = -8;
+const EINTR: i64 = -4;
+const ETIMEDOUT: i64 = -110;
+const THREAD_LIMIT: u32 = 16;
 
 fn page_layout() -> Layout {
     Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
@@ -114,7 +232,10 @@ impl Process {
             aux: [0; 4],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             files: Vec::new(),
+            stdio: [None, None, None],
             shared: Arc::default(),
+            own: Arc::default(),
+            handlers: [SigAction::default(); 65],
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
@@ -311,13 +432,20 @@ impl Process {
 
     /// Hands a request to the thread in `run` and waits for the answer.
     fn ask(&mut self, request: Request) -> Response {
-        *self.shared.request.lock() = Some(request);
-        loop {
-            if let Some(response) = self.shared.response.lock().take() {
-                return response;
-            }
-            task::sleep(1);
+        while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            task::wait(key(&self.shared.asking), 1);
         }
+        *self.shared.request.lock() = Some(request);
+        task::wake(key(&self.shared.request));
+        let response = loop {
+            if let Some(response) = self.shared.response.lock().take() {
+                break response;
+            }
+            task::wait(key(&self.shared.response), 1);
+        };
+        self.shared.asking.store(false, Ordering::Release);
+        task::wake(key(&self.shared.asking));
+        response
     }
 
     /// A NUL terminated UTF-8 path from user memory.
@@ -356,7 +484,7 @@ impl Process {
                 data.extend_from_slice(&(name.len() as u16).to_le_bytes());
                 data.extend_from_slice(name.as_bytes());
             }
-            let file = Some(OpenFile { path, data, at: 0, writing: false, dir: true });
+            let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true });
             return self.add_file(file, free);
         }
         // reading, or replacing a whole file (O_WRONLY | O_TRUNC)
@@ -375,7 +503,7 @@ impl Process {
                 Err(_) => return EIO,
             }
         };
-        self.add_file(Some(OpenFile { path, data, at: 0, writing, dir: false }), free)
+        self.add_file(Some(OpenFile { pipe: None, path, data, at: 0, writing, dir: false }), free)
     }
 
     fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
@@ -466,10 +594,379 @@ impl Process {
     }
 
     fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
+        if descriptor < 3 {
+            return self.stdio.get_mut(descriptor as usize)?.as_mut();
+        }
         self.files.get_mut(usize::try_from(descriptor.checked_sub(3)?).ok()?)?.as_mut()
     }
 
     /// Standard input: waits for a line typed in the terminal.
+    /// Must a waiting system call give up: the program is being killed or ended, or a signal is waiting.
+    fn interrupted(&self) -> bool {
+        self.shared.kill.load(Ordering::Acquire)
+            || self.own.exiting.load(Ordering::Acquire)
+            || self.own.pending.load(Ordering::Acquire) & !self.own.blocked.load(Ordering::Acquire) != 0
+    }
+
+    /// rt_sigaction.
+    fn sigaction(&mut self, signal: u64, new: u64, old: u64) -> i64 {
+        if !(1..=64).contains(&signal) || (new != 0 && UNCATCHABLE >> (signal - 1) & 1 != 0) {
+            return EINVAL;
+        }
+        let current = self.handlers[signal as usize];
+        if old != 0 {
+            if !self.accessible(old, 32, true) {
+                return EFAULT;
+            }
+            unsafe { (old as *mut SigAction).write_unaligned(current) }
+        }
+        if new != 0 {
+            if !self.accessible(new, 32, false) {
+                return EFAULT;
+            }
+            self.handlers[signal as usize] = unsafe { (new as *const SigAction).read_unaligned() };
+        }
+        0
+    }
+
+    /// rt_sigprocmask: how 0 blocks, 1 unblocks, 2 sets.
+    fn sigprocmask(&mut self, how: u64, set: u64, old: u64) -> i64 {
+        let blocked = self.own.blocked.load(Ordering::Acquire);
+        if old != 0 {
+            if !self.accessible(old, 8, true) {
+                return EFAULT;
+            }
+            unsafe { (old as *mut u64).write_unaligned(blocked) }
+        }
+        if set != 0 {
+            if !self.accessible(set, 8, false) {
+                return EFAULT;
+            }
+            let set = unsafe { (set as *const u64).read_unaligned() } & !UNCATCHABLE;
+            let new = match how {
+                0 => blocked | set,
+                1 => blocked & !set,
+                2 => set,
+                _ => return EINVAL,
+            };
+            self.own.blocked.store(new, Ordering::Release);
+        }
+        0
+    }
+
+    /// kill, tkill and tgkill: the signal is queued for the process.
+    fn send_signal(&self, pid: i64, signal: u64) -> i64 {
+        if signal > 64 {
+            return EINVAL;
+        }
+        let target = if pid <= 0 || pid as u32 == self.id {
+            Some(self.own.clone())
+        } else {
+            self.shared.table.lock().iter().find(|(id, _)| *id == pid as u32).map(|(_, own)| own.clone())
+        };
+        match target {
+            Some(own) if own.live.load(Ordering::Acquire) != 0 => {
+                if signal != 0 {
+                    own.pending.fetch_or(1 << (signal - 1), Ordering::AcqRel);
+                }
+                0
+            }
+            _ => ESRCH,
+        }
+    }
+
+    /// rt_sigreturn: back to what the signal interrupted. Returns the old rax.
+    fn sigreturn(&mut self, frame: &mut Frame) -> i64 {
+        let at = frame.rsp;
+        if !self.accessible(at, CONTEXT_WORDS * 8, false) {
+            end(139);
+            return 0;
+        }
+        let words: [u64; CONTEXT_WORDS as usize] = unsafe { (at as *const [u64; CONTEXT_WORDS as usize]).read_unaligned() };
+        frame.saved.copy_from_slice(&words[..15]);
+        frame.rip = words[15];
+        frame.rsp = words[16];
+        frame.rflags = words[17] & 0xCD5 | 0x202; // only the flags a program owns
+        self.own.blocked.store(words[18] & !UNCATCHABLE, Ordering::Release);
+        words[0..15][14] as i64
+    }
+
+    /// Lets the other threads of the program run for a moment.
+    fn sleep_unlocked(&self, key: usize) {
+        self.own.unlock();
+        task::wait(key, 1);
+        self.own.lock();
+    }
+
+    /// Wakes up to `count` threads waiting at `address`.
+    fn futex_wake(&self, address: u64, count: u64) -> i64 {
+        let mut woken = 0;
+        for waiter in FUTEX.lock().iter_mut().filter(|w| w.process == self.id && w.address == address && !w.woken) {
+            if woken >= count {
+                break;
+            }
+            waiter.woken = true;
+            woken += 1;
+        }
+        if woken > 0 {
+            task::wake(address as usize);
+        }
+        woken as i64
+    }
+
+    /// futex wait: sleeps while the word at `address` still has the value `expected`.
+    /// `timeout` is a user pointer to a timespec or 0; `absolute` says what it means.
+    fn futex_wait(&mut self, address: u64, expected: u64, timeout: u64, absolute: bool, realtime: bool) -> i64 {
+        if address % 4 != 0 || !self.accessible(address, 4, false) {
+            return EFAULT;
+        }
+        if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+            return EAGAIN;
+        }
+        let mut deadline = None;
+        if timeout != 0 {
+            if !self.accessible(timeout, 16, false) {
+                return EFAULT;
+            }
+            let [seconds, nanoseconds] = unsafe { (timeout as *const [u64; 2]).read_unaligned() };
+            let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ) + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+            deadline = Some(if !absolute {
+                cpu::ticks() + ticks
+            } else if realtime {
+                cpu::ticks() + ticks.saturating_sub(crate::clock::unix_time().saturating_mul(cpu::TIMER_HZ))
+            } else {
+                ticks
+            });
+        }
+        static TICKET: AtomicU32 = AtomicU32::new(1);
+        let ticket = TICKET.fetch_add(1, Ordering::Relaxed) as u64;
+        FUTEX.lock().push(Waiter { process: self.id, address, ticket, woken: false });
+        let mut spins = 0;
+        let result = loop {
+            if spins < 50 {
+                spins += 1;
+                task::yield_now();
+            } else {
+                task::wait(address as usize, 1);
+            }
+            if FUTEX.lock().iter().any(|w| w.ticket == ticket && w.woken) {
+                break 0;
+            }
+            if self.interrupted() {
+                break EINTR;
+            }
+            if deadline.is_some_and(|d| cpu::ticks() >= d) {
+                break ETIMEDOUT;
+            }
+        };
+        FUTEX.lock().retain(|w| w.ticket != ticket);
+        result
+    }
+
+    /// The running thread ends. The last one decides the exit code; exit_group ends all.
+    fn thread_exit(&mut self, group: bool, code: i32) {
+        let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
+        if last {
+            // the other end of a pipe must see the close
+            self.files.clear();
+            self.stdio = [None, None, None];
+        }
+        if group || (last && !self.own.exiting.load(Ordering::Acquire)) {
+            self.own.exit_code.store(code, Ordering::Release);
+        }
+        if group {
+            self.own.exiting.store(true, Ordering::Release);
+        }
+        if last {
+            task::wake(key(&self.shared.family)); // wait4
+        }
+        // a thread that waits for this one (pthread_join) listens here
+        let address = task::clear_tid();
+        if address != 0 && self.accessible(address, 4, true) {
+            unsafe { (address as *mut u32).write_volatile(0) }
+            self.futex_wake(address, u64::MAX);
+        }
+    }
+
+    /// clone for a new thread of this program.
+    fn spawn_thread(&mut self, frame: &Frame, flags: u64, stack: u64, parent_tid: u64, child_tid: u64, tls: u64) -> i64 {
+        const NEEDED: u64 = 0x100 | 0x10000; // CLONE_VM | CLONE_THREAD: no fork yet
+        if flags & NEEDED != NEEDED {
+            return ENOSYS;
+        }
+        if !(BASE..END).contains(&stack) {
+            return EINVAL;
+        }
+        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+            return EAGAIN;
+        }
+        let tls = if flags & 0x80000 != 0 { tls } else { task::fs_base() };
+        let clear = if flags & 0x200000 != 0 { child_tid } else { 0 };
+        let pointer = self as *mut Process as usize;
+        let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);
+        self.own.live.fetch_add(1, Ordering::AcqRel);
+        self.own.threads.lock().push(handle);
+        for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
+            if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {
+                unsafe { (address as *mut u32).write_volatile(tid) }
+            }
+        }
+        tid as i64
+    }
+
+    /// Copies every page of the user window into `child`.
+    fn copy_memory(&mut self, child: &mut Process) -> Result<(), &'static str> {
+        let pdpt = unsafe { *(self.root as *const u64).add((BASE >> 39 & 511) as usize) };
+        if pdpt & PRESENT == 0 {
+            return Ok(());
+        }
+        let level = |table: u64, i: usize| unsafe { *(table as *const u64).add(i) };
+        for i in 0..512 {
+            let pd = level(pdpt & ADDRESS, i);
+            for j in (0..512).filter(|_| pd & PRESENT != 0) {
+                let pt = level(pd & ADDRESS, j);
+                for k in (0..512).filter(|_| pt & PRESENT != 0) {
+                    let pte = level(pt & ADDRESS, k);
+                    let address = BASE + ((i as u64) << 30 | (j as u64) << 21 | (k as u64) << 12);
+                    if pte & PRESENT != 0 && (BASE..END).contains(&address) {
+                        let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
+                        unsafe { core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// fork (and clone without CLONE_VM): a copy of the whole program.
+    fn fork(&mut self, frame: &Frame, stack: u64) -> i64 {
+        if self.own.live.load(Ordering::Acquire) != 1 {
+            return ENOSYS; // not with several threads
+        }
+        if self.shared.family.lock().iter().filter(|c| !c.reaped).count() >= 16 {
+            return EAGAIN;
+        }
+        let Ok(mut child) = Process::new() else { return ENOMEM };
+        if self.copy_memory(&mut child).is_err() {
+            return ENOMEM;
+        }
+        (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
+        child.files = self.files.clone();
+        child.stdio = self.stdio.clone();
+        child.handlers = self.handlers;
+        child.own.blocked.store(self.own.blocked.load(Ordering::Acquire), Ordering::Release);
+        child.shared = self.shared.clone();
+        child.own.live.store(1, Ordering::Release);
+        let (id, own) = (child.id, child.own.clone());
+        let pointer = &mut *child as *mut Process as usize;
+        let (handle, _) = task::spawn_thread(frame.thread_copy(if stack != 0 { stack } else { frame.rsp }),
+                                              child.root, pointer, task::fs_base(), 0);
+        self.shared.table.lock().push((id, own.clone()));
+        self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
+        id as i64
+    }
+
+    /// execve: the program is replaced by another one in the same process.
+    fn exec(&mut self, frame: &mut Frame, path: u64, argv: u64) -> i64 {
+        if self.own.live.load(Ordering::Acquire) != 1 {
+            return ENOSYS;
+        }
+        let Some(path) = self.path(path) else { return EFAULT };
+        let mut arguments = Vec::new();
+        for i in 0..64 {
+            if argv == 0 || !self.accessible(argv + i * 8, 8, false) {
+                break;
+            }
+            let pointer = unsafe { ((argv + i * 8) as *const u64).read_unaligned() };
+            if pointer == 0 {
+                break;
+            }
+            match self.path(pointer) {
+                Some(a) => arguments.push(a),
+                None => return EFAULT,
+            }
+        }
+        let Ok(file) = self.ask(Request::Load(path)) else { return ENOENT };
+        let Ok(mut new) = Process::new() else { return ENOMEM };
+        let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let Ok(entry) = new.load(&file) else { return ENOEXEC };
+        let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
+        core::mem::swap(&mut self.root, &mut new.root);
+        core::mem::swap(&mut self.pages, &mut new.pages);
+        (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
+        for action in self.handlers.iter_mut() {
+            if action.handler != 1 {
+                *action = SigAction::default(); // caught signals go back to the default
+            }
+        }
+        task::set_root(self.root); // before the old pages are freed
+        task::set_fs_base(0);
+        frame.saved = [0; 15];
+        frame.rip = entry;
+        frame.rsp = stack;
+        drop(new);
+        0
+    }
+
+    /// wait4 for a child made by fork.
+    fn wait(&mut self, pid: u64, status: u64, options: u64) -> i64 {
+        let pid = pid as i64 as i32;
+        loop {
+            let (found, any) = {
+                let mut family = self.shared.family.lock();
+                let mut any = false;
+                let mut found = None;
+                for c in family.iter_mut().filter(|c| !c.reaped && c.parent == self.id && (pid <= 0 || c.id == pid as u32)) {
+                    any = true;
+                    if c.own.live.load(Ordering::Acquire) == 0 {
+                        c.reaped = true;
+                        found = Some((c.id, c.own.exit_code.load(Ordering::Acquire)));
+                        break;
+                    }
+                }
+                (found, any)
+            };
+            if let Some((id, code)) = found {
+                if status != 0 && self.accessible(status, 4, true) {
+                    let value: u32 = match code {
+                        129..=192 => code as u32 - 128, // ended by that signal
+                        _ => (code as u32 & 0xFF) << 8,
+                    };
+                    unsafe { (status as *mut u32).write_unaligned(value) }
+                }
+                return id as i64;
+            }
+            if !any {
+                return ECHILD;
+            }
+            if options & 1 != 0 {
+                return 0;
+            }
+            if self.interrupted() {
+                return EINTR;
+            }
+            self.sleep_unlocked(key(&self.shared.family));
+        }
+    }
+
+    /// mprotect: pages only become writable here, never less.
+    fn protect(&mut self, address: u64, length: u64, protection: u64) -> i64 {
+        if address % PAGE != 0 || length > 1 << 32 {
+            return EINVAL;
+        }
+        let mut page = address;
+        while page < address + length.div_ceil(PAGE) * PAGE {
+            if !(BASE..END).contains(&page) {
+                return ENOMEM;
+            }
+            if protection & 2 != 0 && self.map(page, true, protection & 4 != 0).is_err() {
+                return ENOMEM;
+            }
+            page += PAGE;
+        }
+        0
+    }
+
     fn read_input(&mut self, address: u64, length: u64) -> i64 {
         let length = length.min(4096);
         if !self.accessible(address, length, true) {
@@ -487,7 +984,7 @@ impl Process {
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 return data.len() as i64;
             }
-            task::sleep(1);
+            self.sleep_unlocked(key(&self.shared.input));
         }
     }
 
@@ -511,8 +1008,11 @@ impl Process {
     }
 
     fn read(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
-        if descriptor == 0 {
+        if descriptor == 0 && self.stdio[0].is_none() {
             return self.read_input(address, length);
+        }
+        if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
+            return self.read_pipe(&end, address, length);
         }
         let Some(file) = self.file(descriptor).filter(|f| !f.writing) else { return EBADF };
         let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
@@ -526,8 +1026,125 @@ impl Process {
         length as i64
     }
 
+    fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+        if end.write {
+            return EBADF;
+        }
+        let length = length.min(1 << 16);
+        if !self.accessible(address, length, true) {
+            return EFAULT;
+        }
+        loop {
+            // the writers are looked at first: bytes written before the last close are still read
+            let open = end.pipe.writers.load(Ordering::Acquire) != 0;
+            let data: Vec<u8> = {
+                let mut bytes = end.pipe.bytes.lock();
+                let n = bytes.len().min(length as usize);
+                bytes.drain(..n).collect()
+            };
+            if !data.is_empty() || length == 0 || !open {
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                if !data.is_empty() {
+                    task::wake(key(&*end.pipe)); // room for a waiting writer
+                }
+                return data.len() as i64;
+            }
+            if self.interrupted() {
+                return EINTR;
+            }
+            self.sleep_unlocked(key(&*end.pipe));
+        }
+    }
+
+    fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+        if !end.write {
+            return EBADF;
+        }
+        let length = length.min(1 << 20);
+        if !self.accessible(address, length, false) {
+            return EFAULT;
+        }
+        let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        let mut done = 0;
+        while done < data.len() {
+            if end.pipe.readers.load(Ordering::Acquire) == 0 {
+                return if done > 0 { done as i64 } else { EPIPE };
+            }
+            {
+                let mut bytes = end.pipe.bytes.lock();
+                let room = PIPE_SIZE.saturating_sub(bytes.len()).min(data.len() - done);
+                bytes.extend(&data[done..done + room]);
+                done += room;
+            }
+            task::wake(key(&*end.pipe));
+            if done < data.len() {
+                if self.interrupted() {
+                    return EINTR;
+                }
+                self.sleep_unlocked(key(&*end.pipe));
+            }
+        }
+        length as i64
+    }
+
+    /// pipe2: two descriptors, read end first.
+    fn pipe(&mut self, address: u64) -> i64 {
+        if !self.accessible(address, 8, true) {
+            return EFAULT;
+        }
+        let pipe = Arc::new(Pipe::default());
+        let open = |end: PipeEnd| OpenFile { pipe: Some(end), path: String::new(), data: Vec::new(), at: 0, writing: false, dir: false };
+        let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        if first + 1 >= OPEN_LIMIT {
+            return EMFILE;
+        }
+        let read = self.add_file(Some(open(PipeEnd::new(&pipe, false))), first);
+        let second = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        let write = self.add_file(Some(open(PipeEnd::new(&pipe, true))), second);
+        unsafe { (address as *mut [i32; 2]).write_unaligned([read as i32, write as i32]) }
+        0
+    }
+
+    /// dup, dup2, dup3: `new` is the wanted descriptor, or None for the lowest free one.
+    fn duplicate(&mut self, old: u64, new: Option<u64>) -> i64 {
+        let copy = if old < 3 { self.stdio[old as usize].clone() } else { self.file(old).cloned() };
+        if old >= 3 && copy.is_none() || old < 3 && old > 2 {
+            return EBADF;
+        }
+        match new {
+            Some(n) if n == old => n as i64,
+            Some(n) if n < 3 => {
+                self.stdio[n as usize] = copy; // None: back to the terminal
+                n as i64
+            }
+            Some(n) => {
+                let Some(copy) = copy else { return EBADF };
+                let index = (n - 3) as usize;
+                if index >= OPEN_LIMIT {
+                    return EBADF;
+                }
+                if index >= self.files.len() {
+                    self.files.resize(index + 1, None);
+                }
+                self.files[index] = Some(copy);
+                n as i64
+            }
+            None => {
+                let Some(copy) = copy else { return EBADF };
+                let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+                if free >= OPEN_LIMIT {
+                    return EMFILE;
+                }
+                self.add_file(Some(copy), free)
+            }
+        }
+    }
+
     fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
-        let console = descriptor == 1 || descriptor == 2;
+        if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
+            return self.write_pipe(&end, address, length);
+        }
+        let console = (descriptor == 1 || descriptor == 2) && self.stdio[descriptor as usize].is_none();
         let length = length.min(if console { 4096 } else { 1 << 20 });
         if !console && self.file(descriptor).is_none_or(|f| !f.writing) {
             return EBADF;
@@ -555,8 +1172,10 @@ impl Process {
 
     /// `struct stat` for a descriptor: type, size and block size.
     fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
-        let (mode, size) = if descriptor <= 2 {
+        let (mode, size) = if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
             (0o020620u32, 0u64) // a terminal
+        } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
+            (0o010600, 0) // a pipe
         } else if let Some(file) = self.file(descriptor) {
             if file.dir { (0o040755, 0) } else { (0o100644, file.data.len() as u64) }
         } else {
@@ -621,6 +1240,10 @@ impl Process {
     }
 
     fn close(&mut self, descriptor: u64) -> i64 {
+        if descriptor < 3 {
+            self.stdio[descriptor as usize] = None;
+            return 0;
+        }
         let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
         let Some(file) = slot.and_then(Option::take) else { return EBADF };
         if file.writing && self.ask(Request::Store(file.path, file.data)).is_err() {
@@ -684,13 +1307,23 @@ pub fn run(
     let entry = process.load(file)?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
+    let own = process.own.clone();
     // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
+    own.live.store(1, Ordering::Release);
+    shared.table.lock().push((process.id, own.clone()));
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
-    while !handle.finished() {
+    let over = || {
+        handle.finished()
+            && own.threads.lock().iter().all(|h| h.finished())
+            && shared.family.lock().iter().all(|c| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished()))
+    };
+    while !over() {
+        let mut typed = false;
         while let Some(c) = keys.as_mut().and_then(|k| k()) {
+            typed = true;
             match c {
                 '\x1b' | '\x03' => shared.kill.store(true, Ordering::Release),
                 '\x04' => {
@@ -715,15 +1348,22 @@ pub fn run(
                 }
             }
         }
+        if typed {
+            task::wake(key(&shared.input)); // also for kill and the end of input
+        }
         let request = shared.request.lock().take();
         if let Some(request) = request {
             let response = serve(request);
             *shared.response.lock() = Some(response);
+            task::wake(key(&shared.response));
+            continue; // the next request may follow at once
         }
-        task::sleep(1);
+        task::wait(key(&shared.request), 1);
     }
+    shared.table.lock().clear();
+    drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);
-    Ok(shared.exit_code.load(Ordering::Acquire))
+    Ok(own.exit_code.load(Ordering::Acquire))
 }
 
 /// The process of the running thread, if it is a user thread.
@@ -735,7 +1375,7 @@ fn current() -> Option<&'static mut Process> {
 /// Ends the running user thread. Interrupts must be off; the caller switches.
 fn end(code: i32) {
     if let Some(p) = current() {
-        p.shared.exit_code.store(code, Ordering::Release);
+        p.thread_exit(true, code); // counts the thread, closes the files, wakes wait4
     }
     task::exit_user();
 }
@@ -748,12 +1388,79 @@ pub fn fault(frame: &Frame, address: u64) {
 }
 
 /// Called before returning to user mode: true if the thread was ended instead.
-pub fn killed() -> bool {
-    if current().is_some_and(|p| p.shared.kill.load(Ordering::Acquire)) {
+pub fn killed(frame: &mut Frame) -> bool {
+    killed_for(current(), frame)
+}
+
+/// The same for a caller that already has its process: the scheduler is not
+/// asked again, which on every system call would be a lock shared by all CPUs.
+fn killed_for(process: Option<&mut Process>, frame: &mut Frame) -> bool {
+    let Some(p) = process else { return false };
+    if p.shared.kill.load(Ordering::Acquire) {
         end(130);
         return true;
     }
-    false
+    if p.own.exiting.load(Ordering::Acquire) {
+        p.thread_exit(false, 0); // another thread ended the program
+        task::exit_user();
+        return true;
+    }
+    deliver(p, frame)
+}
+
+/// Runs the first waiting signal: ignores it, ends the program, or sends the
+/// thread into its handler (the context is kept on the user stack for sigreturn).
+fn deliver(p: &mut Process, frame: &mut Frame) -> bool {
+    loop {
+        let ready = p.own.pending.load(Ordering::Acquire) & !p.own.blocked.load(Ordering::Acquire);
+        if ready == 0 {
+            return false;
+        }
+        let signal = ready.trailing_zeros() as u64 + 1;
+        p.own.pending.fetch_and(!(1 << (signal - 1)), Ordering::AcqRel);
+        let action = p.handlers[signal as usize];
+        match action.handler {
+            1 => continue,
+            // SIGCHLD, SIGCONT, SIGURG, SIGWINCH are ignored by default
+            0 if matches!(signal, 17 | 18 | 23 | 28) => continue,
+            0 => {
+                end(128 + signal as i32);
+                return true;
+            }
+            handler => {
+                let info = (frame.rsp.wrapping_sub(128 + 128)) & !15; // siginfo, below the red zone
+                let context = info.wrapping_sub(CONTEXT_WORDS * 8) & !15;
+                let start = context.wrapping_sub(8); // the return address: the restorer
+                if !p.accessible(start, info + 128 - start, true) {
+                    end(139);
+                    return true;
+                }
+                let mut words = [0u64; CONTEXT_WORDS as usize];
+                words[..15].copy_from_slice(&frame.saved);
+                (words[15], words[16], words[17]) = (frame.rip, frame.rsp, frame.rflags);
+                words[18] = p.own.blocked.load(Ordering::Acquire);
+                let mut siginfo = [0u64; 16];
+                siginfo[0] = signal; // si_signo
+                unsafe {
+                    (start as *mut u64).write_unaligned(action.restorer);
+                    (context as *mut [u64; CONTEXT_WORDS as usize]).write_unaligned(words);
+                    (info as *mut [u64; 16]).write_unaligned(siginfo);
+                }
+                let mut blocked = p.own.blocked.load(Ordering::Acquire) | action.mask;
+                if action.flags & SA_NODEFER == 0 {
+                    blocked |= 1 << (signal - 1);
+                }
+                p.own.blocked.store(blocked & !UNCATCHABLE, Ordering::Release);
+                if action.flags & SA_RESETHAND != 0 {
+                    p.handlers[signal as usize] = SigAction::default();
+                }
+                frame.rip = handler;
+                frame.rsp = start;
+                (frame.saved[9], frame.saved[10], frame.saved[11]) = (signal, info, context); // rdi, rsi, rdx
+                return false;
+            }
+        }
+    }
 }
 
 const ENOENT: i64 = -2;
@@ -782,16 +1489,40 @@ fn random_bytes<const N: usize>() -> [u8; N] {
     out
 }
 
+fn a_op(op: u64) -> u64 {
+    op & 127
+}
+
+fn d_val(value: u64) -> u64 {
+    value
+}
+
+fn e_timeout(pointer: u64) -> u64 {
+    pointer
+}
+
 pub fn syscall(frame: &mut Frame) -> bool {
     // rax; arguments rdi, rsi, rdx, r10
     let number = frame.saved[14];
     let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
+    let e = frame.saved[7]; // r8
     let Some(process) = current() else { return false };
+    // the process outlives this call: `run` waits for all its threads
+    let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
+    cpu::sti();
+    // These touch nothing of the process that another thread could change, so
+    // threads do not wait for each other in them (futex, clocks, sleep, ids).
+    let free = matches!(number, 24 | 35 | 230 | 39 | 186 | 202 | 28 | 204 | 228 | 318 | 96 | 158 | 218);
+    if !free {
+        own.lock();
+    }
     if number == 60 || number == 231 {
-        end(a as i32 & 0xFF);
+        process.thread_exit(number == 231, a as i32 & 0xFF);
+        own.unlock();
+        cpu::cli();
+        task::exit_user();
         return true;
     }
-    cpu::sti();
     let result: i64 = match number {
         0 => process.read(a, b, c),
         1 => process.write(a, b, c),
@@ -799,6 +1530,16 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // openat, relative to the current directory only (AT_FDCWD)
         257 if a as i32 == -100 => process.open(b, c),
         3 => process.close(a),
+        22 | 293 => process.pipe(a),
+        32 => process.duplicate(a, None),
+        33 | 292 if a != b || number == 33 => process.duplicate(a, Some(b)),
+        // fcntl: duplicate, and flags that mean nothing here
+        72 => match b {
+            0 | 1030 => process.duplicate(a, None),
+            1 | 3 => 0,
+            2 | 4 => 0,
+            _ => EINVAL,
+        },
         5 => process.fstat(a, b),
         // newfstatat on an open descriptor (empty path); other paths are not supported
         262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => process.fstat(a, c),
@@ -829,9 +1570,23 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         12 => process.set_brk(a),
         // mprotect and munmap are accepted and ignored: pages stay as they are
-        10 | 11 => 0,
+        10 => process.protect(a, b, c),
+        11 => 0,
         // signals are never delivered, so setting them up always works
-        13 | 14 | 131 => 0,
+        131 => 0,
+        13 => process.sigaction(a, b, c),
+        14 => process.sigprocmask(a, b, c),
+        15 => process.sigreturn(frame),
+        62 => process.send_signal(a as i64, b),
+        200 => process.send_signal(process.id as i64, b),
+        234 => process.send_signal(a as i64, c),
+        // pause: until a signal comes
+        34 => {
+            while !process.interrupted() {
+                process.sleep_unlocked(key(&process.own.pending));
+            }
+            EINTR
+        }
         16 => ENOTTY,
         // uname
         63 if process.accessible(a, 390, true) => {
@@ -877,7 +1632,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
         102 | 104 | 107 | 108 => 0,
         110 => 1,
         // set_tid_address and set_robust_list
-        218 => process.id as i64,
+        218 => {
+            task::set_clear_tid(a);
+            task::current_tid() as i64
+        }
         273 => 0,
         8 => process.seek(a, b, c),
         // mmap: anonymous memory only, at an address of the kernel's choice
@@ -899,21 +1657,41 @@ pub fn syscall(frame: &mut Frame) -> bool {
             task::yield_now();
             0
         }
-        // nanosleep
-        35 => {
-            if process.accessible(a, 16, false) {
-                let [seconds, nanoseconds] = unsafe { (a as *const [u64; 2]).read_unaligned() };
+        // nanosleep, and clock_nanosleep for a relative time
+        35 | 230 if number == 35 || b == 0 => {
+            let at = if number == 35 { a } else { c };
+            if process.accessible(at, 16, false) {
+                let [seconds, nanoseconds] = unsafe { (at as *const [u64; 2]).read_unaligned() };
                 let ticks = seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
                 let until = cpu::ticks() + ticks;
-                while cpu::ticks() < until && !process.shared.kill.load(Ordering::Acquire) {
+                while cpu::ticks() < until && !process.interrupted() {
                     task::sleep(1);
                 }
-                0
+                if process.interrupted() { EINTR } else { 0 }
             } else {
                 EFAULT
             }
         }
-        39 | 186 => process.id as i64,
+        39 => process.id as i64,
+        186 => task::current_tid() as i64,
+        56 if a & 0x100 == 0 => process.fork(frame, b),
+        56 => process.spawn_thread(frame, a, b, c, d, e),
+        57 | 58 => process.fork(frame, 0),
+        59 => process.exec(frame, a, b),
+        61 => process.wait(a, b, c),
+        // futex: wait, wake and their bit set forms
+        202 => match a_op(b) {
+            0 | 9 => process.futex_wait(a, d_val(c), e_timeout(d), b & 127 == 9, b & 256 != 0),
+            1 | 10 => process.futex_wake(a, c.min(1 << 20)),
+            _ => ENOSYS,
+        },
+        28 => 0, // madvise
+        // the CPUs the program may run on: all of them
+        204 if b >= 8 && process.accessible(c, 8, true) => {
+            let cpus = task::cpus().len().clamp(1, 64) as u32;
+            unsafe { (c as *mut u64).write_unaligned(if cpus == 64 { u64::MAX } else { (1u64 << cpus) - 1 }) }
+            8
+        }
         // arch_prctl(ARCH_SET_FS): thread local storage
         158 if a == 0x1002 && b < END => {
             task::set_fs_base(b);
@@ -921,7 +1699,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         _ => ENOSYS,
     };
+    if !free {
+        own.unlock();
+    }
     cpu::cli();
     frame.saved[14] = result as u64;
-    killed()
+    killed_for(Some(process), frame)
 }

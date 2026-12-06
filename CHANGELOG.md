@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+- User mode: signals (sigaction, sigprocmask, kill, sigreturn, pause), handlers run on the program stack; a crashed or killed child is now counted by wait4; clock_nanosleep
+- Waiting threads are woken at once (wait and wake, IPI for idle CPUs) instead of polling every 10 ms: opening and reading a file from a program takes 0.1 ms instead of 10 ms (QEMU)
+- User mode: system calls ask the scheduler once instead of several times (getpid 1150 ns to 550 ns in QEMU); `musl.elf bench` measures them
+- User mode: pipes (pipe, pipe2), dup, dup2, dup3, fcntl; output can be redirected, also over execve
+- CPU: XSAVE with AVX (and AVX-512 state) for user programs, saved per thread; boot message shows the vector units
+- User mode: fork, execve and wait4 (processes with their own memory); threads no longer wait for each other in futex, clock and sleep calls
+- User mode: threads (clone with CLONE_THREAD), futex, gettid, set_tid_address, mprotect; Rust std threads, Mutex and channels work
+- GUI terminal: command history with Up and Down (shared with text mode)
+
 ## 0.9.0
 - Sound: Intel HD Audio driver, `sound`, `beep`, `play` (WAV)
 - Shell: `date`

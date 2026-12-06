@@ -251,7 +251,12 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing"])
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing", "run musl.elf threads", "run musl.elf fork", "run musl.elf pipe", "run musl.elf bench", "run musl.elf signal"])
+ov = boot(["-cpu", "max", "-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+         ["mount d0p1", "run musl.elf avx"])
+check("AVX registers survive task switches", "avx: sums [2400000.0, 4800000.0, 7200000.0, 9600000.0]" in ov[1])
+ov = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], ["mount d0p1", "run musl.elf avx"])
+check("without AVX the program notices", "avx: not available" in ov[1])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
@@ -262,6 +267,12 @@ size = re.search(r"\[(\d+) bytes in all", o[22])
 check("C library style system calls", "libc OK" in o[23])
 check("std program lists a directory", "file 18 HELLO.TXT" in o[25] and "entries" in o[25])
 check("std program asks for file sizes", "hello.txt is 18 bytes" in o[26] and "No such file" in o[27])
+check("std threads: spawn, join, mutex and channel", "threads: total 8002000 joined 8002000 seen [0, 1, 2, 3]" in o[28])
+check("fork, wait and execve", "child sees 99" in o[29] and "parent value 1, waited true, status 7" in o[29] and "hello.txt is 18 bytes" in o[29] and "exec child finished true, status 0" in o[29])
+check("pipe, dup2, fork and exec", "pipe: got \"hello.txt is 18 bytes\", status 0" in o[30] and "write without reader -1" in o[30])
+check("signals: handler, default action, handler in a child", "signal: handler ran 2 times" in o[32] and "child ended by signal 15" in o[32] and "handler in the child, status 5" in o[32])
+print(chr(10).join(l for l in o[31].splitlines() if l.startswith("bench:")))
+check("syscall benchmark runs", "bench: open+read" in o[31])
 check("Rust std program with musl", "sum 55" in o[24] and '["musl.elf", "a", "b"]' in o[24])
 check("large answer over TCP", bool(size) and int(size.group(1)) >= 60000)
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])

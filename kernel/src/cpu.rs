@@ -105,8 +105,8 @@ pub struct Frame {
     pub error: u64,
     pub rip: u64,
     pub cs: u64,
-    rflags: u64,
-    rsp: u64,
+    pub rflags: u64,
+    pub rsp: u64,
     ss: u64,
 }
 
@@ -121,11 +121,20 @@ impl Frame {
 }
 
 const YIELD_VECTOR: u32 = 0x81;
+const WAKE_VECTOR: u32 = 0x82; // IPI: look for runnable threads
 const SYSCALL_VECTOR: u32 = 0x80; // only made by the syscall entry
 const USER_CODE: u64 = 0x33; // as on Linux
 const USER_DATA: u64 = 0x2B;
 
 impl Frame {
+    /// The registers of a new thread made by `clone`: the same, except that it
+    /// gets its own stack and sees 0 as the result of the system call.
+    pub fn thread_copy(&self, stack: u64) -> Frame {
+        let mut saved = self.saved;
+        saved[14] = 0;
+        Frame { saved, vector: 0, error: 0, rip: self.rip, cs: self.cs, rflags: self.rflags, rsp: stack, ss: self.ss }
+    }
+
     /// A thread that starts in user mode.
     pub fn user(entry: u64, stack: u64) -> Frame {
         Frame { saved: [0; 15], vector: 0, error: 0, rip: entry, cs: USER_CODE, rflags: 0x202, rsp: stack, ss: USER_DATA }
@@ -251,9 +260,9 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
     }
-    if vector == TIMER_VECTOR {
+    if vector == TIMER_VECTOR || vector == WAKE_VECTOR {
         if from_user {
-            crate::process::killed();
+            crate::process::killed(unsafe { &mut *pointer });
         }
         crate::task::switch(pointer)
     } else {
@@ -394,6 +403,11 @@ fn send_ipi(destination: u32, command: u32) {
     }
 }
 
+/// Wakes the idle CPUs so that they pick up a thread that has become runnable.
+pub fn wake_others() {
+    send_ipi(0, 0xC4000 | WAKE_VECTOR); // fixed, all excluding self
+}
+
 fn wait_us(microseconds: u64) {
     let end = rdtsc() + TSC_PER_SECOND.load(Ordering::Relaxed) / 1_000_000 * microseconds;
     while rdtsc() < end {
@@ -469,6 +483,9 @@ pub fn init_ap(cpu: usize) {
         syscall_init(cpu, tss);
         load_idt();
     }
+    if xsave_size() != 0 {
+        enable_xsave(xsave_mask());
+    }
     wrmsr(0x1B, rdmsr(0x1B) | 0x800 | if APIC_BASE.load(Ordering::Relaxed) == 0 { 0x400 } else { 0 });
     apic_write(0xF0, 0x100 | SPURIOUS_VECTOR);
     apic_write(0x350, 0x10000);
@@ -476,8 +493,66 @@ pub fn init_ap(cpu: usize) {
     timer_start();
 }
 
+/// Bytes of one XSAVE area (0: XSAVE is not used, FXSAVE is) and the state it holds.
+static XSAVE_SIZE: AtomicU64 = AtomicU64::new(0);
+static XSAVE_MASK: AtomicU64 = AtomicU64::new(0);
+
+pub fn xsave_size() -> usize {
+    XSAVE_SIZE.load(Ordering::Relaxed) as usize
+}
+
+pub fn xsave_mask() -> u64 {
+    XSAVE_MASK.load(Ordering::Relaxed)
+}
+
+/// Turns on XSAVE with the vector state the CPU offers (SSE, AVX, AVX-512 as far
+/// as the saved state is known), on the calling CPU.
+fn enable_xsave(mask: u64) {
+    unsafe {
+        let cr4: u64;
+        asm!("mov {}, cr4", out(reg) cr4);
+        asm!("mov cr4, {}", in(reg) cr4 | 1 << 18); // OSXSAVE
+        asm!("xsetbv", in("ecx") 0, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
+    }
+}
+
+/// XSAVE on the boot CPU; the others follow in `init_ap`.
+fn init_vectors() {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    let (max, features) = (__cpuid(0).eax, __cpuid(1));
+    if max < 0xD || features.ecx >> 26 & 1 == 0 {
+        return; // old CPU: FXSAVE and SSE only
+    }
+    // x87, SSE, AVX, the AVX-512 mask and upper halves
+    let mask = __cpuid_count(0xD, 0).eax as u64 & 0xE7;
+    if mask & 3 != 3 {
+        return;
+    }
+    enable_xsave(mask);
+    let size = __cpuid_count(0xD, 0).ebx as u64;
+    XSAVE_MASK.store(mask, Ordering::Relaxed);
+    XSAVE_SIZE.store(size.max(576), Ordering::Relaxed);
+}
+
+/// What the vector units can do, for the boot message.
+pub fn vector_text() -> &'static str {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    let mask = xsave_mask();
+    let (leaf7, max) = (__cpuid_count(7, 0), __cpuid(0).eax);
+    if mask & 0xE0 == 0xE0 && max >= 7 && leaf7.ebx >> 16 & 1 != 0 {
+        "SSE2, AVX, AVX-512 (XSAVE)"
+    } else if mask & 4 != 0 && max >= 7 && leaf7.ebx >> 5 & 1 != 0 {
+        "SSE2, AVX, AVX2 (XSAVE)"
+    } else if mask & 4 != 0 {
+        "SSE2, AVX (XSAVE)"
+    } else {
+        "SSE2 (FXSAVE)"
+    }
+}
+
 pub fn init(tsc_per_second: u64) {
     cli();
+    init_vectors();
     TSC_PER_SECOND.store(tsc_per_second, Ordering::Relaxed);
     unsafe { load_tables() }
     timer_init(tsc_per_second);

@@ -9,7 +9,7 @@ use alloc::alloc::{Layout, alloc_zeroed};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicU64, Ordering};
 
 const STACK_SIZE: usize = 512 * 1024;
 const GUARD: usize = 4096;
@@ -34,16 +34,68 @@ struct Thread {
     idle: bool,
     stack: usize, // top; 0 for stacks that were not allocated here
     user: Option<Box<User>>,
+    key: usize, // what it sleeps for (see `wait`); 0: only the time
 }
 
 /// What a user mode thread has in addition.
-#[repr(C, align(16))]
+/// The saved vector registers of a thread: an XSAVE area, or the 512 bytes of FXSAVE.
+struct VectorState {
+    area: *mut u8,
+    layout: Layout,
+}
+
+unsafe impl Send for VectorState {}
+
+impl VectorState {
+    fn new() -> VectorState {
+        let layout = Layout::from_size_align(cpu::xsave_size().max(512), 64).unwrap();
+        let area = unsafe { alloc_zeroed(layout) };
+        assert!(!area.is_null(), "out of memory");
+        unsafe {
+            // x87 control word and MXCSR with all exceptions masked; XSTATE_BV stays 0
+            (area as *mut u16).write(0x037F);
+            (area.add(24) as *mut u32).write(0x1F80);
+        }
+        VectorState { area, layout }
+    }
+
+    fn save(&mut self) {
+        let mask = cpu::xsave_mask();
+        unsafe {
+            if mask != 0 {
+                core::arch::asm!("xsave64 [{}]", in(reg) self.area, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
+            } else {
+                core::arch::asm!("fxsave64 [{}]", in(reg) self.area);
+            }
+        }
+    }
+
+    fn restore(&self) {
+        let mask = cpu::xsave_mask();
+        unsafe {
+            if mask != 0 {
+                core::arch::asm!("xrstor64 [{}]", in(reg) self.area, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
+            } else {
+                core::arch::asm!("fxrstor64 [{}]", in(reg) self.area);
+            }
+        }
+    }
+}
+
+impl Drop for VectorState {
+    fn drop(&mut self) {
+        unsafe { alloc::alloc::dealloc(self.area, self.layout) }
+    }
+}
+
 struct User {
-    fpu: [u8; 512], // fxsave area; first, for its alignment
+    fpu: VectorState,
     root: u64,      // page tables
     fs_base: u64,
     process: usize,
     done: Arc<AtomicBool>,
+    tid: u32,
+    clear_tid: u64, // written with 0 (and woken) when the thread ends
 }
 
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
@@ -101,7 +153,7 @@ fn first_frame(stack: usize, entry: u64, argument: u64) -> usize {
 }
 
 fn thread(state: State, running: bool, pin: Option<usize>, idle: bool) -> Thread {
-    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0, user: None }
+    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0, user: None, key: 0 }
 }
 
 /// Turns the caller into the first thread, pinned to the boot CPU, which also
@@ -187,12 +239,12 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     s.current[cpu] = next;
     s.switches[cpu] += 1;
     if let Some(user) = &mut s.threads[current].user {
-        unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) user.fpu.as_mut_ptr()) }
+        user.fpu.save();
     }
     let stack = s.threads[next].stack as u64;
     match &s.threads[next].user {
         Some(user) => {
-            unsafe { core::arch::asm!("fxrstor64 [{}]", in(reg) user.fpu.as_ptr()) }
+            user.fpu.restore();
             cpu::set_fs_base(user.fs_base);
             cpu::set_kernel_stack(cpu, stack);
             load_root(user.root);
@@ -215,15 +267,40 @@ pub fn yield_now() {
 
 /// Blocks the calling thread for at least `ticks` timer ticks.
 pub fn sleep(ticks: u64) {
+    wait(0, ticks)
+}
+
+/// Blocks the calling thread until `wake(key)` or, at the latest, for `ticks`
+/// timer ticks (a tick is 10 ms). The caller checks its condition again after
+/// returning; a wake-up that comes just before the call is not lost for long.
+pub fn wait(key: usize, ticks: u64) {
     {
         let mut s = SCHEDULER.lock();
         if s.cpus > 0 {
             let cpu = this_cpu(&s);
             let current = s.current[cpu];
             s.threads[current].state = State::Sleeping(cpu::ticks() + ticks);
+            s.threads[current].key = key;
         }
     }
     yield_now();
+}
+
+/// Makes the threads waiting for `key` runnable, and wakes idle CPUs for them.
+pub fn wake(key: usize) {
+    let mut woken = false;
+    let idle_cpu = {
+        let mut s = SCHEDULER.lock();
+        for t in s.threads.iter_mut().filter(|t| t.key == key && matches!(t.state, State::Sleeping(_))) {
+            t.state = State::Ready;
+            t.key = 0;
+            woken = true;
+        }
+        s.cpus > 1 && (0..s.cpus).any(|c| s.current[c] == s.idle[c])
+    };
+    if woken && idle_cpu {
+        cpu::wake_others();
+    }
 }
 
 pub struct Handle(Arc<AtomicBool>);
@@ -277,11 +354,20 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
 
 /// A thread that starts in user mode with the page tables `root`.
 pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Handle {
+    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0).0
+}
+
+/// Another thread of a process, starting with `frame`. Returns its handle and thread id.
+pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
+    spawn_frame(frame, root, process, fs_base, clear_tid)
+}
+
+fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
+    static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
-    let mut fpu = [0; 512];
-    fpu[0..2].copy_from_slice(&0x037Fu16.to_le_bytes()); // x87 control word
-    fpu[24..28].copy_from_slice(&0x1F80u32.to_le_bytes()); // MXCSR
-    let user = Box::new(User { fpu, root, fs_base: 0, process, done: done.clone() });
+    let fpu = VectorState::new();
+    let tid = TID.fetch_add(1, Ordering::Relaxed);
+    let user = Box::new(User { fpu, root, fs_base, process, done: done.clone(), tid, clear_tid });
     let reusable = |t: &Thread| t.state == State::Done && t.on_cpu.load(Ordering::Acquire) == 0;
     let free = {
         let mut s = SCHEDULER.lock();
@@ -293,7 +379,7 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Han
     };
     let stack = free.map_or_else(new_stack, |f| f.1);
     let frame = (stack - 256) as *mut Frame;
-    unsafe { frame.write(Frame::user(entry, user_stack)) }
+    unsafe { frame.write(first) }
     let mut s = SCHEDULER.lock();
     match free {
         Some((i, _)) => {
@@ -306,7 +392,7 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Han
             s.threads.push(t);
         }
     }
-    Handle(done)
+    (Handle(done), tid)
 }
 
 fn with_user<R>(act: impl FnOnce(&mut User) -> R) -> Option<R> {
@@ -322,6 +408,30 @@ fn with_user<R>(act: impl FnOnce(&mut User) -> R) -> Option<R> {
 /// The `process` value of the running user thread, or 0.
 pub fn current_process() -> usize {
     with_user(|u| u.process).unwrap_or(0)
+}
+
+/// The thread id of the running user thread.
+pub fn current_tid() -> u32 {
+    with_user(|u| u.tid).unwrap_or(0)
+}
+
+/// Where the running thread wants a 0 written when it ends (0: nowhere).
+pub fn set_clear_tid(address: u64) {
+    with_user(|u| u.clear_tid = address);
+}
+
+pub fn clear_tid() -> u64 {
+    with_user(|u| u.clear_tid).unwrap_or(0)
+}
+
+pub fn fs_base() -> u64 {
+    with_user(|u| u.fs_base).unwrap_or(0)
+}
+
+/// Switches the running user thread to other page tables (after `execve`).
+pub fn set_root(root: u64) {
+    with_user(|u| u.root = root);
+    load_root(root);
 }
 
 pub fn set_fs_base(value: u64) {
