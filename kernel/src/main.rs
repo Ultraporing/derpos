@@ -31,6 +31,7 @@ mod hda;
 mod net;
 mod nvme;
 mod paging;
+mod rng;
 mod part;
 mod process;
 mod pci;
@@ -41,7 +42,9 @@ mod smp;
 mod sync;
 mod task;
 mod text;
+mod tls;
 mod usb;
+mod virtio;
 
 use core::ptr::null_mut;
 
@@ -152,7 +155,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.10 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.11 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.", boot.width, boot.height,
              mem::stats().1 >> 20, task::cpus().len());

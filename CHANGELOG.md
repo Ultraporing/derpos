@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+## 0.11.0
+- Network: driver for virtio-net (modern PCI interface; QEMU `virtio-net-pci`, KVM, most clouds) next to the e1000; `net` shows which card is used
+- Desktop: the file browser and editor windows can be resized by their bottom right corner; `driver.py` gets `down`/`up` steps for drags
+- Desktop: the file browser can rename files and folders (Rename, type, Enter)
+- Desktop: the text viewer is now an editor (cursor, typing, arrows, Home, End, Delete, mouse placement, Save button or Ctrl+S; files that are not plain UTF-8 stay read only; line endings and the final newline are kept)
+- TCP: up to 8 connections at once (`net::Socket`); the network lock is held only while a packet is handled, not while waiting; `twoconn` tests it
+- `https`: TLS 1.3 client (X25519, ChaCha20-Poly1305), certificate chain and host name checked against 112 built-in Mozilla roots (`tools/make-roots.py`, data under the MPL 2.0) plus `trust <file>`; works with GitHub, Wikipedia, Google; needs RDRAND (QEMU: `-cpu max`); random numbers now come from a ChaCha20 generator seeded by RDSEED/RDRAND
+- X.509 certificates: parser, chain check up to trusted roots (RSA and ECDSA P-256/P-384, validity, CA flag, host names with wildcards); ECDSA P-384 and RSA-PSS with SHA-384; tested with OpenSSL-made chains
+- Signature checks for TLS certificates: big integers, RSA (PKCS#1 v1.5 and PSS), ECDSA P-256, SHA-384, a DER reader; tested with OpenSSL signatures
+- Crypto for TLS 1.3 (no https yet): HKDF, ChaCha20-Poly1305, X25519, checked with the RFC test vectors by `selftest`
+- System calls return with sysret instead of iretq (not for frames of interrupts, threads started by fork, or odd return addresses)
+
 ## 0.10.0
 - User mode: signals (sigaction, sigprocmask, kill, sigreturn, pause), handlers run on the program stack; a crashed or killed child is now counted by wait4; clock_nanosleep
 - Waiting threads are woken at once (wait and wake, IPI for idle CPUs) instead of polling every 10 ms: opening and reading a file from a program takes 0.1 ms instead of 10 ms (QEMU)

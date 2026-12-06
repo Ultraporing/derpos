@@ -86,6 +86,11 @@ pub fn columns(s: &str) -> usize {
 /// Keys that are not characters, as private use code points: never typed into a line.
 pub const UP: char = '\u{E000}';
 pub const DOWN: char = '\u{E001}';
+pub const LEFT: char = '\u{E002}';
+pub const RIGHT: char = '\u{E003}';
+pub const DELETE: char = '\u{E004}';
+pub const HOME: char = '\u{E005}';
+pub const END: char = '\u{E006}';
 
 /// Appends a typed character to a command line. False if it is not accepted:
 /// controls, a full line, or a combining mark with nothing to combine with.

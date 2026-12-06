@@ -288,8 +288,72 @@ check("user memory", "memory OK" in o[5])
 check("sleep and exit code", "5 done" in o[6] and "exit code 7" in o[6])
 check("system survives", "alive" in o[7])
 
+ot2 = boot(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"], ["dhcp", f"twoconn 10.0.2.2:{web_port} /big.txt"])
+check("two TCP connections at once", "two connections:" in ot2[1] and len(set(ot2[1].split("two connections:")[1].split(" bytes")[0].strip().split(" and "))) == 1 and "twoconn:" not in ot2[1])
+ov2 = boot(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"], ["net", "ping 10.0.2.2", f"http 10.0.2.2:{web_port} /big.txt"])
+check("virtio-net: found, address by DHCP", "virtio-net" in ov2[0] and "link up" in ov2[0] and "10.0.2.15" in ov2[0])
+check("virtio-net: ping and a 60 KB page over TCP", "4 of 4 answered" in ov2[1] and "bytes in all" in ov2[2])
+
+# the desktop's text editor: open a file with the mouse, type, save with Ctrl+S
+dwork = os.path.join(work, "editor")
+shutil.rmtree(dwork, ignore_errors=True)
+os.makedirs(dwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", dwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1", "click", "wait:1",
+                    "key:end", "key:shift-1", "key:home", "key:a", "key:b", "key:ctrl-s", "wait:1", "key:esc", "wait:1", "cmd:cat note.txt", "expect:abhello!"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop editor edits and saves a file", r.returncode == 0)
+# renaming in the desktop's file browser: select a file, press Rename, append a letter, Enter
+shutil.rmtree(dwork, ignore_errors=True)
+os.makedirs(dwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", dwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1",
+                    "move:1032,153", "click", "wait:1", "key:x", "key:ret", "wait:1", "key:esc", "wait:1", "cmd:cat note.txtx", "expect:hello", "cmd:ls", "expect:note.txtx"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop file browser renames a file", r.returncode == 0)
+
 o = boot([], ["selftest"])
-check("checksum and compression selftest", "selftest: 23 of 23 passed" in o[0])
+check("checksum, compression and TLS crypto selftest", "selftest: 44 of 44 passed" in o[0])
+
+# https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust
+import shutil as _sh
+if _sh.which("openssl"):
+    tls = os.path.join(work, "tls")
+    shutil.rmtree(tls, ignore_errors=True)
+    os.makedirs(tls)
+    def ossl(*a, **k):
+        subprocess.run(["openssl", *a], check=True, capture_output=True, cwd=tls, env=dict(os.environ, MSYS_NO_PATHCONV="1"), **k)
+    open(os.path.join(tls, "ca.ext"), "w", newline=chr(10)).write("basicConstraints=critical,CA:true" + chr(10) + "keyUsage=critical,keyCertSign" + chr(10))
+    open(os.path.join(tls, "leaf.ext"), "w", newline=chr(10)).write("subjectAltName=DNS:test.derpos" + chr(10) + "basicConstraints=critical,CA:false" + chr(10))
+    ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "ca.key")
+    ossl("req", "-new", "-x509", "-key", "ca.key", "-subj", "/CN=DerpOS test CA", "-days", "2", "-extensions", "v3_ca", "-addext", "basicConstraints=critical,CA:true", "-addext", "keyUsage=critical,keyCertSign", "-outform", "DER", "-out", "ca.der")
+    ossl("x509", "-inform", "DER", "-in", "ca.der", "-out", "ca.pem")
+    ossl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "leaf.key")
+    ossl("req", "-new", "-key", "leaf.key", "-subj", "/CN=test.derpos", "-out", "leaf.csr")
+    ossl("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-sha256", "-extfile", "leaf.ext", "-out", "leaf.pem")
+    open(os.path.join(tls, "index.html"), "w").write("hello over TLS" + chr(10))
+    tport = 18000 + os.getpid() % 1000
+    srv = subprocess.Popen(["openssl", "s_server", "-accept", str(tport), "-cert", "leaf.pem", "-key", "leaf.key", "-tls1_3",
+                            "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-WWW", "-quiet"], cwd=tls, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    tdisk = os.path.join(work, "tls.img")
+    if os.path.exists(tdisk):
+        os.remove(tdisk)
+    subprocess.run([sys.executable, "-I", mkdisk, tdisk, "CA.DER=" + os.path.join(tls, "ca.der")], check=True, capture_output=True)
+    time.sleep(1)
+    try:
+        ot = boot(["-cpu", "max", "-drive", "format=raw,file=tls.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
+                   "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
+                  ["mount d0p1", "dhcp", f"https test.derpos@10.0.2.2:{tport} /index.html", "trust CA.DER",
+                   f"https test.derpos@10.0.2.2:{tport} /index.html", f"https other.derpos@10.0.2.2:{tport} /index.html"])
+    finally:
+        srv.kill()
+    check("https: unknown CA is refused", "not signed by a trusted authority" in ot[2])
+    check("https: TLS 1.3 page with a trusted CA", "hello over TLS" in ot[4])
+    check("https: wrong host name is refused", "not for this host" in ot[5] and "hello over TLS" not in ot[5])
+else:
+    print("SKIP https (no openssl)")
 
 disk = new_disk("derpfs.img")
 o = boot(attach["ahci"](os.path.basename(disk)),

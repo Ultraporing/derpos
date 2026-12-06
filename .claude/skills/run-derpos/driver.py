@@ -10,6 +10,7 @@ steps:
     shot:<name>     screenshot to <shots dir>/<name>.png
     move:<x>,<y>    move the mouse to screen position x,y (desktop only)
     click           left click
+    down / up       hold and release the left button (drags)
     key:<name>      QEMU key name, e.g. esc
     wait:<seconds>
 
@@ -32,9 +33,11 @@ parser.add_argument("--shots", help="default: <work>")
 parser.add_argument("--efi", default=os.path.join(ROOT, "kernel", "target", "x86_64-unknown-uefi", "release", "derpos.efi"))
 parser.add_argument("--disk", help="raw image to attach (a copy is used)")
 parser.add_argument("--smp", default="4")
+parser.add_argument("--cpu", help="QEMU CPU model, e.g. max (RDRAND, AVX); needed for https")
 parser.add_argument("--sound", help="attach an HDA sound card that records what is played to this WAV file")
 parser.add_argument("--nvme4k", action="store_true", help="attach the disk as NVMe with 4096-byte sectors")
 parser.add_argument("--net", action="store_true", help="attach an e1000 on QEMU's user network")
+parser.add_argument("--nic", default="e1000", help="network card model with --net (e1000 or virtio-net-pci)")
 parser.add_argument("--port", type=int, default=45900)
 parser.add_argument("steps", nargs="*")
 args = parser.parse_args()
@@ -55,7 +58,7 @@ else:
                    capture_output=True)
 
 qemu = subprocess.Popen(
-    [QEMU, "-machine", "q35", "-m", "512", "-smp", args.smp, *(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"] if args.net else ["-net", "none"]), "-display", "none", *(["-audiodev", "wav,id=snd0,path=" + os.path.abspath(args.sound), "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"] if args.sound else []),
+    [QEMU, "-machine", "q35", "-m", "512", "-smp", args.smp, *(["-cpu", args.cpu] if args.cpu else []), *(["-netdev", "user,id=n0", "-device", args.nic + ",netdev=n0"] if args.net else ["-net", "none"]), "-display", "none", *(["-audiodev", "wav,id=snd0,path=" + os.path.abspath(args.sound), "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"] if args.sound else []),
      "-serial", f"tcp:127.0.0.1:{args.port},server=on,wait=off",
      "-monitor", f"tcp:127.0.0.1:{args.port + 1},server=on,wait=off",
      "-drive", "if=pflash,format=raw,readonly=on,file=" + CODE, "-drive", "if=pflash,format=raw,file=vars.fd",
@@ -167,6 +170,8 @@ try:
         elif kind == "click":
             monitor("mouse_button 1", 0.2)
             monitor("mouse_button 0", 0.6)
+        elif kind in ("down", "up"):
+            monitor("mouse_button " + ("1" if kind == "down" else "0"), 0.3)
         elif kind == "key":
             monitor("sendkey " + value, 0.5)
         elif kind == "wait":

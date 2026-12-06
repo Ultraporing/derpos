@@ -5,7 +5,7 @@ use super::draw::{BLACK, Canvas, Rect, WHITE};
 use crate::files::Files;
 use crate::fs::{DirEntry, Kind};
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 const ROW: i32 = 18;
@@ -41,14 +41,15 @@ fn browser_rows(area: Rect) -> usize {
     (browser_list(area).h / ROW).max(2) as usize
 }
 
-/// New, Delete, Copy, Paste.
-fn actions(area: Rect) -> [Rect; 4] {
+/// New, Delete, Copy, Paste, Rename.
+fn actions(area: Rect) -> [Rect; 5] {
     let y = area.y + 27;
     [
         Rect::new(area.x + 4, y, 56, 20),
         Rect::new(area.x + 64, y, 64, 20),
         Rect::new(area.x + 132, y, 48, 20),
         Rect::new(area.x + 184, y, 56, 20),
+        Rect::new(area.x + 244, y, 64, 20),
     ]
 }
 
@@ -62,6 +63,7 @@ pub struct Browser {
     selected: Option<usize>,
     armed: bool,                 // Delete was pressed once
     clipboard: Option<String>,   // the path that Copy took
+    renaming: Option<(String, String)>, // path being renamed, the new name typed so far
 }
 
 impl Browser {
@@ -76,6 +78,7 @@ impl Browser {
             selected: None,
             armed: false,
             clipboard: None,
+            renaming: None,
         }
     }
 
@@ -122,11 +125,57 @@ impl Browser {
         self.refresh(files);
     }
 
+    pub fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
+    /// A key while a name is typed: Enter renames, an empty name cancels.
+    pub fn key(&mut self, files: &mut Files, c: char) {
+        let Some((from, name)) = &mut self.renaming else { return };
+        match c {
+            '\r' | '\n' => {
+                let (from, name) = (from.clone(), name.trim().to_string());
+                self.renaming = None;
+                let old = from.rsplit('/').next().unwrap_or("").to_string();
+                if name.is_empty() || name == old {
+                    return;
+                }
+                let target = format!("{}/{name}", self.path.trim_end_matches('/'));
+                let result = if name.contains('/') || name == "." || name == ".." {
+                    Err("a name cannot contain / or be . or ..")
+                } else if files.exists(&target) {
+                    Err("that name is taken")
+                } else {
+                    files.copy_any(&from, &target).and_then(|()| files.remove_all(&from))
+                };
+                self.refresh(files);
+                self.status = match result {
+                    Ok(()) => format!("renamed to {name}"),
+                    Err(e) => format!("error: {e}"),
+                };
+            }
+            '\x08' | '\x7F' => {
+                name.pop();
+            }
+            c if !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && name.len() < 200 => name.push(c),
+            _ => {}
+        }
+    }
+
     /// Returns a viewer when the click opened a file.
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
         let [up, unmount, previous, next] = buttons(area);
         let page = browser_rows(area);
-        let [new, delete, copy, paste] = actions(area);
+        let [new, delete, copy, paste, rename] = actions(area);
+        self.renaming = None; // any click ends the typing
+        if self.mounted && rename.contains(x, y) {
+            let selected = self.selected.and_then(|n| self.entries.get(n)).map(|e| (format!("{}/{}", self.path.trim_end_matches('/'), e.name), e.name.clone()));
+            match selected {
+                Some(entry) => self.renaming = Some(entry),
+                None => self.status = String::from("select something first"),
+            }
+            return None;
+        }
         if self.mounted && (new.contains(x, y) || delete.contains(x, y) || copy.contains(x, y) || paste.contains(x, y)) {
             let was_armed = core::mem::take(&mut self.armed);
             let selected = self.selected.and_then(|n| self.entries.get(n)).map(|e| format!("{}/{}", self.path.trim_end_matches('/'), e.name));
@@ -237,7 +286,7 @@ impl Browser {
             Kind::File => match files.read(&path) {
                 Ok(data) => {
                     self.status.clear();
-                    return Some(Viewer::new(entry.name.clone(), &data));
+                    return Some(Viewer::new(entry.name.clone(), path.clone(), &data));
                 }
                 Err(e) => self.status = format!("error: {e}"),
             },
@@ -255,13 +304,17 @@ impl Browser {
         canvas.glyph_button(previous, '↑');
         canvas.glyph_button(next, '↓');
         if self.mounted {
-            let [new, delete, copy, paste] = actions(area);
+            let [new, delete, copy, paste, rename] = actions(area);
+            canvas.button(rename, "Rename", if self.renaming.is_some() { 0xB8D0F0 } else { 0xF0F0F0 });
             canvas.button(new, "New", 0xF0F0F0);
             canvas.button(delete, if self.armed { "Sure?" } else { "Delete" }, if self.armed { 0xF0B0B0 } else { 0xF0F0F0 });
             canvas.button(copy, "Copy", 0xF0F0F0);
             canvas.button(paste, "Paste", 0xF0F0F0);
         }
-        let title = if !self.status.is_empty() {
+        let prompt = self.renaming.as_ref().map(|(_, name)| format!("New name: {name}_"));
+        let title = if let Some(prompt) = &prompt {
+            prompt
+        } else if !self.status.is_empty() {
             &self.status
         } else if self.mounted {
             &self.path
@@ -297,27 +350,37 @@ impl Browser {
     }
 }
 
+/// A text file, shown and edited. A file that is not plain UTF-8 text can only be looked at.
 pub struct Viewer {
     pub name: String,
+    path: String,
     lines: Vec<Vec<char>>,
     scroll: usize,
+    row: usize,
+    column: usize,
+    editable: bool,
+    pub modified: bool,
+    crlf: bool,
+    final_newline: bool,
+    status: String,
 }
 
 impl Viewer {
-    fn new(name: String, data: &[u8]) -> Viewer {
-        let lines = String::from_utf8_lossy(data)
+    fn new(name: String, path: String, data: &[u8]) -> Viewer {
+        let (text, editable) = match core::str::from_utf8(data) {
+            Ok(t) if !t.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) => (String::from(t), true),
+            _ => (String::from_utf8_lossy(data).into_owned(), false),
+        };
+        let crlf = text.contains("\r\n");
+        let final_newline = text.ends_with('\n');
+        let mut lines: Vec<Vec<char>> = text
             .lines()
-            .map(|line| {
-                line.chars()
-                    .map(|c| match c {
-                        '\t' => ' ',
-                        c if c.is_control() => '.',
-                        c => c,
-                    })
-                    .collect()
-            })
+            .map(|line| line.chars().map(|c| if !editable && c.is_control() { '.' } else { c }).collect())
             .collect();
-        Viewer { name, lines, scroll: 0 }
+        if lines.is_empty() {
+            lines.push(Vec::new());
+        }
+        Viewer { name, path, lines, scroll: 0, row: 0, column: 0, editable, modified: false, crlf, final_newline: final_newline || data.is_empty(), status: String::new() }
     }
 
     pub fn scroll(&mut self, area: Rect, down: bool) {
@@ -329,25 +392,150 @@ impl Viewer {
         }
     }
 
-    pub fn click(&mut self, area: Rect, x: i32, y: i32) {
+    fn save_button(area: Rect) -> Rect {
+        Rect::new(area.x + 4, area.y + 3, 48, 20)
+    }
+
+    pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) {
         let [_, _, previous, next] = buttons(area);
         if previous.contains(x, y) || next.contains(x, y) {
             self.scroll(area, next.contains(x, y));
+        } else if self.editable && Self::save_button(area).contains(x, y) {
+            self.save(files);
+        } else if list_area(area).contains(x, y) {
+            let list = list_area(area);
+            self.row = (self.scroll + ((y - list.y) / ROW) as usize).min(self.lines.len() - 1);
+            self.column = (((x - list.x - 4) / 8).max(0) as usize).min(self.lines[self.row].len());
         }
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, area: Rect) {
+    pub fn save(&mut self, files: &mut Files) {
+        if !self.editable {
+            return;
+        }
+        let newline = if self.crlf { "\r\n" } else { "\n" };
+        let mut text = String::new();
+        for (n, line) in self.lines.iter().enumerate() {
+            text.extend(line.iter());
+            if n + 1 < self.lines.len() || self.final_newline {
+                text.push_str(newline);
+            }
+        }
+        match files.write(&self.path, text.as_bytes()) {
+            Ok(()) => {
+                self.modified = false;
+                self.status = format!("saved {} bytes", text.len());
+            }
+            Err(e) => self.status = format!("not saved: {e}"),
+        }
+    }
+
+    /// A typed key (a character or one of the cursor keys). Ctrl+S is `\x13`.
+    pub fn key(&mut self, files: &mut Files, area: Rect, c: char) {
+        use crate::text::{DELETE, DOWN, END, HOME, LEFT, RIGHT, UP};
+        if !self.editable {
+            if c == ' ' || c == '\x08' {
+                self.scroll(area, c == ' ');
+            }
+            return;
+        }
+        self.status.clear();
+        let len = |lines: &Vec<Vec<char>>, row: usize| lines[row].len();
+        match c {
+            '\x13' => self.save(files),
+            UP if self.row > 0 => {
+                self.row -= 1;
+                self.column = self.column.min(len(&self.lines, self.row));
+            }
+            DOWN if self.row + 1 < self.lines.len() => {
+                self.row += 1;
+                self.column = self.column.min(len(&self.lines, self.row));
+            }
+            HOME => self.column = 0,
+            END => self.column = len(&self.lines, self.row),
+            LEFT if self.column > 0 => self.column -= 1,
+            LEFT if self.row > 0 => {
+                self.row -= 1;
+                self.column = len(&self.lines, self.row);
+            }
+            RIGHT if self.column < len(&self.lines, self.row) => self.column += 1,
+            RIGHT if self.row + 1 < self.lines.len() => {
+                self.row += 1;
+                self.column = 0;
+            }
+            '\r' | '\n' => {
+                let rest = self.lines[self.row].split_off(self.column);
+                self.lines.insert(self.row + 1, rest);
+                self.row += 1;
+                self.column = 0;
+                self.modified = true;
+            }
+            '\x08' | '\x7F' => {
+                if self.column > 0 {
+                    self.column -= 1;
+                    self.lines[self.row].remove(self.column);
+                    self.modified = true;
+                } else if self.row > 0 {
+                    let line = self.lines.remove(self.row);
+                    self.row -= 1;
+                    self.column = len(&self.lines, self.row);
+                    self.lines[self.row].extend(line);
+                    self.modified = true;
+                }
+            }
+            DELETE => {
+                if self.column < len(&self.lines, self.row) {
+                    self.lines[self.row].remove(self.column);
+                    self.modified = true;
+                } else if self.row + 1 < self.lines.len() {
+                    let next = self.lines.remove(self.row + 1);
+                    self.lines[self.row].extend(next);
+                    self.modified = true;
+                }
+            }
+            c if !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && self.lines[self.row].len() < 4000 => {
+                self.lines[self.row].insert(self.column, c);
+                self.column += 1;
+                self.modified = true;
+            }
+            _ => {}
+        }
+        // keep the cursor in view
+        let page = visible_rows(area);
+        if self.row < self.scroll {
+            self.scroll = self.row;
+        } else if self.row >= self.scroll + page {
+            self.scroll = self.row + 1 - page;
+        }
+    }
+
+    pub fn draw(&self, canvas: &mut Canvas, area: Rect, focus: bool) {
         canvas.fill(area, WHITE);
         canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
         let [_, _, previous, next] = buttons(area);
         canvas.glyph_button(previous, '↑');
         canvas.glyph_button(next, '↓');
-        let position = format!("line {} of {}", (self.scroll + 1).min(self.lines.len()), self.lines.len());
-        canvas.label(area.x + 4, area.y + 5, &position, (area.w - 64) / 8, BLACK);
+        let mut left = area.x + 4;
+        if self.editable {
+            canvas.button(Self::save_button(area), "Save", if self.modified { 0xF0D890 } else { 0xE0E0E0 });
+            left += 56;
+        }
+        let position = if !self.status.is_empty() {
+            self.status.clone()
+        } else if self.editable {
+            format!("line {}, column {}{}", self.row + 1, self.column + 1, if self.modified { " *" } else { "" })
+        } else {
+            format!("read only, line {} of {}", (self.scroll + 1).min(self.lines.len()), self.lines.len())
+        };
+        canvas.label(left, area.y + 5, &position, (area.w - 64 - (left - area.x)) / 8, BLACK);
         let list = list_area(area);
         for (row, line) in self.lines.iter().skip(self.scroll).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
-            canvas.text(list.x + 4, y + 1, line.iter().copied(), (list.w - 8) / 8, BLACK);
+            canvas.text(list.x + 4, y + 1, line.iter().map(|&c| if c == '\t' { ' ' } else { c }), (list.w - 8) / 8, BLACK);
+        }
+        if self.editable && focus && (self.scroll..self.scroll + (list.h / ROW) as usize).contains(&self.row) {
+            let y = list.y + (self.row - self.scroll) as i32 * ROW;
+            canvas.fill(Rect::new(list.x + 4 + self.column as i32 * 8, y, 2, ROW), 0x1030C0);
         }
     }
 }

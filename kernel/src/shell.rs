@@ -142,30 +142,73 @@ fn threadtest() {
     );
 }
 
-/// `http <host[:port]> [path]`: one plain HTTP request, the answer printed.
-fn http(args: &str) {
+/// The connection of one web request: plain or inside TLS.
+enum Link {
+    Plain(net::Socket),
+    Tls(crate::tls::Session),
+}
+
+impl Link {
+    fn open(secure: bool, name: &str, ip: net::Ip, port: u16) -> Result<Link, String> {
+        if secure {
+            crate::tls::connect(name, ip, port).map(Link::Tls)
+        } else {
+            net::tcp_connect(ip, port).map(Link::Plain).map_err(String::from)
+        }
+    }
+
+    fn send(&mut self, data: &[u8]) -> Result<(), String> {
+        match self {
+            Link::Plain(socket) => net::tcp_send(*socket, data).map_err(String::from),
+            Link::Tls(session) => session.send(data),
+        }
+    }
+
+    fn receive(&mut self) -> Result<Option<Vec<u8>>, String> {
+        match self {
+            Link::Plain(socket) => net::tcp_receive(*socket, 5000).map_err(String::from),
+            Link::Tls(session) => session.receive(5000),
+        }
+    }
+
+    fn close(self) {
+        match self {
+            Link::Plain(socket) => net::tcp_close(socket),
+            Link::Tls(session) => session.close(),
+        }
+    }
+}
+
+/// `http` and `https <[name@]host[:port]> [path]`: one request, the answer printed.
+/// With `name@address` the connection goes to the address and the certificate must be for the name.
+fn http(args: &str, secure: bool) {
+    let command = if secure { "https" } else { "http" };
     let mut words = args.split_whitespace();
     let Some(target) = words.next() else {
-        println!("usage: http <host[:port]> [path]");
+        println!("usage: {command} <[name@]host[:port]> [path]");
         return;
     };
     let path = words.next().unwrap_or("/");
+    let (name, target) = match target.split_once('@') {
+        Some((n, t)) => (Some(n), t),
+        None => (None, target),
+    };
     let (host, port) = match target.rsplit_once(':') {
         Some((h, p)) => (h, p.parse().unwrap_or(0)),
-        None => (target, 80),
+        None => (target, if secure { 443 } else { 80 }),
     };
     if port == 0 || !path.starts_with('/') || path.bytes().any(|b| b <= b' ' || b == 0x7F) {
-        println!("http: bad port or path");
+        println!("{command}: bad port or path");
         return;
     }
-    let result = net::resolve(host).and_then(|ip| {
-        net::tcp_connect(ip, port)?;
-        let request = alloc::format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
-        let sent = net::tcp_send(request.as_bytes());
+    let name = name.unwrap_or(host);
+    let result = net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
+        let mut link = Link::open(secure, name, ip, port)?;
+        let request = alloc::format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
+        let mut outcome = link.send(request.as_bytes());
         let mut answer = Vec::new();
-        let mut outcome = sent;
         while outcome.is_ok() && answer.len() < 256 * 1024 {
-            match net::tcp_receive(5000) {
+            match link.receive() {
                 Ok(Some(data)) => answer.extend_from_slice(&data),
                 Ok(None) => break,
                 Err(e) => outcome = if answer.is_empty() { Err(e) } else { Ok(()) },
@@ -174,7 +217,7 @@ fn http(args: &str) {
                 continue;
             }
         }
-        net::tcp_close();
+        link.close();
         outcome.map(|()| answer)
     });
     match result {
@@ -189,7 +232,44 @@ fn http(args: &str) {
                 println!("[{} bytes in all, the rest is not shown]", answer.len());
             }
         }
-        Err(e) => println!("http: {e}"),
+        Err(e) => println!("{command}: {e}"),
+    }
+}
+
+/// `twoconn <host[:port]> [path]`: two connections open at once, both answered; a test of the TCP stack.
+fn two_connections(args: &str) {
+    let mut words = args.split_whitespace();
+    let Some(target) = words.next() else {
+        println!("usage: twoconn <host[:port]> [path]");
+        return;
+    };
+    let path = words.next().unwrap_or("/");
+    let (host, port) = match target.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().unwrap_or(80)),
+        None => (target, 80),
+    };
+    let result: Result<(usize, usize), String> = net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
+        let a = net::tcp_connect(ip, port)?;
+        let b = net::tcp_connect(ip, port)?;
+        let request = alloc::format!("GET {path} HTTP/1.0
+Host: {host}
+Connection: close
+
+");
+        net::tcp_send(a, request.as_bytes())?;
+        net::tcp_send(b, request.as_bytes())?;
+        let (mut na, mut nb) = (0, 0);
+        for (socket, total) in [(b, &mut nb), (a, &mut na)] {
+            while let Some(data) = net::tcp_receive(socket, 5000)? {
+                *total += data.len();
+            }
+            net::tcp_close(socket);
+        }
+        Ok((na, nb))
+    });
+    match result {
+        Ok((a, b)) => println!("two connections: {a} and {b} bytes"),
+        Err(e) => println!("twoconn: {e}"),
     }
 }
 
@@ -270,7 +350,10 @@ mount <v> [-w]  mount a volume (read-only unless -w), umount
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests
-http <host[:port]> [path]  fetch a web page (no https)
+http <host[:port]> [path]  fetch a web page
+https <[name@]host[:port]> [path]  the same over TLS 1.3, the certificate is checked
+twoconn <host[:port]> [path]  open two connections at once (test)
+trust [file]  add a root certificate (DER or PEM); without a file: count the roots
 sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
@@ -278,7 +361,7 @@ run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
 ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
-selftest  check checksum and compression code";
+selftest  check checksum, compression and TLS crypto code";
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
@@ -311,7 +394,16 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             Ok(ip) => println!("{} = {}", args.trim(), net::ip_text(ip)),
             Err(e) => println!("dns: {e}"),
         },
-        "http" => http(args),
+        "http" => http(args, false),
+        "https" => http(args, true),
+        "twoconn" => two_connections(args),
+        "trust" => match args.trim() {
+            "" => println!("{} trusted root certificates (built in and added)", crate::tls::root_count()),
+            path => match files.read(path.trim_matches('"')).map_err(String::from).and_then(|data| crate::tls::trust(&data)) {
+                Ok(()) => println!("trusted: {} roots now", crate::tls::root_count()),
+                Err(e) => println!("trust: {e}"),
+            },
+        },
         "sound" => match hda::status() {
             Some(line) => println!("{line}"),
             None => println!("no sound card (QEMU: -device intel-hda -device hda-duplex)"),

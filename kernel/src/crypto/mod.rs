@@ -1,4 +1,4 @@
-//! Checksums, hashes and compression. Safe Rust, only core and alloc, and no
+//! Checksums, hashes, compression and the building blocks of TLS 1.3 (ChaCha20-Poly1305, X25519, HKDF). Safe Rust, only core and alloc, and no
 //! references to the rest of the kernel, so the host tests can include it.
 //!
 //! Decompressors take untrusted input: they return an error instead of
@@ -8,13 +8,24 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bignum;
+pub mod chacha20poly1305;
 pub mod crc32;
+pub mod der;
+pub mod ecdsa;
+pub mod hash;
+pub mod hkdf;
 pub mod hmac;
 pub mod inflate;
 pub mod lz4;
+pub mod rsa;
 pub mod selftest;
 pub mod sha256;
 pub mod sha512;
+pub mod tlstest;
+pub mod vectors;
+pub mod x509;
+pub mod x25519;
 
 use alloc::vec::Vec;
 
