@@ -1,4 +1,4 @@
-//! XFS, read only (versions 4 and 5). Offsets follow the kernel.org XFS
+//! XFS (versions 4 and 5), read, and write of existing files that fit in the blocks they already have. Offsets follow the kernel.org XFS
 //! documentation: all values are big endian. Files and directories in the
 //! formats mkfs.xfs makes (local, extent list, B+tree fork; short form, block,
 //! leaf and node directories). Checksums are not verified. A dirty log is not
@@ -52,6 +52,9 @@ struct Xfs {
     v5: bool,
     ftype: bool,
     nrext64: bool,
+    writable: bool,
+    sector: u64,
+    reflink: bool,
 }
 
 /// A piece of a file: logical block, physical (filesystem) block, length, written or not.
@@ -64,6 +67,7 @@ struct Extent {
 }
 
 struct Inode {
+    number: u64,
     mode: u16,
     size: u64,
     format: u8,
@@ -98,7 +102,8 @@ impl Xfs {
         Ok(data)
     }
 
-    fn inode(&self, number: u64) -> Result<Inode> {
+    /// Byte position of an inode on the volume.
+    fn inode_offset(&self, number: u64) -> Result<u64> {
         let offset_bits = self.inop_blk_log;
         let ag = number >> (self.ag_blk_log + offset_bits);
         let block = (number >> offset_bits) & ((1u64 << self.ag_blk_log) - 1);
@@ -106,7 +111,24 @@ impl Xfs {
         if ag >= self.ag_count || block >= self.ag_blocks {
             return Err("damaged XFS: inode out of range");
         }
-        let offset = (ag * self.ag_blocks + block) * self.block_size + slot * self.inode_size as u64;
+        Ok((ag * self.ag_blocks + block) * self.block_size + slot * self.inode_size as u64)
+    }
+
+    /// Writes bytes at any position: the sectors around them are read and written back.
+    fn write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+        let first = offset / 512;
+        let skip = (offset % 512) as usize;
+        let sectors = (skip + data.len()).div_ceil(512);
+        let mut buffer = alloc::vec![0u8; sectors * 512];
+        if skip != 0 || data.len() % 512 != 0 {
+            self.volume.read(first, &mut buffer)?;
+        }
+        buffer[skip..skip + data.len()].copy_from_slice(data);
+        self.volume.write(first, &buffer)
+    }
+
+    fn inode(&self, number: u64) -> Result<Inode> {
+        let offset = self.inode_offset(number)?;
         let mut raw = alloc::vec![0u8; self.inode_size];
         self.read_at(offset, &mut raw)?;
         if be16(&raw, 0)? != 0x494E {
@@ -122,12 +144,72 @@ impl Xfs {
         let fork_end = if raw[82] != 0 { (raw[82] as usize * 8 + core).min(self.inode_size) } else { self.inode_size };
         let extents = if self.nrext64 { be64(&raw, 24)? } else { be32(&raw, 76)? as u64 };
         Ok(Inode {
+            number,
             mode: be16(&raw, 2)?,
             format: raw[5],
             size: be64(&raw, 56)?,
             extents,
             fork: raw.get(fork_start..fork_end).ok_or(BAD)?.to_vec(),
         })
+    }
+
+    /// Could one of these blocks be shared by another file? Only if the volume has reflinks and the allocation group
+    /// has a reference count B+tree with records.
+    fn shared(&self, plan: &[(u64, u64)]) -> Result<bool> {
+        if !self.reflink {
+            return Ok(false);
+        }
+        let mut seen = Vec::new();
+        for &(block, _) in plan {
+            let ag = block >> self.ag_blk_log;
+            if seen.contains(&ag) {
+                continue;
+            }
+            seen.push(ag);
+            let mut agf = [0u8; 0x60];
+            self.read_at(ag * self.ag_blocks * self.block_size + self.sector, &mut agf)?;
+            if be32(&agf, 0)? != 0x58414746 {
+                return Err("damaged XFS: bad allocation group header");
+            }
+            let (root, level) = (be32(&agf, 0x58)? as u64, be32(&agf, 0x5C)?);
+            if level == 0 {
+                continue;
+            }
+            let header = self.block(ag << self.ag_blk_log | root)?;
+            if level != 1 || be16(&header, 4)? != 0 || be16(&header, 6)? != 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Sets the size of an inode and its times; a version 3 inode gets a new checksum.
+    fn set_size(&self, number: u64, size: u64) -> Result<()> {
+        let offset = self.inode_offset(number)?;
+        let mut raw = alloc::vec![0u8; self.inode_size];
+        self.read_at(offset, &mut raw)?;
+        if be16(&raw, 0)? != 0x494E {
+            return Err("damaged XFS: bad inode");
+        }
+        raw[56..64].copy_from_slice(&size.to_be_bytes());
+        let now = crate::clock::unix_time();
+        let bigtime = raw[4] == 3 && be64(&raw, 120)? & 8 != 0;
+        for at in [40usize, 48] {
+            if bigtime {
+                raw[at..at + 8].copy_from_slice(&((now + 2_147_483_648) * 1_000_000_000).to_be_bytes());
+            } else {
+                raw[at..at + 4].copy_from_slice(&(now as u32).to_be_bytes());
+                raw[at + 4..at + 8].copy_from_slice(&0u32.to_be_bytes());
+            }
+        }
+        if raw[4] == 3 {
+            let changes = be64(&raw, 104)?.wrapping_add(1);
+            raw[104..112].copy_from_slice(&changes.to_be_bytes());
+            raw[100..104].copy_from_slice(&[0; 4]);
+            let crc = crate::crc32c::crc32c(&raw);
+            raw[100..104].copy_from_slice(&crc.to_le_bytes());
+        }
+        self.write_at(offset, &raw)
     }
 
     fn decode_extent(record: &[u8]) -> Result<Extent> {
@@ -268,7 +350,7 @@ impl Xfs {
         if directory_size > MAX_DIR_BYTES {
             return Err("XFS directory too big");
         }
-        let probe = Inode { mode: directory.mode, size: directory_size, format: directory.format, extents: directory.extents, fork: directory.fork.clone() };
+        let probe = Inode { number: directory.number, mode: directory.mode, size: directory_size, format: directory.format, extents: directory.extents, fork: directory.fork.clone() };
         let data = self.content(&probe, MAX_DIR_BYTES, limit)?;
         let unit = (self.block_size << self.dir_blk_log) as usize;
         for block in data.chunks(unit) {
@@ -348,6 +430,54 @@ impl FileSystem for Xfs {
         Ok(out)
     }
 
+    /// Replaces the content of an existing file. The new content has to fit in the blocks the file has (no
+    /// allocation yet): a file can be overwritten, and shortened or lengthened up to its last block.
+    fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        if !self.writable {
+            return Err("read-only filesystem");
+        }
+        let inode = self.lookup(path).map_err(|e| if e == "not found" { "XFS: creating files is not supported yet" } else { e })?;
+        if inode.mode & TYPE_MASK != TYPE_FILE {
+            return Err("not a regular file");
+        }
+        if data.len() as u64 > MAX_FILE {
+            return Err("file too big for DerpOS (64 MiB)");
+        }
+        let needed = (data.len() as u64).div_ceil(self.block_size);
+        let mut plan: Vec<(u64, u64)> = Vec::new();
+        let mut next = 0;
+        for e in self.extent_list(&inode)? {
+            if next >= needed {
+                break;
+            }
+            if e.start > next {
+                return Err("XFS: the file has holes; not supported for writing");
+            }
+            if e.start < next || e.unwritten {
+                return Err("XFS: unwritten or overlapping extents are not supported for writing");
+            }
+            let take = e.count.min(needed - next);
+            plan.push((e.block, take));
+            next += take;
+        }
+        if next < needed {
+            return Err("XFS: the new content does not fit in the blocks of the file (growing is not supported yet)");
+        }
+        if self.shared(&plan)? {
+            return Err("XFS: the file shares blocks with another (reflink); not supported for writing");
+        }
+        let mut at = 0usize;
+        for (block, count) in plan {
+            let length = (count * self.block_size) as usize;
+            let mut buffer = alloc::vec![0u8; length];
+            let n = length.min(data.len() - at);
+            buffer[..n].copy_from_slice(&data[at..at + n]);
+            self.write_at(self.block_offset(block)?, &buffer)?;
+            at += n;
+        }
+        self.set_size(inode.number, data.len() as u64)
+    }
+
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         let inode = self.lookup(path)?;
         match inode.mode & TYPE_MASK {
@@ -373,9 +503,6 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     volume.read(0, &mut sb)?;
     if &sb[0..4] != b"XFSB" {
         return Ok(None);
-    }
-    if writable {
-        return Err("XFS can only be read (mount without -w)");
     }
     let (block_size, version) = (be32(&sb, 4)? as u64, be16(&sb, 0x64)? & 0xF);
     let (ag_blocks, ag_count) = (be32(&sb, 0x54)? as u64, be32(&sb, 0x58)? as u64);
@@ -406,7 +533,18 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if be64(&sb, 0x30)? == 0 {
         return Err("XFS with an external log is not supported");
     }
+    let (mut reflink, mut ro_compat) = (false, 0);
+    if v5 {
+        ro_compat = be32(&sb, 0xD4)?;
+        reflink = ro_compat & 0x4 != 0;
+    }
+    if writable && (ro_compat & !0xF != 0 || (v5 && be32(&sb, 0xDC)? != 0)) {
+        return Err("XFS has features that DerpOS cannot write safely (mount without -w)");
+    }
     let xfs = Xfs {
+        writable,
+        sector: be16(&sb, 0x66)?.max(512) as u64,
+        reflink,
         volume: volume.clone(),
         block_size,
         ag_blocks,

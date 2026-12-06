@@ -199,6 +199,60 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
 
+  # DerpOS overwrites files on XFS made by mkfs.xfs; Linux checks the result with xfs_repair and compares the files.
+  xfs-write:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU, firmware and XFS tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xfsprogs
+      - name: Overwrite files on XFS
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cd "$RUNNER_TEMP"
+          truncate -s 256M fs.img
+          mkfs.xfs -q fs.img
+          mkdir mnt
+          sudo mount -o loop fs.img mnt
+          sudo chown "$USER" mnt
+          python3 -I - <<'EOF'
+          m = "mnt/"
+          old = b"old content\n" * 3300          # 39600 bytes, 10 blocks
+          open(m + "target.bin", "wb").write(old)
+          open(m + "shrink.bin", "wb").write(old)
+          open(m + "regrow.bin", "wb").write(b"r" * 20000)
+          open(m + "toobig.bin", "wb").write(b"b" * 100000)
+          open(m + "tiny.txt", "wb").write(b"tiny")
+          open(m + "new.bin", "wb").write(b"NEW CONTENT\n" * 3300)
+          open(m + "short.bin", "wb").write(b"short\n" * 800)
+          open(m + "mid.bin", "wb").write(b"m" * 14000)
+          EOF
+          sync
+          sudo umount mnt
+          xfs_repair -n fs.img
+          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
+            'cmd:cp new.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp mid.bin regrow.bin' \
+            'cmd:cp toobig.bin tiny.txt' 'expect:does not fit' \
+            'cmd:stat target.bin' 'expect:39600 bytes' 'cmd:stat shrink.bin' 'expect:4800 bytes' 'cmd:stat regrow.bin' 'expect:14000 bytes' \
+            'cmd:umount' 'wait:1'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          xfs_repair -n after.img
+          sudo mount -o loop,ro after.img mnt
+          python3 -I - <<'EOF'
+          m = "mnt/"
+          def read(n): return open(m + n, "rb").read()
+          assert read("target.bin") == b"NEW CONTENT\n" * 3300, "target"
+          assert read("shrink.bin") == b"short\n" * 800, "shrink"
+          assert read("regrow.bin") == b"m" * 14000, "regrow"
+          assert read("tiny.txt") == b"tiny", "tiny stays"
+          assert read("toobig.bin") == b"b" * 100000, "toobig stays"
+          assert read("new.bin") == b"NEW CONTENT\n" * 3300 and read("short.bin") == b"short\n" * 800
+          print("XFS overwrite ok")
+          EOF
+          sudo umount mnt
+
   # DerpOS reads btrfs made by mkfs.btrfs: compressed files, big directories, a subvolume.
   btrfs-read:
     runs-on: ubuntu-latest
