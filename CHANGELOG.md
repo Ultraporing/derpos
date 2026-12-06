@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Shell: no stray space in the text after a quoted file name
 - FAT32: files and folders can be created with long names (VFAT), short aliases like NAME~1.TXT
 - GUI file browser: New folder, Copy, Paste and Delete; a click selects, a click on the selected row opens
 - Shell: cp -r, mv, rm -r, touch, wc, head, tail

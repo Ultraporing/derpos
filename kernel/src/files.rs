@@ -33,7 +33,8 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
         None => (' ', s),
     };
     let (head, tail) = s.split_once(stop).unwrap_or((s, ""));
-    *rest = tail;
+    // after a closing quote the separating space belongs to the quote
+    *rest = if stop == '"' { tail.strip_prefix(' ').unwrap_or(tail) } else { tail };
     head
 }
 
