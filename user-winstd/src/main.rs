@@ -12,6 +12,34 @@ fn main() {
             Ok(n) => println!("copied {n} bytes"),
             Err(e) => println!("copy failed: {e}"),
         },
+        // loads TESTDLL.DLL from disk and calls its functions
+        Some("dll") => {
+            use std::ffi::{CStr, c_char, c_void};
+            unsafe extern "system" {
+                fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+                fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+            }
+            unsafe {
+                let module = LoadLibraryA(c"testdll.dll".as_ptr());
+                if module.is_null() {
+                    println!("dll: not found");
+                    return;
+                }
+                let add: extern "system" fn(i32, i32) -> i32 = std::mem::transmute(GetProcAddress(module, c"add".as_ptr()));
+                let counter: extern "system" fn() -> i32 = std::mem::transmute(GetProcAddress(module, c"counter".as_ptr()));
+                let greeting: extern "system" fn() -> *const c_char = std::mem::transmute(GetProcAddress(module, c"greeting".as_ptr()));
+                let missing = GetProcAddress(module, c"nothing".as_ptr());
+                println!("dll: add {}, counter {} {}, greeting {:?}, missing null {}", add(40, 2), counter(), counter(), CStr::from_ptr(greeting()), missing.is_null());
+            }
+        }
+        // the DLL as an import of the program itself (resolved by the loader, not by GetProcAddress)
+        Some("dllimport") => {
+            #[link(name = "testdll", kind = "raw-dylib")]
+            unsafe extern "system" {
+                fn add(a: i32, b: i32) -> i32;
+            }
+            println!("dllimport: add {}", unsafe { add(20, 22) });
+        }
         // threads: each adds up a range into a shared counter under a mutex and sends its part through a channel
         Some("threads") => {
             use std::sync::{Arc, Mutex, mpsc};
