@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Install QEMU, firmware and NTFS tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf ntfs-3g
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf ntfs-3g
       - name: Overwrite a file on NTFS
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
@@ -80,4 +80,38 @@ jobs:
           ntfscat after.img target.bin | cmp - new
           ntfscat after.img source.bin | cmp - new
           ntfsfix --no-action after.img
+          qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ntfs-written
+          path: ${{ runner.temp }}/ntfs.vhd
+          retention-days: 3
+
+  # Windows itself judges the volume DerpOS has written to.
+  ntfs-chkdsk:
+    needs: ntfs-write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ntfs-written
+      - name: Check the volume with chkdsk
+        shell: pwsh
+        run: |
+          $image = (Resolve-Path ntfs.vhd).Path
+          fsutil sparse setflag $image 0
+          Mount-DiskImage -ImagePath $image | Out-Null
+          $partition = Get-DiskImage -ImagePath $image | Get-Disk | Get-Partition | Select-Object -First 1
+          if (-not $partition.DriveLetter) {
+            $partition | Add-PartitionAccessPath -AssignDriveLetter
+            $partition = Get-Partition -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber
+          }
+          $drive = "$($partition.DriveLetter):"
+          chkdsk $drive
+          $result = $LASTEXITCODE
+          $content = Get-Content "$drive	arget.bin" -TotalCount 1
+          Dismount-DiskImage -ImagePath $image | Out-Null
+          if ($result -ne 0) { throw "chkdsk exit code $result" }
+          if ($content -ne "NEW CONTENT") { throw "unexpected content: $content" }
+          echo "::notice title=chkdsk::no problems on the volume written by DerpOS"
 
