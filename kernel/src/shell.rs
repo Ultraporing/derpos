@@ -342,6 +342,8 @@ ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page
 https <[name@]host[:port]> [path]  the same over TLS 1.3, the certificate is checked
 fetch <url> [file]  download over http or https into a file (follows redirects)
+set [NAME=value], unset NAME  shell variables, used as $NAME or ${NAME}
+source <file>  run the lines of a file as commands (# comments)
 cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
@@ -354,7 +356,103 @@ cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
 selftest  check checksum, compression and TLS crypto code";
 
+static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
+static SCRIPT_DEPTH: AtomicU64 = AtomicU64::new(0);
+
+/// Replaces `$NAME` and `${NAME}` by the variable's value (nothing if unset).
+fn expand(line: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '$' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let braced = chars.get(i + 1) == Some(&'{');
+        let start = i + 1 + braced as usize;
+        let mut end = start;
+        while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+            end += 1;
+        }
+        let name: String = chars[start..end].iter().collect();
+        if name.is_empty() || (braced && chars.get(end) != Some(&'}')) {
+            out.push('$');
+            i += 1;
+            continue;
+        }
+        if let Some((_, value)) = VARIABLES.lock().iter().find(|(n, _)| *n == name) {
+            out.push_str(value);
+        }
+        i = end + braced as usize;
+    }
+    out
+}
+
+/// `set`, `set NAME=value`, `unset NAME`.
+fn set_variable(args: &str) {
+    let args = args.trim();
+    if args.is_empty() {
+        for (name, value) in VARIABLES.lock().iter() {
+            println!("{name}={value}");
+        }
+        return;
+    }
+    let Some((name, value)) = args.split_once('=') else {
+        println!("usage: set NAME=value");
+        return;
+    };
+    let (name, value) = (name.trim(), value.trim().trim_matches('"'));
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        println!("set: a name has letters, digits and _");
+        return;
+    }
+    let mut variables = VARIABLES.lock();
+    if let Some(entry) = variables.iter_mut().find(|(n, _)| n == name) {
+        entry.1 = String::from(value);
+    } else if variables.len() < 128 {
+        variables.push((String::from(name), String::from(value)));
+    } else {
+        println!("set: too many variables");
+    }
+}
+
+/// `source <file>`: runs the lines of a file as commands; `#` starts a comment line.
+fn source(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    let path = args.trim().trim_matches('"');
+    if path.is_empty() {
+        println!("usage: source <file>");
+        return;
+    }
+    if SCRIPT_DEPTH.fetch_add(1, Ordering::Relaxed) >= 8 {
+        SCRIPT_DEPTH.fetch_sub(1, Ordering::Relaxed);
+        println!("source: scripts nested too deeply");
+        return;
+    }
+    match files.read(path) {
+        Ok(data) => {
+            let text = String::from_utf8_lossy(&data).into_owned();
+            for line in text.lines() {
+                let line = line.trim();
+                if !line.is_empty() && !line.starts_with('#') {
+                    execute(line, runtime, files);
+                }
+            }
+        }
+        Err(e) => println!("source: {e}"),
+    }
+    SCRIPT_DEPTH.fetch_sub(1, Ordering::Relaxed);
+}
+
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    let expanded;
+    let line = if line.contains('$') {
+        expanded = expand(line);
+        expanded.as_str()
+    } else {
+        line
+    };
     let segments = crate::pipe::split_pipeline(line);
     let last_has_redirect = crate::pipe::split_redirect(segments[segments.len() - 1]).1.is_some();
     let first = segments[0].trim_start().split(' ').next().unwrap_or("");
@@ -414,6 +512,12 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "" => {}
         "gui" => gui::run(runtime, files),
         "selftest" => selftest(),
+        "set" => set_variable(args),
+        "unset" => {
+            let name = args.trim();
+            VARIABLES.lock().retain(|(n, _)| n != name);
+        }
+        "source" => source(args, runtime, files),
         "lsusb" => usb::list(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),
