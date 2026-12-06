@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 - License: GPL-2.0-or-later
 - Programs get keyboard input (line by line) and can seek in files
 - NTFS: existing files can be overwritten, made larger or smaller, created and deleted
