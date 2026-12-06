@@ -30,6 +30,7 @@ pub struct Console {
     bg: u32,
     /// While the desktop runs: output is collected here instead of drawn.
     capture: Option<Vec<char>>,
+    redirect: Option<alloc::string::String>, // a shell pipe or `>` collects the output here
 }
 
 unsafe impl Send for Console {}
@@ -47,6 +48,7 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     fg: LIGHT_GREY,
     bg: BLACK,
     capture: None,
+    redirect: None,
 });
 
 impl Console {
@@ -176,6 +178,14 @@ impl Console {
             c if c.is_control() => '\u{FFFD}',
             c => c,
         };
+        if let Some(out) = &mut self.redirect {
+            if c == '\x08' {
+                out.pop();
+            } else {
+                out.push(c);
+            }
+            return;
+        }
         match c {
             '\n' => {
                 crate::serial::put(b'\r');
@@ -263,6 +273,15 @@ pub fn set_color(fg: u32, bg: u32) {
 pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
     let c = CONSOLE.lock();
     (!c.fb.is_null() && !c.shadow.is_empty()).then(|| (c.fb, c.width, c.height, c.stride, c.bgr))
+}
+
+/// From now on output is collected as text instead of shown, until `redirect_end`.
+pub fn redirect_start() {
+    CONSOLE.lock().redirect = Some(alloc::string::String::new());
+}
+
+pub fn redirect_end() -> alloc::string::String {
+    CONSOLE.lock().redirect.take().unwrap_or_default()
 }
 
 pub fn capturing() -> bool {

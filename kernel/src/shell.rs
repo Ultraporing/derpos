@@ -342,6 +342,7 @@ ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page
 https <[name@]host[:port]> [path]  the same over TLS 1.3, the certificate is checked
 fetch <url> [file]  download over http or https into a file (follows redirects)
+cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
 sound     the sound card; beep [hz] [ms], play <file.wav>
@@ -354,6 +355,60 @@ crc32 sha256 sha512 <file>
 selftest  check checksum, compression and TLS crypto code";
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    let segments = crate::pipe::split_pipeline(line);
+    let last_has_redirect = crate::pipe::split_redirect(segments[segments.len() - 1]).1.is_some();
+    let first = segments[0].trim_start().split(' ').next().unwrap_or("");
+    if segments.len() == 1 && !last_has_redirect && !matches!(first, "grep" | "sort" | "uniq" | "rev") {
+        return execute_one(line, runtime, files);
+    }
+    let mut input = String::new();
+    for (n, segment) in segments.iter().enumerate() {
+        let (command_line, redirect) = if n + 1 == segments.len() { crate::pipe::split_redirect(segment) } else { (*segment, None) };
+        let command_line = command_line.trim();
+        let (command, args) = command_line.split_once(' ').unwrap_or((command_line, ""));
+        let (collect, mut tee) = (n + 1 < segments.len() || redirect.is_some() || command == "tee", None);
+        if n > 0 && !crate::pipe::is_filter(command) {
+            println!("{command}: cannot read from a pipe (use grep, sort, uniq, wc, head, tail, cat, rev, tee)");
+            return;
+        }
+        if collect {
+            console::redirect_start();
+        }
+        let mut output = String::new();
+        if n == 0 && !matches!(command, "grep" | "sort" | "uniq" | "rev") {
+            execute_one(command_line, runtime, files);
+        } else {
+            let mut read = |name: &str| files.read(name).map(|d| String::from_utf8_lossy(&d).into_owned());
+            match crate::pipe::filter(command, args, &input, &mut read, &mut tee) {
+                Ok(text) => print!("{text}"),
+                Err(e) => println!("{command}: {e}"),
+            }
+        }
+        if collect {
+            output = console::redirect_end();
+        }
+        if let Some(name) = tee {
+            if let Err(e) = files.write(&name, output.as_bytes()) {
+                println!("tee: {e}");
+            }
+        }
+        match redirect {
+            Some((append, file)) if !file.is_empty() => {
+                let mut data = if append { files.read(file).unwrap_or_default() } else { Vec::new() };
+                data.extend_from_slice(output.as_bytes());
+                match files.write(file, &data) {
+                    Ok(()) => {}
+                    Err(e) => println!("redirect: {e}"),
+                }
+            }
+            Some(_) => println!("redirect: a file name is missing"),
+            None => {}
+        }
+        input = output;
+    }
+}
+
+fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
     match command {
         "" => {}

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Shell: pipes (`a | b`) and redirection (`>`, `>>`), double quotes protect `|` and `>`; filters `grep [-i -v -c]`, `sort [-r]`, `uniq`, `rev`, `wc`, `head`, `tail`, `cat`, `tee` also work on files. Error messages go into the pipe too (no separate stderr). `echo a|b` is now a pipe, quote it
 - `fetch <url> [file]`: downloads over http or https into a file, follows redirects, handles chunked answers and checks the length; shared web code in `web.rs`
 
 ## 0.11.0

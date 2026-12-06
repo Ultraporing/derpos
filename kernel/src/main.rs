@@ -31,6 +31,7 @@ mod hda;
 mod net;
 mod nvme;
 mod paging;
+mod pipe;
 mod rng;
 mod part;
 mod process;
