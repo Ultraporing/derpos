@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: the file browser can rename files and folders (Rename, type, Enter)
 - Desktop: the text viewer is now an editor (cursor, typing, arrows, Home, End, Delete, mouse placement, Save button or Ctrl+S; files that are not plain UTF-8 stay read only; line endings and the final newline are kept)
 - TCP: up to 8 connections at once (`net::Socket`); the network lock is held only while a packet is handled, not while waiting; `twoconn` tests it
 - `https`: TLS 1.3 client (X25519, ChaCha20-Poly1305), certificate chain and host name checked against 112 built-in Mozilla roots (`tools/make-roots.py`, data under the MPL 2.0) plus `trust <file>`; works with GitHub, Wikipedia, Google; needs RDRAND (QEMU: `-cpu max`); random numbers now come from a ChaCha20 generator seeded by RDSEED/RDRAND
