@@ -25,7 +25,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write (no journaling), checked with `e2fsck` |
-| NTFS | read; overwrite files at the same size. CI checks the result with chkdsk. Next: size changes, new files |
+| NTFS | read; overwrite files within their allocated size. CI checks the result with chkdsk. Next: allocating clusters, new files |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## Next
