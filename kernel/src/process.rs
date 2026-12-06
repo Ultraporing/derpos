@@ -95,6 +95,7 @@ impl Drop for PipeEnd {
     fn drop(&mut self) {
         let count = if self.write { &self.pipe.writers } else { &self.pipe.readers };
         count.fetch_sub(1, Ordering::AcqRel);
+        task::wake(key(&*self.pipe)); // the other end sees the close
     }
 }
 
@@ -148,6 +149,11 @@ struct Own {
     exiting: AtomicBool,        // the whole process is ending
     live: AtomicU32,            // threads that have not ended
     threads: Lock<Vec<task::Handle>>, // all but the first
+}
+
+/// The address of something, as the key threads wait and wake each other by.
+fn key<T>(x: &T) -> usize {
+    x as *const T as usize
 }
 
 /// A process made by fork. The box keeps its memory alive until `run` is over.
@@ -405,16 +411,18 @@ impl Process {
     /// Hands a request to the thread in `run` and waits for the answer.
     fn ask(&mut self, request: Request) -> Response {
         while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            task::sleep(1);
+            task::wait(key(&self.shared.asking), 1);
         }
         *self.shared.request.lock() = Some(request);
+        task::wake(key(&self.shared.request));
         let response = loop {
             if let Some(response) = self.shared.response.lock().take() {
                 break response;
             }
-            task::sleep(1);
+            task::wait(key(&self.shared.response), 1);
         };
         self.shared.asking.store(false, Ordering::Release);
+        task::wake(key(&self.shared.asking));
         response
     }
 
@@ -572,9 +580,9 @@ impl Process {
 
     /// Standard input: waits for a line typed in the terminal.
     /// Lets the other threads of the program run for a moment.
-    fn sleep_unlocked(&self) {
+    fn sleep_unlocked(&self, key: usize) {
         self.own.unlock();
-        task::sleep(1);
+        task::wait(key, 1);
         self.own.lock();
     }
 
@@ -587,6 +595,9 @@ impl Process {
             }
             waiter.woken = true;
             woken += 1;
+        }
+        if woken > 0 {
+            task::wake(address as usize);
         }
         woken as i64
     }
@@ -624,7 +635,7 @@ impl Process {
                 spins += 1;
                 task::yield_now();
             } else {
-                task::sleep(1);
+                task::wait(address as usize, 1);
             }
             if FUTEX.lock().iter().any(|w| w.ticket == ticket && w.woken) {
                 break 0;
@@ -653,6 +664,9 @@ impl Process {
         }
         if group {
             self.own.exiting.store(true, Ordering::Release);
+        }
+        if last {
+            task::wake(key(&self.shared.family)); // wait4
         }
         // a thread that waits for this one (pthread_join) listens here
         let address = task::clear_tid();
@@ -812,7 +826,7 @@ impl Process {
             if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
                 return EINTR;
             }
-            self.sleep_unlocked();
+            self.sleep_unlocked(key(&self.shared.family));
         }
     }
 
@@ -851,7 +865,7 @@ impl Process {
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 return data.len() as i64;
             }
-            self.sleep_unlocked();
+            self.sleep_unlocked(key(&self.shared.input));
         }
     }
 
@@ -911,12 +925,15 @@ impl Process {
             };
             if !data.is_empty() || length == 0 || !open {
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                if !data.is_empty() {
+                    task::wake(key(&*end.pipe)); // room for a waiting writer
+                }
                 return data.len() as i64;
             }
             if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
                 return EINTR;
             }
-            self.sleep_unlocked();
+            self.sleep_unlocked(key(&*end.pipe));
         }
     }
 
@@ -940,11 +957,12 @@ impl Process {
                 bytes.extend(&data[done..done + room]);
                 done += room;
             }
+            task::wake(key(&*end.pipe));
             if done < data.len() {
                 if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
                     return EINTR;
                 }
-                self.sleep_unlocked();
+                self.sleep_unlocked(key(&*end.pipe));
             }
         }
         length as i64
@@ -1183,7 +1201,9 @@ pub fn run(
             && shared.family.lock().iter().all(|c| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished()))
     };
     while !over() {
+        let mut typed = false;
         while let Some(c) = keys.as_mut().and_then(|k| k()) {
+            typed = true;
             match c {
                 '\x1b' | '\x03' => shared.kill.store(true, Ordering::Release),
                 '\x04' => {
@@ -1208,12 +1228,17 @@ pub fn run(
                 }
             }
         }
+        if typed {
+            task::wake(key(&shared.input)); // also for kill and the end of input
+        }
         let request = shared.request.lock().take();
         if let Some(request) = request {
             let response = serve(request);
             *shared.response.lock() = Some(response);
+            task::wake(key(&shared.response));
+            continue; // the next request may follow at once
         }
-        task::sleep(1);
+        task::wait(key(&shared.request), 1);
     }
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);

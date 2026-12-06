@@ -121,6 +121,7 @@ impl Frame {
 }
 
 const YIELD_VECTOR: u32 = 0x81;
+const WAKE_VECTOR: u32 = 0x82; // IPI: look for runnable threads
 const SYSCALL_VECTOR: u32 = 0x80; // only made by the syscall entry
 const USER_CODE: u64 = 0x33; // as on Linux
 const USER_DATA: u64 = 0x2B;
@@ -259,7 +260,7 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
     }
-    if vector == TIMER_VECTOR {
+    if vector == TIMER_VECTOR || vector == WAKE_VECTOR {
         if from_user {
             crate::process::killed();
         }
@@ -400,6 +401,11 @@ fn send_ipi(destination: u32, command: u32) {
             core::hint::spin_loop();
         }
     }
+}
+
+/// Wakes the idle CPUs so that they pick up a thread that has become runnable.
+pub fn wake_others() {
+    send_ipi(0, 0xC4000 | WAKE_VECTOR); // fixed, all excluding self
 }
 
 fn wait_us(microseconds: u64) {

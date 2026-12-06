@@ -146,6 +146,12 @@ fn main() {
             time("getpid (no lock)", Box::new(|| { unsafe { getpid() }; }));
             time("sched_yield (no lock)", Box::new(|| { unsafe { sched_yield() }; }));
             time("fstat (process lock)", Box::new(move || { unsafe { fstat(1, stat.as_mut_ptr().cast()) }; }));
+            let reads = 100u32;
+            let start = std::time::Instant::now();
+            for _ in 0..reads {
+                std::fs::read("hello.txt").unwrap();
+            }
+            println!("bench: open+read+close of a file {} us", start.elapsed().as_micros() / reads as u128);
         }
         Some("threads") => {
             use std::sync::{Arc, Mutex, mpsc};
