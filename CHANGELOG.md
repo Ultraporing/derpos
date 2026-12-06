@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- First Windows programs: `run program.exe` loads a 64-bit PE executable (base relocations, imports) and runs it with a small part of kernel32 (`GetStdHandle`, `WriteFile`, `ReadFile`, `CreateFileA`, `CloseHandle`, `GetFileSize`, `GetCommandLineA`, `VirtualAlloc`, `HeapAlloc`, `ExitProcess`, ...). A function that is missing ends the program with its name. `user-win` holds a test program (no C runtime) that behaves the same on real Windows and on DerpOS
 - Desktop: `run program args` in a terminal window runs on a thread of its own and reads that terminal's keys, so several terminals can each run a program (an interactive `sh`, a long `sleep`) while the others stay usable. Programs with `|`, `>` or `&` and all other commands still run one at a time. The title label shows `0.13` in full
 
 ## 0.13.0
