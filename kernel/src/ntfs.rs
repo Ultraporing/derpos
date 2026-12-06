@@ -37,7 +37,9 @@ const REC_ROOT: u64 = 5;
 const REF_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 const SPARSE: u64 = u64::MAX;
 const MAX_RUNS: usize = 1 << 20;
-const MAX_FILE: u64 = 32 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 const MAX_ATTR_LIST: u64 = 4 << 20;
 const MAX_DEPTH: u32 = 16;
 
@@ -1477,8 +1479,8 @@ impl FileSystem for Ntfs {
         {
             return Err(COMPRESSED);
         }
-        if data.size > MAX_FILE {
-            return Err("file too large (limit 32 MiB)");
+        if data.size > max_file() {
+            return Err("file too large");
         }
         let mut out = alloc::vec![0; data.size as usize];
         self.read_attr(&data, 0, &mut out)?;

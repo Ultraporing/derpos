@@ -7,7 +7,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MAX_FILE: u64 = 32 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 const READ_ONLY: u8 = 0x01;
 const VOLUME_LABEL: u8 = 0x08;
 const DIRECTORY: u8 = 0x10;
@@ -539,8 +541,8 @@ impl FileSystem for Fat32 {
         if e.attr & DIRECTORY != 0 {
             return Err("is a directory");
         }
-        if e.size as u64 > MAX_FILE {
-            return Err("file too large (limit 32 MiB)");
+        if e.size as u64 > max_file() {
+            return Err("file too large");
         }
         let bytes = self.spc as usize * 512;
         let count = (e.size as usize).div_ceil(bytes);

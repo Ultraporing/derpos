@@ -12,7 +12,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 const BAD: &str = "damaged HFS+ filesystem";
 const ROOT: u32 = 2;
 const CATALOG_ID: u32 = 4;
@@ -305,10 +307,10 @@ impl FileSystem for Hfs {
         if entry.compressed {
             return Err("compressed (decmpfs) file: not supported");
         }
-        if entry.size > MAX_FILE {
+        if entry.size > max_file() {
             return Err("file too big for DerpOS (64 MiB)");
         }
-        self.data(&entry, MAX_FILE)
+        self.data(&entry, max_file())
     }
 }
 

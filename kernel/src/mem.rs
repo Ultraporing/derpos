@@ -202,6 +202,12 @@ pub fn reclaim_boot_services(map: &[u8], descriptor_size: usize) {
     add_regions(map, descriptor_size, &[BOOT_SERVICES_CODE, BOOT_SERVICES_DATA]);
 }
 
+/// The biggest file a driver reads whole: a quarter of the memory, between 32 and 512 MiB (a Windows registry hive
+/// is up to some hundred MiB, a VM disk is not read whole).
+pub fn file_limit() -> u64 {
+    ((stats().1 / 4) as u64).clamp(32 << 20, 512 << 20)
+}
+
 /// (free bytes, total bytes)
 pub fn stats() -> (usize, usize) {
     let heap = HEAP.lock();

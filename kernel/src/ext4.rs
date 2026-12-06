@@ -10,7 +10,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MAX_FILE: u64 = 32 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 const MAX_DIR: u64 = 8 * 1024 * 1024;
 
 // incompat features
@@ -200,7 +202,7 @@ impl Ext4 {
             return Err("inline-data files not supported yet");
         }
         if inode.size > limit {
-            return Err("file too large (limit 32 MiB)");
+            return Err("file too large");
         }
         let mut r = Reader { data: alloc::vec![0; inode.size as usize], blocks_left: 100_000 };
         if inode.flags & EXTENTS != 0 {
@@ -283,7 +285,7 @@ impl FileSystem for Ext4 {
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         let inode = self.lookup(path)?;
         match inode.mode & TYPE_MASK {
-            TYPE_FILE => self.content(&inode, MAX_FILE),
+            TYPE_FILE => self.content(&inode, max_file()),
             TYPE_DIR => Err("is a directory"),
             TYPE_LINK => Err("is a symbolic link (not followed yet)"),
             _ => Err("not a regular file"),
