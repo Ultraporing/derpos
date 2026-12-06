@@ -8,7 +8,8 @@
 Workflow:
 1. `git switch -c feature/<name> development`
 2. Small commits that build; only files that belong to the topic.
-3. Test: `kernel\build.bat`, then `python -I tools/regress.py build-rs <empty dir> [image]`
+3. Test: `kernel\build.bat`, then `python -I tools/regress.py - - [image]` (build-rs of this checkout, work dir `.regress/<branch>`, free ports: runs of different
+   branches or worktrees do not disturb each other)
    plus the feature's own tests.
 4. `git push -u origin feature/<name>` (GitHub Actions does not run for topic branches: the local
    `tools/regress.py` run in step 3 is the test, so it must pass before anyone pushes, agents included)
@@ -17,6 +18,10 @@ Workflow:
 6. Delete the merged branch.
 
 Published history is never rewritten (no force push).
+
+Files stay inside the project folder: scratch files, logs, test images and work directories go to `.scratch/` and
+`.regress/` (both in `.gitignore`), never to the user's profile, `C:` or a system temp directory. `tools/regress.py`
+points TEMP there itself.
 
 Parallel work (people or agents): each works in a separate copy or `git worktree`.
 Shared files (`main.rs`, `files.rs`, `shell.rs`, `ROADMAP.md`) are wired up at merge time.

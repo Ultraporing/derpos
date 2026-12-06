@@ -1,17 +1,57 @@
 """Regression test: boots a build in QEMU and checks shell output.
 
-    python -I tools/regress.py <build dir> <empty work dir> [linuxwin.img]
+    python -I tools/regress.py [build dir] [work dir] [linuxwin.img]
 
-The optional image is a disk made by real Linux tools (NTFS p1, ext4 p2).
-QEMU_DIR and PORT can be overridden. Everything runs headless.
+"-" stands for the default of a position. The build dir defaults to build-rs of this checkout, the work dir to .regress/<branch> (cleared at the start, so
+every branch or git worktree has its own and several runs can go on side by side). The optional image is a disk made
+by real Linux tools (NTFS p1, ext4 p2). QEMU_DIR can be overridden. Ports are chosen free, nothing is shared.
+Everything runs headless.
 """
 import functools, http.server, os, struct, shutil, socket, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-build, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+# nothing is written outside the project: temporary files of this run and its children go to .scratch/tmp
+_tmp = os.path.join(root, ".scratch", "tmp")
+os.makedirs(_tmp, exist_ok=True)
+os.environ["TEMP"] = os.environ["TMP"] = os.environ["TMPDIR"] = _tmp
+
+
+def free_port():
+    """A TCP port p where p and p + 1 are free (the driver uses a pair: serial and monitor)."""
+    for _ in range(200):
+        a = socket.socket()
+        a.bind(("127.0.0.1", 0))
+        p = a.getsockname()[1]
+        b = socket.socket()
+        try:
+            b.bind(("127.0.0.1", p + 1))
+            return p
+        except OSError:
+            continue
+        finally:
+            a.close()
+            b.close()
+    raise SystemExit("no free port")
+
+
+def branch_name():
+    try:
+        out = subprocess.run(["git", "-C", root, "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+    except OSError:
+        out = ""
+    return "".join(c if c.isalnum() or c in "-_" else "-" for c in out) or "detached"
+
+
+build = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] != "-" else os.path.join(root, "build-rs")
+if len(sys.argv) > 2 and sys.argv[2] != "-":
+    work = os.path.abspath(sys.argv[2])
+else:
+    work = os.path.join(root, ".regress", branch_name())
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
 image = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else None
 qemu = os.environ.get("QEMU_DIR", r"F:\qemu")
-port = int(os.environ.get("PORT", "45700"))
+port = int(os.environ.get("PORT", "0")) or free_port()
 mkdisk = os.path.join(root, "tools", "mkdisk.py")
 failures = []
 
@@ -348,14 +388,14 @@ bwork = os.path.join(work, "bgdesk")
 shutil.rmtree(bwork, ignore_errors=True)
 os.makedirs(bwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf ls / &", "wait:3", "type:ps", "wait:1", "expect:HELLO.TXT", "expect:[1] musl.elf finished", "expect:done (0)"],
                    capture_output=True, text=True, timeout=240)
 check("background program from the desktop terminal", r.returncode == 0)
 shutil.rmtree(bwork, ignore_errors=True)
 os.makedirs(bwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "type:gui", "wait:2", "type:echo first", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
                     "type:echo second", "wait:1", "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again"],
                    capture_output=True, text=True, timeout=240)
@@ -366,7 +406,7 @@ lwork = os.path.join(work, "gui-launch")
 shutil.rmtree(lwork, ignore_errors=True)
 os.makedirs(lwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", lwork, "--disk", udisk, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46102",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1", "type:gui", "wait:2", "move:850,390", "click", "wait:1", "click", "wait:3", "expect:Hello from Rust std on Windows"],
                    capture_output=True, text=True, timeout=240)
 check("desktop: opening a program in the file browser runs it", r.returncode == 0)
@@ -374,7 +414,7 @@ gwork = os.path.join(work, "gui-win")
 shutil.rmtree(gwork, ignore_errors=True)
 os.makedirs(gwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", gwork, "--disk", udisk, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46101",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gui", "wait:3", "move:200,194", "click", "wait:1", "move:150,246", "click", "wait:1", "type:hi", "wait:1", "move:160,270", "click", "wait:1", "move:400,130", "click", "wait:1", "type:q", "wait:2",
                     "expect:buttons 1 edit \"hi\" checked 1"],
                    capture_output=True, text=True, timeout=240)
@@ -400,7 +440,7 @@ check("mount explains an unsupported volume", "APFS" in od[2] and "not supported
 shutil.rmtree(bwork, ignore_errors=True)
 os.makedirs(bwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 2 &", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
                     "type:echo second", "wait:4", "expect:second", "expect:[1] musl.elf finished"],
                    capture_output=True, text=True, timeout=240)
@@ -408,7 +448,7 @@ check("desktop: background output with a second terminal open", r.returncode == 
 shutil.rmtree(bwork, ignore_errors=True)
 os.makedirs(bwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 25", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
                     "type:echo second", "wait:2", "expect:second", "wait:25", "expect:awake", "type:echo done", "wait:1", "expect:done"],
                    capture_output=True, text=True, timeout=240)
@@ -416,7 +456,7 @@ check("desktop: a program in one terminal does not block another", r.returncode 
 shutil.rmtree(bwork, ignore_errors=True)
 os.makedirs(bwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "type:gui", "wait:2", "type:help", "wait:1", "move:683,443", "down", "move:900,650", "move:1000,720", "up", "wait:1",
                     "type:echo after resizing", "wait:1", "expect:after resizing"],
                    capture_output=True, text=True, timeout=240)
@@ -425,7 +465,7 @@ check("desktop: terminal window can be resized", r.returncode == 0)
 shutil.rmtree(bwork, ignore_errors=True)
 os.makedirs(bwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1 -w", "cmd:write note.txt hello", "cmd:mkdir box", "type:gui", "wait:2",
                     "move:850,228", "down", "move:850,200", "move:850,174", "up", "wait:1", "key:esc", "wait:1",
                     "cmd:cat /box/note.txt", "expect:hello", "cmd:ls /", "expect:box"],
@@ -444,7 +484,7 @@ dwork = os.path.join(work, "editor")
 shutil.rmtree(dwork, ignore_errors=True)
 os.makedirs(dwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", dwork, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1", "click", "wait:1",
                     "key:end", "key:shift-1", "key:home", "key:a", "key:b", "key:ctrl-s", "wait:1", "key:esc", "wait:1", "cmd:cat note.txt", "expect:abhello!"],
                    capture_output=True, text=True, timeout=240)
@@ -453,7 +493,7 @@ check("desktop editor edits and saves a file", r.returncode == 0)
 shutil.rmtree(dwork, ignore_errors=True)
 os.makedirs(dwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", dwork, "--efi",
-                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", str(free_port()),
                     "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1",
                     "move:1032,153", "click", "wait:1", "key:x", "key:ret", "wait:1", "key:esc", "wait:1", "cmd:cat note.txtx", "expect:hello", "cmd:ls", "expect:note.txtx"],
                    capture_output=True, text=True, timeout=240)
