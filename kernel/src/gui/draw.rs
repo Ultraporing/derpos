@@ -1,9 +1,8 @@
 //! Double-buffered drawing: everything is composed in RAM, then only the pixels
-//! that changed are written to video memory. Colors are 0xRRGGBB, text CP437.
+//! that changed are written to video memory. Colors are 0xRRGGBB, text Unicode.
 
+use crate::text;
 use alloc::vec::Vec;
-
-static FONT: &[u8; 4096] = include_bytes!("../font8x16.bin");
 
 pub const BLACK: u32 = 0;
 pub const WHITE: u32 = 0xFFFFFF;
@@ -81,35 +80,45 @@ impl Canvas {
         }
     }
 
-    /// CP437 text with transparent background, cut off after `max` characters.
-    pub fn text(&mut self, x: i32, y: i32, text: impl IntoIterator<Item = u8>, max: i32, color: u32) {
-        for (n, c) in text.into_iter().take(max.max(0) as usize).enumerate() {
-            let x = x + n as i32 * 8;
+    /// Text with transparent background, cut off after `max` columns.
+    pub fn text(&mut self, x: i32, y: i32, text: impl IntoIterator<Item = char>, max: i32, color: u32) {
+        let mut column = 0;
+        for c in text {
+            let g = text::glyph(c);
+            if column + g.cells as i32 > max {
+                break;
+            }
+            // a combining mark goes over what is left of the pen
+            if g.cells == 0 && column == 0 {
+                continue;
+            }
+            let left = x + column * 8 - if g.cells == 0 { g.shift as i32 } else { 0 };
+            let width = if g.cells == 0 { g.width() } else { g.cells * 8 };
             for row in 0..16 {
-                let bits = FONT[c as usize * 16 + row];
-                for column in 0..8 {
-                    if bits & (0x80 >> column) != 0 {
-                        self.pixel(x + column, y + row as i32, color);
+                for dx in 0..width {
+                    if g.pixel(dx, row) {
+                        self.pixel(left + dx as i32, y + row as i32, color);
                     }
                 }
             }
+            column += g.cells as i32;
         }
     }
 
-    /// UTF-8 text (file names, labels).
+    /// A string (file names, labels).
     pub fn label(&mut self, x: i32, y: i32, text: &str, max: i32, color: u32) {
-        self.text(x, y, text.chars().map(crate::text::to_cp437), max, color);
+        self.text(x, y, text.chars(), max, color);
     }
 
     pub fn button(&mut self, r: Rect, text: &str, color: u32) {
         self.fill(r, color);
         self.frame(r, 0x404040);
-        let length = (text.chars().count() as i32).min((r.w - 4) / 8);
+        let length = (text::columns(text) as i32).min((r.w - 4) / 8);
         self.label(r.x + (r.w - length * 8) / 2, r.y + (r.h - 16) / 2, text, length, BLACK);
     }
 
-    /// A button showing one CP437 character (arrows).
-    pub fn glyph_button(&mut self, r: Rect, glyph: u8) {
+    /// A button showing one narrow character (arrows).
+    pub fn glyph_button(&mut self, r: Rect, glyph: char) {
         self.button(r, "", 0xF0F0F0);
         self.text(r.x + (r.w - 8) / 2, r.y + (r.h - 16) / 2, [glyph], 1, BLACK);
     }

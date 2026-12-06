@@ -4,7 +4,7 @@ use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{console, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, text};
+use crate::{console, derpfs, exfat, ext4, fat32, ntfs, pci, print, println};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -27,7 +27,7 @@ pub struct Files {
 
 /// Cuts the next word, or a "quoted string", off `rest`.
 fn word<'a>(rest: &mut &'a str) -> &'a str {
-    let s = rest.trim_start();
+    let s = rest.trim_start_matches([' ', '\t']); // other spaces may start a name
     let (stop, s) = match s.strip_prefix('"') {
         Some(inner) => ('"', inner),
         None => (' ', s),
@@ -182,8 +182,8 @@ impl Files {
                 let path = self.absolute(word(&mut args));
                 let data = self.fs()?.read_file(&path)?;
                 for c in String::from_utf8_lossy(&data).chars() {
-                    if c == '\n' || c >= ' ' {
-                        console::put(text::to_cp437(c));
+                    if c == '\n' || !c.is_control() {
+                        console::put(c);
                     }
                 }
                 if data.last().is_some_and(|&b| b != b'\n') {

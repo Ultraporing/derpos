@@ -1,11 +1,10 @@
 //! Framebuffer text console, mirrored to COM1. Draws into a RAM shadow buffer
-//! (once the heap exists) so video memory is never read. Text is CP437.
+//! (once the heap exists) so video memory is never read. Text is Unicode.
 
 use crate::sync::Lock;
+use crate::text::{self, Glyph};
 use alloc::vec::Vec;
 use core::fmt;
-
-static FONT: &[u8; 4096] = include_bytes!("font8x16.bin");
 
 pub const LIGHT_GREY: u32 = 0xAAAAAA;
 pub const LIGHT_GREEN: u32 = 0x55FF55;
@@ -14,6 +13,7 @@ pub const BLUE: u32 = 0x0000AA;
 pub const RED: u32 = 0xAA0000;
 pub const BLACK: u32 = 0;
 const CAPTURE_LIMIT: usize = 64 * 1024;
+const MAX_ROWS: usize = 256;
 
 pub struct Console {
     fb: *mut u32,
@@ -24,10 +24,12 @@ pub struct Console {
     shadow: Vec<u32>,
     cx: usize,
     cy: usize,
+    /// Where each wrapped row ended: one short if a wide character did not fit.
+    row_end: [u16; MAX_ROWS],
     fg: u32,
     bg: u32,
     /// While the desktop runs: output is collected here instead of drawn.
-    capture: Option<Vec<u8>>,
+    capture: Option<Vec<char>>,
 }
 
 unsafe impl Send for Console {}
@@ -41,6 +43,7 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     shadow: Vec::new(),
     cx: 0,
     cy: 0,
+    row_end: [0; MAX_ROWS],
     fg: LIGHT_GREY,
     bg: BLACK,
     capture: None,
@@ -68,17 +71,48 @@ impl Console {
         }
     }
 
-    fn glyph(&mut self, c: u8, underline: bool) {
+    /// Draws a character cell by cell at the cursor.
+    fn draw(&mut self, g: &Glyph, underline: bool) {
         let (fg, bg) = (self.pixel(self.fg), self.pixel(self.bg));
         let (x0, y0) = (self.cx * 8, self.cy * 16);
         for y in 0..16 {
-            let mut bits = FONT[c as usize * 16 + y];
-            if underline && y >= 14 {
-                bits = 0xFF;
+            for x in 0..g.cells * 8 {
+                let set = (underline && y >= 14) || g.pixel(x, y);
+                self.set(x0 + x, y0 + y, if set { fg } else { bg });
             }
-            for x in 0..8 {
-                self.set(x0 + x, y0 + y, if bits & (0x80 >> x) != 0 { fg } else { bg });
+        }
+    }
+
+    fn blank(&mut self, underline: bool) {
+        self.draw(&text::glyph(' '), underline);
+    }
+
+    /// Adds a combining mark to the character left of the cursor.
+    fn overlay(&mut self, g: &Glyph) {
+        let (end, row) = if self.cx > 0 {
+            (self.cx * 8, self.cy)
+        } else if self.cy > 0 {
+            (self.end_of_row(self.cy - 1) * 8, self.cy - 1)
+        } else {
+            return;
+        };
+        let fg = self.pixel(self.fg);
+        for y in 0..16 {
+            for x in 0..g.width() {
+                let Some(at) = (end + x).checked_sub(g.shift) else { continue };
+                if g.pixel(x, y) && at < self.width {
+                    self.set(at, row * 16 + y, fg);
+                }
             }
+        }
+    }
+
+    /// Columns used in a row the cursor has left.
+    fn end_of_row(&self, row: usize) -> usize {
+        let columns = self.width / 8;
+        match self.row_end.get(row) {
+            Some(&n) if n > 0 => (n as usize).min(columns),
+            _ => columns,
         }
     }
 
@@ -89,6 +123,9 @@ impl Console {
     }
 
     fn newline(&mut self) {
+        if let Some(end) = self.row_end.get_mut(self.cy) {
+            *end = self.cx as u16;
+        }
         self.cx = 0;
         self.cy += 1;
         let rows = self.height / 16;
@@ -103,12 +140,13 @@ impl Console {
             return;
         }
         self.shadow.copy_within(line..rows * line, 0);
+        self.row_end.copy_within(1.., 0);
         let kept = (rows - 1) * line;
         unsafe { core::ptr::copy_nonoverlapping(self.shadow.as_ptr(), self.fb, kept) }
         self.fill((rows - 1) * 16, rows * 16);
     }
 
-    fn collect(&mut self, c: u8) -> bool {
+    fn collect(&mut self, c: char) -> bool {
         let Some(capture) = &mut self.capture else { return false };
         if capture.len() >= CAPTURE_LIMIT {
             capture.drain(..CAPTURE_LIMIT / 2); // only the newest output matters
@@ -118,57 +156,71 @@ impl Console {
     }
 
     pub fn clear(&mut self) {
-        if self.collect(0x0C) {
+        if self.collect('\x0C') {
             return;
         }
         self.cx = 0;
         self.cy = 0;
         if !self.fb.is_null() {
             self.fill(0, self.height);
-            self.glyph(b' ', true);
+            self.blank(true);
         }
     }
 
-    pub fn put(&mut self, c: u8) {
-        if c == b'\n' {
-            crate::serial::put(b'\r');
-        }
-        crate::serial::put(c);
-        if c == 8 {
-            crate::serial::put(b' ');
-            crate::serial::put(8);
+    /// Prints one character. '\x08' erases one column.
+    pub fn put(&mut self, c: char) {
+        let c = match c {
+            '\n' | '\x08' => c,
+            '\t' => ' ',
+            '\r' => return,
+            c if c.is_control() => '\u{FFFD}',
+            c => c,
+        };
+        match c {
+            '\n' => {
+                crate::serial::put(b'\r');
+                crate::serial::put(b'\n');
+            }
+            '\x08' => [8, b' ', 8].into_iter().for_each(crate::serial::put),
+            c => crate::serial::put_char(c),
         }
         if self.collect(c) || self.fb.is_null() {
             return;
         }
-        self.glyph(b' ', false); // remove cursor
+        self.blank(false); // remove cursor
         match c {
-            b'\n' => self.newline(),
-            8 => {
+            '\n' => self.newline(),
+            '\x08' => {
                 if self.cx > 0 {
                     self.cx -= 1;
                 } else if self.cy > 0 {
                     self.cy -= 1;
-                    self.cx = self.width / 8 - 1;
+                    self.cx = self.end_of_row(self.cy).saturating_sub(1);
                 }
             }
             _ => {
-                self.glyph(c, false);
-                self.cx += 1;
-                if self.cx >= self.width / 8 {
-                    self.newline();
+                let g = text::glyph(c);
+                if g.cells == 0 {
+                    self.overlay(&g);
+                } else {
+                    if self.cx + g.cells > self.width / 8 {
+                        self.newline(); // a wide character in the last column
+                    }
+                    self.draw(&g, false);
+                    self.cx += g.cells;
+                    if self.cx >= self.width / 8 {
+                        self.newline();
+                    }
                 }
             }
         }
-        self.glyph(b' ', true);
+        self.blank(true);
     }
 }
 
 impl fmt::Write for Console {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        for c in s.chars() {
-            self.put(crate::text::to_cp437(c));
-        }
+        s.chars().for_each(|c| self.put(c));
         Ok(())
     }
 }
@@ -213,8 +265,8 @@ pub fn start_capture() {
     CONSOLE.lock().capture = Some(Vec::new());
 }
 
-/// Output since the last call, CP437; 0x0C means "clear".
-pub fn take_capture() -> Vec<u8> {
+/// Output since the last call; '\x0C' means "clear".
+pub fn take_capture() -> Vec<char> {
     CONSOLE.lock().capture.as_mut().map(core::mem::take).unwrap_or_default()
 }
 
@@ -225,8 +277,13 @@ pub fn end_capture() {
     c.restore();
 }
 
-pub fn put(byte: u8) {
-    CONSOLE.lock().put(byte);
+pub fn put(c: char) {
+    CONSOLE.lock().put(c);
+}
+
+/// Erases a character that took `cells` columns.
+pub fn erase(cells: usize) {
+    (0..cells).for_each(|_| put('\x08'));
 }
 
 #[macro_export]

@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-12-06
+- Unicode (UTF-8) everywhere with GNU Unifont; serial input and output are UTF-8
 - Secure Boot: signing tool, SBAT section, `secureboot` command, QEMU test,
   [documentation](docs/secureboot.md)
 
