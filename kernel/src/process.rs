@@ -17,7 +17,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 
 const PAGE: u64 = 4096;
 /// The user window: 1 GiB in PML4 slot 255.
@@ -126,6 +126,7 @@ pub struct Process {
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
     own: Arc<Own>,
+    handlers: [SigAction; 65], // by signal number
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -139,6 +140,7 @@ struct Shared {
     input_end: AtomicBool,
     asking: AtomicBool,         // one request at a time, from any process
     family: Lock<Vec<Child>>,   // everything started with fork
+    table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
 }
 
 /// What belongs to one process (the first and the ones made by fork).
@@ -148,8 +150,26 @@ struct Own {
     busy: AtomicBool,           // the process is inside a system call: one thread at a time
     exiting: AtomicBool,        // the whole process is ending
     live: AtomicU32,            // threads that have not ended
+    pending: AtomicU64,         // signals sent, not yet delivered (bit n-1 is signal n)
+    blocked: AtomicU64,
     threads: Lock<Vec<task::Handle>>, // all but the first
 }
+
+/// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
+#[derive(Clone, Copy, Default)]
+struct SigAction {
+    handler: u64, // 0 default, 1 ignore, else the function
+    flags: u64,
+    restorer: u64,
+    mask: u64,
+}
+
+const SA_NODEFER: u64 = 0x4000_0000;
+const SA_RESETHAND: u64 = 0x8000_0000;
+/// Signals that cannot be caught, blocked or ignored: SIGKILL and SIGSTOP.
+const UNCATCHABLE: u64 = 1 << 8 | 1 << 18;
+/// Words of a saved context on the user stack: 15 registers, rip, rsp, rflags, old mask.
+const CONTEXT_WORDS: u64 = 19;
 
 /// The address of something, as the key threads wait and wake each other by.
 fn key<T>(x: &T) -> usize {
@@ -191,6 +211,7 @@ static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());
 const EAGAIN: i64 = -11;
 const ECHILD: i64 = -10;
 const EPIPE: i64 = -32;
+const ESRCH: i64 = -3;
 const ENOEXEC: i64 = -8;
 const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
@@ -214,6 +235,7 @@ impl Process {
             stdio: [None, None, None],
             shared: Arc::default(),
             own: Arc::default(),
+            handlers: [SigAction::default(); 65],
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
@@ -579,6 +601,96 @@ impl Process {
     }
 
     /// Standard input: waits for a line typed in the terminal.
+    /// Must a waiting system call give up: the program is being killed or ended, or a signal is waiting.
+    fn interrupted(&self) -> bool {
+        self.shared.kill.load(Ordering::Acquire)
+            || self.own.exiting.load(Ordering::Acquire)
+            || self.own.pending.load(Ordering::Acquire) & !self.own.blocked.load(Ordering::Acquire) != 0
+    }
+
+    /// rt_sigaction.
+    fn sigaction(&mut self, signal: u64, new: u64, old: u64) -> i64 {
+        if !(1..=64).contains(&signal) || (new != 0 && UNCATCHABLE >> (signal - 1) & 1 != 0) {
+            return EINVAL;
+        }
+        let current = self.handlers[signal as usize];
+        if old != 0 {
+            if !self.accessible(old, 32, true) {
+                return EFAULT;
+            }
+            unsafe { (old as *mut SigAction).write_unaligned(current) }
+        }
+        if new != 0 {
+            if !self.accessible(new, 32, false) {
+                return EFAULT;
+            }
+            self.handlers[signal as usize] = unsafe { (new as *const SigAction).read_unaligned() };
+        }
+        0
+    }
+
+    /// rt_sigprocmask: how 0 blocks, 1 unblocks, 2 sets.
+    fn sigprocmask(&mut self, how: u64, set: u64, old: u64) -> i64 {
+        let blocked = self.own.blocked.load(Ordering::Acquire);
+        if old != 0 {
+            if !self.accessible(old, 8, true) {
+                return EFAULT;
+            }
+            unsafe { (old as *mut u64).write_unaligned(blocked) }
+        }
+        if set != 0 {
+            if !self.accessible(set, 8, false) {
+                return EFAULT;
+            }
+            let set = unsafe { (set as *const u64).read_unaligned() } & !UNCATCHABLE;
+            let new = match how {
+                0 => blocked | set,
+                1 => blocked & !set,
+                2 => set,
+                _ => return EINVAL,
+            };
+            self.own.blocked.store(new, Ordering::Release);
+        }
+        0
+    }
+
+    /// kill, tkill and tgkill: the signal is queued for the process.
+    fn send_signal(&self, pid: i64, signal: u64) -> i64 {
+        if signal > 64 {
+            return EINVAL;
+        }
+        let target = if pid <= 0 || pid as u32 == self.id {
+            Some(self.own.clone())
+        } else {
+            self.shared.table.lock().iter().find(|(id, _)| *id == pid as u32).map(|(_, own)| own.clone())
+        };
+        match target {
+            Some(own) if own.live.load(Ordering::Acquire) != 0 => {
+                if signal != 0 {
+                    own.pending.fetch_or(1 << (signal - 1), Ordering::AcqRel);
+                }
+                0
+            }
+            _ => ESRCH,
+        }
+    }
+
+    /// rt_sigreturn: back to what the signal interrupted. Returns the old rax.
+    fn sigreturn(&mut self, frame: &mut Frame) -> i64 {
+        let at = frame.rsp;
+        if !self.accessible(at, CONTEXT_WORDS * 8, false) {
+            end(139);
+            return 0;
+        }
+        let words: [u64; CONTEXT_WORDS as usize] = unsafe { (at as *const [u64; CONTEXT_WORDS as usize]).read_unaligned() };
+        frame.saved.copy_from_slice(&words[..15]);
+        frame.rip = words[15];
+        frame.rsp = words[16];
+        frame.rflags = words[17] & 0xCD5 | 0x202; // only the flags a program owns
+        self.own.blocked.store(words[18] & !UNCATCHABLE, Ordering::Release);
+        words[0..15][14] as i64
+    }
+
     /// Lets the other threads of the program run for a moment.
     fn sleep_unlocked(&self, key: usize) {
         self.own.unlock();
@@ -640,7 +752,7 @@ impl Process {
             if FUTEX.lock().iter().any(|w| w.ticket == ticket && w.woken) {
                 break 0;
             }
-            if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+            if self.interrupted() {
                 break EINTR;
             }
             if deadline.is_some_and(|d| cpu::ticks() >= d) {
@@ -659,7 +771,7 @@ impl Process {
             self.files.clear();
             self.stdio = [None, None, None];
         }
-        if group || last {
+        if group || (last && !self.own.exiting.load(Ordering::Acquire)) {
             self.own.exit_code.store(code, Ordering::Release);
         }
         if group {
@@ -741,12 +853,15 @@ impl Process {
         (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
+        child.handlers = self.handlers;
+        child.own.blocked.store(self.own.blocked.load(Ordering::Acquire), Ordering::Release);
         child.shared = self.shared.clone();
         child.own.live.store(1, Ordering::Release);
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;
         let (handle, _) = task::spawn_thread(frame.thread_copy(if stack != 0 { stack } else { frame.rsp }),
                                               child.root, pointer, task::fs_base(), 0);
+        self.shared.table.lock().push((id, own.clone()));
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
         id as i64
     }
@@ -779,6 +894,11 @@ impl Process {
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
+        for action in self.handlers.iter_mut() {
+            if action.handler != 1 {
+                *action = SigAction::default(); // caught signals go back to the default
+            }
+        }
         task::set_root(self.root); // before the old pages are freed
         task::set_fs_base(0);
         frame.saved = [0; 15];
@@ -809,8 +929,7 @@ impl Process {
             if let Some((id, code)) = found {
                 if status != 0 && self.accessible(status, 4, true) {
                     let value: u32 = match code {
-                        139 => 11, // killed by SIGSEGV
-                        130 => 2,
+                        129..=192 => code as u32 - 128, // ended by that signal
                         _ => (code as u32 & 0xFF) << 8,
                     };
                     unsafe { (status as *mut u32).write_unaligned(value) }
@@ -823,7 +942,7 @@ impl Process {
             if options & 1 != 0 {
                 return 0;
             }
-            if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+            if self.interrupted() {
                 return EINTR;
             }
             self.sleep_unlocked(key(&self.shared.family));
@@ -930,7 +1049,7 @@ impl Process {
                 }
                 return data.len() as i64;
             }
-            if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+            if self.interrupted() {
                 return EINTR;
             }
             self.sleep_unlocked(key(&*end.pipe));
@@ -959,7 +1078,7 @@ impl Process {
             }
             task::wake(key(&*end.pipe));
             if done < data.len() {
-                if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+                if self.interrupted() {
                     return EINTR;
                 }
                 self.sleep_unlocked(key(&*end.pipe));
@@ -1192,6 +1311,7 @@ pub fn run(
     // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
     own.live.store(1, Ordering::Release);
+    shared.table.lock().push((process.id, own.clone()));
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
@@ -1240,6 +1360,7 @@ pub fn run(
         }
         task::wait(key(&shared.request), 1);
     }
+    shared.table.lock().clear();
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);
     Ok(own.exit_code.load(Ordering::Acquire))
@@ -1254,8 +1375,7 @@ fn current() -> Option<&'static mut Process> {
 /// Ends the running user thread. Interrupts must be off; the caller switches.
 fn end(code: i32) {
     if let Some(p) = current() {
-        p.own.exit_code.store(code, Ordering::Release);
-        p.own.exiting.store(true, Ordering::Release); // the other threads follow
+        p.thread_exit(true, code); // counts the thread, closes the files, wakes wait4
     }
     task::exit_user();
 }
@@ -1268,23 +1388,79 @@ pub fn fault(frame: &Frame, address: u64) {
 }
 
 /// Called before returning to user mode: true if the thread was ended instead.
-pub fn killed() -> bool {
-    killed_for(current().as_deref())
+pub fn killed(frame: &mut Frame) -> bool {
+    killed_for(current(), frame)
 }
 
 /// The same for a caller that already has its process: the scheduler is not
 /// asked again, which on every system call would be a lock shared by all CPUs.
-fn killed_for(process: Option<&Process>) -> bool {
+fn killed_for(process: Option<&mut Process>, frame: &mut Frame) -> bool {
     let Some(p) = process else { return false };
     if p.shared.kill.load(Ordering::Acquire) {
         end(130);
         return true;
     }
     if p.own.exiting.load(Ordering::Acquire) {
-        task::exit_user(); // another thread ended the program
+        p.thread_exit(false, 0); // another thread ended the program
+        task::exit_user();
         return true;
     }
-    false
+    deliver(p, frame)
+}
+
+/// Runs the first waiting signal: ignores it, ends the program, or sends the
+/// thread into its handler (the context is kept on the user stack for sigreturn).
+fn deliver(p: &mut Process, frame: &mut Frame) -> bool {
+    loop {
+        let ready = p.own.pending.load(Ordering::Acquire) & !p.own.blocked.load(Ordering::Acquire);
+        if ready == 0 {
+            return false;
+        }
+        let signal = ready.trailing_zeros() as u64 + 1;
+        p.own.pending.fetch_and(!(1 << (signal - 1)), Ordering::AcqRel);
+        let action = p.handlers[signal as usize];
+        match action.handler {
+            1 => continue,
+            // SIGCHLD, SIGCONT, SIGURG, SIGWINCH are ignored by default
+            0 if matches!(signal, 17 | 18 | 23 | 28) => continue,
+            0 => {
+                end(128 + signal as i32);
+                return true;
+            }
+            handler => {
+                let info = (frame.rsp.wrapping_sub(128 + 128)) & !15; // siginfo, below the red zone
+                let context = info.wrapping_sub(CONTEXT_WORDS * 8) & !15;
+                let start = context.wrapping_sub(8); // the return address: the restorer
+                if !p.accessible(start, info + 128 - start, true) {
+                    end(139);
+                    return true;
+                }
+                let mut words = [0u64; CONTEXT_WORDS as usize];
+                words[..15].copy_from_slice(&frame.saved);
+                (words[15], words[16], words[17]) = (frame.rip, frame.rsp, frame.rflags);
+                words[18] = p.own.blocked.load(Ordering::Acquire);
+                let mut siginfo = [0u64; 16];
+                siginfo[0] = signal; // si_signo
+                unsafe {
+                    (start as *mut u64).write_unaligned(action.restorer);
+                    (context as *mut [u64; CONTEXT_WORDS as usize]).write_unaligned(words);
+                    (info as *mut [u64; 16]).write_unaligned(siginfo);
+                }
+                let mut blocked = p.own.blocked.load(Ordering::Acquire) | action.mask;
+                if action.flags & SA_NODEFER == 0 {
+                    blocked |= 1 << (signal - 1);
+                }
+                p.own.blocked.store(blocked & !UNCATCHABLE, Ordering::Release);
+                if action.flags & SA_RESETHAND != 0 {
+                    p.handlers[signal as usize] = SigAction::default();
+                }
+                frame.rip = handler;
+                frame.rsp = start;
+                (frame.saved[9], frame.saved[10], frame.saved[11]) = (signal, info, context); // rdi, rsi, rdx
+                return false;
+            }
+        }
+    }
 }
 
 const ENOENT: i64 = -2;
@@ -1336,7 +1512,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
     cpu::sti();
     // These touch nothing of the process that another thread could change, so
     // threads do not wait for each other in them (futex, clocks, sleep, ids).
-    let free = matches!(number, 24 | 35 | 39 | 186 | 202 | 28 | 204 | 228 | 318 | 96 | 158 | 218);
+    let free = matches!(number, 24 | 35 | 230 | 39 | 186 | 202 | 28 | 204 | 228 | 318 | 96 | 158 | 218);
     if !free {
         own.lock();
     }
@@ -1397,7 +1573,20 @@ pub fn syscall(frame: &mut Frame) -> bool {
         10 => process.protect(a, b, c),
         11 => 0,
         // signals are never delivered, so setting them up always works
-        13 | 14 | 131 => 0,
+        131 => 0,
+        13 => process.sigaction(a, b, c),
+        14 => process.sigprocmask(a, b, c),
+        15 => process.sigreturn(frame),
+        62 => process.send_signal(a as i64, b),
+        200 => process.send_signal(process.id as i64, b),
+        234 => process.send_signal(a as i64, c),
+        // pause: until a signal comes
+        34 => {
+            while !process.interrupted() {
+                process.sleep_unlocked(key(&process.own.pending));
+            }
+            EINTR
+        }
         16 => ENOTTY,
         // uname
         63 if process.accessible(a, 390, true) => {
@@ -1468,16 +1657,17 @@ pub fn syscall(frame: &mut Frame) -> bool {
             task::yield_now();
             0
         }
-        // nanosleep
-        35 => {
-            if process.accessible(a, 16, false) {
-                let [seconds, nanoseconds] = unsafe { (a as *const [u64; 2]).read_unaligned() };
+        // nanosleep, and clock_nanosleep for a relative time
+        35 | 230 if number == 35 || b == 0 => {
+            let at = if number == 35 { a } else { c };
+            if process.accessible(at, 16, false) {
+                let [seconds, nanoseconds] = unsafe { (at as *const [u64; 2]).read_unaligned() };
                 let ticks = seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
                 let until = cpu::ticks() + ticks;
-                while cpu::ticks() < until && !process.shared.kill.load(Ordering::Acquire) && !process.own.exiting.load(Ordering::Acquire) {
+                while cpu::ticks() < until && !process.interrupted() {
                     task::sleep(1);
                 }
-                0
+                if process.interrupted() { EINTR } else { 0 }
             } else {
                 EFAULT
             }
@@ -1514,5 +1704,5 @@ pub fn syscall(frame: &mut Frame) -> bool {
     }
     cpu::cli();
     frame.saved[14] = result as u64;
-    killed_for(Some(process))
+    killed_for(Some(process), frame)
 }

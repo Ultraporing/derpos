@@ -153,6 +153,56 @@ fn main() {
             }
             println!("bench: open+read+close of a file {} us", start.elapsed().as_micros() / reads as u128);
         }
+        Some("signal") => {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static HITS: AtomicU32 = AtomicU32::new(0);
+            unsafe extern "C" {
+                fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
+                fn kill(pid: i32, number: i32) -> i32;
+                fn getpid() -> i32;
+                fn fork() -> i32;
+                fn pause() -> i32;
+                fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+                fn _exit(code: i32) -> !;
+            }
+            extern "C" fn count(_: i32) {
+                HITS.fetch_add(1, Ordering::SeqCst);
+            }
+            extern "C" fn leave(_: i32) {
+                unsafe { _exit(5) }
+            }
+            unsafe {
+                signal(10, count);
+                kill(getpid(), 10);
+                kill(getpid(), 10);
+            }
+            println!("signal: handler ran {} times", HITS.load(Ordering::SeqCst));
+            let mut status = 0;
+            let child = unsafe { fork() };
+            if child == 0 {
+                loop {
+                    unsafe { pause() };
+                }
+            }
+            unsafe {
+                kill(child, 15);
+                waitpid(child, &mut status, 0);
+            }
+            println!("signal: child ended by signal {}", status & 0x7f);
+            let second = unsafe { fork() };
+            if second == 0 {
+                unsafe { signal(12, leave) };
+                loop {
+                    unsafe { pause() };
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300)); // the child installs its handler
+            unsafe {
+                kill(second, 12);
+                waitpid(second, &mut status, 0);
+            }
+            println!("signal: handler in the child, status {}", status >> 8);
+        }
         Some("threads") => {
             use std::sync::{Arc, Mutex, mpsc};
             let total = Arc::new(Mutex::new(0u64));

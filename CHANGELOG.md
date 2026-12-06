@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- User mode: signals (sigaction, sigprocmask, kill, sigreturn, pause), handlers run on the program stack; a crashed or killed child is now counted by wait4; clock_nanosleep
 - Waiting threads are woken at once (wait and wake, IPI for idle CPUs) instead of polling every 10 ms: opening and reading a file from a program takes 0.1 ms instead of 10 ms (QEMU)
 - User mode: system calls ask the scheduler once instead of several times (getpid 1150 ns to 550 ns in QEMU); `musl.elf bench` measures them
 - User mode: pipes (pipe, pipe2), dup, dup2, dup3, fcntl; output can be redirected, also over execve

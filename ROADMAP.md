@@ -19,7 +19,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | ACPI (tables, CPUs, power off, reset) | done |
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | one connection, stop and wait; no TLS; only the QEMU card |
-| User mode, system calls, ELF loader | static PIE programs, about 40 Linux system calls; a Rust std + musl program runs with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2; no signals |
+| User mode, system calls, ELF loader | static PIE programs, about 40 Linux system calls; a Rust std + musl program runs with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control) |
 | All CPU cores, kernel threads | done (up to 8 CPUs) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
