@@ -67,8 +67,7 @@ jobs:
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
           cd "$RUNNER_TEMP"
-          python3 -I -c 'open("old","wb").write(b"old content\n" * 5000); open("new","wb").write(b"NEW CONTENT\n" * 5000); open("short","wb").write(b"short\n" * 500); open("long","wb").write(b"L" * 61000); open("huge","wb").write(bytes(range(256)) * 2000); open("small","wb").write(b"tiny file
-")'
+          python3 -I -c 'open("old","wb").write(b"old content\n" * 5000); open("new","wb").write(b"NEW CONTENT\n" * 5000); open("short","wb").write(b"short\n" * 500); open("long","wb").write(b"L" * 61000); open("huge","wb").write(bytes(range(256)) * 2000); open("small","wb").write(b"tiny file" + bytes([10]))'
           truncate -s 64M fs.img
           mkntfs -F -Q -q -s 512 -p 2048 -H 255 -S 63 fs.img
           ntfscp fs.img old target.bin
