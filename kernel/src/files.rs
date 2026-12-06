@@ -4,19 +4,20 @@ use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{console, derpfs, exfat, ext4, fat32, ntfs, pci, print, println};
+use crate::{console, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
-const DRIVERS: [(&str, Mounter); 5] = [
+const DRIVERS: [(&str, Mounter); 6] = [
     ("DerpFS", derpfs::mount),
     ("FAT32", fat32::mount),
     ("exFAT", exfat::mount),
     ("ext4", ext4::mount),
     ("NTFS", ntfs::mount),
+    ("XFS", xfs::mount),
 ];
 
 pub struct Files {
@@ -232,7 +233,7 @@ impl Files {
         };
         let writable = flag == "-w";
         self.unmount()?;
-        let mut error = "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS)";
+        let mut error = "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS)";
         for (driver, mount) in DRIVERS {
             match mount(&volume, writable) {
                 Ok(Some(fs)) => {
