@@ -138,14 +138,12 @@ demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "d
 # a web server on the loopback; QEMU's user network reaches it as 10.0.2.2
 www = os.path.join(work, "www")
 os.makedirs(www, exist_ok=True)
-open(os.path.join(www, "index.html"), "w").write("DerpOS TCP test OK
-")
-open(os.path.join(www, "big.txt"), "w").write(("x" * 79 + "
-") * 750)  # 60000 bytes
+open(os.path.join(www, "index.html"), "w").write("DerpOS TCP test OK" + chr(10))
+open(os.path.join(www, "big.txt"), "w").write(("x" * 79 + chr(10)) * 750)  # 60000 bytes
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=www))
 server.RequestHandlerClass.log_message = lambda *a: None
 threading.Thread(target=server.serve_forever, daemon=True).start()
-port = server.server_address[1]
+web_port = server.server_address[1]
 udisk = os.path.join(work, "user.img")
 if os.path.exists(udisk):
     os.remove(udisk)
@@ -158,7 +156,7 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-          f"http 10.0.2.2:{port} /index.html", f"http 10.0.2.2:{port} /big.txt"])
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt"])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
