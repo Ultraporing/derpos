@@ -317,6 +317,86 @@ jobs:
             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb" \
             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:1500' 'cmd:umount'
 
+  # A real Linux program, Alpine's static busybox, runs on DerpOS.
+  busybox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU and firmware
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf
+      - name: Run busybox applets
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cd "$RUNNER_TEMP"
+          base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
+          name=$(curl -fsS "$base/" | grep -o 'busybox-static-[0-9][^"]*\.apk' | head -1)
+          curl -fsS -O "$base/$name"
+          mkdir pkg && tar -xzf "$name" -C pkg 2>/dev/null
+          printf 'one\ntwo\nthree\n' > list.txt
+          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" disk.img BUSYBOX.ELF=pkg/bin/busybox.static LIST.TXT=list.txt
+          sum=$(sha256sum list.txt | cut -d' ' -f1)
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+            'cmd:mount d0p1' 'cmd:run busybox.elf echo hello busybox' 'expect:hello busybox' \
+            'cmd:run busybox.elf uname -s' 'expect:Linux' \
+            'cmd:run busybox.elf wc -l /LIST.TXT' 'expect:3 /LIST.TXT' \
+            "cmd:run busybox.elf sha256sum /LIST.TXT" "expect:$sum" \
+            'cmd:run busybox.elf sort -r /LIST.TXT' 'expect:two' \
+            "cmd:run busybox.elf sh -c 'for i in 1 2 3; do echo n\$i; done; echo \$((6*7))'" 'expect:n3' 'expect:42'
+      - name: Run a dynamically linked busybox (musl ld.so)
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
+          index=$(curl -fsS "$base/")
+          for pkg in busybox musl; do
+            name=$(echo "$index" | grep -o "$pkg-[0-9][^\"]*\.apk" | head -1)
+            curl -fsS -O "$base/$name"
+            mkdir -p dyn && tar -xzf "$name" -C dyn 2>/dev/null
+          done
+          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" dyn.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot3" --disk dyn.img \
+            'cmd:mount d0p1' 'cmd:run busybox.elf echo dynamic hello' 'expect:dynamic hello' \
+            'cmd:run busybox.elf uname -s' 'expect:Linux' \
+            'cmd:run busybox.elf sha256sum /HELLO.TXT' 'expect:5f56dfde76e8d0add012d7c4b659e6ab61bb599f1096b40b962410806339d480'
+      - name: Create, move, copy and remove files from a Linux program
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" files.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot5" --disk files.img             'cmd:mount d0p1 -w' 'cmd:run busybox.elf mkdir /d1' 'cmd:run busybox.elf mv /HELLO.TXT /d1/H2.TXT'             'cmd:run busybox.elf cp /d1/H2.TXT /d1/H3.TXT' 'cmd:run busybox.elf rm /d1/H2.TXT'             'cmd:run busybox.elf ls /d1' 'expect:H3.TXT' 'cmd:run busybox.elf touch /new.txt'             "cmd:run busybox.elf sh -c 'echo one > /y.txt; echo two >> /y.txt'" 'cmd:cat /y.txt' 'expect:two' 'cmd:ls' 'expect:new.txt'
+      - name: Run bzip2, which loads a second shared library (libbz2)
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
+          index=$(curl -fsS "$base/")
+          mkdir -p bz
+          for pkg in bzip2 libbz2; do
+            name=$(echo "$index" | grep -o "$pkg-[0-9][^\"]*\.apk" | head -1)
+            curl -fsS -O "$base/$name"
+            tar -xzf "$name" -C bz 2>/dev/null || true
+          done
+          python3 -c "import bz2;open('t.bz2','wb').write(bz2.compress(b'compressed by the host, read by libbz2 on DerpOS\n' * 20))"
+          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" bz.img BZIP2.ELF=bz/usr/bin/bzip2 libbz2.so.1=bz/usr/lib/libbz2.so.1.0.8 ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1 T.BZ2=t.bz2
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot4" --disk bz.img \
+            'cmd:mount d0p1 -w' 'cmd:mkdir lib' 'cmd:mv libbz2.so.1 lib' \
+            'cmd:run bzip2.elf -dc /T.BZ2 | wc' 'expect:20 lines, 180 words, 980 bytes' \
+            'cmd:run bzip2.elf -c /HELLO.TXT > OUT.BZ' 'cmd:run bzip2.elf -dc /OUT.BZ > BACK.TXT' 'cmd:cmp BACK.TXT HELLO.TXT' 'expect:identical, 18 bytes' \
+            'cmd:run bzip2.elf -k /HELLO.TXT' 'cmd:run bzip2.elf -dc /HELLO.TXT.bz2' 'expect:Hello from FAT32!'
+      - name: Run busybox from an ext4 root with symbolic links
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf root && mkdir -p root/bin root/etc root/usr
+          cp pkg/bin/busybox.static root/bin/busybox
+          for a in ls cat wc sort; do ln -s busybox "root/bin/$a"; done
+          ln -s ../bin root/usr/bin
+          printf 'one\ntwo\nthree\n' > root/etc/list.txt
+          ln -s etc/list.txt root/list-link
+          truncate -s 64M root.img
+          mkfs.ext4 -q -d root root.img
+          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" root.img rootdisk.img
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot2" --disk rootdisk.img \
+            'cmd:mount d0p1' 'cmd:cat /list-link' 'expect:three' 'cmd:ls /usr/bin' 'expect:busybox' \
+            'cmd:run /bin/cat /list-link' 'expect:two' 'cmd:run /usr/bin/wc -l /etc/list.txt' 'expect:3 /etc/list.txt' \
+            "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'expect:list.txt' 'expect:3 /list-link'
+
   # Windows itself judges the volume DerpOS has written to.
   ntfs-chkdsk:
     needs: ntfs-write

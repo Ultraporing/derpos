@@ -43,11 +43,12 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
 - Write-through block cache (16 MiB per disk) with read-ahead
-- User mode: `run` starts a static, position independent 64-bit ELF program in its own
+- User mode: `run` starts a static 64-bit ELF program (position independent, or linked at a fixed address
+  between 0x200000 and the end of the range that `memmap` reports, normally 8 MiB) in its own
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
-- Linux programs: threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
+- Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
 - Sound: Intel HD Audio driver (QEMU's `hda-duplex`); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
 - Network: drivers for the e1000 card QEMU emulates and for virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, stop and wait), a DHCP
@@ -117,8 +118,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or
-  replaced as a whole (up to 16 MiB); non-PIE and dynamically linked binaries do
-  not run; no thread priorities; one command at a time, and it cannot
+  replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
+  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); no thread priorities; one command at a time, and it cannot
   be cancelled; the file browser ignores input while it runs; devices are polled
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions

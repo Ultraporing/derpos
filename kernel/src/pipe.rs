@@ -6,13 +6,22 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// Splits a line at `|` outside double quotes.
+/// Opening or closing a quote: a quote character inside the other kind is plain text.
+fn toggle(quote: Option<char>, c: char) -> Option<char> {
+    match quote {
+        None => Some(c),
+        Some(q) if q == c => None,
+        other => other,
+    }
+}
+
+/// Splits a line at `|` outside quotes.
 pub fn split_pipeline(line: &str) -> Vec<&str> {
-    let (mut parts, mut start, mut quoted) = (Vec::new(), 0, false);
+    let (mut parts, mut start, mut quote) = (Vec::new(), 0, None);
     for (i, c) in line.char_indices() {
         match c {
-            '"' => quoted = !quoted,
-            '|' if !quoted => {
+            '"' | '\'' => quote = toggle(quote, c),
+            '|' if quote.is_none() => {
                 parts.push(&line[start..i]);
                 start = i + 1;
             }
@@ -25,11 +34,11 @@ pub fn split_pipeline(line: &str) -> Vec<&str> {
 
 /// A trailing `> file` or `>> file` (outside quotes): the command, append, the file.
 pub fn split_redirect(segment: &str) -> (&str, Option<(bool, &str)>) {
-    let mut quoted = false;
+    let mut quote = None;
     for (i, c) in segment.char_indices() {
         match c {
-            '"' => quoted = !quoted,
-            '>' if !quoted => {
+            '"' | '\'' => quote = toggle(quote, c),
+            '>' if quote.is_none() => {
                 let append = segment[i + 1..].starts_with('>');
                 let file = segment[i + 1 + append as usize..].trim().trim_matches('"');
                 return (&segment[..i], Some((append, file)));
@@ -40,16 +49,16 @@ pub fn split_redirect(segment: &str) -> (&str, Option<(bool, &str)>) {
     (segment, None)
 }
 
-/// The words of an argument string, with "double quotes" grouping.
-fn words(args: &str) -> Vec<String> {
-    let (mut out, mut current, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+/// The words of an argument string, with "double" and 'single' quotes grouping.
+pub fn words(args: &str) -> Vec<String> {
+    let (mut out, mut current, mut quote, mut any) = (Vec::new(), String::new(), None, false);
     for c in args.chars() {
         match c {
-            '"' => {
-                quoted = !quoted;
+            '"' | '\'' if quote.is_none() || quote == Some(c) => {
+                quote = toggle(quote, c);
                 any = true;
             }
-            c if c.is_whitespace() && !quoted => {
+            c if c.is_whitespace() && quote.is_none() => {
                 if any {
                     out.push(core::mem::take(&mut current));
                     any = false;
@@ -159,7 +168,7 @@ pub fn filter(command: &str, args: &str, input: &str, read: &mut dyn FnMut(&str)
         }
         "wc" => {
             let words = owned_source.split_whitespace().count();
-            text = format!("{} lines, {words} words, {} bytes\n", owned_source.matches('\n').count(), owned_source.len());
+            text = format!("{} lines, {words} words, {} bytes\n", owned_source.matches('\n').count(), crate::console::text_to_bytes(&owned_source).len());
         }
         "head" | "tail" => {
             let count = number.unwrap_or(10);

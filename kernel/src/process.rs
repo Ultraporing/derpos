@@ -5,13 +5,16 @@
 //! collects it there and `close` stores it. The mounted volume belongs to the
 //! thread waiting in `run`, which serves these requests.
 //!
-//! The kernel's identity map occupies the low addresses, so programs live in a
-//! window high up and must be position independent. Programs linked at fixed low
-//! addresses (most non-PIE Linux binaries) cannot run yet.
+//! The kernel's identity map occupies the low addresses, so programs normally live
+//! in a window high up and must be position independent. Programs linked at fixed
+//! addresses (ELF type EXEC, most older Linux binaries) can run if they fit in
+//! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
+//! program's private page tables map its pages there in place of the identity map.
 
 use crate::cpu::Frame;
 use crate::sync::Lock;
-use crate::{console, cpu, println, task, text};
+use crate::mem::LOW_START;
+use crate::{console, cpu, mem, println, procfs, task, text};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -27,6 +30,8 @@ const IMAGE: u64 = BASE + 0x40_0000;
 const BRK_BASE: u64 = BASE + 0x0800_0000;
 const BRK_LIMIT: u64 = 64 << 20;
 const MAPPINGS: u64 = BASE + 0x1000_0000;
+/// Where the dynamic linker lies, from the program's base (past the program's own 128 MiB at most).
+const INTERPRETER: u64 = 0xA00_0000;
 const STACK_TOP: u64 = END - PAGE;
 const STACK_SIZE: u64 = 256 * 1024;
 const PAGE_LIMIT: usize = 64 * 1024 * 1024 / 4096;
@@ -41,6 +46,10 @@ pub enum Request {
     Store(String, Vec<u8>),
     /// A directory: the answer is made by `encode_listing`.
     List(String),
+    /// Removes a file or an empty folder.
+    Remove(String),
+    Mkdir(String),
+    Rename(String, String),
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
@@ -113,14 +122,16 @@ const PRESENT: u64 = 1;
 const WRITABLE: u64 = 2;
 const USER: u64 = 4;
 const NO_EXECUTE: u64 = 1 << 63;
+const HUGE: u64 = 0x80;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
+    low: bool, // the first GiB of its page tables is private (see mem::LOW_START)
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     brk: u64,
-    aux: [u64; 4], // for the start-up code: program headers, their count, entry point
+    aux: [u64; 5], // for the start-up code: program headers, their size, count, entry point, interpreter base
     id: u32,
     output_terminal: u8, // the desktop terminal that gets what it prints
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
@@ -227,10 +238,11 @@ impl Process {
         static NEXT: AtomicU32 = AtomicU32::new(1);
         let mut p = Box::new(Process {
             root: 0,
+            low: false,
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
-            aux: [0; 4],
+            aux: [0; 5],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             output_terminal: console::NO_TERMINAL,
             files: Vec::new(),
@@ -275,6 +287,14 @@ impl Process {
                     }
                     *entry = self.page()? | PRESENT | WRITABLE | USER;
                 }
+                if shift < 39 && *entry & HUGE != 0 {
+                    // the kernel's 2 MiB identity pages: only the first GiB of a program that
+                    // is not position independent gets its own page tables instead
+                    if !create || !self.low || !(LOW_START..mem::low_end()).contains(&address) || shift != 21 {
+                        return Ok(None);
+                    }
+                    *entry = self.page()? | PRESENT | WRITABLE | USER;
+                }
                 table = *entry & ADDRESS;
             }
         }
@@ -283,8 +303,38 @@ impl Process {
 
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
+    fn user_address(&self, address: u64) -> bool {
+        (BASE..END).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+    }
+
+    /// Private page tables for the first GiB, where programs that are not position independent live.
+    fn prepare_low(&mut self) -> Result<(), &'static str> {
+        if self.low {
+            return Ok(());
+        }
+        if !mem::low_reserved() {
+            return Err("the memory for programs that are not position independent is in use by the firmware");
+        }
+        unsafe {
+            let pml4 = self.root as *mut u64;
+            let old_pdpt = *pml4 & ADDRESS;
+            if *pml4 & PRESENT == 0 || *(old_pdpt as *const u64) & HUGE != 0 {
+                return Err("unexpected kernel page tables");
+            }
+            let pdpt = self.page()?;
+            core::ptr::copy_nonoverlapping(old_pdpt as *const u64, pdpt as *mut u64, 512);
+            let old_pd = *(pdpt as *const u64) & ADDRESS;
+            let pd = self.page()?;
+            core::ptr::copy_nonoverlapping(old_pd as *const u64, pd as *mut u64, 512);
+            *(pdpt as *mut u64) = pd | PRESENT | WRITABLE | USER;
+            *pml4 = pdpt | PRESENT | WRITABLE | USER;
+        }
+        self.low = true;
+        Ok(())
+    }
+
     fn map(&mut self, address: u64, writable: bool, executable: bool) -> Result<u64, &'static str> {
-        if !(BASE..END).contains(&address) {
+        if !self.user_address(address) {
             return Err("address outside the user window");
         }
         let entry = self.entry(address, true)?.ok_or("no page table")?;
@@ -304,7 +354,7 @@ impl Process {
 
     /// The physical address of a byte the program may read (and write).
     fn translate(&mut self, address: u64, write: bool) -> Option<u64> {
-        if !(BASE..END).contains(&address) {
+        if !self.user_address(address) {
             return None;
         }
         let entry = unsafe { *self.entry(address, false).ok()?? };
@@ -315,7 +365,7 @@ impl Process {
     /// Is every byte of the range accessible to the program?
     fn accessible(&mut self, address: u64, length: u64, write: bool) -> bool {
         let Some(end) = address.checked_add(length) else { return false };
-        if address < BASE || end > END {
+        if !(address >= BASE && end <= END || self.low && address >= LOW_START && end <= mem::low_end()) {
             return false;
         }
         let mut page = address & !(PAGE - 1);
@@ -349,7 +399,7 @@ impl Process {
 
     /// Loads the segments of a position independent ELF64 program and returns
     /// its entry point. The file is untrusted.
-    fn load(&mut self, file: &[u8]) -> Result<u64, &'static str> {
+    fn load(&mut self, file: &[u8], fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<u64, &'static str> {
         const BAD: &str = "damaged ELF file";
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
@@ -361,25 +411,38 @@ impl Process {
         if bytes(0, 6)? != b"\x7fELF\x02\x01" || number(18, 2)? != 0x3E {
             return Err("not a 64-bit x86 ELF program");
         }
-        if number(16, 2)? != 3 {
-            return Err("only position independent programs can run yet");
+        let fixed = match number(16, 2)? {
+            3 => false,
+            2 => true,
+            _ => return Err("not an executable ELF program"),
+        };
+        if fixed {
+            self.prepare_low()?;
         }
+        let image = if fixed { 0 } else { IMAGE }; // where address 0 of the program lies
         let (headers, size, count) = (number(32, 8)?, number(54, 2)?, number(56, 2)?);
-        let (mut dynamic, mut loaded) = (None, false);
+        let (mut dynamic, mut loaded, mut interpreter) = (None, false, None);
         for i in 0..count.min(64) {
             let h = headers.checked_add(i * size).filter(|&h| h < 1 << 32).ok_or(BAD)?;
             let (kind, flags) = (number(h, 4)?, number(h + 4, 4)?);
             let (offset, address) = (number(h + 8, 8)?, number(h + 16, 8)?);
             let (in_file, in_memory) = (number(h + 32, 8)?, number(h + 40, 8)?);
             match kind {
-                3 => return Err("dynamically linked programs cannot run yet"),
+                3 => {
+                    let name = bytes(offset, in_file.min(256))?;
+                    let name = name.split(|&b| b == 0).next().unwrap_or(&[]);
+                    interpreter = Some(String::from_utf8(name.to_vec()).map_err(|_| BAD)?);
+                }
                 2 => dynamic = Some((offset, in_file)),
                 1 => {
-                    if in_file > in_memory || address > 1 << 27 || in_memory > 1 << 26 {
+                    if in_file > in_memory || in_memory > 1 << 26 || (!fixed && address > 1 << 27) {
                         return Err(BAD);
                     }
+                    if fixed && !(address >= LOW_START && address.checked_add(in_memory).is_some_and(|e| e <= mem::low_end())) {
+                        return Err("the program is linked outside the addresses the range kept free (see memmap)");
+                    }
                     let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
-                    let start = IMAGE + address;
+                    let start = image + address;
                     let mut page = start & !(PAGE - 1);
                     while page < start + in_memory {
                         self.map(page, write, execute)?;
@@ -397,8 +460,8 @@ impl Process {
         if !loaded {
             return Err(BAD);
         }
-        // R_X86_64_RELATIVE relocations
-        if let Some((offset, length)) = dynamic {
+        // R_X86_64_RELATIVE relocations (a fixed program has none to apply)
+        if let Some((offset, length)) = dynamic.filter(|_| !fixed && interpreter.is_none()) {
             let (mut table, mut total) = (0, 0);
             for i in 0..(length / 16).min(256) {
                 let at = offset.checked_add(i * 16).filter(|&a| a < 1 << 32).ok_or(BAD)?;
@@ -427,8 +490,51 @@ impl Process {
                 }
             }
         }
-        let entry = IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
+        let entry = image.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS && (!fixed || (LOW_START..mem::low_end()).contains(&e))).ok_or(BAD)?;
         self.aux[1..4].copy_from_slice(&[size, count, entry]);
+        let Some(name) = interpreter else { return Ok(entry) };
+        // a dynamically linked program: the interpreter (ld.so) relocates it and loads its libraries
+        let base = image + INTERPRETER;
+        let name_only = name.rsplit('/').next().unwrap_or(&name);
+        let file = fetch(&name).or_else(|| fetch(name_only)).ok_or("the program's interpreter (dynamic linker) was not found")?;
+        self.aux[4] = base;
+        self.map_interpreter(&file, base)
+    }
+
+    /// Maps a shared object (the dynamic linker) at `base`; returns its entry point.
+    fn map_interpreter(&mut self, file: &[u8], base: u64) -> Result<u64, &'static str> {
+        const BAD: &str = "damaged interpreter";
+        let word = |at: usize, n: usize| -> Result<u64, &'static str> {
+            let b = file.get(at..at + n).ok_or(BAD)?;
+            Ok(b.iter().rev().fold(0, |v, &x| v << 8 | x as u64))
+        };
+        if file.get(..6) != Some(b"ELF") || word(18, 2)? != 0x3E || word(16, 2)? != 3 {
+            return Err("the interpreter is not a 64-bit x86 shared object");
+        }
+        let (headers, size, count) = (word(32, 8)? as usize, word(54, 2)? as usize, word(56, 2)? as usize);
+        for i in 0..count.min(64) {
+            let h = headers + i * size;
+            if word(h, 4)? != 1 {
+                continue;
+            }
+            let (flags, offset, address) = (word(h + 4, 4)?, word(h + 8, 8)? as usize, word(h + 16, 8)?);
+            let (in_file, in_memory) = (word(h + 32, 8)? as usize, word(h + 40, 8)?);
+            if in_file as u64 > in_memory || in_memory > 1 << 26 || address > 1 << 26 {
+                return Err(BAD);
+            }
+            let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
+            let start = base + address;
+            let mut page = start & !(PAGE - 1);
+            while page < start + in_memory {
+                self.map(page, write, execute)?;
+                page += PAGE;
+            }
+            self.copy_in(start, file.get(offset..offset + in_file).ok_or(BAD)?, write, execute)?;
+        }
+        let entry = base + word(24, 8)?;
+        if entry >= MAPPINGS {
+            return Err(BAD);
+        }
         Ok(entry)
     }
 
@@ -474,7 +580,7 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
-            let Ok(listing) = self.list(&path) else { return ENOENT };
+            let Ok(listing) = procfs::list(&path).map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
                 data.extend_from_slice(&[b'd', 0, 0, 0, 0, 0, 0, 0, 0, dot.len() as u8, 0]);
@@ -489,14 +595,23 @@ impl Process {
             let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true });
             return self.add_file(file, free);
         }
-        // reading, or replacing a whole file (O_WRONLY | O_TRUNC)
+        // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
         let writing = match flags & 3 {
             0 => false,
-            1 if flags & 0x200 != 0 => true,
+            1 | 2 => true,
             _ => return EINVAL,
         };
         let data = if writing {
-            Vec::new()
+            let existing = if flags & 0x200 != 0 && flags & 0x80 == 0 { Some(Vec::new()) } else { self.ask(Request::Load(path.clone())).ok() };
+            match existing {
+                Some(_) if flags & 0xC0 == 0xC0 => return EEXIST,
+                Some(data) if data.len() <= FILE_LIMIT => if flags & 0x200 != 0 { Vec::new() } else { data },
+                Some(_) => return EFBIG,
+                None if flags & 0x40 != 0 => Vec::new(),
+                None => return ENOENT,
+            }
+        } else if let Some(data) = procfs::file(&path) {
+            data
         } else {
             match self.ask(Request::Load(path.clone())) {
                 Ok(data) if data.len() <= FILE_LIMIT => data,
@@ -505,7 +620,8 @@ impl Process {
                 Err(_) => return EIO,
             }
         };
-        self.add_file(Some(OpenFile { pipe: None, path, data, at: 0, writing, dir: false }), free)
+        let at = if writing && flags & 0x400 != 0 { data.len() } else { 0 };
+        self.add_file(Some(OpenFile { pipe: None, path, data, at, writing, dir: false }), free)
     }
 
     fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
@@ -536,6 +652,12 @@ impl Process {
 
     /// What `path` is, by looking in its directory: (kind, size).
     fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
+        if path.trim_end_matches('/') == "/proc" {
+            return Ok((b'd', 0));
+        }
+        if let Some(data) = procfs::file(path) {
+            return Ok((b'f', data.len() as u64));
+        }
         let trimmed = path.trim_end_matches('/');
         let (parent, name) = match trimmed.rsplit_once('/') {
             Some(("", name)) => ("/", name),
@@ -587,10 +709,24 @@ impl Process {
     }
 
     /// stat, lstat and newfstatat with a path.
-    fn stat_path(&mut self, path: u64, address: u64) -> i64 {
+    /// `follow`: stat, not lstat: a symbolic link shows what it points to.
+    fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
         let Some(path) = self.path(path) else { return EFAULT };
-        match self.lookup(&path) {
-            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100644 }, size),
+        let mut found = self.lookup(&path);
+        if follow && matches!(found, Ok((b'l', _))) {
+            // a folder if it can be listed, else a file of the size it has when read
+            found = if self.list(&path).is_ok() {
+                Ok((b'd', 0))
+            } else {
+                match self.ask(Request::Load(path.clone())) {
+                    Ok(data) => Ok((b'f', data.len() as u64)),
+                    Err("not found") => Err(ENOENT),
+                    Err(_) => Err(EIO),
+                }
+            };
+        }
+        match found {
+            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100755 }, size),
             Err(e) => e,
         }
     }
@@ -823,6 +959,25 @@ impl Process {
             return Ok(());
         }
         let level = |table: u64, i: usize| unsafe { *(table as *const u64).add(i) };
+        if self.low {
+            // the private first GiB: only the 2 MiB slots of the fixed range hold program pages
+            child.prepare_low()?;
+            let pd = level(level(self.root, 0) & ADDRESS, 0) & ADDRESS;
+            for j in (LOW_START >> 21) as usize..(mem::low_end() >> 21) as usize {
+                let entry = level(pd, j);
+                if entry & PRESENT == 0 || entry & HUGE != 0 {
+                    continue;
+                }
+                for k in 0..512 {
+                    let pte = level(entry & ADDRESS, k);
+                    if pte & PRESENT != 0 {
+                        let address = (j as u64) << 21 | (k as u64) << 12;
+                        let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
+                        unsafe { core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) }
+                    }
+                }
+            }
+        }
         for i in 0..512 {
             let pd = level(pdpt & ADDRESS, i);
             for j in (0..512).filter(|_| pd & PRESENT != 0) {
@@ -892,10 +1047,11 @@ impl Process {
         let Ok(file) = self.ask(Request::Load(path)) else { return ENOENT };
         let Ok(mut new) = Process::new() else { return ENOMEM };
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let Ok(entry) = new.load(&file) else { return ENOEXEC };
+        let Ok(entry) = new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) else { return ENOEXEC };
         let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
+        core::mem::swap(&mut self.low, &mut new.low);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
@@ -952,17 +1108,126 @@ impl Process {
         }
     }
 
-    /// mprotect: pages only become writable here, never less.
+    /// mmap: private memory, anonymous or a copy of part of an open file (nothing is shared or
+    /// written back). `MAP_FIXED` places it at `address`, else the kernel chooses.
+    fn mmap(&mut self, address: u64, length: u64, protection: u64, flags: u64, descriptor: u64, offset: u64) -> i64 {
+        let pages = length.div_ceil(PAGE);
+        let (anonymous, fixed) = (flags & 0x20 != 0, flags & 0x10 != 0);
+        if pages == 0 || pages > PAGE_LIMIT as u64 || offset % PAGE != 0 || (fixed && address % PAGE != 0) {
+            return EINVAL;
+        }
+        let content = if anonymous {
+            Vec::new()
+        } else {
+            let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return EBADF };
+            let from = (offset as usize).min(file.data.len());
+            file.data[from..file.data.len().min(from + length as usize)].to_vec()
+        };
+        let start = if fixed { address } else { self.next_mapping };
+        let (write, execute) = (protection & 2 != 0, protection & 4 != 0);
+        for i in 0..pages {
+            let page = start + i * PAGE;
+            if self.map(page, write, execute).is_err() {
+                return ENOMEM;
+            }
+            if fixed {
+                // a fixed mapping replaces what was there
+                let Some(physical) = self.translate(page, false) else { return ENOMEM };
+                unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
+            }
+        }
+        if !content.is_empty() && self.copy_in(start, &content, write, execute).is_err() {
+            return ENOMEM;
+        }
+        if !fixed {
+            self.next_mapping += (pages + 1) * PAGE;
+        }
+        start as i64
+    }
+
+    /// An error answer from the file server as a system call result.
+    fn errno(error: &str) -> i64 {
+        match error {
+            "not found" => ENOENT,
+            "file exists" => EEXIST,
+            "read-only filesystem" => -30,
+            e if e.contains("not empty") => -39,
+            _ => EIO,
+        }
+    }
+
+    /// unlink, rmdir, mkdir: one request with a path.
+    fn change(&mut self, path: u64, make: fn(String) -> Request) -> i64 {
+        let Some(path) = self.path(path) else { return EFAULT };
+        match self.ask(make(path)) {
+            Ok(_) => 0,
+            Err(e) => Self::errno(e),
+        }
+    }
+
+    fn rename(&mut self, from: u64, to: u64) -> i64 {
+        let (Some(from), Some(to)) = (self.path(from), self.path(to)) else { return EFAULT };
+        match self.ask(Request::Rename(from, to)) {
+            Ok(_) => 0,
+            Err(e) => Self::errno(e),
+        }
+    }
+
+    /// 0 if the path exists, else the error.
+    fn exists(&mut self, path: u64) -> i64 {
+        match self.path(path).map(|p| self.lookup(&p)) {
+            Some(Ok(_)) => 0,
+            Some(Err(e)) => e,
+            None => EFAULT,
+        }
+    }
+
+    /// ftruncate and fsync: the data of a file open for writing.
+    fn truncate(&mut self, descriptor: u64, length: u64) -> i64 {
+        let Some(file) = self.file(descriptor).filter(|f| f.writing) else { return EBADF };
+        if length as usize > FILE_LIMIT {
+            return EFBIG;
+        }
+        file.data.resize(length as usize, 0);
+        0
+    }
+
+    fn sync_file(&mut self, descriptor: u64) -> i64 {
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        if !file.writing {
+            return 0;
+        }
+        let (path, data) = (file.path.clone(), file.data.clone());
+        match self.ask(Request::Store(path, data)) {
+            Ok(_) => 0,
+            Err(_) => EIO,
+        }
+    }
+
+    /// pread64: reads at an offset, the position stays.
+    fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else { return EBADF };
+        let from = (offset as usize).min(file.data.len());
+        let n = (length as usize).min(file.data.len() - from);
+        if !self.accessible(address, n as u64, true) {
+            return EFAULT;
+        }
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        unsafe { core::ptr::copy_nonoverlapping(file.data[from..from + n].as_ptr(), address as *mut u8, n) }
+        n as i64
+    }
+
+    /// mprotect: pages only become writable or executable here, never less.
     fn protect(&mut self, address: u64, length: u64, protection: u64) -> i64 {
         if address % PAGE != 0 || length > 1 << 32 {
             return EINVAL;
         }
         let mut page = address;
         while page < address + length.div_ceil(PAGE) * PAGE {
-            if !(BASE..END).contains(&page) {
+            if !self.user_address(page) {
                 return ENOMEM;
             }
-            if protection & 2 != 0 && self.map(page, true, protection & 4 != 0).is_err() {
+            if protection & 6 != 0 && self.map(page, protection & 2 != 0, protection & 4 != 0).is_err() {
                 return ENOMEM;
             }
             page += PAGE;
@@ -1017,7 +1282,7 @@ impl Process {
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
             return self.read_pipe(&end, address, length);
         }
-        let Some(file) = self.file(descriptor).filter(|f| !f.writing) else { return EBADF };
+        let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return EBADF };
         let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
         let length = (length as usize).min(available);
         if !self.accessible(address, length as u64, true) {
@@ -1158,7 +1423,7 @@ impl Process {
         // copied, so that user memory is not read under the console lock
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
         if console {
-            console::print_for(self.output_terminal, &String::from_utf8_lossy(&data));
+            console::print_for(self.output_terminal, &console::text_from_bytes(&data));
         } else if let Some(file) = self.file(descriptor) {
             let end = file.at + data.len();
             if end > FILE_LIMIT {
@@ -1180,7 +1445,7 @@ impl Process {
         } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
             (0o010600, 0) // a pipe
         } else if let Some(file) = self.file(descriptor) {
-            if file.dir { (0o040755, 0) } else { (0o100644, file.data.len() as u64) }
+            if file.dir { (0o040755, 0) } else { (0o100755, file.data.len() as u64) }
         } else {
             return EBADF;
         };
@@ -1279,6 +1544,7 @@ impl Process {
         words.extend_from_slice(&[0, 0, 6, PAGE, 25, top, 23, 0]); // argv, envp, AT_PAGESZ, AT_RANDOM, AT_SECURE
         if self.aux[0] != 0 {
             words.extend_from_slice(&[3, self.aux[0], 4, self.aux[1], 5, self.aux[2], 9, self.aux[3]]); // AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY
+            words.extend_from_slice(&[7, self.aux[4]]); // AT_BASE: where the interpreter lies (0 if none)
         }
         words.extend_from_slice(&[0, 0]); // AT_NULL
         top = (top - words.len() as u64 * 8) & !15;
@@ -1319,7 +1585,7 @@ fn run_with(
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
-    let entry = process.load(file)?;
+    let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
     if let Some(id) = job
@@ -1589,6 +1855,7 @@ const ENOMEM: i64 = -12;
 const EFAULT: i64 = -14;
 const ENOTTY: i64 = -25;
 const EINVAL: i64 = -22;
+const EEXIST: i64 = -17;
 const EMFILE: i64 = -24;
 const EFBIG: i64 = -27;
 const ENOSYS: i64 = -38;
@@ -1616,7 +1883,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
     // rax; arguments rdi, rsi, rdx, r10
     let number = frame.saved[14];
     let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
-    let e = frame.saved[7]; // r8
+    let (e, f) = (frame.saved[7], frame.saved[6]); // r8, r9
     let Some(process) = current() else { return false };
     // the process outlives this call: `run` waits for all its threads
     let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
@@ -1655,8 +1922,9 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // newfstatat on an open descriptor (empty path); other paths are not supported
         262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => process.fstat(a, c),
         // stat, lstat, newfstatat with a path, access
-        4 | 6 => process.stat_path(a, b),
-        262 => process.stat_path(b, c),
+        4 => process.stat_path(a, b, true),
+        6 => process.stat_path(a, b, false),
+        262 => process.stat_path(b, c, d & 0x100 == 0), // AT_SYMLINK_NOFOLLOW
         21 => match process.path(a).map(|p| process.lookup(&p)) {
             Some(Ok(_)) => 0,
             Some(Err(e)) => e,
@@ -1708,6 +1976,18 @@ pub fn syscall(frame: &mut Frame) -> bool {
             unsafe { core::ptr::copy_nonoverlapping(fields.as_ptr(), a as *mut u8, 390) }
             0
         }
+        // sysinfo: uptime, memory (in bytes, mem_unit 1)
+        99 if process.accessible(a, 112, true) => {
+            let (free, total) = mem::stats();
+            let mut out = [0u64; 14];
+            out[0] = cpu::ticks() / cpu::TIMER_HZ;
+            out[4] = total as u64;
+            out[5] = free as u64;
+            out[10] = 1; // procs
+            out[13] = 1; // mem_unit, at byte 104
+            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr() as *const u8, a as *mut u8, 112) }
+            0
+        }
         // getcwd: files are all found from the shell's directory, shown as "/"
         79 if b >= 2 && process.accessible(a, 2, true) => {
             unsafe { core::ptr::copy_nonoverlapping(b"/\0".as_ptr(), a as *mut u8, 2) }
@@ -1748,22 +2028,23 @@ pub fn syscall(frame: &mut Frame) -> bool {
             task::current_tid() as i64
         }
         273 => 0,
+        // chmod, fchmod, chown, fchown, lchown, umask, utime, utimes, utimensat, fchmodat: accepted, nothing is kept
+        91 | 93 | 95 => 0,
+        // by path: the file has to exist (touch creates it when this says it does not)
+        90 | 92 | 94 | 132 | 235 => process.exists(a),
+        268 | 280 | 261 if b != 0 => process.exists(b),
+        280 | 261 | 268 => 0,
         8 => process.seek(a, b, c),
-        // mmap: anonymous memory only, at an address of the kernel's choice
-        9 => {
-            let pages = b.div_ceil(PAGE);
-            if d & 0x20 == 0 || pages == 0 || pages > PAGE_LIMIT as u64 {
-                EINVAL
-            } else {
-                let start = process.next_mapping;
-                if (0..pages).all(|i| process.map(start + i * PAGE, c & 2 != 0, false).is_ok()) {
-                    process.next_mapping += (pages + 1) * PAGE;
-                    start as i64
-                } else {
-                    ENOMEM
-                }
-            }
-        }
+        17 => process.pread(a, b, c, d),
+        87 | 263 if number == 87 || a as i32 == -100 => process.change(if number == 87 { a } else { b }, Request::Remove),
+        84 => process.change(a, Request::Remove),
+        83 => process.change(a, Request::Mkdir),
+        258 if a as i32 == -100 => process.change(b, Request::Mkdir),
+        82 => process.rename(a, b),
+        264 | 316 if a as i32 == -100 && c as i32 == -100 => process.rename(b, d),
+        77 => process.truncate(a, b),
+        74 | 75 => process.sync_file(a),
+        9 => process.mmap(a, b, c, d, e, f),
         24 => {
             task::yield_now();
             0

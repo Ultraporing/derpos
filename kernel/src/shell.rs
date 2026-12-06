@@ -299,6 +299,9 @@ fn serve_request(files: &mut Files, request: process::Request) -> process::Respo
         process::Request::Load(path) => files.read(&path),
         process::Request::List(path) => files.list(&path).map(|entries| process::encode_listing(&entries)),
         process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
+        process::Request::Remove(path) => files.remove_entry(&path).map(|()| Vec::new()),
+        process::Request::Mkdir(path) => files.make_dir(&path).map(|()| Vec::new()),
+        process::Request::Rename(from, to) => files.move_any(&from, &to).map(|()| Vec::new()),
     }
 }
 
@@ -311,7 +314,8 @@ pub fn serve_background(files: &mut Files) {
 }
 
 fn run_program(args: &str, files: &mut Files) {
-    let words: Vec<&str> = args.split_whitespace().collect();
+    let owned = crate::pipe::words(args); // "double" and 'single' quotes group words
+    let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let Some(&path) = words.first() else {
         println!("usage: run <file> [arguments]");
         return;
@@ -347,6 +351,7 @@ echo ..   print text
 mem       memory usage
 memtest   test the kernel heap
 cpus      running CPU cores
+memmap    the firmware's memory map
 threadtest  run threads on all cores
 date      the clock (UTC)
 uptime    time since boot
@@ -386,13 +391,16 @@ selftest  check checksum, compression and TLS crypto code";
 static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
 static SCRIPT_DEPTH: AtomicU64 = AtomicU64::new(0);
 
-/// Replaces `$NAME` and `${NAME}` by the variable's value (nothing if unset).
+/// Replaces `$NAME` and `${NAME}` by the variable's value (nothing if unset), except inside 'single quotes'.
 fn expand(line: &str) -> String {
     let mut out = String::new();
     let chars: Vec<char> = line.chars().collect();
-    let mut i = 0;
+    let (mut i, mut single) = (0, false);
     while i < chars.len() {
-        if chars[i] != '$' {
+        if chars[i] == '\'' {
+            single = !single; // inside 'single quotes' nothing is replaced
+        }
+        if chars[i] != '$' || single {
             out.push(chars[i]);
             i += 1;
             continue;
@@ -503,7 +511,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         if n == 0 && !matches!(command, "grep" | "sort" | "uniq" | "rev") {
             execute_one(command_line, runtime, files);
         } else {
-            let mut read = |name: &str| files.read(name).map(|d| String::from_utf8_lossy(&d).into_owned());
+            let mut read = |name: &str| files.read(name).map(|d| console::text_from_bytes(&d));
             match crate::pipe::filter(command, args, &input, &mut read, &mut tee) {
                 Ok(text) => print!("{text}"),
                 Err(e) => println!("{command}: {e}"),
@@ -513,14 +521,14 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             output = console::redirect_end();
         }
         if let Some(name) = tee {
-            if let Err(e) = files.write(&name, output.as_bytes()) {
+            if let Err(e) = files.write(&name, &console::text_to_bytes(&output)) {
                 println!("tee: {e}");
             }
         }
         match redirect {
             Some((append, file)) if !file.is_empty() => {
                 let mut data = if append { files.read(file).unwrap_or_default() } else { Vec::new() };
-                data.extend_from_slice(output.as_bytes());
+                data.extend_from_slice(&console::text_to_bytes(&output));
                 match files.write(file, &data) {
                     Ok(()) => {}
                     Err(e) => println!("redirect: {e}"),
@@ -562,7 +570,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "lsusb" => usb::list(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),
-        "echo" => println!("{args}"),
+        "echo" => println!("{}", crate::pipe::words(args).join(" ")),
         "mem" => {
             let (free, total) = mem::stats();
             println!("{} MiB free of {} MiB", free >> 20, total >> 20);
@@ -570,6 +578,15 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("disk cache: {hits} hits, {misses} misses");
         }
         "memtest" => println!("memtest: {}", if memtest() { "OK" } else { "FAILED" }),
+        "memmap" => {
+            for line in mem::map_lines() {
+                println!("{line}");
+            }
+            match mem::low_end() {
+                0 => println!("programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"),
+                end => println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free"),
+            }
+        }
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
                 println!("CPU {n}: APIC id {id}, {switches} context switches");

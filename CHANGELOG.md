@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.13.0
+- Linux programs can `unlink`, `rmdir`, `mkdir`, `rename`, `ftruncate`, `fsync` and open files read-write: busybox `mkdir`, `mv`, `cp`, `rm`, `rmdir`, `touch` and `sh` redirects work, and `bzip2` without `-k`
+- Binary output of Linux programs survives pipes and `>` unchanged (bytes that are not text travel as private-use characters); programs can create (`O_CREAT`, `O_EXCL`), append to and truncate files; chmod, chown and utime calls are accepted. `bzip2 -k` works
+- Linux programs can load shared libraries: `mmap` of files (private, also `MAP_FIXED`), `pread64`, `mprotect` for executable pages. Alpine's `bzip2` runs with `libbz2` loaded by musl's `ld.so` from `/lib`
+- Dynamically linked Linux programs start: the loader maps the program and its interpreter (`ld-musl`, found by the path in the program or by its file name in the root), and the linker does the rest. Verified with Alpine's dynamic busybox
+- `tools/mkdisk.py` writes long file names for extra files
+- Symbolic links are followed (files and folders, relative and absolute, up to 16 levels) on ext4, XFS, btrfs and HFS+; `stat` follows them, `lstat` does not
+- Linux programs get a synthetic `/proc` (`cpuinfo`, `meminfo`, `mounts`, `uptime`, `version`) and the `sysinfo` system call, so busybox `free`, `uptime` work
+- A real Linux program runs: Alpine's static `busybox` (applets echo, uname, ls, cat, wc, sort, sha256sum, date, and an interactive `sh` with loops and arithmetic). CI downloads it and runs applets (`busybox` job). Applets that read `/proc` (ps, df, free) fail, and `sh` cannot start other applets by name yet
+- Shell: 'single quotes' keep `$NAME`, `|` and `>` as text; `run` and `echo` understand both kinds of quotes
+- Programs linked at a fixed address (ELF type EXEC, like most static Linux binaries) can run: the kernel keeps RAM from 2 MiB up to the first firmware-used 2 MiB slot out of its heap and maps the program's pages there in its own page tables (fork, threads, signals work); new `memmap` command shows the firmware memory map and whether this is possible. Dynamically linked programs still cannot run
+
 ## 0.12.0
 - Desktop file browser: drag a file or folder onto a folder (or onto Up, for the parent) to move it; opening a selected row now happens when the button goes up
 - Desktop: terminal windows can be resized by their corner; text wraps to the new width
