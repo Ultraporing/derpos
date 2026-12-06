@@ -24,6 +24,34 @@ fn main() {
             Ok(m) => println!("{} is {} bytes", args[2], m.len()),
             Err(e) => println!("{}: {e}", args[2]),
         },
+        Some("fork") => {
+            use std::ffi::{CString, c_char};
+            unsafe extern "C" {
+                fn fork() -> i32;
+                fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+                fn execv(path: *const c_char, argv: *const *const c_char) -> i32;
+                fn _exit(code: i32) -> !;
+            }
+            let mut value = 1;
+            let child = unsafe { fork() };
+            if child == 0 {
+                value = 99; // only the child's copy changes
+                println!("child sees {value}");
+                unsafe { _exit(7) }
+            }
+            let mut status = 0;
+            let done = unsafe { waitpid(child, &mut status, 0) };
+            println!("fork: parent value {value}, waited {}, status {}", done == child, status >> 8);
+            let second = unsafe { fork() };
+            if second == 0 {
+                let (program, one, two) = (CString::new("musl.elf").unwrap(), CString::new("size").unwrap(), CString::new("hello.txt").unwrap());
+                let argv = [program.as_ptr(), one.as_ptr(), two.as_ptr(), std::ptr::null()];
+                unsafe { execv(program.as_ptr(), argv.as_ptr()) };
+                unsafe { _exit(111) }
+            }
+            let done = unsafe { waitpid(second, &mut status, 0) };
+            println!("fork: exec child finished {}, status {}", done == second, status >> 8);
+        }
         Some("threads") => {
             use std::sync::{Arc, Mutex, mpsc};
             let total = Arc::new(Mutex::new(0u64));

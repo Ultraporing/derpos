@@ -106,7 +106,7 @@ pub struct Frame {
     pub rip: u64,
     pub cs: u64,
     rflags: u64,
-    rsp: u64,
+    pub rsp: u64,
     ss: u64,
 }
 
