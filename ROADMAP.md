@@ -7,32 +7,27 @@ can use Windows and Linux partitions, and is meant to become an interop layer to
 the other operating systems installed on the same PC: running their programs
 with their own installations, kernels and drivers, as close to native as possible.
 
-## Port to Rust (`kernel/`, build with `kernel\build.bat`)
-The C kernel in `src/` (tag `c-reference`) is the reference until the Rust kernel
-reaches parity. Test both with `python -I tools/regress.py <build dir> <work dir> [image]`.
-Shell commands and output formats stay identical.
+## Status
+The port from C to Rust is complete; the C kernel is kept under the tag `c-reference`.
+Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 
-| Part | C reference | Rust |
-|---|---|---|
-| UEFI boot, console, serial, shell | done | done |
-| GDT/IDT, exceptions, APIC timer, heap | done | done |
-| PS/2 keyboard | done | done (polled) |
-| Own page tables and stack, all RAM, firmware memory reclaimed | partly verified | done (QEMU, up to 16 GiB) |
-| ACPI (tables, CPUs, power off, reset) | partly verified | done (QEMU) |
-| IOAPIC (device interrupts) | partly verified | open (devices are polled) |
-| All CPU cores, kernel threads | none | done (QEMU, up to 8 CPUs) |
-| Block cache | unfinished | open |
-| PCI, AHCI, NVMe | done / tuning unfinished | done (no block cache; 4 KiB-sector disks show no partitions) |
-| USB keyboard and storage (no hubs, hot plug, key repeat) | done | done |
-| GPT/MBR, FAT32 | done | done |
-| ext4 (read), NTFS (read) | done, checked against Linux-made images | done, checked against the same images; NTFS also with a Windows-written stick |
-| ext4 write | none | done without journaling, checked with `e2fsck`; including hashed directories |
-| DerpFS | smoke-tested | done, checked with `tools/mkderpfs.py` |
-| exFAT | unfinished (`wip/exfat.c`) | done (read/write, checked with Linux; Windows reads the result and its drive scan finds no errors) |
-| Checksums, cryptography, compression | not started | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
+| Part | State (tested in QEMU) |
+|---|---|
+| UEFI boot, console, serial, shell, exceptions, timer | done |
+| Own page tables and stack, heap over all RAM | done (up to 16 GiB) |
+| ACPI (tables, CPUs, power off, reset) | done |
+| All CPU cores, kernel threads | done (up to 8 CPUs) |
+| IOAPIC / MSI device interrupts | open (devices are polled) |
+| PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
+| PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks show no partitions |
+| GPT/MBR, FAT32, DerpFS | done |
+| exFAT | read/write, checked with Linux and Windows |
+| ext4 | read/write (no journaling), checked with `e2fsck` |
+| NTFS | read only |
+| Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
-## After parity
-1. Scheduler, threads, user mode, system calls, ELF loader, VFS with several mounts
+## Next
+1. User mode, system calls, ELF loader, VFS with several mounts
 2. GUI: first version done (mouse, windows, terminal, file browser, text viewer);
    open: resizing, several terminals, scrolling, file operations in the browser
 
@@ -64,4 +59,4 @@ Shell commands and output formats stay identical.
   firmware before touching real machines).
 - ARM64 builds in addition to x86-64. This is a port of its own (interrupts, paging,
   CPU startup). 32-bit x86 and 32-bit ARM are not planned.
-- Remove the C kernel once the port is complete (block cache done).
+
