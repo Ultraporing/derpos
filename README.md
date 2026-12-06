@@ -114,6 +114,11 @@ real Windows/Linux tools; it is not part of the repository.
 Secure Boot has its own test, `tools/sbtest.py`; see
 [docs/secureboot.md](docs/secureboot.md).
 
+## License
+DerpOS is free software under the GNU General Public License, version 2 or (at your
+option) any later version, see [LICENSE](LICENSE). Copyright (C) 2026 Tobias Lenz. The font
+data has its own license, see below.
+
 ## Font
 The console and desktop use GNU Unifont 18.0.02 (Basic Multilingual Plane) under the SIL
 Open Font License 1.1, see `kernel/src/unifont-LICENSE.txt`. `kernel/src/unifont.bin` is

@@ -2,6 +2,7 @@
 name = "derpos"
 version = "0.6.0"
 edition = "2024"
+license = "GPL-2.0-or-later"
 
 [dependencies]
 
