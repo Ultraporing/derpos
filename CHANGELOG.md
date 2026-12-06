@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Crypto for TLS 1.3 (no https yet): HKDF, ChaCha20-Poly1305, X25519, checked with the RFC test vectors by `selftest`
 - System calls return with sysret instead of iretq (not for frames of interrupts, threads started by fork, or odd return addresses)
 
 ## 0.10.0
