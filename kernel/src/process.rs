@@ -1244,11 +1244,18 @@ pub fn fault(frame: &Frame, address: u64) {
 
 /// Called before returning to user mode: true if the thread was ended instead.
 pub fn killed() -> bool {
-    if current().is_some_and(|p| p.shared.kill.load(Ordering::Acquire)) {
+    killed_for(current().as_deref())
+}
+
+/// The same for a caller that already has its process: the scheduler is not
+/// asked again, which on every system call would be a lock shared by all CPUs.
+fn killed_for(process: Option<&Process>) -> bool {
+    let Some(p) = process else { return false };
+    if p.shared.kill.load(Ordering::Acquire) {
         end(130);
         return true;
     }
-    if current().is_some_and(|p| p.own.exiting.load(Ordering::Acquire)) {
+    if p.own.exiting.load(Ordering::Acquire) {
         task::exit_user(); // another thread ended the program
         return true;
     }
@@ -1299,7 +1306,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
     let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
     let e = frame.saved[7]; // r8
     let Some(process) = current() else { return false };
-    let own = process.own.clone();
+    // the process outlives this call: `run` waits for all its threads
+    let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
     cpu::sti();
     // These touch nothing of the process that another thread could change, so
     // threads do not wait for each other in them (futex, clocks, sleep, ids).
@@ -1481,5 +1489,5 @@ pub fn syscall(frame: &mut Frame) -> bool {
     }
     cpu::cli();
     frame.saved[14] = result as u64;
-    killed()
+    killed_for(Some(process))
 }

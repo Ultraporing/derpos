@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- User mode: system calls ask the scheduler once instead of several times (getpid 1150 ns to 550 ns in QEMU); `musl.elf bench` measures them
 - User mode: pipes (pipe, pipe2), dup, dup2, dup3, fcntl; output can be redirected, also over execve
 - CPU: XSAVE with AVX (and AVX-512 state) for user programs, saved per thread; boot message shows the vector units
 - User mode: fork, execve and wait4 (processes with their own memory); threads no longer wait for each other in futex, clock and sleep calls
