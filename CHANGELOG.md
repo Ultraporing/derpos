@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Linux programs can load shared libraries: `mmap` of files (private, also `MAP_FIXED`), `pread64`, `mprotect` for executable pages. Alpine's `bzip2` runs with `libbz2` loaded by musl's `ld.so` from `/lib`
 - Dynamically linked Linux programs start: the loader maps the program and its interpreter (`ld-musl`, found by the path in the program or by its file name in the root), and the linker does the rest. Verified with Alpine's dynamic busybox. Other shared libraries (file `mmap`) are not supported yet
 - `tools/mkdisk.py` writes long file names for extra files
 - Symbolic links are followed (files and folders, relative and absolute, up to 16 levels) on ext4, XFS, btrfs and HFS+; `stat` follows them, `lstat` does not
