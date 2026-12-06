@@ -73,7 +73,20 @@ jobs:
           python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" --net \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:23 of 23 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
-            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'cmd:mount d0p1 -w' 'cmd:write MixedCase.txt one' 'cmd:mkdir Dokumente_und_Bilder' 'cmd:write Dokumente_und_Bilder/Datei_äöü_€.txt two' 'cmd:write a_really_long_file_name_number_two.document three' 'cmd:cp -r Dokumente_und_Bilder Copy_of_the_folder' 'cmd:write tmp_to_remove_with_a_long_name.txt x' 'cmd:rm tmp_to_remove_with_a_long_name.txt' 'cmd:umount' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+          # what DerpOS wrote to FAT32 is checked by other implementations
+          sudo apt-get install -y dosfstools mtools
+          img="$RUNNER_TEMP/boot/disk.img"
+          loop=$(sudo losetup -f --show -o 1048576 --sizelimit 67108864 "$img")
+          sudo fsck.fat -n -v "$loop"
+          sudo losetup -d "$loop"
+          mdir -i "$img@@1048576" ::  | tee listing
+          grep "MixedCase.txt" listing
+          grep "a_really_long_file_name_number_two.document" listing
+          grep "Dokumente_und_Bilder" listing
+          ! grep "tmp_to_remove" listing
+          mdir -i "$img@@1048576" ::/Copy_of_the_folder | grep "Datei_äöü_€.txt"
+          mtype -i "$img@@1048576" ::/Dokumente_und_Bilder/Datei_äöü_€.txt | grep two
   # DerpOS writes to NTFS; the ntfs-3g tools check the result.
   ntfs-write:
     runs-on: ubuntu-latest

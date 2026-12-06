@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- FAT32: files and folders can be created with long names (VFAT), short aliases like NAME~1.TXT
 - GUI file browser: New folder, Copy, Paste and Delete; a click selects, a click on the selected row opens
 - Shell: cp -r, mv, rm -r, touch, wc, head, tail
 - Shell: command history (Up and Down)

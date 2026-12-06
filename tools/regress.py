@@ -124,6 +124,16 @@ check("touch, wc and head", "t.txt" in o[14] and "1 lines, 1 words, 4 bytes" in 
 check("rm -r removes folders", "<DIR>" not in o[14])
 check("rm -r / is refused", "refusing" in o[15])
 
+# long names on FAT32: created, listed, read back after a remount, removed
+o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+         ["mount d0p1 -w", "write MixedCase.txt one", "mkdir Dokumente_und_Bilder", "write Dokumente_und_Bilder/Datei_äöü_€.txt two",
+          "write a_really_long_file_name_number_two.document three", "write a_really_long_file_name_number_three.document four",
+          "umount", "mount d0p1", "ls", "cat Dokumente_und_Bilder/Datei_äöü_€.txt", "mount d0p1 -w",
+          "rm a_really_long_file_name_number_two.document", "write bad:name.txt x", "ls"])
+check("long names survive a remount", all(n in o[8] for n in ["MixedCase.txt", "Dokumente_und_Bilder", "a_really_long_file_name_number_two.document", "a_really_long_file_name_number_three.document"]))
+check("long name with Unicode in a folder", "two" in o[9])
+check("long name removed, bad name refused", "number_two" not in o[13] and "number_three" in o[13] and "not allowed" in o[12])
+
 # command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
 o = boot([], ["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"])
 check("Up recalls the last command", o[2].count("second") == 2)
