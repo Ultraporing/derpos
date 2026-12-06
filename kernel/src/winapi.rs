@@ -82,7 +82,8 @@ const FREE: &[&str] = &[
     "AcquireSRWLockShared", "ReleaseSRWLockShared", "TryAcquireSRWLockShared", "SleepConditionVariableSRW",
     "WakeConditionVariable", "WakeAllConditionVariable", "GetCurrentThreadId", "GetCurrentProcessId", "TlsGetValue",
     "TlsSetValue", "GetLastError", "SetLastError", "GetTickCount", "QueryPerformanceCounter",
-    "ChainNext", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow",
+    "GetDlgItem",
+    "ChainNext", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem",
 ];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
@@ -112,7 +113,7 @@ const API: &[&str] = &[
     "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockShared",
     "TryAcquireSRWLockShared", "SleepConditionVariableSRW", "WakeConditionVariable", "WakeAllConditionVariable",
     "SetThreadDescription", "LoadLibraryW", "LoadLibraryExW", "FreeLibrary",
-    "ChainNext", "RegisterClassExW", "RegisterClassW", "CreateWindowExW", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "CreateSolidBrush", "CreatePen", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow",
+    "ChainNext", "RegisterClassExW", "RegisterClassW", "CreateWindowExW", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "CreateSolidBrush", "CreatePen", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem",
     "RegOpenKeyExW", "RegOpenKeyExA", "RegCloseKey", "RegQueryValueExW", "RegQueryValueExA", "RegEnumKeyExW", "RegEnumValueW", "RegGetValueW",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
@@ -950,6 +951,10 @@ const WND_BASE: u64 = 0x200_0000;
 const DC_BASE: u64 = 0x6000_0000;
 const OBJECT_BASE: u64 = 0x7100_0000;
 
+fn a_stack(p: &mut Process, rsp: u64, n: u64) -> i32 {
+    p.stack_argument(rsp, n) as i32
+}
+
 fn window_of(handle: u64) -> Option<u32> {
     handle.checked_sub(WND_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
 }
@@ -1320,6 +1325,19 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                 return none;
             }
             let class = if a[1] >= 0x1_0000 { p.wide(a[1], 256).map(|c| c.to_ascii_lowercase()) } else { None };
+            // controls of the system: BUTTON and STATIC are children of a window and drawn by the desktop
+            if let (Some(c), Some(parent)) = (class.as_deref(), window_of(p.stack_argument(rsp, 4))) {
+                if c == "button" || c == "static" {
+                    let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
+                    let text = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
+                    let control = p.stack_argument(rsp, 5);
+                    let handle = crate::gui::native::add_child(parent, control, c == "button", (x, y, width.max(1), height.max(1)), text);
+                    if handle == 0 {
+                        p.win_error = 1400;
+                    }
+                    return Done::Return(handle);
+                }
+            }
             let entry = match class {
                 Some(c) => p.winx.classes.iter().find(|k| k.0 == c).cloned(),
                 None => p.winx.classes.get((a[1] as usize).wrapping_sub(0xC000)).cloned(),
@@ -1456,6 +1474,11 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                 0x14 | 0x81 | 0x84 => Done::Return(1),
                 _ => none,
             }
+        }
+        "GetDlgItem" => Done::Return(window_of(a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]))),
+        "SetWindowTextW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => {
+            let Some(title) = p.wide(a[1], 256) else { return none };
+            Done::Return(crate::gui::native::set_child_text(a[0], title) as u64)
         }
         "SetWindowTextW" => {
             let (Some(id), Some(title)) = (window_of(a[0]), p.wide(a[1], 256)) else { return none };

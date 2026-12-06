@@ -182,6 +182,8 @@ mod gui {
         fn EndPaint(hwnd: isize, paint: *const Paint) -> i32;
         fn InvalidateRect(hwnd: isize, rect: *const i32, erase: i32) -> i32;
         fn FillRect(hdc: isize, rect: *const i32, brush: isize) -> i32;
+        fn SetWindowTextW(hwnd: isize, text: *const u16) -> i32;
+        fn GetDlgItem(hwnd: isize, id: i32) -> isize;
     }
 
     #[link(name = "gdi32", kind = "raw-dylib")]
@@ -193,6 +195,7 @@ mod gui {
     }
 
     static CLICKS: AtomicU32 = AtomicU32::new(0);
+    static BUTTONS: AtomicU32 = AtomicU32::new(0);
     static TYPED: Mutex<String> = Mutex::new(String::new());
 
     fn wide(s: &str) -> Vec<u16> {
@@ -215,6 +218,15 @@ mod gui {
                     let line = wide(&format!("clicks {} typed {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap()));
                     TextOutW(hdc, 10, 60, line.as_ptr(), line.len() as i32 - 1);
                     EndPaint(hwnd, &paint);
+                    0
+                }
+                0x0111 => {
+                    // WM_COMMAND from the button (id 7)
+                    if wparam & 0xFFFF == 7 {
+                        let n = BUTTONS.fetch_add(1, Ordering::Relaxed) + 1;
+                        let label = wide(&format!("pressed {n}"));
+                        SetWindowTextW(GetDlgItem(hwnd, 8), label.as_ptr());
+                    }
                     0
                 }
                 0x0201 => {
@@ -265,13 +277,18 @@ mod gui {
                 println!("gui: no window");
                 return;
             }
+            let (button, stat) = (wide("button"), wide("static"));
+            let ok = wide("Press me");
+            CreateWindowExW(0, button.as_ptr(), ok.as_ptr(), 0x5000_0000, 20, 100, 120, 30, hwnd, 7, 0, std::ptr::null());
+            let none = wide("not pressed");
+            CreateWindowExW(0, stat.as_ptr(), none.as_ptr(), 0x5000_0000, 160, 105, 200, 20, hwnd, 8, 0, std::ptr::null());
             ShowWindow(hwnd, 1);
             let mut msg: Msg = std::mem::zeroed();
             while GetMessageW(&mut msg, 0, 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            println!("gui: clicks {} typed {:?}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap());
+            println!("gui: clicks {} typed {:?} buttons {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap(), BUTTONS.load(Ordering::Relaxed));
         }
     }
 }

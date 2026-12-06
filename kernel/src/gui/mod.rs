@@ -409,7 +409,7 @@ impl Desktop<'_> {
             App::Terminal(_) => {}
             App::Native(id) => {
                 if let Some(point) = self.native_point(self.windows.last().unwrap()) {
-                    native::post(id, native::WM_LBUTTONDOWN, 1, point);
+                    native::mouse(id, native::WM_LBUTTONDOWN, 1, (point & 0xFFFF) as i32, (point >> 16) as i32);
                 }
             }
             App::Files if self.running => {}
@@ -468,10 +468,11 @@ impl Desktop<'_> {
         if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
             let point = self.native_point(self.windows.last().unwrap());
             if let Some(point) = point {
+                let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
                 if !event.left && was_down {
-                    native::post(id, native::WM_LBUTTONUP, 0, point);
+                    native::mouse(id, native::WM_LBUTTONUP, 0, x, y);
                 } else if event.dx != 0 || event.dy != 0 {
-                    native::post(id, native::WM_MOUSEMOVE, event.left as u64, point);
+                    native::mouse(id, native::WM_MOUSEMOVE, event.left as u64, x, y);
                 }
             }
         }
@@ -524,7 +525,17 @@ impl Desktop<'_> {
                         v.draw(canvas, content, n + 1 == self.windows.len());
                     }
                 }
-                App::Native(id) => native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row)),
+                App::Native(id) => {
+                    native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row));
+                    for ((x, y, w, h), text, button, pressed) in native::children(id) {
+                        let r = Rect::new(content.x + x, content.y + y, w, h);
+                        if button {
+                            canvas.button(r, &text, if pressed { 0xA0A0A0 } else { 0xE0E0E0 });
+                        } else {
+                            canvas.label(r.x, r.y + (h - 16).max(0) / 2, &text, w, 0x000000);
+                        }
+                    }
+                }
             }
         }
 

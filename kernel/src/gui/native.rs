@@ -22,6 +22,17 @@ pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
 
+/// A control inside a window (class BUTTON or STATIC): the desktop draws it, a click on a button sends WM_COMMAND.
+pub struct Child {
+    pub handle: u64,
+    pub control: u64, // the id the program gave it (the menu argument of CreateWindowEx)
+    pub button: bool,
+    pub rect: (i32, i32, i32, i32), // x, y, width, height
+    pub text: String,
+}
+
+pub const WM_COMMAND: u32 = 0x0111;
+
 pub struct Event {
     pub message: u32,
     pub wparam: u64,
@@ -54,6 +65,8 @@ pub struct Native {
     pub background: Option<u32>, // the class background, erased when a paint begins
     pub context: Context,
     pub timers: Vec<(u64, u64, u64, u64)>, // id, interval in ticks, next tick, timer function
+    pub children: Vec<Child>,
+    pub pressed: Option<usize>, // the button held down by the mouse
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
@@ -80,6 +93,8 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         background,
         context,
         timers: Vec::new(),
+        children: Vec::new(),
+        pressed: None,
     };
     TABLE.lock().push(window);
     id
@@ -107,6 +122,70 @@ pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
             w.events.push_back(Event { message, wparam, lparam });
         }
     });
+}
+
+/// Handles of controls: this plus the window id times 256 plus the index.
+pub const CHILD_BASE: u64 = 0x4000_0000;
+
+pub fn add_child(id: u32, control: u64, button: bool, rect: (i32, i32, i32, i32), text: String) -> u64 {
+    with(id, |w| {
+        if w.children.len() >= 255 {
+            return 0;
+        }
+        let handle = CHILD_BASE + id as u64 * 256 + w.children.len() as u64;
+        w.children.push(Child { handle, control, button, rect, text });
+        handle
+    })
+    .unwrap_or(0)
+}
+
+pub fn set_child_text(handle: u64, text: String) -> bool {
+    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
+    with(id, |w| w.children.get_mut(index).map(|c| c.text = text).is_some()).unwrap_or(false)
+}
+
+pub fn child_by_control(id: u32, control: u64) -> u64 {
+    with(id, |w| w.children.iter().find(|c| c.control == control).map_or(0, |c| c.handle)).unwrap_or(0)
+}
+
+/// Controls to draw: rectangle, text, button?, pressed?
+pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, bool, bool)> {
+    let table = TABLE.lock();
+    table
+        .iter()
+        .find(|w| w.id == id)
+        .map(|w| w.children.iter().enumerate().map(|(i, c)| (c.rect, c.text.clone(), c.button, w.pressed == Some(i))).collect())
+        .unwrap_or_default()
+}
+
+/// The mouse in the window at (x, y): a button takes the press and answers the release with WM_COMMAND; everything else
+/// goes to the window procedure as the mouse message `message`.
+pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
+    let point = ((y as u64 & 0xFFFF) << 16) | (x as u64 & 0xFFFF);
+    let hit = with(id, |w| {
+        let over = w.children.iter().position(|c| c.button && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3);
+        match message {
+            WM_LBUTTONDOWN if over.is_some() => {
+                w.pressed = over;
+                true
+            }
+            WM_LBUTTONUP if w.pressed.is_some() => {
+                let pressed = w.pressed.take();
+                if pressed == over {
+                    let child = &w.children[pressed.unwrap()];
+                    let (control, handle) = (child.control, child.handle);
+                    if w.events.len() < 256 {
+                        w.events.push_back(Event { message: WM_COMMAND, wparam: control & 0xFFFF, lparam: handle });
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    });
+    if hit != Some(true) {
+        post(id, message, wparam, point);
+    }
 }
 
 /// The windows the desktop shows: id, title, size. Closed windows are dropped from the table here.
