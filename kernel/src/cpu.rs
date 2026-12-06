@@ -86,6 +86,22 @@ global_asm!(
     "jz 3f",
     "mov byte ptr [rax], 0",
     "3:",
+    // A frame made by `syscall` (vector 0x80) goes back with sysret, which is
+    // faster than iretq. rcx and r11 are free then, by the syscall ABI. Not for
+    // a return address above the lower half of the address space.
+    "cmp qword ptr [rsp + 120], 0x80",
+    "jne 5f",
+    "mov rax, [rsp + 136]",
+    "shr rax, 47",
+    "jnz 5f",
+    "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
+    "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
+    "add rsp, 16",
+    "mov rcx, [rsp]",      // rip
+    "mov r11, [rsp + 16]", // rflags
+    "mov rsp, [rsp + 24]", // the user stack
+    "sysretq",
+    "5:",
     "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
     "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
     "add rsp, 16",
@@ -179,7 +195,8 @@ fn syscall_init(cpu: usize, tss: *const Tss) {
     }
     TSS_OF[cpu].store(tss as u64, Ordering::Relaxed);
     wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1); // EFER.SCE
-    wrmsr(0xC000_0081, 0x08 << 32); // kernel segments on entry
+    // kernel segments on entry (0x08), and for sysret user code 0x23 + 16 = 0x33, stack 0x23 + 8 = 0x2B
+    wrmsr(0xC000_0081, 0x23 << 48 | 0x08 << 32);
     wrmsr(0xC000_0082, syscall_entry as *const () as u64);
     wrmsr(0xC000_0084, 0x4_7700); // clear IF, DF, TF, IOPL, NT, AC
     wrmsr(0xC000_0102, &SYSCALL_STACKS[cpu] as *const SyscallStack as u64);
