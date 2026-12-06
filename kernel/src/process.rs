@@ -62,6 +62,7 @@ pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
 /// The loaded data (empty after storing) or an error.
 pub type Response = Result<Vec<u8>, &'static str>;
 
+#[derive(Clone)]
 struct OpenFile {
     path: String,
     data: Vec<u8>,
@@ -85,25 +86,44 @@ pub struct Process {
     id: u32,
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
     shared: Arc<Shared>,
+    own: Arc<Own>,
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
 /// borrows exclusively while it handles a system call.
 #[derive(Default)]
 struct Shared {
-    exit_code: AtomicI32,
     kill: AtomicBool,
     request: Lock<Option<Request>>,
     response: Lock<Option<Response>>,
     input: Lock<Vec<u8>>, // finished lines the program has not read yet
     input_end: AtomicBool,
+    asking: AtomicBool,         // one request at a time, from any process
+    family: Lock<Vec<Child>>,   // everything started with fork
+}
+
+/// What belongs to one process (the first and the ones made by fork).
+#[derive(Default)]
+struct Own {
+    exit_code: AtomicI32,
     busy: AtomicBool,           // the process is inside a system call: one thread at a time
-    exiting: AtomicBool,        // the whole program is ending
+    exiting: AtomicBool,        // the whole process is ending
     live: AtomicU32,            // threads that have not ended
     threads: Lock<Vec<task::Handle>>, // all but the first
 }
 
-impl Shared {
+/// A process made by fork. The box keeps its memory alive until `run` is over.
+struct Child {
+    id: u32,
+    parent: u32,
+    own: Arc<Own>,
+    handle: task::Handle,
+    reaped: bool,
+    #[allow(dead_code)]
+    process: Box<Process>,
+}
+
+impl Own {
     fn lock(&self) {
         while self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
             task::yield_now();
@@ -125,6 +145,8 @@ struct Waiter {
 
 static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());
 const EAGAIN: i64 = -11;
+const ECHILD: i64 = -10;
+const ENOEXEC: i64 = -8;
 const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
 const THREAD_LIMIT: u32 = 16;
@@ -145,6 +167,7 @@ impl Process {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             files: Vec::new(),
             shared: Arc::default(),
+            own: Arc::default(),
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
@@ -341,13 +364,18 @@ impl Process {
 
     /// Hands a request to the thread in `run` and waits for the answer.
     fn ask(&mut self, request: Request) -> Response {
-        *self.shared.request.lock() = Some(request);
-        loop {
-            if let Some(response) = self.shared.response.lock().take() {
-                return response;
-            }
+        while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
             task::sleep(1);
         }
+        *self.shared.request.lock() = Some(request);
+        let response = loop {
+            if let Some(response) = self.shared.response.lock().take() {
+                break response;
+            }
+            task::sleep(1);
+        };
+        self.shared.asking.store(false, Ordering::Release);
+        response
     }
 
     /// A NUL terminated UTF-8 path from user memory.
@@ -502,9 +530,9 @@ impl Process {
     /// Standard input: waits for a line typed in the terminal.
     /// Lets the other threads of the program run for a moment.
     fn sleep_unlocked(&self) {
-        self.shared.unlock();
+        self.own.unlock();
         task::sleep(1);
-        self.shared.lock();
+        self.own.lock();
     }
 
     /// Wakes up to `count` threads waiting at `address`.
@@ -549,18 +577,16 @@ impl Process {
         FUTEX.lock().push(Waiter { process: self.id, address, ticket, woken: false });
         let mut spins = 0;
         let result = loop {
-            self.shared.unlock();
             if spins < 50 {
                 spins += 1;
                 task::yield_now();
             } else {
                 task::sleep(1);
             }
-            self.shared.lock();
             if FUTEX.lock().iter().any(|w| w.ticket == ticket && w.woken) {
                 break 0;
             }
-            if self.shared.kill.load(Ordering::Acquire) || self.shared.exiting.load(Ordering::Acquire) {
+            if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
                 break EINTR;
             }
             if deadline.is_some_and(|d| cpu::ticks() >= d) {
@@ -573,12 +599,12 @@ impl Process {
 
     /// The running thread ends. The last one decides the exit code; exit_group ends all.
     fn thread_exit(&mut self, group: bool, code: i32) {
-        let last = self.shared.live.fetch_sub(1, Ordering::AcqRel) == 1;
+        let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if group || last {
-            self.shared.exit_code.store(code, Ordering::Release);
+            self.own.exit_code.store(code, Ordering::Release);
         }
         if group {
-            self.shared.exiting.store(true, Ordering::Release);
+            self.own.exiting.store(true, Ordering::Release);
         }
         // a thread that waits for this one (pthread_join) listens here
         let address = task::clear_tid();
@@ -597,21 +623,148 @@ impl Process {
         if !(BASE..END).contains(&stack) {
             return EINVAL;
         }
-        if self.shared.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
             return EAGAIN;
         }
         let tls = if flags & 0x80000 != 0 { tls } else { task::fs_base() };
         let clear = if flags & 0x200000 != 0 { child_tid } else { 0 };
         let pointer = self as *mut Process as usize;
         let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);
-        self.shared.live.fetch_add(1, Ordering::AcqRel);
-        self.shared.threads.lock().push(handle);
+        self.own.live.fetch_add(1, Ordering::AcqRel);
+        self.own.threads.lock().push(handle);
         for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
             if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {
                 unsafe { (address as *mut u32).write_volatile(tid) }
             }
         }
         tid as i64
+    }
+
+    /// Copies every page of the user window into `child`.
+    fn copy_memory(&mut self, child: &mut Process) -> Result<(), &'static str> {
+        let pdpt = unsafe { *(self.root as *const u64).add((BASE >> 39 & 511) as usize) };
+        if pdpt & PRESENT == 0 {
+            return Ok(());
+        }
+        let level = |table: u64, i: usize| unsafe { *(table as *const u64).add(i) };
+        for i in 0..512 {
+            let pd = level(pdpt & ADDRESS, i);
+            for j in (0..512).filter(|_| pd & PRESENT != 0) {
+                let pt = level(pd & ADDRESS, j);
+                for k in (0..512).filter(|_| pt & PRESENT != 0) {
+                    let pte = level(pt & ADDRESS, k);
+                    let address = BASE + ((i as u64) << 30 | (j as u64) << 21 | (k as u64) << 12);
+                    if pte & PRESENT != 0 && (BASE..END).contains(&address) {
+                        let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
+                        unsafe { core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// fork (and clone without CLONE_VM): a copy of the whole program.
+    fn fork(&mut self, frame: &Frame, stack: u64) -> i64 {
+        if self.own.live.load(Ordering::Acquire) != 1 {
+            return ENOSYS; // not with several threads
+        }
+        if self.shared.family.lock().iter().filter(|c| !c.reaped).count() >= 16 {
+            return EAGAIN;
+        }
+        let Ok(mut child) = Process::new() else { return ENOMEM };
+        if self.copy_memory(&mut child).is_err() {
+            return ENOMEM;
+        }
+        (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
+        child.files = self.files.clone();
+        child.shared = self.shared.clone();
+        child.own.live.store(1, Ordering::Release);
+        let (id, own) = (child.id, child.own.clone());
+        let pointer = &mut *child as *mut Process as usize;
+        let (handle, _) = task::spawn_thread(frame.thread_copy(if stack != 0 { stack } else { frame.rsp }),
+                                              child.root, pointer, task::fs_base(), 0);
+        self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
+        id as i64
+    }
+
+    /// execve: the program is replaced by another one in the same process.
+    fn exec(&mut self, frame: &mut Frame, path: u64, argv: u64) -> i64 {
+        if self.own.live.load(Ordering::Acquire) != 1 {
+            return ENOSYS;
+        }
+        let Some(path) = self.path(path) else { return EFAULT };
+        let mut arguments = Vec::new();
+        for i in 0..64 {
+            if argv == 0 || !self.accessible(argv + i * 8, 8, false) {
+                break;
+            }
+            let pointer = unsafe { ((argv + i * 8) as *const u64).read_unaligned() };
+            if pointer == 0 {
+                break;
+            }
+            match self.path(pointer) {
+                Some(a) => arguments.push(a),
+                None => return EFAULT,
+            }
+        }
+        let Ok(file) = self.ask(Request::Load(path)) else { return ENOENT };
+        let Ok(mut new) = Process::new() else { return ENOMEM };
+        let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let Ok(entry) = new.load(&file) else { return ENOEXEC };
+        let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
+        core::mem::swap(&mut self.root, &mut new.root);
+        core::mem::swap(&mut self.pages, &mut new.pages);
+        (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
+        task::set_root(self.root); // before the old pages are freed
+        task::set_fs_base(0);
+        frame.saved = [0; 15];
+        frame.rip = entry;
+        frame.rsp = stack;
+        drop(new);
+        0
+    }
+
+    /// wait4 for a child made by fork.
+    fn wait(&mut self, pid: u64, status: u64, options: u64) -> i64 {
+        let pid = pid as i64 as i32;
+        loop {
+            let (found, any) = {
+                let mut family = self.shared.family.lock();
+                let mut any = false;
+                let mut found = None;
+                for c in family.iter_mut().filter(|c| !c.reaped && c.parent == self.id && (pid <= 0 || c.id == pid as u32)) {
+                    any = true;
+                    if c.own.live.load(Ordering::Acquire) == 0 {
+                        c.reaped = true;
+                        found = Some((c.id, c.own.exit_code.load(Ordering::Acquire)));
+                        break;
+                    }
+                }
+                (found, any)
+            };
+            if let Some((id, code)) = found {
+                if status != 0 && self.accessible(status, 4, true) {
+                    let value: u32 = match code {
+                        139 => 11, // killed by SIGSEGV
+                        130 => 2,
+                        _ => (code as u32 & 0xFF) << 8,
+                    };
+                    unsafe { (status as *mut u32).write_unaligned(value) }
+                }
+                return id as i64;
+            }
+            if !any {
+                return ECHILD;
+            }
+            if options & 1 != 0 {
+                return 0;
+            }
+            if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+                return EINTR;
+            }
+            self.sleep_unlocked();
+        }
     }
 
     /// mprotect: pages only become writable here, never less.
@@ -846,13 +999,19 @@ pub fn run(
     let entry = process.load(file)?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
+    let own = process.own.clone();
     // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
-    shared.live.store(1, Ordering::Release);
+    own.live.store(1, Ordering::Release);
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
-    while !(handle.finished() && shared.threads.lock().iter().all(|h| h.finished())) {
+    let over = || {
+        handle.finished()
+            && own.threads.lock().iter().all(|h| h.finished())
+            && shared.family.lock().iter().all(|c| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished()))
+    };
+    while !over() {
         while let Some(c) = keys.as_mut().and_then(|k| k()) {
             match c {
                 '\x1b' | '\x03' => shared.kill.store(true, Ordering::Release),
@@ -885,8 +1044,9 @@ pub fn run(
         }
         task::sleep(1);
     }
+    drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);
-    Ok(shared.exit_code.load(Ordering::Acquire))
+    Ok(own.exit_code.load(Ordering::Acquire))
 }
 
 /// The process of the running thread, if it is a user thread.
@@ -898,8 +1058,8 @@ fn current() -> Option<&'static mut Process> {
 /// Ends the running user thread. Interrupts must be off; the caller switches.
 fn end(code: i32) {
     if let Some(p) = current() {
-        p.shared.exit_code.store(code, Ordering::Release);
-        p.shared.exiting.store(true, Ordering::Release); // the other threads follow
+        p.own.exit_code.store(code, Ordering::Release);
+        p.own.exiting.store(true, Ordering::Release); // the other threads follow
     }
     task::exit_user();
 }
@@ -917,7 +1077,7 @@ pub fn killed() -> bool {
         end(130);
         return true;
     }
-    if current().is_some_and(|p| p.shared.exiting.load(Ordering::Acquire)) {
+    if current().is_some_and(|p| p.own.exiting.load(Ordering::Acquire)) {
         task::exit_user(); // another thread ended the program
         return true;
     }
@@ -968,12 +1128,17 @@ pub fn syscall(frame: &mut Frame) -> bool {
     let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
     let e = frame.saved[7]; // r8
     let Some(process) = current() else { return false };
-    let shared = process.shared.clone();
+    let own = process.own.clone();
     cpu::sti();
-    shared.lock();
+    // These touch nothing of the process that another thread could change, so
+    // threads do not wait for each other in them (futex, clocks, sleep, ids).
+    let free = matches!(number, 24 | 35 | 39 | 186 | 202 | 28 | 204 | 228 | 318 | 96 | 158 | 218);
+    if !free {
+        own.lock();
+    }
     if number == 60 || number == 231 {
         process.thread_exit(number == 231, a as i32 & 0xFF);
-        shared.unlock();
+        own.unlock();
         cpu::cli();
         task::exit_user();
         return true;
@@ -1086,7 +1251,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             }
         }
         24 => {
-            process.sleep_unlocked();
+            task::yield_now();
             0
         }
         // nanosleep
@@ -1095,8 +1260,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
                 let [seconds, nanoseconds] = unsafe { (a as *const [u64; 2]).read_unaligned() };
                 let ticks = seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
                 let until = cpu::ticks() + ticks;
-                while cpu::ticks() < until && !process.shared.kill.load(Ordering::Acquire) && !process.shared.exiting.load(Ordering::Acquire) {
-                    process.sleep_unlocked();
+                while cpu::ticks() < until && !process.shared.kill.load(Ordering::Acquire) && !process.own.exiting.load(Ordering::Acquire) {
+                    task::sleep(1);
                 }
                 0
             } else {
@@ -1105,7 +1270,11 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         39 => process.id as i64,
         186 => task::current_tid() as i64,
+        56 if a & 0x100 == 0 => process.fork(frame, b),
         56 => process.spawn_thread(frame, a, b, c, d, e),
+        57 | 58 => process.fork(frame, 0),
+        59 => process.exec(frame, a, b),
+        61 => process.wait(a, b, c),
         // futex: wait, wake and their bit set forms
         202 => match a_op(b) {
             0 | 9 => process.futex_wait(a, d_val(c), e_timeout(d), b & 127 == 9, b & 256 != 0),
@@ -1126,7 +1295,9 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         _ => ENOSYS,
     };
-    shared.unlock();
+    if !free {
+        own.unlock();
+    }
     cpu::cli();
     frame.saved[14] = result as u64;
     killed()

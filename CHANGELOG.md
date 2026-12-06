@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- User mode: fork, execve and wait4 (processes with their own memory); threads no longer wait for each other in futex, clock and sleep calls
 - User mode: threads (clone with CLONE_THREAD), futex, gettid, set_tid_address, mprotect; Rust std threads, Mutex and channels work
 - GUI terminal: command history with Up and Down (shared with text mode)
 

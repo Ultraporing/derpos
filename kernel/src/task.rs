@@ -355,6 +355,12 @@ pub fn fs_base() -> u64 {
     with_user(|u| u.fs_base).unwrap_or(0)
 }
 
+/// Switches the running user thread to other page tables (after `execve`).
+pub fn set_root(root: u64) {
+    with_user(|u| u.root = root);
+    load_root(root);
+}
+
 pub fn set_fs_base(value: u64) {
     with_user(|u| u.fs_base = value);
     cpu::set_fs_base(value);
