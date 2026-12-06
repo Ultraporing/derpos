@@ -217,6 +217,132 @@ impl Ext4 {
         Ok(r.data)
     }
 
+    /// Where file block `logical` lives: (physical block, or None for a hole or unwritten extent; how many blocks
+    /// the answer holds). Only the tree blocks on the way are read.
+    fn map_block(&self, inode: &Inode, logical: u64) -> Result<(Option<u64>, u64)> {
+        const BAD: &str = "damaged ext4 extent tree";
+        let mut node: Vec<u8> = inode.map.to_vec();
+        let mut limit = u64::MAX; // first logical block the current node does not cover
+        let mut expect: Option<u16> = None;
+        loop {
+            if node.len() < 12 || rd16(&node, 0) != 0xF30A {
+                return Err(BAD);
+            }
+            let (entries, depth) = (rd16(&node, 2) as usize, rd16(&node, 6));
+            if entries > (node.len() - 12) / 12 || depth > 5 || expect.is_some_and(|d| d != depth) {
+                return Err(BAD);
+            }
+            let list = &node[12..12 + entries * 12];
+            if depth == 0 {
+                for e in list.chunks(12) {
+                    let start = rd32(e, 0) as u64;
+                    let raw = rd16(e, 4) as u64;
+                    let (unwritten, length) = if raw > 32768 { (true, raw - 32768) } else { (false, raw) };
+                    if logical < start {
+                        return Ok((None, start.min(limit).saturating_sub(logical).max(1)));
+                    }
+                    if logical < start + length {
+                        let off = logical - start;
+                        let physical = ((rd16(e, 6) as u64) << 32 | rd32(e, 8) as u64).saturating_add(off);
+                        return Ok(((!unwritten).then_some(physical), length - off));
+                    }
+                }
+                return Ok((None, limit.saturating_sub(logical).max(1)));
+            }
+            let pick = list.chunks(12).rposition(|e| rd32(e, 0) as u64 <= logical);
+            let Some(i) = pick else {
+                let first = list.chunks(12).next().map_or(limit, |e| rd32(e, 0) as u64);
+                return Ok((None, first.min(limit).saturating_sub(logical).max(1)));
+            };
+            if let Some(next) = list.chunks(12).nth(i + 1) {
+                limit = limit.min(rd32(next, 0) as u64);
+            }
+            let e = &list[i * 12..i * 12 + 12];
+            let child = (rd16(e, 8) as u64) << 32 | rd32(e, 4) as u64;
+            node = self.block(child)?;
+            expect = Some(depth - 1);
+        }
+    }
+
+    /// Reads `dst.len()` bytes starting `skip` bytes into block `block`.
+    fn read_mapped(&self, block: u64, skip: usize, dst: &mut [u8]) -> Result<()> {
+        let bs = self.block_size;
+        let mut done = 0;
+        let mut at = block;
+        if skip != 0 || dst.len() < bs {
+            let data = self.block(at)?;
+            let n = dst.len().min(bs - skip);
+            dst[..n].copy_from_slice(&data[skip..skip + n]);
+            done = n;
+            at += 1;
+        }
+        let whole = (dst.len() - done) / bs * bs;
+        let mut part = 0;
+        while part < whole {
+            let n = (whole - part).min(64 * 1024);
+            self.read_blocks(at + (part / bs) as u64, &mut dst[done + part..done + part + n])?;
+            part += n;
+        }
+        done += whole;
+        at += (whole / bs) as u64;
+        if done < dst.len() {
+            let data = self.block(at)?;
+            let n = dst.len() - done;
+            dst[done..].copy_from_slice(&data[..n]);
+        }
+        Ok(())
+    }
+
+    /// Positional read of a regular file's content.
+    fn read_range(&self, inode: &Inode, offset: u64, out: &mut [u8]) -> Result<usize> {
+        match inode.mode & TYPE_MASK {
+            TYPE_FILE => {}
+            TYPE_DIR => return Err("is a directory"),
+            TYPE_LINK => return Err("is a symbolic link (not followed yet)"),
+            _ => return Err("not a regular file"),
+        }
+        if inode.flags & ENCRYPTED != 0 {
+            return Err("encrypted file (fscrypt) not supported");
+        }
+        if inode.flags & INLINE_DATA != 0 {
+            return Err("inline-data files not supported yet");
+        }
+        if offset >= inode.size {
+            return Ok(0);
+        }
+        let n = (out.len() as u64).min(inode.size - offset) as usize;
+        let out = &mut out[..n];
+        if inode.flags & EXTENTS == 0 {
+            let all = self.content(inode, max_file())?;
+            out.copy_from_slice(&all[offset as usize..offset as usize + n]);
+            return Ok(n);
+        }
+        let bs = self.block_size as u64;
+        let mut done = 0;
+        while done < n {
+            let pos = offset + done as u64;
+            let within = (pos % bs) as usize;
+            let (physical, run) = self.map_block(inode, pos / bs)?;
+            let seg = (run.saturating_mul(bs) - within as u64).min((n - done) as u64) as usize;
+            match physical {
+                Some(p) => self.read_mapped(p, within, &mut out[done..done + seg])?,
+                None => out[done..done + seg].fill(0),
+            }
+            done += seg;
+        }
+        Ok(n)
+    }
+
+    fn entry_of(&self, path: &str, inode: &Inode) -> DirEntry {
+        let name = path.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/");
+        let kind = match inode.mode & TYPE_MASK {
+            TYPE_DIR => Kind::Directory,
+            TYPE_LINK => Kind::Symlink(self.link_target(inode)),
+            _ => Kind::File,
+        };
+        DirEntry { name: String::from(name), kind, size: inode.size }
+    }
+
     /// (inode number, name) of every live entry.
     fn entries(&self, directory: &Inode) -> Result<Vec<(u32, String)>> {
         let data = self.content(directory, MAX_DIR)?;
@@ -290,6 +416,28 @@ impl FileSystem for Ext4 {
             TYPE_LINK => Err("is a symbolic link (not followed yet)"),
             _ => Err("not a regular file"),
         }
+    }
+
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let inode = self.lookup(path)?;
+        Ok(self.entry_of(path, &inode))
+    }
+
+    fn ranges(&self) -> bool {
+        true
+    }
+
+    fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let inode = self.lookup(path)?;
+        self.read_range(&inode, offset, out)
+    }
+
+    fn write_at(&mut self, _path: &str, _offset: u64, _data: &[u8]) -> Result<()> {
+        Err("read-only filesystem")
+    }
+
+    fn set_len(&mut self, _path: &str, _len: u64) -> Result<()> {
+        Err("read-only filesystem")
     }
 }
 

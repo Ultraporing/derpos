@@ -577,6 +577,24 @@ if image:
             name = "Ünï €中文 😀.txt"
             o = boot(args, [f"mount {part} -w", f'write "{name}" Inhalt', f"mount {part}", "ls", f'cat "{name}"'])
             check("ext4: non-ASCII name round-trip", f"  {name}\n" in o[3] and "Inhalt\n" in o[4])
+            # native positional I/O: across a block boundary, a gap (hole), cut and grow, in place inside a big file
+            o = boot(args, [f"mount {part} -w", "write rt.bin 0123456789", "poke rt.bin 4090 ABCDEFGHIJKL", "peek rt.bin 4088 14",
+                            "poke rt.bin 20000 XY", "stat rt.bin", "peek rt.bin 19998 4", "truncate rt.bin 4093",
+                            "peek rt.bin 4088 16", "truncate rt.bin 9000", "sum rt.bin", "poke big.bin 8190 ABCDEFGH",
+                            "peek big.bin 8188 12", "stat big.bin", f"mount {part}", "sum rt.bin", "peek big.bin 8188 12"])
+            check("ext4: poke across a block boundary", "41 42 43 44 45 46 47 48 49 4a 4b 4c" in o[3])
+            check("ext4: poke past the end leaves a gap of zeros", "file, 20002 bytes" in o[5] and "00 00 58 59" in o[6])
+            check("ext4: truncate cuts, truncate grows with zeros", "41 42 43" in o[8] and "44 45" not in o[8]
+                  and "9000 bytes, sum 733" in o[10])
+            check("ext4: poke inside a big file keeps its size", "41 42 43 44 45 46 47 48" in o[12] and "file, 5243657 bytes" in o[13])
+            # seven separate extents (the tree gets a leaf block), cut back below that, remount
+            o = boot(args, [f"mount {part} -w", "write ms.bin a", "poke ms.bin 4096 B", "poke ms.bin 12288 C", "poke ms.bin 20480 D",
+                            "poke ms.bin 28672 E", "poke ms.bin 36864 F", "poke ms.bin 45056 G", "sum ms.bin",
+                            "truncate ms.bin 20000", "sum ms.bin", "truncate ms.bin 100", "sum ms.bin", f"mount {part}", "sum ms.bin"])
+            check("ext4: file with several extents", "45057 bytes, sum 518" in o[8])
+            check("ext4: truncating a file with several extents", "20000 bytes, sum 240" in o[10] and "100 bytes, sum 107" in o[12])
+            check("ext4: several-extent changes survive a remount", "100 bytes, sum 107" in o[14])
+            check("ext4: positional changes survive a remount", "9000 bytes, sum 733" in o[15] and "41 42 43 44 45 46 47 48" in o[16])
 
 print("FAILURES:" if failures else "all passed", ", ".join(failures))
 sys.exit(1 if failures else 0)
