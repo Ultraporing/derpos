@@ -105,7 +105,7 @@ pub struct Frame {
     pub error: u64,
     pub rip: u64,
     pub cs: u64,
-    rflags: u64,
+    pub rflags: u64,
     pub rsp: u64,
     ss: u64,
 }
@@ -262,7 +262,7 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     }
     if vector == TIMER_VECTOR || vector == WAKE_VECTOR {
         if from_user {
-            crate::process::killed();
+            crate::process::killed(unsafe { &mut *pointer });
         }
         crate::task::switch(pointer)
     } else {
