@@ -372,7 +372,9 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" bz.img BZIP2.ELF=bz/usr/bin/bzip2 libbz2.so.1=bz/usr/lib/libbz2.so.1.0.8 ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1 T.BZ2=t.bz2
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot4" --disk bz.img \
             'cmd:mount d0p1 -w' 'cmd:mkdir lib' 'cmd:mv libbz2.so.1 lib' \
-            'cmd:run bzip2.elf -dc /T.BZ2 | wc' 'expect:20 lines, 180 words, 980 bytes'
+            'cmd:run bzip2.elf -dc /T.BZ2 | wc' 'expect:20 lines, 180 words, 980 bytes' \
+            'cmd:run bzip2.elf -c /HELLO.TXT > OUT.BZ' 'cmd:run bzip2.elf -dc /OUT.BZ > BACK.TXT' 'cmd:cmp BACK.TXT HELLO.TXT' 'expect:identical, 18 bytes' \
+            'cmd:run bzip2.elf -k /HELLO.TXT' 'cmd:run bzip2.elf -dc /HELLO.TXT.bz2' 'expect:Hello from FAT32!'
       - name: Run busybox from an ext4 root with symbolic links
         run: |
           cd "$RUNNER_TEMP"

@@ -591,14 +591,21 @@ impl Process {
             let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true });
             return self.add_file(file, free);
         }
-        // reading, or replacing a whole file (O_WRONLY | O_TRUNC)
+        // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
         let writing = match flags & 3 {
             0 => false,
-            1 if flags & 0x200 != 0 => true,
+            1 => true,
             _ => return EINVAL,
         };
         let data = if writing {
-            Vec::new()
+            let existing = if flags & 0x200 != 0 && flags & 0x80 == 0 { Some(Vec::new()) } else { self.ask(Request::Load(path.clone())).ok() };
+            match existing {
+                Some(_) if flags & 0xC0 == 0xC0 => return EEXIST,
+                Some(data) if data.len() <= FILE_LIMIT => if flags & 0x200 != 0 { Vec::new() } else { data },
+                Some(_) => return EFBIG,
+                None if flags & 0x40 != 0 => Vec::new(),
+                None => return ENOENT,
+            }
         } else if let Some(data) = procfs::file(&path) {
             data
         } else {
@@ -609,7 +616,8 @@ impl Process {
                 Err(_) => return EIO,
             }
         };
-        self.add_file(Some(OpenFile { pipe: None, path, data, at: 0, writing, dir: false }), free)
+        let at = if writing && flags & 0x400 != 0 { data.len() } else { 0 };
+        self.add_file(Some(OpenFile { pipe: None, path, data, at, writing, dir: false }), free)
     }
 
     fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
@@ -1352,7 +1360,7 @@ impl Process {
         // copied, so that user memory is not read under the console lock
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
         if console {
-            console::print_for(self.output_terminal, &String::from_utf8_lossy(&data));
+            console::print_for(self.output_terminal, &console::text_from_bytes(&data));
         } else if let Some(file) = self.file(descriptor) {
             let end = file.at + data.len();
             if end > FILE_LIMIT {
@@ -1784,6 +1792,7 @@ const ENOMEM: i64 = -12;
 const EFAULT: i64 = -14;
 const ENOTTY: i64 = -25;
 const EINVAL: i64 = -22;
+const EEXIST: i64 = -17;
 const EMFILE: i64 = -24;
 const EFBIG: i64 = -27;
 const ENOSYS: i64 = -38;
@@ -1956,6 +1965,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
             task::current_tid() as i64
         }
         273 => 0,
+        // chmod, fchmod, chown, fchown, lchown, umask, utime, utimes, utimensat, fchmodat: accepted, nothing is kept
+        90..=95 | 132 | 235 | 280 | 268 => 0,
         8 => process.seek(a, b, c),
         17 => process.pread(a, b, c, d),
         9 => process.mmap(a, b, c, d, e, f),
