@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from a keyboard or COM1.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cache, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
+use crate::{acpi, cache, net, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
 use crate::sync::Mutex;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -93,6 +93,26 @@ fn threadtest() {
     );
 }
 
+/// `ping <a.b.c.d>`: four echo requests.
+fn ping(args: &str) {
+    let Some(ip) = net::parse_ip(args.trim()) else {
+        println!("usage: ping <a.b.c.d>");
+        return;
+    };
+    let mut answered = 0;
+    for sequence in 1..=4 {
+        match net::ping(ip, sequence) {
+            Ok(ticks) => {
+                answered += 1;
+                println!("reply from {args}: seq={sequence} time={} ms", ticks * 1000 / cpu::TIMER_HZ);
+            }
+            Err(e) => println!("seq={sequence}: {e}"),
+        }
+        task::sleep(50);
+    }
+    println!("{answered} of 4 answered");
+}
+
 /// `run <file> [arguments]`: a program in user mode, with the keyboard as its
 /// input (not inside the desktop, which needs the keyboard itself).
 fn run_program(args: &str, files: &mut Files) {
@@ -138,6 +158,8 @@ lsusb     USB devices
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
+net       network card and address
+ping <a.b.c.d>  send echo requests
 run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
 ls cd pwd cat sum cp mkdir rm, write <file> <text>
 crc32 sha256 sha512 <file>
@@ -165,6 +187,11 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 println!("CPU {n}: APIC id {id}, {switches} context switches");
             }
         }
+        "net" => match net::status() {
+            Some(line) => println!("{line}"),
+            None => println!("no network card (QEMU: -netdev user,id=n0 -device e1000,netdev=n0)"),
+        },
+        "ping" => ping(args),
         "threadtest" => threadtest(),
         "run" => run_program(args, files),
         "uptime" => println!("{} s ({} ticks)", cpu::ticks() / cpu::TIMER_HZ, cpu::ticks()),

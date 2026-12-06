@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Network: e1000 driver, ARP, IPv4, ICMP; `net` and `ping`
+- NTFS: folders can be created and deleted
+
 ## 0.7.0
 - License: GPL-2.0-or-later
 - Programs get keyboard input (line by line) and can seek in files

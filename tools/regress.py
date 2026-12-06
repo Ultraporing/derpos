@@ -139,14 +139,17 @@ udisk = os.path.join(work, "user.img")
 if os.path.exists(udisk):
     os.remove(udisk)
 subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo], check=True, capture_output=True)
-o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
+          "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
           "run demo.elf memory", "run demo.elf count", "echo alive",
           "mount d0p1 -w", "run demo.elf copy hello.txt copy.txt", "cat copy.txt", "run demo.elf cat copy.txt",
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
-          "mount d0p1 -w", "run demo.elf seek seek.txt"])
+          "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2"])
 check("program seeks", "seek OK" in o[18])
+check("network card found", "e1000" in o[19] and "link up" in o[19])
+check("ping gets answers", "4 of 4 answered" in o[20])
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])
 check("program reads a file", "Hello from FAT32" in o[11])
 check("program sees a missing file", "cat failed" in o[12])

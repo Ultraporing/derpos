@@ -32,6 +32,7 @@ parser.add_argument("--shots", help="default: <work>")
 parser.add_argument("--efi", default=os.path.join(ROOT, "kernel", "target", "x86_64-unknown-uefi", "release", "derpos.efi"))
 parser.add_argument("--disk", help="raw image to attach (a copy is used)")
 parser.add_argument("--smp", default="4")
+parser.add_argument("--net", action="store_true", help="attach an e1000 on QEMU's user network")
 parser.add_argument("--port", type=int, default=45900)
 parser.add_argument("steps", nargs="*")
 args = parser.parse_args()
@@ -52,7 +53,7 @@ else:
                    capture_output=True)
 
 qemu = subprocess.Popen(
-    [QEMU, "-machine", "q35", "-m", "512", "-smp", args.smp, "-net", "none", "-display", "none",
+    [QEMU, "-machine", "q35", "-m", "512", "-smp", args.smp, *(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"] if args.net else ["-net", "none"]), "-display", "none",
      "-serial", f"tcp:127.0.0.1:{args.port},server=on,wait=off",
      "-monitor", f"tcp:127.0.0.1:{args.port + 1},server=on,wait=off",
      "-drive", "if=pflash,format=raw,readonly=on,file=" + CODE, "-drive", "if=pflash,format=raw,file=vars.fd",
