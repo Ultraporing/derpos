@@ -67,7 +67,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
   AltGr+E types the euro sign (no dead keys yet)
 - PS/2 and USB keyboard (German layout), PS/2 and USB mouse
-- A first desktop (`gui`): movable windows, terminal, file browser, text viewer
+- A first desktop (`gui`): movable windows, terminal, file browser, text editor (Ctrl+S saves)
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)

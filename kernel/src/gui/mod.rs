@@ -139,7 +139,7 @@ impl Desktop<'_> {
         match app {
             App::Terminal => "Terminal",
             App::Files => "Files",
-            App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| &v.name),
+            App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
         }
     }
 
@@ -201,10 +201,8 @@ impl Desktop<'_> {
             App::Files if c == '\x08' && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
             App::Viewer => {
-                if let Some(v) = &mut self.viewer
-                    && (c == ' ' || c == '\x08')
-                {
-                    v.scroll(content, c == ' ');
+                if let Some(v) = &mut self.viewer {
+                    v.key(unsafe { &mut *self.files }, content, c);
                 }
             }
         }
@@ -290,7 +288,7 @@ impl Desktop<'_> {
             }
             App::Viewer => {
                 if let Some(v) = &mut self.viewer {
-                    v.click(content, x, y);
+                    v.click(unsafe { &mut *self.files }, content, x, y);
                 }
             }
         }
@@ -332,7 +330,7 @@ impl Desktop<'_> {
                 App::Files => self.browser.draw(canvas, content),
                 App::Viewer => {
                     if let Some(v) = &self.viewer {
-                        v.draw(canvas, content);
+                        v.draw(canvas, content, n + 1 == self.windows.len());
                     }
                 }
             }
