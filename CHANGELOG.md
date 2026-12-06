@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Programs in the background: `run file &`, `ps` (or `jobs`), `kill <number>`; their file requests are served while the shell waits at the prompt (not while a foreground program runs)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: variables (`set NAME=value`, `unset`, `$NAME`, `${NAME}`) and scripts (`source file`, `#` comments, nesting limited to 8)
 - Shell: pipes (`a | b`) and redirection (`>`, `>>`), double quotes protect `|` and `>`; filters `grep [-i -v -c]`, `sort [-r]`, `uniq`, `rev`, `wc`, `head`, `tail`, `cat`, `tee` also work on files. Error messages go into the pipe too (no separate stderr). `echo a|b` is now a pipe, quote it
