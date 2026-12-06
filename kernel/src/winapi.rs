@@ -37,6 +37,8 @@ pub(super) struct State {
     modules: Vec<String>,
     dlls: Vec<Dll>,
     next_dll: u64,
+    init: Vec<(u64, u64)>, // DllMain and module of the DLLs loaded with the program, in the order they start
+    dll_main: u64, // the DllMain of the DLL that was just loaded (0: none)
     absent: Vec<String>, // modules that are not files (system DLLs), so that they are asked for once
     tls_data: Vec<u8>, // what a new thread's thread local storage starts with
     tls_size: u64,
@@ -60,6 +62,8 @@ const SYSTEM_DLLS: &[&str] = &[
 ];
 /// Where DLLs are placed: after the program's image, before the import stubs.
 const DLL_AREA: u64 = IMAGE + 0x400_0000;
+/// The DllMain functions to call at the start (entry, module; ends with 0), and before it the program's entry.
+const DLL_TABLE: u64 = WIN_AREA + 0x1800;
 
 /// Win32 functions that wait or that touch only the caller's own data: they run without the process lock,
 /// so that a thread that waits does not hold up the others.
@@ -101,7 +105,7 @@ const API: &[&str] = &[
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 const UNKNOWN: u64 = 1000;
-const NATIVE_NAMES: [&str; 8] = ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr"];
+const NATIVE_NAMES: [&str; 9] = ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr", "$dll_return"];
 
 // Functions a Windows program calls like C: no system call, machine code in the program's window.
 // rdi and rsi are saved: they are not volatile in the Windows calling convention.
@@ -147,6 +151,10 @@ core::arch::global_asm!(
     "win_memchr:",
     "test r8, r8", "jz 3f", "2:", "cmp byte ptr [rcx], dl", "je 4f", "inc rcx", "dec r8", "jnz 2b",
     "3:", "xor eax, eax", "ret", "4:", "mov rax, rcx", "ret",
+    // where DllMain returns to: rax = the module (kept on the stack), then back to the caller of LoadLibrary
+    ".global win_dllret",
+    "win_dllret:",
+    "mov rax, [rsp+0x20]", "add rsp, 0x28", "ret",
     ".global win_native_end",
     "win_native_end:",
 );
@@ -160,12 +168,13 @@ unsafe extern "C" {
     static win_strlen: u8;
     static win_strcmp: u8;
     static win_memchr: u8;
+    static win_dllret: u8;
     static win_native_end: u8;
 }
 
 /// The machine code of a native function: from its label to the next one.
 fn native_code(name: &str) -> &'static [u8] {
-    let order = [&raw const win_memcpy, &raw const win_memmove, &raw const win_memset, &raw const win_initterm, &raw const win_initterm_e, &raw const win_strlen, &raw const win_strcmp, &raw const win_memchr, &raw const win_native_end];
+    let order = [&raw const win_memcpy, &raw const win_memmove, &raw const win_memset, &raw const win_initterm, &raw const win_initterm_e, &raw const win_strlen, &raw const win_strcmp, &raw const win_memchr, &raw const win_dllret, &raw const win_native_end];
     let n = NATIVE_NAMES.iter().position(|x| *x == name).unwrap_or(0);
     unsafe { core::slice::from_raw_parts(order[n], order[n + 1] as usize - order[n] as usize) }
 }
@@ -321,7 +330,18 @@ impl Process {
         }
         self.windows = true;
         self.gs_base = WIN_AREA;
-        Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size))
+        let entry = image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
+        // DLLs that came with the program run their DllMain first: a stub calls them, then jumps to the real entry
+        let init = core::mem::take(&mut self.winx.init);
+        if init.is_empty() {
+            return Ok((entry, size));
+        }
+        self.write_qword(DLL_TABLE - 8, entry)?;
+        for (i, (main, module)) in init.iter().take(100).enumerate() {
+            self.write_qword(DLL_TABLE + i as u64 * 16, *main)?;
+            self.write_qword(DLL_TABLE + i as u64 * 16 + 8, *module)?;
+        }
+        Ok((self.stub_for("$dll_init")?, size))
     }
 
     /// A NUL terminated string of the program's memory.
@@ -402,7 +422,15 @@ impl Process {
             return None;
         }
         self.winx.next_dll = next;
-        self.map_image(&file, base, false, depth + 1, fetch).ok()?;
+        let loaded_by_program = fetch.is_none();
+        let (entry, _) = self.map_image(&file, base, false, depth + 1, fetch).ok()?;
+        if entry != base {
+            if loaded_by_program {
+                self.winx.dll_main = entry;
+            } else {
+                self.winx.init.push((entry, base));
+            }
+        }
         let exports = self.exports(base);
         self.winx.dlls.push(Dll { stem, base, exports });
         Some(base)
@@ -445,6 +473,22 @@ impl Process {
     fn stub_for(&mut self, name: &str) -> Result<u64, &'static str> {
         if let Some((_, address)) = self.winx.stubs.iter().find(|(n, _)| n == name) {
             return Ok(*address);
+        }
+        if name == "$dll_init" {
+            // push rbx; push rsi; sub rsp, 40; mov rbx, TABLE; loop: call DllMain(module, 1, 0) for each; then jmp [entry]
+            let mut code = Vec::new();
+            code.extend_from_slice(&[0x53, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x48, 0xBB]);
+            code.extend_from_slice(&DLL_TABLE.to_le_bytes());
+            code.extend_from_slice(&[0x48, 0x8B, 0x03, 0x48, 0x85, 0xC0, 0x74, 0x14, 0x48, 0x8B, 0x4B, 0x08, 0xBA, 1, 0, 0, 0]);
+            code.extend_from_slice(&[0x45, 0x31, 0xC0, 0xFF, 0xD0, 0x48, 0x83, 0xC3, 0x10, 0xEB, 0xE4]);
+            code.extend_from_slice(&[0x48, 0x83, 0xC4, 0x28, 0x5E, 0x5B, 0x48, 0xB8]);
+            code.extend_from_slice(&(DLL_TABLE - 8).to_le_bytes());
+            code.extend_from_slice(&[0xFF, 0x20]);
+            let address = IMAGE + NATIVE + self.winx.natives * 128;
+            self.winx.natives += 1;
+            self.copy_in(address, &code, false, true)?;
+            self.winx.stubs.push((String::from(name), address));
+            return Ok(address);
         }
         let address = if NATIVE_NAMES.contains(&name) {
             let code = native_code(name);
@@ -693,6 +737,8 @@ impl Process {
 
 enum Done {
     Return(u64),
+    /// Continue in user mode at this address with this stack and rcx (DllMain(module, 1, 0)).
+    Enter(u64, u64, u64),
     Exit(i32),
     ThreadExit(i32),
 }
@@ -715,6 +761,14 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             cpu::cli();
             task::exit_user();
             true
+        }
+        Done::Enter(rip, rsp, module) => {
+            unlock();
+            cpu::cli();
+            frame.rip = rip;
+            frame.rsp = rsp;
+            (frame.saved[12], frame.saved[11], frame.saved[7]) = (module, 1, 0);
+            killed_for(Some(process), frame)
         }
         Done::Return(value) => {
             unlock();
@@ -1027,7 +1081,22 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "LoadLibraryA" | "LoadLibraryW" | "LoadLibraryExW" => {
             let module = if name == "LoadLibraryA" { p.path(a[0]) } else { p.wide(a[0], 260) };
             let Some(module) = module else { return none };
+            p.winx.dll_main = 0;
             if let Some(base) = p.load_library(&module, 0, &mut None) {
+                // a DLL that was just loaded gets DllMain(module, DLL_PROCESS_ATTACH, 0) before LoadLibrary returns:
+                // the stack gets a frame that ends in a stub which hands the module to the caller
+                let entry = core::mem::take(&mut p.winx.dll_main);
+                if entry != 0 {
+                    if let Ok(stub) = p.stub_for("$dll_return") {
+                        let at = rsp - 0x30;
+                        let mut frame = [0u8; 0x30];
+                        frame[0..8].copy_from_slice(&stub.to_le_bytes());
+                        frame[0x28..0x30].copy_from_slice(&base.to_le_bytes());
+                        if p.copy_in(at, &frame[..0x30], true, false).is_ok() {
+                            return Done::Enter(entry, at, base);
+                        }
+                    }
+                }
                 return Done::Return(base);
             }
             p.winx.modules.push(module);

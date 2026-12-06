@@ -32,6 +32,19 @@ fn main() {
                 println!("dll: add {}, counter {} {}, greeting {:?}, missing null {}", add(40, 2), counter(), counter(), CStr::from_ptr(greeting()), missing.is_null());
             }
         }
+        // a DLL that only LoadLibrary loads: its DllMain runs before LoadLibrary returns
+        Some("dllrt") => {
+            use std::ffi::{c_char, c_void};
+            unsafe extern "system" {
+                fn LoadLibraryA(name: *const c_char) -> *mut c_void;
+                fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+            }
+            unsafe {
+                let module = LoadLibraryA(c"other.dll".as_ptr());
+                let counter: extern "system" fn() -> i32 = std::mem::transmute(GetProcAddress(module, c"counter".as_ptr()));
+                println!("dllrt: counter {} {}", counter(), counter());
+            }
+        }
         // the DLL as an import of the program itself (resolved by the loader, not by GetProcAddress)
         Some("dllimport") => {
             #[link(name = "testdll", kind = "raw-dylib")]
