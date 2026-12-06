@@ -364,6 +364,16 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
                     "type:echo after resizing", "wait:1", "expect:after resizing"],
                    capture_output=True, text=True, timeout=240)
 check("desktop: terminal window can be resized", r.returncode == 0)
+# drag and drop in the desktop's file browser: drop note.txt on the folder box
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1 -w", "cmd:write note.txt hello", "cmd:mkdir box", "type:gui", "wait:2",
+                    "move:850,228", "down", "move:850,200", "move:850,174", "up", "wait:1", "key:esc", "wait:1",
+                    "cmd:cat /box/note.txt", "expect:hello", "cmd:ls /", "expect:box"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop file browser: drag and drop moves a file", r.returncode == 0 and "note.txt" not in r.stdout.split("derp> ls /")[-1])
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])

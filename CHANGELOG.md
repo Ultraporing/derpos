@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop file browser: drag a file or folder onto a folder (or onto Up, for the parent) to move it; opening a selected row now happens when the button goes up
 - Desktop: terminal windows can be resized by their corner; text wraps to the new width
 - HFS+ and HFSX (macOS Extended) can be read: folders, files with many extents; no writing, no compressed (decmpfs) files, no hard links, no journal replay
 - LZO1X decompression (new `crypto/lzo.rs`); btrfs files compressed with LZO can be read

@@ -355,6 +355,21 @@ impl Desktop<'_> {
         }
     }
 
+    /// The button went up after it had grabbed a row of the file browser.
+    fn drop(&mut self) {
+        let content = self.windows.iter().find(|w| w.app == App::Files).map(|w| w.content());
+        let Some(content) = content.filter(|_| !self.running) else {
+            self.browser.release_nowhere();
+            return;
+        };
+        self.collect_output();
+        let viewer = self.browser.release(unsafe { &mut *self.files }, content, self.x, self.y);
+        if let Some(viewer) = viewer {
+            self.viewer = Some(viewer);
+            self.open(App::Viewer);
+        }
+    }
+
     fn pointer(&mut self, event: mouse::Event) {
         self.x = (self.x + event.dx).clamp(0, self.canvas.width - 1);
         self.y = (self.y + event.dy).clamp(0, self.canvas.height - 1);
@@ -365,6 +380,9 @@ impl Desktop<'_> {
         if !event.left {
             self.drag = None;
             self.sizing = false;
+            if was_down && self.browser.holding() {
+                self.drop();
+            }
         }
         if self.sizing {
             let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);
