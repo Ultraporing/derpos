@@ -165,12 +165,23 @@ impl Desktop<'_> {
         })
     }
 
+    /// Hands printed text to the terminals: a tag character says which one the rest is for.
+    fn feed(&mut self, text: &[char]) {
+        let mut target = self.out;
+        for &c in text {
+            let tag = (c as u32).wrapping_sub(console::TAG_BASE);
+            if tag < 256 {
+                target = if tag as usize >= self.terms.len() { self.out } else { tag as usize };
+            } else {
+                self.terms[target].terminal.feed(c);
+            }
+        }
+    }
+
     /// Moves what the kernel printed into the terminal window.
     fn collect_output(&mut self) -> bool {
         let output = console::take_capture();
-        for &c in &output {
-            self.terms[self.out].terminal.feed(c);
-        }
+        self.feed(&output);
         !output.is_empty()
     }
 
@@ -206,6 +217,7 @@ impl Desktop<'_> {
                 shell::remember(&line);
                 self.terms[n].back = 0;
                 self.collect_output();
+                console::set_origin(n as u8);
                 self.start_command(line);
             }
             '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.terms[n].line)),
@@ -322,7 +334,7 @@ impl Desktop<'_> {
                 if !output.is_empty() {
                     let n = self.out;
                     self.terms[n].terminal.feed('\n');
-                    output.into_iter().for_each(|c| self.terms[n].terminal.feed(c));
+                    self.feed(&output);
                     // not via the console: serial has had its prompt already
                     let line = self.terms[n].line.clone();
                     for c in "derp> ".chars().chain(line.chars()) {

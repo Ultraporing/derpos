@@ -122,6 +122,7 @@ pub struct Process {
     brk: u64,
     aux: [u64; 4], // for the start-up code: program headers, their count, entry point
     id: u32,
+    output_terminal: u8, // the desktop terminal that gets what it prints
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
@@ -231,6 +232,7 @@ impl Process {
             brk: BRK_BASE,
             aux: [0; 4],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            output_terminal: console::NO_TERMINAL,
             files: Vec::new(),
             stdio: [None, None, None],
             shared: Arc::default(),
@@ -851,6 +853,7 @@ impl Process {
             return ENOMEM;
         }
         (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
+        child.output_terminal = self.output_terminal;
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
@@ -1155,7 +1158,7 @@ impl Process {
         // copied, so that user memory is not read under the console lock
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
         if console {
-            console::print_str(&String::from_utf8_lossy(&data));
+            console::print_for(self.output_terminal, &String::from_utf8_lossy(&data));
         } else if let Some(file) = self.file(descriptor) {
             let end = file.at + data.len();
             if end > FILE_LIMIT {
@@ -1303,17 +1306,19 @@ pub fn run(
     serve: impl FnMut(Request) -> Response,
     keys: Option<impl FnMut() -> Option<char>>,
 ) -> Result<i32, String> {
-    run_with(None, file, arguments, serve, keys)
+    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys)
 }
 
 fn run_with(
     job: Option<u32>,
+    output_terminal: u8,
     file: &[u8],
     arguments: &[&str],
     mut serve: impl FnMut(Request) -> Response,
     mut keys: Option<impl FnMut() -> Option<char>>,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
+    process.output_terminal = output_terminal;
     let entry = process.load(file)?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
@@ -1411,6 +1416,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
         jobs.push(Job { id, name: String::from(name), shared: None, exit: None });
     }
     let label = String::from(name);
+    let owner = console::origin();
     task::spawn(move || {
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let serve = |request| {
@@ -1425,14 +1431,16 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
                 task::wait(key(&BG_RESPONSES), 1);
             }
         };
-        let code = match run_with(Some(id), &file, &words, serve, None::<fn() -> Option<char>>) {
+        let code = match run_with(Some(id), owner, &file, &words, serve, None::<fn() -> Option<char>>) {
             Ok(code) => code,
             Err(e) => {
-                println!("[{id}] {label}: {e}");
+                console::print_for(owner, &alloc::format!("[{id}] {label}: {e}
+"));
                 -1
             }
         };
-        println!("[{id}] {label} finished, exit code {code}");
+        console::print_for(owner, &alloc::format!("[{id}] {label} finished, exit code {code}
+"));
         if let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id) {
             j.exit = Some(code);
         }
