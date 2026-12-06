@@ -33,6 +33,16 @@ fn get_byte() -> Option<u8> {
     (status != 0xFF && status & 1 != 0).then(|| inb(COM1))
 }
 
+/// The next byte if it arrives within a moment.
+fn wait_byte() -> Option<u8> {
+    for _ in 0..20_000 {
+        if let Some(b) = get_byte() {
+            return Some(b);
+        }
+    }
+    None
+}
+
 /// Next character received.
 pub fn get() -> Option<char> {
     let mut input = INPUT.lock();
@@ -40,6 +50,24 @@ pub fn get() -> Option<char> {
         return Some(c);
     }
     while let Some(byte) = get_byte() {
+        if byte == 0x1B {
+            // an arrow key arrives as ESC [ A or ESC [ B, all at once; a lone ESC is Escape
+            let next = wait_byte();
+            if next == Some(b'[') {
+                match wait_byte() {
+                    Some(b'A') => return Some(crate::text::UP),
+                    Some(b'B') => return Some(crate::text::DOWN),
+                    _ => continue, // other keys with a sequence are ignored
+                }
+            }
+            if let Some(b) = next {
+                // not a sequence: the byte is an ordinary one
+                if let [_, Some(c)] | [Some(c), _] = input.0.push(b) {
+                    input.1 = Some(c);
+                }
+            }
+            return Some('');
+        }
         match input.0.push(byte) {
             [Some(first), second] => {
                 input.1 = second;
