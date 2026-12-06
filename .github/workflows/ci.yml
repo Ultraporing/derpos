@@ -109,7 +109,7 @@ jobs:
           $drive = "$($partition.DriveLetter):"
           chkdsk $drive
           $result = $LASTEXITCODE
-          $content = Get-Content "$drive	arget.bin" -TotalCount 1
+          $content = Get-Content "$drive/target.bin" -TotalCount 1
           Dismount-DiskImage -ImagePath $image | Out-Null
           if ($result -ne 0) { throw "chkdsk exit code $result" }
           if ($content -ne "NEW CONTENT") { throw "unexpected content: $content" }
