@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `lsblk` and `mount` name volumes DerpOS cannot read: BitLocker, LUKS, LVM, btrfs, XFS, ReFS, APFS, HFS+, Linux swap (from their signatures), so a failed mount says why
 - Desktop: up to four terminal windows (menu: New terminal), each with its own line and history; one command runs at a time, what is typed meanwhile waits
 - Desktop: programs in the background get their files while the desktop is idle (`run file &` in the desktop terminal)
 - Programs in the background: `run file &`, `ps` (or `jobs`), `kill <number>`; their file requests are served while the shell waits at the prompt (not while a foreground program runs)

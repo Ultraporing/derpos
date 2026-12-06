@@ -248,6 +248,11 @@ impl Files {
                 }
             }
         }
+        if error.starts_with("no supported") {
+            if let Some(name) = volume.identify() {
+                println!("{name}");
+            }
+        }
         Err(error)
     }
 
