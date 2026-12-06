@@ -24,6 +24,9 @@ jobs:
           $demo | grep "Hello from user mode"
           $demo memory | grep "memory OK"
           $demo count | grep "5 done"
+          echo "file contents" > in.txt
+          $demo copy in.txt out.txt | grep copied
+          $demo cat out.txt | grep "file contents"
   macos-reference:
     runs-on: macos-15-intel
     steps:

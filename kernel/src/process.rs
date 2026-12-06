@@ -1,15 +1,21 @@
 //! User mode: loads a static 64-bit ELF program into its own address space and
 //! serves a first few system calls of the Linux x86-64 ABI.
 //!
+//! Files are handled whole: `open` reads the file into kernel memory, writing
+//! collects it there and `close` stores it. The mounted volume belongs to the
+//! thread waiting in `run`, which serves these requests.
+//!
 //! The kernel's identity map occupies the low addresses, so programs live in a
 //! window high up and must be position independent. Programs linked at fixed low
 //! addresses (most non-PIE Linux binaries) cannot run yet.
 
 use crate::cpu::Frame;
+use crate::sync::Lock;
 use crate::{console, cpu, println, task};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
@@ -23,6 +29,25 @@ const STACK_TOP: u64 = END - PAGE;
 const STACK_SIZE: u64 = 256 * 1024;
 const PAGE_LIMIT: usize = 64 * 1024 * 1024 / 4096;
 
+const FILE_LIMIT: usize = 16 << 20;
+const OPEN_LIMIT: usize = 16;
+
+/// What the program asks of the thread that owns the volume.
+pub enum Request {
+    Load(String),
+    Store(String, Vec<u8>),
+}
+
+/// The loaded data (empty after storing) or an error.
+pub type Response = Result<Vec<u8>, &'static str>;
+
+struct OpenFile {
+    path: String,
+    data: Vec<u8>,
+    at: usize,
+    writing: bool,
+}
+
 const PRESENT: u64 = 1;
 const WRITABLE: u64 = 2;
 const USER: u64 = 4;
@@ -34,8 +59,18 @@ pub struct Process {
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     id: u32,
+    files: Vec<Option<OpenFile>>, // descriptor 3 is the first
+    shared: Arc<Shared>,
+}
+
+/// What both threads use. Kept apart from `Process`, which the program's thread
+/// borrows exclusively while it handles a system call.
+#[derive(Default)]
+struct Shared {
     exit_code: AtomicI32,
     kill: AtomicBool,
+    request: Lock<Option<Request>>,
+    response: Lock<Option<Response>>,
 }
 
 fn page_layout() -> Layout {
@@ -50,8 +85,8 @@ impl Process {
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            exit_code: AtomicI32::new(0),
-            kill: AtomicBool::new(false),
+            files: Vec::new(),
+            shared: Arc::default(),
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
@@ -241,6 +276,112 @@ impl Process {
         IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)
     }
 
+    /// Hands a request to the thread in `run` and waits for the answer.
+    fn ask(&mut self, request: Request) -> Response {
+        *self.shared.request.lock() = Some(request);
+        loop {
+            if let Some(response) = self.shared.response.lock().take() {
+                return response;
+            }
+            task::sleep(1);
+        }
+    }
+
+    /// A NUL terminated UTF-8 path from user memory.
+    fn path(&mut self, address: u64) -> Option<String> {
+        let mut bytes = Vec::new();
+        for i in 0..1024 {
+            let physical = self.translate(address.checked_add(i)?, false)?;
+            match unsafe { *(physical as *const u8) } {
+                0 => return String::from_utf8(bytes).ok(),
+                b => bytes.push(b),
+            }
+        }
+        None
+    }
+
+    fn open(&mut self, path: u64, flags: u64) -> i64 {
+        let Some(path) = self.path(path) else { return EFAULT };
+        let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        if free >= OPEN_LIMIT {
+            return EMFILE;
+        }
+        // reading, or replacing a whole file (O_WRONLY | O_TRUNC)
+        let writing = match flags & 3 {
+            0 => false,
+            1 if flags & 0x200 != 0 => true,
+            _ => return EINVAL,
+        };
+        let data = if writing {
+            Vec::new()
+        } else {
+            match self.ask(Request::Load(path.clone())) {
+                Ok(data) if data.len() <= FILE_LIMIT => data,
+                Ok(_) => return EFBIG,
+                Err("not found") => return ENOENT,
+                Err(_) => return EIO,
+            }
+        };
+        let file = Some(OpenFile { path, data, at: 0, writing });
+        if free == self.files.len() {
+            self.files.push(file);
+        } else {
+            self.files[free] = file;
+        }
+        free as i64 + 3
+    }
+
+    fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
+        self.files.get_mut(usize::try_from(descriptor.checked_sub(3)?).ok()?)?.as_mut()
+    }
+
+    fn read(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        if descriptor == 0 {
+            return 0; // standard input is at its end
+        }
+        let Some(file) = self.file(descriptor).filter(|f| !f.writing) else { return EBADF };
+        let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
+        let length = (length as usize).min(available);
+        if !self.accessible(address, length as u64, true) {
+            return EFAULT;
+        }
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        unsafe { core::ptr::copy_nonoverlapping(file.data[at..at + length].as_ptr(), address as *mut u8, length) }
+        file.at += length;
+        length as i64
+    }
+
+    fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        let console = descriptor == 1 || descriptor == 2;
+        let length = length.min(if console { 4096 } else { 1 << 20 });
+        if !console && self.file(descriptor).is_none_or(|f| !f.writing) {
+            return EBADF;
+        }
+        if !self.accessible(address, length, false) {
+            return EFAULT;
+        }
+        // copied, so that user memory is not read under the console lock
+        let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        if console {
+            console::print_str(&String::from_utf8_lossy(&data));
+        } else if let Some(file) = self.file(descriptor) {
+            if file.data.len() + data.len() > FILE_LIMIT {
+                return EFBIG;
+            }
+            file.data.extend_from_slice(&data);
+        }
+        length as i64
+    }
+
+    fn close(&mut self, descriptor: u64) -> i64 {
+        let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
+        let Some(file) = slot.and_then(Option::take) else { return EBADF };
+        if file.writing && self.ask(Request::Store(file.path, file.data)).is_err() {
+            return EIO;
+        }
+        0
+    }
+
     /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
     fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
         let mut at = STACK_TOP - STACK_SIZE;
@@ -275,21 +416,35 @@ impl Drop for Process {
     }
 }
 
-/// Runs a program and waits for it. `interrupted` is polled meanwhile; once it
-/// returns true the program is killed. Returns the exit code.
-pub fn run(file: &[u8], arguments: &[&str], mut interrupted: impl FnMut() -> bool) -> Result<i32, String> {
+/// Runs a program and waits for it, serving its file requests. `interrupted` is
+/// polled meanwhile; once it returns true the program is killed. Files still
+/// open for writing at the end are not stored. Returns the exit code.
+pub fn run(
+    file: &[u8],
+    arguments: &[&str],
+    mut serve: impl FnMut(Request) -> Response,
+    mut interrupted: impl FnMut() -> bool,
+) -> Result<i32, String> {
     let mut process = Process::new()?;
     let entry = process.load(file)?;
     let stack = process.build_stack(arguments)?;
+    let shared = process.shared.clone();
+    // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
     while !handle.finished() {
         if interrupted() {
-            process.kill.store(true, Ordering::Release);
+            shared.kill.store(true, Ordering::Release);
+        }
+        let request = shared.request.lock().take();
+        if let Some(request) = request {
+            let response = serve(request);
+            *shared.response.lock() = Some(response);
         }
         task::sleep(1);
     }
-    Ok(process.exit_code.load(Ordering::Acquire))
+    drop(process);
+    Ok(shared.exit_code.load(Ordering::Acquire))
 }
 
 /// The process of the running thread, if it is a user thread.
@@ -301,7 +456,7 @@ fn current() -> Option<&'static mut Process> {
 /// Ends the running user thread. Interrupts must be off; the caller switches.
 fn end(code: i32) {
     if let Some(p) = current() {
-        p.exit_code.store(code, Ordering::Release);
+        p.shared.exit_code.store(code, Ordering::Release);
     }
     task::exit_user();
 }
@@ -315,17 +470,21 @@ pub fn fault(frame: &Frame, address: u64) {
 
 /// Called before returning to user mode: true if the thread was ended instead.
 pub fn killed() -> bool {
-    if current().is_some_and(|p| p.kill.load(Ordering::Acquire)) {
+    if current().is_some_and(|p| p.shared.kill.load(Ordering::Acquire)) {
         end(130);
         return true;
     }
     false
 }
 
+const ENOENT: i64 = -2;
+const EIO: i64 = -5;
 const EBADF: i64 = -9;
 const ENOMEM: i64 = -12;
 const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
+const EMFILE: i64 = -24;
+const EFBIG: i64 = -27;
 const ENOSYS: i64 = -38;
 
 /// Handles `syscall`. True if the thread has ended. Interrupts are off on entry
@@ -341,19 +500,12 @@ pub fn syscall(frame: &mut Frame) -> bool {
     }
     cpu::sti();
     let result: i64 = match number {
-        0 if a == 0 => 0, // read: standard input is at its end
-        1 if a == 1 || a == 2 => {
-            let length = c.min(4096);
-            if process.accessible(b, length, false) {
-                // copied, so that user memory is not read under the console lock
-                let data = unsafe { core::slice::from_raw_parts(b as *const u8, length as usize) }.to_vec();
-                console::print_str(&String::from_utf8_lossy(&data));
-                length as i64
-            } else {
-                EFAULT
-            }
-        }
-        0 | 1 => EBADF,
+        0 => process.read(a, b, c),
+        1 => process.write(a, b, c),
+        2 => process.open(a, b),
+        // openat, relative to the current directory only (AT_FDCWD)
+        257 if a as i32 == -100 => process.open(b, c),
+        3 => process.close(a),
         // mmap: anonymous memory only, at an address of the kernel's choice
         9 => {
             let pages = b.div_ceil(PAGE);
@@ -379,7 +531,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
                 let [seconds, nanoseconds] = unsafe { (a as *const [u64; 2]).read_unaligned() };
                 let ticks = seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
                 let until = cpu::ticks() + ticks;
-                while cpu::ticks() < until && !process.kill.load(Ordering::Acquire) {
+                while cpu::ticks() < until && !process.shared.kill.load(Ordering::Acquire) {
                     task::sleep(1);
                 }
                 0

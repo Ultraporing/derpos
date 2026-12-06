@@ -6,7 +6,10 @@
 
 use core::arch::{asm, global_asm};
 
+const READ: u64 = 0;
 const WRITE: u64 = 1;
+const OPEN: u64 = 2;
+const CLOSE: u64 = 3;
 const MMAP: u64 = 9;
 const NANOSLEEP: u64 = 35;
 const GETPID: u64 = 39;
@@ -19,6 +22,29 @@ fn syscall(number: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> i64 {
              in("r10") d, in("r8") e, in("r9") f, out("rcx") _, out("r11") _, options(nostack));
     }
     result
+}
+
+/// `path` must end with a NUL byte.
+fn open(path: *const u8, flags: u64) -> i64 {
+    syscall(OPEN, path as u64, flags, 0o644, 0, 0, 0)
+}
+
+/// Copies `from` to descriptor `to`; false on a read or write error.
+fn copy(from: i64, to: i64) -> bool {
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = syscall(READ, from as u64, buffer.as_mut_ptr() as u64, buffer.len() as u64, 0, 0, 0);
+        if n <= 0 {
+            return n == 0;
+        }
+        if syscall(WRITE, to as u64, buffer.as_ptr() as u64, n as u64, 0, 0, 0) != n {
+            return false;
+        }
+    }
+}
+
+fn close(descriptor: i64) -> i64 {
+    syscall(CLOSE, descriptor as u64, 0, 0, 0, 0, 0)
 }
 
 fn write(data: &[u8]) -> i64 {
@@ -162,6 +188,23 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             loop {
                 core::hint::spin_loop();
             }
+        }
+        b"cat" => {
+            // arguments are NUL terminated in memory, as `open` needs them
+            let file = open(unsafe { argument(stack, 2) }.as_ptr(), 0);
+            if file >= 0 && copy(file, 1) && close(file) == 0 {
+                exit(0)
+            }
+            print("cat failed\n");
+        }
+        b"copy" => {
+            let from = open(unsafe { argument(stack, 2) }.as_ptr(), 0);
+            let to = open(unsafe { argument(stack, 3) }.as_ptr(), 0o1101); // write, create, truncate
+            if from >= 0 && to >= 0 && copy(from, to) && close(from) == 0 && close(to) == 0 {
+                print("copied\n");
+                exit(0)
+            }
+            print("copy failed\n");
         }
         _ => print("unknown mode\n"),
     }
