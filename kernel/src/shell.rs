@@ -354,6 +354,7 @@ run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
 ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
+find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>
 selftest  check checksum, compression and TLS crypto code";
 
 static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
