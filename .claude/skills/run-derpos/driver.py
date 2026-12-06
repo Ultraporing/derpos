@@ -10,6 +10,7 @@ steps:
     shot:<name>     screenshot to <shots dir>/<name>.png
     move:<x>,<y>    move the mouse to screen position x,y (desktop only)
     click           left click
+    down / up       hold and release the left button (drags)
     key:<name>      QEMU key name, e.g. esc
     wait:<seconds>
 
@@ -168,6 +169,8 @@ try:
         elif kind == "click":
             monitor("mouse_button 1", 0.2)
             monitor("mouse_button 0", 0.6)
+        elif kind in ("down", "up"):
+            monitor("mouse_button " + ("1" if kind == "down" else "0"), 0.3)
         elif kind == "key":
             monitor("sendkey " + value, 0.5)
         elif kind == "wait":
