@@ -53,6 +53,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
   poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
+- GUI file browser: select, open, New folder, Copy, Paste, Delete (asks twice); needs a volume mounted with -w
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with

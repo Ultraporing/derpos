@@ -33,7 +33,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 1. More system calls (files, memory), kernel moved to the high half so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser, text viewer);
-   open: resizing, several terminals, scrolling, file operations in the browser
+   open: resizing, several terminals, scrolling, renaming, drag and drop
 
 ## Interop with installed operating systems
 - **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux

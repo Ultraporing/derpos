@@ -99,6 +99,42 @@ impl Files {
         self.mounted.as_mut().ok_or("nothing mounted")
     }
 
+    pub fn make_dir(&mut self, path: &str) -> Result<()> {
+        let path = self.absolute(path);
+        self.fs()?.mkdir(&path)
+    }
+
+    /// Removes a file, or a folder with everything in it.
+    pub fn remove_all(&mut self, path: &str) -> Result<()> {
+        let path = self.absolute(path);
+        if path == "/" {
+            return Err("refusing to remove the root");
+        }
+        self.remove_tree(&path)
+    }
+
+    /// Copies a file or a folder to a name that is not taken.
+    pub fn copy_any(&mut self, from: &str, to: &str) -> Result<()> {
+        let (from, to) = (self.absolute(from), self.absolute(to));
+        if from == to || to.starts_with(&format!("{}/", from.trim_end_matches('/'))) {
+            return Err("cannot copy onto itself or into itself");
+        }
+        if self.exists(&to) {
+            return Err("the target exists");
+        }
+        if self.is_dir(&from) {
+            self.copy_tree(&from, &to)
+        } else {
+            let data = self.fs()?.read_file(&from)?;
+            self.fs()?.write_file(&to, &data)
+        }
+    }
+
+    pub fn exists(&mut self, path: &str) -> bool {
+        let path = self.absolute(path);
+        self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
+    }
+
     fn is_dir(&mut self, path: &str) -> bool {
         self.fs().is_ok_and(|fs| fs.list(path).is_ok())
     }

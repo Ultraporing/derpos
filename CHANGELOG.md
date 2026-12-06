@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- GUI file browser: New folder, Copy, Paste and Delete; a click selects, a click on the selected row opens
 - Shell: cp -r, mv, rm -r, touch, wc, head, tail
 - Shell: command history (Up and Down)
 - User mode: directories can be opened and listed (getdents64), stat/lstat/access on paths
