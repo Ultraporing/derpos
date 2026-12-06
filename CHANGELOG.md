@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- User mode: pipes (pipe, pipe2), dup, dup2, dup3, fcntl; output can be redirected, also over execve
 - CPU: XSAVE with AVX (and AVX-512 state) for user programs, saved per thread; boot message shows the vector units
 - User mode: fork, execve and wait4 (processes with their own memory); threads no longer wait for each other in futex, clock and sleep calls
 - User mode: threads (clone with CLONE_THREAD), futex, gettid, set_tid_address, mprotect; Rust std threads, Mutex and channels work

@@ -32,7 +32,8 @@ const STACK_SIZE: u64 = 256 * 1024;
 const PAGE_LIMIT: usize = 64 * 1024 * 1024 / 4096;
 
 const FILE_LIMIT: usize = 16 << 20;
-const OPEN_LIMIT: usize = 16;
+const OPEN_LIMIT: usize = 64;
+const PIPE_SIZE: usize = 64 * 1024;
 
 /// What the program asks of the thread that owns the volume.
 pub enum Request {
@@ -62,8 +63,44 @@ pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
 /// The loaded data (empty after storing) or an error.
 pub type Response = Result<Vec<u8>, &'static str>;
 
+/// A pipe: bytes written at one end are read at the other.
+#[derive(Default)]
+struct Pipe {
+    bytes: Lock<alloc::collections::VecDeque<u8>>,
+    readers: AtomicU32,
+    writers: AtomicU32,
+}
+
+/// One end of a pipe. Copies (dup, fork) count, so the other end sees the last close.
+struct PipeEnd {
+    pipe: Arc<Pipe>,
+    write: bool,
+}
+
+impl PipeEnd {
+    fn new(pipe: &Arc<Pipe>, write: bool) -> PipeEnd {
+        let count = if write { &pipe.writers } else { &pipe.readers };
+        count.fetch_add(1, Ordering::AcqRel);
+        PipeEnd { pipe: pipe.clone(), write }
+    }
+}
+
+impl Clone for PipeEnd {
+    fn clone(&self) -> PipeEnd {
+        PipeEnd::new(&self.pipe, self.write)
+    }
+}
+
+impl Drop for PipeEnd {
+    fn drop(&mut self) {
+        let count = if self.write { &self.pipe.writers } else { &self.pipe.readers };
+        count.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 #[derive(Clone)]
 struct OpenFile {
+    pipe: Option<PipeEnd>,
     path: String,
     data: Vec<u8>,
     at: usize,
@@ -85,6 +122,7 @@ pub struct Process {
     aux: [u64; 4], // for the start-up code: program headers, their count, entry point
     id: u32,
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
+    stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
     own: Arc<Own>,
 }
@@ -146,6 +184,7 @@ struct Waiter {
 static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());
 const EAGAIN: i64 = -11;
 const ECHILD: i64 = -10;
+const EPIPE: i64 = -32;
 const ENOEXEC: i64 = -8;
 const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
@@ -166,6 +205,7 @@ impl Process {
             aux: [0; 4],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             files: Vec::new(),
+            stdio: [None, None, None],
             shared: Arc::default(),
             own: Arc::default(),
         });
@@ -414,7 +454,7 @@ impl Process {
                 data.extend_from_slice(&(name.len() as u16).to_le_bytes());
                 data.extend_from_slice(name.as_bytes());
             }
-            let file = Some(OpenFile { path, data, at: 0, writing: false, dir: true });
+            let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true });
             return self.add_file(file, free);
         }
         // reading, or replacing a whole file (O_WRONLY | O_TRUNC)
@@ -433,7 +473,7 @@ impl Process {
                 Err(_) => return EIO,
             }
         };
-        self.add_file(Some(OpenFile { path, data, at: 0, writing, dir: false }), free)
+        self.add_file(Some(OpenFile { pipe: None, path, data, at: 0, writing, dir: false }), free)
     }
 
     fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
@@ -524,6 +564,9 @@ impl Process {
     }
 
     fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
+        if descriptor < 3 {
+            return self.stdio.get_mut(descriptor as usize)?.as_mut();
+        }
         self.files.get_mut(usize::try_from(descriptor.checked_sub(3)?).ok()?)?.as_mut()
     }
 
@@ -600,6 +643,11 @@ impl Process {
     /// The running thread ends. The last one decides the exit code; exit_group ends all.
     fn thread_exit(&mut self, group: bool, code: i32) {
         let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
+        if last {
+            // the other end of a pipe must see the close
+            self.files.clear();
+            self.stdio = [None, None, None];
+        }
         if group || last {
             self.own.exit_code.store(code, Ordering::Release);
         }
@@ -678,6 +726,7 @@ impl Process {
         }
         (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
         child.files = self.files.clone();
+        child.stdio = self.stdio.clone();
         child.shared = self.shared.clone();
         child.own.live.store(1, Ordering::Release);
         let (id, own) = (child.id, child.own.clone());
@@ -826,8 +875,11 @@ impl Process {
     }
 
     fn read(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
-        if descriptor == 0 {
+        if descriptor == 0 && self.stdio[0].is_none() {
             return self.read_input(address, length);
+        }
+        if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
+            return self.read_pipe(&end, address, length);
         }
         let Some(file) = self.file(descriptor).filter(|f| !f.writing) else { return EBADF };
         let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
@@ -841,8 +893,121 @@ impl Process {
         length as i64
     }
 
+    fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+        if end.write {
+            return EBADF;
+        }
+        let length = length.min(1 << 16);
+        if !self.accessible(address, length, true) {
+            return EFAULT;
+        }
+        loop {
+            // the writers are looked at first: bytes written before the last close are still read
+            let open = end.pipe.writers.load(Ordering::Acquire) != 0;
+            let data: Vec<u8> = {
+                let mut bytes = end.pipe.bytes.lock();
+                let n = bytes.len().min(length as usize);
+                bytes.drain(..n).collect()
+            };
+            if !data.is_empty() || length == 0 || !open {
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                return data.len() as i64;
+            }
+            if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+                return EINTR;
+            }
+            self.sleep_unlocked();
+        }
+    }
+
+    fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+        if !end.write {
+            return EBADF;
+        }
+        let length = length.min(1 << 20);
+        if !self.accessible(address, length, false) {
+            return EFAULT;
+        }
+        let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        let mut done = 0;
+        while done < data.len() {
+            if end.pipe.readers.load(Ordering::Acquire) == 0 {
+                return if done > 0 { done as i64 } else { EPIPE };
+            }
+            {
+                let mut bytes = end.pipe.bytes.lock();
+                let room = PIPE_SIZE.saturating_sub(bytes.len()).min(data.len() - done);
+                bytes.extend(&data[done..done + room]);
+                done += room;
+            }
+            if done < data.len() {
+                if self.shared.kill.load(Ordering::Acquire) || self.own.exiting.load(Ordering::Acquire) {
+                    return EINTR;
+                }
+                self.sleep_unlocked();
+            }
+        }
+        length as i64
+    }
+
+    /// pipe2: two descriptors, read end first.
+    fn pipe(&mut self, address: u64) -> i64 {
+        if !self.accessible(address, 8, true) {
+            return EFAULT;
+        }
+        let pipe = Arc::new(Pipe::default());
+        let open = |end: PipeEnd| OpenFile { pipe: Some(end), path: String::new(), data: Vec::new(), at: 0, writing: false, dir: false };
+        let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        if first + 1 >= OPEN_LIMIT {
+            return EMFILE;
+        }
+        let read = self.add_file(Some(open(PipeEnd::new(&pipe, false))), first);
+        let second = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        let write = self.add_file(Some(open(PipeEnd::new(&pipe, true))), second);
+        unsafe { (address as *mut [i32; 2]).write_unaligned([read as i32, write as i32]) }
+        0
+    }
+
+    /// dup, dup2, dup3: `new` is the wanted descriptor, or None for the lowest free one.
+    fn duplicate(&mut self, old: u64, new: Option<u64>) -> i64 {
+        let copy = if old < 3 { self.stdio[old as usize].clone() } else { self.file(old).cloned() };
+        if old >= 3 && copy.is_none() || old < 3 && old > 2 {
+            return EBADF;
+        }
+        match new {
+            Some(n) if n == old => n as i64,
+            Some(n) if n < 3 => {
+                self.stdio[n as usize] = copy; // None: back to the terminal
+                n as i64
+            }
+            Some(n) => {
+                let Some(copy) = copy else { return EBADF };
+                let index = (n - 3) as usize;
+                if index >= OPEN_LIMIT {
+                    return EBADF;
+                }
+                if index >= self.files.len() {
+                    self.files.resize(index + 1, None);
+                }
+                self.files[index] = Some(copy);
+                n as i64
+            }
+            None => {
+                let Some(copy) = copy else { return EBADF };
+                let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+                if free >= OPEN_LIMIT {
+                    return EMFILE;
+                }
+                self.add_file(Some(copy), free)
+            }
+        }
+    }
+
     fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
-        let console = descriptor == 1 || descriptor == 2;
+        if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
+            return self.write_pipe(&end, address, length);
+        }
+        let console = (descriptor == 1 || descriptor == 2) && self.stdio[descriptor as usize].is_none();
         let length = length.min(if console { 4096 } else { 1 << 20 });
         if !console && self.file(descriptor).is_none_or(|f| !f.writing) {
             return EBADF;
@@ -870,8 +1035,10 @@ impl Process {
 
     /// `struct stat` for a descriptor: type, size and block size.
     fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
-        let (mode, size) = if descriptor <= 2 {
+        let (mode, size) = if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
             (0o020620u32, 0u64) // a terminal
+        } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
+            (0o010600, 0) // a pipe
         } else if let Some(file) = self.file(descriptor) {
             if file.dir { (0o040755, 0) } else { (0o100644, file.data.len() as u64) }
         } else {
@@ -936,6 +1103,10 @@ impl Process {
     }
 
     fn close(&mut self, descriptor: u64) -> i64 {
+        if descriptor < 3 {
+            self.stdio[descriptor as usize] = None;
+            return 0;
+        }
         let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
         let Some(file) = slot.and_then(Option::take) else { return EBADF };
         if file.writing && self.ask(Request::Store(file.path, file.data)).is_err() {
@@ -1150,6 +1321,16 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // openat, relative to the current directory only (AT_FDCWD)
         257 if a as i32 == -100 => process.open(b, c),
         3 => process.close(a),
+        22 | 293 => process.pipe(a),
+        32 => process.duplicate(a, None),
+        33 | 292 if a != b || number == 33 => process.duplicate(a, Some(b)),
+        // fcntl: duplicate, and flags that mean nothing here
+        72 => match b {
+            0 | 1030 => process.duplicate(a, None),
+            1 | 3 => 0,
+            2 | 4 => 0,
+            _ => EINVAL,
+        },
         5 => process.fstat(a, b),
         // newfstatat on an open descriptor (empty path); other paths are not supported
         262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => process.fstat(a, c),
