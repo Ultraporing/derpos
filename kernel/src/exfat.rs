@@ -32,8 +32,6 @@ const NO_FAT_CHAIN: u8 = 0x02;
 const VOLUME_DIRTY: u16 = 0x02;
 const CLEAR_TO_ZERO: u16 = 0x08;
 
-/// No clock driver yet: 2026-01-01 00:00.
-const TIMESTAMP: u32 = 0x5C21_0000;
 
 fn rd16(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])
@@ -608,7 +606,7 @@ impl ExFat {
         set[1] = (count - 1) as u8;
         wr16(&mut set, 4, attributes);
         for at in [8, 12, 16] {
-            wr32(&mut set, at, TIMESTAMP);
+            wr32(&mut set, at, crate::clock::dos_stamp());
         }
         set[32] = STREAM;
         set[35] = name.len() as u8;
@@ -676,7 +674,7 @@ impl ExFat {
         // New data first, then the entry, then release the old clusters.
         self.store(&clusters, contiguous, data)?;
         wr16(&mut set, 4, e.attributes | ARCHIVE);
-        wr32(&mut set, 12, TIMESTAMP);
+        wr32(&mut set, 12, crate::clock::dos_stamp());
         set[21] = 0;
         set[23] = 0;
         Self::set_stream(&mut set, clusters.first().copied().unwrap_or(0), data.len() as u64, contiguous);

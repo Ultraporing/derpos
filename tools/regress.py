@@ -133,6 +133,16 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
 check("long names survive a remount", all(n in o[8] for n in ["MixedCase.txt", "Dokumente_und_Bilder", "a_really_long_file_name_number_two.document", "a_really_long_file_name_number_three.document"]))
 check("long name with Unicode in a folder", "two" in o[9])
 check("quoted name with a space", "\nhello there\n" in o[15])
+# the entry of a file made by DerpOS carries the time of the clock (QEMU's clock is the host's, UTC)
+import calendar, struct
+fat_image = open(os.path.join(work, "user.img"), "rb").read()
+at = fat_image.find(b"MYNOTE~1TXT", 1 << 20)
+if at < 0:
+    check("FAT timestamp from the clock", False)
+else:
+    _, cdate, _, _, mtime, mdate = struct.unpack_from("<HHHHHH", fat_image, at + 14)
+    made = calendar.timegm((1980 + (mdate >> 9), mdate >> 5 & 15, mdate & 31, mtime >> 11, mtime >> 5 & 63, (mtime & 31) * 2))
+    check(f"FAT timestamp from the clock ({abs(time.time() - made):.0f} s off)", abs(time.time() - made) < 600)
 check("long name removed, bad name refused", "number_two" not in o[13] and "number_three" in o[13] and "not allowed" in o[12])
 
 # command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)

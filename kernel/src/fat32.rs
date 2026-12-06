@@ -169,8 +169,12 @@ fn make_entry(name: &[u8; 11], flags: u8, attr: u8, cluster: u32, size: u32) -> 
     raw[..11].copy_from_slice(name);
     raw[11] = attr;
     raw[12] = flags;
+    let stamp = crate::clock::dos_stamp();
     for at in [16, 18, 24] {
-        wr16(&mut raw, at, 0x5C21); // no clock driver yet: 2026-01-01
+        wr16(&mut raw, at, stamp >> 16);
+    }
+    for at in [14, 22] {
+        wr16(&mut raw, at, stamp & 0xFFFF);
     }
     wr16(&mut raw, 20, cluster >> 16);
     wr16(&mut raw, 26, cluster);
@@ -572,6 +576,11 @@ impl FileSystem for Fat32 {
                 wr16(&mut raw, 26, cluster);
                 wr32(&mut raw, 28, size);
                 raw[11] |= ARCHIVE;
+                let stamp = crate::clock::dos_stamp();
+                wr16(&mut raw, 22, stamp & 0xFFFF);
+                for at in [18, 24] {
+                    wr16(&mut raw, at, stamp >> 16);
+                }
                 self.dir_put(dir, e.index, &raw)?;
                 self.invalidate_info()?;
                 self.free_chain(e.cluster);

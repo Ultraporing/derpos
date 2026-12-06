@@ -50,3 +50,29 @@ pub fn unix_time() -> u64 {
     let days = era * 146097 + doe - 719468;
     days * 86400 + hours * 3600 + value(minute) * 60 + value(second)
 }
+
+/// The time as FAT and exFAT store it: date in the upper 16 bits, time in the lower
+/// (UTC, as the machine has no time zone setting). Without a working clock: 2026-01-01.
+pub fn dos_stamp() -> u32 {
+    let t = unix_time();
+    if t == 0 {
+        return 0x5C21_0000;
+    }
+    let (days, secs) = ((t / 86400) as i64, t % 86400);
+    // civil date from days since 1970-01-01
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = (yoe + era * 400 + (month <= 2) as i64) as u32;
+    if !(1980..=2107).contains(&year) {
+        return 0x5C21_0000;
+    }
+    let date = (year - 1980) << 9 | month << 5 | day;
+    let time = ((secs / 3600) as u32) << 11 | ((secs % 3600 / 60) as u32) << 5 | (secs % 60 / 2) as u32;
+    date << 16 | time
+}
