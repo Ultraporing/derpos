@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Sound: Intel HD Audio driver, `sound`, `beep`, `play` (WAV)
 - Shell: `date`
 - FAT32 and exFAT: new and changed files carry the real time (clock.rs), not a fixed date
 - Shell: no stray space in the text after a quoted file name

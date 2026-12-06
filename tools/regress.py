@@ -5,7 +5,7 @@
 The optional image is a disk made by real Linux tools (NTFS p1, ext4 p2).
 QEMU_DIR and PORT can be overridden. Everything runs headless.
 """
-import functools, http.server, os, shutil, socket, subprocess, sys, threading, time
+import functools, http.server, os, struct, shutil, socket, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 build, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -145,6 +145,40 @@ else:
     check(f"FAT timestamp from the clock ({abs(time.time() - made):.0f} s off)", abs(time.time() - made) < 600)
 check("long name removed, bad name refused", "number_two" not in o[13] and "number_three" in o[13] and "not allowed" in o[12])
 
+# sound: the HDA card records into a WAV file; the pitch and length are measured
+def measure(path):
+    """(frequency, seconds, peak) of what was recorded, or None."""
+    d = open(path, "rb").read()
+    rate = struct.unpack_from("<I", d, 24)[0]
+    n = (len(d) - 44) // 4
+    left = struct.unpack("<%dh" % (n * 2), d[44:44 + n * 4])[::2]
+    loud = [i for i, v in enumerate(left) if abs(v) > 200]
+    if len(loud) < 100:
+        return None
+    seg = left[loud[0]:loud[-1] + 1]
+    crossings = sum(1 for x, y in zip(seg, seg[1:]) if (x < 0) != (y < 0))
+    return crossings / 2 / (len(seg) / rate), len(seg) / rate, max(map(abs, left))
+
+
+def sound_boot(steps):
+    wav = os.path.join(work, "out.wav")
+    if os.path.exists(wav):
+        os.remove(wav)
+    o = boot(["-audiodev", "wav,id=snd0,path=" + wav, "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0",
+              "-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], steps)
+    return o, (measure(wav) if os.path.exists(wav) else None)
+
+
+o, m = sound_boot(["sound", "beep 1000 300", "beep 5 5"])
+check("sound card found", "HDA codec" in o[0] and "output" in o[0])
+check("beep: 1000 Hz for 0.3 s" + (f" ({m[0]:.0f} Hz, {m[1]:.2f} s)" if m else ""),
+      bool(m) and abs(m[0] - 1000) < 60 and abs(m[1] - 0.3) < 0.08 and m[2] > 6000)
+check("bad beep arguments are reported", "usage: beep" in o[2])
+o, m = sound_boot(["mount d0p1", "play tone.wav", "play missing.wav"])
+check("play: WAV file (22.05 kHz mono) at 800 Hz for 0.4 s" + (f" ({m[0]:.0f} Hz, {m[1]:.2f} s)" if m else ""),
+      bool(m) and abs(m[0] - 800) < 60 and abs(m[1] - 0.4) < 0.1)
+check("missing sound file is reported", "play: " in o[2])
+
 # command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
 o = boot([], ["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"])
 check("Up recalls the last command", o[2].count("second") == 2)
@@ -198,9 +232,17 @@ server.RequestHandlerClass.log_message = lambda *a: None
 threading.Thread(target=server.serve_forever, daemon=True).start()
 web_port = server.server_address[1]
 udisk = os.path.join(work, "user.img")
+# a WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit
+import math, wave
+tone = os.path.join(work, "tone.wav")
+with wave.open(tone, "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(22050)
+    w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 800 * i / 22050))) for i in range(int(22050 * 0.4))))
 if os.path.exists(udisk):
     os.remove(udisk)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl], check=True, capture_output=True)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "TONE.WAV=" + tone], check=True, capture_output=True)
 o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
           "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",

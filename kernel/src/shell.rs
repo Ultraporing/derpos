@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from a keyboard or COM1.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cache, clock, net, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
+use crate::{acpi, cache, clock, hda, net, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
 use crate::sync::Mutex;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -264,6 +264,7 @@ mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page (no https)
+sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
@@ -304,6 +305,30 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             Err(e) => println!("dns: {e}"),
         },
         "http" => http(args),
+        "sound" => match hda::status() {
+            Some(line) => println!("{line}"),
+            None => println!("no sound card (QEMU: -device intel-hda -device hda-duplex)"),
+        },
+        "beep" => {
+            let mut numbers = args.split_whitespace().map(|w| w.parse::<u32>());
+            let (hz, ms) = (numbers.next().unwrap_or(Ok(440)), numbers.next().unwrap_or(Ok(300)));
+            match (hz, ms) {
+                (Ok(hz), Ok(ms)) if (20..=20_000).contains(&hz) && (1..=5000).contains(&ms) => {
+                    if let Err(e) = hda::play(&hda::tone(hz, ms, 9000), 48000) {
+                        println!("beep: {e}");
+                    }
+                }
+                _ => println!("usage: beep [hertz 20-20000] [milliseconds 1-5000]"),
+            }
+        }
+        "play" => match files.read(args.trim().trim_matches('"')).and_then(|data| hda::parse_wav(&data)) {
+            Ok((samples, rate)) => {
+                if let Err(e) = hda::play(&samples, rate) {
+                    println!("play: {e}");
+                }
+            }
+            Err(e) => println!("play: {e}"),
+        },
         "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
         "run" => run_program(args, files),
