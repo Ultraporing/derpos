@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- btrfs can be read: one device (single, DUP, RAID1), subvolumes as folders, plain and zlib compressed files; no writing, no log replay, no zstd or LZO yet
 - XFS (versions 4 and 5) can be read: short-form, block, leaf and node directories, local, extent and B+tree files; no writing, no log replay
 - `lsblk` and `mount` name volumes DerpOS cannot read: BitLocker, LUKS, LVM, btrfs, XFS, ReFS, APFS, HFS+, Linux swap (from their signatures), so a failed mount says why
 - Desktop: up to four terminal windows (menu: New terminal), each with its own line and history; one command runs at a time, what is typed meanwhile waits

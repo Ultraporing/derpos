@@ -9,6 +9,7 @@ extern crate alloc;
 mod acpi;
 mod ahci;
 mod block;
+mod btrfs;
 mod cache;
 mod clock;
 mod console;

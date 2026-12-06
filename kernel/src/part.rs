@@ -52,11 +52,6 @@ impl Volume {
         {
             return Some("Linux swap");
         }
-        if let Some(btrfs) = sector(128)
-            && &btrfs[64..72] == b"_BHRfS_M"
-        {
-            return Some("btrfs (Linux, not supported yet)");
-        }
         None
     }
 
