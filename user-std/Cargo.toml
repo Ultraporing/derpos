@@ -1,0 +1,10 @@
+[package]
+name = "hello-std"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "A program written with Rust's standard library that runs on DerpOS and on Linux"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

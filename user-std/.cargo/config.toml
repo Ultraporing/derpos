@@ -1,0 +1,7 @@
+# A static PIE program for Linux with the musl C library, linked by the linker that comes with Rust.
+# Needs: rustup target add x86_64-unknown-linux-musl
+[build]
+target = "x86_64-unknown-linux-musl"
+
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "relocation-model=pic", "-C", "linker=rust-lld", "-C", "link-self-contained=yes"]

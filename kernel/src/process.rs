@@ -61,6 +61,7 @@ pub struct Process {
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     brk: u64,
+    aux: [u64; 4], // for the start-up code: program headers, their count, entry point
     id: u32,
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
     shared: Arc<Shared>,
@@ -90,6 +91,7 @@ impl Process {
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
+            aux: [0; 4],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             files: Vec::new(),
             shared: Arc::default(),
@@ -241,6 +243,9 @@ impl Process {
                         page += PAGE;
                     }
                     self.copy_in(start, bytes(offset, in_file)?, write, execute)?;
+                    if (offset..offset + in_file).contains(&headers) {
+                        self.aux[0] = start + (headers - offset); // the headers are part of this segment
+                    }
                     loaded = true;
                 }
                 _ => {}
@@ -279,7 +284,9 @@ impl Process {
                 }
             }
         }
-        IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)
+        let entry = IMAGE.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
+        self.aux[1..4].copy_from_slice(&[size, count, entry]);
+        Ok(entry)
     }
 
     /// Hands a request to the thread in `run` and waits for the answer.
@@ -518,7 +525,11 @@ impl Process {
         self.copy_in(top, &random, true, false)?;
         let mut words = alloc::vec![pointers.len() as u64];
         words.extend_from_slice(&pointers);
-        words.extend_from_slice(&[0, 0, 6, PAGE, 25, top, 0, 0]); // argv, envp, AT_PAGESZ, AT_RANDOM, AT_NULL
+        words.extend_from_slice(&[0, 0, 6, PAGE, 25, top, 23, 0]); // argv, envp, AT_PAGESZ, AT_RANDOM, AT_SECURE
+        if self.aux[0] != 0 {
+            words.extend_from_slice(&[3, self.aux[0], 4, self.aux[1], 5, self.aux[2], 9, self.aux[3]]); // AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY
+        }
+        words.extend_from_slice(&[0, 0]); // AT_NULL
         top = (top - words.len() as u64 * 8) & !15;
         let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         self.copy_in(top, &data, true, false)?;
