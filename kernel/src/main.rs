@@ -107,6 +107,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     serial::init();
     console::init(mode.fb_base as *mut u32, info.width as usize, info.height as usize, info.stride as usize, info.pixel_format == 1);
     cpu::init(tsc_per_second);
+    println!("Vector units: {}", cpu::vector_text());
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, mode.fb_base, mode.fb_size as u64);
