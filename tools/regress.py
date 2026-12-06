@@ -5,7 +5,7 @@
 The optional image is a disk made by real Linux tools (NTFS p1, ext4 p2).
 QEMU_DIR and PORT can be overridden. Everything runs headless.
 """
-import functools, http.server, os, shutil, socket, subprocess, sys, threading, time
+import functools, http.server, os, struct, shutil, socket, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 build, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
@@ -114,6 +114,77 @@ for kind, args in attach.items():
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
 
+# file commands on a FAT32 volume: recursive copy, move into a folder, recursive remove
+o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+         ["mount d0p1 -w", "mkdir a", "write a/x.txt one", "mkdir a/b", "write a/b/y.txt two", "cp -r a c", "cat c/b/y.txt",
+          "mv hello.txt c", "ls c", "touch t.txt", "wc a/x.txt", "head -1 a/b/y.txt", "rm -r a", "rm -r c", "ls", "rm -r /"])
+check("cp -r copies a folder tree", "two" in o[6])
+check("mv moves a file into a folder", "hello.txt" in o[8] and "hello.txt" not in o[14].lower())
+check("touch, wc and head", "t.txt" in o[14] and "1 lines, 1 words, 4 bytes" in o[10] and "two" in o[11])
+check("rm -r removes folders", "<DIR>" not in o[14])
+check("rm -r / is refused", "refusing" in o[15])
+
+# long names on FAT32: created, listed, read back after a remount, removed
+o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+         ["mount d0p1 -w", "write MixedCase.txt one", "mkdir Dokumente_und_Bilder", "write Dokumente_und_Bilder/Datei_äöü_€.txt two",
+          "write a_really_long_file_name_number_two.document three", "write a_really_long_file_name_number_three.document four",
+          "umount", "mount d0p1", "ls", "cat Dokumente_und_Bilder/Datei_äöü_€.txt", "mount d0p1 -w",
+          "rm a_really_long_file_name_number_two.document", "write bad:name.txt x", "ls", 'write "My Notes.txt" hello there', 'cat "My Notes.txt"'])
+check("long names survive a remount", all(n in o[8] for n in ["MixedCase.txt", "Dokumente_und_Bilder", "a_really_long_file_name_number_two.document", "a_really_long_file_name_number_three.document"]))
+check("long name with Unicode in a folder", "two" in o[9])
+check("quoted name with a space", "\nhello there\n" in o[15])
+# the entry of a file made by DerpOS carries the time of the clock (QEMU's clock is the host's, UTC)
+import calendar, struct
+fat_image = open(os.path.join(work, "user.img"), "rb").read()
+at = fat_image.find(b"MYNOTE~1TXT", 1 << 20)
+if at < 0:
+    check("FAT timestamp from the clock", False)
+else:
+    _, cdate, _, _, mtime, mdate = struct.unpack_from("<HHHHHH", fat_image, at + 14)
+    made = calendar.timegm((1980 + (mdate >> 9), mdate >> 5 & 15, mdate & 31, mtime >> 11, mtime >> 5 & 63, (mtime & 31) * 2))
+    check(f"FAT timestamp from the clock ({abs(time.time() - made):.0f} s off)", abs(time.time() - made) < 600)
+check("long name removed, bad name refused", "number_two" not in o[13] and "number_three" in o[13] and "not allowed" in o[12])
+
+# sound: the HDA card records into a WAV file; the pitch and length are measured
+def measure(path):
+    """(frequency, seconds, peak) of what was recorded, or None."""
+    d = open(path, "rb").read()
+    rate = struct.unpack_from("<I", d, 24)[0]
+    n = (len(d) - 44) // 4
+    left = struct.unpack("<%dh" % (n * 2), d[44:44 + n * 4])[::2]
+    loud = [i for i, v in enumerate(left) if abs(v) > 200]
+    if len(loud) < 100:
+        return None
+    seg = left[loud[0]:loud[-1] + 1]
+    crossings = sum(1 for x, y in zip(seg, seg[1:]) if (x < 0) != (y < 0))
+    return crossings / 2 / (len(seg) / rate), len(seg) / rate, max(map(abs, left))
+
+
+def sound_boot(steps):
+    wav = os.path.join(work, "out.wav")
+    if os.path.exists(wav):
+        os.remove(wav)
+    o = boot(["-audiodev", "wav,id=snd0,path=" + wav, "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0",
+              "-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], steps)
+    return o, (measure(wav) if os.path.exists(wav) else None)
+
+
+o, m = sound_boot(["sound", "beep 1000 300", "beep 5 5"])
+check("sound card found", "HDA codec" in o[0] and "output" in o[0])
+check("beep: 1000 Hz for 0.3 s" + (f" ({m[0]:.0f} Hz, {m[1]:.2f} s)" if m else ""),
+      bool(m) and abs(m[0] - 1000) < 60 and abs(m[1] - 0.3) < 0.08 and m[2] > 6000)
+check("bad beep arguments are reported", "usage: beep" in o[2])
+o, m = sound_boot(["mount d0p1", "play tone.wav", "play missing.wav"])
+check("play: WAV file (22.05 kHz mono) at 800 Hz for 0.4 s" + (f" ({m[0]:.0f} Hz, {m[1]:.2f} s)" if m else ""),
+      bool(m) and abs(m[0] - 800) < 60 and abs(m[1] - 0.4) < 0.1)
+check("missing sound file is reported", "play: " in o[2])
+
+# command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
+o = boot([], ["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"])
+check("Up recalls the last command", o[2].count("second") == 2)
+check("Up twice recalls an older one", o[3].count("first") == 2)
+check("Down returns to an empty line", "\nfirst\n" not in o[4] and "\nsecond\n" not in o[4])
+
 # a disk with 4096-byte sectors (NVMe): partitions, reading and writing through the 512-byte view
 d512 = new_disk("d512.img")
 d4k = os.path.join(work, "d4k.img")
@@ -123,6 +194,11 @@ o = boot(["-drive", "format=raw,file=d4k.img,if=none,id=d1",
          ["lsblk", "mount d0p1 -w", "write new.txt written on 4K", "cp hello.txt copy.txt", "mount d0p1", "cat new.txt", "cat copy.txt"])
 check("4K sectors: partitions found", "d0p1" in o[0] and "d0p2" in o[0])
 check("4K sectors: FAT32 write and re-read", "written on 4K" in o[5] and "Hello from FAT32!" in o[6])
+
+o = boot([], ["date"])
+import datetime, re
+m = re.search(r"(d{4}-d{2}-d{2} d{2}:d{2}:d{2}) UTC".replace("d", chr(92) + "d"), o[0])
+check("date shows the clock", bool(m) and abs((datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc) - datetime.datetime.now(datetime.timezone.utc)).total_seconds()) < 600)
 
 o = boot([], ["cpus", "threadtest"])
 check("four CPUs started", "CPU 3: APIC id 3" in o[0])
@@ -156,9 +232,17 @@ server.RequestHandlerClass.log_message = lambda *a: None
 threading.Thread(target=server.serve_forever, daemon=True).start()
 web_port = server.server_address[1]
 udisk = os.path.join(work, "user.img")
+# a WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit
+import math, wave
+tone = os.path.join(work, "tone.wav")
+with wave.open(tone, "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(22050)
+    w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 800 * i / 22050))) for i in range(int(22050 * 0.4))))
 if os.path.exists(udisk):
     os.remove(udisk)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl], check=True, capture_output=True)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "TONE.WAV=" + tone], check=True, capture_output=True)
 o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
           "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
@@ -167,7 +251,7 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b"])
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing"])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
@@ -176,6 +260,8 @@ check("web page over TCP", "200 OK" in o[21] and "DerpOS TCP test OK" in o[21])
 import re
 size = re.search(r"\[(\d+) bytes in all", o[22])
 check("C library style system calls", "libc OK" in o[23])
+check("std program lists a directory", "file 18 HELLO.TXT" in o[25] and "entries" in o[25])
+check("std program asks for file sizes", "hello.txt is 18 bytes" in o[26] and "No such file" in o[27])
 check("Rust std program with musl", "sum 55" in o[24] and '["musl.elf", "a", "b"]' in o[24])
 check("large answer over TCP", bool(size) and int(size.group(1)) >= 60000)
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])

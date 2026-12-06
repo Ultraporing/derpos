@@ -83,10 +83,14 @@ pub fn columns(s: &str) -> usize {
     s.chars().map(cells).sum()
 }
 
+/// Keys that are not characters, as private use code points: never typed into a line.
+pub const UP: char = '\u{E000}';
+pub const DOWN: char = '\u{E001}';
+
 /// Appends a typed character to a command line. False if it is not accepted:
 /// controls, a full line, or a combining mark with nothing to combine with.
 pub fn type_char(line: &mut String, c: char) -> bool {
-    let ok = !c.is_control() && line.chars().count() < LINE_LIMIT && !(line.is_empty() && cells(c) == 0);
+    let ok = !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && line.chars().count() < LINE_LIMIT && !(line.is_empty() && cells(c) == 0);
     if ok {
         line.push(c);
     }

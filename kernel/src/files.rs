@@ -33,7 +33,8 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
         None => (' ', s),
     };
     let (head, tail) = s.split_once(stop).unwrap_or((s, ""));
-    *rest = tail;
+    // after a closing quote the separating space belongs to the quote
+    *rest = if stop == '"' { tail.strip_prefix(' ').unwrap_or(tail) } else { tail };
     head
 }
 
@@ -60,6 +61,12 @@ impl Files {
     /// `path` must be absolute and normalized.
     pub fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         self.fs()?.list(path)
+    }
+
+    /// The entries of a directory, `path` relative to the current one or absolute.
+    pub fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
+        let path = self.absolute(path);
+        self.fs()?.list(&path)
     }
 
     pub fn read(&mut self, path: &str) -> Result<Vec<u8>> {
@@ -91,6 +98,83 @@ impl Files {
 
     fn fs(&mut self) -> Result<&mut Box<dyn FileSystem>> {
         self.mounted.as_mut().ok_or("nothing mounted")
+    }
+
+    pub fn make_dir(&mut self, path: &str) -> Result<()> {
+        let path = self.absolute(path);
+        self.fs()?.mkdir(&path)
+    }
+
+    /// Removes a file, or a folder with everything in it.
+    pub fn remove_all(&mut self, path: &str) -> Result<()> {
+        let path = self.absolute(path);
+        if path == "/" {
+            return Err("refusing to remove the root");
+        }
+        self.remove_tree(&path)
+    }
+
+    /// Copies a file or a folder to a name that is not taken.
+    pub fn copy_any(&mut self, from: &str, to: &str) -> Result<()> {
+        let (from, to) = (self.absolute(from), self.absolute(to));
+        if from == to || to.starts_with(&format!("{}/", from.trim_end_matches('/'))) {
+            return Err("cannot copy onto itself or into itself");
+        }
+        if self.exists(&to) {
+            return Err("the target exists");
+        }
+        if self.is_dir(&from) {
+            self.copy_tree(&from, &to)
+        } else {
+            let data = self.fs()?.read_file(&from)?;
+            self.fs()?.write_file(&to, &data)
+        }
+    }
+
+    pub fn exists(&mut self, path: &str) -> bool {
+        let path = self.absolute(path);
+        self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
+    }
+
+    fn is_dir(&mut self, path: &str) -> bool {
+        self.fs().is_ok_and(|fs| fs.list(path).is_ok())
+    }
+
+    /// Copies a folder with everything in it. Links are skipped.
+    fn copy_tree(&mut self, from: &str, to: &str) -> Result<()> {
+        if !self.is_dir(to) {
+            self.fs()?.mkdir(to)?;
+        }
+        for entry in self.fs()?.list(from)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+            let (source, target) = (format!("{}/{}", from.trim_end_matches('/'), entry.name), format!("{}/{}", to.trim_end_matches('/'), entry.name));
+            match entry.kind {
+                Kind::Directory => self.copy_tree(&source, &target)?,
+                Kind::File => {
+                    let data = self.fs()?.read_file(&source)?;
+                    self.fs()?.write_file(&target, &data)?;
+                }
+                Kind::Symlink(_) => println!("skipping the link {source}"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes a file, or a folder with everything in it. Links are removed, not followed.
+    fn remove_tree(&mut self, path: &str) -> Result<()> {
+        // a link to a folder is removed itself: its target is not touched
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let parent = if parent.is_empty() { "/" } else { parent };
+        let is_link = self.fs()?.list(parent)?.iter().any(|e| e.name == name && matches!(e.kind, Kind::Symlink(_)));
+        if !is_link && self.fs()?.list(path).is_ok() {
+            for entry in self.fs()?.list(path)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+                let child = format!("{}/{}", path.trim_end_matches('/'), entry.name);
+                match entry.kind {
+                    Kind::Directory => self.remove_tree(&child)?,
+                    _ => self.fs()?.remove(&child)?,
+                }
+            }
+        }
+        self.fs()?.remove(path)
     }
 
     fn unmount(&mut self) -> Result<()> {
@@ -225,14 +309,77 @@ impl Files {
                     self.fs()?.write_file(&path, format!("{args}\n").as_bytes())?;
                 }
             }
-            "cp" => {
-                let (from, to) = (word(&mut args), word(&mut args));
-                if from.is_empty() || to.is_empty() {
-                    println!("usage: cp <from> <to>");
+            "cp" | "mv" => {
+                let mut first = word(&mut args);
+                let recursive = command == "cp" && first == "-r";
+                if recursive {
+                    first = word(&mut args);
+                }
+                let to = word(&mut args);
+                if first.is_empty() || to.is_empty() {
+                    println!("usage: {command} {}<from> <to or folder>", if command == "cp" { "[-r] " } else { "" });
                 } else {
-                    let (from, to) = (self.absolute(from), self.absolute(to));
-                    let data = self.fs()?.read_file(&from)?;
-                    self.fs()?.write_file(&to, &data)?;
+                    let from = self.absolute(first);
+                    let mut to = self.absolute(to);
+                    if self.is_dir(&to) {
+                        // into the folder, under the same name
+                        let name = from.rsplit('/').next().unwrap_or("");
+                        to = self.absolute(&format!("{}/{name}", to.trim_end_matches('/')));
+                    }
+                    if from == to || to.starts_with(&format!("{}/", from.trim_end_matches('/'))) {
+                        println!("{command}: cannot copy a file onto itself or a folder into itself");
+                    } else if self.is_dir(&from) {
+                        if command == "cp" && !recursive {
+                            println!("cp: {first} is a folder (use cp -r)");
+                        } else {
+                            self.copy_tree(&from, &to)?;
+                            if command == "mv" {
+                                self.remove_tree(&from)?;
+                            }
+                        }
+                    } else {
+                        let data = self.fs()?.read_file(&from)?;
+                        self.fs()?.write_file(&to, &data)?;
+                        if command == "mv" {
+                            // only after the copy reads back the same
+                            if self.fs()?.read_file(&to)? != data {
+                                return Err("mv: the copy does not match, the original is kept");
+                            }
+                            self.fs()?.remove(&from)?;
+                        }
+                    }
+                }
+            }
+            "touch" => {
+                let name = word(&mut args);
+                if name.is_empty() {
+                    println!("usage: touch <file>");
+                } else {
+                    let path = self.absolute(name);
+                    if self.fs()?.read_file(&path).is_err() {
+                        self.fs()?.write_file(&path, &[])?;
+                    }
+                }
+            }
+            "wc" => {
+                let path = self.absolute(word(&mut args));
+                let data = self.fs()?.read_file(&path)?;
+                let words = String::from_utf8_lossy(&data).split_whitespace().count();
+                println!("{} lines, {words} words, {} bytes", data.iter().filter(|&&b| b == b'\n').count(), data.len());
+            }
+            "head" | "tail" => {
+                let first = word(&mut args);
+                let (count, name) = match first.strip_prefix('-').and_then(|n| n.parse::<usize>().ok()) {
+                    Some(n) => (n, word(&mut args)),
+                    None => (10, first),
+                };
+                let path = self.absolute(name);
+                let data = self.fs()?.read_file(&path)?;
+                let text = String::from_utf8_lossy(&data);
+                let lines: Vec<&str> = text.lines().collect();
+                let shown = if command == "head" { &lines[..count.min(lines.len())] } else { &lines[lines.len().saturating_sub(count)..] };
+                for line in shown {
+                    println!("{}", line.chars().filter(|c| !c.is_control()).collect::<String>());
                 }
             }
             "mkdir" => {
@@ -240,8 +387,20 @@ impl Files {
                 self.fs()?.mkdir(&path)?;
             }
             "rm" => {
-                let path = self.absolute(word(&mut args));
-                self.fs()?.remove(&path)?;
+                let mut name = word(&mut args);
+                let recursive = name == "-r";
+                if recursive {
+                    name = word(&mut args);
+                }
+                let path = self.absolute(name);
+                if path == "/" {
+                    return Err("rm: refusing to remove the root");
+                }
+                if recursive {
+                    self.remove_tree(&path)?;
+                } else {
+                    self.fs()?.remove(&path)?;
+                }
             }
             _ => println!("unknown command: {command} (try 'help')"),
         }

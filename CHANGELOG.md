@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+- Sound: Intel HD Audio driver, `sound`, `beep`, `play` (WAV)
+- Shell: `date`
+- FAT32 and exFAT: new and changed files carry the real time (clock.rs), not a fixed date
+- Shell: no stray space in the text after a quoted file name
+- FAT32: files and folders can be created with long names (VFAT), short aliases like NAME~1.TXT
+- GUI file browser: New folder, Copy, Paste and Delete; a click selects, a click on the selected row opens
+- Shell: cp -r, mv, rm -r, touch, wc, head, tail
+- Shell: command history (Up and Down)
+- User mode: directories can be opened and listed (getdents64), stat/lstat/access on paths
+
 ## 0.8.0
 - User mode: a Rust std program built for musl runs (program headers in the auxiliary vector)
 - User mode: brk, readv/writev, fstat, poll, uname, getcwd, time and random system calls, AT_RANDOM

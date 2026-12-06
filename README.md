@@ -47,12 +47,18 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
+- Sound: Intel HD Audio driver (QEMU's `hda-duplex`); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
 - Network: driver for the e1000 card QEMU emulates, ARP, IPv4, ICMP, UDP, TCP (one connection at a time), a DHCP
   client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`.
   In QEMU's user network this reaches the internet; no TLS, so no https
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
-  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs
+  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
+- FAT32 and exFAT: files get the time of the battery clock (UTC)
+- FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
+- GUI file browser: select, open, New folder, Copy, Paste, Delete (asks twice); needs a volume mounted with -w
+- Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
+- Shell: command history with the Up and Down keys (PS/2, USB and serial)
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;

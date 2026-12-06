@@ -65,6 +65,8 @@ impl Keyboard {
             _ if !down => {}
             (true, 0x1C) => return '\n', // keypad enter
             (true, 0x35) => return '/',  // keypad slash
+            (true, 0x48) => return crate::text::UP,
+            (true, 0x50) => return crate::text::DOWN,
             (true, _) => {}
             _ if self.altgr || (self.ctrl && self.alt) => return altgr(code),
             (false, 0..=57) => {

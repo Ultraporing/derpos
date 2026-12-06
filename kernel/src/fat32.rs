@@ -1,4 +1,4 @@
-//! FAT32. Reads long names; creates 8.3 names only. Read-only unless asked.
+//! FAT32 with long names (VFAT). Read-only unless asked.
 
 use crate::block::Result;
 use crate::fs::{DirEntry, FileSystem, Kind};
@@ -83,13 +83,98 @@ fn short_name(name: &str) -> Result<([u8; 11], u8)> {
     Ok((out, flags))
 }
 
+/// The 8.3 name of `leaf` if it is stored in a short entry alone, without losing
+/// anything (case included); None if a long name is needed.
+fn plain_short(leaf: &str) -> Option<([u8; 11], u8)> {
+    let (name, flags) = short_name(leaf).ok()?;
+    let part = |bytes: &[u8], lower: bool| -> String {
+        bytes.iter().take_while(|&&b| b != b' ').map(|&b| if lower { b.to_ascii_lowercase() } else { b } as char).collect()
+    };
+    let mut shown = part(&name[..8], flags & 0x08 != 0);
+    let ext = part(&name[8..], flags & 0x10 != 0);
+    if !ext.is_empty() {
+        shown.push('.');
+        shown.push_str(&ext);
+    }
+    (shown == leaf).then_some((name, flags))
+}
+
+/// A long name must be valid for Windows too.
+fn check_long_name(leaf: &str) -> Result<()> {
+    if leaf.is_empty() || leaf.encode_utf16().count() > 255 {
+        return Err("name too long (255 characters at most)");
+    }
+    if leaf.chars().any(|c| c.is_control() || "\"*/:<>?\\|".contains(c)) || leaf.ends_with('.') || leaf.ends_with(' ') || leaf.starts_with(' ') {
+        return Err("this name is not allowed on FAT");
+    }
+    Ok(())
+}
+
+/// The short alias for a long name, like NEWFIL~1.TXT. `n` makes it unique.
+fn alias(leaf: &str, n: u32) -> [u8; 11] {
+    let clean = |text: &str, limit: usize| -> Vec<u8> {
+        text.chars()
+            .filter(|&c| c != ' ' && c != '.')
+            .map(|c| if c.is_ascii_alphanumeric() || "_-~$".contains(c) { c.to_ascii_uppercase() as u8 } else { b'_' })
+            .take(limit)
+            .collect()
+    };
+    let trimmed = leaf.trim_start_matches('.');
+    let (base, ext) = match trimmed.rfind('.') {
+        Some(dot) => (&trimmed[..dot], &trimmed[dot + 1..]),
+        None => (trimmed, ""),
+    };
+    let tail = alloc::format!("~{n}");
+    let mut base = clean(base, 8 - tail.len());
+    if base.is_empty() {
+        base.push(b'_');
+    }
+    base.extend_from_slice(tail.as_bytes());
+    let mut out = [b' '; 11];
+    out[..base.len()].copy_from_slice(&base);
+    let ext = clean(ext, 3);
+    out[8..8 + ext.len()].copy_from_slice(&ext);
+    out
+}
+
+/// The long name entries for `leaf`, in the order they are stored (last part first).
+fn long_entries(leaf: &str, short: &[u8; 11]) -> Vec<[u8; 32]> {
+    const POSITIONS: [usize; 13] = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
+    let mut units: Vec<u16> = leaf.encode_utf16().collect();
+    if units.len() % 13 != 0 {
+        units.push(0);
+    }
+    while units.len() % 13 != 0 {
+        units.push(0xFFFF);
+    }
+    let count = units.len() / 13;
+    let sum = checksum(short);
+    (0..count)
+        .rev()
+        .map(|k| {
+            let mut raw = [0u8; 32];
+            raw[0] = (k + 1) as u8 | if k + 1 == count { 0x40 } else { 0 };
+            raw[11] = LONG_NAME;
+            raw[13] = sum;
+            for (i, &at) in POSITIONS.iter().enumerate() {
+                wr16(&mut raw, at, units[k * 13 + i] as u32);
+            }
+            raw
+        })
+        .collect()
+}
+
 fn make_entry(name: &[u8; 11], flags: u8, attr: u8, cluster: u32, size: u32) -> [u8; 32] {
     let mut raw = [0u8; 32];
     raw[..11].copy_from_slice(name);
     raw[11] = attr;
     raw[12] = flags;
+    let stamp = crate::clock::dos_stamp();
     for at in [16, 18, 24] {
-        wr16(&mut raw, at, 0x5C21); // no clock driver yet: 2026-01-01
+        wr16(&mut raw, at, stamp >> 16);
+    }
+    for at in [14, 22] {
+        wr16(&mut raw, at, stamp & 0xFFFF);
     }
     wr16(&mut raw, 20, cluster >> 16);
     wr16(&mut raw, 26, cluster);
@@ -329,23 +414,80 @@ impl Fat32 {
         Ok((e.cluster, leaf))
     }
 
-    /// Finds a free slot, growing the directory if needed.
-    fn free_slot(&mut self, dir: u32) -> Result<u32> {
-        let mut index = 0;
-        while let Ok(raw) = self.dir_get(dir, index) {
-            if raw[0] == 0 || raw[0] == 0xE5 {
-                return Ok(index);
-            }
-            index += 1;
-        }
-        if index >= 65536 {
-            return Err("directory full");
-        }
+    /// Adds a cluster to a directory.
+    fn grow_directory(&mut self, dir: u32) -> Result<()> {
         let last = *self.chain(dir, 65536)?.last().ok_or("damaged directory")?;
         let c = self.allocate(None)?;
         self.zero(c)?;
         self.fat_set(last, c)?;
-        Ok(index)
+        Ok(())
+    }
+
+    /// Finds `count` free slots in a row, growing the directory if needed.
+    fn free_run(&mut self, dir: u32, count: u32) -> Result<u32> {
+        let (mut index, mut start, mut run) = (0, 0, 0);
+        loop {
+            match self.dir_get(dir, index) {
+                Ok(raw) if raw[0] == 0 || raw[0] == 0xE5 => {
+                    if run == 0 {
+                        start = index;
+                    }
+                    run += 1;
+                    if run == count {
+                        return Ok(start);
+                    }
+                    index += 1;
+                }
+                Ok(_) => {
+                    run = 0;
+                    index += 1;
+                }
+                Err(_) => {
+                    if index >= 65536 {
+                        return Err("directory full");
+                    }
+                    self.grow_directory(dir)?;
+                }
+            }
+        }
+    }
+
+    /// Is the short name `name` used in this directory?
+    fn short_exists(&self, dir: u32, name: &[u8; 11]) -> bool {
+        let mut index = 0;
+        while let Ok(raw) = self.dir_get(dir, index) {
+            if raw[0] == 0 {
+                return false;
+            }
+            if raw[0] != 0xE5 && raw[11] & 0x3F != LONG_NAME && raw[..11] == name[..] {
+                return true;
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// Writes the directory entry for a new file or folder, with a long name when needed.
+    fn add_entry(&mut self, dir: u32, leaf: &str, attr: u8, cluster: u32, size: u32) -> Result<()> {
+        let (longs, short, flags) = match plain_short(leaf) {
+            Some((short, flags)) => {
+                if self.short_exists(dir, &short) {
+                    return Err("a file with this short name exists");
+                }
+                (Vec::new(), short, flags)
+            }
+            None => {
+                check_long_name(leaf)?;
+                let short = (1..1_000_000).map(|n| alias(leaf, n)).find(|a| !self.short_exists(dir, a)).ok_or("no free short name")?;
+                (long_entries(leaf, &short), short, 0)
+            }
+        };
+        let first = self.free_run(dir, longs.len() as u32 + 1)?;
+        // the short entry goes last: until then the long entries are orphans that readers skip
+        for (i, raw) in longs.iter().enumerate() {
+            self.dir_put(dir, first + i as u32, raw)?;
+        }
+        self.dir_put(dir, first + longs.len() as u32, &make_entry(&short, flags, attr, cluster, size))
     }
 
     /// Writes data into a new chain and returns its first cluster.
@@ -422,32 +564,33 @@ impl FileSystem for Fat32 {
         if existing.as_ref().is_some_and(|e| e.attr & (DIRECTORY | READ_ONLY) != 0) {
             return Err("is a directory or write protected");
         }
-        let name = match existing {
-            Some(_) => None,
-            None => Some(short_name(leaf)?),
-        };
+        if existing.is_none() && plain_short(leaf).is_none() {
+            check_long_name(leaf)?;
+        }
         let cluster = self.write_chain(data)?;
-        match (existing, name) {
+        match existing {
             // New data first, then the entry, then release the old chain.
-            (Some(e), _) => {
+            Some(e) => {
                 let mut raw = self.dir_get(dir, e.index)?;
                 wr16(&mut raw, 20, cluster >> 16);
                 wr16(&mut raw, 26, cluster);
                 wr32(&mut raw, 28, size);
                 raw[11] |= ARCHIVE;
+                let stamp = crate::clock::dos_stamp();
+                wr16(&mut raw, 22, stamp & 0xFFFF);
+                for at in [18, 24] {
+                    wr16(&mut raw, at, stamp >> 16);
+                }
                 self.dir_put(dir, e.index, &raw)?;
                 self.invalidate_info()?;
                 self.free_chain(e.cluster);
             }
-            (None, Some((name, flags))) => {
-                let raw = make_entry(&name, flags, ARCHIVE, cluster, size);
-                let result = self.free_slot(dir).and_then(|i| self.dir_put(dir, i, &raw));
-                if let Err(e) = result {
+            None => {
+                if let Err(e) = self.add_entry(dir, leaf, ARCHIVE, cluster, size) {
                     self.free_chain(cluster);
                     return Err(e);
                 }
             }
-            (None, None) => {}
         }
         self.volume.flush()
     }
@@ -458,15 +601,16 @@ impl FileSystem for Fat32 {
         if self.find(dir, leaf)?.is_some() {
             return Err("already exists");
         }
-        let (name, flags) = short_name(leaf)?;
+        if plain_short(leaf).is_none() {
+            check_long_name(leaf)?;
+        }
         let c = self.allocate(None)?;
         let up = if dir == self.root { 0 } else { dir };
         let result = (|| {
             self.zero(c)?;
             self.dir_put(c, 0, &make_entry(b".          ", 0, DIRECTORY, c, 0))?;
             self.dir_put(c, 1, &make_entry(b"..         ", 0, DIRECTORY, up, 0))?;
-            let index = self.free_slot(dir)?;
-            self.dir_put(dir, index, &make_entry(&name, flags, DIRECTORY, c, 0))
+            self.add_entry(dir, leaf, DIRECTORY, c, 0)
         })();
         if result.is_err() {
             self.free_chain(c);

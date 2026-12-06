@@ -17,8 +17,9 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | Secure Boot (own key, or shim with MOK) | works in QEMU; open on real PCs |
 | Own page tables and stack, heap over all RAM | done (up to 16 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
+| Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | one connection, stop and wait; no TLS; only the QEMU card |
-| User mode, system calls, ELF loader | static PIE programs, about 40 Linux system calls; a Rust std + musl program runs (single thread) |
+| User mode, system calls, ELF loader | static PIE programs, about 40 Linux system calls; a Rust std + musl program runs (single thread), lists directories |
 | All CPU cores, kernel threads | done (up to 8 CPUs) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
@@ -33,7 +34,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 1. More system calls (files, memory), kernel moved to the high half so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser, text viewer);
-   open: resizing, several terminals, scrolling, file operations in the browser
+   open: resizing, several terminals, scrolling, renaming, drag and drop
 
 ## Interop with installed operating systems
 - **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux
