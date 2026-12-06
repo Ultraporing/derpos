@@ -1,4 +1,5 @@
-//! NTFS, read-only. Layouts follow the Linux-NTFS project documentation: boot
+//! NTFS. Writing is limited to replacing the content of an existing file by
+//! content of the same size, which changes no NTFS metadata. Layouts follow the Linux-NTFS project documentation: boot
 //! sector, MFT records with update sequence fixups, attributes and runlists,
 //! $ATTRIBUTE_LIST and $I30 B+tree indexes. Every on-disk value is untrusted;
 //! slicing goes through `get`, so damage yields an error instead of a panic.
@@ -117,6 +118,7 @@ fn fixup(b: &mut [u8], magic: &[u8; 4]) -> Result<()> {
 }
 
 struct Ntfs {
+    writable: bool,
     volume: Volume,
     bytes: u64,
     clusters: u64,
@@ -170,6 +172,46 @@ impl Ntfs {
             }
             out = tail;
             offset += n as u64;
+        }
+        Ok(())
+    }
+
+    /// Writes into the clusters of a stream; nothing is allocated.
+    fn write_runs(&self, runs: &[Run], data: &[u8]) -> Result<()> {
+        // check the whole range before the first byte is written
+        let mut covered = 0;
+        for run in runs {
+            if covered >= data.len() as u64 {
+                break;
+            }
+            if run.vcn * self.cluster != covered || run.lcn == SPARSE || run.lcn == 0
+                || run.lcn + run.len > self.clusters
+            {
+                return Err(DAMAGED);
+            }
+            covered += run.len * self.cluster;
+        }
+        if covered < data.len() as u64 {
+            return Err(DAMAGED);
+        }
+        let (mut at, mut sector) = (0, [0u8; 512]);
+        for run in runs {
+            let mut lba = run.lcn * self.cluster / 512;
+            let end = lba + run.len * self.cluster / 512;
+            while lba < end && at < data.len() {
+                let left = data.len() - at;
+                if left >= 512 {
+                    let n = (left / 512).min(256).min((end - lba) as usize) * 512;
+                    self.volume.write(lba, &data[at..at + n])?;
+                    (at, lba) = (at + n, lba + n as u64 / 512);
+                } else {
+                    // the rest of the last sector stays as it is
+                    self.volume.read(lba, &mut sector)?;
+                    sector[..left].copy_from_slice(&data[at..]);
+                    self.volume.write(lba, &sector)?;
+                    at = data.len();
+                }
+            }
         }
         Ok(())
     }
@@ -470,12 +512,17 @@ impl Ntfs {
         Ok(())
     }
 
-    /// Warns about a dirty volume or a hibernated Windows.
-    fn check_state(&self) {
+    /// Warns about a dirty volume or a hibernated Windows. False if the volume
+    /// must not be written.
+    fn check_state(&self) -> bool {
         let mut info = [0u8; 12];
+        let mut clean = false;
         if let Ok(Some(a)) = self.attr(3, AT_VOLUME_INFO, "") {
-            if a.resident && a.size >= 12 && self.read_attr(&a, 0, &mut info).is_ok() && info[10] & 1 != 0 {
-                println!("NTFS warning: volume is marked dirty (not shut down cleanly or chkdsk pending), contents may be inconsistent");
+            if a.resident && a.size >= 12 && self.read_attr(&a, 0, &mut info).is_ok() {
+                clean = info[10] & 1 == 0;
+                if !clean {
+                    println!("NTFS warning: volume is marked dirty (not shut down cleanly or chkdsk pending), contents may be inconsistent");
+                }
             }
         }
         let mut signature = [0u8; 4];
@@ -484,8 +531,10 @@ impl Ntfs {
                 && [b"hibr", b"HIBR", b"wake", b"WAKE"].contains(&&signature)
             {
                 println!("NTFS warning: Windows is hibernated or uses Fast Startup, contents may be stale (shut Windows down fully before relying on them)");
+                clean = false;
             }
         }
+        clean
     }
 }
 
@@ -523,6 +572,38 @@ impl FileSystem for Ntfs {
         Ok(out)
     }
 
+    fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        const ONLY: &str = "NTFS: only an existing file can be overwritten, with the same size";
+        if !self.writable {
+            return Err("read-only filesystem");
+        }
+        let (number, record) = self.lookup(path).map_err(|e| if e == "not found" { ONLY } else { e })?;
+        // the first 24 records belong to NTFS itself
+        if number < 24 || le(&record, 0x16, 2)? & REC_IS_DIR != 0 {
+            return Err(ONLY);
+        }
+        self.check_special(number, &record)?;
+        let a = self.attr(number, AT_DATA, "")?.ok_or("file has no data stream")?;
+        if a.flags & (COMPRESSED_OR_ENCRYPTED | SPARSE_FLAG) != 0 || a.compression_unit != 0 {
+            return Err(COMPRESSED);
+        }
+        if a.size != data.len() as u64 {
+            return Err(ONLY);
+        }
+        if a.resident {
+            return Err("NTFS: very small files (stored in the MFT) cannot be written yet");
+        }
+        if a.init != a.size {
+            return Err("NTFS: partly initialized files cannot be written yet");
+        }
+        self.write_runs(&a.runs, data)?;
+        self.volume.flush()
+    }
+
+    fn sync(&mut self) -> Result<()> {
+        self.volume.flush()
+    }
+
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         let (number, record) = self.lookup(path)?;
         if le(&record, 0x16, 2)? & REC_IS_DIR != 0 {
@@ -555,9 +636,6 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if &bs[3..11] != b"NTFS    " {
         return Ok(None);
     }
-    if writable {
-        return Err("NTFS is read-only in DerpOS");
-    }
     let sector_bytes = le(&bs, 0x0B, 2)?;
     let raw = bs[0x0D] as u32;
     let per_cluster = match raw {
@@ -588,6 +666,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         return Err(DAMAGED);
     }
     let mut fs = Ntfs {
+        writable,
         volume: volume.clone(),
         bytes,
         clusters,
@@ -623,6 +702,12 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if le(&root, 0x16, 2)? & REC_IS_DIR == 0 {
         return Err("damaged NTFS: no root directory");
     }
-    fs.check_state();
+    let clean = fs.check_state();
+    if writable {
+        if !clean {
+            return Err("NTFS: not writing to a dirty or hibernated volume, mount without -w");
+        }
+        println!("NTFS: only existing files can be overwritten, with the same size");
+    }
     Ok(Some(Box::new(fs)))
 }

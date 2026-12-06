@@ -62,7 +62,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   `e2fsck`). It does not use the journal: after a crash during a write, Linux may need a
   manual `e2fsck`. New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
-- NTFS, read-only; NTFS reading also checked with a USB stick written by
+- NTFS: reading, and overwriting existing files with content of the same size (not on
+  dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
