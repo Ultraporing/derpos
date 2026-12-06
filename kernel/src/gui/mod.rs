@@ -45,6 +45,11 @@ impl Window {
         Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
     }
 
+    /// The corner that resizes the window; the terminal has a fixed size.
+    fn grip(&self) -> Option<Rect> {
+        (self.app != App::Terminal).then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
+    }
+
     fn content(&self) -> Rect {
         Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, self.frame.h - 4 - TITLE)
     }
@@ -67,6 +72,7 @@ struct Desktop<'a> {
     y: i32,
     left: bool,
     drag: Option<(i32, i32)>, // pointer offset in the top window's frame
+    sizing: bool,             // the top window's corner is being dragged
     menu: bool,
     quit: bool,
 }
@@ -257,6 +263,11 @@ impl Desktop<'_> {
             return;
         }
         let (app, content) = (window.app, window.content());
+        if window.grip().is_some_and(|g| g.contains(x, y)) {
+            self.sizing = true;
+            self.windows.push(window);
+            return;
+        }
         if window.title_bar().contains(x, y) {
             self.drag = Some((x - window.frame.x, y - window.frame.y));
         }
@@ -304,6 +315,14 @@ impl Desktop<'_> {
         }
         if !event.left {
             self.drag = None;
+            self.sizing = false;
+        }
+        if self.sizing {
+            let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);
+            if let Some(window) = self.windows.last_mut() {
+                window.frame.w = (self.x - window.frame.x + 8).clamp(300.min(screen_w), (screen_w - window.frame.x).max(300.min(screen_w)));
+                window.frame.h = (self.y - window.frame.y + 8).clamp(180.min(screen_h), (screen_h - window.frame.y).max(180.min(screen_h)));
+            }
         }
         if let (Some((ox, oy)), Some(window)) = (self.drag, self.windows.last_mut()) {
             // part of the title bar must stay reachable
@@ -325,6 +344,12 @@ impl Desktop<'_> {
             canvas.fill(window.title_bar(), if focused { 0x1C3F94 } else { 0x707880 });
             canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 36) / 8, WHITE);
             canvas.button(window.close_button(), "x", 0xE08080);
+            if let Some(grip) = window.grip() {
+                for k in [4, 8, 12] {
+                    canvas.fill(Rect::new(grip.x + grip.w - k, grip.y + grip.h - 2, k, 1), 0x606060);
+                    canvas.fill(Rect::new(grip.x + grip.w - 2, grip.y + grip.h - k, 1, k), 0x606060);
+                }
+            }
             let content = window.content();
             match window.app {
                 App::Terminal => self.terminal.draw(canvas, content),
@@ -437,6 +462,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 y: height as i32 / 2,
                 left: false,
                 drag: None,
+                sizing: false,
                 menu: false,
                 quit: false,
             };

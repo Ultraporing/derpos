@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: the file browser and editor windows can be resized by their bottom right corner; `driver.py` gets `down`/`up` steps for drags
 - Desktop: the file browser can rename files and folders (Rename, type, Enter)
 - Desktop: the text viewer is now an editor (cursor, typing, arrows, Home, End, Delete, mouse placement, Save button or Ctrl+S; files that are not plain UTF-8 stay read only; line endings and the final newline are kept)
 - TCP: up to 8 connections at once (`net::Socket`); the network lock is held only while a packet is handled, not while waiting; `twoconn` tests it
