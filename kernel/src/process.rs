@@ -1096,7 +1096,57 @@ impl Process {
         }
     }
 
-    /// mprotect: pages only become writable here, never less.
+    /// mmap: private memory, anonymous or a copy of part of an open file (nothing is shared or
+    /// written back). `MAP_FIXED` places it at `address`, else the kernel chooses.
+    fn mmap(&mut self, address: u64, length: u64, protection: u64, flags: u64, descriptor: u64, offset: u64) -> i64 {
+        let pages = length.div_ceil(PAGE);
+        let (anonymous, fixed) = (flags & 0x20 != 0, flags & 0x10 != 0);
+        if pages == 0 || pages > PAGE_LIMIT as u64 || offset % PAGE != 0 || (fixed && address % PAGE != 0) {
+            return EINVAL;
+        }
+        let content = if anonymous {
+            Vec::new()
+        } else {
+            let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return EBADF };
+            let from = (offset as usize).min(file.data.len());
+            file.data[from..file.data.len().min(from + length as usize)].to_vec()
+        };
+        let start = if fixed { address } else { self.next_mapping };
+        let (write, execute) = (protection & 2 != 0, protection & 4 != 0);
+        for i in 0..pages {
+            let page = start + i * PAGE;
+            if self.map(page, write, execute).is_err() {
+                return ENOMEM;
+            }
+            if fixed {
+                // a fixed mapping replaces what was there
+                let Some(physical) = self.translate(page, false) else { return ENOMEM };
+                unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
+            }
+        }
+        if !content.is_empty() && self.copy_in(start, &content, write, execute).is_err() {
+            return ENOMEM;
+        }
+        if !fixed {
+            self.next_mapping += (pages + 1) * PAGE;
+        }
+        start as i64
+    }
+
+    /// pread64: reads at an offset, the position stays.
+    fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else { return EBADF };
+        let from = (offset as usize).min(file.data.len());
+        let n = (length as usize).min(file.data.len() - from);
+        if !self.accessible(address, n as u64, true) {
+            return EFAULT;
+        }
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        unsafe { core::ptr::copy_nonoverlapping(file.data[from..from + n].as_ptr(), address as *mut u8, n) }
+        n as i64
+    }
+
+    /// mprotect: pages only become writable or executable here, never less.
     fn protect(&mut self, address: u64, length: u64, protection: u64) -> i64 {
         if address % PAGE != 0 || length > 1 << 32 {
             return EINVAL;
@@ -1106,7 +1156,7 @@ impl Process {
             if !self.user_address(page) {
                 return ENOMEM;
             }
-            if protection & 2 != 0 && self.map(page, true, protection & 4 != 0).is_err() {
+            if protection & 6 != 0 && self.map(page, protection & 2 != 0, protection & 4 != 0).is_err() {
                 return ENOMEM;
             }
             page += PAGE;
@@ -1761,7 +1811,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
     // rax; arguments rdi, rsi, rdx, r10
     let number = frame.saved[14];
     let (a, b, c, d) = (frame.saved[9], frame.saved[10], frame.saved[11], frame.saved[5]);
-    let e = frame.saved[7]; // r8
+    let (e, f) = (frame.saved[7], frame.saved[6]); // r8, r9
     let Some(process) = current() else { return false };
     // the process outlives this call: `run` waits for all its threads
     let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
@@ -1907,21 +1957,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         273 => 0,
         8 => process.seek(a, b, c),
-        // mmap: anonymous memory only, at an address of the kernel's choice
-        9 => {
-            let pages = b.div_ceil(PAGE);
-            if d & 0x20 == 0 || pages == 0 || pages > PAGE_LIMIT as u64 {
-                EINVAL
-            } else {
-                let start = process.next_mapping;
-                if (0..pages).all(|i| process.map(start + i * PAGE, c & 2 != 0, false).is_ok()) {
-                    process.next_mapping += (pages + 1) * PAGE;
-                    start as i64
-                } else {
-                    ENOMEM
-                }
-            }
-        }
+        17 => process.pread(a, b, c, d),
+        9 => process.mmap(a, b, c, d, e, f),
         24 => {
             task::yield_now();
             0
