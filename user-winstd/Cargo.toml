@@ -1,0 +1,10 @@
+[package]
+name = "hello-winstd"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "A program with Rust's standard library for Windows, for DerpOS's PE loader"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"

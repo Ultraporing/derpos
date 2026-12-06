@@ -134,10 +134,12 @@ pub struct Process {
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     brk: u64,
+    gs_base: u64,        // a Windows program's TEB
     windows: bool,       // a Windows program: its system calls are Win32 stubs (winapi.rs)
     win_error: u32,      // GetLastError
     cmdline: u64,        // GetCommandLineA
     win_names: Vec<String>, // imports that are not implemented
+    winx: winapi::State,
     aux: [u64; 5], // for the start-up code: program headers, their size, count, entry point, interpreter base
     id: u32,
     output_terminal: u8, // the desktop terminal that gets what it prints
@@ -249,10 +251,12 @@ impl Process {
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
+            gs_base: 0,
             windows: false,
             win_error: 0,
             cmdline: 0,
             win_names: Vec::new(),
+            winx: winapi::State::default(),
             aux: [0; 5],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             output_terminal: console::NO_TERMINAL,
@@ -1071,8 +1075,10 @@ impl Process {
         core::mem::swap(&mut self.pages, &mut new.pages);
         core::mem::swap(&mut self.low, &mut new.low);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
-        (self.windows, self.cmdline, self.win_error) = (new.windows, new.cmdline, 0);
+        (self.windows, self.cmdline, self.win_error, self.gs_base) = (new.windows, new.cmdline, 0, new.gs_base);
+        task::set_gs_base(new.gs_base);
         core::mem::swap(&mut self.win_names, &mut new.win_names);
+        core::mem::swap(&mut self.winx, &mut new.winx);
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
                 *action = SigAction::default(); // caught signals go back to the default
@@ -1570,6 +1576,7 @@ impl Process {
             top = (top - 16 - text.len() as u64) & !15;
             self.copy_in(top, &text, true, false)?;
             self.cmdline = top;
+            self.set_arguments(arguments, &String::from_utf8_lossy(&text[..text.len() - 1]))?;
             let rsp = (top - 0x40) & !15;
             return Ok(rsp - 8);
         }
@@ -1643,7 +1650,7 @@ fn run_with(
     let pointer = &mut *process as *mut Process;
     own.live.store(1, Ordering::Release);
     shared.table.lock().push((process.id, own.clone()));
-    let handle = task::spawn_user(entry, stack, process.root, pointer as usize);
+    let handle = task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base);
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
     let over = || {

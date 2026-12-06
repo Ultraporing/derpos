@@ -11,19 +11,112 @@ use super::*;
 
 /// Where the import stubs lie, from the program's image base.
 pub(super) const STUBS: u64 = 0x900_0000;
-const MAX_IMPORTS: usize = 256;
+/// Stubs that are machine code (memcpy, _initterm, ...) lie after the one page of 16 byte system call stubs.
+const NATIVE: u64 = STUBS + 0x1000;
+const SLOTS: u64 = 256;
 /// A handle is the file descriptor plus this, so that no handle is 0.
 const HANDLE_BASE: u64 = 0x100;
 const INVALID_HANDLE: i64 = -1;
+/// Where the thread environment block, the process block, scratch data and thread local storage lie.
+pub(super) const WIN_AREA: u64 = BASE + 0x1_0000;
+const SCRATCH: u64 = WIN_AREA + 0x2000;
+const TLS_ARRAY: u64 = WIN_AREA + 0x3000;
+const TLS_BLOCK: u64 = WIN_AREA + 0x4000;
+const TLS_LIMIT: u64 = 0x10_0000;
+const HEAP_CHUNK: u64 = 1 << 20;
 
-const KNOWN: [&str; 24] = [
+/// What a Windows program's process keeps besides the common fields.
+#[derive(Default)]
+pub(super) struct State {
+    stubs: Vec<(String, u64)>,
+    slots: u64,
+    natives: u64,
+    heap_cur: u64,
+    heap_end: u64,
+    fls: u64,
+    modules: Vec<String>,
+}
+
+/// The functions that are system calls; the number of a stub is the position here (never 0).
+const API: &[&str] = &[
     "", "ExitProcess", "GetStdHandle", "WriteFile", "WriteConsoleA", "ReadFile", "CreateFileA", "CloseHandle",
     "GetFileSize", "GetCommandLineA", "GetLastError", "SetLastError", "VirtualAlloc", "VirtualFree",
-    "GetProcessHeap", "HeapAlloc", "HeapFree", "GetModuleHandleA", "GetTickCount", "Sleep",
-    "GetCurrentProcessId", "DeleteFileA", "CreateDirectoryA", "RemoveDirectoryA",
+    "GetProcessHeap", "HeapAlloc", "HeapFree", "HeapReAlloc", "GetModuleHandleA", "GetModuleHandleW", "GetModuleHandleExW",
+    "GetTickCount", "Sleep", "GetCurrentProcessId", "GetCurrentThreadId", "GetCurrentProcess", "GetCurrentThread",
+    "DeleteFileA", "CreateDirectoryA", "RemoveDirectoryA", "SetUnhandledExceptionFilter", "AddVectoredExceptionHandler",
+    "SetThreadStackGuarantee", "RtlCaptureContext", "RtlLookupFunctionEntry", "RtlVirtualUnwind", "WaitForSingleObject",
+    "WaitForSingleObjectEx", "GetFullPathNameW", "SetFileInformationByHandle", "SetFileTime", "QueryPerformanceCounter",
+    "QueryPerformanceFrequency", "CreateFileW", "GetFileInformationByHandle", "GetFileInformationByHandleEx",
+    "GetCurrentDirectoryW", "GetCommandLineW", "lstrlenW", "GetProcAddress", "LoadLibraryA", "WideCharToMultiByte",
+    "MultiByteToWideChar", "CreateMutexA", "ReleaseMutex", "GetEnvironmentVariableW", "GetModuleFileNameW", "WriteConsoleW",
+    "GetConsoleMode", "GetConsoleOutputCP", "FlsAlloc", "FlsFree", "FlsSetValue", "FlsGetValue", "IsThreadAFiber",
+    "FormatMessageW", "InitializeSListHead", "GetSystemTimeAsFileTime", "NtWriteFile", "NtReadFile",
+    "RtlNtStatusToDosError", "WaitOnAddress", "WakeByAddressAll", "WakeByAddressSingle", "memcmp", "wcslen",
+    "__current_exception", "__current_exception_context", "__C_specific_handler", "__CxxFrameHandler3", "_seh_filter_exe",
+    "_set_app_type", "terminate", "_configure_narrow_argv", "_initialize_narrow_environment", "_get_initial_narrow_environment",
+    "exit", "_exit", "__p___argc", "__p___argv", "_cexit", "_c_exit", "_register_thread_local_exe_atexit_callback",
+    "_register_onexit_function", "_initialize_onexit_table", "_crt_atexit", "__setusermatherr", "_set_fmode", "__p__commode",
+    "_configthreadlocale", "_set_new_mode", "free", "SetConsoleCtrlHandler", "GetACP", "IsDebuggerPresent",
+    "GetSystemInfo", "GetProcessAffinityMask", "SwitchToThread", "GetCurrentDirectoryA",
+    "IsProcessorFeaturePresent", "GetStartupInfoW", "GetSystemTimePreciseAsFileTime", "TerminateProcess", "UnhandledExceptionFilter",
+    "EncodePointer", "DecodePointer", "RtlUnwindEx", "RtlPcToFileHeader", "RaiseException",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 const UNKNOWN: u64 = 1000;
+const NATIVE_NAMES: [&str; 5] = ["memcpy", "memmove", "memset", "_initterm", "_initterm_e"];
+
+// Functions a Windows program calls like C: no system call, machine code in the program's window.
+// rdi and rsi are saved: they are not volatile in the Windows calling convention.
+core::arch::global_asm!(
+    ".global win_native_start",
+    "win_native_start:",
+    // memcpy(dst rcx, src rdx, count r8)
+    ".global win_memcpy",
+    "win_memcpy:",
+    "push rdi", "push rsi", "mov rax, rcx", "mov rdi, rcx", "mov rsi, rdx", "mov rcx, r8", "rep movsb", "pop rsi", "pop rdi", "ret",
+    ".global win_memmove",
+    "win_memmove:",
+    "push rdi", "push rsi", "mov rax, rcx", "mov rdi, rcx", "mov rsi, rdx", "mov rcx, r8",
+    "cmp rdi, rsi", "jbe 2f", "lea rdx, [rsi+rcx]", "cmp rdi, rdx", "jae 2f",
+    "std", "lea rdi, [rdi+rcx-1]", "lea rsi, [rsi+rcx-1]", "rep movsb", "cld", "pop rsi", "pop rdi", "ret",
+    "2:", "rep movsb", "pop rsi", "pop rdi", "ret",
+    ".global win_memset",
+    "win_memset:",
+    "push rdi", "mov r9, rcx", "mov rdi, rcx", "mov eax, edx", "mov rcx, r8", "rep stosb", "mov rax, r9", "pop rdi", "ret",
+    // _initterm(first, end): calls every non-null function pointer in the table
+    ".global win_initterm",
+    "win_initterm:",
+    "push rbx", "push rsi", "sub rsp, 40", "mov rbx, rcx", "mov rsi, rdx",
+    "2:", "cmp rbx, rsi", "jae 3f", "mov rax, [rbx]", "test rax, rax", "jz 4f", "call rax",
+    "4:", "add rbx, 8", "jmp 2b",
+    "3:", "xor eax, eax", "add rsp, 40", "pop rsi", "pop rbx", "ret",
+    // _initterm_e: stops at the first function that returns non-zero and returns that
+    ".global win_initterm_e",
+    "win_initterm_e:",
+    "push rbx", "push rsi", "sub rsp, 40", "mov rbx, rcx", "mov rsi, rdx",
+    "2:", "cmp rbx, rsi", "jae 3f", "mov rax, [rbx]", "test rax, rax", "jz 4f", "call rax", "test eax, eax", "jnz 5f",
+    "4:", "add rbx, 8", "jmp 2b",
+    "3:", "xor eax, eax",
+    "5:", "add rsp, 40", "pop rsi", "pop rbx", "ret",
+    ".global win_native_end",
+    "win_native_end:",
+);
+
+unsafe extern "C" {
+    static win_memcpy: u8;
+    static win_memmove: u8;
+    static win_memset: u8;
+    static win_initterm: u8;
+    static win_initterm_e: u8;
+    static win_native_end: u8;
+}
+
+/// The machine code of a native function: from its label to the next one.
+fn native_code(name: &str) -> &'static [u8] {
+    let order = [&raw const win_memcpy, &raw const win_memmove, &raw const win_memset, &raw const win_initterm, &raw const win_initterm_e, &raw const win_native_end];
+    let n = NATIVE_NAMES.iter().position(|x| *x == name).unwrap_or(0);
+    unsafe { core::slice::from_raw_parts(order[n], order[n + 1] as usize - order[n] as usize) }
+}
 
 impl Process {
     /// Loads a PE32+ image; returns the entry point.
@@ -48,6 +141,7 @@ impl Process {
         let image_base = number(optional + 24, 8)?;
         let (size, headers) = (number(optional + 56, 4)?, number(optional + 60, 4)?);
         let (imports, relocations, relocation_size) = (number(optional + 120, 4)?, number(optional + 152, 4)?, number(optional + 156, 4)?);
+        let tls = number(optional + 184, 4)?;
         if size == 0 || size > 1 << 26 || headers > size || entry >= size || sections > 96 {
             return Err(BAD);
         }
@@ -95,7 +189,6 @@ impl Process {
             at += block;
         }
         // imports: every function gets a stub
-        let mut slots = 0usize;
         let mut descriptor = imports;
         while imports != 0 {
             let (lookup, name, table) = (
@@ -113,9 +206,6 @@ impl Process {
                 if value == 0 {
                     break;
                 }
-                if slots >= MAX_IMPORTS {
-                    return Err("too many imports");
-                }
                 let function = if value >> 63 != 0 {
                     alloc::format!("ordinal {}", value & 0xFFFF)
                 } else {
@@ -128,29 +218,103 @@ impl Process {
                     }
                     String::from_utf8_lossy(&text).into_owned()
                 };
-                let id = match KNOWN.iter().position(|k| *k == function && !k.is_empty()) {
-                    Some(n) => n as u64,
-                    None => {
-                        self.win_names.push(function);
-                        UNKNOWN + self.win_names.len() as u64 - 1
-                    }
-                };
-                let stub = STUBS + slots as u64 * 16;
-                // mov r10, rcx; mov eax, id; syscall; ret
-                let mut code = [0xCC; 16];
-                code[..3].copy_from_slice(&[0x49, 0x89, 0xCA]);
-                code[3] = 0xB8;
-                code[4..8].copy_from_slice(&(id as u32).to_le_bytes());
-                code[8..11].copy_from_slice(&[0x0F, 0x05, 0xC3]);
-                self.copy_in(image + stub, &code, false, true)?;
-                self.write_qword(image + table + index * 8, image + stub)?;
-                slots += 1;
+                let stub = self.stub_for(&function)?;
+                self.write_qword(image + table + index * 8, stub)?;
                 index += 1;
             }
             descriptor += 20;
         }
+        // the thread environment block (GS points to it), the process block and thread local storage
+        for page in 0..4 {
+            self.map(WIN_AREA + page * PAGE, true, false)?;
+        }
+        self.write_qword(WIN_AREA + 0x08, STACK_TOP)?;
+        self.write_qword(WIN_AREA + 0x10, STACK_TOP - STACK_SIZE)?;
+        self.write_qword(WIN_AREA + 0x30, WIN_AREA)?; // the block itself
+        self.write_qword(WIN_AREA + 0x40, self.id as u64)?;
+        self.write_qword(WIN_AREA + 0x48, self.id as u64)?;
+        self.write_qword(WIN_AREA + 0x58, TLS_ARRAY)?;
+        self.write_qword(WIN_AREA + 0x60, WIN_AREA + 0x1000)?;
+        self.write_qword(WIN_AREA + 0x1000 + 0x10, image)?; // the PEB: where the image lies
+        if tls != 0 {
+            // IMAGE_TLS_DIRECTORY64 (its addresses are relocated already): raw data start and end, index, callbacks, zero fill
+            let (start, end, zero) = (self.read_qword(image + tls)?, self.read_qword(image + tls + 8)?, self.read_dword(image + tls + 32)? as u64);
+            let length = end.checked_sub(start).and_then(|n| n.checked_add(zero)).filter(|&n| n <= TLS_LIMIT).ok_or(BAD)?;
+            let mut at = TLS_BLOCK;
+            while at < TLS_BLOCK + length {
+                self.map(at, true, false)?;
+                at += PAGE;
+            }
+            let mut data = alloc::vec![0u8; (end - start) as usize];
+            for (i, byte) in data.iter_mut().enumerate() {
+                *byte = self.read_byte(start + i as u64)?;
+            }
+            self.copy_in(TLS_BLOCK, &data, true, false)?;
+            self.write_qword(TLS_ARRAY, TLS_BLOCK)?;
+        }
         self.windows = true;
+        self.gs_base = WIN_AREA;
         Ok(image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?)
+    }
+
+    /// The C runtime's view of the command line: argc, argv and the wide command line, in the scratch page.
+    pub(super) fn set_arguments(&mut self, arguments: &[&str], line: &str) -> Result<(), &'static str> {
+        let mut strings = Vec::new();
+        let mut pointers = Vec::new();
+        for argument in arguments.iter().take(32) {
+            pointers.push(SCRATCH + 0x200 + strings.len() as u64);
+            strings.extend_from_slice(argument.as_bytes());
+            strings.push(0);
+            if strings.len() > 0x500 {
+                break;
+            }
+        }
+        pointers.push(0);
+        self.copy_in(SCRATCH, &((pointers.len() as u32 - 1).to_le_bytes()), true, false)?;
+        self.write_qword(SCRATCH + 8, SCRATCH + 0x100)?;
+        let table: Vec<u8> = pointers.iter().flat_map(|p| p.to_le_bytes()).collect();
+        self.copy_in(SCRATCH + 0x100, &table[..table.len().min(0x100)], true, false)?;
+        self.copy_in(SCRATCH + 0x200, &strings[..strings.len().min(0x5F0)], true, false)?;
+        let mut wide: Vec<u8> = line.encode_utf16().take(1000).flat_map(|u| u.to_le_bytes()).collect();
+        wide.extend_from_slice(&[0, 0]);
+        self.copy_in(SCRATCH + 0x800, &wide, true, false)
+    }
+
+    /// The address of the stub for a function, made on first use.
+    fn stub_for(&mut self, name: &str) -> Result<u64, &'static str> {
+        if let Some((_, address)) = self.winx.stubs.iter().find(|(n, _)| n == name) {
+            return Ok(*address);
+        }
+        let address = if NATIVE_NAMES.contains(&name) {
+            let code = native_code(name);
+            let address = IMAGE + NATIVE + self.winx.natives * 128;
+            self.winx.natives += 1;
+            self.copy_in(address, code, false, true)?;
+            address
+        } else {
+            let id = match API.iter().position(|k| *k == name && !k.is_empty()) {
+                Some(n) => n as u64,
+                None => {
+                    self.win_names.push(String::from(name));
+                    UNKNOWN + self.win_names.len() as u64 - 1
+                }
+            };
+            if self.winx.slots >= SLOTS {
+                return Err("too many imports");
+            }
+            let address = IMAGE + STUBS + self.winx.slots * 16;
+            self.winx.slots += 1;
+            // mov r10, rcx; mov eax, id; syscall; ret
+            let mut code = [0xCC; 16];
+            code[..3].copy_from_slice(&[0x49, 0x89, 0xCA]);
+            code[3] = 0xB8;
+            code[4..8].copy_from_slice(&(id as u32).to_le_bytes());
+            code[8..11].copy_from_slice(&[0x0F, 0x05, 0xC3]);
+            self.copy_in(address, &code, false, true)?;
+            address
+        };
+        self.winx.stubs.push((String::from(name), address));
+        Ok(address)
     }
 
     fn read_byte(&mut self, address: u64) -> Result<u8, &'static str> {
@@ -174,12 +338,46 @@ impl Process {
         self.copy_in(address, &value.to_le_bytes(), true, false)
     }
 
+    /// A NUL terminated UTF-16 string from user memory.
+    fn wide(&mut self, address: u64, limit: u64) -> Option<String> {
+        let mut units = Vec::new();
+        for i in 0..limit {
+            let low = self.translate(address.checked_add(i * 2)?, false)?;
+            let high = self.translate(address.checked_add(i * 2 + 1)?, false)?;
+            let unit = unsafe { (low as *const u8).read() as u16 | ((high as *const u8).read() as u16) << 8 };
+            if unit == 0 {
+                return Some(String::from_utf16_lossy(&units));
+            }
+            units.push(unit);
+        }
+        None
+    }
+
+    /// Writes `text` as UTF-16 with a NUL if it fits in `capacity` units. Returns the units written without the NUL,
+    /// or, if it did not fit, the units needed with it.
+    fn put_wide(&mut self, address: u64, capacity: u64, text: &str) -> u64 {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let needed = units.len() as u64 + 1;
+        if address == 0 || capacity < needed || !self.accessible(address, needed * 2, true) {
+            return needed;
+        }
+        for (i, u) in units.iter().chain(core::iter::once(&0)).enumerate() {
+            unsafe { (address as *mut u16).add(i).write_unaligned(*u) }
+        }
+        needed - 1
+    }
+
     /// A Windows path as DerpOS knows it: slashes, no drive letter.
-    fn windows_path(&mut self, address: u64) -> Option<String> {
-        let path = self.path(address)?.replace('\\', "/");
+    fn convert_path(path: &str) -> String {
+        let path = path.replace('\\', "/");
         let path = path.strip_prefix("//?/").unwrap_or(&path);
         let path = if path.as_bytes().get(1) == Some(&b':') { &path[2..] } else { path };
-        Some(String::from(path))
+        String::from(path)
+    }
+
+    fn windows_path(&mut self, address: u64) -> Option<String> {
+        let path = self.path(address)?;
+        Some(Self::convert_path(&path))
     }
 
     fn store_dword(&mut self, address: u64, value: u32) {
@@ -188,10 +386,58 @@ impl Process {
         }
     }
 
+    fn store_qword(&mut self, address: u64, value: u64) {
+        if address != 0 && self.accessible(address, 8, true) {
+            unsafe { (address as *mut u64).write_unaligned(value) }
+        }
+    }
+
     /// The fifth and later arguments lie on the stack, after the return address and the shadow space.
     fn stack_argument(&mut self, rsp: u64, n: u64) -> u64 {
         let at = rsp + 0x28 + n * 8;
         if self.accessible(at, 8, false) { unsafe { (at as *const u64).read_unaligned() } } else { 0 }
+    }
+
+    /// Memory for the program's heap: a bump allocator over pages, nothing is reused.
+    fn heap_alloc(&mut self, size: u64) -> u64 {
+        let need = size.max(1).div_ceil(16) * 16 + 16;
+        if self.winx.heap_cur + need > self.winx.heap_end {
+            let chunk = need.max(HEAP_CHUNK).div_ceil(PAGE) * PAGE;
+            let start = self.mmap(0, chunk, 3, 0x22, u64::MAX, 0);
+            if start < 0 {
+                return 0;
+            }
+            (self.winx.heap_cur, self.winx.heap_end) = (start as u64, start as u64 + chunk);
+        }
+        let at = self.winx.heap_cur;
+        self.winx.heap_cur += need;
+        self.store_qword(at, size); // the size lies before the block
+        at + 16
+    }
+
+    /// Creates a handle for a Windows `CreateFile`.
+    fn create_file(&mut self, path: String, access: u64, disposition: u32) -> u64 {
+        let write = access & 0x4000_0000 != 0;
+        let read = access & 0x8000_0000 != 0 || !write;
+        let mut flags = match (read, write) {
+            (_, false) => 0,
+            (false, true) => 1,
+            (true, true) => 2,
+        };
+        flags |= match disposition {
+            1 => 0x40 | 0x80,
+            2 => 0x40 | 0x200,
+            4 => 0x40,
+            5 => 0x200,
+            _ => 0,
+        };
+        let result = self.open_named(Self::convert_path(&path), flags);
+        if result < 0 {
+            self.win_error = if result == ENOENT { 2 } else if result == EEXIST { 80 } else { 5 };
+            INVALID_HANDLE as u64
+        } else {
+            result as u64 + HANDLE_BASE
+        }
     }
 }
 
@@ -230,65 +476,107 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         p.win_error = if condition { 0 } else { 5 };
         Done::Return(condition as u64)
     };
-    match id {
-        1 => Done::Exit(a[0] as i32),
+    if id >= UNKNOWN {
+        let name = p.win_names.get((id - UNKNOWN) as usize).cloned().unwrap_or_default();
+        console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} is not implemented\n"));
+        return Done::Exit(127);
+    }
+    let name = API.get(id as usize).copied().unwrap_or("");
+    let none = Done::Return(0);
+    match name {
+        "ExitProcess" | "exit" | "_exit" | "terminate" => Done::Exit(a[0] as i32),
+        "TerminateProcess" => Done::Exit(a[1] as i32),
+        // a few features the C runtime asks about: SSE2 and the ones every x86-64 CPU has; no fast fail
+        "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
+        "GetStartupInfoW" => {
+            if p.accessible(a[0], 104, true) {
+                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 104) }
+                p.store_dword(a[0], 104);
+            }
+            none
+        }
+        "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
+        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RtlPcToFileHeader" | "RaiseException" => none,
         // GetStdHandle: -10 input, -11 output, -12 error
-        2 => Done::Return(match a[0] as u32 {
+        "GetStdHandle" => Done::Return(match a[0] as u32 {
             0xFFFF_FFF6 => HANDLE_BASE,
             0xFFFF_FFF5 => HANDLE_BASE + 1,
             0xFFFF_FFF4 => HANDLE_BASE + 2,
             _ => INVALID_HANDLE as u64,
         }),
         // WriteFile and WriteConsoleA(handle, buffer, count, &written, reserved)
-        3 | 4 => {
+        "WriteFile" | "WriteConsoleA" => {
             let n = p.write(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
             }
             ok(n >= 0, p)
         }
-        5 => {
+        // WriteConsoleW(handle, UTF-16 buffer, units, &written, reserved): converted to UTF-8 in heap memory
+        "WriteConsoleW" => {
+            let units = (a[2] & 0xFFFF_FFFF).min(1 << 16);
+            if !p.accessible(a[1], units * 2, false) {
+                return ok(false, p);
+            }
+            let text = String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[1] as *const u16, units as usize) });
+            let bytes = text.into_bytes();
+            let buffer = p.heap_alloc(bytes.len() as u64);
+            if buffer == 0 || p.copy_in(buffer, &bytes, true, false).is_err() {
+                return ok(false, p);
+            }
+            let written = p.write(fd(a[0]), buffer, bytes.len() as u64);
+            if written >= 0 {
+                p.store_dword(a[3], units as u32);
+            }
+            ok(written >= 0, p)
+        }
+        "ReadFile" => {
             let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
             }
             ok(n >= 0, p)
         }
-        // CreateFileA(name, access, share, security, disposition, flags, template)
-        6 => {
+        // NtWriteFile and NtReadFile(handle, event, apc, context, &status block, buffer, length, &offset, key)
+        "NtWriteFile" | "NtReadFile" => {
+            let (block, buffer, length, offset) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1), p.stack_argument(rsp, 2) & 0xFFFF_FFFF, p.stack_argument(rsp, 3));
+            let handle = fd(a[0]);
+            let restore = p.file(handle).map(|f| f.at);
+            if offset != 0 && p.accessible(offset, 8, false) {
+                let at = unsafe { (offset as *const i64).read_unaligned() };
+                if at >= 0 {
+                    if let Some(f) = p.file(handle) {
+                        f.at = at as usize;
+                    }
+                }
+            }
+            let n = if name == "NtWriteFile" { p.write(handle, buffer, length) } else { p.read(handle, buffer, length) };
+            if offset != 0 {
+                if let (Some(at), Some(f)) = (restore, p.file(handle)) {
+                    f.at = at;
+                }
+            }
+            let status: u64 = if n < 0 { 0xC000_0001 } else if n == 0 && name == "NtReadFile" && length > 0 { 0xC000_0011 } else { 0 };
+            p.store_qword(block, status);
+            p.store_qword(block + 8, if n > 0 { n as u64 } else { 0 });
+            Done::Return(status)
+        }
+        // CreateFileA/W(name, access, share, security, disposition, flags, template)
+        "CreateFileA" | "CreateFileW" => {
             let disposition = p.stack_argument(rsp, 0) as u32;
-            let write = a[1] & 0x4000_0000 != 0;
-            let read = a[1] & 0x8000_0000 != 0 || !write;
-            let mut flags = match (read, write) {
-                (_, false) => 0,
-                (false, true) => 1,
-                (true, true) => 2,
-            };
-            flags |= match disposition {
-                1 => 0x40 | 0x80,
-                2 => 0x40 | 0x200,
-                4 => 0x40,
-                5 => 0x200,
-                _ => 0,
-            };
-            let Some(path) = p.windows_path(a[0]) else {
+            let path = if name == "CreateFileA" { p.path(a[0]) } else { p.wide(a[0], 1024) };
+            let Some(path) = path else {
                 p.win_error = 87;
                 return Done::Return(INVALID_HANDLE as u64);
             };
-            let result = p.open_named(path, flags);
-            if result < 0 {
-                p.win_error = if result == ENOENT { 2 } else if result == EEXIST { 80 } else { 5 };
-                Done::Return(INVALID_HANDLE as u64)
-            } else {
-                Done::Return(result as u64 + HANDLE_BASE)
-            }
+            Done::Return(p.create_file(path, a[1], disposition))
         }
-        7 => {
+        "CloseHandle" => {
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
         }
         // GetFileSize(handle, &high)
-        8 => {
+        "GetFileSize" => {
             let size = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).map(|f| f.data.len() as u64);
             match size {
                 Some(size) => {
@@ -298,14 +586,62 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                 None => Done::Return(0xFFFF_FFFF),
             }
         }
-        9 => Done::Return(p.cmdline),
-        10 => Done::Return(p.win_error as u64),
-        11 => {
+        // GetFileInformationByHandle(handle, &info): a BY_HANDLE_FILE_INFORMATION of 52 bytes
+        "GetFileInformationByHandle" => {
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.data.len() as u64)) else { return ok(false, p) };
+            if !p.accessible(a[1], 52, true) {
+                return ok(false, p);
+            }
+            let mut info = [0u8; 52];
+            info[0..4].copy_from_slice(&(if dir { 0x10u32 } else { 0x20 }).to_le_bytes());
+            info[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
+            info[36..40].copy_from_slice(&(size as u32).to_le_bytes());
+            info[40..44].copy_from_slice(&1u32.to_le_bytes());
+            unsafe { core::ptr::copy_nonoverlapping(info.as_ptr(), a[1] as *mut u8, 52) }
+            ok(true, p)
+        }
+        // GetFileInformationByHandleEx(handle, class, buffer, size): basic (0), standard (1), attribute tag (9)
+        "GetFileInformationByHandleEx" => {
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.data.len() as u64)) else { return ok(false, p) };
+            let attributes: u32 = if dir { 0x10 } else { 0x20 };
+            let mut out = [0u8; 40];
+            let length = match a[1] {
+                0 => {
+                    out[32..36].copy_from_slice(&attributes.to_le_bytes());
+                    40
+                }
+                1 => {
+                    out[0..8].copy_from_slice(&size.to_le_bytes());
+                    out[8..16].copy_from_slice(&size.to_le_bytes());
+                    out[16..20].copy_from_slice(&1u32.to_le_bytes());
+                    out[21] = dir as u8;
+                    24
+                }
+                9 => {
+                    out[0..4].copy_from_slice(&attributes.to_le_bytes());
+                    8
+                }
+                _ => {
+                    p.win_error = 87;
+                    return Done::Return(0);
+                }
+            };
+            if a[3] < length as u64 || !p.accessible(a[2], length as u64, true) {
+                p.win_error = 24;
+                return Done::Return(0);
+            }
+            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }
+            ok(true, p)
+        }
+        "GetCommandLineA" => Done::Return(p.cmdline),
+        "GetCommandLineW" => Done::Return(SCRATCH + 0x800),
+        "GetLastError" => Done::Return(p.win_error as u64),
+        "SetLastError" => {
             p.win_error = a[0] as u32;
-            Done::Return(0)
+            none
         }
         // VirtualAlloc(address, size, type, protection)
-        12 => {
+        "VirtualAlloc" => {
             let protection = match a[3] as u32 & 0xFF {
                 0x01 => 0,
                 0x02 => 1,
@@ -318,25 +654,58 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             let result = p.mmap(0, a[1], protection, 0x22, u64::MAX, 0);
             Done::Return(if result < 0 { 0 } else { result as u64 })
         }
-        13 => Done::Return(1),
-        14 => Done::Return(0x1000),
-        // HeapAlloc(heap, flags, size): memory comes from fresh pages (and is zero)
-        15 => {
-            let result = p.mmap(0, a[2].max(1), 3, 0x22, u64::MAX, 0);
-            Done::Return(if result < 0 { 0 } else { result as u64 })
+        "VirtualFree" | "HeapFree" | "free" => Done::Return(1),
+        "GetProcessHeap" => Done::Return(0x1000),
+        "HeapAlloc" => Done::Return(p.heap_alloc(a[2])),
+        // HeapReAlloc(heap, flags, memory, size)
+        "HeapReAlloc" => {
+            let old = if a[2] >= 16 && p.accessible(a[2] - 16, 8, false) { unsafe { ((a[2] - 16) as *const u64).read_unaligned() } } else { 0 };
+            let new = p.heap_alloc(a[3]);
+            if new != 0 && a[2] != 0 {
+                let n = old.min(a[3]);
+                if p.accessible(a[2], n, false) && p.accessible(new, n, true) {
+                    unsafe { core::ptr::copy_nonoverlapping(a[2] as *const u8, new as *mut u8, n as usize) }
+                }
+            }
+            Done::Return(new)
         }
-        16 => Done::Return(1),
-        17 => Done::Return(IMAGE),
-        18 => Done::Return(cpu::ticks() * 1000 / cpu::TIMER_HZ),
-        19 => {
+        "GetModuleHandleA" | "GetModuleHandleW" => Done::Return(IMAGE),
+        "GetModuleHandleExW" => {
+            p.store_qword(a[2], IMAGE);
+            Done::Return(1)
+        }
+        "GetModuleFileNameW" => {
+            let n = p.put_wide(a[1], a[2], "C:\\program.exe");
+            Done::Return(n.min(a[2]))
+        }
+        "GetTickCount" => Done::Return(cpu::ticks() * 1000 / cpu::TIMER_HZ),
+        "QueryPerformanceCounter" => {
+            p.store_qword(a[0], cpu::ticks() * 10_000);
+            Done::Return(1)
+        }
+        "QueryPerformanceFrequency" => {
+            p.store_qword(a[0], 1_000_000);
+            Done::Return(1)
+        }
+        "GetSystemTimeAsFileTime" | "GetSystemTimePreciseAsFileTime" => {
+            p.store_qword(a[0], crate::clock::unix_time() * 10_000_000 + 116_444_736_000_000_000);
+            none
+        }
+        "Sleep" => {
             let until = cpu::ticks() + (a[0] & 0xFFFF_FFFF).min(3_600_000) * cpu::TIMER_HZ / 1000;
             while cpu::ticks() < until && !p.interrupted() {
                 task::sleep(1);
             }
-            Done::Return(0)
+            none
         }
-        20 => Done::Return(p.id as u64),
-        21 | 23 => {
+        "SwitchToThread" => {
+            task::yield_now();
+            Done::Return(1)
+        }
+        "GetCurrentProcessId" | "GetCurrentThreadId" => Done::Return(p.id as u64),
+        "GetCurrentProcess" => Done::Return(u64::MAX),
+        "GetCurrentThread" => Done::Return(u64::MAX - 1),
+        "DeleteFileA" | "RemoveDirectoryA" => {
             let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
             let result = match p.ask(Request::Remove(path)) {
                 Ok(_) => 0,
@@ -344,7 +713,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             };
             ok(result == 0, p)
         }
-        22 => {
+        "CreateDirectoryA" => {
             let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
             let result = match p.ask(Request::Mkdir(path)) {
                 Ok(_) => 0,
@@ -352,11 +721,155 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             };
             ok(result == 0, p)
         }
-        n if n >= UNKNOWN => {
-            let name = p.win_names.get((n - UNKNOWN) as usize).cloned().unwrap_or_default();
-            console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} is not implemented\n"));
+        "GetCurrentDirectoryW" => Done::Return(p.put_wide(a[1], a[0], "C:\\")),
+        "GetCurrentDirectoryA" => {
+            if a[0] >= 4 && p.accessible(a[1], 4, true) {
+                unsafe { core::ptr::copy_nonoverlapping(b"C:\\\0".as_ptr(), a[1] as *mut u8, 4) }
+                Done::Return(3)
+            } else {
+                Done::Return(4)
+            }
+        }
+        // GetFullPathNameW(name, size, buffer, &file part): the name as it is
+        "GetFullPathNameW" => {
+            let Some(path) = p.wide(a[0], 1024) else { return none };
+            let n = p.put_wide(a[2], a[1], &path);
+            p.store_qword(a[3], 0);
+            Done::Return(n)
+        }
+        "lstrlenW" | "wcslen" => {
+            let mut n = 0;
+            while n < 1 << 20 && p.accessible(a[0] + n * 2, 2, false) && unsafe { ((a[0] + n * 2) as *const u16).read_unaligned() } != 0 {
+                n += 1;
+            }
+            Done::Return(n)
+        }
+        "memcmp" => {
+            if !p.accessible(a[0], a[2], false) || !p.accessible(a[1], a[2], false) {
+                return none;
+            }
+            let (x, y) = unsafe { (core::slice::from_raw_parts(a[0] as *const u8, a[2] as usize), core::slice::from_raw_parts(a[1] as *const u8, a[2] as usize)) };
+            Done::Return(x.iter().zip(y).find(|(x, y)| x != y).map_or(0, |(x, y)| (*x as i32 - *y as i32) as u32 as u64))
+        }
+        // LoadLibraryA and GetProcAddress: a module is only a name, a function is a stub
+        "LoadLibraryA" => {
+            let Some(module) = p.path(a[0]) else { return none };
+            p.winx.modules.push(module);
+            Done::Return(0x7FFE_0000 + p.winx.modules.len() as u64 * 0x1_0000)
+        }
+        "GetProcAddress" => {
+            let Some(function) = p.path(a[1]) else { return none };
+            // a function that is not implemented is not there: the program falls back or does without
+            if !NATIVE_NAMES.contains(&function.as_str()) && !API.contains(&function.as_str()) {
+                p.win_error = 127;
+                return none;
+            }
+            match p.stub_for(&function) {
+                Ok(address) => Done::Return(address),
+                Err(_) => none,
+            }
+        }
+        // WideCharToMultiByte(codepage, flags, wide, units, narrow, bytes, default, &used)
+        "WideCharToMultiByte" => {
+            let (units, narrow, capacity) = (a[3] as i32, p.stack_argument(rsp, 0), p.stack_argument(rsp, 1) as i32);
+            let text = if units < 0 {
+                p.wide(a[2], 1 << 16)
+            } else if p.accessible(a[2], units as u64 * 2, false) {
+                Some(String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[2] as *const u16, units as usize) }))
+            } else {
+                None
+            };
+            let Some(mut text) = text else { return none };
+            if units < 0 {
+                text.push('\0');
+            }
+            let bytes = text.as_bytes();
+            if capacity == 0 {
+                return Done::Return(bytes.len() as u64);
+            }
+            if bytes.len() > capacity as usize || !p.accessible(narrow, bytes.len() as u64, true) {
+                p.win_error = 122;
+                return none;
+            }
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), narrow as *mut u8, bytes.len()) }
+            Done::Return(bytes.len() as u64)
+        }
+        // MultiByteToWideChar(codepage, flags, narrow, bytes, wide, units)
+        "MultiByteToWideChar" => {
+            let (bytes, wide, capacity) = (a[3] as i32, p.stack_argument(rsp, 0), p.stack_argument(rsp, 1) as i32);
+            let length = if bytes < 0 {
+                let mut n = 0;
+                while n < 1 << 16 && p.accessible(a[2] + n, 1, false) && unsafe { *((a[2] + n) as *const u8) } != 0 {
+                    n += 1;
+                }
+                n + 1
+            } else {
+                bytes as u64
+            };
+            if !p.accessible(a[2], length, false) {
+                return none;
+            }
+            let text = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(a[2] as *const u8, length as usize) }).into_owned();
+            let units: Vec<u16> = text.encode_utf16().collect();
+            if capacity == 0 {
+                return Done::Return(units.len() as u64);
+            }
+            if units.len() > capacity as usize || !p.accessible(wide, units.len() as u64 * 2, true) {
+                p.win_error = 122;
+                return none;
+            }
+            for (i, u) in units.iter().enumerate() {
+                unsafe { (wide as *mut u16).add(i).write_unaligned(*u) }
+            }
+            Done::Return(units.len() as u64)
+        }
+        // GetConsoleMode: no handle is a console, so programs write with WriteFile
+        "GetConsoleMode" => ok(false, p),
+        "GetConsoleOutputCP" | "GetACP" => Done::Return(65001),
+        "FlsAlloc" => {
+            p.winx.fls += 1;
+            Done::Return(p.winx.fls)
+        }
+        "FlsFree" | "FlsSetValue" | "CreateMutexA" | "ReleaseMutex" | "SetFileInformationByHandle" | "SetFileTime" | "SetConsoleCtrlHandler" => Done::Return(1),
+        "FlsGetValue" | "IsThreadAFiber" | "IsDebuggerPresent" | "SetUnhandledExceptionFilter" | "RtlCaptureContext" | "RtlLookupFunctionEntry" | "RtlVirtualUnwind" | "FormatMessageW"
+        | "GetEnvironmentVariableW" | "GetProcessAffinityMask" => none,
+        "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
+        "WaitForSingleObject" | "WaitForSingleObjectEx" => none,
+        "WaitOnAddress" => Done::Return(1),
+        "WakeByAddressAll" | "WakeByAddressSingle" => none,
+        "InitializeSListHead" => {
+            if p.accessible(a[0], 16, true) {
+                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 16) }
+            }
+            none
+        }
+        "RtlNtStatusToDosError" => Done::Return(5),
+        "GetSystemInfo" => {
+            if p.accessible(a[0], 48, true) {
+                let cpus = task::cpus().len();
+                let mut info = [0u8; 48];
+                info[4..8].copy_from_slice(&4096u32.to_le_bytes());
+                info[8..16].copy_from_slice(&0x10000u64.to_le_bytes());
+                info[16..24].copy_from_slice(&(END - 0x10000).to_le_bytes());
+                info[24..32].copy_from_slice(&((1u64 << cpus.min(63)) - 1).to_le_bytes());
+                info[32..36].copy_from_slice(&(cpus as u32).to_le_bytes());
+                info[36..40].copy_from_slice(&8664u32.to_le_bytes());
+                info[40..44].copy_from_slice(&0x10000u32.to_le_bytes());
+                unsafe { core::ptr::copy_nonoverlapping(info.as_ptr(), a[0] as *mut u8, 48) }
+            }
+            none
+        }
+        // the C runtime start-up and shut-down
+        "__current_exception" | "__current_exception_context" | "__p__commode" => Done::Return(SCRATCH + 0x20),
+        "__p___argc" => Done::Return(SCRATCH),
+        "__p___argv" => Done::Return(SCRATCH + 8),
+        "_get_initial_narrow_environment" => Done::Return(SCRATCH + 0x10),
+        "__C_specific_handler" | "__CxxFrameHandler3" => Done::Return(1),
+        "_set_app_type" | "_seh_filter_exe" | "_configure_narrow_argv" | "_initialize_narrow_environment" | "_cexit" | "_c_exit" | "_register_thread_local_exe_atexit_callback"
+        | "_register_onexit_function" | "_initialize_onexit_table" | "_crt_atexit" | "__setusermatherr" | "_set_fmode" | "_configthreadlocale" | "_set_new_mode" => none,
+        _ => {
+            console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} has no code\n"));
             Done::Exit(127)
         }
-        _ => Done::Exit(127),
     }
 }

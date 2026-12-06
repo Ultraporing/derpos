@@ -54,3 +54,4 @@ user/target/
 *.p8
 user-std/target/
 user-win/target/
+user-winstd/target/
