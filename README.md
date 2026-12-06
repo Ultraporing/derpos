@@ -63,7 +63,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   manual `e2fsck`. New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
 - NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created
-  where the directory index has room, and files can be deleted (not on
+  where the directory index has room, files and empty folders can be deleted, and folders created (not on
   dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB

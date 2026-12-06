@@ -1,5 +1,5 @@
 //! NTFS. Writing can replace the content of an existing file, create a new
-//! file where its directory index has room, and delete files. A file that grows gets free clusters
+//! file or folder where its directory index has room, and delete files and empty folders. A file that grows gets free clusters
 //! from $Bitmap; a shrinking file keeps its clusters, a deleted one gives them back. A size
 //! change updates the file's MFT record and its directory index entries. Layouts follow the Linux-NTFS project documentation: boot
 //! sector, MFT records with update sequence fixups, attributes and runlists,
@@ -279,7 +279,7 @@ impl Ntfs {
     }
 
     /// Creates a file. Everything is prepared before the first write.
-    fn create(&mut self, path: &str, data: &[u8]) -> Result<()> {
+    fn create(&mut self, path: &str, data: &[u8], directory: bool) -> Result<()> {
         const NAME: &str = "NTFS: this file name cannot be created";
         const MORE: &str = "NTFS: the directory index would need to grow or split, not supported yet";
         let (parent, name) = path.rsplit_once('/').ok_or(NAME)?;
@@ -289,12 +289,12 @@ impl Ntfs {
         {
             return Err(NAME);
         }
-        let (directory, drecord) = self.lookup(parent)?;
+        let (parent_number, drecord) = self.lookup(parent)?;
         if le(&drecord, 0x16, 2)? & REC_IS_DIR == 0 {
             return Err("not a directory");
         }
         let mirrored = (self.cluster / self.record_size as u64).max(4);
-        if directory < mirrored || find_in_record(&drecord, AT_ATTRIBUTE_LIST, "", None).is_some() {
+        if parent_number < mirrored || find_in_record(&drecord, AT_ATTRIBUTE_LIST, "", None).is_some() {
             return Err("NTFS: files cannot be created in this directory yet");
         }
         // the case table decides how names are ordered
@@ -305,7 +305,7 @@ impl Ntfs {
         let mut bytes = alloc::vec![0; 131072];
         self.read_attr(&table, 0, &mut bytes)?;
         let upcase: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        let slot = self.find_slot(directory, &drecord, &wide, &upcase)?;
+        let slot = self.find_slot(parent_number, &drecord, &wide, &upcase)?;
 
         // a free file record
         let mft_bits = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;
@@ -337,6 +337,9 @@ impl Ntfs {
             info[i * 8..i * 8 + 8].copy_from_slice(&now.to_le_bytes());
         }
         info[0x20] = 0x20; // archive
+        if directory {
+            info[0x20..0x24].copy_from_slice(&0x1000_0000u32.to_le_bytes()); // has a $I30 index
+        }
         if si_len == 0x48 {
             let source = get(si, le(si, 0x14, 2)? as usize, 0x48)?;
             info[0x34..0x38].copy_from_slice(&source[0x34..0x38]); // security id
@@ -347,7 +350,7 @@ impl Ntfs {
         let name_attr_len = align8(0x18 + 0x42 + 2 * wide.len());
         let first = align8(0x30 + 2 * (self.record_size / 512 + 1));
         let room = self.record_size - first - (0x18 + si_len).next_multiple_of(8) - name_attr_len - 8;
-        let resident = 0x18 + data.len() <= room;
+        let resident = directory || 0x18 + data.len() <= room;
         let (clusters, mut runs) = (size.div_ceil(self.cluster), Vec::new());
         let mut stored = None;
         if !resident {
@@ -369,26 +372,54 @@ impl Ntfs {
 
         // $FILE_NAME, as the record and the index both hold it
         let mut key = alloc::vec![0; 0x42 + 2 * wide.len()];
-        key[0..6].copy_from_slice(&directory.to_le_bytes()[..6]);
+        key[0..6].copy_from_slice(&parent_number.to_le_bytes()[..6]);
         key[6..8].copy_from_slice(&(le(&drecord, 0x10, 2)? as u16).to_le_bytes());
         for i in 0..4 {
             key[8 + i * 8..16 + i * 8].copy_from_slice(&now.to_le_bytes());
         }
         key[0x28..0x30].copy_from_slice(&allocated.to_le_bytes());
         key[0x30..0x38].copy_from_slice(&size.to_le_bytes());
-        key[0x38] = 0x20;
+        key[0x38..0x3C].copy_from_slice(&(if directory { 0x1000_0000u32 } else { 0x20 }).to_le_bytes());
         key[0x40] = wide.len() as u8;
         key[0x41] = 0; // POSIX namespace: any name
         for (i, unit) in wide.iter().enumerate() {
             key[0x42 + 2 * i..0x44 + 2 * i].copy_from_slice(&unit.to_le_bytes());
         }
-        let content = if resident {
+        let content = if directory {
+            // an empty index, in the same block size as its parent's
+            let template = find_in_record(&drecord, AT_INDEX_ROOT, "$I30", None).ok_or(DAMAGED)?;
+            let template = get(template, le(template, 0x14, 2)? as usize + 8, 5)?;
+            let mut a = alloc::vec![0; 0x50];
+            a[0..4].copy_from_slice(&AT_INDEX_ROOT.to_le_bytes());
+            a[4] = 0x50;
+            a[9] = 4; // the name $I30
+            a[0x0A] = 0x18;
+            a[0x0E] = 2;
+            a[0x10] = 0x30; // value length
+            a[0x14] = 0x20;
+            for (i, c) in "$I30".encode_utf16().enumerate() {
+                a[0x18 + 2 * i..0x1A + 2 * i].copy_from_slice(&c.to_le_bytes());
+            }
+            let v = &mut a[0x20..];
+            v[0..4].copy_from_slice(&AT_FILE_NAME.to_le_bytes());
+            v[4] = 1; // collation: file names
+            v[8..13].copy_from_slice(template);
+            v[16] = 0x10; // entries start
+            v[20] = 0x20; // index length
+            v[24] = 0x20; // allocated
+            v[40] = 0x10; // the end entry
+            v[44] = 2;
+            a
+        } else if resident {
             resident_attr(AT_DATA, 2, data, false)
         } else {
             nonresident_attr(2, &encode_runs(&runs), clusters, allocated, size)
         };
         let attrs = [resident_attr(AT_STANDARD_INFO, 0, &info, false), resident_attr(AT_FILE_NAME, 1, &key, true), content];
         let mut record = self.new_record(number, sequence, &attrs)?;
+        if directory {
+            record[0x16] |= 2;
+        }
         protect(&mut record)?;
         updates.push(Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data: record, protect: false });
 
@@ -423,7 +454,7 @@ impl Ntfs {
             bump(&mut d, value_at + 24, 4)?; // allocated index size
             bump(&mut d, 0x18, 4)?; // bytes used in the record
             protect(&mut d)?;
-            updates.push(Update { runs: self.mft.clone(), offset: directory * self.record_size as u64, data: d, protect: false });
+            updates.push(Update { runs: self.mft.clone(), offset: parent_number * self.record_size as u64, data: d, protect: false });
         } else {
             let mut block = slot.block;
             let (total, allocated) = (le(&block, 0x1C, 4)? as usize, le(&block, 0x20, 4)? as usize);
@@ -456,8 +487,9 @@ impl Ntfs {
             return Err("read-only filesystem");
         }
         let (number, record) = self.lookup(path)?;
-        if number < 24 || le(&record, 0x16, 2)? & REC_IS_DIR != 0 {
-            return Err(if number < 24 { NO } else { "NTFS: folders cannot be deleted yet" });
+        let folder = le(&record, 0x16, 2)? & REC_IS_DIR != 0;
+        if number < 24 {
+            return Err(NO);
         }
         self.check_special(number, &record)?;
         // only what is understood completely may be freed
@@ -465,6 +497,12 @@ impl Ntfs {
         while let Some(a) = attr_at(&record, at) {
             match le(a, 0, 4)? as u32 {
                 AT_STANDARD_INFO | AT_SECURITY => {}
+                AT_INDEX_ROOT if folder && a[8] == 0 && utf16_is(attr_name(a)?, "$I30") => {
+                    let value = get(a, le(a, 0x14, 2)? as usize, le(a, 0x10, 4)? as usize)?;
+                    if le(value, 20, 4)? != 0x20 || le(value, 28, 1)? != 0 {
+                        return Err("NTFS: the folder is not empty");
+                    }
+                }
                 AT_FILE_NAME => {
                     let directory = le(a, le(a, 0x14, 2)? as usize, 8)?;
                     if a[8] != 0 || parent.is_some_and(|p| p != directory) {
@@ -1367,7 +1405,7 @@ impl FileSystem for Ntfs {
             return Err("read-only filesystem");
         }
         let (number, record) = match self.lookup(path) {
-            Err("not found") => return self.create(path, data),
+            Err("not found") => return self.create(path, data, false),
             other => other?,
         };
         // the first 24 records belong to NTFS itself
@@ -1406,6 +1444,17 @@ impl FileSystem for Ntfs {
             self.write_runs(&update.runs, update.offset, &update.data)?;
         }
         self.volume.flush()
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<()> {
+        if !self.writable {
+            return Err("read-only filesystem");
+        }
+        match self.lookup(path) {
+            Err("not found") => self.create(path, &[], true),
+            Ok(_) => Err("file exists"),
+            Err(e) => Err(e),
+        }
     }
 
     fn remove(&mut self, path: &str) -> Result<()> {
@@ -1519,7 +1568,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         if !clean {
             return Err("NTFS: not writing to a dirty or hibernated volume, mount without -w");
         }
-        println!("NTFS: files can be overwritten, created and deleted (no folders)");
+        println!("NTFS: files and folders can be created and deleted, files overwritten");
     }
     Ok(Some(Box::new(fs)))
 }
