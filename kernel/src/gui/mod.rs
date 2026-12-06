@@ -410,6 +410,10 @@ impl Desktop<'_> {
                 self.pointer(event);
                 input = true;
             }
+            if !self.running {
+                // programs in the background ask for files; no command uses them now
+                shell::serve_background(unsafe { &mut *self.files });
+            }
             let output = self.collect_output();
             let now = cpu::ticks();
             if input {

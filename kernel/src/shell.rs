@@ -303,7 +303,7 @@ fn serve_request(files: &mut Files, request: process::Request) -> process::Respo
 }
 
 /// Serves the file requests of programs running in the background.
-fn serve_background(files: &mut Files) {
+pub fn serve_background(files: &mut Files) {
     while let Some((id, request)) = process::next_background_request() {
         let response = serve_request(files, request);
         process::answer_background(id, response);

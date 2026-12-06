@@ -318,6 +318,14 @@ check("background: nothing running at first", "no programs in the background" in
 check("background: started, listed, killed", "[1] started musl.elf" in bgall and "running   musl.elf" in bgall and "asked to end" in bgall and "[1] musl.elf finished, exit code 130" in bgall and "done (130)" in bgall)
 check("background: its files are served at the prompt", "[2] started musl.elf" in bgall and "file 18 HELLO.TXT" in bgall and "[2] musl.elf finished" in bgall)
 check("kill: unknown number refused, shell alive", "no such program" in bgall and "alive" in ob[-1 - ob[::-1].index(next(x for x in reversed(ob) if x))])
+bwork = os.path.join(work, "bgdesk")
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf ls / &", "wait:3", "type:ps", "wait:1", "expect:HELLO.TXT", "expect:[1] musl.elf finished", "expect:done (0)"],
+                   capture_output=True, text=True, timeout=240)
+check("background program from the desktop terminal", r.returncode == 0)
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])
