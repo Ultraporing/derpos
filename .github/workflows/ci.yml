@@ -67,7 +67,7 @@ jobs:
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
           cd "$RUNNER_TEMP"
-          python3 -I -c 'open("old","wb").write(b"old content\n" * 5000); open("new","wb").write(b"NEW CONTENT\n" * 5000); open("short","wb").write(b"short\n" * 500); open("long","wb").write(b"L" * 61000); open("huge","wb").write(bytes(range(256)) * 2000)'
+          python3 -I -c 'open("old","wb").write(b"old content\n" * 5000); open("new","wb").write(b"NEW CONTENT\n" * 5000); open("short","wb").write(b"short\n" * 500); open("long","wb").write(b"L" * 61000); open("huge","wb").write(bytes(range(256)) * 2000); open("small","wb").write(b"tiny file" + bytes([10]))'
           truncate -s 64M fs.img
           mkntfs -F -Q -q -s 512 -p 2048 -H 255 -S 63 fs.img
           ntfscp fs.img old target.bin
@@ -78,16 +78,21 @@ jobs:
           ntfscp fs.img long long.bin
           ntfscp fs.img old grow2.bin
           ntfscp fs.img huge huge.bin
+          ntfscp fs.img small small.bin
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           # the driver works on a copy of the disk, which it leaves in its work directory
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
-            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:umount'
+            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:umount'
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
           ntfscat after.img target.bin | cmp - new
           ntfscat after.img source.bin | cmp - new
           ntfscat after.img shrink.bin | cmp - short
           ntfscat after.img grow.bin | cmp - long
           ntfscat after.img grow2.bin | cmp - huge
+          ntfscat after.img created_small.txt | cmp - small
+          ntfscat after.img created_long.bin | cmp - long
+          ntfscat after.img Created_Huge.bin | cmp - huge
+          ntfsls -l after.img | grep -E " 10 .* created_small.txt"
           ntfsls -l after.img | grep -E " 512000 .* grow2.bin"
           ntfsls -l after.img | grep -E " 3000 .* shrink.bin"
           ntfsls -l after.img | grep -E " 61000 .* grow.bin"

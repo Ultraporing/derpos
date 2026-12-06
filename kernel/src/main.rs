@@ -10,6 +10,7 @@ mod acpi;
 mod ahci;
 mod block;
 mod cache;
+mod clock;
 mod console;
 mod cpu;
 mod crc32c;
