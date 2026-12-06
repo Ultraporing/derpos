@@ -50,6 +50,12 @@ fn round_trip(data: &[u8]) -> bool {
 
 /// Returns (name, passed) for every test.
 pub fn run() -> Vec<(&'static str, bool)> {
+    let mut results = run_checksums();
+    results.extend(super::tlstest::run());
+    results
+}
+
+fn run_checksums() -> Vec<(&'static str, bool)> {
     let text = TEXT_LINE.repeat(3);
     let ok = |r: super::Result<Vec<u8>>| r.as_deref() == Ok(&text[..]);
     let n = text.len();

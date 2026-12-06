@@ -278,7 +278,7 @@ run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
 ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
-selftest  check checksum and compression code";
+selftest  check checksum, compression and TLS crypto code";
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));

@@ -289,7 +289,7 @@ check("sleep and exit code", "5 done" in o[6] and "exit code 7" in o[6])
 check("system survives", "alive" in o[7])
 
 o = boot([], ["selftest"])
-check("checksum and compression selftest", "selftest: 23 of 23 passed" in o[0])
+check("checksum, compression and TLS crypto selftest", "selftest: 32 of 32 passed" in o[0])
 
 disk = new_disk("derpfs.img")
 o = boot(attach["ahci"](os.path.basename(disk)),
