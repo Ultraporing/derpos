@@ -5,7 +5,7 @@
 //! verified, the log tree is not replayed. Every on-disk value is untrusted.
 
 use crate::block::Result;
-use crate::crypto::inflate;
+use crate::crypto::{inflate, zstd};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::Volume;
 use alloc::boxed::Box;
@@ -291,7 +291,11 @@ impl Btrfs {
                 data.truncate(ram as usize);
                 Ok(data)
             }
-            2 => Err("btrfs: zstd compressed file (not supported yet)"),
+            2 => {
+                let mut data = zstd::decompress(raw, ram.min(MAX_FILE) as usize + 65536)?;
+                data.truncate(ram as usize);
+                Ok(data)
+            }
             _ => Err("btrfs: LZO compressed file (not supported yet)"),
         }
     }
