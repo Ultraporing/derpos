@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- User mode: directories can be opened and listed (getdents64), stat/lstat/access on paths
+
 ## 0.8.0
 - User mode: a Rust std program built for musl runs (program headers in the auxiliary vector)
 - User mode: brk, readv/writev, fstat, poll, uname, getcwd, time and random system calls, AT_RANDOM

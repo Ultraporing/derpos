@@ -40,6 +40,8 @@ jobs:
           rustup target add x86_64-unknown-linux-musl
           cargo build --release
           ./target/x86_64-unknown-linux-musl/release/hello-std x | grep "sum 55"
+          ./target/x86_64-unknown-linux-musl/release/hello-std ls . | grep "Cargo.toml"
+          ./target/x86_64-unknown-linux-musl/release/hello-std size Cargo.toml | grep "bytes"
   macos-reference:
     # macOS minutes cost the most: only for the branches that matter
     if: github.ref_name == 'development' || github.ref_name == 'master'
@@ -71,7 +73,7 @@ jobs:
           python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" --net \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:23 of 23 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
-            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
   # DerpOS writes to NTFS; the ntfs-3g tools check the result.
   ntfs-write:
     runs-on: ubuntu-latest

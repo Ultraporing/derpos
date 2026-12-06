@@ -184,6 +184,7 @@ fn run_program(args: &str, files: &mut Files) {
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| match request {
             process::Request::Load(path) => files.read(&path),
+            process::Request::List(path) => files.list(&path).map(|entries| process::encode_listing(&entries)),
             process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
         };
         let keys = foreground.then_some(|| keyboard::get().or_else(usb::get_char).or_else(serial::get));
