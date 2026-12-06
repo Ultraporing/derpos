@@ -153,8 +153,8 @@ impl Browser {
         let [up, unmount, previous, next] = buttons(area);
         canvas.button(up, "Up", 0xF0F0F0);
         canvas.button(unmount, "Unmount", 0xF0F0F0);
-        canvas.glyph_button(previous, 0x18);
-        canvas.glyph_button(next, 0x19);
+        canvas.glyph_button(previous, '↑');
+        canvas.glyph_button(next, '↓');
         let title = if !self.status.is_empty() {
             &self.status
         } else if self.mounted {
@@ -192,7 +192,7 @@ impl Browser {
 
 pub struct Viewer {
     pub name: String,
-    lines: Vec<Vec<u8>>, // CP437
+    lines: Vec<Vec<char>>,
     scroll: usize,
 }
 
@@ -203,9 +203,9 @@ impl Viewer {
             .map(|line| {
                 line.chars()
                     .map(|c| match c {
-                        '\t' => b' ',
-                        c if c < ' ' => b'.',
-                        c => crate::text::to_cp437(c),
+                        '\t' => ' ',
+                        c if c.is_control() => '.',
+                        c => c,
                     })
                     .collect()
             })
@@ -233,8 +233,8 @@ impl Viewer {
         canvas.fill(area, WHITE);
         canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
         let [_, _, previous, next] = buttons(area);
-        canvas.glyph_button(previous, 0x18);
-        canvas.glyph_button(next, 0x19);
+        canvas.glyph_button(previous, '↑');
+        canvas.glyph_button(next, '↓');
         let position = format!("line {} of {}", (self.scroll + 1).min(self.lines.len()), self.lines.len());
         canvas.label(area.x + 4, area.y + 5, &position, (area.w - 64) / 8, BLACK);
         let list = list_area(area);

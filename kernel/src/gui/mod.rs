@@ -56,7 +56,7 @@ struct Desktop<'a> {
     runtime: &'a efi::RuntimeServices,
     job: Option<task::Handle>, // the running command
     running: bool,
-    typed_ahead: VecDeque<u8>,
+    typed_ahead: VecDeque<char>,
     windows: Vec<Window>, // back to front; the last one has the keyboard
     terminal: Terminal,
     line: String, // command being typed
@@ -145,13 +145,13 @@ impl Desktop<'_> {
     /// Moves what the kernel printed into the terminal window.
     fn collect_output(&mut self) -> bool {
         let output = console::take_capture();
-        for &byte in &output {
-            self.terminal.feed(byte);
+        for &c in &output {
+            self.terminal.feed(c);
         }
         !output.is_empty()
     }
 
-    fn type_in_terminal(&mut self, c: u8) {
+    fn type_in_terminal(&mut self, c: char) {
         if self.running {
             if self.typed_ahead.len() < 256 {
                 self.typed_ahead.push_back(c);
@@ -159,27 +159,23 @@ impl Desktop<'_> {
             return;
         }
         match c {
-            b'\r' | b'\n' => {
-                console::put(b'\n');
+            '\r' | '\n' => {
+                console::put('\n');
                 let line = core::mem::take(&mut self.line);
                 self.collect_output();
                 self.start_command(line);
             }
-            8 | 127 => {
-                if self.line.pop().is_some() {
-                    console::put(8);
+            '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.line)),
+            c => {
+                if text::type_char(&mut self.line, c) {
+                    console::put(c);
                 }
             }
-            c if c >= 32 && self.line.len() < 200 => {
-                self.line.push(text::from_cp437(c));
-                console::put(c);
-            }
-            _ => {}
         }
     }
 
-    fn key(&mut self, c: u8) {
-        if c == 0x1B {
+    fn key(&mut self, c: char) {
+        if c == '\x1b' {
             self.quit = true;
             return;
         }
@@ -187,13 +183,13 @@ impl Desktop<'_> {
         let content = window.content();
         match window.app {
             App::Terminal => self.type_in_terminal(c),
-            App::Files if c == 8 && !self.running => self.browser.up(unsafe { &mut *self.files }),
+            App::Files if c == '\x08' && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
             App::Viewer => {
                 if let Some(v) = &mut self.viewer
-                    && (c == b' ' || c == 8)
+                    && (c == ' ' || c == '\x08')
                 {
-                    v.scroll(content, c == b' ');
+                    v.scroll(content, c == ' ');
                 }
             }
         }
@@ -264,11 +260,11 @@ impl Desktop<'_> {
                 // and show the prompt and the typed text again
                 let output = console::take_capture();
                 if !output.is_empty() {
-                    self.terminal.feed(b'\n');
-                    output.into_iter().for_each(|byte| self.terminal.feed(byte));
+                    self.terminal.feed('\n');
+                    output.into_iter().for_each(|c| self.terminal.feed(c));
                     // not via the console: serial has had its prompt already
                     for c in "derp> ".chars().chain(self.line.chars()) {
-                        self.terminal.feed(text::to_cp437(c));
+                        self.terminal.feed(c);
                     }
                 }
                 if let Some(viewer) = viewer {
@@ -305,7 +301,7 @@ impl Desktop<'_> {
     fn render(&mut self) {
         let (width, height) = (self.canvas.width, self.canvas.height);
         self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.4", 10, 0x9CC0D8);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.5", 10, 0x9CC0D8);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = String::from(self.title(window.app));

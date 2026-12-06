@@ -23,7 +23,9 @@ def check(name, ok):
 
 
 def boot(extra, steps):
-    """steps: list of (command or number of seconds to wait); returns outputs per command."""
+    """steps: list of (command or number of seconds to wait); returns outputs per command.
+
+    A command given as bytes is sent as it is, otherwise as UTF-8."""
     shutil.copy(os.path.join(qemu, "share", "edk2-i386-vars.fd"), os.path.join(work, "vars.fd"))
     shutil.rmtree(os.path.join(work, "esp"), ignore_errors=True)
     shutil.copytree(os.path.join(build, "esp"), os.path.join(work, "esp"))
@@ -55,14 +57,14 @@ def boot(extra, steps):
                     pass
                 if mark in log[start:]:
                     break
-            return log[start:].decode("cp437", "replace").replace("\r", "")
+            return log[start:].decode("utf-8", "replace").replace("\r", "")
 
         until(b"derp> ", 90)
         for step in steps:
             if isinstance(step, (int, float)):
                 time.sleep(step)
                 continue
-            s.sendall((step + "\r").encode("cp437"))
+            s.sendall((step if isinstance(step, bytes) else step.encode()) + b"\r")
             outputs.append(until(b"derp> ", 60))
     finally:
         p.kill()
@@ -116,14 +118,34 @@ o = boot([], ["cpus", "threadtest"])
 check("four CPUs started", "CPU 3: APIC id 3" in o[0])
 check("threads on all CPUs", "threadtest: OK" in o[1] and "4 CPU(s) used" in o[1])
 
+# UTF-8 on the serial line: echo of the typed line and the output of echo
+text = "€ éà ΔЖ 中文 é \U0001f600"
+o = boot([], [f"echo {text}",
+              b"echo a\xffb\xe2\x82",  # invalid byte, truncated sequence before Enter
+              b"echo \xc0\xaf|\xed\xa0\x80|\xf4\x90\x80\x80",  # overlong, surrogate, too large
+              "echo x中\x7f\x7fy", "echo xé\x7fy", "echo " + "中" * 90 + ".", "echo ok"])
+check("UTF-8 echo", o[0].count(text) == 2)
+check("invalid UTF-8 shows U+FFFD", "\na�b�\n" in o[1])
+check("overlong, surrogate and too large are rejected",
+      "\n" + "�" * 2 + "|" + "�" * 3 + "|" + "�" * 4 + "\n" in o[2])
+# DEL removes the wide character (two columns), the next one the space or x before it
+check("backspace over a wide character", "x中" + "\b \b" * 3 + "y\ny\n" in o[3])
+check("backspace over a combining mark", "xé\b \by\nxy\n" in o[4])
+check("long line of wide characters", "\n" + "中" * 90 + ".\n" in o[5])
+check("console alive after Unicode", "\nok\n" in o[6])
+
 o = boot([], ["selftest"])
 check("checksum and compression selftest", "selftest: 23 of 23 passed" in o[0])
 
 disk = new_disk("derpfs.img")
 o = boot(attach["ahci"](os.path.basename(disk)),
          ["mkfs d0p2 --force", "mount d0p2 -w", "mkdir d", "write d/a.txt kept", "cp d/a.txt b.txt",
-          "rm d/a.txt", "mount d0p2", "cat b.txt", "ls d"])
+          "rm d/a.txt", "mount d0p2", "cat b.txt", "ls d",
+          "mount d0p2 -w", 'mkdir "Ordner €"', 'write "Ordner €/中文 é.txt" Inhalt ßЖ', "mount d0p2",
+          'ls "Ordner €"', 'cat "Ordner €/中文 é.txt"', "ls"])
 check("DerpFS: write and re-read", "kept" in o[7] and "a.txt" not in o[8])
+check("DerpFS: non-ASCII names round-trip",
+      "  中文 é.txt\n" in o[13] and "Inhalt ßЖ\n" in o[14] and "Ordner €" in o[15])
 check("DerpFS: structure", subprocess.run(
     [sys.executable, "-I", os.path.join(root, "tools", "mkderpfs.py"), "check", disk, "2"],
     capture_output=True).returncode == 0)
@@ -139,6 +161,12 @@ if image:
               f"sum {hello_sum}" in o[1] and "5243657 bytes, sum 668735857" in o[2]
               and f"sum {long_sum}" in o[3] and f"sum {umlaut_sum}" in o[4] and "sum 622" in o[6])
         check(f"{fs}: 300 files listed", o[7].count(".txt") == 300)
+        o = boot(args, [f"mount {part}", "ls"])
+        check(f"{fs}: non-ASCII name listed", "Grüße.txt" in o[1])
+        if fs == "ext4":
+            name = "Ünï €中文 😀.txt"
+            o = boot(args, [f"mount {part} -w", f'write "{name}" Inhalt', f"mount {part}", "ls", f'cat "{name}"'])
+            check("ext4: non-ASCII name round-trip", f"  {name}\n" in o[3] and "Inhalt\n" in o[4])
 
 print("FAILURES:" if failures else "all passed", ", ".join(failures))
 sys.exit(1 if failures else 0)

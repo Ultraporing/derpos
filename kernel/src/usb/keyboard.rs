@@ -1,4 +1,4 @@
-//! USB HID boot keyboard, German layout, characters in CP437. No key repeat.
+//! USB HID boot keyboard, German layout. No key repeat.
 //! One transfer is kept queued on the interrupt endpoint.
 
 use super::xhci::{self, Controller};
@@ -7,8 +7,8 @@ use crate::println;
 use alloc::collections::VecDeque;
 
 // HID usages 0x04..=0x38
-const NORMAL: &[u8; 53] = b"abcdefghijklmnopqrstuvwxzy1234567890\n\x1b\x08\t \xe1'\x81+##\x94\x84^,.-";
-const SHIFTED: &[u8; 53] = b"ABCDEFGHIJKLMNOPQRSTUVWXZY!\"\x15$%&/()=\n\x1b\x08\t ?`\x9a*''\x99\x8e\xf8;:_";
+const NORMAL: &str = "abcdefghijklmnopqrstuvwxzy1234567890\n\x1b\x08\t ß'ü+##öä^,.-";
+const SHIFTED: &str = "ABCDEFGHIJKLMNOPQRSTUVWXZY!\"§$%&/()=\n\x1b\x08\t ?`Ü*''ÖÄ°;:_";
 
 pub struct Keyboard {
     pub controller: usize,
@@ -22,24 +22,26 @@ pub struct Keyboard {
     pub reports: u64,
 }
 
-fn altgr(usage: u8) -> u8 {
+fn altgr(usage: u8) -> char {
     match usage {
-        0x14 => b'@',
-        0x10 => 0xE6, // micro
-        0x1F => 0xFD, // superscript two
-        0x24 => b'{',
-        0x25 => b'[',
-        0x26 => b']',
-        0x27 => b'}',
-        0x2D => b'\\',
-        0x30 => b'~',
-        0x64 => b'|',
-        _ => 0,
+        0x08 => '€',
+        0x14 => '@',
+        0x10 => 'µ',
+        0x1F => '²',
+        0x20 => '³',
+        0x24 => '{',
+        0x25 => '[',
+        0x26 => ']',
+        0x27 => '}',
+        0x2D => '\\',
+        0x30 => '~',
+        0x64 => '|',
+        _ => '\0',
     }
 }
 
 impl Keyboard {
-    fn translate(&mut self, usage: u8, modifiers: u8) -> u8 {
+    fn translate(&mut self, usage: u8, modifiers: u8) -> char {
         let mut shift = modifiers & 0x22 != 0;
         // right Alt, or Ctrl+Alt
         if modifiers & 0x40 != 0 || (modifiers & 0x11 != 0 && modifiers & 0x04 != 0) {
@@ -48,21 +50,22 @@ impl Keyboard {
         match usage {
             0x39 => {
                 self.caps_lock = !self.caps_lock;
-                0
+                '\0'
             }
             0x04..=0x38 => {
                 if self.caps_lock && (usage <= 0x1D || [0x2F, 0x33, 0x34].contains(&usage)) {
                     shift = !shift;
                 }
-                if shift { SHIFTED[usage as usize - 4] } else { NORMAL[usage as usize - 4] }
+                let table = if shift { SHIFTED } else { NORMAL };
+                table.chars().nth(usage as usize - 4).unwrap_or('\0')
             }
-            0x54..=0x63 => b"/*-+\n1234567890,"[usage as usize - 0x54],
-            0x64 => if shift { b'>' } else { b'<' },
-            _ => 0,
+            0x54..=0x63 => b"/*-+\n1234567890,"[usage as usize - 0x54] as char,
+            0x64 => if shift { '>' } else { '<' },
+            _ => '\0',
         }
     }
 
-    pub fn poll(&mut self, c: &mut Controller, typed: &mut VecDeque<u8>) {
+    pub fn poll(&mut self, c: &mut Controller, typed: &mut VecDeque<char>) {
         if self.errors >= 3 {
             return;
         }
@@ -77,7 +80,7 @@ impl Keyboard {
                     for &usage in &r[2..] {
                         if usage >= 4 && !self.last[2..].contains(&usage) {
                             let ch = self.translate(usage, r[0]);
-                            if ch != 0 && typed.len() < 64 {
+                            if ch != '\0' && typed.len() < 64 {
                                 typed.push_back(ch);
                             }
                         }

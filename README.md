@@ -45,6 +45,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Write-through block cache (16 MiB per disk) with read-ahead
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
+- Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
+  AltGr+E types the euro sign (no dead keys yet)
 - PS/2 and USB keyboard (German layout), PS/2 and USB mouse
 - A first desktop (`gui`): movable windows, terminal, file browser, text viewer
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
@@ -105,8 +107,9 @@ Secure Boot has its own test, `tools/sbtest.py`; see
 [docs/secureboot.md](docs/secureboot.md).
 
 ## Font
-`kernel/src/font8x16.bin` comes from SeaVGABIOS (LGPL), extracted
-with `tools/mkfont.py`.
+The console and desktop use GNU Unifont 18.0.02 (Basic Multilingual Plane) under the SIL
+Open Font License 1.1, see `kernel/src/unifont-LICENSE.txt`. `kernel/src/unifont.bin` is
+generated with `tools/mkunifont.py`.
 
 ## Continuous integration
 
