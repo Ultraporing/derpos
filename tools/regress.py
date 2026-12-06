@@ -290,6 +290,9 @@ check("system survives", "alive" in o[7])
 
 ot2 = boot(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"], ["dhcp", f"twoconn 10.0.2.2:{web_port} /big.txt"])
 check("two TCP connections at once", "two connections:" in ot2[1] and len(set(ot2[1].split("two connections:")[1].split(" bytes")[0].strip().split(" and "))) == 1 and "twoconn:" not in ot2[1])
+ov2 = boot(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"], ["net", "ping 10.0.2.2", f"http 10.0.2.2:{web_port} /big.txt"])
+check("virtio-net: found, address by DHCP", "virtio-net" in ov2[0] and "link up" in ov2[0] and "10.0.2.15" in ov2[0])
+check("virtio-net: ping and a 60 KB page over TCP", "4 of 4 answered" in ov2[1] and "bytes in all" in ov2[2])
 
 # the desktop's text editor: open a file with the mouse, type, save with Ctrl+S
 dwork = os.path.join(work, "editor")
