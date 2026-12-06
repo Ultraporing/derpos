@@ -118,8 +118,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or
-  replaced as a whole (up to 16 MiB); dynamically linked binaries do
-  not run, and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); no thread priorities; one command at a time, and it cannot
+  replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
+  they need nothing but libc (musl's `ld.so` loads it; other shared libraries are not loaded), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); no thread priorities; one command at a time, and it cannot
   be cancelled; the file browser ignores input while it runs; devices are polled
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions

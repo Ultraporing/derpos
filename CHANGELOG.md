@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Dynamically linked Linux programs start: the loader maps the program and its interpreter (`ld-musl`, found by the path in the program or by its file name in the root), and the linker does the rest. Verified with Alpine's dynamic busybox. Other shared libraries (file `mmap`) are not supported yet
+- `tools/mkdisk.py` writes long file names for extra files
 - Symbolic links are followed (files and folders, relative and absolute, up to 16 levels) on ext4, XFS, btrfs and HFS+; `stat` follows them, `lstat` does not
 - Linux programs get a synthetic `/proc` (`cpuinfo`, `meminfo`, `mounts`, `uptime`, `version`) and the `sysinfo` system call, so busybox `free`, `uptime` work
 - A real Linux program runs: Alpine's static `busybox` (applets echo, uname, ls, cat, wc, sort, sha256sum, date, and an interactive `sh` with loops and arithmetic). CI downloads it and runs applets (`busybox` job). Applets that read `/proc` (ps, df, free) fail, and `sh` cannot start other applets by name yet
