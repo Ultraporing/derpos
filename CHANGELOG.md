@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.11.0
 - Network: driver for virtio-net (modern PCI interface; QEMU `virtio-net-pci`, KVM, most clouds) next to the e1000; `net` shows which card is used
 - Desktop: the file browser and editor windows can be resized by their bottom right corner; `driver.py` gets `down`/`up` steps for drags
 - Desktop: the file browser can rename files and folders (Rename, type, Enter)
