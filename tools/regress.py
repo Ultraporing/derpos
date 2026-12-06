@@ -7,7 +7,7 @@ every branch or git worktree has its own and several runs can go on side by side
 by real Linux tools (NTFS p1, ext4 p2). QEMU_DIR can be overridden. Ports are chosen free, nothing is shared.
 Everything runs headless.
 """
-import functools, http.server, os, struct, shutil, socket, subprocess, sys, threading, time
+import functools, hashlib, http.server, os, re, struct, shutil, socket, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # nothing is written outside the project: temporary files of this run and its children go to .scratch/tmp
@@ -721,6 +721,171 @@ if image:
             print("peek mismatch", n, off, hexbytes(o[1 + i])[:40], want[:40])
     check("NTFS read_at: ranges over clusters, fragments, gaps and the end", good)
     check("NTFS stat sizes", all(f"file, {len(model[n])} bytes" in o[1 + len(reads) + i] for i, n in enumerate(names)))
+
+# native range I/O on FAT32 and exFAT: peek, poke and truncate against a model, across cluster borders, with gaps,
+# after a remount; then a structure check of the image
+def make_exfat_disk(path, sectors=65536, spc=8):
+    """A small exFAT volume as partition 1 of an MBR disk (identity up-case table, 4 KiB clusters)."""
+    fat_off, fat_len, heap_off = 128, 64, 256
+    clusters = (sectors - heap_off) // spc
+    boot_sector = bytearray(512)
+    boot_sector[0:3] = b"\xeb\x76\x90"
+    boot_sector[3:11] = b"EXFAT   "
+    struct.pack_into("<QQIIIII", boot_sector, 64, 2048, sectors, fat_off, fat_len, heap_off, clusters, 4)
+    struct.pack_into("<IHHBBBB", boot_sector, 100, 0x12345678, 0x0100, 0, 9, spc.bit_length() - 1, 1, 0x80)
+    boot_sector[510:512] = b"\x55\xaa"
+    region = boot_sector + bytearray(512 * 10)
+    for i in range(1, 9):
+        region[i * 512 + 508:i * 512 + 512] = b"\x00\x00\x55\xaa"
+    total = 0
+    for i, b in enumerate(region):
+        if i not in (106, 107, 112):
+            total = ((total >> 1 | (total & 1) << 31) + b) & 0xFFFFFFFF
+    region += struct.pack("<I", total) * 128
+    vol = bytearray(sectors * 512)
+    vol[0:len(region)] = region
+    vol[12 * 512:12 * 512 + len(region)] = region
+    fat = struct.pack("<IIIII", 0xFFFFFFF8, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)
+    vol[fat_off * 512:fat_off * 512 + len(fat)] = fat
+    heap, cb = heap_off * 512, spc * 512
+    vol[heap] = 0x07  # clusters 2 (bitmap), 3 (up-case table), 4 (root) are in use
+    upcase = b"\xff\xff\xff\xff"
+    vol[heap + cb:heap + cb + 4] = upcase
+    usum = 0
+    for b in upcase:
+        usum = ((usum >> 1 | (usum & 1) << 31) + b) & 0xFFFFFFFF
+    struct.pack_into("<BB18xIQ", vol, heap + 2 * cb, 0x81, 0, 2, (clusters + 7) // 8)
+    struct.pack_into("<B3xI12xIQ", vol, heap + 2 * cb + 32, 0x82, usum, 3, len(upcase))
+    mbr = bytearray(512)
+    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x07, b"\0\0\0", 2048, sectors)
+    mbr[510:] = b"\x55\xaa"
+    with open(path, "wb") as f:
+        f.write(mbr + bytes(2048 * 512 - 512) + vol)
+
+
+def exfat_disk_problem(path):
+    """None if the volume is clean, every file's clusters are in the bitmap exactly once and nothing else is."""
+    d = open(path, "rb").read()[2048 * 512:]
+    cb = 512 << d[109]
+    fat_off, _, heap_off, clusters, root = struct.unpack_from("<5I", d, 80)
+    if struct.unpack_from("<H", d, 106)[0] & 2:
+        return "volume still dirty"
+
+    def cluster(c):
+        o = heap_off * 512 + (c - 2) * cb
+        return d[o:o + cb]
+    used = {2: 0, 3: 0, 4: 0}
+    raw, i = cluster(root), 0
+    while i < len(raw) // 32 and raw[i * 32] != 0:
+        if raw[i * 32] != 0x85:
+            i += 1
+            continue
+        n = raw[i * 32 + 1] + 1
+        entry_set = raw[i * 32:(i + n) * 32]
+        s = 0
+        for k, b in enumerate(entry_set):
+            if k not in (2, 3):
+                s = ((s >> 1 | (s & 1) << 15) + b) & 0xFFFF
+        if s != struct.unpack_from("<H", entry_set, 2)[0]:
+            return "bad checksum of the entry set at %d" % i
+        flags, valid, first, length = entry_set[33], struct.unpack_from("<Q", entry_set, 40)[0], struct.unpack_from("<I", entry_set, 52)[0], struct.unpack_from("<Q", entry_set, 56)[0]
+        c = first
+        for _ in range(-(-length // cb)):
+            if c in used:
+                return "cluster %d used twice" % c
+            used[c] = 1
+            c = c + 1 if flags & 2 else struct.unpack_from("<I", d, fat_off * 512 + c * 4)[0]
+        if length and not flags & 2 and c != 0xFFFFFFFF or valid > length:
+            return "damaged chain or valid length"
+        i += n
+    bitmap = cluster(2)
+    if {c for c in range(2, clusters + 2) if bitmap[(c - 2) // 8] >> ((c - 2) % 8) & 1} != set(used):
+        return "the bitmap differs from the files"
+    return None
+
+
+def range_scenario(mount, wide):
+    """(commands, expected (sha256, size) per check): writes, pokes and truncates, then the same after a remount."""
+    files, steps, expected = {}, [f"mount {mount} -w"], []
+
+    def checked(f):
+        steps.extend([f"sha256 {f}", f"stat {f}"])
+        expected.append((f, hashlib.sha256(bytes(files[f])).hexdigest(), len(files[f])))
+
+    def write(f, t):
+        files[f] = bytearray(t.encode() + b"\n")
+        steps.append(f"write {f} {t}")
+        checked(f)
+
+    def poke(f, off, t):
+        b = files[f]
+        b.extend(b"\0" * (off + len(t) - len(b)))
+        b[off:off + len(t)] = t.encode()
+        steps.append(f"poke {f} {off} {t}")
+        checked(f)
+
+    def trunc(f, n):
+        b = files[f]
+        del b[n:]
+        b.extend(b"\0" * (n - len(b)))
+        steps.append(f"truncate {f} {n}")
+        checked(f)
+    if wide:  # 4 KiB clusters, two files side by side so that growing one has to give up its contiguity
+        write("a.bin", "A" * 100)
+        write("b.bin", "B" * 100)
+        for k in range(1, 40):
+            poke("a.bin", 100 * k + 1, ("a%02d" % k) * 33)
+        trunc("a.bin", 8192)
+        poke("a.bin", 4090, "0123456789ABCDEF")
+        poke("b.bin", 4090, "boundary-crossing")
+        poke("a.bin", 4096 * 3 + 5, "gap-write")
+        poke("b.bin", 16000, "far")
+        trunc("b.bin", 4096)
+        trunc("b.bin", 4097)
+        poke("a.bin", 8190, "xy")
+        trunc("a.bin", 0)
+        poke("a.bin", 4096, "after-empty")
+        trunc("b.bin", 100000)
+        poke("b.bin", 4096 * 10 - 3, "end-of-cluster")
+    else:  # 512-byte clusters
+        write("t.txt", "0123456789")
+        poke("t.txt", 3, "ABC")
+        trunc("t.txt", 4)
+        write("big.txt", "x" * 100)
+        for k in range(1, 13):
+            poke("big.txt", 100 * k + 1, chr(65 + k) * 100)
+        poke("big.txt", 510, "XYZW")
+        poke("big.txt", 1020, "0123456789")
+        poke("big.txt", 5000, "END")
+        for n in (700, 3000, 1024, 1025, 0):
+            trunc("big.txt", n)
+        poke("big.txt", 0, "again")
+        write("e.txt", "x")
+        trunc("e.txt", 0)
+        poke("e.txt", 1030, "Q")
+        write("f.txt", "z" * 100)
+        trunc("f.txt", 512)
+        poke("f.txt", 512, "tail")
+        trunc("f.txt", 1024)
+    steps += ["umount", f"mount {mount}"]
+    for f in files:
+        steps.extend([f"sha256 {f}", f"stat {f}"])
+        expected.append((f, hashlib.sha256(bytes(files[f])).hexdigest(), len(files[f])))
+    first = next(iter(files))
+    steps += [f"peek {first} 2 5", f"peek {first} 100000 5"]
+    return steps, expected
+
+
+exfat_disk = os.path.join(work, "exfat.img")
+make_exfat_disk(exfat_disk)
+for fs, disk, wide in (("FAT32", new_disk("range.img"), False), ("FAT32 (wide)", new_disk("range2.img"), True), ("exFAT", exfat_disk, False)):
+    steps, expected = range_scenario("d0p1", wide or fs == "exFAT")  # exFAT clusters are 4 KiB too
+    o = boot(attach["ahci"](os.path.basename(disk)), steps)
+    shas = [m for text in o[:len(steps)] for m in re.findall(r"^([0-9a-f]{64})  /", text, re.M)]
+    sizes = [int(m) for text in o[:len(steps)] for m in re.findall(r"file, (\d+) bytes", text)]
+    ok = shas == [h for _, h, _ in expected] and sizes == [s for _, _, s in expected]
+    check(f"{fs}: range I/O (peek, poke, truncate) matches the model", ok and "0 bytes" in o[len(steps) - 1])
+    check(f"{fs}: structure after range I/O", exfat_disk_problem(disk) is None if fs == "exFAT" else disk_ok(disk))
 
 print("FAILURES:" if failures else "all passed", ", ".join(failures))
 sys.exit(1 if failures else 0)
