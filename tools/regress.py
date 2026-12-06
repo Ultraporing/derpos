@@ -311,6 +311,13 @@ check("variables: $NAME, set and unset", "world" in op[15] and "WHO=world" in op
 check("source: nesting is limited, missing file reported", "nested too deeply" in op[19] and "source:" in op[20])
 check("find and du", "/TONE.WAV" in op[21] and "1 found" in op[21] and "bytes in" in op[23] and "files" in op[23])
 check("stat, hexdump and cmp", "file, 18 bytes" in op[24] and "00000000  " in op[25] and "identical, 18 bytes" in op[26] and "differ at byte" in op[27])
+ob = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+          ["mount d0p1", "ps", "run musl.elf sleep 60 &", 1, "ps", "kill 1", 1, "ps", "run musl.elf ls / &", 2, "ps", "kill 99", "echo alive"])
+bgall = "".join(ob)
+check("background: nothing running at first", "no programs in the background" in ob[1])
+check("background: started, listed, killed", "[1] started musl.elf" in bgall and "running   musl.elf" in bgall and "asked to end" in bgall and "[1] musl.elf finished, exit code 130" in bgall and "done (130)" in bgall)
+check("background: its files are served at the prompt", "[2] started musl.elf" in bgall and "file 18 HELLO.TXT" in bgall and "[2] musl.elf finished" in bgall)
+check("kill: unknown number refused, shell alive", "no such program" in bgall and "alive" in ob[-1 - ob[::-1].index(next(x for x in reversed(ob) if x))])
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])

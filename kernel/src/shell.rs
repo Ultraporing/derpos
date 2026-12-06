@@ -9,12 +9,13 @@ use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-fn read_char() -> char {
+fn read_char(files: &mut Files) -> char {
     loop {
         if let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
             return c;
         }
-        task::sleep(1);
+        serve_background(files);
+        task::wait(process::background_key(), 1);
     }
 }
 
@@ -52,12 +53,12 @@ pub fn replace_line(line: &mut String, new: &str) {
     }
 }
 
-fn read_line() -> String {
+fn read_line(files: &mut Files) -> String {
     let mut line = String::new();
     // while browsing the history: the number of steps back
     let mut back = 0;
     loop {
-        match read_char() {
+        match read_char(files) {
             text::UP => {
                 if let Some(old) = recall(back + 1) {
                     back += 1;
@@ -292,6 +293,23 @@ fn ping(args: &str) {
 
 /// `run <file> [arguments]`: a program in user mode, with the keyboard as its
 /// input (not inside the desktop, which needs the keyboard itself).
+/// Answers one file request of a program.
+fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
+    match request {
+        process::Request::Load(path) => files.read(&path),
+        process::Request::List(path) => files.list(&path).map(|entries| process::encode_listing(&entries)),
+        process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
+    }
+}
+
+/// Serves the file requests of programs running in the background.
+fn serve_background(files: &mut Files) {
+    while let Some((id, request)) = process::next_background_request() {
+        let response = serve_request(files, request);
+        process::answer_background(id, response);
+    }
+}
+
 fn run_program(args: &str, files: &mut Files) {
     let words: Vec<&str> = args.split_whitespace().collect();
     let Some(&path) = words.first() else {
@@ -299,12 +317,19 @@ fn run_program(args: &str, files: &mut Files) {
         return;
     };
     let foreground = !console::capturing();
+    if words.last() == Some(&"&") {
+        let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
+        match files.read(path) {
+            Ok(file) => match process::start_background(path, file, arguments) {
+                Ok(id) => println!("[{id}] started {path}"),
+                Err(e) => println!("error: {e}"),
+            },
+            Err(e) => println!("error: {e}"),
+        }
+        return;
+    }
     let result = files.read(path).map_err(String::from).and_then(|file| {
-        let serve = |request| match request {
-            process::Request::Load(path) => files.read(&path),
-            process::Request::List(path) => files.list(&path).map(|entries| process::encode_listing(&entries)),
-            process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
-        };
+        let serve = |request| serve_request(files, request);
         let keys = foreground.then_some(|| keyboard::get().or_else(usb::get_char).or_else(serial::get));
         process::run(&file, &words, serve, keys)
     });
@@ -350,7 +375,8 @@ trust [file]  add a root certificate (DER or PEM); without a file: count the roo
 sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
-run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
+run <file> [args]  start a program (Esc kills it, Ctrl+D ends input); with & at the end it runs in the background
+ps, kill <number>  programs in the background (their files are served at the prompt)
 ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
@@ -514,6 +540,20 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "gui" => gui::run(runtime, files),
         "selftest" => selftest(),
         "set" => set_variable(args),
+        "ps" | "jobs" => {
+            let list = process::job_list();
+            if list.is_empty() {
+                println!("no programs in the background (run <file> &)");
+            }
+            list.iter().for_each(|l| println!("{l}"));
+        }
+        "kill" => match args.trim().trim_start_matches('%').parse::<u32>() {
+            Ok(id) => match process::kill_job(id) {
+                Ok(()) => println!("[{id}] asked to end"),
+                Err(e) => println!("kill: {e}"),
+            },
+            Err(_) => println!("usage: kill <number from ps>"),
+        },
         "unset" => {
             let name = args.trim();
             VARIABLES.lock().retain(|(n, _)| n != name);
@@ -617,7 +657,7 @@ pub fn run(runtime: &efi::RuntimeServices) -> ! {
         console::set_color(LIGHT_GREEN, BLACK);
         print!("derp> ");
         console::set_color(LIGHT_GREY, BLACK);
-        let line = read_line();
+        let line = read_line(&mut files);
         execute(&line, runtime, &mut files);
     }
 }

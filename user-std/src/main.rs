@@ -20,6 +20,12 @@ fn main() {
             }
             println!("{} entries", entries.len());
         }
+        Some("sleep") => {
+            let seconds: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
+            println!("sleeping {seconds} s");
+            std::thread::sleep(std::time::Duration::from_secs(seconds));
+            println!("awake");
+        }
         Some("size") => match std::fs::metadata(&args[2]) {
             Ok(m) => println!("{} is {} bytes", args[2], m.len()),
             Err(e) => println!("{}: {e}", args[2]),
