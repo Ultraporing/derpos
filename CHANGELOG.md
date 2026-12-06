@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Binary output of Linux programs survives pipes and `>` unchanged (bytes that are not text travel as private-use characters); programs can create (`O_CREAT`, `O_EXCL`), append to and truncate files; chmod, chown and utime calls are accepted. `bzip2 -k` works
 - Linux programs can load shared libraries: `mmap` of files (private, also `MAP_FIXED`), `pread64`, `mprotect` for executable pages. Alpine's `bzip2` runs with `libbz2` loaded by musl's `ld.so` from `/lib`
 - Dynamically linked Linux programs start: the loader maps the program and its interpreter (`ld-musl`, found by the path in the program or by its file name in the root), and the linker does the rest. Verified with Alpine's dynamic busybox. Other shared libraries (file `mmap`) are not supported yet
 - `tools/mkdisk.py` writes long file names for extra files

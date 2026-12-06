@@ -508,7 +508,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         if n == 0 && !matches!(command, "grep" | "sort" | "uniq" | "rev") {
             execute_one(command_line, runtime, files);
         } else {
-            let mut read = |name: &str| files.read(name).map(|d| String::from_utf8_lossy(&d).into_owned());
+            let mut read = |name: &str| files.read(name).map(|d| console::text_from_bytes(&d));
             match crate::pipe::filter(command, args, &input, &mut read, &mut tee) {
                 Ok(text) => print!("{text}"),
                 Err(e) => println!("{command}: {e}"),
@@ -518,14 +518,14 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             output = console::redirect_end();
         }
         if let Some(name) = tee {
-            if let Err(e) = files.write(&name, output.as_bytes()) {
+            if let Err(e) = files.write(&name, &console::text_to_bytes(&output)) {
                 println!("tee: {e}");
             }
         }
         match redirect {
             Some((append, file)) if !file.is_empty() => {
                 let mut data = if append { files.read(file).unwrap_or_default() } else { Vec::new() };
-                data.extend_from_slice(output.as_bytes());
+                data.extend_from_slice(&console::text_to_bytes(&output));
                 match files.write(file, &data) {
                     Ok(()) => {}
                     Err(e) => println!("redirect: {e}"),

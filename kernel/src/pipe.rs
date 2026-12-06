@@ -168,7 +168,7 @@ pub fn filter(command: &str, args: &str, input: &str, read: &mut dyn FnMut(&str)
         }
         "wc" => {
             let words = owned_source.split_whitespace().count();
-            text = format!("{} lines, {words} words, {} bytes\n", owned_source.matches('\n').count(), owned_source.len());
+            text = format!("{} lines, {words} words, {} bytes\n", owned_source.matches('\n').count(), crate::console::text_to_bytes(&owned_source).len());
         }
         "head" | "tail" => {
             let count = number.unwrap_or(10);
