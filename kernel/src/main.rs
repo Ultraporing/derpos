@@ -30,6 +30,7 @@ mod nvme;
 mod paging;
 mod part;
 mod pci;
+mod secureboot;
 mod serial;
 mod shell;
 mod smp;
@@ -75,6 +76,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let tsc_per_second = (cpu::rdtsc() - start) * 10;
 
     let rsdp = acpi::find_rsdp(system);
+    secureboot::read(unsafe { &*system.runtime });
 
     let map = &raw mut MEMORY_MAP as *mut u8;
     let (mut size, mut key, mut descriptor_size, mut version);
@@ -145,8 +147,9 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.4 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
-    println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.\n", boot.width, boot.height,
+    println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.", boot.width, boot.height,
              mem::stats().1 >> 20, task::cpus().len());
+    println!("Secure Boot: {}\n", secureboot::state());
 
     shell::run(boot.runtime)
 }
