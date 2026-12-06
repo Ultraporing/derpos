@@ -530,7 +530,7 @@ impl Desktop<'_> {
                 }
                 App::Native(id) => {
                     native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row));
-                    for ((x, y, w, h), text, kind, pressed) in native::children(id) {
+                    for ((x, y, w, h), text, kind, pressed, checked) in native::children(id) {
                         let r = Rect::new(content.x + x, content.y + y, w, h);
                         if kind == 2 {
                             canvas.fill(r, 0xFFFFFF);
@@ -543,6 +543,14 @@ impl Desktop<'_> {
                                 let caret = r.x + 4 + visible.chars().count() as i32 * 8;
                                 canvas.fill(Rect::new(caret, r.y + 3, 1, (h - 6).max(1)), 0x000000);
                             }
+                        } else if kind == 3 {
+                            let b = Rect::new(r.x, r.y + (h - 13).max(0) / 2, 13, 13);
+                            canvas.fill(b, if pressed { 0xD0D0D0 } else { 0xFFFFFF });
+                            canvas.frame(b, 0x606060);
+                            if checked {
+                                canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0x000000);
+                            }
+                            canvas.label(r.x + 20, r.y + (h - 16).max(0) / 2, &text, (w - 20).max(0), 0x000000);
                         } else if kind == 1 {
                             canvas.button(r, &text, if pressed { 0xA0A0A0 } else { 0xE0E0E0 });
                         } else {
