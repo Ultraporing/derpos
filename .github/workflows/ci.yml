@@ -160,7 +160,7 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/tools/ntfs_check.py" after.img 0 "" reused.txt newdir
           ntfsfix --no-action after.img
           qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ntfs-written
           path: ${{ runner.temp }}/ntfs.vhd
@@ -505,7 +505,7 @@ jobs:
           if ($r -ne 'dllrt: counter 101 102') { throw "unexpected: $r" }
           if ($t -ne 'threads 12: shared 71994000, joined 71994000, received 71994000') { throw "unexpected: $t" }
           Remove-Item HELLO.TXT
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-programs
           path: out
@@ -516,7 +516,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-programs
           path: winprog
@@ -539,7 +539,7 @@ jobs:
     needs: ntfs-write
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ntfs-written
       - name: Check the volume with chkdsk
