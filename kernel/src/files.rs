@@ -134,6 +134,17 @@ impl Files {
         }
     }
 
+    /// Moves a file or folder to a name that is not taken: copied, checked, then removed.
+    pub fn move_any(&mut self, from: &str, to: &str) -> Result<()> {
+        let (from, to) = (self.absolute(from), self.absolute(to));
+        let file = !self.is_dir(&from);
+        self.copy_any(&from, &to)?;
+        if file && self.fs()?.read_file(&to)? != self.fs()?.read_file(&from)? {
+            return Err("the copy does not match, the original is kept");
+        }
+        self.remove_all(&from)
+    }
+
     pub fn exists(&mut self, path: &str) -> bool {
         let path = self.absolute(path);
         self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
