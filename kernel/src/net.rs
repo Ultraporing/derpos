@@ -1,0 +1,378 @@
+//! Networking: a driver for the Intel e1000 (the network card QEMU emulates by
+//! default), Ethernet, ARP, IPv4 and ICMP echo. Polled, no interrupts. The
+//! address is fixed to the one QEMU's user network hands out until DHCP exists.
+
+use crate::dma::Dma;
+use crate::sync::Mutex;
+use crate::{cpu, pci, println, task};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write;
+
+const RX: usize = 32;
+const TX: usize = 8;
+const BUFFER: usize = 2048;
+
+// registers
+const CTRL: usize = 0x0000;
+const STATUS: usize = 0x0008;
+const IMC: usize = 0x00D8;
+const RCTL: usize = 0x0100;
+const TCTL: usize = 0x0400;
+const TIPG: usize = 0x0410;
+const RDBAL: usize = 0x2800;
+const RDLEN: usize = 0x2808;
+const RDH: usize = 0x2810;
+const RDT: usize = 0x2818;
+const TDBAL: usize = 0x3800;
+const TDLEN: usize = 0x3808;
+const TDH: usize = 0x3810;
+const TDT: usize = 0x3818;
+const MTA: usize = 0x5200;
+const RAL0: usize = 0x5400;
+
+pub type Ip = [u8; 4];
+type Mac = [u8; 6];
+const BROADCAST: Mac = [0xFF; 6];
+
+struct Nic {
+    base: usize,
+    mac: Mac,
+    rx: Dma,
+    rx_buffers: Dma,
+    tx: Dma,
+    tx_buffers: Dma,
+    rx_at: usize,
+    tx_at: usize,
+}
+
+impl Nic {
+    fn read(&self, reg: usize) -> u32 {
+        unsafe { ((self.base + reg) as *const u32).read_volatile() }
+    }
+
+    fn write(&self, reg: usize, value: u32) {
+        unsafe { ((self.base + reg) as *mut u32).write_volatile(value) }
+    }
+
+    fn start(base: usize) -> Option<Nic> {
+        let mut nic = Nic {
+            base,
+            mac: [0; 6],
+            rx: Dma::new(RX * 16)?,
+            rx_buffers: Dma::new(RX * BUFFER)?,
+            tx: Dma::new(TX * 16)?,
+            tx_buffers: Dma::new(TX * BUFFER)?,
+            rx_at: 0,
+            tx_at: 0,
+        };
+        nic.write(IMC, !0);
+        nic.write(CTRL, nic.read(CTRL) | 1 << 26); // reset
+        let end = cpu::Deadline::after_ms(100);
+        while nic.read(CTRL) & 1 << 26 != 0 {
+            if end.expired() {
+                return None;
+            }
+        }
+        nic.write(IMC, !0);
+        nic.write(CTRL, nic.read(CTRL) | 1 << 6 | 1 << 5); // link up, auto speed
+        let (low, high) = (nic.read(RAL0), nic.read(RAL0 + 4));
+        nic.mac = [low as u8, (low >> 8) as u8, (low >> 16) as u8, (low >> 24) as u8, high as u8, (high >> 8) as u8];
+        if nic.mac == [0; 6] {
+            return None;
+        }
+        for i in 0..128 {
+            nic.write(MTA + 4 * i, 0);
+        }
+        // receive ring: every descriptor points at its buffer
+        for i in 0..RX {
+            let descriptor = (nic.rx.addr() + i as u64 * 16) as *mut u64;
+            unsafe { descriptor.write_volatile(nic.rx_buffers.addr() + (i * BUFFER) as u64) }
+        }
+        nic.write(RDBAL, nic.rx.addr() as u32);
+        nic.write(RDBAL + 4, (nic.rx.addr() >> 32) as u32);
+        nic.write(RDLEN, (RX * 16) as u32);
+        nic.write(RDH, 0);
+        nic.write(RDT, (RX - 1) as u32);
+        nic.write(RCTL, 1 << 1 | 1 << 15 | 1 << 26); // enable, accept broadcast, strip CRC
+        nic.write(TDBAL, nic.tx.addr() as u32);
+        nic.write(TDBAL + 4, (nic.tx.addr() >> 32) as u32);
+        nic.write(TDLEN, (TX * 16) as u32);
+        nic.write(TDH, 0);
+        nic.write(TDT, 0);
+        nic.write(TCTL, 1 << 1 | 1 << 3 | 0x10 << 4 | 0x40 << 12);
+        nic.write(TIPG, 0x0060_200A);
+        Some(nic)
+    }
+
+    fn link_up(&self) -> bool {
+        self.read(STATUS) & 2 != 0
+    }
+
+    fn send(&mut self, frame: &[u8]) -> bool {
+        if frame.len() > 1514 {
+            return false;
+        }
+        let slot = self.tx_at;
+        let buffer = (self.tx_buffers.addr() as usize + slot * BUFFER) as *mut u8;
+        let length = frame.len().max(60);
+        unsafe {
+            core::ptr::write_bytes(buffer, 0, length);
+            core::ptr::copy_nonoverlapping(frame.as_ptr(), buffer, frame.len());
+            let descriptor = (self.tx.addr() as usize + slot * 16) as *mut u8;
+            (descriptor as *mut u64).write_volatile(buffer as u64);
+            (descriptor.add(8) as *mut u16).write_volatile(length as u16);
+            descriptor.add(11).write_volatile(0x0B); // end of packet, add CRC, report status
+            descriptor.add(12).write_volatile(0);
+            self.tx_at = (slot + 1) % TX;
+            self.write(TDT, self.tx_at as u32);
+            let end = cpu::Deadline::after_ms(100);
+            while descriptor.add(12).read_volatile() & 1 == 0 {
+                if end.expired() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The next received frame, if any.
+    fn receive(&mut self) -> Option<Vec<u8>> {
+        let descriptor = (self.rx.addr() as usize + self.rx_at * 16) as *mut u8;
+        unsafe {
+            if descriptor.add(12).read_volatile() & 1 == 0 {
+                return None;
+            }
+            let length = (descriptor.add(8) as *const u16).read_volatile() as usize;
+            let buffer = (self.rx_buffers.addr() as usize + self.rx_at * BUFFER) as *const u8;
+            let frame = core::slice::from_raw_parts(buffer, length.min(BUFFER)).to_vec();
+            descriptor.add(12).write_volatile(0);
+            self.write(RDT, self.rx_at as u32);
+            self.rx_at = (self.rx_at + 1) % RX;
+            Some(frame)
+        }
+    }
+}
+
+struct Net {
+    nic: Nic,
+    ip: Ip,
+    mask: Ip,
+    gateway: Ip,
+    arp: Vec<(Ip, Mac)>,
+    replies: Vec<(u16, u16, Ip)>, // echo replies: identifier, sequence, sender
+    next_id: u16,
+}
+
+static NET: Mutex<Option<Net>> = Mutex::new(None);
+
+fn checksum(data: &[u8]) -> u16 {
+    let mut sum = 0u32;
+    for pair in data.chunks(2) {
+        sum += u16::from_be_bytes([pair[0], *pair.get(1).unwrap_or(&0)]) as u32;
+    }
+    while sum > 0xFFFF {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    !(sum as u16)
+}
+
+impl Net {
+    fn ethernet(&mut self, to: Mac, kind: u16, payload: &[u8]) -> bool {
+        let mut frame = Vec::with_capacity(14 + payload.len());
+        frame.extend_from_slice(&to);
+        frame.extend_from_slice(&self.nic.mac);
+        frame.extend_from_slice(&kind.to_be_bytes());
+        frame.extend_from_slice(payload);
+        self.nic.send(&frame)
+    }
+
+    fn arp_packet(&mut self, operation: u16, target_mac: Mac, target_ip: Ip, to: Mac) -> bool {
+        let mut p = Vec::with_capacity(28);
+        p.extend_from_slice(&[0, 1, 8, 0, 6, 4]);
+        p.extend_from_slice(&operation.to_be_bytes());
+        p.extend_from_slice(&self.nic.mac);
+        p.extend_from_slice(&self.ip);
+        p.extend_from_slice(&target_mac);
+        p.extend_from_slice(&target_ip);
+        self.ethernet(to, 0x0806, &p)
+    }
+
+    fn ipv4(&mut self, to: Mac, destination: Ip, protocol: u8, payload: &[u8]) -> bool {
+        let mut p = alloc::vec![0x45, 0, 0, 0, 0, 0, 0x40, 0, 64, protocol, 0, 0];
+        p[2..4].copy_from_slice(&((20 + payload.len()) as u16).to_be_bytes());
+        p.extend_from_slice(&self.ip);
+        p.extend_from_slice(&destination);
+        let sum = checksum(&p);
+        p[10..12].copy_from_slice(&sum.to_be_bytes());
+        p.extend_from_slice(payload);
+        self.ethernet(to, 0x0800, &p)
+    }
+
+    fn handle(&mut self, frame: &[u8]) {
+        if frame.len() < 14 {
+            return;
+        }
+        let body = &frame[14..];
+        match u16::from_be_bytes([frame[12], frame[13]]) {
+            0x0806 if body.len() >= 28 => {
+                let (operation, sender_mac, sender_ip, target_ip) =
+                    (u16::from_be_bytes([body[6], body[7]]), &body[8..14], &body[14..18], &body[24..28]);
+                let (sender_mac, sender_ip): (Mac, Ip) = (sender_mac.try_into().unwrap(), sender_ip.try_into().unwrap());
+                if sender_ip != [0; 4] {
+                    if let Some(entry) = self.arp.iter_mut().find(|e| e.0 == sender_ip) {
+                        entry.1 = sender_mac;
+                    } else if self.arp.len() < 64 {
+                        self.arp.push((sender_ip, sender_mac));
+                    }
+                }
+                if operation == 1 && target_ip == self.ip {
+                    self.arp_packet(2, sender_mac, sender_ip, sender_mac);
+                }
+            }
+            0x0800 if body.len() >= 20 && body[0] >> 4 == 4 => {
+                let header = (body[0] & 15) as usize * 4;
+                let total = u16::from_be_bytes([body[2], body[3]]) as usize;
+                if header < 20 || total > body.len() || total < header || checksum(&body[..header]) != 0 {
+                    return;
+                }
+                let (source, destination): (Ip, Ip) = (body[12..16].try_into().unwrap(), body[16..20].try_into().unwrap());
+                if destination != self.ip && destination != [255; 4] {
+                    return;
+                }
+                let payload = &body[header..total];
+                if body[9] == 1 && payload.len() >= 8 && checksum(payload) == 0 {
+                    match payload[0] {
+                        8 => {
+                            // echo request: answer with the same data
+                            let mut reply = payload.to_vec();
+                            reply[0] = 0;
+                            reply[2..4].fill(0);
+                            let sum = checksum(&reply);
+                            reply[2..4].copy_from_slice(&sum.to_be_bytes());
+                            if let Some(mac) = self.arp.iter().find(|e| e.0 == source).map(|e| e.1) {
+                                self.ipv4(mac, source, 1, &reply);
+                            }
+                        }
+                        0 if self.replies.len() < 16 => {
+                            self.replies.push((u16::from_be_bytes([payload[4], payload[5]]), u16::from_be_bytes([payload[6], payload[7]]), source));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn poll(&mut self) {
+        while let Some(frame) = self.nic.receive() {
+            self.handle(&frame);
+        }
+    }
+
+    /// The MAC address for `ip` on the local network, asking if needed.
+    fn resolve(&mut self, ip: Ip) -> Option<Mac> {
+        let hop = if (0..4).all(|i| ip[i] & self.mask[i] == self.ip[i] & self.mask[i]) { ip } else { self.gateway };
+        for _ in 0..3 {
+            if let Some(entry) = self.arp.iter().find(|e| e.0 == hop) {
+                return Some(entry.1);
+            }
+            self.arp_packet(1, [0; 6], hop, BROADCAST);
+            for _ in 0..40 {
+                task::sleep(1);
+                self.poll();
+                if self.arp.iter().any(|e| e.0 == hop) {
+                    break;
+                }
+            }
+        }
+        self.arp.iter().find(|e| e.0 == hop).map(|e| e.1)
+    }
+}
+
+pub fn init() {
+    let mut cards = Vec::new();
+    pci::for_each(|f| {
+        // 82540EM and 82545EM
+        if matches!(f.read(0), 0x100E_8086 | 0x100F_8086) {
+            cards.push(f);
+        }
+    });
+    for f in cards {
+        let base = (f.read(0x10) & !0xF) as usize;
+        if base == 0 {
+            continue;
+        }
+        f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
+        match Nic::start(base) {
+            Some(nic) => {
+                *NET.lock() = Some(Net {
+                    nic,
+                    ip: [10, 0, 2, 15],
+                    mask: [255, 255, 255, 0],
+                    gateway: [10, 0, 2, 2],
+                    arp: Vec::new(),
+                    replies: Vec::new(),
+                    next_id: 1,
+                });
+                return;
+            }
+            None => println!("net: the network card could not be started"),
+        }
+    }
+}
+
+fn ip_text(ip: Ip) -> String {
+    let mut s = String::new();
+    let _ = write!(s, "{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
+    s
+}
+
+pub fn parse_ip(text: &str) -> Option<Ip> {
+    let mut parts = text.split('.');
+    let mut ip = [0u8; 4];
+    for byte in &mut ip {
+        *byte = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(ip)
+}
+
+/// A line about the network card, or None without one.
+pub fn status() -> Option<String> {
+    let mut net = NET.lock();
+    let net = net.as_mut()?;
+    let m = net.nic.mac;
+    Some(alloc::format!(
+        "e1000 {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {}, gateway {}",
+        m[0], m[1], m[2], m[3], m[4], m[5], if net.nic.link_up() { "up" } else { "down" }, ip_text(net.ip), ip_text(net.gateway)
+    ))
+}
+
+/// Sends one echo request and waits for the answer. Returns the time in ticks.
+pub fn ping(destination: Ip, sequence: u16) -> Result<u64, &'static str> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut().ok_or("no network card")?;
+    let mac = net.resolve(destination).ok_or("no answer to the address request")?;
+    let id = net.next_id;
+    net.next_id = net.next_id.wrapping_add(1);
+    let mut echo = alloc::vec![8, 0, 0, 0];
+    echo.extend_from_slice(&id.to_be_bytes());
+    echo.extend_from_slice(&sequence.to_be_bytes());
+    echo.extend_from_slice(b"DerpOS ping data");
+    let sum = checksum(&echo);
+    echo[2..4].copy_from_slice(&sum.to_be_bytes());
+    let start = cpu::ticks();
+    net.replies.clear();
+    if !net.ipv4(mac, destination, 1, &echo) {
+        return Err("could not send");
+    }
+    while cpu::ticks() - start < 2 * cpu::TIMER_HZ {
+        net.poll();
+        if net.replies.iter().any(|r| r.0 == id && r.1 == sequence && r.2 == destination) {
+            return Ok(cpu::ticks() - start);
+        }
+        task::sleep(1);
+    }
+    Err("timed out")
+}
