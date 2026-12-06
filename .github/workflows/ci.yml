@@ -517,7 +517,7 @@ jobs:
             'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \
             'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000' \
             'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 101 102, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42' 'cmd:run winstd.exe dllrt' 'expect:dllrt: counter 101 102' 'cmd:reg NTUSER.HIV' 'expect:Answer = REG_DWORD    42 (0x2a)' 'cmd:run winstd.exe reg "Sub One" ""' 'expect:reg: status 0 kind 0 Greeting="Hello Registry" missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]' 'expect:reg: subkeys ["Sub One", "Sub Two"]' \
-            'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:300,250' 'click' 'wait:1' 'click' 'wait:1' 'type:ab' 'wait:1' 'move:200,194' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1'
+            'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:200,194' 'click' 'wait:1' 'move:150,246' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:400,130' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi"'
 
   ntfs-chkdsk:
     needs: ntfs-write

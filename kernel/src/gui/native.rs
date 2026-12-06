@@ -26,7 +26,7 @@ pub const WM_LBUTTONUP: u32 = 0x0202;
 pub struct Child {
     pub handle: u64,
     pub control: u64, // the id the program gave it (the menu argument of CreateWindowEx)
-    pub button: bool,
+    pub kind: u8, // 0 static text, 1 button, 2 edit
     pub rect: (i32, i32, i32, i32), // x, y, width, height
     pub text: String,
 }
@@ -67,6 +67,7 @@ pub struct Native {
     pub timers: Vec<(u64, u64, u64, u64)>, // id, interval in ticks, next tick, timer function
     pub children: Vec<Child>,
     pub pressed: Option<usize>, // the button held down by the mouse
+    pub focus: Option<usize>,   // the edit that gets the keys
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
@@ -95,6 +96,7 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         timers: Vec::new(),
         children: Vec::new(),
         pressed: None,
+        focus: None,
     };
     TABLE.lock().push(window);
     id
@@ -127,13 +129,13 @@ pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
 /// Handles of controls: this plus the window id times 256 plus the index.
 pub const CHILD_BASE: u64 = 0x4000_0000;
 
-pub fn add_child(id: u32, control: u64, button: bool, rect: (i32, i32, i32, i32), text: String) -> u64 {
+pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), text: String) -> u64 {
     with(id, |w| {
         if w.children.len() >= 255 {
             return 0;
         }
         let handle = CHILD_BASE + id as u64 * 256 + w.children.len() as u64;
-        w.children.push(Child { handle, control, button, rect, text });
+        w.children.push(Child { handle, control, kind, rect, text });
         handle
     })
     .unwrap_or(0)
@@ -144,17 +146,44 @@ pub fn set_child_text(handle: u64, text: String) -> bool {
     with(id, |w| w.children.get_mut(index).map(|c| c.text = text).is_some()).unwrap_or(false)
 }
 
+pub fn child_text(handle: u64) -> Option<String> {
+    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
+    with(id, |w| w.children.get(index).map(|c| c.text.clone())).flatten()
+}
+
+/// A key for the window: an edit that has the focus takes it (text, backspace) and tells the parent with EN_CHANGE.
+pub fn key(id: u32, c: char) -> bool {
+    with(id, |w| {
+        let Some(index) = w.focus else { return false };
+        let Some(child) = w.children.get_mut(index).filter(|c| c.kind == 2) else { return false };
+        match c {
+            '\x08' => {
+                child.text.pop();
+            }
+            c if !c.is_control() && child.text.len() < 1024 => child.text.push(c),
+            _ => return matches!(c, '\r' | '\n' | '\t' | '\x08'),
+        }
+        let note = 0x300u64 << 16 | child.control & 0xFFFF;
+        let handle = child.handle;
+        if w.events.len() < 256 {
+            w.events.push_back(Event { message: WM_COMMAND, wparam: note, lparam: handle });
+        }
+        true
+    })
+    .unwrap_or(false)
+}
+
 pub fn child_by_control(id: u32, control: u64) -> u64 {
     with(id, |w| w.children.iter().find(|c| c.control == control).map_or(0, |c| c.handle)).unwrap_or(0)
 }
 
-/// Controls to draw: rectangle, text, button?, pressed?
-pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, bool, bool)> {
+/// Controls to draw: rectangle, text, kind, pressed or focused
+pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, u8, bool)> {
     let table = TABLE.lock();
     table
         .iter()
         .find(|w| w.id == id)
-        .map(|w| w.children.iter().enumerate().map(|(i, c)| (c.rect, c.text.clone(), c.button, w.pressed == Some(i))).collect())
+        .map(|w| w.children.iter().enumerate().map(|(i, c)| (c.rect, c.text.clone(), c.kind, w.pressed == Some(i) || w.focus == Some(i))).collect())
         .unwrap_or_default()
 }
 
@@ -163,11 +192,19 @@ pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, bool, bool)> {
 pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
     let point = ((y as u64 & 0xFFFF) << 16) | (x as u64 & 0xFFFF);
     let hit = with(id, |w| {
-        let over = w.children.iter().position(|c| c.button && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3);
+        let over = w.children.iter().position(|c| c.kind != 0 && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3);
         match message {
             WM_LBUTTONDOWN if over.is_some() => {
-                w.pressed = over;
+                if w.children[over.unwrap()].kind == 2 {
+                    w.focus = over;
+                } else {
+                    w.pressed = over;
+                }
                 true
+            }
+            WM_LBUTTONDOWN => {
+                w.focus = None;
+                false
             }
             WM_LBUTTONUP if w.pressed.is_some() => {
                 let pressed = w.pressed.take();

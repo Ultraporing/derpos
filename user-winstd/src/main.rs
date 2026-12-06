@@ -184,6 +184,7 @@ mod gui {
         fn FillRect(hdc: isize, rect: *const i32, brush: isize) -> i32;
         fn SetWindowTextW(hwnd: isize, text: *const u16) -> i32;
         fn GetDlgItem(hwnd: isize, id: i32) -> isize;
+        fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
     }
 
     #[link(name = "gdi32", kind = "raw-dylib")]
@@ -195,6 +196,7 @@ mod gui {
     }
 
     static CLICKS: AtomicU32 = AtomicU32::new(0);
+    static EDITED: Mutex<String> = Mutex::new(String::new());
     static BUTTONS: AtomicU32 = AtomicU32::new(0);
     static TYPED: Mutex<String> = Mutex::new(String::new());
 
@@ -222,6 +224,12 @@ mod gui {
                 }
                 0x0111 => {
                     // WM_COMMAND from the button (id 7)
+                    if wparam >> 16 == 0x300 && wparam & 0xFFFF == 9 {
+                        // EN_CHANGE of the edit: remember its text
+                        let mut buffer = [0u16; 128];
+                        let n = GetWindowTextW(lparam, buffer.as_mut_ptr(), 128) as usize;
+                        *EDITED.lock().unwrap() = String::from_utf16_lossy(&buffer[..n]);
+                    }
                     if wparam & 0xFFFF == 7 {
                         let n = BUTTONS.fetch_add(1, Ordering::Relaxed) + 1;
                         let label = wide(&format!("pressed {n}"));
@@ -282,13 +290,15 @@ mod gui {
             CreateWindowExW(0, button.as_ptr(), ok.as_ptr(), 0x5000_0000, 20, 100, 120, 30, hwnd, 7, 0, std::ptr::null());
             let none = wide("not pressed");
             CreateWindowExW(0, stat.as_ptr(), none.as_ptr(), 0x5000_0000, 160, 105, 200, 20, hwnd, 8, 0, std::ptr::null());
+            let (edit, text) = (wide("edit"), wide(""));
+            CreateWindowExW(0, edit.as_ptr(), text.as_ptr(), 0x5000_0000, 20, 150, 200, 24, hwnd, 9, 0, std::ptr::null());
             ShowWindow(hwnd, 1);
             let mut msg: Msg = std::mem::zeroed();
             while GetMessageW(&mut msg, 0, 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            println!("gui: clicks {} typed {:?} buttons {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap(), BUTTONS.load(Ordering::Relaxed));
+            println!("gui: clicks {} typed {:?} buttons {} edit {:?}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap(), BUTTONS.load(Ordering::Relaxed), EDITED.lock().unwrap());
         }
     }
 }
