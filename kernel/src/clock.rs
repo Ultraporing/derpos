@@ -51,15 +51,9 @@ pub fn unix_time() -> u64 {
     days * 86400 + hours * 3600 + value(minute) * 60 + value(second)
 }
 
-/// The time as FAT and exFAT store it: date in the upper 16 bits, time in the lower
-/// (UTC, as the machine has no time zone setting). Without a working clock: 2026-01-01.
-pub fn dos_stamp() -> u32 {
-    let t = unix_time();
-    if t == 0 {
-        return 0x5C21_0000;
-    }
-    let (days, secs) = ((t / 86400) as i64, t % 86400);
-    // civil date from days since 1970-01-01
+/// Year, month, day, hour, minute, second (UTC) of a time in seconds since 1970.
+pub fn civil(t: u64) -> (u32, u32, u32, u32, u32, u32) {
+    let (days, secs) = ((t / 86400) as i64, (t % 86400) as u32);
     let z = days + 719468;
     let era = z / 146097;
     let doe = z - era * 146097;
@@ -69,10 +63,19 @@ pub fn dos_stamp() -> u32 {
     let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     let year = (yoe + era * 400 + (month <= 2) as i64) as u32;
+    (year, month, day, secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
+/// The time as FAT and exFAT store it: date in the upper 16 bits, time in the lower
+/// (UTC, as the machine has no time zone setting). Without a working clock: 2026-01-01.
+pub fn dos_stamp() -> u32 {
+    let t = unix_time();
+    if t == 0 {
+        return 0x5C21_0000;
+    }
+    let (year, month, day, hour, minute, second) = civil(t);
     if !(1980..=2107).contains(&year) {
         return 0x5C21_0000;
     }
-    let date = (year - 1980) << 9 | month << 5 | day;
-    let time = ((secs / 3600) as u32) << 11 | ((secs % 3600 / 60) as u32) << 5 | (secs % 60 / 2) as u32;
-    date << 16 | time
+    ((year - 1980) << 9 | month << 5 | day) << 16 | hour << 11 | minute << 5 | second / 2
 }

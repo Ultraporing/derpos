@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from a keyboard or COM1.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cache, net, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
+use crate::{acpi, cache, clock, net, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
 use crate::sync::Mutex;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -247,6 +247,7 @@ mem       memory usage
 memtest   test the kernel heap
 cpus      running CPU cores
 threadtest  run threads on all cores
+date      the clock (UTC)
 uptime    time since boot
 int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
@@ -306,6 +307,13 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
         "run" => run_program(args, files),
+        "date" => match clock::unix_time() {
+            0 => println!("the clock does not work"),
+            t => {
+                let (y, mo, d, h, mi, s) = clock::civil(t);
+                println!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC");
+            }
+        },
         "uptime" => println!("{} s ({} ticks)", cpu::ticks() / cpu::TIMER_HZ, cpu::ticks()),
         "int3" => {
             unsafe { core::arch::asm!("int3") }

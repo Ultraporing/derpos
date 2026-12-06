@@ -161,6 +161,11 @@ o = boot(["-drive", "format=raw,file=d4k.img,if=none,id=d1",
 check("4K sectors: partitions found", "d0p1" in o[0] and "d0p2" in o[0])
 check("4K sectors: FAT32 write and re-read", "written on 4K" in o[5] and "Hello from FAT32!" in o[6])
 
+o = boot([], ["date"])
+import datetime, re
+m = re.search(r"(d{4}-d{2}-d{2} d{2}:d{2}:d{2}) UTC".replace("d", chr(92) + "d"), o[0])
+check("date shows the clock", bool(m) and abs((datetime.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc) - datetime.datetime.now(datetime.timezone.utc)).total_seconds()) < 600)
+
 o = boot([], ["cpus", "threadtest"])
 check("four CPUs started", "CPU 3: APIC id 3" in o[0])
 check("threads on all CPUs", "threadtest: OK" in o[1] and "4 CPU(s) used" in o[1])
