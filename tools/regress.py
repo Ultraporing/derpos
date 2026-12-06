@@ -270,6 +270,8 @@ on = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd
           ["mount d0p1", "run nopie.elf a b", "run nopie.elf fork", "run nopie.elf threads", "run nopie.elf signal", "run nopie.elf ls /", "memmap", "memtest"])
 check("program linked at a fixed address runs", 'sum 55, args ["nopie.elf", "a", "b"]' in on[1] and "NOPIE.ELF" in on[5] and "memtest: OK" in on[7])
 check("fixed address program: fork, threads, signals", "child sees 99" in on[2] and "joined 8002000" in on[3] and "child ended by signal 15" in on[4])
+qo = boot([], ["set X=5", "echo '$X' \"a  b\" 'c d'", "echo 'x|y' | wc", "echo $X"])
+check("shell: single quotes keep $X and | as text", "$X a  b c d" in qo[1] and "1 lines, 1 words, 4 bytes" in qo[2] and "5" in qo[3].split("\n")[1:2])
 check("memmap shows the reserved range", "is kept free" in on[6])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])

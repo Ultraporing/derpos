@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- A real Linux program runs: Alpine's static `busybox` (applets echo, uname, ls, cat, wc, sort, sha256sum, date, and an interactive `sh` with loops and arithmetic). CI downloads it and runs applets (`busybox` job). Applets that read `/proc` (ps, df, free) fail, and `sh` cannot start other applets by name yet
+- Shell: 'single quotes' keep `$NAME`, `|` and `>` as text; `run` and `echo` understand both kinds of quotes
 - Programs linked at a fixed address (ELF type EXEC, like most static Linux binaries) can run: the kernel keeps RAM from 2 MiB up to the first firmware-used 2 MiB slot out of its heap and maps the program's pages there in its own page tables (fork, threads, signals work); new `memmap` command shows the firmware memory map and whether this is possible. Dynamically linked programs still cannot run
 
 ## 0.12.0
