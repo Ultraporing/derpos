@@ -55,7 +55,39 @@ fn sleep_ms(ms: u64) {
 }
 
 // The kernel starts a program with argc, argv.. on the stack, as Linux does.
-global_asm!(".global _start", "_start:", "mov rdi, rsp", "and rsp, -16", "call start");
+global_asm!(
+    ".global _start",
+    "_start:",
+    "mov rdi, rsp",
+    "lea rsi, [rip + __ehdr_start]", // where the image was loaded
+    "lea rdx, [rip + _DYNAMIC]",
+    "and rsp, -16",
+    "call start",
+);
+
+/// A static PIE has to relocate itself: Linux does not do it. Must run before
+/// anything that uses a stored address.
+unsafe fn relocate(base: u64, mut dynamic: *const [u64; 2]) {
+    unsafe {
+        let (mut table, mut size) = (0, 0);
+        while (*dynamic)[0] != 0 {
+            match (*dynamic)[0] {
+                7 => table = (*dynamic)[1], // DT_RELA
+                8 => size = (*dynamic)[1],  // DT_RELASZ
+                _ => {}
+            }
+            dynamic = dynamic.add(1);
+        }
+        let mut entry = (base + table) as *const [u64; 3];
+        for _ in 0..size / 24 {
+            let [offset, kind, addend] = *entry;
+            if kind & 0xFFFF_FFFF == 8 {
+                *((base + offset) as *mut u64) = base + addend; // R_X86_64_RELATIVE
+            }
+            entry = entry.add(1);
+        }
+    }
+}
 
 /// Argument `n` as bytes.
 unsafe fn argument<'a>(stack: *const u64, n: u64) -> &'a [u8] {
@@ -73,7 +105,8 @@ unsafe fn argument<'a>(stack: *const u64, n: u64) -> &'a [u8] {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn start(stack: *const u64) -> ! {
+extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> ! {
+    unsafe { relocate(base, dynamic) }
     match unsafe { argument(stack, 1) } {
         b"" => {
             // a static table of pointers: checks that relocations were applied

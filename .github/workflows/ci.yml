@@ -23,7 +23,7 @@ jobs:
           demo=target/x86_64-unknown-none/release/demo
           $demo | grep "Hello from user mode"
           $demo memory | grep "memory OK"
-          $demo count | grep "5 done" || test $? = 0
+          $demo count | grep "5 done"
   macos-reference:
     runs-on: macos-15-intel
     steps:
