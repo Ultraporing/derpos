@@ -372,6 +372,7 @@ shutdown  power off
 secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
 irq       device interrupts per vector
+security  which CPU protections are on
 peek      peek <file> <offset> [length]: hex dump of a range
 poke      poke <file> <offset> <text>: write text inside a file
 truncate  truncate <file> <length>: cut or extend a file
@@ -600,6 +601,16 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 0 => println!("programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"),
                 end => println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free"),
             }
+        }
+        "security" => {
+            let (wp, nx, smep, umip, smap) = cpu::hardening();
+            let word = |on: bool| if on { "on" } else { "OFF" };
+            println!("kernel write protect (CR0.WP): {}", word(wp));
+            println!("no-execute pages (EFER.NXE):   {}", word(nx));
+            println!("SMEP (no kernel code from user pages): {}", if smep { "on" } else { "not offered by this CPU" });
+            println!("UMIP: {}", if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" });
+            println!("SMAP: {}", if smap { "offered by the CPU, not used yet (the kernel reads user memory directly)" } else { "not offered by this CPU" });
+            println!("random numbers from hardware: {}", if crate::rng::hardware() { "yes" } else { "NO (timing jitter, not secure)" });
         }
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
