@@ -39,9 +39,23 @@ parser.add_argument("--sound", help="attach an HDA sound card that records what 
 parser.add_argument("--nvme4k", action="store_true", help="attach the disk as NVMe with 4096-byte sectors")
 parser.add_argument("--net", action="store_true", help="attach an e1000 on QEMU's user network")
 parser.add_argument("--nic", default="e1000", help="network card model with --net (e1000 or virtio-net-pci)")
-parser.add_argument("--port", type=int, default=45900)
+parser.add_argument("--port", type=int, default=0, help="serial port; the monitor uses the next one (default: a free pair)")
 parser.add_argument("steps", nargs="*")
 args = parser.parse_args()
+if not args.port:
+    for _ in range(200):
+        a1, b1 = socket.socket(), socket.socket()
+        try:
+            a1.bind(("127.0.0.1", 0))
+            candidate = a1.getsockname()[1]
+            b1.bind(("127.0.0.1", candidate + 1))
+            args.port = candidate
+            break
+        except OSError:
+            continue
+        finally:
+            a1.close()
+            b1.close()
 
 work = os.path.abspath(args.work)
 shots = os.path.abspath(args.shots or work)

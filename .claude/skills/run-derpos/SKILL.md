@@ -25,7 +25,7 @@ your own disk; the default one has a FAT32 and an empty Linux partition. All
 steps are listed at the top of `driver.py`. Look at the screenshots you take.
 
 ## Tests
-    python -I tools/regress.py build-rs <empty dir> [linuxwin.img]
+    python -I tools/regress.py - - [linuxwin.img]   # build-rs, .regress/<branch>, free ports
 
 ## Gotchas
 - `mouse_move` is relative and the pointer starts in the middle of the screen;
