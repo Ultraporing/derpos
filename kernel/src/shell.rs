@@ -347,6 +347,7 @@ echo ..   print text
 mem       memory usage
 memtest   test the kernel heap
 cpus      running CPU cores
+memmap    the firmware's memory map
 threadtest  run threads on all cores
 date      the clock (UTC)
 uptime    time since boot
@@ -570,6 +571,15 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("disk cache: {hits} hits, {misses} misses");
         }
         "memtest" => println!("memtest: {}", if memtest() { "OK" } else { "FAILED" }),
+        "memmap" => {
+            for line in mem::map_lines() {
+                println!("{line}");
+            }
+            match mem::low_end() {
+                0 => println!("programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"),
+                end => println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free"),
+            }
+        }
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
                 println!("CPU {n}: APIC id {id}, {switches} context switches");
