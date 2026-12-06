@@ -342,6 +342,21 @@ jobs:
             "cmd:run busybox.elf sha256sum /LIST.TXT" "expect:$sum" \
             'cmd:run busybox.elf sort -r /LIST.TXT' 'expect:two' \
             "cmd:run busybox.elf sh -c 'for i in 1 2 3; do echo n\$i; done; echo \$((6*7))'" 'expect:n3' 'expect:42'
+      - name: Run a dynamically linked busybox (musl ld.so)
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
+          index=$(curl -fsS "$base/")
+          for pkg in busybox musl; do
+            name=$(echo "$index" | grep -o "$pkg-[0-9][^\"]*\.apk" | head -1)
+            curl -fsS -O "$base/$name"
+            mkdir -p dyn && tar -xzf "$name" -C dyn 2>/dev/null
+          done
+          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" dyn.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot3" --disk dyn.img \
+            'cmd:mount d0p1' 'cmd:run busybox.elf echo dynamic hello' 'expect:dynamic hello' \
+            'cmd:run busybox.elf uname -s' 'expect:Linux' \
+            'cmd:run busybox.elf sha256sum /HELLO.TXT' 'expect:5f56dfde76e8d0add012d7c4b659e6ab61bb599f1096b40b962410806339d480'
       - name: Run busybox from an ext4 root with symbolic links
         run: |
           cd "$RUNNER_TEMP"

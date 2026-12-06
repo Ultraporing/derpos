@@ -30,6 +30,8 @@ const IMAGE: u64 = BASE + 0x40_0000;
 const BRK_BASE: u64 = BASE + 0x0800_0000;
 const BRK_LIMIT: u64 = 64 << 20;
 const MAPPINGS: u64 = BASE + 0x1000_0000;
+/// Where the dynamic linker lies, from the program's base (past the program's own 128 MiB at most).
+const INTERPRETER: u64 = 0xA00_0000;
 const STACK_TOP: u64 = END - PAGE;
 const STACK_SIZE: u64 = 256 * 1024;
 const PAGE_LIMIT: usize = 64 * 1024 * 1024 / 4096;
@@ -125,7 +127,7 @@ pub struct Process {
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     brk: u64,
-    aux: [u64; 4], // for the start-up code: program headers, their count, entry point
+    aux: [u64; 5], // for the start-up code: program headers, their size, count, entry point, interpreter base
     id: u32,
     output_terminal: u8, // the desktop terminal that gets what it prints
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
@@ -236,7 +238,7 @@ impl Process {
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
-            aux: [0; 4],
+            aux: [0; 5],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             output_terminal: console::NO_TERMINAL,
             files: Vec::new(),
@@ -393,7 +395,7 @@ impl Process {
 
     /// Loads the segments of a position independent ELF64 program and returns
     /// its entry point. The file is untrusted.
-    fn load(&mut self, file: &[u8]) -> Result<u64, &'static str> {
+    fn load(&mut self, file: &[u8], fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<u64, &'static str> {
         const BAD: &str = "damaged ELF file";
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
@@ -415,14 +417,18 @@ impl Process {
         }
         let image = if fixed { 0 } else { IMAGE }; // where address 0 of the program lies
         let (headers, size, count) = (number(32, 8)?, number(54, 2)?, number(56, 2)?);
-        let (mut dynamic, mut loaded) = (None, false);
+        let (mut dynamic, mut loaded, mut interpreter) = (None, false, None);
         for i in 0..count.min(64) {
             let h = headers.checked_add(i * size).filter(|&h| h < 1 << 32).ok_or(BAD)?;
             let (kind, flags) = (number(h, 4)?, number(h + 4, 4)?);
             let (offset, address) = (number(h + 8, 8)?, number(h + 16, 8)?);
             let (in_file, in_memory) = (number(h + 32, 8)?, number(h + 40, 8)?);
             match kind {
-                3 => return Err("dynamically linked programs cannot run yet"),
+                3 => {
+                    let name = bytes(offset, in_file.min(256))?;
+                    let name = name.split(|&b| b == 0).next().unwrap_or(&[]);
+                    interpreter = Some(String::from_utf8(name.to_vec()).map_err(|_| BAD)?);
+                }
                 2 => dynamic = Some((offset, in_file)),
                 1 => {
                     if in_file > in_memory || in_memory > 1 << 26 || (!fixed && address > 1 << 27) {
@@ -451,7 +457,7 @@ impl Process {
             return Err(BAD);
         }
         // R_X86_64_RELATIVE relocations (a fixed program has none to apply)
-        if let Some((offset, length)) = dynamic.filter(|_| !fixed) {
+        if let Some((offset, length)) = dynamic.filter(|_| !fixed && interpreter.is_none()) {
             let (mut table, mut total) = (0, 0);
             for i in 0..(length / 16).min(256) {
                 let at = offset.checked_add(i * 16).filter(|&a| a < 1 << 32).ok_or(BAD)?;
@@ -482,6 +488,49 @@ impl Process {
         }
         let entry = image.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS && (!fixed || (LOW_START..mem::low_end()).contains(&e))).ok_or(BAD)?;
         self.aux[1..4].copy_from_slice(&[size, count, entry]);
+        let Some(name) = interpreter else { return Ok(entry) };
+        // a dynamically linked program: the interpreter (ld.so) relocates it and loads its libraries
+        let base = image + INTERPRETER;
+        let name_only = name.rsplit('/').next().unwrap_or(&name);
+        let file = fetch(&name).or_else(|| fetch(name_only)).ok_or("the program's interpreter (dynamic linker) was not found")?;
+        self.aux[4] = base;
+        self.map_interpreter(&file, base)
+    }
+
+    /// Maps a shared object (the dynamic linker) at `base`; returns its entry point.
+    fn map_interpreter(&mut self, file: &[u8], base: u64) -> Result<u64, &'static str> {
+        const BAD: &str = "damaged interpreter";
+        let word = |at: usize, n: usize| -> Result<u64, &'static str> {
+            let b = file.get(at..at + n).ok_or(BAD)?;
+            Ok(b.iter().rev().fold(0, |v, &x| v << 8 | x as u64))
+        };
+        if file.get(..6) != Some(b"ELF") || word(18, 2)? != 0x3E || word(16, 2)? != 3 {
+            return Err("the interpreter is not a 64-bit x86 shared object");
+        }
+        let (headers, size, count) = (word(32, 8)? as usize, word(54, 2)? as usize, word(56, 2)? as usize);
+        for i in 0..count.min(64) {
+            let h = headers + i * size;
+            if word(h, 4)? != 1 {
+                continue;
+            }
+            let (flags, offset, address) = (word(h + 4, 4)?, word(h + 8, 8)? as usize, word(h + 16, 8)?);
+            let (in_file, in_memory) = (word(h + 32, 8)? as usize, word(h + 40, 8)?);
+            if in_file as u64 > in_memory || in_memory > 1 << 26 || address > 1 << 26 {
+                return Err(BAD);
+            }
+            let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
+            let start = base + address;
+            let mut page = start & !(PAGE - 1);
+            while page < start + in_memory {
+                self.map(page, write, execute)?;
+                page += PAGE;
+            }
+            self.copy_in(start, file.get(offset..offset + in_file).ok_or(BAD)?, write, execute)?;
+        }
+        let entry = base + word(24, 8)?;
+        if entry >= MAPPINGS {
+            return Err(BAD);
+        }
         Ok(entry)
     }
 
@@ -986,7 +1035,7 @@ impl Process {
         let Ok(file) = self.ask(Request::Load(path)) else { return ENOENT };
         let Ok(mut new) = Process::new() else { return ENOMEM };
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let Ok(entry) = new.load(&file) else { return ENOEXEC };
+        let Ok(entry) = new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) else { return ENOEXEC };
         let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
@@ -1374,6 +1423,7 @@ impl Process {
         words.extend_from_slice(&[0, 0, 6, PAGE, 25, top, 23, 0]); // argv, envp, AT_PAGESZ, AT_RANDOM, AT_SECURE
         if self.aux[0] != 0 {
             words.extend_from_slice(&[3, self.aux[0], 4, self.aux[1], 5, self.aux[2], 9, self.aux[3]]); // AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY
+            words.extend_from_slice(&[7, self.aux[4]]); // AT_BASE: where the interpreter lies (0 if none)
         }
         words.extend_from_slice(&[0, 0]); // AT_NULL
         top = (top - words.len() as u64 * 8) & !15;
@@ -1414,7 +1464,7 @@ fn run_with(
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
-    let entry = process.load(file)?;
+    let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
     if let Some(id) = job

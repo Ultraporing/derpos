@@ -104,7 +104,11 @@ def create(path, extra=()):
             + lfn(LONG_NAME, short) + dirent(short, 0x20, starts[1], len(big)))
     for i, (name, data) in enumerate(extra):
         stem, _, suffix = name.upper().partition(".")
-        root += dirent(f"{stem:<8.8}{suffix:<3.3}".encode(), 0x20, starts[2 + i], len(data))
+        if len(stem) > 8 or len(suffix) > 3 or name != name.upper() or "." in suffix:
+            short = f"{stem.replace('.', '')[:6]:<6}~{i + 2}{suffix.replace('.', '')[:3]:<3}".encode()
+            root += lfn(name, short) + dirent(short, 0x20, starts[2 + i], len(data))
+        else:
+            root += dirent(f"{stem:<8.8}{suffix:<3.3}".encode(), 0x20, starts[2 + i], len(data))
     assert len(root) <= SECTOR, "too many files for the one-cluster root directory"
     put(base + DATA, root)
     with open(path, "xb") as f:
