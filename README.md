@@ -1,8 +1,8 @@
 # DerpOS
 
-An own x86-64 operating system for modern PCs that boots directly via UEFI.
-It is being ported from C to Rust. Goals and status: [ROADMAP.md](ROADMAP.md).
-Branch workflow: [CONTRIBUTING.md](CONTRIBUTING.md).
+An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
+UEFI. Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 It started as an experiment with https://littleosbook.github.io; that 32-bit
 GRUB/Bochs version remains in the history (branch `master` up to commit 805f677).
@@ -10,18 +10,12 @@ GRUB/Bochs version remains in the history (branch `master` up to commit 805f677)
 **Experimental.** Tested in QEMU only. Do not give it write access to disks with
 data you care about.
 
-## Two kernels
-| | Rust (`kernel/`) | C (`src/`, tag `c-reference`) |
-|---|---|---|
-| Role | current development | reference until the port is complete |
-| Build | `kernel\build.bat` | `build.bat` |
-| Run in QEMU | `kernel\run.bat` | `run.bat` |
-
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
-- Rust kernel: [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi`
-- C kernel: Visual Studio or Build Tools with the C++ x64 tools (`cl`, `ml64`, `link`)
+- [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi`
 - Test tools: Python 3
+
+An earlier C version of the kernel is kept under the tag `c-reference`.
 
 ## Build and run
     kernel\run.bat
@@ -33,7 +27,7 @@ To attach a test disk (FAT32 and an empty Linux partition):
 
 Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 
-## Features of the Rust kernel
+## Features
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
@@ -79,7 +73,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `int3`, `crash` | test exception handling |
 | `reboot`, `shutdown` | power |
 
-## Limitations of the Rust kernel
+## Limitations
 - No user mode or programs yet; no thread priorities; one command at a time, and it cannot
   be cancelled; the file browser ignores input while it runs; devices are polled
 - No USB hubs, hot plug or key repeat
@@ -96,7 +90,7 @@ USB. The optional image is a disk with an NTFS and an ext4 partition created by
 real Windows/Linux tools; it is not part of the repository.
 
 ## Font
-`src/font.h` and `kernel/src/font8x16.bin` come from SeaVGABIOS (LGPL), extracted
+`kernel/src/font8x16.bin` comes from SeaVGABIOS (LGPL), extracted
 with `tools/mkfont.py`.
 
 ## Continuous integration

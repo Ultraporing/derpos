@@ -167,7 +167,7 @@ each: `key[16]`, `u64 child block`, `u64 child generation`.
 ## Limits of this implementation
 
 - The Rust kernel flushes the disk cache before and after writing the superblock.
-  The C kernel does not flush; there the ordering guarantee depends on the drive.
+  The old C kernel (tag `c-reference`) did not flush; there the ordering guarantee depends on the drive.
 - Files are written whole (no append or seek), up to MAX_FILE (32 MiB).
 - There are no hard links, symlinks or permissions yet. The inode format
   leaves room for them.
