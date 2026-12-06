@@ -1,4 +1,4 @@
-//! The interactive shell. Input comes from PS/2 or COM1 as CP437 bytes.
+//! The interactive shell. Input comes from a keyboard or COM1.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
 use crate::{acpi, cache, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
@@ -9,7 +9,7 @@ use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-fn read_char() -> u8 {
+fn read_char() -> char {
     loop {
         if let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
             return c;
@@ -22,20 +22,16 @@ fn read_line() -> String {
     let mut line = String::new();
     loop {
         match read_char() {
-            b'\r' | b'\n' => break,
-            8 | 127 => {
-                if line.pop().is_some() {
-                    console::put(8);
+            '\r' | '\n' => break,
+            '\x08' | '\x7F' => console::erase(text::erase_char(&mut line)),
+            c => {
+                if text::type_char(&mut line, c) {
+                    console::put(c);
                 }
             }
-            c if c >= 32 && line.len() < 200 => {
-                line.push(text::from_cp437(c));
-                console::put(c);
-            }
-            _ => {}
         }
     }
-    console::put(b'\n');
+    console::put('\n');
     line
 }
 
@@ -110,6 +106,7 @@ int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
 reboot    restart the machine
 shutdown  power off
+secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
@@ -159,6 +156,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             (runtime.reset_system)(efi::RESET_SHUTDOWN, 0, 0, core::ptr::null());
             println!("shutdown failed: {}", acpi::power_off());
         }
+        "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
         "poweroff-acpi" => println!("poweroff-acpi failed: {}", acpi::power_off()),
         _ => files.execute(command, args),

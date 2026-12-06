@@ -36,6 +36,8 @@ To attach a test disk (FAT32 and an empty Linux partition):
 Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 
 ## Features
+- Boots with Secure Boot enabled once your key is trusted; signing tool included
+  (tested in QEMU only), see [docs/secureboot.md](docs/secureboot.md)
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
@@ -43,6 +45,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - Write-through block cache (16 MiB per disk) with read-ahead
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
+- Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
+  AltGr+E types the euro sign (no dead keys yet)
 - PS/2 and USB keyboard (German layout), PS/2 and USB mouse
 - A first desktop (`gui`): movable windows, terminal, file browser, text viewer
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
@@ -78,6 +82,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `gui` | start the desktop (Esc returns to text mode) |
 | `cpus`, `threadtest` | CPU cores; run threads on all of them |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
+| `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
 | `reboot`, `shutdown` | power |
 
@@ -88,7 +93,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - Everything runs in kernel mode with one identity map; ACPI tables are read, but the
   IOAPIC is not used yet
-- Secure Boot must be off
+- With Secure Boot on, a signed build and an enrolled key (or shim with MOK) are needed;
+  not yet tried on a real PC
 
 ## Testing
     python -I tools\regress.py build-rs <empty work dir> [linuxwin.img]
@@ -97,9 +103,13 @@ Boots headless in QEMU and checks the shell, timer, selftest, DerpFS and FAT32 o
 USB. The optional image is a disk with an NTFS and an ext4 partition created by
 real Windows/Linux tools; it is not part of the repository.
 
+Secure Boot has its own test, `tools/sbtest.py`; see
+[docs/secureboot.md](docs/secureboot.md).
+
 ## Font
-`kernel/src/font8x16.bin` comes from SeaVGABIOS (LGPL), extracted
-with `tools/mkfont.py`.
+The console and desktop use GNU Unifont 18.0.02 (Basic Multilingual Plane) under the SIL
+Open Font License 1.1, see `kernel/src/unifont-LICENSE.txt`. `kernel/src/unifont.bin` is
+generated with `tools/mkunifont.py`.
 
 ## Continuous integration
 

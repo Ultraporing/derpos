@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 - 2026-12-06
+- Unicode (UTF-8) everywhere with GNU Unifont; serial input and output are UTF-8
+- Secure Boot: signing tool, SBAT section, `secureboot` command, QEMU test,
+  [documentation](docs/secureboot.md)
+
 ## 0.4.0 - 2026-12-06
 - All CPU cores, preemptive kernel threads; the desktop stays usable during commands
 - Own page tables with explicit cache types, heap over all RAM, ACPI

@@ -20,7 +20,7 @@ use xhci::Controller;
 struct Usb {
     controllers: Vec<Controller>,
     keyboards: Vec<Keyboard>,
-    typed: VecDeque<u8>,
+    typed: VecDeque<char>,
     mice: Vec<Mouse>,
     moved: VecDeque<Event>,
 }
@@ -73,8 +73,8 @@ pub fn init() {
     }
 }
 
-/// Next character typed on a USB keyboard (CP437).
-pub fn get_char() -> Option<u8> {
+/// Next character typed on a USB keyboard.
+pub fn get_char() -> Option<char> {
     let mut usb = USB.lock();
     let Usb { controllers, keyboards, typed, .. } = &mut *usb;
     for k in keyboards {

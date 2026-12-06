@@ -586,8 +586,9 @@ impl Controller {
             if let Ok(n) = self.control(device, 0x80, 6, 0x300 | descriptor[15] as u16, 0x0409, &mut s) {
                 let n = n.min(s[0] as usize);
                 if n >= 4 && s[1] == 3 {
-                    self.devices[device].product = s[2..n].chunks_exact(2).take(47)
-                        .map(|c| if c[1] != 0 || !(32..127).contains(&c[0]) { '?' } else { c[0] as char })
+                    let units = s[2..n].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+                    self.devices[device].product = char::decode_utf16(units).take(47)
+                        .map(|c| c.ok().filter(|c| !c.is_control()).unwrap_or('\u{FFFD}'))
                         .collect();
                 }
             }
