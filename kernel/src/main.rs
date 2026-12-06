@@ -37,6 +37,7 @@ mod pipe;
 mod rng;
 mod part;
 mod process;
+mod registry;
 mod procfs;
 mod pci;
 mod secureboot;

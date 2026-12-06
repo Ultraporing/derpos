@@ -32,6 +32,47 @@ fn main() {
                 println!("dll: add {}, counter {} {}, greeting {:?}, missing null {}", add(40, 2), counter(), counter(), CStr::from_ptr(greeting()), missing.is_null());
             }
         }
+        // reads values below HKEY_CURRENT_USER with the registry functions of advapi32
+        Some("reg") => {
+            use std::ffi::c_void;
+            #[link(name = "advapi32", kind = "raw-dylib")]
+            unsafe extern "system" {
+                fn RegOpenKeyExW(key: isize, sub: *const u16, options: u32, access: u32, result: *mut isize) -> i32;
+                fn RegQueryValueExW(key: isize, name: *const u16, reserved: *mut u32, kind: *mut u32, data: *mut u8, size: *mut u32) -> i32;
+                fn RegEnumKeyExW(key: isize, index: u32, name: *mut u16, len: *mut u32, reserved: *mut u32, class: *mut u16, class_len: *mut u32, time: *mut c_void) -> i32;
+                fn RegCloseKey(key: isize) -> i32;
+            }
+            let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
+            unsafe {
+                let mut key = 0isize;
+                let status = RegOpenKeyExW(0x8000_0001u32 as i32 as isize, wide(&args[2]).as_ptr(), 0, 0x20019, &mut key);
+                if status != 0 {
+                    println!("reg: open failed {status}");
+                    return;
+                }
+                let (mut kind, mut buffer, mut size) = (0u32, [0u8; 256], 256u32);
+                let status = RegQueryValueExW(key, wide("Greeting").as_ptr(), std::ptr::null_mut(), &mut kind, buffer.as_mut_ptr(), &mut size);
+                let text = String::from_utf16_lossy(&buffer[..size as usize].chunks(2).map(|c| u16::from_le_bytes([c[0], c.get(1).copied().unwrap_or(0)])).take_while(|&u| u != 0).collect::<Vec<u16>>());
+                let missing = RegQueryValueExW(key, wide("Nothing").as_ptr(), std::ptr::null_mut(), &mut kind, buffer.as_mut_ptr(), &mut size);
+                let (mut kind2, mut size2) = (0u32, 256u32);
+                let blob = RegQueryValueExW(key, wide("Blob").as_ptr(), std::ptr::null_mut(), &mut kind2, buffer.as_mut_ptr(), &mut size2);
+                println!("reg: status {status} kind {kind} Greeting={text:?} missing {missing} blob {blob} kind {kind2} {:?}", &buffer[..size2 as usize]);
+                RegCloseKey(key);
+                let mut parent = 0isize;
+                if RegOpenKeyExW(0x8000_0001u32 as i32 as isize, wide(args.get(3).map_or("", |s| s.as_str())).as_ptr(), 0, 0x20019, &mut parent) == 0 {
+                    let mut names = Vec::new();
+                    for i in 0.. {
+                        let (mut name, mut len) = ([0u16; 64], 64u32);
+                        if RegEnumKeyExW(parent, i, name.as_mut_ptr(), &mut len, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
+                            break;
+                        }
+                        names.push(String::from_utf16_lossy(&name[..len as usize]));
+                    }
+                    names.sort();
+                    println!("reg: subkeys {names:?}");
+                }
+            }
+        }
         // a DLL that only LoadLibrary loads: its DllMain runs before LoadLibrary returns
         Some("dllrt") => {
             use std::ffi::{c_char, c_void};

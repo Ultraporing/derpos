@@ -394,6 +394,22 @@ impl Files {
                     println!("... {} bytes in all", data.len());
                 }
             }
+            // reg <hive file> [key]: a Windows registry hive (SOFTWARE, SYSTEM, NTUSER.DAT or `reg save`), read only
+            "reg" => {
+                let path = self.absolute(word(&mut args));
+                let key_path = word(&mut args);
+                let data = self.read_abs(&path)?;
+                let hive = crate::registry::Hive::new(&data).ok_or("not a registry hive")?;
+                let key = hive.find(&key_path).ok_or("no such key")?;
+                println!("[{}]", if key_path.is_empty() { hive.key_name(key).unwrap_or_default() } else { String::from(key_path.trim_matches(['\\', '/'])) });
+                for value in hive.values(key) {
+                    let name = if value.name.is_empty() { "(Default)" } else { &value.name };
+                    println!("  {name} = {}", crate::registry::describe(value.kind, &value.data));
+                }
+                for (name, _) in hive.subkeys(key) {
+                    println!("  [{name}]");
+                }
+            }
             "cmp" => {
                 let (a, b) = (self.absolute(word(&mut args)), self.absolute(word(&mut args)));
                 let (da, db) = (self.read_abs(&a)?, self.read_abs(&b)?);
