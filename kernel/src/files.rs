@@ -62,6 +62,12 @@ impl Files {
         self.fs()?.list(path)
     }
 
+    /// The entries of a directory, `path` relative to the current one or absolute.
+    pub fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
+        let path = self.absolute(path);
+        self.fs()?.list(&path)
+    }
+
     pub fn read(&mut self, path: &str) -> Result<Vec<u8>> {
         let path = self.absolute(path);
         self.fs()?.read_file(&path)

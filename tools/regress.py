@@ -167,7 +167,7 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b"])
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing"])
 check("program seeks", "seek OK" in o[18])
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
@@ -176,6 +176,8 @@ check("web page over TCP", "200 OK" in o[21] and "DerpOS TCP test OK" in o[21])
 import re
 size = re.search(r"\[(\d+) bytes in all", o[22])
 check("C library style system calls", "libc OK" in o[23])
+check("std program lists a directory", "file 18 HELLO.TXT" in o[25] and "entries" in o[25])
+check("std program asks for file sizes", "hello.txt is 18 bytes" in o[26] and "No such file" in o[27])
 check("Rust std program with musl", "sum 55" in o[24] and '["musl.elf", "a", "b"]' in o[24])
 check("large answer over TCP", bool(size) and int(size.group(1)) >= 60000)
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])

@@ -38,6 +38,25 @@ const OPEN_LIMIT: usize = 16;
 pub enum Request {
     Load(String),
     Store(String, Vec<u8>),
+    /// A directory: the answer is made by `encode_listing`.
+    List(String),
+}
+
+/// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
+pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for e in entries.iter().take(100_000) {
+        out.push(match e.kind {
+            crate::fs::Kind::Directory => b'd',
+            crate::fs::Kind::Symlink(_) => b'l',
+            crate::fs::Kind::File => b'f',
+        });
+        out.extend_from_slice(&e.size.to_le_bytes());
+        let name = &e.name.as_bytes()[..e.name.len().min(255)];
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(name);
+    }
+    out
 }
 
 /// The loaded data (empty after storing) or an error.
@@ -48,6 +67,7 @@ struct OpenFile {
     data: Vec<u8>,
     at: usize,
     writing: bool,
+    dir: bool, // `data` is a listing, read with getdents
 }
 
 const PRESENT: u64 = 1;
@@ -319,6 +339,26 @@ impl Process {
         if free >= OPEN_LIMIT {
             return EMFILE;
         }
+        if flags & 0o200000 != 0 {
+            // O_DIRECTORY: the listing, with . and .. first
+            if flags & 3 != 0 {
+                return EINVAL;
+            }
+            let Ok(listing) = self.list(&path) else { return ENOENT };
+            let mut data = Vec::new();
+            for dot in ["..", "."] {
+                data.extend_from_slice(&[b'd', 0, 0, 0, 0, 0, 0, 0, 0, dot.len() as u8, 0]);
+                data.extend_from_slice(dot.as_bytes());
+            }
+            for (name, kind, size) in &listing {
+                data.push(*kind);
+                data.extend_from_slice(&size.to_le_bytes());
+                data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                data.extend_from_slice(name.as_bytes());
+            }
+            let file = Some(OpenFile { path, data, at: 0, writing: false, dir: true });
+            return self.add_file(file, free);
+        }
         // reading, or replacing a whole file (O_WRONLY | O_TRUNC)
         let writing = match flags & 3 {
             0 => false,
@@ -335,13 +375,94 @@ impl Process {
                 Err(_) => return EIO,
             }
         };
-        let file = Some(OpenFile { path, data, at: 0, writing });
+        self.add_file(Some(OpenFile { path, data, at: 0, writing, dir: false }), free)
+    }
+
+    fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
         if free == self.files.len() {
             self.files.push(file);
         } else {
             self.files[free] = file;
         }
         free as i64 + 3
+    }
+
+    /// A directory's entries: (name, kind, size). Err is a system call error number.
+    fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
+        let data = match self.ask(Request::List(path.into())) {
+            Ok(data) => data,
+            Err("not found") => return Err(ENOENT),
+            Err(_) => return Err(EIO),
+        };
+        let (mut entries, mut at) = (Vec::new(), 0);
+        while at + 11 <= data.len() {
+            let length = u16::from_le_bytes([data[at + 9], data[at + 10]]) as usize;
+            let name = data.get(at + 11..at + 11 + length).ok_or(EIO)?;
+            entries.push((String::from_utf8_lossy(name).into_owned(), data[at], u64::from_le_bytes(data[at + 1..at + 9].try_into().unwrap())));
+            at += 11 + length;
+        }
+        Ok(entries)
+    }
+
+    /// What `path` is, by looking in its directory: (kind, size).
+    fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
+        let trimmed = path.trim_end_matches('/');
+        let (parent, name) = match trimmed.rsplit_once('/') {
+            Some(("", name)) => ("/", name),
+            Some(split) => split,
+            None => (".", trimmed),
+        };
+        if name.is_empty() || name == "." || name == ".." {
+            return self.list(if name == ".." { path } else { parent }).map(|_| (b'd', 0));
+        }
+        let entries = self.list(parent)?;
+        // exact match first; the Windows filesystems ignore case, so DerpOS does too if nothing else fits
+        let found = entries.iter().position(|e| e.0 == name).or_else(|| entries.iter().position(|e| e.0.eq_ignore_ascii_case(name)));
+        found.map(|i| (entries[i].1, entries[i].2)).ok_or(ENOENT)
+    }
+
+    /// `getdents64`: whole entries that fit, as Linux lays them out.
+    fn getdents(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        let length = length.min(1 << 16) as usize;
+        if !self.accessible(address, length as u64, true) {
+            return EFAULT;
+        }
+        let Some(file) = self.file(descriptor).filter(|f| f.dir) else { return EBADF };
+        let mut out: Vec<u8> = Vec::new();
+        while file.at + 11 <= file.data.len() {
+            let name_length = u16::from_le_bytes([file.data[file.at + 9], file.data[file.at + 10]]) as usize;
+            let name = &file.data[file.at + 11..file.at + 11 + name_length];
+            let record = (19 + name_length + 1).div_ceil(8) * 8;
+            if out.len() + record > length {
+                if out.is_empty() {
+                    return EINVAL;
+                }
+                break;
+            }
+            let start = out.len();
+            out.resize(start + record, 0);
+            out[start..start + 8].copy_from_slice(&(file.at as u64 + 2).to_le_bytes()); // inode: any number
+            out[start + 8..start + 16].copy_from_slice(&((file.at + 11 + name_length) as u64).to_le_bytes());
+            out[start + 16..start + 18].copy_from_slice(&(record as u16).to_le_bytes());
+            out[start + 18] = match file.data[file.at] {
+                b'd' => 4,
+                b'l' => 10,
+                _ => 8,
+            };
+            out[start + 19..start + 19 + name_length].copy_from_slice(name);
+            file.at += 11 + name_length;
+        }
+        unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), address as *mut u8, out.len()) }
+        out.len() as i64
+    }
+
+    /// stat, lstat and newfstatat with a path.
+    fn stat_path(&mut self, path: u64, address: u64) -> i64 {
+        let Some(path) = self.path(path) else { return EFAULT };
+        match self.lookup(&path) {
+            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100644 }, size),
+            Err(e) => e,
+        }
     }
 
     fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
@@ -437,10 +558,14 @@ impl Process {
         let (mode, size) = if descriptor <= 2 {
             (0o020620u32, 0u64) // a terminal
         } else if let Some(file) = self.file(descriptor) {
-            (0o100644, file.data.len() as u64)
+            if file.dir { (0o040755, 0) } else { (0o100644, file.data.len() as u64) }
         } else {
             return EBADF;
         };
+        self.fill_stat(address, mode, size)
+    }
+
+    fn fill_stat(&mut self, address: u64, mode: u32, size: u64) -> i64 {
         if !self.accessible(address, 144, true) {
             return EFAULT;
         }
@@ -677,7 +802,16 @@ pub fn syscall(frame: &mut Frame) -> bool {
         5 => process.fstat(a, b),
         // newfstatat on an open descriptor (empty path); other paths are not supported
         262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => process.fstat(a, c),
-        4 | 6 | 21 | 89 | 262 => ENOENT,
+        // stat, lstat, newfstatat with a path, access
+        4 | 6 => process.stat_path(a, b),
+        262 => process.stat_path(b, c),
+        21 => match process.path(a).map(|p| process.lookup(&p)) {
+            Some(Ok(_)) => 0,
+            Some(Err(e)) => e,
+            None => EFAULT,
+        },
+        89 => ENOENT,
+        217 => process.getdents(a, b, c),
         19 => process.vectored(false, a, b, c),
         20 => process.vectored(true, a, b, c),
         // poll: standard descriptors and open files are ready
