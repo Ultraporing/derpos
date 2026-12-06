@@ -447,7 +447,8 @@ jobs:
             'cmd:mount d0p1 -w' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' \
             'cmd:run winstd.exe a b' 'expect:Hello from Rust std on Windows, sum 55, args ["A", "B"]' \
             'cmd:run winstd.exe size HELLO.TXT' 'expect:HELLO.TXT is 18 bytes' \
-            'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \n            'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000'
+            'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \
+            'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000'
 
   ntfs-chkdsk:
     needs: ntfs-write
