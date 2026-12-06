@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- X.509 certificates: parser, chain check up to trusted roots (RSA and ECDSA P-256/P-384, validity, CA flag, host names with wildcards); ECDSA P-384 and RSA-PSS with SHA-384; tested with OpenSSL-made chains
 - Signature checks for TLS certificates: big integers, RSA (PKCS#1 v1.5 and PSS), ECDSA P-256, SHA-384, a DER reader; tested with OpenSSL signatures
 - Crypto for TLS 1.3 (no https yet): HKDF, ChaCha20-Poly1305, X25519, checked with the RFC test vectors by `selftest`
 - System calls return with sysret instead of iretq (not for frames of interrupts, threads started by fork, or odd return addresses)

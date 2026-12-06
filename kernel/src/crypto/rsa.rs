@@ -2,7 +2,7 @@
 //! Only public key operations; the numbers are public.
 
 use super::bignum::Field;
-use super::sha256::sha256;
+use super::hash::Hash;
 use alloc::vec::Vec;
 
 /// DigestInfo prefixes of the hash functions certificates use.
@@ -40,21 +40,25 @@ pub fn verify_pkcs1(modulus: &[u8], exponent: &[u8], prefix: &[u8], digest: &[u8
     em == expected
 }
 
-fn mgf1_sha256(seed: &[u8], length: usize) -> Vec<u8> {
+fn mgf1(hash: Hash, seed: &[u8], length: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut counter = 0u32;
     while out.len() < length {
         let mut block = seed.to_vec();
         block.extend_from_slice(&counter.to_be_bytes());
-        out.extend_from_slice(&sha256(&block));
+        out.extend_from_slice(&hash.digest(&block));
         counter += 1;
     }
     out.truncate(length);
     out
 }
 
-/// RSASSA-PSS with SHA-256, MGF1-SHA256 and a 32-byte salt, over a message hash.
-pub fn verify_pss_sha256(modulus: &[u8], exponent: &[u8], message_hash: &[u8; 32], signature: &[u8]) -> bool {
+/// RSASSA-PSS with MGF1 of the same hash and a salt as long as the hash, over a message hash.
+pub fn verify_pss(hash: Hash, modulus: &[u8], exponent: &[u8], message_hash: &[u8], signature: &[u8]) -> bool {
+    let h_len = hash.len();
+    if message_hash.len() != h_len {
+        return false;
+    }
     let Some((full, bits)) = public_operation(modulus, exponent, signature) else { return false };
     let em_bits = bits - 1;
     let em_len = em_bits.div_ceil(8);
@@ -62,26 +66,25 @@ pub fn verify_pss_sha256(modulus: &[u8], exponent: &[u8], message_hash: &[u8; 32
         return false;
     }
     let em = &full[full.len() - em_len..];
-    const HASH: usize = 32;
-    if em_len < HASH + HASH + 2 || em[em_len - 1] != 0xBC {
+    if em_len < 2 * h_len + 2 || em[em_len - 1] != 0xBC {
         return false;
     }
-    let (masked, rest) = em.split_at(em_len - HASH - 1);
-    let h = &rest[..HASH];
+    let (masked, rest) = em.split_at(em_len - h_len - 1);
+    let h = &rest[..h_len];
     let unused = 8 * em_len - em_bits;
     if unused > 0 && masked[0] >> (8 - unused) != 0 {
         return false;
     }
-    let mut db: Vec<u8> = masked.iter().zip(mgf1_sha256(h, masked.len())).map(|(a, b)| a ^ b).collect();
+    let mut db: Vec<u8> = masked.iter().zip(mgf1(hash, h, masked.len())).map(|(a, b)| a ^ b).collect();
     if unused > 0 {
         db[0] &= 0xFF >> unused;
     }
-    let split = db.len() - HASH - 1;
+    let split = db.len() - h_len - 1;
     if db[..split].iter().any(|&b| b != 0) || db[split] != 1 {
         return false;
     }
     let mut m = alloc::vec![0u8; 8];
     m.extend_from_slice(message_hash);
     m.extend_from_slice(&db[split + 1..]);
-    sha256(&m) == h
+    hash.digest(&m) == h
 }

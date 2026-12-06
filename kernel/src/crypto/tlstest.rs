@@ -5,7 +5,9 @@ use super::hkdf::{hkdf_expand, hkdf_extract};
 use super::hmac::hmac_sha256;
 use super::sha256::{Sha256, sha256};
 use super::sha512::sha384;
-use super::{p256, rsa, vectors};
+use super::ecdsa::{self, Curve};
+use super::hash::Hash;
+use super::{rsa, vectors, x509};
 use super::x25519::{x25519, x25519_public};
 use alloc::vec::Vec;
 
@@ -85,30 +87,77 @@ pub fn run() -> Vec<(&'static str, bool)> {
     let (point, sig256, sig384) = (hex(vectors::EC_PUBLIC), hex(vectors::EC_SIG_SHA256), hex(vectors::EC_SIG_SHA384));
     results.push((
         "ECDSA P-256 with SHA-256 and SHA-384 (OpenSSL signatures)",
-        p256::verify(&point, &digest, &sig256) && p256::verify(&point, &digest384, &sig384),
+        ecdsa::verify(Curve::P256, &point, &digest, &sig256) && ecdsa::verify(Curve::P256, &point, &digest384, &sig384),
     ));
     results.push((
         "ECDSA rejects a changed message, a changed signature and another key",
-        !p256::verify(&point, &sha256(&bad), &sig256) && {
+        !ecdsa::verify(Curve::P256, &point, &sha256(&bad), &sig256) && {
             let mut broken = sig256.clone();
             broken[10] ^= 1;
-            !p256::verify(&point, &digest, &broken)
+            !ecdsa::verify(Curve::P256, &point, &digest, &broken)
         } && {
             let mut other = point.clone();
             other[40] ^= 1;
-            !p256::verify(&other, &digest, &sig256)
+            !ecdsa::verify(Curve::P256, &other, &digest, &sig256)
         },
     ));
     let (modulus, pkcs1, pss) = (hex(vectors::RSA_MODULUS), hex(vectors::RSA_PKCS1_SHA256), hex(vectors::RSA_PSS_SHA256));
     let e = [1, 0, 1];
     results.push(("RSA PKCS#1 v1.5 with SHA-256 (OpenSSL signature)", rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &digest, &pkcs1)));
-    results.push(("RSA-PSS with SHA-256 (OpenSSL signature)", rsa::verify_pss_sha256(&modulus, &e, &digest, &pss)));
+    results.push(("RSA-PSS with SHA-256 (OpenSSL signature)", rsa::verify_pss(Hash::Sha256, &modulus, &e, &digest, &pss)));
     results.push((
         "RSA rejects a changed message and mixed up schemes",
         !rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &sha256(&bad), &pkcs1)
-            && !rsa::verify_pss_sha256(&modulus, &e, &sha256(&bad), &pss)
+            && !rsa::verify_pss(Hash::Sha256, &modulus, &e, &sha256(&bad), &pss)
             && !rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &digest, &pss)
-            && !rsa::verify_pss_sha256(&modulus, &e, &digest, &pkcs1),
+            && !rsa::verify_pss(Hash::Sha256, &modulus, &e, &digest, &pkcs1),
+    ));
+    let digest384 = sha384(&message);
+    results.push((
+        "ECDSA P-384 with SHA-384 (OpenSSL signature)",
+        ecdsa::verify(Curve::P384, &hex(vectors::EC384_PUBLIC), &digest384, &hex(vectors::EC384_SIG_SHA384)),
+    ));
+    results.push((
+        "RSA-PSS with SHA-384 (OpenSSL signature)",
+        rsa::verify_pss(Hash::Sha384, &hex(vectors::RSA2_MODULUS), &e, &digest384, &hex(vectors::RSA2_PSS_SHA384)),
+    ));
+    let der = |name: &str| hex(name);
+    let (root1, inter1, leaf1) = (der(vectors::ROOT1_DER), der(vectors::INTER1_DER), der(vectors::LEAF1_DER));
+    let (root2, leaf2, root3, leaf3) = (der(vectors::ROOT2_DER), der(vectors::LEAF2_DER), der(vectors::ROOT3_DER), der(vectors::LEAF3_DER));
+    let short = der(vectors::LEAF1_SHORT_DER);
+    let now = vectors::CERT_TIME;
+    let check = |chain: &[&[u8]], host: &str, now: u64, roots: &[&[u8]]| x509::verify_chain(chain, host, now, roots);
+    results.push((
+        "certificates: EC chain with an intermediate, RSA chain, P-384 chain",
+        check(&[&leaf1, &inter1], "test.derpos", now, &[&root1]).is_ok()
+            && check(&[&leaf2], "test.derpos", now, &[&root2]).is_ok()
+            && check(&[&leaf3], "test.derpos", now, &[&root3]).is_ok()
+            && check(&[&leaf1, &inter1, &root1], "test.derpos", now, &[&root1]).is_ok(),
+    ));
+    results.push((
+        "certificates: host names and wildcards",
+        check(&[&leaf1, &inter1], "a.wild.derpos", now, &[&root1]).is_ok()
+            && check(&[&leaf1, &inter1], "TEST.DERPOS", now, &[&root1]).is_ok()
+            && check(&[&leaf1, &inter1], "wild.derpos", now, &[&root1]).is_err()
+            && check(&[&leaf1, &inter1], "a.b.wild.derpos", now, &[&root1]).is_err()
+            && check(&[&leaf1, &inter1], "evil.derpos", now, &[&root1]).is_err(),
+    ));
+    results.push((
+        "certificates: unknown root, missing intermediate, wrong chain, expiry",
+        check(&[&leaf1, &inter1], "test.derpos", now, &[&root2]).is_err()
+            && check(&[&leaf1], "test.derpos", now, &[&root1]).is_err()
+            && check(&[&leaf2, &inter1], "test.derpos", now, &[&root1]).is_err()
+            && check(&[&leaf1, &inter1], "test.derpos", now + 100 * 366 * 86400, &[&root1]).is_err()
+            && check(&[&short, &inter1], "test.derpos", now, &[&root1]).is_ok()
+            && check(&[&short, &inter1], "test.derpos", now + 2 * 86400, &[&root1]).is_err(),
+    ));
+    let mut damaged = leaf1.clone();
+    let last = damaged.len() - 5;
+    damaged[last] ^= 1;
+    results.push((
+        "certificates: a changed byte and truncations are rejected",
+        check(&[&damaged, &inter1], "test.derpos", now, &[&root1]).is_err()
+            && (0..leaf1.len()).step_by(7).all(|n| check(&[&leaf1[..n], &inter1], "test.derpos", now, &[&root1]).is_err()),
     ));
     results
 }
