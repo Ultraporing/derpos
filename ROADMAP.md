@@ -18,7 +18,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | Own page tables and stack, heap over all RAM | done (up to 16 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | one connection, stop and wait; no TLS; only the QEMU card |
-| User mode, system calls, ELF loader | first step: static PIE programs, a few Linux system calls |
+| User mode, system calls, ELF loader | static PIE programs, about 40 Linux system calls; no real libc tried yet |
 | All CPU cores, kernel threads | done (up to 8 CPUs) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |

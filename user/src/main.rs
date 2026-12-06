@@ -12,6 +12,15 @@ const OPEN: u64 = 2;
 const CLOSE: u64 = 3;
 const LSEEK: u64 = 8;
 const MMAP: u64 = 9;
+const FSTAT: u64 = 5;
+const POLL: u64 = 7;
+const MPROTECT: u64 = 10;
+const BRK: u64 = 12;
+const IOCTL: u64 = 16;
+const WRITEV: u64 = 20;
+const UNAME: u64 = 63;
+const CLOCK_GETTIME: u64 = 228;
+const GETRANDOM: u64 = 318;
 const NANOSLEEP: u64 = 35;
 const GETPID: u64 = 39;
 const EXIT_GROUP: u64 = 231;
@@ -234,6 +243,45 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             let ok = written && file >= 0 && seek(file, -9, 2) == 2
                 && syscall(READ, file as u64, data.as_mut_ptr() as u64, 32, 0, 0, 0) == 9 && &data[..9] == b"ab456789!";
             print(if ok { "seek OK\n" } else { "seek BROKEN\n" });
+            exit(0)
+        }
+        b"libc" => {
+            // what a C library asks for at start-up and in everyday use
+            let mut ok = true;
+            let mut check = |name: &str, good: bool| {
+                if !good {
+                    print("libc check failed: ");
+                    print(name);
+                    print("\n");
+                    ok = false;
+                }
+            };
+            let first = syscall(BRK, 0, 0, 0, 0, 0, 0) as u64;
+            let grown = syscall(BRK, first + 20000, 0, 0, 0, 0, 0) as u64;
+            check("brk", first != 0 && grown == first + 20000);
+            if grown == first + 20000 {
+                unsafe {
+                    *(first as *mut u8) = 7;
+                    *((first + 19999) as *mut u8) = 9;
+                    check("brk memory", *(first as *const u8) == 7 && *((first + 19999) as *const u8) == 9);
+                }
+            }
+            let parts = [(b"vec".as_ptr() as u64, 3u64), (b"tored\n".as_ptr() as u64, 6)];
+            check("writev", syscall(WRITEV, 1, parts.as_ptr() as u64, 2, 0, 0, 0) == 9);
+            let mut stat = [0u8; 144];
+            check("fstat", syscall(FSTAT, 1, stat.as_mut_ptr() as u64, 0, 0, 0, 0) == 0 && stat[24..28] != [0; 4]);
+            let mut name = [0u8; 390];
+            check("uname", syscall(UNAME, name.as_mut_ptr() as u64, 0, 0, 0, 0, 0) == 0 && name[0] != 0 && name[65 * 4] == b'x');
+            let mut time = [0u64; 2];
+            check("clock_gettime", syscall(CLOCK_GETTIME, 0, time.as_mut_ptr() as u64, 0, 0, 0, 0) == 0 && time[0] > 1_600_000_000);
+            let mut random = [0u8; 32];
+            check("getrandom", syscall(GETRANDOM, random.as_mut_ptr() as u64, 32, 0, 0, 0, 0) == 32 && random != [0; 32]);
+            check("ioctl on a pipe or terminal", syscall(IOCTL, 1, 0x5401, 0, 0, 0, 0) != 0 - 14);
+            check("mprotect", syscall(MPROTECT, first, 4096, 3, 0, 0, 0) == 0);
+            let mut poll = [1u64 << 32 | 1, 0]; // descriptor 1, POLLOUT is 4: events in the upper half below
+            poll[0] = 1 | 4 << 32;
+            check("poll", syscall(POLL, poll.as_mut_ptr() as u64, 1, 0, 0, 0, 0) == 1);
+            print(if ok { "libc OK\n" } else { "libc BROKEN\n" });
             exit(0)
         }
         _ => print("unknown mode\n"),

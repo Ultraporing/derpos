@@ -32,6 +32,7 @@ jobs:
           $demo copy in.txt out.txt | grep copied
           $demo cat out.txt | grep "file contents"
           $demo seek seek.txt | grep "seek OK"
+          $demo libc | grep "libc OK"
           printf 'typed\n' | $demo echo | grep "got: typed"
   macos-reference:
     # macOS minutes cost the most: only for the branches that matter
