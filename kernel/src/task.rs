@@ -34,6 +34,7 @@ struct Thread {
     idle: bool,
     stack: usize, // top; 0 for stacks that were not allocated here
     user: Option<Box<User>>,
+    key: usize, // what it sleeps for (see `wait`); 0: only the time
 }
 
 /// What a user mode thread has in addition.
@@ -152,7 +153,7 @@ fn first_frame(stack: usize, entry: u64, argument: u64) -> usize {
 }
 
 fn thread(state: State, running: bool, pin: Option<usize>, idle: bool) -> Thread {
-    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0, user: None }
+    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0, user: None, key: 0 }
 }
 
 /// Turns the caller into the first thread, pinned to the boot CPU, which also
@@ -266,15 +267,40 @@ pub fn yield_now() {
 
 /// Blocks the calling thread for at least `ticks` timer ticks.
 pub fn sleep(ticks: u64) {
+    wait(0, ticks)
+}
+
+/// Blocks the calling thread until `wake(key)` or, at the latest, for `ticks`
+/// timer ticks (a tick is 10 ms). The caller checks its condition again after
+/// returning; a wake-up that comes just before the call is not lost for long.
+pub fn wait(key: usize, ticks: u64) {
     {
         let mut s = SCHEDULER.lock();
         if s.cpus > 0 {
             let cpu = this_cpu(&s);
             let current = s.current[cpu];
             s.threads[current].state = State::Sleeping(cpu::ticks() + ticks);
+            s.threads[current].key = key;
         }
     }
     yield_now();
+}
+
+/// Makes the threads waiting for `key` runnable, and wakes idle CPUs for them.
+pub fn wake(key: usize) {
+    let mut woken = false;
+    let idle_cpu = {
+        let mut s = SCHEDULER.lock();
+        for t in s.threads.iter_mut().filter(|t| t.key == key && matches!(t.state, State::Sleeping(_))) {
+            t.state = State::Ready;
+            t.key = 0;
+            woken = true;
+        }
+        s.cpus > 1 && (0..s.cpus).any(|c| s.current[c] == s.idle[c])
+    };
+    if woken && idle_cpu {
+        cpu::wake_others();
+    }
 }
 
 pub struct Handle(Arc<AtomicBool>);
