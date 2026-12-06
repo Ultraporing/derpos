@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- GUI terminal: command history with Up and Down (shared with text mode)
+
 ## 0.9.0
 - Sound: Intel HD Audio driver, `sound`, `beep`, `play` (WAV)
 - Shell: `date`
