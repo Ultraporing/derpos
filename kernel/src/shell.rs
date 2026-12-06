@@ -9,12 +9,13 @@ use crate::files::Files;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-fn read_char() -> char {
+fn read_char(files: &mut Files) -> char {
     loop {
         if let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
             return c;
         }
-        task::sleep(1);
+        serve_background(files);
+        task::wait(process::background_key(), 1);
     }
 }
 
@@ -52,12 +53,12 @@ pub fn replace_line(line: &mut String, new: &str) {
     }
 }
 
-fn read_line() -> String {
+fn read_line(files: &mut Files) -> String {
     let mut line = String::new();
     // while browsing the history: the number of steps back
     let mut back = 0;
     loop {
-        match read_char() {
+        match read_char(files) {
             text::UP => {
                 if let Some(old) = recall(back + 1) {
                     back += 1;
@@ -142,42 +143,7 @@ fn threadtest() {
     );
 }
 
-/// The connection of one web request: plain or inside TLS.
-enum Link {
-    Plain(net::Socket),
-    Tls(crate::tls::Session),
-}
-
-impl Link {
-    fn open(secure: bool, name: &str, ip: net::Ip, port: u16) -> Result<Link, String> {
-        if secure {
-            crate::tls::connect(name, ip, port).map(Link::Tls)
-        } else {
-            net::tcp_connect(ip, port).map(Link::Plain).map_err(String::from)
-        }
-    }
-
-    fn send(&mut self, data: &[u8]) -> Result<(), String> {
-        match self {
-            Link::Plain(socket) => net::tcp_send(*socket, data).map_err(String::from),
-            Link::Tls(session) => session.send(data),
-        }
-    }
-
-    fn receive(&mut self) -> Result<Option<Vec<u8>>, String> {
-        match self {
-            Link::Plain(socket) => net::tcp_receive(*socket, 5000).map_err(String::from),
-            Link::Tls(session) => session.receive(5000),
-        }
-    }
-
-    fn close(self) {
-        match self {
-            Link::Plain(socket) => net::tcp_close(socket),
-            Link::Tls(session) => session.close(),
-        }
-    }
-}
+use crate::web::Link;
 
 /// `http` and `https <[name@]host[:port]> [path]`: one request, the answer printed.
 /// With `name@address` the connection goes to the address and the certificate must be for the name.
@@ -273,6 +239,30 @@ Connection: close
     }
 }
 
+/// `fetch <url> [file]`: downloads a file over http or https into a file.
+fn fetch(args: &str, files: &mut Files) {
+    let mut words = args.split_whitespace();
+    let Some(address) = words.next() else {
+        println!("usage: fetch <http(s)://host/path> [file]");
+        return;
+    };
+    let name = match words.next() {
+        Some(n) => String::from(n),
+        None => {
+            let last = address.split('#').next().unwrap_or("").split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("");
+            if last.is_empty() || last.contains(':') { String::from("index.html") } else { String::from(last) }
+        }
+    };
+    println!("fetching {address} ...");
+    match crate::web::fetch(address, 64 << 20) {
+        Ok(data) => match files.write(&name, &data) {
+            Ok(()) => println!("{} bytes saved to {name}", data.len()),
+            Err(e) => println!("fetch: got {} bytes but cannot save them: {e}", data.len()),
+        },
+        Err(e) => println!("fetch: {e}"),
+    }
+}
+
 /// `ping <a.b.c.d>`: four echo requests.
 fn ping(args: &str) {
     let name = args.trim();
@@ -303,6 +293,23 @@ fn ping(args: &str) {
 
 /// `run <file> [arguments]`: a program in user mode, with the keyboard as its
 /// input (not inside the desktop, which needs the keyboard itself).
+/// Answers one file request of a program.
+fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
+    match request {
+        process::Request::Load(path) => files.read(&path),
+        process::Request::List(path) => files.list(&path).map(|entries| process::encode_listing(&entries)),
+        process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
+    }
+}
+
+/// Serves the file requests of programs running in the background.
+pub fn serve_background(files: &mut Files) {
+    while let Some((id, request)) = process::next_background_request() {
+        let response = serve_request(files, request);
+        process::answer_background(id, response);
+    }
+}
+
 fn run_program(args: &str, files: &mut Files) {
     let words: Vec<&str> = args.split_whitespace().collect();
     let Some(&path) = words.first() else {
@@ -310,12 +317,19 @@ fn run_program(args: &str, files: &mut Files) {
         return;
     };
     let foreground = !console::capturing();
+    if words.last() == Some(&"&") {
+        let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
+        match files.read(path) {
+            Ok(file) => match process::start_background(path, file, arguments) {
+                Ok(id) => println!("[{id}] started {path}"),
+                Err(e) => println!("error: {e}"),
+            },
+            Err(e) => println!("error: {e}"),
+        }
+        return;
+    }
     let result = files.read(path).map_err(String::from).and_then(|file| {
-        let serve = |request| match request {
-            process::Request::Load(path) => files.read(&path),
-            process::Request::List(path) => files.list(&path).map(|entries| process::encode_listing(&entries)),
-            process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
-        };
+        let serve = |request| serve_request(files, request);
         let keys = foreground.then_some(|| keyboard::get().or_else(usb::get_char).or_else(serial::get));
         process::run(&file, &words, serve, keys)
     });
@@ -352,23 +366,199 @@ net       network card and address
 ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page
 https <[name@]host[:port]> [path]  the same over TLS 1.3, the certificate is checked
+fetch <url> [file]  download over http or https into a file (follows redirects)
+set [NAME=value], unset NAME  shell variables, used as $NAME or ${NAME}
+source <file>  run the lines of a file as commands (# comments)
+cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
 sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
-run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
+run <file> [args]  start a program (Esc kills it, Ctrl+D ends input); with & at the end it runs in the background
+ps, kill <number>  programs in the background (their files are served at the prompt)
 ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
+find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>
 selftest  check checksum, compression and TLS crypto code";
 
+static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
+static SCRIPT_DEPTH: AtomicU64 = AtomicU64::new(0);
+
+/// Replaces `$NAME` and `${NAME}` by the variable's value (nothing if unset).
+fn expand(line: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '$' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let braced = chars.get(i + 1) == Some(&'{');
+        let start = i + 1 + braced as usize;
+        let mut end = start;
+        while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
+            end += 1;
+        }
+        let name: String = chars[start..end].iter().collect();
+        if name.is_empty() || (braced && chars.get(end) != Some(&'}')) {
+            out.push('$');
+            i += 1;
+            continue;
+        }
+        if let Some((_, value)) = VARIABLES.lock().iter().find(|(n, _)| *n == name) {
+            out.push_str(value);
+        }
+        i = end + braced as usize;
+    }
+    out
+}
+
+/// `set`, `set NAME=value`, `unset NAME`.
+fn set_variable(args: &str) {
+    let args = args.trim();
+    if args.is_empty() {
+        for (name, value) in VARIABLES.lock().iter() {
+            println!("{name}={value}");
+        }
+        return;
+    }
+    let Some((name, value)) = args.split_once('=') else {
+        println!("usage: set NAME=value");
+        return;
+    };
+    let (name, value) = (name.trim(), value.trim().trim_matches('"'));
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        println!("set: a name has letters, digits and _");
+        return;
+    }
+    let mut variables = VARIABLES.lock();
+    if let Some(entry) = variables.iter_mut().find(|(n, _)| n == name) {
+        entry.1 = String::from(value);
+    } else if variables.len() < 128 {
+        variables.push((String::from(name), String::from(value)));
+    } else {
+        println!("set: too many variables");
+    }
+}
+
+/// `source <file>`: runs the lines of a file as commands; `#` starts a comment line.
+fn source(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    let path = args.trim().trim_matches('"');
+    if path.is_empty() {
+        println!("usage: source <file>");
+        return;
+    }
+    if SCRIPT_DEPTH.fetch_add(1, Ordering::Relaxed) >= 8 {
+        SCRIPT_DEPTH.fetch_sub(1, Ordering::Relaxed);
+        println!("source: scripts nested too deeply");
+        return;
+    }
+    match files.read(path) {
+        Ok(data) => {
+            let text = String::from_utf8_lossy(&data).into_owned();
+            for line in text.lines() {
+                let line = line.trim();
+                if !line.is_empty() && !line.starts_with('#') {
+                    execute(line, runtime, files);
+                }
+            }
+        }
+        Err(e) => println!("source: {e}"),
+    }
+    SCRIPT_DEPTH.fetch_sub(1, Ordering::Relaxed);
+}
+
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    let expanded;
+    let line = if line.contains('$') {
+        expanded = expand(line);
+        expanded.as_str()
+    } else {
+        line
+    };
+    let segments = crate::pipe::split_pipeline(line);
+    let last_has_redirect = crate::pipe::split_redirect(segments[segments.len() - 1]).1.is_some();
+    let first = segments[0].trim_start().split(' ').next().unwrap_or("");
+    if segments.len() == 1 && !last_has_redirect && !matches!(first, "grep" | "sort" | "uniq" | "rev") {
+        return execute_one(line, runtime, files);
+    }
+    let mut input = String::new();
+    for (n, segment) in segments.iter().enumerate() {
+        let (command_line, redirect) = if n + 1 == segments.len() { crate::pipe::split_redirect(segment) } else { (*segment, None) };
+        let command_line = command_line.trim();
+        let (command, args) = command_line.split_once(' ').unwrap_or((command_line, ""));
+        let (collect, mut tee) = (n + 1 < segments.len() || redirect.is_some() || command == "tee", None);
+        if n > 0 && !crate::pipe::is_filter(command) {
+            println!("{command}: cannot read from a pipe (use grep, sort, uniq, wc, head, tail, cat, rev, tee)");
+            return;
+        }
+        if collect {
+            console::redirect_start();
+        }
+        let mut output = String::new();
+        if n == 0 && !matches!(command, "grep" | "sort" | "uniq" | "rev") {
+            execute_one(command_line, runtime, files);
+        } else {
+            let mut read = |name: &str| files.read(name).map(|d| String::from_utf8_lossy(&d).into_owned());
+            match crate::pipe::filter(command, args, &input, &mut read, &mut tee) {
+                Ok(text) => print!("{text}"),
+                Err(e) => println!("{command}: {e}"),
+            }
+        }
+        if collect {
+            output = console::redirect_end();
+        }
+        if let Some(name) = tee {
+            if let Err(e) = files.write(&name, output.as_bytes()) {
+                println!("tee: {e}");
+            }
+        }
+        match redirect {
+            Some((append, file)) if !file.is_empty() => {
+                let mut data = if append { files.read(file).unwrap_or_default() } else { Vec::new() };
+                data.extend_from_slice(output.as_bytes());
+                match files.write(file, &data) {
+                    Ok(()) => {}
+                    Err(e) => println!("redirect: {e}"),
+                }
+            }
+            Some(_) => println!("redirect: a file name is missing"),
+            None => {}
+        }
+        input = output;
+    }
+}
+
+fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
     match command {
         "" => {}
         "gui" => gui::run(runtime, files),
         "selftest" => selftest(),
+        "set" => set_variable(args),
+        "ps" | "jobs" => {
+            let list = process::job_list();
+            if list.is_empty() {
+                println!("no programs in the background (run <file> &)");
+            }
+            list.iter().for_each(|l| println!("{l}"));
+        }
+        "kill" => match args.trim().trim_start_matches('%').parse::<u32>() {
+            Ok(id) => match process::kill_job(id) {
+                Ok(()) => println!("[{id}] asked to end"),
+                Err(e) => println!("kill: {e}"),
+            },
+            Err(_) => println!("usage: kill <number from ps>"),
+        },
+        "unset" => {
+            let name = args.trim();
+            VARIABLES.lock().retain(|(n, _)| n != name);
+        }
+        "source" => source(args, runtime, files),
         "lsusb" => usb::list(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),
@@ -396,6 +586,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         },
         "http" => http(args, false),
         "https" => http(args, true),
+        "fetch" => fetch(args, files),
         "twoconn" => two_connections(args),
         "trust" => match args.trim() {
             "" => println!("{} trusted root certificates (built in and added)", crate::tls::root_count()),
@@ -466,7 +657,7 @@ pub fn run(runtime: &efi::RuntimeServices) -> ! {
         console::set_color(LIGHT_GREEN, BLACK);
         print!("derp> ");
         console::set_color(LIGHT_GREY, BLACK);
-        let line = read_line();
+        let line = read_line(&mut files);
         execute(&line, runtime, &mut files);
     }
 }

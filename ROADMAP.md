@@ -28,13 +28,14 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write (no journaling), checked with `e2fsck` |
 | NTFS | read; overwrite, create and delete files and folders, growing allowed. CI checks the result with chkdsk. Next: bigger directories, journal |
+| APFS, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS, btrfs and HFS+ are read-only supported) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## Next
 1. More system calls (files, memory), kernel moved to the high half so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser, text editor);
-   open: resizing the terminal, several terminals, drag and drop
+   open: one command at a time for all terminals (background programs print to their own terminal)
 
 ## Interop with installed operating systems
 - **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux

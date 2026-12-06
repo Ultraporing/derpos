@@ -208,12 +208,12 @@ check("threads on all CPUs", "threadtest: OK" in o[1] and "4 CPU(s) used" in o[1
 text = "€ éà ΔЖ 中文 é \U0001f600"
 o = boot([], [f"echo {text}",
               b"echo a\xffb\xe2\x82",  # invalid byte, truncated sequence before Enter
-              b"echo \xc0\xaf|\xed\xa0\x80|\xf4\x90\x80\x80",  # overlong, surrogate, too large
+              b"echo \xc0\xaf/\xed\xa0\x80/\xf4\x90\x80\x80",  # overlong, surrogate, too large
               "echo x中\x7f\x7fy", "echo xé\x7fy", "echo " + "中" * 90 + ".", "echo ok"])
 check("UTF-8 echo", o[0].count(text) == 2)
 check("invalid UTF-8 shows U+FFFD", "\na�b�\n" in o[1])
 check("overlong, surrogate and too large are rejected",
-      "\n" + "�" * 2 + "|" + "�" * 3 + "|" + "�" * 4 + "\n" in o[2])
+      "\n" + "�" * 2 + "/" + "�" * 3 + "/" + "�" * 4 + "\n" in o[2])
 # DEL removes the wide character (two columns), the next one the space or x before it
 check("backspace over a wide character", "x中" + "\b \b" * 3 + "y\ny\n" in o[3])
 check("backspace over a combining mark", "xé\b \by\nxy\n" in o[4])
@@ -242,7 +242,10 @@ with wave.open(tone, "wb") as w:
     w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 800 * i / 22050))) for i in range(int(22050 * 0.4))))
 if os.path.exists(udisk):
     os.remove(udisk)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "TONE.WAV=" + tone], check=True, capture_output=True)
+nl = chr(10)
+open(os.path.join(work, "s.sh"), "w", newline=nl).write("# a test script" + nl + "set WHO=world" + nl + "" + nl + "echo hello $WHO" + nl + "echo ${WHO}wide | rev" + nl)
+open(os.path.join(work, "r.sh"), "w", newline=nl).write("source R.SH" + nl)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "TONE.WAV=" + tone, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
 o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
           "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
@@ -290,6 +293,91 @@ check("system survives", "alive" in o[7])
 
 ot2 = boot(["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"], ["dhcp", f"twoconn 10.0.2.2:{web_port} /big.txt"])
 check("two TCP connections at once", "two connections:" in ot2[1] and len(set(ot2[1].split("two connections:")[1].split(" bytes")[0].strip().split(" and "))) == 1 and "twoconn:" not in ot2[1])
+os.makedirs(os.path.join(www, "sub"), exist_ok=True)
+open(os.path.join(www, "sub", "index.html"), "w").write("redirect target OK" + chr(10))
+of = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1", "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
+          ["mount d0p1 -w", "dhcp", f"fetch http://10.0.2.2:{web_port}/big.txt got.bin", "ls", f"fetch http://10.0.2.2:{web_port}/sub redir.txt", "cat redir.txt", f"fetch http://10.0.2.2:{web_port}/nothing.txt", "fetch ftp://x/y"])
+op = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+          ["mount d0p1 -w", "echo hello > r.txt", "cat r.txt", "echo more >> r.txt", "cat r.txt | wc", "ls | grep -i demo", "ls | sort -r | head -2",
+           'echo "a|b > c"', "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt", "echo apple banana | rev", "grep hello r.txt", "echo a > ", "source S.SH", "echo $WHO", "set", "unset WHO", "echo [$WHO]", "source R.SH", "source nothing.sh", "find tone", "find / -", "du", "stat hello.txt", "hexdump hello.txt 16", "cmp hello.txt hello.txt", "cmp hello.txt demo.elf"])
+check("redirect: > and >> write files", "hello" in op[2] and "hello" in op[2])
+check("pipe: cat | wc", "2 lines, 2 words" in op[4])
+check("pipe: ls | grep", "DEMO.ELF" in op[5] and "MUSL.ELF" not in op[5])
+check("pipe: ls | sort -r | head -2", op[6].count(chr(10)) == 3)
+check("quotes protect | and >", "a|b > c" in op[7])
+check("pipe into a non-filter is refused", "cannot read from a pipe" in op[8])
+check("source: runs a script with variables", "hello world" in op[14] and "ediwdlrow" in op[14] and "a test script" not in op[14])
+check("variables: $NAME, set and unset", "world" in op[15] and "WHO=world" in op[16] and "[]" in op[18])
+check("source: nesting is limited, missing file reported", "nested too deeply" in op[19] and "source:" in op[20])
+check("find and du", "/TONE.WAV" in op[21] and "1 found" in op[21] and "bytes in" in op[23] and "files" in op[23])
+check("stat, hexdump and cmp", "file, 18 bytes" in op[24] and "00000000  " in op[25] and "identical, 18 bytes" in op[26] and "differ at byte" in op[27])
+ob = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+          ["mount d0p1", "ps", "run musl.elf sleep 60 &", 1, "ps", "kill 1", 1, "ps", "run musl.elf ls / &", 2, "ps", "kill 99", "echo alive"])
+bgall = "".join(ob)
+check("background: nothing running at first", "no programs in the background" in ob[1])
+check("background: started, listed, killed", "[1] started musl.elf" in bgall and "running   musl.elf" in bgall and "asked to end" in bgall and "[1] musl.elf finished, exit code 130" in bgall and "done (130)" in bgall)
+check("background: its files are served at the prompt", "[2] started musl.elf" in bgall and "file 18 HELLO.TXT" in bgall and "[2] musl.elf finished" in bgall)
+check("kill: unknown number refused, shell alive", "no such program" in bgall and "alive" in ob[-1 - ob[::-1].index(next(x for x in reversed(ob) if x))])
+bwork = os.path.join(work, "bgdesk")
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf ls / &", "wait:3", "type:ps", "wait:1", "expect:HELLO.TXT", "expect:[1] musl.elf finished", "expect:done (0)"],
+                   capture_output=True, text=True, timeout=240)
+check("background program from the desktop terminal", r.returncode == 0)
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "type:gui", "wait:2", "type:echo first", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
+                    "type:echo second", "wait:1", "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: a second terminal window", r.returncode == 0)
+# signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
+det = os.path.join(work, "detect.img")
+shutil.copy(udisk, det)
+with open(det, "r+b") as img:
+    img.seek(2 * 512)
+    entries = img.read(512)
+    starts = [struct.unpack_from("<Q", entries, 128 * i + 32)[0] for i in range(2)]
+    img.seek(starts[0] * 512 + 3)
+    img.write(b"-FVE-FS-")
+    img.seek(starts[1] * 512 + 32)
+    img.write(b"NXSB")
+od = boot(["-drive", "format=raw,file=detect.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], ["lsblk", "mount d0p1", "mount d0p2"])
+check("lsblk names BitLocker and APFS", "BitLocker" in od[0] and "APFS" in od[0])
+check("mount explains an unsupported volume", "APFS" in od[2] and "not supported yet" in od[2])
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 2 &", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
+                    "type:echo second", "wait:4", "expect:second", "expect:[1] musl.elf finished"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: background output with a second terminal open", r.returncode == 0)
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "type:gui", "wait:2", "type:help", "wait:1", "move:683,443", "down", "move:900,650", "move:1000,720", "up", "wait:1",
+                    "type:echo after resizing", "wait:1", "expect:after resizing"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: terminal window can be resized", r.returncode == 0)
+# drag and drop in the desktop's file browser: drop note.txt on the folder box
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1 -w", "cmd:write note.txt hello", "cmd:mkdir box", "type:gui", "wait:2",
+                    "move:850,228", "down", "move:850,200", "move:850,174", "up", "wait:1", "key:esc", "wait:1",
+                    "cmd:cat /box/note.txt", "expect:hello", "cmd:ls /", "expect:box"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop file browser: drag and drop moves a file", r.returncode == 0 and "note.txt" not in r.stdout.split("derp> ls /")[-1])
+check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
+check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
+check("fetch: follows a redirect", "redirect target OK" in of[5])
+check("fetch: errors are reported", "answered 404" in of[6] and "must start with http" in of[7])
 ov2 = boot(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"], ["net", "ping 10.0.2.2", f"http 10.0.2.2:{web_port} /big.txt"])
 check("virtio-net: found, address by DHCP", "virtio-net" in ov2[0] and "link up" in ov2[0] and "10.0.2.15" in ov2[0])
 check("virtio-net: ping and a 60 KB page over TCP", "4 of 4 answered" in ov2[1] and "bytes in all" in ov2[2])
@@ -315,7 +403,7 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
 check("desktop file browser renames a file", r.returncode == 0)
 
 o = boot([], ["selftest"])
-check("checksum, compression and TLS crypto selftest", "selftest: 44 of 44 passed" in o[0])
+check("checksum, compression and TLS crypto selftest", "selftest: 56 of 56 passed" in o[0])
 
 # https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust
 import shutil as _sh

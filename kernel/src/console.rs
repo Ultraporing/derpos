@@ -30,6 +30,10 @@ pub struct Console {
     bg: u32,
     /// While the desktop runs: output is collected here instead of drawn.
     capture: Option<Vec<char>>,
+    redirect: Option<alloc::string::String>, // a shell pipe or `>` collects the output here
+    /// Which desktop terminal the output being printed belongs to (NO_TERMINAL: the one in use).
+    tag: u8,
+    last_tag: u8,
 }
 
 unsafe impl Send for Console {}
@@ -47,6 +51,9 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     fg: LIGHT_GREY,
     bg: BLACK,
     capture: None,
+    redirect: None,
+    tag: NO_TERMINAL,
+    last_tag: NO_TERMINAL,
 });
 
 impl Console {
@@ -151,6 +158,10 @@ impl Console {
         if capture.len() >= CAPTURE_LIMIT {
             capture.drain(..CAPTURE_LIMIT / 2); // only the newest output matters
         }
+        if self.tag != self.last_tag {
+            self.last_tag = self.tag;
+            capture.push(char::from_u32(TAG_BASE + self.tag as u32).unwrap_or('?'));
+        }
         capture.push(c);
         true
     }
@@ -176,6 +187,14 @@ impl Console {
             c if c.is_control() => '\u{FFFD}',
             c => c,
         };
+        if let Some(out) = &mut self.redirect {
+            if c == '\x08' {
+                out.pop();
+            } else {
+                out.push(c);
+            }
+            return;
+        }
         match c {
             '\n' => {
                 crate::serial::put(b'\r');
@@ -265,6 +284,15 @@ pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
     (!c.fb.is_null() && !c.shadow.is_empty()).then(|| (c.fb, c.width, c.height, c.stride, c.bgr))
 }
 
+/// From now on output is collected as text instead of shown, until `redirect_end`.
+pub fn redirect_start() {
+    CONSOLE.lock().redirect = Some(alloc::string::String::new());
+}
+
+pub fn redirect_end() -> alloc::string::String {
+    CONSOLE.lock().redirect.take().unwrap_or_default()
+}
+
 pub fn capturing() -> bool {
     CONSOLE.lock().capture.is_some()
 }
@@ -276,7 +304,34 @@ pub fn start_capture() {
 
 /// Output since the last call; '\x0C' means "clear".
 pub fn take_capture() -> Vec<char> {
-    CONSOLE.lock().capture.as_mut().map(core::mem::take).unwrap_or_default()
+    let mut c = CONSOLE.lock();
+    c.last_tag = NO_TERMINAL; // every chunk starts at the terminal in use
+    c.capture.as_mut().map(core::mem::take).unwrap_or_default()
+}
+
+/// No particular terminal.
+pub const NO_TERMINAL: u8 = 255;
+/// In the captured text, a character from here on says: what follows is for terminal `c - TAG_BASE`.
+pub const TAG_BASE: u32 = 0xE100;
+
+static ORIGIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(NO_TERMINAL);
+
+/// The desktop terminal that runs the command now; programs started in the background remember it.
+pub fn set_origin(terminal: u8) {
+    ORIGIN.store(terminal, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn origin() -> u8 {
+    ORIGIN.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Prints text that belongs to a desktop terminal (the output of a background program).
+pub fn print_for(terminal: u8, text: &str) {
+    use fmt::Write;
+    let mut c = CONSOLE.lock();
+    c.tag = terminal;
+    let _ = c.write_str(text);
+    c.tag = NO_TERMINAL;
 }
 
 /// Back to text mode: shows the screen as it was.

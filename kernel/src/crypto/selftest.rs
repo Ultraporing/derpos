@@ -52,6 +52,7 @@ fn round_trip(data: &[u8]) -> bool {
 pub fn run() -> Vec<(&'static str, bool)> {
     let mut results = run_checksums();
     results.extend(super::tlstest::run());
+    results.extend(super::zstdtest::run());
     results
 }
 

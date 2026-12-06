@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 0.12.0
+- Desktop file browser: drag a file or folder onto a folder (or onto Up, for the parent) to move it; opening a selected row now happens when the button goes up
+- Desktop: terminal windows can be resized by their corner; text wraps to the new width
+- HFS+ and HFSX (macOS Extended) can be read: folders, files with many extents; no writing, no compressed (decmpfs) files, no hard links, no journal replay
+- LZO1X decompression (new `crypto/lzo.rs`); btrfs files compressed with LZO can be read
+- Desktop: what a background program prints (and its finish message) goes to the terminal window it was started in, not the one in use
+- zstd decompression (new `crypto/zstd.rs`, checked against libzstd frames in `selftest`); btrfs files compressed with zstd can be read
+- btrfs can be read: one device (single, DUP, RAID1), subvolumes as folders, plain, zlib and zstd compressed files; no writing, no log replay
+- XFS (versions 4 and 5) can be read: short-form, block, leaf and node directories, local, extent and B+tree files; no writing, no log replay
+- `lsblk` and `mount` name volumes DerpOS cannot read: BitLocker, LUKS, LVM, ReFS, APFS, Linux swap (from their signatures), so a failed mount says why
+- Desktop: up to four terminal windows (menu: New terminal), each with its own line and history; one command runs at a time, what is typed meanwhile waits
+- Desktop: programs in the background get their files while the desktop is idle (`run file &` in the desktop terminal)
+- Programs in the background: `run file &`, `ps` (or `jobs`), `kill <number>`; their file requests are served while the shell waits at the prompt (not while a foreground program runs)
+- Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
+- Shell: variables (`set NAME=value`, `unset`, `$NAME`, `${NAME}`) and scripts (`source file`, `#` comments, nesting limited to 8)
+- Shell: pipes (`a | b`) and redirection (`>`, `>>`), double quotes protect `|` and `>`; filters `grep [-i -v -c]`, `sort [-r]`, `uniq`, `rev`, `wc`, `head`, `tail`, `cat`, `tee` also work on files. Error messages go into the pipe too (no separate stderr). `echo a|b` is now a pipe, quote it
+- `fetch <url> [file]`: downloads over http or https into a file, follows redirects, handles chunked answers and checks the length; shared web code in `web.rs`
+
 ## 0.11.0
 - Network: driver for virtio-net (modern PCI interface; QEMU `virtio-net-pci`, KVM, most clouds) next to the e1000; `net` shows which card is used
 - Desktop: the file browser and editor windows can be resized by their bottom right corner; `driver.py` gets `down`/`up` steps for drags

@@ -4,19 +4,22 @@ use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{console, derpfs, exfat, ext4, fat32, ntfs, pci, print, println};
+use crate::{btrfs, console, hfsplus, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
-const DRIVERS: [(&str, Mounter); 5] = [
+const DRIVERS: [(&str, Mounter); 8] = [
     ("DerpFS", derpfs::mount),
     ("FAT32", fat32::mount),
     ("exFAT", exfat::mount),
     ("ext4", ext4::mount),
     ("NTFS", ntfs::mount),
+    ("XFS", xfs::mount),
+    ("btrfs", btrfs::mount),
+    ("HFS+", hfsplus::mount),
 ];
 
 pub struct Files {
@@ -131,6 +134,17 @@ impl Files {
         }
     }
 
+    /// Moves a file or folder to a name that is not taken: copied, checked, then removed.
+    pub fn move_any(&mut self, from: &str, to: &str) -> Result<()> {
+        let (from, to) = (self.absolute(from), self.absolute(to));
+        let file = !self.is_dir(&from);
+        self.copy_any(&from, &to)?;
+        if file && self.fs()?.read_file(&to)? != self.fs()?.read_file(&from)? {
+            return Err("the copy does not match, the original is kept");
+        }
+        self.remove_all(&from)
+    }
+
     pub fn exists(&mut self, path: &str) -> bool {
         let path = self.absolute(path);
         self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
@@ -138,6 +152,44 @@ impl Files {
 
     fn is_dir(&mut self, path: &str) -> bool {
         self.fs().is_ok_and(|fs| fs.list(path).is_ok())
+    }
+
+    /// Prints the paths below `dir` whose names contain `pattern`.
+    fn find(&mut self, dir: &str, pattern: &str, found: &mut u32, depth: u32) -> Result<()> {
+        if depth > 32 || *found >= 5000 {
+            return Ok(());
+        }
+        for entry in self.fs()?.list(dir)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+            let path = format!("{}/{}", dir.trim_end_matches('/'), entry.name);
+            if pattern.is_empty() || entry.name.to_lowercase().contains(pattern) {
+                println!("{path}");
+                *found += 1;
+            }
+            if matches!(entry.kind, Kind::Directory) {
+                self.find(&path, pattern, found, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn measure(&mut self, path: &str, bytes: &mut u64, files: &mut u64, folders: &mut u64, depth: u32) -> Result<()> {
+        if depth > 32 {
+            return Ok(());
+        }
+        for entry in self.fs()?.list(path)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+            match entry.kind {
+                Kind::Directory => {
+                    *folders += 1;
+                    self.measure(&format!("{}/{}", path.trim_end_matches('/'), entry.name), bytes, files, folders, depth + 1)?;
+                }
+                Kind::File => {
+                    *files += 1;
+                    *bytes += entry.size;
+                }
+                Kind::Symlink(_) => {}
+            }
+        }
+        Ok(())
     }
 
     /// Copies a folder with everything in it. Links are skipped.
@@ -194,7 +246,7 @@ impl Files {
         };
         let writable = flag == "-w";
         self.unmount()?;
-        let mut error = "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS)";
+        let mut error = "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+)";
         for (driver, mount) in DRIVERS {
             match mount(&volume, writable) {
                 Ok(Some(fs)) => {
@@ -208,6 +260,11 @@ impl Files {
                     print!("{driver}: ");
                     error = e;
                 }
+            }
+        }
+        if error.starts_with("no supported") {
+            if let Some(name) = volume.identify() {
+                println!("{name}");
             }
         }
         Err(error)
@@ -253,6 +310,55 @@ impl Files {
             "mkfs" => self.mkfs(args)?,
             "umount" => self.unmount()?,
             "pwd" => println!("{}", self.cwd),
+            "find" => {
+                let first = word(&mut args);
+                let (start, pattern) = if first.starts_with('/') || first == "." || first == ".." || self.is_dir(&self.absolute(first)) {
+                    (self.absolute(first), word(&mut args).to_lowercase())
+                } else {
+                    (self.cwd.clone(), first.to_lowercase())
+                };
+                let mut found = 0;
+                self.find(&start, &pattern, &mut found, 0)?;
+                println!("{found} found");
+            }
+            "du" => {
+                let path = self.absolute(word(&mut args));
+                let (mut bytes, mut files, mut folders) = (0u64, 0u64, 0u64);
+                self.measure(&path, &mut bytes, &mut files, &mut folders, 0)?;
+                println!("{bytes} bytes in {files} files and {folders} folders");
+            }
+            "hexdump" => {
+                let path = self.absolute(word(&mut args));
+                let count = word(&mut args).parse::<usize>().unwrap_or(256).min(4096);
+                let data = self.fs()?.read_file(&path)?;
+                for (n, row) in data.iter().take(count).copied().collect::<Vec<u8>>().chunks(16).enumerate() {
+                    let hex: String = (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
+                    let text: String = row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
+                    println!("{:08x}  {hex} {text}", n * 16);
+                }
+                if data.len() > count {
+                    println!("... {} bytes in all", data.len());
+                }
+            }
+            "cmp" => {
+                let (a, b) = (self.absolute(word(&mut args)), self.absolute(word(&mut args)));
+                let (da, db) = (self.fs()?.read_file(&a)?, self.fs()?.read_file(&b)?);
+                match da.iter().zip(&db).position(|(x, y)| x != y) {
+                    Some(at) => println!("differ at byte {at}: {:02x} and {:02x}", da[at], db[at]),
+                    None if da.len() != db.len() => println!("one file ends after {} bytes, the other has {}", da.len().min(db.len()), da.len().max(db.len())),
+                    None => println!("identical, {} bytes", da.len()),
+                }
+            }
+            "stat" => {
+                let path = self.absolute(word(&mut args));
+                if path == "/" || self.is_dir(&path) {
+                    let entries = self.fs()?.list(&path)?.into_iter().filter(|e| e.name != "." && e.name != "..").count();
+                    println!("{path}: folder, {entries} entries");
+                } else {
+                    let data = self.fs()?.read_file(&path)?;
+                    println!("{path}: file, {} bytes", data.len());
+                }
+            }
             "cd" => {
                 let path = self.absolute(word(&mut args));
                 self.fs()?.list(&path)?;

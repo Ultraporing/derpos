@@ -9,6 +9,7 @@ extern crate alloc;
 mod acpi;
 mod ahci;
 mod block;
+mod btrfs;
 mod cache;
 mod clock;
 mod console;
@@ -23,6 +24,7 @@ mod ext4;
 mod fat32;
 mod files;
 mod fs;
+mod hfsplus;
 mod gui;
 mod keyboard;
 mod mem;
@@ -31,6 +33,7 @@ mod hda;
 mod net;
 mod nvme;
 mod paging;
+mod pipe;
 mod rng;
 mod part;
 mod process;
@@ -45,6 +48,8 @@ mod text;
 mod tls;
 mod usb;
 mod virtio;
+mod web;
+mod xfs;
 
 use core::ptr::null_mut;
 
@@ -155,7 +160,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.11 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.12 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.", boot.width, boot.height,
              mem::stats().1 >> 20, task::cpus().len());

@@ -122,6 +122,7 @@ pub struct Process {
     brk: u64,
     aux: [u64; 4], // for the start-up code: program headers, their count, entry point
     id: u32,
+    output_terminal: u8, // the desktop terminal that gets what it prints
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
@@ -231,6 +232,7 @@ impl Process {
             brk: BRK_BASE,
             aux: [0; 4],
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            output_terminal: console::NO_TERMINAL,
             files: Vec::new(),
             stdio: [None, None, None],
             shared: Arc::default(),
@@ -851,6 +853,7 @@ impl Process {
             return ENOMEM;
         }
         (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
+        child.output_terminal = self.output_terminal;
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
@@ -1155,7 +1158,7 @@ impl Process {
         // copied, so that user memory is not read under the console lock
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
         if console {
-            console::print_str(&String::from_utf8_lossy(&data));
+            console::print_for(self.output_terminal, &String::from_utf8_lossy(&data));
         } else if let Some(file) = self.file(descriptor) {
             let end = file.at + data.len();
             if end > FILE_LIMIT {
@@ -1300,13 +1303,30 @@ impl Drop for Process {
 pub fn run(
     file: &[u8],
     arguments: &[&str],
+    serve: impl FnMut(Request) -> Response,
+    keys: Option<impl FnMut() -> Option<char>>,
+) -> Result<i32, String> {
+    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys)
+}
+
+fn run_with(
+    job: Option<u32>,
+    output_terminal: u8,
+    file: &[u8],
+    arguments: &[&str],
     mut serve: impl FnMut(Request) -> Response,
     mut keys: Option<impl FnMut() -> Option<char>>,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
+    process.output_terminal = output_terminal;
     let entry = process.load(file)?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
+    if let Some(id) = job
+        && let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id)
+    {
+        j.shared = Some(shared.clone());
+    }
     let own = process.own.clone();
     // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
@@ -1364,6 +1384,105 @@ pub fn run(
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);
     Ok(own.exit_code.load(Ordering::Acquire))
+}
+
+/// A program started in the background with `run file &`.
+struct Job {
+    id: u32,
+    name: String,
+    shared: Option<Arc<Shared>>,
+    /// None while running, then the exit code.
+    exit: Option<i32>,
+}
+
+static JOBS: Lock<Vec<Job>> = Lock::new(Vec::new());
+static NEXT_JOB: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
+static BG_REQUESTS: Lock<Vec<(u32, Request)>> = Lock::new(Vec::new());
+static BG_RESPONSES: Lock<Vec<(u32, Response)>> = Lock::new(Vec::new());
+
+/// Starts a program on a thread of its own. Its file requests wait in a queue that
+/// the shell serves (`next_background_request`) whenever it is at the prompt.
+pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Result<u32, String> {
+    {
+        let jobs = JOBS.lock();
+        if jobs.iter().filter(|j| j.exit.is_none()).count() >= 8 {
+            return Err(String::from("too many programs in the background"));
+        }
+    }
+    let id = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut jobs = JOBS.lock();
+        jobs.retain(|j| j.exit.is_none()); // finished ones were reported when they ended
+        jobs.push(Job { id, name: String::from(name), shared: None, exit: None });
+    }
+    let label = String::from(name);
+    let owner = console::origin();
+    task::spawn(move || {
+        let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let serve = |request| {
+            BG_REQUESTS.lock().push((id, request));
+            task::wake(key(&BG_REQUESTS));
+            loop {
+                let mut responses = BG_RESPONSES.lock();
+                if let Some(at) = responses.iter().position(|(i, _)| *i == id) {
+                    return responses.remove(at).1;
+                }
+                drop(responses);
+                task::wait(key(&BG_RESPONSES), 1);
+            }
+        };
+        let code = match run_with(Some(id), owner, &file, &words, serve, None::<fn() -> Option<char>>) {
+            Ok(code) => code,
+            Err(e) => {
+                console::print_for(owner, &alloc::format!("[{id}] {label}: {e}
+"));
+                -1
+            }
+        };
+        console::print_for(owner, &alloc::format!("[{id}] {label} finished, exit code {code}
+"));
+        if let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id) {
+            j.exit = Some(code);
+        }
+    });
+    Ok(id)
+}
+
+/// What the shell waits on while it is idle: woken by a request of a background program.
+pub fn background_key() -> usize {
+    key(&BG_REQUESTS)
+}
+
+/// The next file request of a background program, if one waits.
+pub fn next_background_request() -> Option<(u32, Request)> {
+    let mut queue = BG_REQUESTS.lock();
+    (!queue.is_empty()).then(|| queue.remove(0))
+}
+
+pub fn answer_background(id: u32, response: Response) {
+    BG_RESPONSES.lock().push((id, response));
+    task::wake(key(&BG_RESPONSES));
+}
+
+/// One line per background program, for `ps`.
+pub fn job_list() -> Vec<String> {
+    JOBS.lock().iter().map(|j| match j.exit {
+        None => alloc::format!("{:>3}  running   {}", j.id, j.name),
+        Some(code) => alloc::format!("{:>3}  done ({code})  {}", j.id, j.name),
+    }).collect()
+}
+
+/// Asks a background program to end (like Ctrl+C).
+pub fn kill_job(id: u32) -> Result<(), &'static str> {
+    let jobs = JOBS.lock();
+    let job = jobs.iter().find(|j| j.id == id).ok_or("no such program")?;
+    if job.exit.is_some() {
+        return Err("it has finished already");
+    }
+    let shared = job.shared.as_ref().ok_or("it is still starting")?;
+    shared.kill.store(true, Ordering::Release);
+    task::wake(key(&shared.input));
+    Ok(())
 }
 
 /// The process of the running thread, if it is a user thread.

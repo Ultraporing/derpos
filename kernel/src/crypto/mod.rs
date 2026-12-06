@@ -18,6 +18,7 @@ pub mod hkdf;
 pub mod hmac;
 pub mod inflate;
 pub mod lz4;
+pub mod lzo;
 pub mod rsa;
 pub mod selftest;
 pub mod sha256;
@@ -25,6 +26,8 @@ pub mod sha512;
 pub mod tlstest;
 pub mod vectors;
 pub mod x509;
+pub mod zstd;
+mod zstdtest;
 pub mod x25519;
 
 use alloc::vec::Vec;

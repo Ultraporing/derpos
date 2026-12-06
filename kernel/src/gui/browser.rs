@@ -64,6 +64,8 @@ pub struct Browser {
     armed: bool,                 // Delete was pressed once
     clipboard: Option<String>,   // the path that Copy took
     renaming: Option<(String, String)>, // path being renamed, the new name typed so far
+    grabbed: Option<usize>,      // the row the mouse button went down on
+    open_on_release: bool,       // it was already selected: a click without dragging opens it
 }
 
 impl Browser {
@@ -79,6 +81,8 @@ impl Browser {
             armed: false,
             clipboard: None,
             renaming: None,
+            grabbed: None,
+            open_on_release: false,
         }
     }
 
@@ -249,15 +253,59 @@ impl Browser {
             }
         } else if browser_list(area).contains(x, y) {
             let n = self.scroll + ((y - browser_list(area).y) / ROW) as usize;
-            if !self.mounted || self.selected == Some(n) {
+            if !self.mounted {
                 return self.activate(files, n);
             }
-            // the first click selects, a click on the selected row opens it
+            // the first click selects, a click on the selected row opens it when the
+            // button goes up; moving the mouse first drags the row to a folder instead
             if n < self.rows() {
-                self.selected = Some(n);
-                self.armed = false;
-                self.status.clear();
+                self.grabbed = Some(n);
+                self.open_on_release = self.selected == Some(n);
+                if !self.open_on_release {
+                    self.selected = Some(n);
+                    self.armed = false;
+                    self.status.clear();
+                }
             }
+        }
+        None
+    }
+
+    pub fn release_nowhere(&mut self) {
+        self.grabbed = None;
+        self.open_on_release = false;
+    }
+
+    pub fn holding(&self) -> bool {
+        self.grabbed.is_some()
+    }
+
+    /// The mouse button went up: a drop on a folder (or on Up, for the parent) moves the grabbed row there.
+    pub fn release(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
+        let from_row = self.grabbed.take()?;
+        let open = core::mem::take(&mut self.open_on_release);
+        let [up, ..] = buttons(area);
+        let list = browser_list(area);
+        let dir = self.path.trim_end_matches('/').to_string();
+        let row = (list.contains(x, y)).then(|| self.scroll + ((y - list.y) / ROW) as usize);
+        let target = if up.contains(x, y) {
+            dir.rsplit_once('/').map(|(parent, _)| if parent.is_empty() { String::from("/") } else { parent.to_string() }).filter(|_| !dir.is_empty())
+        } else {
+            row.filter(|&m| m != from_row).and_then(|m| self.entries.get(m)).filter(|e| matches!(e.kind, Kind::Directory)).map(|e| format!("{dir}/{}", e.name))
+        };
+        if let Some(target) = target {
+            let name = self.entries.get(from_row)?.name.clone();
+            let result = files.move_any(&format!("{dir}/{name}"), &format!("{}/{name}", target.trim_end_matches('/')));
+            self.refresh(files);
+            self.selected = None;
+            self.status = match result {
+                Ok(()) => format!("moved {name} to {target}"),
+                Err(e) => format!("error: {e}"),
+            };
+            return None;
+        }
+        if open && row == Some(from_row) {
+            return self.activate(files, from_row);
         }
         None
     }
