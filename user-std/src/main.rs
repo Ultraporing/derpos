@@ -52,6 +52,32 @@ fn main() {
             let done = unsafe { waitpid(second, &mut status, 0) };
             println!("fork: exec child finished {}, status {}", done == second, status >> 8);
         }
+        Some("avx") => {
+            #[target_feature(enable = "avx")]
+            fn lanes(step: f32, rounds: u32) -> f32 {
+                use std::arch::x86_64::*;
+                unsafe {
+                    let mut sum = _mm256_setzero_ps();
+                    let add = _mm256_set1_ps(step);
+                    for _ in 0..rounds {
+                        sum = _mm256_add_ps(sum, add);
+                    }
+                    let mut out = [0f32; 8];
+                    _mm256_storeu_ps(out.as_mut_ptr(), sum);
+                    out.iter().sum()
+                }
+            }
+            if !is_x86_feature_detected!("avx") {
+                println!("avx: not available");
+                return;
+            }
+            // each thread keeps its own vector registers over many task switches
+            let workers: Vec<_> = (1..=4u32)
+                .map(|n| std::thread::spawn(move || unsafe { lanes(n as f32, 300_000) } as f64))
+                .collect();
+            let sums: Vec<f64> = workers.into_iter().map(|w| w.join().unwrap()).collect();
+            println!("avx: sums {:?}", sums);
+        }
         Some("threads") => {
             use std::sync::{Arc, Mutex, mpsc};
             let total = Arc::new(Mutex::new(0u64));

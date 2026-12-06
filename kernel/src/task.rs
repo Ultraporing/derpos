@@ -37,9 +37,58 @@ struct Thread {
 }
 
 /// What a user mode thread has in addition.
-#[repr(C, align(16))]
+/// The saved vector registers of a thread: an XSAVE area, or the 512 bytes of FXSAVE.
+struct VectorState {
+    area: *mut u8,
+    layout: Layout,
+}
+
+unsafe impl Send for VectorState {}
+
+impl VectorState {
+    fn new() -> VectorState {
+        let layout = Layout::from_size_align(cpu::xsave_size().max(512), 64).unwrap();
+        let area = unsafe { alloc_zeroed(layout) };
+        assert!(!area.is_null(), "out of memory");
+        unsafe {
+            // x87 control word and MXCSR with all exceptions masked; XSTATE_BV stays 0
+            (area as *mut u16).write(0x037F);
+            (area.add(24) as *mut u32).write(0x1F80);
+        }
+        VectorState { area, layout }
+    }
+
+    fn save(&mut self) {
+        let mask = cpu::xsave_mask();
+        unsafe {
+            if mask != 0 {
+                core::arch::asm!("xsave64 [{}]", in(reg) self.area, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
+            } else {
+                core::arch::asm!("fxsave64 [{}]", in(reg) self.area);
+            }
+        }
+    }
+
+    fn restore(&self) {
+        let mask = cpu::xsave_mask();
+        unsafe {
+            if mask != 0 {
+                core::arch::asm!("xrstor64 [{}]", in(reg) self.area, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
+            } else {
+                core::arch::asm!("fxrstor64 [{}]", in(reg) self.area);
+            }
+        }
+    }
+}
+
+impl Drop for VectorState {
+    fn drop(&mut self) {
+        unsafe { alloc::alloc::dealloc(self.area, self.layout) }
+    }
+}
+
 struct User {
-    fpu: [u8; 512], // fxsave area; first, for its alignment
+    fpu: VectorState,
     root: u64,      // page tables
     fs_base: u64,
     process: usize,
@@ -189,12 +238,12 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     s.current[cpu] = next;
     s.switches[cpu] += 1;
     if let Some(user) = &mut s.threads[current].user {
-        unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) user.fpu.as_mut_ptr()) }
+        user.fpu.save();
     }
     let stack = s.threads[next].stack as u64;
     match &s.threads[next].user {
         Some(user) => {
-            unsafe { core::arch::asm!("fxrstor64 [{}]", in(reg) user.fpu.as_ptr()) }
+            user.fpu.restore();
             cpu::set_fs_base(user.fs_base);
             cpu::set_kernel_stack(cpu, stack);
             load_root(user.root);
@@ -290,9 +339,7 @@ pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear
 fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
-    let mut fpu = [0; 512];
-    fpu[0..2].copy_from_slice(&0x037Fu16.to_le_bytes()); // x87 control word
-    fpu[24..28].copy_from_slice(&0x1F80u32.to_le_bytes()); // MXCSR
+    let fpu = VectorState::new();
     let tid = TID.fetch_add(1, Ordering::Relaxed);
     let user = Box::new(User { fpu, root, fs_base, process, done: done.clone(), tid, clear_tid });
     let reusable = |t: &Thread| t.state == State::Done && t.on_cpu.load(Ordering::Acquire) == 0;
