@@ -361,6 +361,7 @@ reboot    restart the machine
 shutdown  power off
 secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
+irq       device interrupts per vector
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
 lsusb     USB devices
@@ -663,6 +664,11 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         }
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
+        "irq" => {
+            for line in crate::irq::report() {
+                println!("{line}");
+            }
+        }
         "poweroff-acpi" => println!("poweroff-acpi failed: {}", acpi::power_off()),
         _ => files.execute(command, args),
     }

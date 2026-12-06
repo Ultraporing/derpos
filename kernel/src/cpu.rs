@@ -287,6 +287,10 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
     }
+    if crate::irq::handles(vector) {
+        // a device: the handler runs after the EOI (edge triggered messages), and a woken thread may get the CPU
+        return if crate::irq::dispatch(vector) { crate::task::switch(pointer) } else { pointer };
+    }
     if vector == TIMER_VECTOR || vector == WAKE_VECTOR {
         if from_user {
             crate::process::killed(unsafe { &mut *pointer });
@@ -410,6 +414,11 @@ fn apic_read(reg: u32) -> u32 {
         0 => rdmsr(0x800 + (reg >> 4)) as u32,
         base => unsafe { ((base + reg as u64) as *const u32).read_volatile() },
     }
+}
+
+/// The boot CPU's APIC id, where device messages are sent; None if it does not fit the 8 bits of an MSI address.
+pub fn message_destination() -> Option<u32> {
+    Some(BOOT_APIC_ID.load(Ordering::Relaxed)).filter(|&id| id < 256)
 }
 
 pub fn apic_id() -> u32 {
