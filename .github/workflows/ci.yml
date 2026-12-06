@@ -5,6 +5,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# a newer push replaces a run that is still going, to spare minutes
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   kernel:
     runs-on: ubuntu-latest
@@ -30,6 +34,8 @@ jobs:
           $demo seek seek.txt | grep "seek OK"
           printf 'typed\n' | $demo echo | grep "got: typed"
   macos-reference:
+    # macOS minutes cost the most: only for the branches that matter
+    if: github.ref_name == 'development' || github.ref_name == 'master'
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
@@ -79,16 +85,22 @@ jobs:
           ntfscp fs.img old grow2.bin
           ntfscp fs.img huge huge.bin
           ntfscp fs.img small small.bin
+          ntfscp fs.img old gone1.bin
+          ntfscp fs.img small gone2.txt
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           # the driver works on a copy of the disk, which it leaves in its work directory
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
-            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:umount'
+            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:umount'
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
           ntfscat after.img target.bin | cmp - new
           ntfscat after.img source.bin | cmp - new
           ntfscat after.img shrink.bin | cmp - short
           ntfscat after.img grow.bin | cmp - long
           ntfscat after.img grow2.bin | cmp - huge
+          ntfsls after.img > listing
+          ! grep -E "^(gone1.bin|gone2.txt|tmp_created.txt)$" listing
+          grep -x reused.txt listing
+          ntfscat after.img reused.txt | cmp - small
           ntfscat after.img created_small.txt | cmp - small
           ntfscat after.img created_long.bin | cmp - long
           ntfscat after.img Created_Huge.bin | cmp - huge
