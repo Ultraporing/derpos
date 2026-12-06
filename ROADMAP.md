@@ -15,12 +15,12 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 |---|---|
 | UEFI boot, console, serial, shell, exceptions, timer | done |
 | Secure Boot (own key, or shim with MOK) | works in QEMU; open on real PCs |
-| Own page tables and stack, heap over all RAM | done (up to 16 GiB) |
+| Own page tables and stack, heap over all RAM | done (tested up to 48 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
 | User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control) |
-| All CPU cores, kernel threads | done (up to 8 CPUs) |
+| All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
@@ -43,9 +43,9 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
   pass-through for GPU and USB) and later shows its programs in DerpOS windows.
   Their kernels and drivers run unmodified.
 - **Per-program route:** a Linux system call layer that runs programs from an
-  installed distribution. Windows programs: a first step runs 64-bit PE executables with a
-  small kernel32 (console, files, memory); no C runtime programs yet, no user32/GDI, no
-  registry, and not the installed Windows' own DLLs and drivers.
+  installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
+  MSVC runtime, threads, DLLs from files, registry hives read only, and windows on the desktop with
+  a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 
 ### Notes from testing on Windows

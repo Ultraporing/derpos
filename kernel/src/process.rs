@@ -938,6 +938,7 @@ impl Process {
     fn thread_exit(&mut self, group: bool, code: i32) {
         let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if last {
+            crate::gui::native::close_all(self.id as u32);
             // the other end of a pipe must see the close
             self.files.clear();
             self.stdio = [None, None, None];

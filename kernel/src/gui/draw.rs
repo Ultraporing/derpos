@@ -133,6 +133,19 @@ impl Canvas {
         }
     }
 
+    /// One row of a program's window.
+    pub fn blit_row(&mut self, x: i32, y: i32, row: &[u32]) {
+        if y < 0 || y >= self.height {
+            return;
+        }
+        let from = (-x).max(0) as usize;
+        let to = row.len().min((self.width - x).max(0) as usize);
+        if from < to {
+            let start = (y * self.width + x) as usize;
+            self.back[start + from..start + to].copy_from_slice(&row[from..to]);
+        }
+    }
+
     pub fn present(&mut self) {
         let width = self.width as usize;
         for y in 0..self.height as usize {
