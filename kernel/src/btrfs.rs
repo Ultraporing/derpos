@@ -285,7 +285,12 @@ impl Btrfs {
     fn decode(raw: &[u8], compression: u8, ram: u64) -> Result<Vec<u8>> {
         match compression {
             0 => Ok(raw.to_vec()),
-            1 => inflate::zlib_decompress(raw, ram.min(MAX_FILE) as usize),
+            1 => {
+                // the stream may hold the zero padding of the last page: cut at ram_bytes
+                let mut data = inflate::zlib_decompress(raw, ram.min(MAX_FILE) as usize + 65536)?;
+                data.truncate(ram as usize);
+                Ok(data)
+            }
             2 => Err("btrfs: zstd compressed file (not supported yet)"),
             _ => Err("btrfs: LZO compressed file (not supported yet)"),
         }
