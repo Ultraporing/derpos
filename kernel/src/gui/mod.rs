@@ -280,6 +280,9 @@ impl Desktop<'_> {
                 }
             }
             App::Native(id) => {
+                if native::key(id, c) {
+                    return;
+                }
                 let vk = match c {
                     '\r' | '\n' => 0x0D,
                     '\x08' => 0x08,
@@ -527,9 +530,20 @@ impl Desktop<'_> {
                 }
                 App::Native(id) => {
                     native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row));
-                    for ((x, y, w, h), text, button, pressed) in native::children(id) {
+                    for ((x, y, w, h), text, kind, pressed) in native::children(id) {
                         let r = Rect::new(content.x + x, content.y + y, w, h);
-                        if button {
+                        if kind == 2 {
+                            canvas.fill(r, 0xFFFFFF);
+                            canvas.frame(r, if pressed { 0x2060C0 } else { 0x808080 });
+                            let shown = (w - 8) / 8;
+                            let skip = (text.chars().count() as i32 + pressed as i32 - shown).max(0) as usize;
+                            let visible: String = text.chars().skip(skip).collect();
+                            canvas.label(r.x + 4, r.y + (h - 16).max(0) / 2, &visible, w - 8, 0x000000);
+                            if pressed {
+                                let caret = r.x + 4 + visible.chars().count() as i32 * 8;
+                                canvas.fill(Rect::new(caret, r.y + 3, 1, (h - 6).max(1)), 0x000000);
+                            }
+                        } else if kind == 1 {
                             canvas.button(r, &text, if pressed { 0xA0A0A0 } else { 0xE0E0E0 });
                         } else {
                             canvas.label(r.x, r.y + (h - 16).max(0) / 2, &text, w, 0x000000);
