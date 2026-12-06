@@ -80,8 +80,13 @@ impl Files {
 
     pub fn read(&mut self, path: &str) -> Result<Vec<u8>> {
         let path = self.absolute(path);
-        match self.fs()?.read_file(&path) {
-            Err(e) => match self.resolve(&path)? {
+        self.read_abs(&path)
+    }
+
+    /// Reads an absolute path, following symbolic links.
+    fn read_abs(&mut self, path: &str) -> Result<Vec<u8>> {
+        match self.fs()?.read_file(path) {
+            Err(e) => match self.resolve(path)? {
                 resolved if resolved != path => self.fs()?.read_file(&resolved),
                 _ => Err(e),
             },
@@ -169,7 +174,7 @@ impl Files {
         if self.is_dir(&from) {
             self.copy_tree(&from, &to)
         } else {
-            let data = self.fs()?.read_file(&from)?;
+            let data = self.read_abs(&from)?;
             self.fs()?.write_file(&to, &data)
         }
     }
@@ -179,7 +184,7 @@ impl Files {
         let (from, to) = (self.absolute(from), self.absolute(to));
         let file = !self.is_dir(&from);
         self.copy_any(&from, &to)?;
-        if file && self.fs()?.read_file(&to)? != self.fs()?.read_file(&from)? {
+        if file && self.read_abs(&to)? != self.read_abs(&from)? {
             return Err("the copy does not match, the original is kept");
         }
         self.remove_all(&from)
@@ -199,7 +204,7 @@ impl Files {
         if depth > 32 || *found >= 5000 {
             return Ok(());
         }
-        for entry in self.fs()?.list(dir)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+        for entry in self.list_dir(dir)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
             let path = format!("{}/{}", dir.trim_end_matches('/'), entry.name);
             if pattern.is_empty() || entry.name.to_lowercase().contains(pattern) {
                 println!("{path}");
@@ -216,7 +221,7 @@ impl Files {
         if depth > 32 {
             return Ok(());
         }
-        for entry in self.fs()?.list(path)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+        for entry in self.list_dir(path)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
             match entry.kind {
                 Kind::Directory => {
                     *folders += 1;
@@ -237,12 +242,12 @@ impl Files {
         if !self.is_dir(to) {
             self.fs()?.mkdir(to)?;
         }
-        for entry in self.fs()?.list(from)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+        for entry in self.list_dir(from)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
             let (source, target) = (format!("{}/{}", from.trim_end_matches('/'), entry.name), format!("{}/{}", to.trim_end_matches('/'), entry.name));
             match entry.kind {
                 Kind::Directory => self.copy_tree(&source, &target)?,
                 Kind::File => {
-                    let data = self.fs()?.read_file(&source)?;
+                    let data = self.read_abs(&source)?;
                     self.fs()?.write_file(&target, &data)?;
                 }
                 Kind::Symlink(_) => println!("skipping the link {source}"),
@@ -256,9 +261,9 @@ impl Files {
         // a link to a folder is removed itself: its target is not touched
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         let parent = if parent.is_empty() { "/" } else { parent };
-        let is_link = self.fs()?.list(parent)?.iter().any(|e| e.name == name && matches!(e.kind, Kind::Symlink(_)));
-        if !is_link && self.fs()?.list(path).is_ok() {
-            for entry in self.fs()?.list(path)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
+        let is_link = self.list_dir(parent)?.iter().any(|e| e.name == name && matches!(e.kind, Kind::Symlink(_)));
+        if !is_link && self.list_dir(path).is_ok() {
+            for entry in self.list_dir(path)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
                 let child = format!("{}/{}", path.trim_end_matches('/'), entry.name);
                 match entry.kind {
                     Kind::Directory => self.remove_tree(&child)?,
@@ -370,7 +375,7 @@ impl Files {
             "hexdump" => {
                 let path = self.absolute(word(&mut args));
                 let count = word(&mut args).parse::<usize>().unwrap_or(256).min(4096);
-                let data = self.fs()?.read_file(&path)?;
+                let data = self.read_abs(&path)?;
                 for (n, row) in data.iter().take(count).copied().collect::<Vec<u8>>().chunks(16).enumerate() {
                     let hex: String = (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
                     let text: String = row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
@@ -382,7 +387,7 @@ impl Files {
             }
             "cmp" => {
                 let (a, b) = (self.absolute(word(&mut args)), self.absolute(word(&mut args)));
-                let (da, db) = (self.fs()?.read_file(&a)?, self.fs()?.read_file(&b)?);
+                let (da, db) = (self.read_abs(&a)?, self.read_abs(&b)?);
                 match da.iter().zip(&db).position(|(x, y)| x != y) {
                     Some(at) => println!("differ at byte {at}: {:02x} and {:02x}", da[at], db[at]),
                     None if da.len() != db.len() => println!("one file ends after {} bytes, the other has {}", da.len().min(db.len()), da.len().max(db.len())),
@@ -392,22 +397,22 @@ impl Files {
             "stat" => {
                 let path = self.absolute(word(&mut args));
                 if path == "/" || self.is_dir(&path) {
-                    let entries = self.fs()?.list(&path)?.into_iter().filter(|e| e.name != "." && e.name != "..").count();
+                    let entries = self.list_dir(&path)?.into_iter().filter(|e| e.name != "." && e.name != "..").count();
                     println!("{path}: folder, {entries} entries");
                 } else {
-                    let data = self.fs()?.read_file(&path)?;
+                    let data = self.read_abs(&path)?;
                     println!("{path}: file, {} bytes", data.len());
                 }
             }
             "cd" => {
                 let path = self.absolute(word(&mut args));
-                self.fs()?.list(&path)?;
+                self.list_dir(&path)?;
                 self.cwd = path;
             }
             "ls" => {
                 let arg = word(&mut args);
                 let path = self.absolute(arg);
-                for e in self.fs()?.list(&path)? {
+                for e in self.list_dir(&path)? {
                     match e.kind {
                         Kind::Directory => println!("     <DIR>  {}", e.name),
                         Kind::Symlink(target) => println!("     <LNK>  {} -> {target}", e.name),
@@ -417,7 +422,7 @@ impl Files {
             }
             "cat" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.fs()?.read_file(&path)?;
+                let data = self.read_abs(&path)?;
                 for c in String::from_utf8_lossy(&data).chars() {
                     if c == '\n' || !c.is_control() {
                         console::put(c);
@@ -429,13 +434,13 @@ impl Files {
             }
             "sum" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.fs()?.read_file(&path)?;
+                let data = self.read_abs(&path)?;
                 let sum = data.iter().fold(0u32, |s, &b| s.wrapping_add(b as u32));
                 println!("{} bytes, sum {sum}", data.len());
             }
             "crc32" | "sha256" | "sha512" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.fs()?.read_file(&path)?;
+                let data = self.read_abs(&path)?;
                 let digest = match command {
                     "crc32" => crc32(&data).to_be_bytes().to_vec(),
                     "sha256" => sha256(&data).to_vec(),
@@ -484,11 +489,11 @@ impl Files {
                             }
                         }
                     } else {
-                        let data = self.fs()?.read_file(&from)?;
+                        let data = self.read_abs(&from)?;
                         self.fs()?.write_file(&to, &data)?;
                         if command == "mv" {
                             // only after the copy reads back the same
-                            if self.fs()?.read_file(&to)? != data {
+                            if self.read_abs(&to)? != data {
                                 return Err("mv: the copy does not match, the original is kept");
                             }
                             self.fs()?.remove(&from)?;
@@ -502,14 +507,14 @@ impl Files {
                     println!("usage: touch <file>");
                 } else {
                     let path = self.absolute(name);
-                    if self.fs()?.read_file(&path).is_err() {
+                    if self.read_abs(&path).is_err() {
                         self.fs()?.write_file(&path, &[])?;
                     }
                 }
             }
             "wc" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.fs()?.read_file(&path)?;
+                let data = self.read_abs(&path)?;
                 let words = String::from_utf8_lossy(&data).split_whitespace().count();
                 println!("{} lines, {words} words, {} bytes", data.iter().filter(|&&b| b == b'\n').count(), data.len());
             }
@@ -520,7 +525,7 @@ impl Files {
                     None => (10, first),
                 };
                 let path = self.absolute(name);
-                let data = self.fs()?.read_file(&path)?;
+                let data = self.read_abs(&path)?;
                 let text = String::from_utf8_lossy(&data);
                 let lines: Vec<&str> = text.lines().collect();
                 let shown = if command == "head" { &lines[..count.min(lines.len())] } else { &lines[lines.len().saturating_sub(count)..] };
