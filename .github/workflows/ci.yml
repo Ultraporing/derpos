@@ -77,6 +77,7 @@ jobs:
           ntfscp fs.img short short.bin
           ntfscp fs.img long long.bin
           ntfscp fs.img old grow2.bin
+          ntfscp fs.img huge huge.bin
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           # the driver works on a copy of the disk, which it leaves in its work directory
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
