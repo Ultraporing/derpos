@@ -210,7 +210,7 @@ jobs:
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
           cd "$RUNNER_TEMP"
-          truncate -s 256M fs.img
+          truncate -s 512M fs.img
           mkfs.xfs -q fs.img
           mkdir mnt
           sudo mount -o loop fs.img mnt
