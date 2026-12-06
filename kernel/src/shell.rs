@@ -93,6 +93,57 @@ fn threadtest() {
     );
 }
 
+/// `http <host[:port]> [path]`: one plain HTTP request, the answer printed.
+fn http(args: &str) {
+    let mut words = args.split_whitespace();
+    let Some(target) = words.next() else {
+        println!("usage: http <host[:port]> [path]");
+        return;
+    };
+    let path = words.next().unwrap_or("/");
+    let (host, port) = match target.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().unwrap_or(0)),
+        None => (target, 80),
+    };
+    if port == 0 || !path.starts_with('/') || path.bytes().any(|b| b <= b' ' || b == 0x7F) {
+        println!("http: bad port or path");
+        return;
+    }
+    let result = net::resolve(host).and_then(|ip| {
+        net::tcp_connect(ip, port)?;
+        let request = alloc::format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
+        let sent = net::tcp_send(request.as_bytes());
+        let mut answer = Vec::new();
+        let mut outcome = sent;
+        while outcome.is_ok() && answer.len() < 256 * 1024 {
+            match net::tcp_receive(5000) {
+                Ok(Some(data)) => answer.extend_from_slice(&data),
+                Ok(None) => break,
+                Err(e) => outcome = if answer.is_empty() { Err(e) } else { Ok(()) },
+            }
+            if outcome.is_ok() && answer.is_empty() {
+                continue;
+            }
+        }
+        net::tcp_close();
+        outcome.map(|()| answer)
+    });
+    match result {
+        Ok(answer) => {
+            let text = String::from_utf8_lossy(&answer);
+            let shown: String = text.chars().take(8000).collect();
+            print!("{}", shown.replace('\r', ""));
+            if !shown.ends_with('\n') {
+                println!("");
+            }
+            if shown.len() < text.len() {
+                println!("[{} bytes in all, the rest is not shown]", answer.len());
+            }
+        }
+        Err(e) => println!("http: {e}"),
+    }
+}
+
 /// `ping <a.b.c.d>`: four echo requests.
 fn ping(args: &str) {
     let name = args.trim();
@@ -168,6 +219,7 @@ mount <v> [-w]  mount a volume (read-only unless -w), umount
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests
+http <host[:port]> [path]  fetch a web page (no https)
 dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
@@ -206,6 +258,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             Ok(ip) => println!("{} = {}", args.trim(), net::ip_text(ip)),
             Err(e) => println!("dns: {e}"),
         },
+        "http" => http(args),
         "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
         "run" => run_program(args, files),
