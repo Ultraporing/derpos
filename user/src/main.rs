@@ -10,6 +10,7 @@ const READ: u64 = 0;
 const WRITE: u64 = 1;
 const OPEN: u64 = 2;
 const CLOSE: u64 = 3;
+const LSEEK: u64 = 8;
 const MMAP: u64 = 9;
 const NANOSLEEP: u64 = 35;
 const GETPID: u64 = 39;
@@ -205,6 +206,35 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
                 exit(0)
             }
             print("copy failed\n");
+        }
+        b"echo" => {
+            // repeats input lines until an empty one or the end of the input
+            let mut line = [0u8; 256];
+            loop {
+                let n = syscall(READ, 0, line.as_mut_ptr() as u64, line.len() as u64, 0, 0, 0);
+                if n <= 1 {
+                    break;
+                }
+                print("got: ");
+                write(&line[..n as usize]);
+            }
+            print("end of input\n");
+            exit(0)
+        }
+        b"seek" => {
+            // writes, patches the middle and reads the result back
+            let path = unsafe { argument(stack, 2) }.as_ptr();
+            let seek = |file: i64, at: i64, whence: u64| syscall(LSEEK, file as u64, at as u64, whence, 0, 0, 0);
+            let file = open(path, 0o1101);
+            let put = |data: &[u8]| syscall(WRITE, file as u64, data.as_ptr() as u64, data.len() as u64, 0, 0, 0);
+            let written = file >= 0 && put(b"0123456789") == 10 && seek(file, 2, 0) == 2 && put(b"ab") == 2
+                && seek(file, 0, 2) == 10 && put(b"!") == 1 && close(file) == 0;
+            let file = open(path, 0);
+            let mut data = [0u8; 32];
+            let ok = written && file >= 0 && seek(file, -9, 2) == 2
+                && syscall(READ, file as u64, data.as_mut_ptr() as u64, 32, 0, 0, 0) == 9 && &data[..9] == b"ab456789!";
+            print(if ok { "seek OK\n" } else { "seek BROKEN\n" });
+            exit(0)
         }
         _ => print("unknown mode\n"),
     }

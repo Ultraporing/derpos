@@ -93,8 +93,8 @@ fn threadtest() {
     );
 }
 
-/// `run <file> [arguments]`: a program in user mode. Esc or Ctrl+C kills it
-/// (not inside the desktop, which needs the keyboard itself).
+/// `run <file> [arguments]`: a program in user mode, with the keyboard as its
+/// input (not inside the desktop, which needs the keyboard itself).
 fn run_program(args: &str, files: &mut Files) {
     let words: Vec<&str> = args.split_whitespace().collect();
     let Some(&path) = words.first() else {
@@ -107,9 +107,8 @@ fn run_program(args: &str, files: &mut Files) {
             process::Request::Load(path) => files.read(&path),
             process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
         };
-        process::run(&file, &words, serve, || {
-            foreground && matches!(keyboard::get().or_else(usb::get_char).or_else(serial::get), Some('\x1b' | '\x03'))
-        })
+        let keys = foreground.then_some(|| keyboard::get().or_else(usb::get_char).or_else(serial::get));
+        process::run(&file, &words, serve, keys)
     });
     match result {
         Ok(0) => {}
@@ -139,7 +138,7 @@ lsusb     USB devices
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
-run <file> [args]  start a program (Esc kills it)
+run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
 ls cd pwd cat sum cp mkdir rm, write <file> <text>
 crc32 sha256 sha512 <file>
 selftest  check checksum and compression code";

@@ -144,7 +144,9 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf memory", "run demo.elf count", "echo alive",
           "mount d0p1 -w", "run demo.elf copy hello.txt copy.txt", "cat copy.txt", "run demo.elf cat copy.txt",
           "run demo.elf cat missing.txt",
-          "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt"])
+          "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
+          "mount d0p1 -w", "run demo.elf seek seek.txt"])
+check("program seeks", "seek OK" in o[18])
 check("program copies a file", "copied" in o[9] and "Hello from FAT32" in o[10])
 check("program reads a file", "Hello from FAT32" in o[11])
 check("program sees a missing file", "cat failed" in o[12])

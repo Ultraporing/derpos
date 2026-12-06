@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Programs get keyboard input (line by line) and can seek in files
 - NTFS: existing files can be overwritten with content of the same size
 
 ## 0.6.0
