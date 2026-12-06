@@ -268,6 +268,55 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
           python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img             "cmd:mount d0p1" "expect:(btrfs) read-only" "cmd:sha256 /zstd_text.txt" "expect:$zt" "cmd:sha256 /zstd_small.txt" "expect:$zs" "cmd:sha256 /lzo_text.txt" "expect:$lt" "cmd:sha256 /lzo_small.txt" "expect:$ls" 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
 
+  # DerpOS reads HFS+ made by mkfs.hfsplus: small and fragmented files, big directories.
+  hfsplus-read:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU, firmware and HFS+ tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf hfsprogs
+      - name: Read files and directories from HFS+
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cd "$RUNNER_TEMP"
+          truncate -s 128M fs.img
+          mkfs.hfsplus -v DerpTest fs.img
+          mkdir mnt
+          sudo modprobe hfsplus || true
+          sudo mount -t hfsplus -o loop,rw,force fs.img mnt
+          sudo chown "$USER" mnt
+          python3 -I - <<'EOF'
+          import os
+          m = "mnt/"
+          open(m + "small.txt", "wb").write(b"tiny hfs+ file")
+          open(m + "medium.bin", "wb").write(bytes(range(256)) * 300)
+          a, b = open(m + "frag_a.bin", "wb"), open(m + "frag_b.bin", "wb")
+          for i in range(300):
+              a.write(bytes([i % 251]) * 4096); a.flush(); os.fsync(a.fileno())
+              b.write(bytes([i % 241]) * 4096); b.flush(); os.fsync(b.fileno())
+          a.close(); b.close()
+          os.mkdir(m + "few"); os.mkdir(m + "many")
+          for i in range(5):
+              open(m + "few/f%d" % i, "wb").write(b"x")
+          for i in range(1500):
+              open(m + "many/file_with_a_rather_long_name_%05d" % i, "wb").write(b"y")
+          EOF
+          sync
+          sudo umount mnt
+          fsck.hfsplus -f fs.img || true
+          sudo mount -t hfsplus -o loop,ro,force fs.img mnt
+          small=$(sha256sum mnt/small.txt | cut -d' ' -f1)
+          medium=$(sha256sum mnt/medium.bin | cut -d' ' -f1)
+          fa=$(sha256sum mnt/frag_a.bin | cut -d' ' -f1)
+          fb=$(sha256sum mnt/frag_b.bin | cut -d' ' -f1)
+          sudo umount mnt
+          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
+          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+            'cmd:mount d0p1' 'expect:(HFS+) read-only' 'cmd:ls /' 'expect:frag_a.bin' \
+            "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium" \
+            "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb" \
+            'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:1500' 'cmd:umount'
+
   # Windows itself judges the volume DerpOS has written to.
   ntfs-chkdsk:
     needs: ntfs-write

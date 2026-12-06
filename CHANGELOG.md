@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- HFS+ and HFSX (macOS Extended) can be read: folders, files with many extents; no writing, no compressed (decmpfs) files, no hard links, no journal replay
 - LZO1X decompression (new `crypto/lzo.rs`); btrfs files compressed with LZO can be read
 - Desktop: what a background program prints (and its finish message) goes to the terminal window it was started in, not the one in use
 - zstd decompression (new `crypto/zstd.rs`, checked against libzstd frames in `selftest`); btrfs files compressed with zstd can be read

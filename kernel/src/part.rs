@@ -42,11 +42,6 @@ impl Volume {
         {
             return Some("LVM (Linux volume manager, not supported)");
         }
-        if let Some(third) = sector(2)
-            && (third[0..2] == [0x48, 0x2B] || third[0..2] == [0x48, 0x58])
-        {
-            return Some("HFS+ (macOS, not supported yet)");
-        }
         if let Some(swap) = sector(7)
             && &swap[502..512] == b"SWAPSPACE2"
         {
