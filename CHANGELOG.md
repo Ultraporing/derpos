@@ -2,7 +2,7 @@
 
 ## Unreleased
 - Programs get keyboard input (line by line) and can seek in files
-- NTFS: existing files can be overwritten, also resized within their allocated clusters
+- NTFS: existing files can be overwritten and made larger or smaller
 
 ## 0.6.0
 - User mode with own address spaces, `run`, first Linux system calls
