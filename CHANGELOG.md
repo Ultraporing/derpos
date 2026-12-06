@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- NTFS: creating files and folders works in directories whose index is full. A full leaf block is split (the middle entry moves up into the parent, the upper half goes into a new INDX block), full parents split the same way, and a full root in the file record moves down into a block. New blocks come from the `$I30` bitmap; `$INDEX_ALLOCATION` and its bitmap are created (a folder that had only a root) or extended. `tools/ntfs_check.py` walks the B+trees (update sequences, VCNs, sort order by `$UpCase`, bitmaps, child pointers, names against the file records); CI runs it after creating 200 files in a folder and 80 in the volume's root. Deleting a file whose entry sits in an inner node of a grown index is still refused (leaf entries delete as before)
 - Desktop: a click on the selected `.exe` or `.elf` file in the file browser runs it in the topmost terminal (as `run <path>`), so Windows and Linux programs start without typing
 - Windows programs get check boxes (BUTTON with BS_CHECKBOX or BS_AUTOCHECKBOX: a click toggles, `WM_COMMAND` goes to the parent, `BM_GETCHECK`/`BM_SETCHECK` through `SendMessage`, `IsDlgButtonChecked`, `CheckDlgButton`). Radio buttons, list boxes and menus are still missing
 - Windows programs get EDIT controls (one line): a click gives the focus, typed text and backspace edit it, the parent gets `EN_CHANGE` through `WM_COMMAND`, and `GetWindowText`/`GetWindowTextLength` read the text. Check boxes, list boxes and menus are still missing
