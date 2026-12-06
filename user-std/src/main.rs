@@ -126,6 +126,27 @@ fn main() {
             let n = unsafe { write(broken[1], b"x".as_ptr().cast(), 1) };
             println!("pipe: write without reader {}", n);
         }
+        Some("bench") => {
+            use std::ffi::c_void;
+            unsafe extern "C" {
+                fn getpid() -> i32;
+                fn fstat(fd: i32, buffer: *mut c_void) -> i32;
+                fn sched_yield() -> i32;
+            }
+            let rounds = 200_000u32;
+            let mut stat = [0u8; 144];
+            let time = |name: &str, mut call: Box<dyn FnMut()>| {
+                let start = std::time::Instant::now();
+                for _ in 0..rounds {
+                    call();
+                }
+                let each = start.elapsed().as_nanos() / rounds as u128;
+                println!("bench: {name} {each} ns");
+            };
+            time("getpid (no lock)", Box::new(|| { unsafe { getpid() }; }));
+            time("sched_yield (no lock)", Box::new(|| { unsafe { sched_yield() }; }));
+            time("fstat (process lock)", Box::new(move || { unsafe { fstat(1, stat.as_mut_ptr().cast()) }; }));
+        }
         Some("threads") => {
             use std::sync::{Arc, Mutex, mpsc};
             let total = Arc::new(Mutex::new(0u64));
