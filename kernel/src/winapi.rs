@@ -35,10 +35,31 @@ pub(super) struct State {
     heap_end: u64,
     fls: u64,
     modules: Vec<String>,
+    dlls: Vec<Dll>,
+    next_dll: u64,
+    absent: Vec<String>, // modules that are not files (system DLLs), so that they are asked for once
     tls_data: Vec<u8>, // what a new thread's thread local storage starts with
     tls_size: u64,
     tls_slots: u64,
 }
+
+/// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
+type Fetch<'a> = Option<&'a mut dyn FnMut(&str) -> Option<Vec<u8>>>;
+
+/// A DLL loaded from a file: its name without folder and extension, where it lies and its exported functions.
+pub(super) struct Dll {
+    stem: String,
+    base: u64,
+    exports: Vec<(String, u64)>,
+}
+
+/// Modules that are part of Windows: DerpOS provides their functions itself.
+const SYSTEM_DLLS: &[&str] = &[
+    "kernel32", "ntdll", "kernelbase", "ucrtbase", "msvcrt", "user32", "advapi32", "bcrypt", "bcryptprimitives", "ws2_32",
+    "shell32", "ole32", "oleaut32", "gdi32", "vcruntime140", "vcruntime140_1", "msvcp140", "userenv", "synchronization",
+];
+/// Where DLLs are placed: after the program's image, before the import stubs.
+const DLL_AREA: u64 = IMAGE + 0x400_0000;
 
 /// Win32 functions that wait or that touch only the caller's own data: they run without the process lock,
 /// so that a thread that waits does not hold up the others.
@@ -76,11 +97,11 @@ const API: &[&str] = &[
     "CreateThread", "ExitThread", "TlsAlloc", "TlsGetValue", "TlsSetValue", "TlsFree", "AcquireSRWLockExclusive",
     "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockShared",
     "TryAcquireSRWLockShared", "SleepConditionVariableSRW", "WakeConditionVariable", "WakeAllConditionVariable",
-    "SetThreadDescription",
+    "SetThreadDescription", "LoadLibraryW", "LoadLibraryExW", "FreeLibrary",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 const UNKNOWN: u64 = 1000;
-const NATIVE_NAMES: [&str; 5] = ["memcpy", "memmove", "memset", "_initterm", "_initterm_e"];
+const NATIVE_NAMES: [&str; 8] = ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr"];
 
 // Functions a Windows program calls like C: no system call, machine code in the program's window.
 // rdi and rsi are saved: they are not volatile in the Windows calling convention.
@@ -115,6 +136,17 @@ core::arch::global_asm!(
     "4:", "add rbx, 8", "jmp 2b",
     "3:", "xor eax, eax",
     "5:", "add rsp, 40", "pop rsi", "pop rbx", "ret",
+    ".global win_strlen",
+    "win_strlen:",
+    "xor eax, eax", "2:", "cmp byte ptr [rcx+rax], 0", "je 3f", "inc rax", "jmp 2b", "3:", "ret",
+    ".global win_strcmp",
+    "win_strcmp:",
+    "2:", "movzx eax, byte ptr [rcx]", "movzx r8d, byte ptr [rdx]", "cmp eax, r8d", "jne 3f", "test eax, eax", "jz 4f",
+    "inc rcx", "inc rdx", "jmp 2b", "3:", "sub eax, r8d", "ret", "4:", "xor eax, eax", "ret",
+    ".global win_memchr",
+    "win_memchr:",
+    "test r8, r8", "jz 3f", "2:", "cmp byte ptr [rcx], dl", "je 4f", "inc rcx", "dec r8", "jnz 2b",
+    "3:", "xor eax, eax", "ret", "4:", "mov rax, rcx", "ret",
     ".global win_native_end",
     "win_native_end:",
 );
@@ -125,19 +157,28 @@ unsafe extern "C" {
     static win_memset: u8;
     static win_initterm: u8;
     static win_initterm_e: u8;
+    static win_strlen: u8;
+    static win_strcmp: u8;
+    static win_memchr: u8;
     static win_native_end: u8;
 }
 
 /// The machine code of a native function: from its label to the next one.
 fn native_code(name: &str) -> &'static [u8] {
-    let order = [&raw const win_memcpy, &raw const win_memmove, &raw const win_memset, &raw const win_initterm, &raw const win_initterm_e, &raw const win_native_end];
+    let order = [&raw const win_memcpy, &raw const win_memmove, &raw const win_memset, &raw const win_initterm, &raw const win_initterm_e, &raw const win_strlen, &raw const win_strcmp, &raw const win_memchr, &raw const win_native_end];
     let n = NATIVE_NAMES.iter().position(|x| *x == name).unwrap_or(0);
     unsafe { core::slice::from_raw_parts(order[n], order[n + 1] as usize - order[n] as usize) }
 }
 
 impl Process {
-    /// Loads a PE32+ image; returns the entry point.
-    pub(super) fn load_pe(&mut self, file: &[u8]) -> Result<u64, &'static str> {
+    /// Loads the program's PE32+ image; returns the entry point.
+    pub(super) fn load_pe(&mut self, file: &[u8], fetch: &mut Fetch<'_>) -> Result<u64, &'static str> {
+        self.map_image(file, IMAGE, true, 0, fetch).map(|(entry, _)| entry)
+    }
+
+    /// Maps a PE32+ image at `image` (the program, or a DLL), relocates it and fills its imports.
+    /// Returns the entry point and the size.
+    fn map_image(&mut self, file: &[u8], image: u64, main: bool, depth: u32, fetch: &mut Fetch<'_>) -> Result<(u64, u64), &'static str> {
         const BAD: &str = "damaged PE file";
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
@@ -162,7 +203,6 @@ impl Process {
         if size == 0 || size > 1 << 26 || headers > size || entry >= size || sections > 96 {
             return Err(BAD);
         }
-        let image = IMAGE;
         // the headers, then the sections
         self.copy_in(image, bytes(0, headers.min(file.len() as u64))?, false, false)?;
         for i in 0..sections {
@@ -216,6 +256,7 @@ impl Process {
             if name == 0 && table == 0 {
                 break;
             }
+            let dll = self.c_string(image + name as u64)?;
             let mut index = 0;
             loop {
                 let thunk = if lookup != 0 { lookup } else { table };
@@ -235,11 +276,18 @@ impl Process {
                     }
                     String::from_utf8_lossy(&text).into_owned()
                 };
-                let stub = self.stub_for(&function)?;
+                let found = self.resolve_import(&dll, &function, depth, fetch);
+                let stub = match found {
+                    Some(address) => address,
+                    None => self.stub_for(&function)?,
+                };
                 self.write_qword(image + table + index * 8, stub)?;
                 index += 1;
             }
             descriptor += 20;
+        }
+        if !main {
+            return Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size));
         }
         // the thread environment block (GS points to it), the process block and thread local storage
         for page in 0..4 {
@@ -273,7 +321,101 @@ impl Process {
         }
         self.windows = true;
         self.gs_base = WIN_AREA;
-        Ok(image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?)
+        Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size))
+    }
+
+    /// A NUL terminated string of the program's memory.
+    fn c_string(&mut self, address: u64) -> Result<String, &'static str> {
+        let mut text = Vec::new();
+        for k in 0..260 {
+            match self.read_byte(address + k)? {
+                0 => break,
+                b => text.push(b),
+            }
+        }
+        Ok(String::from_utf8_lossy(&text).into_owned())
+    }
+
+    /// The name of a module without folder and extension, in lower case.
+    fn module_stem(name: &str) -> String {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
+        String::from(name.strip_suffix(".dll").unwrap_or(&name))
+    }
+
+    /// The functions a loaded DLL exports by name.
+    fn exports(&mut self, image: u64) -> Vec<(String, u64)> {
+        let mut list = Vec::new();
+        let _ = (|| -> Result<(), &'static str> {
+            let pe = self.read_dword(image + 0x3C)? as u64;
+            let directory = self.read_dword(image + pe + 24 + 112)? as u64;
+            let directory_size = self.read_dword(image + pe + 24 + 116)? as u64;
+            if directory == 0 {
+                return Ok(());
+            }
+            let (functions, names, ordinals, count) = (
+                self.read_dword(image + directory + 28)? as u64,
+                self.read_dword(image + directory + 32)? as u64,
+                self.read_dword(image + directory + 36)? as u64,
+                (self.read_dword(image + directory + 24)? as u64).min(4096),
+            );
+            for i in 0..count {
+                let name = self.read_dword(image + names + i * 4)? as u64;
+                let ordinal = self.read_word16(image + ordinals + i * 2)? as u64;
+                let function = self.read_dword(image + functions + ordinal * 4)? as u64;
+                // an address inside the export directory is a forwarder to another module: not supported
+                if function >= directory && function < directory + directory_size {
+                    continue;
+                }
+                list.push((self.c_string(image + name)?, image + function));
+            }
+            Ok(())
+        })();
+        list
+    }
+
+    /// Loads a DLL from a file (once), or finds it if it is loaded; None for the system's modules and missing files.
+    fn load_library(&mut self, name: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
+        let stem = Self::module_stem(name);
+        if let Some(dll) = self.winx.dlls.iter().find(|d| d.stem == stem) {
+            return Some(dll.base);
+        }
+        if depth > 8 || stem.starts_with("api-ms-") || SYSTEM_DLLS.contains(&stem.as_str()) || self.winx.absent.contains(&stem) {
+            return None;
+        }
+        let mut path = Self::convert_path(name);
+        if !path.rsplit('/').next().unwrap_or("").contains('.') {
+            path.push_str(".dll");
+        }
+        let file = match fetch {
+            Some(fetch) => fetch(&path),
+            None => self.ask(Request::Load(path)).ok(),
+        };
+        let Some(file) = file else {
+            self.winx.absent.push(stem);
+            return None;
+        };
+        let pe = u32::from_le_bytes(file.get(0x3C..0x40)?.try_into().ok()?) as usize;
+        let size = u32::from_le_bytes(file.get(pe + 24 + 56..pe + 24 + 60)?.try_into().ok()?) as u64;
+        let base = if self.winx.next_dll == 0 { DLL_AREA } else { self.winx.next_dll };
+        let next = base + size.div_ceil(0x1_0000) * 0x1_0000;
+        if next >= STUBS + IMAGE {
+            return None;
+        }
+        self.winx.next_dll = next;
+        self.map_image(&file, base, false, depth + 1, fetch).ok()?;
+        let exports = self.exports(base);
+        self.winx.dlls.push(Dll { stem, base, exports });
+        Some(base)
+    }
+
+    /// Where an import of `function` from the module `dll` points if the module is a file, else None.
+    fn resolve_import(&mut self, dll: &str, function: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
+        if function.starts_with("ordinal ") {
+            return None;
+        }
+        let base = self.load_library(dll, depth, fetch)?;
+        let module = self.winx.dlls.iter().find(|d| d.base == base)?;
+        module.exports.iter().find(|(n, _)| n == function).map(|(_, a)| *a)
     }
 
     /// The C runtime's view of the command line: argc, argv and the wide command line, in the scratch page.
@@ -789,7 +931,16 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             }
             Done::Return(new)
         }
-        "GetModuleHandleA" | "GetModuleHandleW" => Done::Return(IMAGE),
+        "GetModuleHandleA" | "GetModuleHandleW" => {
+            if a[0] != 0 {
+                let module = if name == "GetModuleHandleA" { p.path(a[0]) } else { p.wide(a[0], 260) };
+                let stem = module.map(|m| Process::module_stem(&m)).unwrap_or_default();
+                if let Some(dll) = p.winx.dlls.iter().find(|d| d.stem == stem) {
+                    return Done::Return(dll.base);
+                }
+            }
+            Done::Return(IMAGE)
+        }
         "GetModuleHandleExW" => {
             p.store_qword(a[2], IMAGE);
             Done::Return(1)
@@ -873,13 +1024,31 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             Done::Return(x.iter().zip(y).find(|(x, y)| x != y).map_or(0, |(x, y)| (*x as i32 - *y as i32) as u32 as u64))
         }
         // LoadLibraryA and GetProcAddress: a module is only a name, a function is a stub
-        "LoadLibraryA" => {
-            let Some(module) = p.path(a[0]) else { return none };
+        "LoadLibraryA" | "LoadLibraryW" | "LoadLibraryExW" => {
+            let module = if name == "LoadLibraryA" { p.path(a[0]) } else { p.wide(a[0], 260) };
+            let Some(module) = module else { return none };
+            if let Some(base) = p.load_library(&module, 0, &mut None) {
+                return Done::Return(base);
+            }
             p.winx.modules.push(module);
             Done::Return(0x7FFE_0000 + p.winx.modules.len() as u64 * 0x1_0000)
         }
+        "FreeLibrary" => Done::Return(1),
         "GetProcAddress" => {
+            if a[1] < 0x1_0000 {
+                p.win_error = 127;
+                return none;
+            }
             let Some(function) = p.path(a[1]) else { return none };
+            if let Some(dll) = p.winx.dlls.iter().find(|d| d.base == a[0]) {
+                return match dll.exports.iter().find(|(n, _)| *n == function) {
+                    Some((_, address)) => Done::Return(*address),
+                    None => {
+                        p.win_error = 127;
+                        none
+                    }
+                };
+            }
             // a function that is not implemented is not there: the program falls back or does without
             if !NATIVE_NAMES.contains(&function.as_str()) && !API.contains(&function.as_str()) {
                 p.win_error = 127;

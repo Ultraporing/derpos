@@ -417,7 +417,7 @@ impl Process {
     fn load(&mut self, file: &[u8], fetch: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<u64, &'static str> {
         const BAD: &str = "damaged ELF file";
         if file.starts_with(b"MZ") {
-            return self.load_pe(file);
+            return self.load_pe(file, &mut Some(fetch));
         }
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
