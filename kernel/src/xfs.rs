@@ -85,7 +85,7 @@ impl Xfs {
         Ok((ag * self.ag_blocks + block) * self.block_size)
     }
 
-    fn read_at(&self, offset: u64, out: &mut [u8]) -> Result<()> {
+    fn read_raw(&self, offset: u64, out: &mut [u8]) -> Result<()> {
         // the volume reads whole 512 byte sectors
         let first = offset / 512;
         let skip = (offset % 512) as usize;
@@ -98,7 +98,7 @@ impl Xfs {
 
     fn block(&self, fsblock: u64) -> Result<Vec<u8>> {
         let mut data = alloc::vec![0u8; self.block_size as usize];
-        self.read_at(self.block_offset(fsblock)?, &mut data)?;
+        self.read_raw(self.block_offset(fsblock)?, &mut data)?;
         Ok(data)
     }
 
@@ -115,7 +115,7 @@ impl Xfs {
     }
 
     /// Writes bytes at any position: the sectors around them are read and written back.
-    fn write_at(&self, offset: u64, data: &[u8]) -> Result<()> {
+    fn write_raw(&self, offset: u64, data: &[u8]) -> Result<()> {
         let first = offset / 512;
         let skip = (offset % 512) as usize;
         let sectors = (skip + data.len()).div_ceil(512);
@@ -130,7 +130,7 @@ impl Xfs {
     fn inode(&self, number: u64) -> Result<Inode> {
         let offset = self.inode_offset(number)?;
         let mut raw = alloc::vec![0u8; self.inode_size];
-        self.read_at(offset, &mut raw)?;
+        self.read_raw(offset, &mut raw)?;
         if be16(&raw, 0)? != 0x494E {
             return Err("damaged XFS: bad inode");
         }
@@ -167,7 +167,7 @@ impl Xfs {
             }
             seen.push(ag);
             let mut agf = [0u8; 0x60];
-            self.read_at(ag * self.ag_blocks * self.block_size + self.sector, &mut agf)?;
+            self.read_raw(ag * self.ag_blocks * self.block_size + self.sector, &mut agf)?;
             if be32(&agf, 0)? != 0x58414746 {
                 return Err("damaged XFS: bad allocation group header");
             }
@@ -187,7 +187,7 @@ impl Xfs {
     fn set_size(&self, number: u64, size: u64) -> Result<()> {
         let offset = self.inode_offset(number)?;
         let mut raw = alloc::vec![0u8; self.inode_size];
-        self.read_at(offset, &mut raw)?;
+        self.read_raw(offset, &mut raw)?;
         if be16(&raw, 0)? != 0x494E {
             return Err("damaged XFS: bad inode");
         }
@@ -209,7 +209,7 @@ impl Xfs {
             let crc = crate::crc32c::crc32c(&raw);
             raw[100..104].copy_from_slice(&crc.to_le_bytes());
         }
-        self.write_at(offset, &raw)
+        self.write_raw(offset, &raw)
     }
 
     fn decode_extent(record: &[u8]) -> Result<Extent> {
@@ -310,7 +310,7 @@ impl Xfs {
             let length = (e.count * self.block_size).min(size - start);
             let mut chunk = alloc::vec![0u8; length as usize];
             // an extent does not cross an allocation group
-            self.read_at(self.block_offset(e.block)?, &mut chunk)?;
+            self.read_raw(self.block_offset(e.block)?, &mut chunk)?;
             out[start as usize..(start + length) as usize].copy_from_slice(&chunk);
         }
         Ok(out)
@@ -472,10 +472,62 @@ impl FileSystem for Xfs {
             let mut buffer = alloc::vec![0u8; length];
             let n = length.min(data.len() - at);
             buffer[..n].copy_from_slice(&data[at..at + n]);
-            self.write_at(self.block_offset(block)?, &buffer)?;
+            self.write_raw(self.block_offset(block)?, &buffer)?;
             at += n;
         }
         self.set_size(inode.number, data.len() as u64)
+    }
+
+    fn ranges(&self) -> bool {
+        true // for reading; writing falls back to the whole file
+    }
+
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let inode = self.lookup(path)?;
+        let name = path.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/");
+        let kind = match inode.mode & TYPE_MASK {
+            TYPE_DIR => Kind::Directory,
+            TYPE_LINK => Kind::Symlink(self.link_target(&inode)),
+            _ => Kind::File,
+        };
+        Ok(DirEntry { name: String::from(name), kind, size: inode.size })
+    }
+
+    /// Reads only the blocks of the extents that overlap the range; holes and unwritten extents read as zeros.
+    fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let inode = self.lookup(path)?;
+        match inode.mode & TYPE_MASK {
+            TYPE_FILE => {}
+            TYPE_DIR => return Err("is a directory"),
+            TYPE_LINK => return Err("is a symbolic link (not followed yet)"),
+            _ => return Err("not a regular file"),
+        }
+        let n = (out.len() as u64).min(inode.size.saturating_sub(offset)) as usize;
+        if n == 0 {
+            return Ok(0);
+        }
+        let out = &mut out[..n];
+        if inode.format == 1 {
+            let data = inode.fork.get(..(inode.size as usize).min(inode.fork.len())).ok_or(BAD)?;
+            out.fill(0);
+            let start = (offset as usize).min(data.len());
+            let m = n.min(data.len() - start);
+            out[..m].copy_from_slice(&data[start..start + m]);
+            return Ok(n);
+        }
+        out.fill(0);
+        let end = offset + n as u64;
+        for e in self.extent_list(&inode)? {
+            let (from, to) = (e.start * self.block_size, (e.start + e.count) * self.block_size);
+            if e.unwritten || to <= offset || from >= end {
+                continue;
+            }
+            let (s, t) = (from.max(offset), to.min(end));
+            // an extent does not cross an allocation group
+            let physical = self.block_offset(e.block)? + (s - from);
+            self.read_raw(physical, &mut out[(s - offset) as usize..(t - offset) as usize])?;
+        }
+        Ok(n)
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {

@@ -1094,7 +1094,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // GetFileSize(handle, &high)
         "GetFileSize" => {
-            let size = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).map(|f| f.data.len() as u64);
+            let size = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).map(|f| f.len());
             match size {
                 Some(size) => {
                     p.store_dword(a[1], (size >> 32) as u32);
@@ -1105,7 +1105,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // GetFileInformationByHandle(handle, &info): a BY_HANDLE_FILE_INFORMATION of 52 bytes
         "GetFileInformationByHandle" => {
-            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.data.len() as u64)) else { return ok(false, p) };
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else { return ok(false, p) };
             if !p.accessible(a[1], 52, true) {
                 return ok(false, p);
             }
@@ -1119,7 +1119,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // GetFileInformationByHandleEx(handle, class, buffer, size): basic (0), standard (1), attribute tag (9)
         "GetFileInformationByHandleEx" => {
-            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.data.len() as u64)) else { return ok(false, p) };
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else { return ok(false, p) };
             let attributes: u32 = if dir { 0x10 } else { 0x20 };
             let mut out = [0u8; 40];
             let length = match a[1] {

@@ -1,0 +1,151 @@
+# Security
+
+DerpOS reads the disks of other operating systems and runs their programs. That makes almost everything it
+touches untrusted: a disk image can be crafted, a program can be malicious, a network packet can be forged.
+Security is a design goal, not a feature: as little attack surface as possible, and every input is hostile until
+checked.
+
+## Threat model
+
+| Input | Who controls it | What the attacker wants |
+|---|---|---|
+| Disk structures (partition tables, FAT/exFAT/NTFS/ext4/XFS/btrfs/HFS+ metadata) | whoever made the disk or USB stick | crash the kernel, read memory, run code in the kernel |
+| Programs (ELF, PE) and their system calls | the program | leave its sandbox, read other processes or the kernel, run code in the kernel |
+| Network packets, TLS peers | anyone on the network | crash or take over the network stack, spoof servers |
+| USB, PCI and firmware tables (ACPI) | the device | same as disks |
+| File names and paths | the disk, the program | escape a folder, collide with special names |
+
+## The main goal: DerpOS must not be an attack vector
+
+DerpOS reads and writes the data of other systems without the login of those systems. That makes DerpOS itself
+the weakest door to them: whoever gets a session in DerpOS (at the keyboard, over the network, through a program
+it runs, through a USB stick it boots from) would get every file on every mounted disk, and could plant code on
+the guest systems. The hardening therefore has two halves:
+
+- **Keep strangers out of DerpOS**: no network service listens by default; nothing runs automatically from a
+  foreign disk (no autorun, no execution of programs found on a volume unless the user starts them); Secure
+  Boot with a signed image where available; a session in DerpOS is protected by its own login, and mounting a
+  foreign volume, mounting it with `-w`, and running programs need that session (planned, see below).
+- **Respect what the guest protects**: encrypted volumes (BitLocker, LUKS, FileVault) are not bypassed, they are
+  opened only with the key from the user; when the guest's own rules are known, a session acts as one guest user
+  (uid/gid or SID, mode bits and ACLs) after that user has proven themselves with the guest's own credentials.
+
+Planned order: (1) an optional DerpOS login (off by default so that tests and the first start work; set on the
+ESP or with a command), checked before `mount`, `mount -w`, `run` and the desktop; (2) a clear refusal to open
+encrypted volumes without a key, then support for unlocking with the key; (3) guest identities (section below).
+
+## Guest identities and rights (requirement)
+
+Every guest system has its own user management and its own rules for what a user may read, write, create, delete
+and start. When DerpOS works on a mounted guest system it must act as a real user of that system, log in with
+that user's real credentials, and keep to that system's rules for every action: listing, reading, writing,
+creating, deleting, renaming, and starting programs.
+
+Acceptance scenario:
+
+- *Setup.* A Windows guest has a user `test`. By the guest's own rules, `test` may read and write only in the
+  folders `xy` and `cc` on drive D, and may start only the program `test.exe`.
+- *Expected.* After `test` logs in to DerpOS with the correct password, everything inside `D:\xy` and `D:\cc` works
+  as it does in Windows (list, read, write, create, delete). Every other path is refused with the answer Windows
+  would give ("Access is denied"). `test.exe` starts; any other program is refused, as Windows would refuse it.
+- *Counter checks.* A wrong password gives no session and no data. A different user gets that user's rights, not
+  those of `test`. The result is the same as a session of `test` in Windows itself, even though DerpOS could
+  technically read and write everything on the disk.
+
+Design:
+
+- **Identity store per guest.** Linux: `/etc/passwd`, `/etc/group`, `/etc/shadow` (password hashes: sha512crypt,
+  later yescrypt), uid, gid and supplementary groups. Windows: the SAM and SYSTEM registry hives (NT hashes,
+  boot key), SIDs and group membership, domain or Microsoft-account users only as far as cached verifiers allow
+  (an account that cannot be verified offline gets no guest login; the user can still choose the unverified
+  mode below, never silently). macOS later.
+- **The gate is DerpOS's own login.** Anyone who can boot a Linux live stick reaches every unencrypted file on a
+  disk, so DerpOS does not pretend to be stricter than that. What protects the data is that a session in DerpOS
+  needs the DerpOS user's login (and that encrypted volumes need their key). Within that session the user chooses:
+  *guest login* (act as one guest user and keep to that guest's rules, where the credentials can be checked
+  offline) or *unverified mode* (no guest identity, full access, like today). Fail open is therefore allowed
+  when the DerpOS user asks for it; it is never the silent default for programs.
+- **Remote guests need nothing from DerpOS.** A guest that runs elsewhere (a server, a machine on the network) is
+  reached over its own protocols (SSH, SMB), and its own account service decides what a user may do. DerpOS
+  never offers a login service of its own (no SSH server, no remote access: that would be attack surface).
+- **Authentication.** The password is checked against the guest's own hash, offline and read-only; the typed
+  password and keys are never stored or logged. Without a successful login no foreign volume is opened for
+  data (listing the partition table stays possible).
+- **Access checks in one place.** Every path operation of the shell, the desktop and every guest program goes
+  through one function `access(identity, path, right)` before a driver is called. Linux: owner/group/other
+  mode bits, POSIX ACLs, setuid/sticky rules, `noexec`. Windows: the access check of the NT security model on the
+  file's security descriptor (owner, DACL with allow and deny entries, inheritance, token groups, privileges
+  such as backup). A refusal gives the error the guest system would give (permission denied, access denied).
+- **Program start.** The execute right of the file, then the guest's own program rules: on Windows the software
+  restriction and AppLocker rules in the registry (path and hash rules: "only `test.exe`"), on Linux the `x` bit
+  and mount options. A program started by a session has that session's identity for everything it does.
+- **Maintenance mode.** Today's behavior (no identity, everything allowed) stays available as an explicit,
+  clearly marked administrator mode that needs the DerpOS login; it is the only way to touch a volume without a
+  guest identity, and it is off for programs.
+- **Writers keep metadata**: owner, mode, ACL and security descriptor stay as they are when a file is changed
+  (new files get the owner and inherited rights of the session user).
+
+Order: Linux guests first (the file system drivers and the hash format are simple, and `ext4` is complete), then
+Windows (NT security descriptors from NTFS `$Secure`, SAM and boot key, AppLocker rules), then macOS.
+
+Out of scope for now: physical attacks, side channels between processes on one CPU, a malicious firmware.
+
+## What is in place
+
+- **Programs run in ring 3** with their own page tables; a system call argument that points outside the program's
+  window is refused (`accessible`, checked arithmetic on address and length), also across page boundaries.
+- **No-execute pages**: every mapping has its own write and execute permission (`map(write, execute)`); data pages are not executable. Whether a program may ask for both at once (`mmap` with RWX) is not restricted yet.
+- **Kernel write protect (CR0.WP) and SMEP** are switched on where the CPU has them (`security` shell
+  command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
+- **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start
+  (`rng.rs`). Seeds from timing jitter are flagged as not secure.
+- **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
+- **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
+- **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
+  damaged structures instead of trusting sizes, counts and offsets. Tools: `tools/fuzz.py` damages images at
+  random and checks that mounting and walking never panics.
+- **TLS**: certificate chains are verified against built-in roots (`tls.rs`, `crypto/`); the crypto code has self
+  tests with known vectors (`crypto/selftest.rs`).
+- **No third-party code**: the kernel has no external crates, so there is no supply chain below the compiler.
+
+## Known gaps (worked on in this order)
+
+1. **SMAP is not used**: the kernel reads and writes user memory directly in system calls. Needs `stac`/`clac`
+   around every user access (or copies through one checked function).
+2. **No address space randomization**: programs and the window base are at fixed addresses (a program can still
+   be linked as PIE). Stack canaries and a hardened allocator inside the kernel are missing.
+3. **Fuzzing is shallow**: random byte damage finds shallow bugs; structure-aware mutation per file system and
+   coverage guidance would find more. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
+4. **Limits on work done for untrusted input**: recursion depth, directory sizes and allocation sizes taken from
+   disk data need one audit pass (`mem::file_limit()` exists for file reads).
+5. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file
+   access added for big files need an audit for confused-deputy cases (a program naming another program's path).
+6. **Interrupt handlers and DMA**: devices can write anywhere in memory (no IOMMU use). Needs VT-d/AMD-Vi
+   (not usable on the development PC: virtualization is off there) or bounce buffers only.
+7. **No code signing of programs, and no privilege levels between programs** (see "Guests keep working": they
+   must follow the guest's own permissions, not a DerpOS invention).
+8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,
+   they are code from the disk. They run in user mode only, never in the kernel.
+
+## Guests keep working
+
+Protection sits between the guest and the kernel; it must not change what a correctly configured guest system or
+program can do. A guest that is configured to write to its disk writes to it (the volume is mounted with `-w`
+by whoever configures it); a program that needs to generate code at run time (JIT) can. Restrictions that could
+make guest reads or writes fail are therefore opt-in per guest, never a default, and never a silent change: a
+warning at `mount -w` (disk not cleanly unmounted) informs, it does not refuse.
+
+A guest program that has write permission on its own system's desktop or folders keeps it: DerpOS adds no
+permission layer of its own on top of the guest's. Today it enforces none (a program may touch everything on a
+volume that was mounted with `-w`) and its writers keep the guest's permission data (owner, mode, security
+descriptor) when they change a file. Gap: honoring the guest's own rules the other way round (a program that had
+no right in its system should not gain one here) needs a mapping of the guest's users and groups (uid/gid, SID)
+to the program; that is planned, and it must default to what the guest configured.
+
+## Rules for new code
+
+- Every length, count and offset that comes from outside is checked (`checked_add`, `get(..)`) before it is used,
+  and allocations from such values have an upper bound.
+- No `unwrap` or unchecked indexing on data from disk, network or programs.
+- User pointers only through the checked copy functions.
+- A new feature is off or read-only until it has a test; a short threat note goes into the commit message.

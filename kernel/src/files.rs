@@ -7,7 +7,7 @@ use crate::part::{self, Volume};
 use crate::{btrfs, console, hfsplus, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
@@ -92,6 +92,39 @@ impl Files {
             },
             ok => ok,
         }
+    }
+
+    /// Size and kind of a path (symbolic links followed), without reading the file.
+    pub fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let path = self.absolute(path);
+        match self.fs()?.stat(&path) {
+            Err(e) => match self.resolve(&path)? {
+                resolved if resolved != path => self.fs()?.stat(&resolved),
+                _ => Err(e),
+            },
+            ok => ok,
+        }
+    }
+
+    /// Reads up to `out.len()` bytes at `offset` (symbolic links followed); how many were read.
+    pub fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let path = self.absolute(path);
+        let path = self.resolve(&path)?;
+        self.fs()?.read_at(&path, offset, out)
+    }
+
+    /// Writes at `offset`, growing the file if needed.
+    pub fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        let path = self.absolute(path);
+        let path = self.resolve(&path)?;
+        self.fs()?.write_at(&path, offset, data)
+    }
+
+    /// Cuts or extends a file.
+    pub fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        let path = self.absolute(path);
+        let path = self.resolve(&path)?;
+        self.fs()?.set_len(&path, len)
     }
 
     /// Follows symbolic links in an absolute path; the path itself if there are none
@@ -201,7 +234,7 @@ impl Files {
 
     pub fn exists(&mut self, path: &str) -> bool {
         let path = self.absolute(path);
-        self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
+        self.fs().is_ok_and(|fs| fs.stat(&path).is_ok()) || self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
     }
 
     fn is_dir(&mut self, path: &str) -> bool {
@@ -425,9 +458,39 @@ impl Files {
                     let entries = self.list_dir(&path)?.into_iter().filter(|e| e.name != "." && e.name != "..").count();
                     println!("{path}: folder, {entries} entries");
                 } else {
-                    let data = self.read_abs(&path)?;
-                    println!("{path}: file, {} bytes", data.len());
+                    let size = self.stat(&path)?.size;
+                    println!("{path}: file, {size} bytes");
                 }
+            }
+            // peek <file> <offset> [length]: a hex dump of a range, without reading the whole file
+            "peek" => {
+                let path = word(&mut args).to_string();
+                let offset: u64 = word(&mut args).parse().map_err(|_| "usage: peek <file> <offset> [length]")?;
+                let length: usize = match word(&mut args) {
+                    "" => 64,
+                    n => n.parse().map_err(|_| "usage: peek <file> <offset> [length]")?,
+                };
+                let mut buffer = alloc::vec![0u8; length.min(4096)];
+                let n = self.read_at(&path, offset, &mut buffer)?;
+                for (i, row) in buffer[..n].chunks(16).enumerate() {
+                    let hex: String = row.iter().map(|b| format!("{b:02x} ")).collect();
+                    let text: String = row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
+                    println!("{:08x}  {hex:<48} {text}", offset + (i * 16) as u64);
+                }
+                println!("{n} bytes");
+            }
+            // poke <file> <offset> <text>: writes text at a position inside the file
+            "poke" => {
+                let path = word(&mut args).to_string();
+                let offset: u64 = word(&mut args).parse().map_err(|_| "usage: poke <file> <offset> <text>")?;
+                self.write_at(&path, offset, args.as_bytes())?;
+                println!("wrote {} bytes at {offset}", args.len());
+            }
+            "truncate" => {
+                let path = word(&mut args).to_string();
+                let len: u64 = word(&mut args).parse().map_err(|_| "usage: truncate <file> <length>")?;
+                self.set_len(&path, len)?;
+                println!("{path} is now {len} bytes");
             }
             "cd" => {
                 let path = self.absolute(word(&mut args));

@@ -1,13 +1,15 @@
 """Checks the directory indexes ($I30 B+trees) of an NTFS volume the way chkdsk does, as far as DerpOS can change them.
 
-    python -I ntfs_check.py <image> <partition start sector> <folder> [expected-name ...]
+    python -I ntfs_check.py <image> <partition start sector> <folder> [expected-name ...] [file:name=size[:sha256] ...]
 
 Walks the index of the folder (from the root, "/" separated path, "" for the volume's root) and verifies: update
 sequence arrays, the VCN stored in every INDX block, node header sizes, entry lengths and flags, that names sort
 strictly (by the volume's $UpCase table) across the whole tree, that every child pointer lands on a block whose bit is
 set in $I30's bitmap and that no block is reachable twice or is marked but unreachable, that the allocation's clusters
 are marked in $Bitmap, and that every entry points to an in-use MFT record whose $FILE_NAME carries the same name.
-With names given, they must all be present. Exit code 0 only if everything holds.
+With names given, they must all be present. A "file:name=size:sha256" argument also checks that file: its $DATA attribute
+(sizes, run list inside $Bitmap and without overlaps, allocated >= size), the sizes in the directory entries, and the
+SHA-256 of the content (optional). Exit code 0 only if everything holds.
 """
 import struct
 import sys
@@ -150,7 +152,7 @@ def entries_of(node, label):
                 fail("%s: entry with a child pointer but length %d" % (label, length))
             child = struct.unpack_from("<Q", node, at + length - 8)[0]
         if eflags & 2:
-            out.append((None, ref, child))
+            out.append((None, ref, child, None))
             at += length
             break
         if key_len < 0x42 or 16 + key_len > length - (8 if child is not None else 0):
@@ -159,11 +161,11 @@ def entries_of(node, label):
         nlen = key[0x40]
         if 0x42 + 2 * nlen > key_len:
             fail("%s: name does not fit its key" % label)
-        out.append((bytes(key[0x42:0x42 + 2 * nlen]), ref, child))
+        out.append((bytes(key[0x42:0x42 + 2 * nlen]), ref, child, struct.unpack_from('<QQ', key, 0x28)))
         at += length
     if at != end:
         fail("%s: entries end at %d, node says %d" % (label, at, end))
-    if (flags & 1) != any(c is not None for _, _, c in out):
+    if (flags & 1) != any(c is not None for _, _, c, _ in out):
         fail("%s: node flag %d does not match the child pointers" % (label, flags))
     return out, flags
 
@@ -199,7 +201,7 @@ def check_dir(vol, number, expected):
         if depth > 12:
             fail("tree too deep")
         deepest[0] = max(deepest[0], depth)
-        for key, ref, child in entries:
+        for key, ref, child, sizes in entries:
             if child is not None:
                 descend(child, depth + 1)
             if key is not None:
@@ -207,7 +209,7 @@ def check_dir(vol, number, expected):
                 if previous[0] is not None and not previous[0] < k:
                     fail("%s: names out of order near %r" % (label, key.decode("utf-16-le")))
                 previous[0] = k
-                names.append((key.decode("utf-16-le"), ref & 0xFFFFFFFFFFFF))
+                names.append((key.decode("utf-16-le"), ref & 0xFFFFFFFFFFFF, sizes))
 
     def descend(vcn, depth):
         offset = vcn * unit
@@ -226,14 +228,14 @@ def check_dir(vol, number, expected):
         visit(entries, "block %d" % block, depth)
 
     entries, rflags = entries_of(root[16:], "root")
-    if bool(rflags & 1) != (alloc_attr is not None and any(c is not None for _, _, c in entries)):
+    if bool(rflags & 1) != (alloc_attr is not None and any(c is not None for _, _, c, _ in entries)):
         fail("root large-index flag %d" % rflags)
     visit(entries, "root", 0)
     for block in range(total_blocks):
         if bitmap[block // 8] >> (block % 8) & 1 and block not in seen:
             fail("block %d is marked in the bitmap but not reachable" % block)
     # every entry refers to a record that is in use and has the same name
-    for name, ref in names:
+    for name, ref, _ in names:
         rec = vol.mft_record(ref)
         if not struct.unpack_from("<H", rec, 0x16)[0] & 1:
             fail("%s: record %d not in use" % (name, ref))
@@ -244,11 +246,65 @@ def check_dir(vol, number, expected):
 
         if name not in set(names_of(rec)):
             fail("%s: record %d has no $FILE_NAME with this name" % (name, ref))
-    found = {n for n, _ in names}
+    found = {n for n, _, _ in names}
     for want in expected:
-        if want not in found:
+        if not want.startswith("file:") and want not in found:
             fail("missing entry %r" % want)
+    for want in expected:
+        if want.startswith("file:"):
+            check_file(vol, names, want[5:])
     print("NTFS CHECK OK: %d entries, %d blocks in use of %d, %d levels of blocks" % (len(names), len(seen), total_blocks, deepest[0]))
+    return names
+
+
+def check_file(vol, names, spec):
+    import hashlib
+    name, _, rest = spec.partition("=")
+    size, _, digest = rest.partition(":")
+    size = int(size)
+    entry = [(r, s) for n, r, s in names if n == name]
+    if not entry:
+        fail("%s: no entry" % name)
+    ref, (entry_alloc, entry_size) = entry[0]
+    if entry_size != size:
+        fail("%s: directory entry says size %d, expected %d" % (name, entry_size, size))
+    record = vol.mft_record(ref)
+    attr = [a for k, n, a in vol.attrs(record) if k == 0x80 and n == ""]
+    if len(attr) != 1:
+        fail("%s: %d unnamed $DATA attributes" % (name, len(attr)))
+    a = attr[0]
+    if a[8] == 0:
+        value_len = struct.unpack_from("<I", a, 0x10)[0]
+        if value_len != size or entry_alloc != 0:
+            fail("%s: resident value of %d bytes, entry allocated %d" % (name, value_len, entry_alloc))
+        data = vol.attr_data(record, 0x80, "")[0]
+    else:
+        alloc, dsize, init = struct.unpack_from("<QQQ", a, 0x28)
+        if dsize != size or init != size or alloc < size or alloc % vol.cluster or entry_alloc != alloc:
+            fail("%s: alloc %d size %d init %d (entry alloc %d), expected size %d" % (name, alloc, dsize, init, entry_alloc, size))
+        runs = vol.decode_runs(a)
+        bits, _ = vol.attr_data(vol.mft_record(6), 0x80, "")
+        covered, used = 0, set()
+        for vcn, count, lcn in runs:
+            if vcn != covered:
+                fail("%s: run list not contiguous" % name)
+            covered += count
+            if lcn is None:
+                continue
+            for c in range(lcn, lcn + count):
+                if c in used:
+                    fail("%s: cluster %d used twice" % (name, c))
+                used.add(c)
+                if not bits[c // 8] >> (c % 8) & 1:
+                    fail("%s: cluster %d not marked in $Bitmap" % (name, c))
+        if covered * vol.cluster != alloc:
+            fail("%s: runs cover %d bytes, allocated %d" % (name, covered * vol.cluster, alloc))
+        data = vol.read_runs(runs, size)
+    if len(data) != size:
+        fail("%s: content has %d bytes, expected %d" % (name, len(data), size))
+    if digest and hashlib.sha256(data).hexdigest() != digest:
+        fail("%s: content differs" % name)
+    print("NTFS FILE OK: %s, %d bytes" % (name, size))
 
 
 def main():
@@ -273,7 +329,7 @@ def main():
                 entries, _ = entries_of(node, "walk")
             except SystemExit:
                 continue
-            for key, ref, _ in entries:
+            for key, ref, _, _ in entries:
                 if key is not None and key.decode("utf-16-le").lower() == part.lower():
                     found = ref & 0xFFFFFFFFFFFF
         if found is None:
@@ -282,4 +338,5 @@ def main():
     check_dir(vol, number, sys.argv[4:])
 
 
-main()
+if __name__ == "__main__":
+    main()

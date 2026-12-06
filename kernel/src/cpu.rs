@@ -519,6 +519,7 @@ pub fn init_ap(cpu: usize) {
         syscall_init(cpu, tss);
         load_idt();
     }
+    harden();
     if xsave_size() != 0 {
         enable_xsave(xsave_mask());
     }
@@ -550,6 +551,40 @@ fn enable_xsave(mask: u64) {
         asm!("mov cr4, {}", in(reg) cr4 | 1 << 18); // OSXSAVE
         asm!("xsetbv", in("ecx") 0, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
     }
+}
+
+/// Switches on what the CPU offers against attacks from user mode, on the calling CPU: write protect in
+/// supervisor mode (CR0.WP, read-only pages stay read-only for the kernel too), SMEP (the kernel never runs code
+/// from a user page: a kernel bug cannot be turned into "jump to the program's memory"). UMIP is left off on
+/// purpose: some guest programs (copy protection, runtimes) read the descriptor tables with SGDT/SIDT/SMSW and would
+/// fault. Protections must not take away what a guest program uses; they guard the kernel, not the guest's habits.
+fn harden() {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    let extended = if __cpuid(0).eax >= 7 { __cpuid_count(7, 0) } else { __cpuid(0) };
+    let has = |bit: u32, reg: u32| __cpuid(0).eax >= 7 && reg >> bit & 1 != 0;
+    let mut cr4_bits = 0u64;
+    if has(7, extended.ebx) {
+        cr4_bits |= 1 << 20; // SMEP
+    }
+    unsafe {
+        let (cr0, cr4): (u64, u64);
+        asm!("mov {}, cr0", out(reg) cr0);
+        asm!("mov cr0, {}", in(reg) cr0 | 1 << 16);
+        asm!("mov {}, cr4", out(reg) cr4);
+        asm!("mov cr4, {}", in(reg) cr4 | cr4_bits);
+    }
+}
+
+/// What `harden` achieved on the calling CPU: (CR0.WP, EFER.NXE, SMEP, UMIP, SMAP offered by the CPU).
+pub fn hardening() -> (bool, bool, bool, bool, bool) {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    let (cr0, cr4): (u64, u64);
+    unsafe {
+        asm!("mov {}, cr0", out(reg) cr0);
+        asm!("mov {}, cr4", out(reg) cr4);
+    }
+    let smap = __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx >> 20 & 1 != 0;
+    (cr0 >> 16 & 1 != 0, efer() >> 11 & 1 != 0, cr4 >> 20 & 1 != 0, cr4 >> 11 & 1 != 0, smap)
 }
 
 /// XSAVE on the boot CPU; the others follow in `init_ap`.
@@ -588,6 +623,7 @@ pub fn vector_text() -> &'static str {
 
 pub fn init(tsc_per_second: u64) {
     cli();
+    harden();
     init_vectors();
     TSC_PER_SECOND.store(tsc_per_second, Ordering::Relaxed);
     unsafe { load_tables() }

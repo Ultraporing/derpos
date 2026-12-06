@@ -245,6 +245,28 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             print(if ok { "seek OK\n" } else { "seek BROKEN\n" });
             exit(0)
         }
+        b"bigseek" => {
+            // a file of 3 MiB written in pieces (it outgrows memory buffering), patched far inside, read back
+            let path = unsafe { argument(stack, 2) }.as_ptr();
+            let seek = |file: i64, at: i64, whence: u64| syscall(LSEEK, file as u64, at as u64, whence, 0, 0, 0);
+            let block = [b'x'; 65536];
+            let file = open(path, 0o1101);
+            let mut ok = file >= 0;
+            for _ in 0..48 {
+                ok = ok && syscall(WRITE, file as u64, block.as_ptr() as u64, block.len() as u64, 0, 0, 0) == block.len() as i64;
+            }
+            ok = ok && seek(file, 2_000_000, 0) == 2_000_000 && syscall(WRITE, file as u64, b"PATCH".as_ptr() as u64, 5, 0, 0, 0) == 5
+                && seek(file, 0, 2) == 3_145_728 && syscall(WRITE, file as u64, b"END".as_ptr() as u64, 3, 0, 0, 0) == 3 && close(file) == 0;
+            let file = open(path, 0);
+            let mut data = [0u8; 16];
+            ok = ok && file >= 0 && seek(file, 0, 2) == 3_145_731 && seek(file, 1_999_998, 0) == 1_999_998
+                && syscall(READ, file as u64, data.as_mut_ptr() as u64, 9, 0, 0, 0) == 9 && &data[..9] == b"xxPATCHxx"
+                && seek(file, -3, 2) == 3_145_728 && syscall(READ, file as u64, data.as_mut_ptr() as u64, 8, 0, 0, 0) == 3 && &data[..3] == b"END";
+            print(if ok { "bigseek OK
+" } else { "bigseek BROKEN
+" });
+            exit(0)
+        }
         b"libc" => {
             // what a C library asks for at start-up and in everyday use
             let mut ok = true;

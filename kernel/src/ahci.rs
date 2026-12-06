@@ -43,6 +43,7 @@ fn interrupt(data: u64) -> bool {
         }
     }
     hba.regs.write(0x08, status);
+    crate::task::wake(hba as *const Hba as usize); // the thread that waits on this controller
     true
 }
 

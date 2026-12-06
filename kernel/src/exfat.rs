@@ -686,6 +686,197 @@ impl ExFat {
         self.mark(&old, false)
     }
 
+    // ---- positional access ----
+
+    /// The cluster after `c` in a file's allocation.
+    fn step(&mut self, c: u32, contiguous: bool) -> Result<u32> {
+        let next = if contiguous { c.wrapping_add(1) } else { self.fat_get(c)? };
+        if self.valid(next) { Ok(next) } else { Err("damaged cluster chain") }
+    }
+
+    /// Cluster number `idx` of a file's allocation.
+    fn nth(&mut self, s: &Stream, idx: u64) -> Result<u32> {
+        if !self.valid(s.first) || idx >= self.clusters as u64 {
+            return Err("damaged allocation");
+        }
+        if s.contiguous {
+            let c = s.first as u64 + idx;
+            return if c < self.clusters as u64 + 2 { Ok(c as u32) } else { Err("damaged allocation") };
+        }
+        let mut c = s.first;
+        for _ in 0..idx {
+            c = self.step(c, false)?;
+        }
+        Ok(c)
+    }
+
+    /// Reads `out` from byte `a` of cluster `c`.
+    fn read_seg(&self, c: u32, a: usize, out: &mut [u8]) -> Result<()> {
+        let lba = self.cluster_sector(c) + (a / 512) as u64;
+        if a % 512 == 0 && out.len() % 512 == 0 {
+            return self.volume.read(lba, out);
+        }
+        let mut buf = alloc::vec![0u8; (a % 512 + out.len()).div_ceil(512) * 512];
+        self.volume.read(lba, &mut buf)?;
+        out.copy_from_slice(&buf[a % 512..a % 512 + out.len()]);
+        Ok(())
+    }
+
+    /// Writes file bytes `pos..pos + l` into cluster `c` at byte `a`. They come from `data`, which starts at
+    /// file offset `offset`; everything outside of it is zero. `old`: the cluster already holds file data
+    /// around the segment, which must stay.
+    fn write_seg(&self, c: u32, a: usize, l: usize, pos: u64, offset: u64, data: &[u8], old: bool) -> Result<()> {
+        let lba = self.cluster_sector(c) + (a / 512) as u64;
+        let inside = pos >= offset && pos + l as u64 <= offset + data.len() as u64;
+        if a % 512 == 0 && l % 512 == 0 && inside {
+            let from = (pos - offset) as usize;
+            return self.put(lba, &data[from..from + l]);
+        }
+        let base = a % 512;
+        let mut buf = alloc::vec![0u8; (base + l).div_ceil(512) * 512];
+        if old {
+            if base != 0 {
+                self.volume.read(lba, &mut buf[..512])?;
+            }
+            if (base + l) % 512 != 0 {
+                let last = buf.len() - 512;
+                self.volume.read(lba + (last / 512) as u64, &mut buf[last..])?;
+            }
+        }
+        let dst = &mut buf[base..base + l];
+        dst.fill(0);
+        let (lo, hi) = (pos.max(offset), (pos + l as u64).min(offset + data.len() as u64));
+        if lo < hi {
+            dst[(lo - pos) as usize..(hi - pos) as usize].copy_from_slice(&data[(lo - offset) as usize..(hi - offset) as usize]);
+        }
+        self.put(lba, &buf)
+    }
+
+    /// The directory and entry of a file (not a directory) for reading.
+    fn locate(&mut self, path: &str) -> Result<(Dir, Entry)> {
+        if path.split('/').all(str::is_empty) {
+            return Err("is a directory");
+        }
+        let (dir, leaf) = self.parent(path)?;
+        let e = self.find(&dir, leaf).ok_or("not found")?;
+        if e.attributes & DIRECTORY != 0 {
+            return Err("is a directory");
+        }
+        Ok((dir, e))
+    }
+
+    /// Stores the new length (and the valid length, at most `valid`) of an entry set after a change.
+    fn commit_set(&mut self, dir: &Dir, e: &Entry, first: u32, length: u64, valid: u64, contiguous: bool) -> Result<()> {
+        let mut set = dir.data[e.slot * 32..(e.slot + e.count) * 32].to_vec();
+        wr16(&mut set, 4, e.attributes | ARCHIVE);
+        wr32(&mut set, 12, crate::clock::dos_stamp());
+        set[21] = 0;
+        set[23] = 0;
+        Self::set_stream(&mut set, first, length, contiguous);
+        if valid != length {
+            wr64(&mut set, 32 + 8, valid);
+            let sum = set_checksum(&set);
+            wr16(&mut set, 2, sum);
+        }
+        self.volume.flush()?;
+        self.put_entries(&dir.clusters, e.slot, &set)
+    }
+
+    /// Writes `data` at `offset`, growing the file if needed; the gap is filled with zeros. A change that
+    /// touches only existing data leaves the entry (and the dirty flag) alone.
+    fn write_core(&mut self, dir: &Dir, e: &Entry, offset: u64, data: &[u8]) -> Result<()> {
+        let s = e.stream;
+        let cb = self.cluster_bytes() as u64;
+        if s.valid > s.length {
+            return Err("damaged file entry");
+        }
+        let end = offset.checked_add(data.len() as u64).ok_or("file too large")?;
+        let new_len = end.max(s.length);
+        let (old_n, new_n) = (s.length.div_ceil(cb), new_len.div_ceil(cb));
+        if new_n > self.clusters as u64 {
+            return Err("disk full");
+        }
+        let in_place = new_len == s.length && s.valid == s.length;
+        // Bytes from the valid length on read as zero, so they have to be zeros before they count as valid.
+        let from = offset.min(s.valid);
+        let to = if s.valid < s.length { new_len } else { end };
+        if from >= to && in_place {
+            return Ok(());
+        }
+        let grow = (new_n - old_n) as usize;
+        let (mut new, mut contiguous, mut last) = (Vec::new(), s.contiguous, 0);
+        if grow > 0 {
+            if old_n == 0 {
+                (new, contiguous) = self.pick(grow)?;
+            } else {
+                last = self.nth(&s, old_n - 1)?;
+                let behind: Vec<u32> = (last.saturating_add(1)..last.saturating_add(1 + grow as u32))
+                    .take_while(|&c| self.valid(c) && !self.used(c)).collect();
+                if behind.len() == grow {
+                    new = behind;
+                } else {
+                    new = self.pick(grow)?.0;
+                    contiguous = false;
+                }
+            }
+        }
+        if !in_place {
+            self.begin()?;
+        }
+        if from < to {
+            let (mut idx, mut pos) = (from / cb, from);
+            let mut c = if idx < old_n { self.nth(&s, idx)? } else { new[(idx - old_n) as usize] };
+            loop {
+                let start = idx * cb;
+                let l = (to - pos).min(start + cb - pos);
+                self.write_seg(c, (pos - start) as usize, l as usize, pos, offset, data, idx < old_n)?;
+                pos += l;
+                if pos >= to {
+                    break;
+                }
+                idx += 1;
+                c = if idx < old_n { self.step(c, s.contiguous)? } else { new[(idx - old_n) as usize] };
+            }
+        }
+        if in_place {
+            return Ok(());
+        }
+        if grow > 0 {
+            if !contiguous {
+                let mut links = Vec::new();
+                if old_n > 0 {
+                    if s.contiguous {
+                        links.extend(s.first..s.first + old_n as u32);
+                    } else {
+                        links.push(last);
+                    }
+                }
+                links.extend_from_slice(&new);
+                self.fat_link(&links)?;
+            }
+            self.mark(&new, true)?;
+        }
+        let first = if old_n == 0 { new.first().copied().unwrap_or(0) } else { s.first };
+        self.commit_set(dir, e, first, new_len, new_len, contiguous)
+    }
+
+    /// Cuts the file to `len` bytes (less than its length) and frees the clusters behind.
+    fn shrink(&mut self, dir: &Dir, e: &Entry, len: u64) -> Result<()> {
+        let s = e.stream;
+        if s.valid > s.length {
+            return Err("damaged file entry");
+        }
+        let old = self.owned(&s)?;
+        let keep = len.div_ceil(self.cluster_bytes() as u64) as usize;
+        self.begin()?;
+        self.commit_set(dir, e, if keep == 0 { 0 } else { s.first }, len, s.valid.min(len), s.contiguous)?;
+        self.volume.flush()?;
+        if keep > 0 && !s.contiguous {
+            self.fat_link(&old[keep - 1..keep])?;
+        }
+        self.mark(&old[keep..], false)
+    }
+
     fn delete(&mut self, path: &str) -> Result<()> {
         if path.split('/').all(str::is_empty) {
             return Err("cannot remove the root directory");
@@ -767,6 +958,85 @@ impl FileSystem for ExFat {
         let result = match self.find(&dir, leaf) {
             Some(e) => self.replace(dir, e, data),
             None => self.create(dir, leaf, ARCHIVE, data),
+        };
+        self.finish(result)
+    }
+
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        if path.split('/').all(str::is_empty) {
+            return Ok(DirEntry { name: String::from("/"), kind: Kind::Directory, size: 0 });
+        }
+        let (dir, leaf) = self.parent(path)?;
+        let e = self.find(&dir, leaf).ok_or("not found")?;
+        let directory = e.attributes & DIRECTORY != 0;
+        Ok(DirEntry {
+            name: String::from_utf16_lossy(&e.name),
+            kind: if directory { Kind::Directory } else { Kind::File },
+            size: if directory { 0 } else { e.stream.length },
+        })
+    }
+
+    fn ranges(&self) -> bool {
+        true
+    }
+
+    fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let (_, e) = self.locate(path)?;
+        let s = e.stream;
+        if s.valid > s.length {
+            return Err("damaged file entry");
+        }
+        if offset >= s.length || out.is_empty() {
+            return Ok(0);
+        }
+        let n = out.len().min((s.length - offset) as usize);
+        // Past the valid data length the file reads as zero.
+        let disk = if offset < s.valid { n.min((s.valid - offset) as usize) } else { 0 };
+        out[disk..n].fill(0);
+        if disk == 0 {
+            return Ok(n);
+        }
+        let cb = self.cluster_bytes();
+        let mut c = self.nth(&s, offset / cb as u64)?;
+        let (mut a, mut done) = ((offset % cb as u64) as usize, 0);
+        while done < disk {
+            // Clusters that follow each other are read in one go.
+            let (mut last, mut avail, mut next) = (c, cb - a, 0);
+            while done + avail < disk {
+                next = self.step(last, s.contiguous)?;
+                if next != last + 1 {
+                    break;
+                }
+                (last, avail) = (next, avail + cb);
+            }
+            let len = avail.min(disk - done);
+            self.read_seg(c, a, &mut out[done..done + len])?;
+            done += len;
+            (c, a) = (next, 0);
+        }
+        Ok(n)
+    }
+
+    fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        self.writable_check()?;
+        let (dir, e) = self.locate(path)?;
+        if e.attributes & READ_ONLY != 0 {
+            return Err("is a directory or write protected");
+        }
+        let result = self.write_core(&dir, &e, offset, data);
+        self.finish(result)
+    }
+
+    fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.writable_check()?;
+        let (dir, e) = self.locate(path)?;
+        if e.attributes & READ_ONLY != 0 {
+            return Err("is a directory or write protected");
+        }
+        let result = match len.cmp(&e.stream.length) {
+            core::cmp::Ordering::Equal => return Ok(()),
+            core::cmp::Ordering::Greater => self.write_core(&dir, &e, len, &[]),
+            core::cmp::Ordering::Less => self.shrink(&dir, &e, len),
         };
         self.finish(result)
     }

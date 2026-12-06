@@ -30,6 +30,63 @@ pub trait FileSystem: Send {
     fn remove(&mut self, _path: &str) -> Result<()> {
         Err("read-only filesystem")
     }
+    /// Size and kind of one path without reading the file. The default looks the name up in its folder.
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let path = path.trim_end_matches('/');
+        let Some((parent, name)) = path.rsplit_once('/') else {
+            return Ok(DirEntry { name: String::from("/"), kind: Kind::Directory, size: 0 });
+        };
+        if name.is_empty() {
+            return Ok(DirEntry { name: String::from("/"), kind: Kind::Directory, size: 0 });
+        }
+        let entries = self.list(if parent.is_empty() { "/" } else { parent })?;
+        if let Some(entry) = entries.into_iter().find(|e| e.name == name) {
+            return Ok(entry);
+        }
+        // names may match without case (FAT, NTFS): the driver's own lookup decides
+        if let Ok(data) = self.read_file(path) {
+            return Ok(DirEntry { name: String::from(name), kind: Kind::File, size: data.len() as u64 });
+        }
+        if self.list(path).is_ok() {
+            return Ok(DirEntry { name: String::from(name), kind: Kind::Directory, size: 0 });
+        }
+        Err("no such file or folder")
+    }
+
+    /// Does this driver reach into a file without handling all of it? (`read_at`, `write_at` and `set_len` then
+    /// touch only the blocks involved.) When false they work on the whole file, which is correct but slow, so
+    /// callers do not stream through them.
+    fn ranges(&self) -> bool {
+        false
+    }
+
+    /// Reads up to `out.len()` bytes at `offset`; returns how many (0 at the end of the file).
+    fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let data = self.read_file(path)?;
+        let start = (offset as usize).min(data.len());
+        let n = out.len().min(data.len() - start);
+        out[..n].copy_from_slice(&data[start..start + n]);
+        Ok(n)
+    }
+
+    /// Writes `data` at `offset`; the file grows if needed (a gap is filled with zeros).
+    fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        let mut file = self.read_file(path)?;
+        let end = (offset as usize).checked_add(data.len()).ok_or("file too large")?;
+        if file.len() < end {
+            file.resize(end, 0);
+        }
+        file[offset as usize..end].copy_from_slice(data);
+        self.write_file(path, &file)
+    }
+
+    /// Cuts the file to `len` bytes or extends it with zeros.
+    fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        let mut file = self.read_file(path)?;
+        file.resize(len as usize, 0);
+        self.write_file(path, &file)
+    }
+
     /// Writes everything out. Called before unmounting.
     fn sync(&mut self) -> Result<()> {
         Ok(())

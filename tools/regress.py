@@ -7,7 +7,7 @@ every branch or git worktree has its own and several runs can go on side by side
 by real Linux tools (NTFS p1, ext4 p2). QEMU_DIR can be overridden. Ports are chosen free, nothing is shared.
 Everything runs headless.
 """
-import functools, http.server, os, struct, shutil, socket, subprocess, sys, threading, time
+import functools, hashlib, http.server, os, re, struct, shutil, socket, subprocess, sys, threading, time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # nothing is written outside the project: temporary files of this run and its children go to .scratch/tmp
@@ -202,6 +202,11 @@ check("touch, wc and head", "t.txt" in o[14] and "1 lines, 1 words, 4 bytes" in 
 check("rm -r removes folders", "<DIR>" not in o[14])
 check("rm -r / is refused", "refusing" in o[15])
 
+# positional access: read a range, write inside a file, grow it with a gap, cut it
+o = boot(["-drive", "format=raw,file=early.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"], ["mount d0p1 -w", "write range.txt 0123456789", "peek range.txt 2 5", "poke range.txt 3 ABC", "cat range.txt",
+              "poke range.txt 14 Z", "stat range.txt", "truncate range.txt 4", "cat range.txt", "stat range.txt"])
+check("positional I/O (peek, poke, truncate)", "23456" in o[2] and "012ABC6789" in o[4] and "file, 15 bytes" in o[6] and "012A" in o[8] and "file, 4 bytes" in o[9])
+
 # long names on FAT32: created, listed, read back after a remount, removed
 o = boot(["-drive", "format=raw,file=early.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
          ["mount d0p1 -w", "write MixedCase.txt one", "mkdir Dokumente_und_Bilder", "write Dokumente_und_Bilder/Datei_äöü_€.txt two",
@@ -315,7 +320,8 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing", "run musl.elf threads", "run musl.elf fork", "run musl.elf pipe", "run musl.elf bench", "run musl.elf signal"])
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing", "run musl.elf threads", "run musl.elf fork", "run musl.elf pipe", "run musl.elf bench", "run musl.elf signal",
+          "mount d0p1 -w", "run demo.elf bigseek big.bin", "stat big.bin"])
 ov = boot(["-cpu", "max", "-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
          ["mount d0p1", "run musl.elf avx"])
 check("AVX registers survive task switches", "avx: sums [2400000.0, 4800000.0, 7200000.0, 9600000.0]" in ov[1])
@@ -329,6 +335,7 @@ qo = boot([], ["set X=5", "echo '$X' \"a  b\" 'c d'", "echo 'x|y' | wc", "echo $
 check("shell: single quotes keep $X and | as text", "$X a  b c d" in qo[1] and "1 lines, 1 words, 4 bytes" in qo[2] and "5" in qo[3].split("\n")[1:2])
 check("memmap shows the reserved range", "is kept free" in on[6])
 check("program seeks", "seek OK" in o[18])
+check("big file (3 MiB) written in pieces, patched, read back by range", any("bigseek OK" in x for x in o) and any("big.bin: file, 3145731 bytes" in x for x in o))
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
 check("ping gets answers", "4 of 4 answered" in o[20])
@@ -572,6 +579,314 @@ if image:
             name = "Ünï €中文 😀.txt"
             o = boot(args, [f"mount {part} -w", f'write "{name}" Inhalt', f"mount {part}", "ls", f'cat "{name}"'])
             check("ext4: non-ASCII name round-trip", f"  {name}\n" in o[3] and "Inhalt\n" in o[4])
+            # native positional I/O: across a block boundary, a gap (hole), cut and grow, in place inside a big file
+            o = boot(args, [f"mount {part} -w", "write rt.bin 0123456789", "poke rt.bin 4090 ABCDEFGHIJKL", "peek rt.bin 4088 14",
+                            "poke rt.bin 20000 XY", "stat rt.bin", "peek rt.bin 19998 4", "truncate rt.bin 4093",
+                            "peek rt.bin 4088 16", "truncate rt.bin 9000", "sum rt.bin", "poke big.bin 8190 ABCDEFGH",
+                            "peek big.bin 8188 12", "stat big.bin", f"mount {part}", "sum rt.bin", "peek big.bin 8188 12"])
+            rt = o  # this boot's output; `o` is replaced by the next boot below
+            check("ext4: poke across a block boundary", "41 42 43 44 45 46 47 48 49 4a 4b 4c" in o[3])
+            check("ext4: poke past the end leaves a gap of zeros", "file, 20002 bytes" in o[5] and "00 00 58 59" in o[6])
+            check("ext4: truncate cuts, truncate grows with zeros", "41 42 43" in o[8] and "44 45" not in o[8]
+                  and "9000 bytes, sum 733" in o[10])
+            check("ext4: poke inside a big file keeps its size", "41 42 43 44 45 46 47 48" in o[12] and "file, 5243657 bytes" in o[13])
+            # seven separate extents (the tree gets a leaf block), cut back below that, remount
+            o = boot(args, [f"mount {part} -w", "write ms.bin a", "poke ms.bin 4096 B", "poke ms.bin 12288 C", "poke ms.bin 20480 D",
+                            "poke ms.bin 28672 E", "poke ms.bin 36864 F", "poke ms.bin 45056 G", "sum ms.bin",
+                            "truncate ms.bin 20000", "sum ms.bin", "truncate ms.bin 100", "sum ms.bin", f"mount {part}", "sum ms.bin"])
+            check("ext4: file with several extents", "45057 bytes, sum 518" in o[8])
+            check("ext4: truncating a file with several extents", "20000 bytes, sum 240" in o[10] and "100 bytes, sum 107" in o[12])
+            check("ext4: several-extent changes survive a remount", "100 bytes, sum 107" in o[14])
+            check("ext4: positional changes survive a remount", "9000 bytes, sum 733" in rt[15] and "41 42 43 44 45 46 47 48" in rt[16])
+
+if image:
+    # positional I/O on NTFS (a copy of the Linux made image, checked from outside after the writes): resident files
+    # that stay in the record or move out, fragmented files, gaps, shrinking and growing again, remount
+    import hashlib, re as _re, runpy
+    with open(image, "rb") as f:
+        f.seek(1024)
+        ntfs_start = struct.unpack("<Q", f.read(128)[32:40])[0]
+    checker = os.path.join(root, "tools", "ntfs_check.py")
+    saved = sys.argv
+    sys.argv = ["ntfs_check", image, str(ntfs_start), ""]
+    lib = runpy.run_path(checker, run_name="ntfs_check_lib")
+    sys.argv = saved
+    ref = lib["Volume"](image, ntfs_start)
+    ref_names = {n: r for n, r, _ in lib["check_dir"](ref, 5, [])}
+
+    def ref_data(name):
+        return ref.attr_data(ref.mft_record(ref_names[name]), 0x80, "")[0]
+
+    nimg = os.path.join(work, "ntfsrange.img")
+    shutil.copyfile(image, nimg)
+    model = {"hello.txt": bytearray(ref_data("hello.txt")), "big.bin": bytearray(ref_data("big.bin"))}
+    ops, marks = ["mount d0p1 -w"], [None]
+
+    def op(cmd, mark):
+        ops.append(cmd)
+        marks.append(mark)
+
+    def mk(name, text):
+        model[name] = bytearray(text.encode() + b"\n")
+        op(f"write {name} {text}", None)
+
+    def poke(name, off, text):
+        m = model[name]
+        if len(m) < off:
+            m.extend(bytes(off - len(m)))
+        m[off:off + len(text)] = text.encode()
+        op(f"poke {name} {off} {text}", f"wrote {len(text.encode())} bytes at {off}")
+
+    def trunc(name, n):
+        m = model[name]
+        m[n:] = bytes(max(0, n - len(m))) if n > len(m) else b""
+        op(f"truncate {name} {n}", "is now")
+
+    # resident: in the record, with a gap, shorter, longer
+    mk("r1.txt", "hello")
+    poke("r1.txt", 2, "XY")
+    poke("r1.txt", 10, "Q")
+    trunc("r1.txt", 3)
+    trunc("r1.txt", 20)
+    # resident that outgrows its record: a gap, then bytes across a cluster boundary, then the head
+    mk("r2.txt", "hello")
+    poke("r2.txt", 5000, "TAIL")
+    poke("r2.txt", 4090, "ACROSS-BOUNDARY")
+    poke("r2.txt", 0, "H")
+    # an existing resident file from Linux tools becomes a file of clusters through a plain extension
+    poke("hello.txt", 0, "J")
+    poke("hello.txt", 9000, "END")
+    # a file of clusters: grows, is cut short, is extended again (what was cut off must read as zeros), emptied
+    mk("c.bin", "start")
+    poke("c.bin", 20000, "AAAAAAAAAAAAAAAAAAAAAAAA")
+    trunc("c.bin", 100)
+    trunc("c.bin", 30000)
+    poke("c.bin", 8190, "CROSS")
+    trunc("c.bin", 0)
+    poke("c.bin", 0, "Z")
+    mk("d.bin", "start")
+    poke("d.bin", 20000, "AAAAAAAAAAAAAAAAAAAAAAAA")
+    trunc("d.bin", 100)
+    trunc("d.bin", 30000)
+    poke("d.bin", 8190, "CROSS")
+    poke("d.bin", 29990, "TAIL-TAIL-TAIL-TAIL")
+    # two files that grow in turns: many fragments
+    for name in ("a.bin", "b.bin"):
+        mk(name, "x")
+        poke(name, 5000, name)
+    for i in range(1, 8):
+        for name in ("a.bin", "b.bin"):
+            poke(name, 4096 * (1 + i) + 100, f"{name}-{i}-")
+    poke("a.bin", 8092, "inside-over-bound-" * 8)
+    # a long gap
+    mk("g.bin", "g")
+    poke("g.bin", 1000000, "END-OF-GAP")
+    poke("g.bin", 500000, "middle")
+    # a file made by Linux tools: in place, across its clusters, past its end, cut short
+    poke("big.bin", 4090, "in-place-across-cluster")
+    poke("big.bin", 1048570, "MiB")
+    poke("big.bin", len(model["big.bin"]) + 5000, "past-the-end")
+    names = list(model)
+    op("umount", None)
+    o = boot(["-drive", f"format=raw,file={os.path.basename(nimg)},if=none,id=d1", "-device", "ide-hd,drive=d1,bus=ide.1"], ops)
+    check("NTFS positional writes ran", all(m is None or m in o[i] for i, m in enumerate(marks)))
+    sizes = " ".join(f"file:{n}={len(model[n])}:{hashlib.sha256(bytes(model[n])).hexdigest()}" for n in names)
+    chk = subprocess.run([sys.executable, "-I", checker, nimg, str(ntfs_start), ""] + sizes.split(), capture_output=True, text=True)
+    print(chk.stdout[-600:], chk.stderr[-300:])
+    check("NTFS positional writes: structure, sizes and content checked from outside", chk.returncode == 0 and chk.stdout.count("NTFS FILE OK") == len(names))
+
+    def hexbytes(text):
+        out = bytearray()
+        for line in text.split("\n"):
+            if _re.match(r"[0-9a-f]{8}  ", line):
+                out += bytes.fromhex(line[10:58].replace(" ", ""))
+        return bytes(out)
+
+    # the kernel reads it back by ranges after a remount
+    reads = []
+    for n in names:
+        size = len(model[n])
+        offsets = {0, max(0, size - 70), 4090, 4096 * 3 - 5, size - 1, size}
+        if size <= 70000:
+            offsets |= set(range(0, size, 4096))
+        for off in sorted(offsets):
+            reads.append((n, off, 64))
+        reads.append((n, size + 10, 8))  # beyond the end
+    o = boot(["-drive", f"format=raw,file={os.path.basename(nimg)},if=none,id=d1,snapshot=on", "-device", "ide-hd,drive=d1,bus=ide.1"],
+             ["mount d0p1"] + [f"peek {n} {off} {ln}" for n, off, ln in reads] + [f"stat {n}" for n in names])
+    good = True
+    for i, (n, off, ln) in enumerate(reads):
+        want = bytes(model[n][off:off + ln])
+        if hexbytes(o[1 + i]) != want:
+            good = False
+            print("peek mismatch", n, off, hexbytes(o[1 + i])[:40], want[:40])
+    check("NTFS read_at: ranges over clusters, fragments, gaps and the end", good)
+    check("NTFS stat sizes", all(f"file, {len(model[n])} bytes" in o[1 + len(reads) + i] for i, n in enumerate(names)))
+
+# native range I/O on FAT32 and exFAT: peek, poke and truncate against a model, across cluster borders, with gaps,
+# after a remount; then a structure check of the image
+def make_exfat_disk(path, sectors=65536, spc=8):
+    """A small exFAT volume as partition 1 of an MBR disk (identity up-case table, 4 KiB clusters)."""
+    fat_off, fat_len, heap_off = 128, 64, 256
+    clusters = (sectors - heap_off) // spc
+    boot_sector = bytearray(512)
+    boot_sector[0:3] = b"\xeb\x76\x90"
+    boot_sector[3:11] = b"EXFAT   "
+    struct.pack_into("<QQIIIII", boot_sector, 64, 2048, sectors, fat_off, fat_len, heap_off, clusters, 4)
+    struct.pack_into("<IHHBBBB", boot_sector, 100, 0x12345678, 0x0100, 0, 9, spc.bit_length() - 1, 1, 0x80)
+    boot_sector[510:512] = b"\x55\xaa"
+    region = boot_sector + bytearray(512 * 10)
+    for i in range(1, 9):
+        region[i * 512 + 508:i * 512 + 512] = b"\x00\x00\x55\xaa"
+    total = 0
+    for i, b in enumerate(region):
+        if i not in (106, 107, 112):
+            total = ((total >> 1 | (total & 1) << 31) + b) & 0xFFFFFFFF
+    region += struct.pack("<I", total) * 128
+    vol = bytearray(sectors * 512)
+    vol[0:len(region)] = region
+    vol[12 * 512:12 * 512 + len(region)] = region
+    fat = struct.pack("<IIIII", 0xFFFFFFF8, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF)
+    vol[fat_off * 512:fat_off * 512 + len(fat)] = fat
+    heap, cb = heap_off * 512, spc * 512
+    vol[heap] = 0x07  # clusters 2 (bitmap), 3 (up-case table), 4 (root) are in use
+    upcase = b"\xff\xff\xff\xff"
+    vol[heap + cb:heap + cb + 4] = upcase
+    usum = 0
+    for b in upcase:
+        usum = ((usum >> 1 | (usum & 1) << 31) + b) & 0xFFFFFFFF
+    struct.pack_into("<BB18xIQ", vol, heap + 2 * cb, 0x81, 0, 2, (clusters + 7) // 8)
+    struct.pack_into("<B3xI12xIQ", vol, heap + 2 * cb + 32, 0x82, usum, 3, len(upcase))
+    mbr = bytearray(512)
+    mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x07, b"\0\0\0", 2048, sectors)
+    mbr[510:] = b"\x55\xaa"
+    with open(path, "wb") as f:
+        f.write(mbr + bytes(2048 * 512 - 512) + vol)
+
+
+def exfat_disk_problem(path):
+    """None if the volume is clean, every file's clusters are in the bitmap exactly once and nothing else is."""
+    d = open(path, "rb").read()[2048 * 512:]
+    cb = 512 << d[109]
+    fat_off, _, heap_off, clusters, root = struct.unpack_from("<5I", d, 80)
+    if struct.unpack_from("<H", d, 106)[0] & 2:
+        return "volume still dirty"
+
+    def cluster(c):
+        o = heap_off * 512 + (c - 2) * cb
+        return d[o:o + cb]
+    used = {2: 0, 3: 0, 4: 0}
+    raw, i = cluster(root), 0
+    while i < len(raw) // 32 and raw[i * 32] != 0:
+        if raw[i * 32] != 0x85:
+            i += 1
+            continue
+        n = raw[i * 32 + 1] + 1
+        entry_set = raw[i * 32:(i + n) * 32]
+        s = 0
+        for k, b in enumerate(entry_set):
+            if k not in (2, 3):
+                s = ((s >> 1 | (s & 1) << 15) + b) & 0xFFFF
+        if s != struct.unpack_from("<H", entry_set, 2)[0]:
+            return "bad checksum of the entry set at %d" % i
+        flags, valid, first, length = entry_set[33], struct.unpack_from("<Q", entry_set, 40)[0], struct.unpack_from("<I", entry_set, 52)[0], struct.unpack_from("<Q", entry_set, 56)[0]
+        c = first
+        for _ in range(-(-length // cb)):
+            if c in used:
+                return "cluster %d used twice" % c
+            used[c] = 1
+            c = c + 1 if flags & 2 else struct.unpack_from("<I", d, fat_off * 512 + c * 4)[0]
+        if length and not flags & 2 and c != 0xFFFFFFFF or valid > length:
+            return "damaged chain or valid length"
+        i += n
+    bitmap = cluster(2)
+    if {c for c in range(2, clusters + 2) if bitmap[(c - 2) // 8] >> ((c - 2) % 8) & 1} != set(used):
+        return "the bitmap differs from the files"
+    return None
+
+
+def range_scenario(mount, wide):
+    """(commands, expected (sha256, size) per check): writes, pokes and truncates, then the same after a remount."""
+    files, steps, expected = {}, [f"mount {mount} -w"], []
+
+    def checked(f):
+        steps.extend([f"sha256 {f}", f"stat {f}"])
+        expected.append((f, hashlib.sha256(bytes(files[f])).hexdigest(), len(files[f])))
+
+    def write(f, t):
+        files[f] = bytearray(t.encode() + b"\n")
+        steps.append(f"write {f} {t}")
+        checked(f)
+
+    def poke(f, off, t):
+        b = files[f]
+        b.extend(b"\0" * (off + len(t) - len(b)))
+        b[off:off + len(t)] = t.encode()
+        steps.append(f"poke {f} {off} {t}")
+        checked(f)
+
+    def trunc(f, n):
+        b = files[f]
+        del b[n:]
+        b.extend(b"\0" * (n - len(b)))
+        steps.append(f"truncate {f} {n}")
+        checked(f)
+    if wide:  # 4 KiB clusters, two files side by side so that growing one has to give up its contiguity
+        write("a.bin", "A" * 100)
+        write("b.bin", "B" * 100)
+        for k in range(1, 40):
+            poke("a.bin", 100 * k + 1, ("a%02d" % k) * 33)
+        trunc("a.bin", 8192)
+        poke("a.bin", 4090, "0123456789ABCDEF")
+        poke("b.bin", 4090, "boundary-crossing")
+        poke("a.bin", 4096 * 3 + 5, "gap-write")
+        poke("b.bin", 16000, "far")
+        trunc("b.bin", 4096)
+        trunc("b.bin", 4097)
+        poke("a.bin", 8190, "xy")
+        trunc("a.bin", 0)
+        poke("a.bin", 4096, "after-empty")
+        trunc("b.bin", 100000)
+        poke("b.bin", 4096 * 10 - 3, "end-of-cluster")
+    else:  # 512-byte clusters
+        write("t.txt", "0123456789")
+        poke("t.txt", 3, "ABC")
+        trunc("t.txt", 4)
+        write("big.txt", "x" * 100)
+        for k in range(1, 13):
+            poke("big.txt", 100 * k + 1, chr(65 + k) * 100)
+        poke("big.txt", 510, "XYZW")
+        poke("big.txt", 1020, "0123456789")
+        poke("big.txt", 5000, "END")
+        for n in (700, 3000, 1024, 1025, 0):
+            trunc("big.txt", n)
+        poke("big.txt", 0, "again")
+        write("e.txt", "x")
+        trunc("e.txt", 0)
+        poke("e.txt", 1030, "Q")
+        write("f.txt", "z" * 100)
+        trunc("f.txt", 512)
+        poke("f.txt", 512, "tail")
+        trunc("f.txt", 1024)
+    steps += ["umount", f"mount {mount}"]
+    for f in files:
+        steps.extend([f"sha256 {f}", f"stat {f}"])
+        expected.append((f, hashlib.sha256(bytes(files[f])).hexdigest(), len(files[f])))
+    first = next(iter(files))
+    steps += [f"peek {first} 2 5", f"peek {first} 100000 5"]
+    return steps, expected
+
+
+exfat_disk = os.path.join(work, "exfat.img")
+make_exfat_disk(exfat_disk)
+for fs, disk, wide in (("FAT32", new_disk("range.img"), False), ("FAT32 (wide)", new_disk("range2.img"), True), ("exFAT", exfat_disk, False)):
+    steps, expected = range_scenario("d0p1", wide or fs == "exFAT")  # exFAT clusters are 4 KiB too
+    o = boot(attach["ahci"](os.path.basename(disk)), steps)
+    shas = [m for text in o[:len(steps)] for m in re.findall(r"^([0-9a-f]{64})  /", text, re.M)]
+    sizes = [int(m) for text in o[:len(steps)] for m in re.findall(r"file, (\d+) bytes", text)]
+    ok = shas == [h for _, h, _ in expected] and sizes == [s for _, _, s in expected]
+    check(f"{fs}: range I/O (peek, poke, truncate) matches the model", ok and "0 bytes" in o[len(steps) - 1])
+    check(f"{fs}: structure after range I/O", exfat_disk_problem(disk) is None if fs == "exFAT" else disk_ok(disk))
 
 print("FAILURES:" if failures else "all passed", ", ".join(failures))
 sys.exit(1 if failures else 0)

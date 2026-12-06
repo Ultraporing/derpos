@@ -39,7 +39,9 @@ const STACK_TOP: u64 = END - PAGE;
 const STACK_SIZE: u64 = 256 * 1024;
 const PAGE_LIMIT: usize = 512 * 1024 * 1024 / 4096;
 
-const FILE_LIMIT: usize = 16 << 20;
+/// Files up to this size are held in memory while open (read whole, written back at close); bigger ones are
+/// opened by range: every read and write goes to the volume at its offset, so there is no size limit.
+const FILE_LIMIT: usize = 1 << 20;
 const OPEN_LIMIT: usize = 64;
 const PIPE_SIZE: usize = 64 * 1024;
 
@@ -53,6 +55,14 @@ pub enum Request {
     Remove(String),
     Mkdir(String),
     Rename(String, String),
+    /// The size of a file, 8 bytes little endian.
+    Stat(String),
+    /// `length` bytes at an offset (fewer at the end of the file).
+    ReadAt(String, u64, usize),
+    /// Writes into the file at an offset, which grows if needed.
+    WriteAt(String, u64, Vec<u8>),
+    /// Cuts the file or extends it with zeros.
+    SetLen(String, u64),
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
@@ -119,6 +129,13 @@ struct OpenFile {
     at: usize,
     writing: bool,
     dir: bool, // `data` is a listing, read with getdents
+    ranged: Option<u64>, // a big file, not held in memory: its size; reads and writes go to the volume
+}
+
+impl OpenFile {
+    fn len(&self) -> u64 {
+        self.ranged.unwrap_or(self.data.len() as u64)
+    }
 }
 
 const PRESENT: u64 = 1;
@@ -614,7 +631,7 @@ impl Process {
                 data.extend_from_slice(&(name.len() as u16).to_le_bytes());
                 data.extend_from_slice(name.as_bytes());
             }
-            let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true });
+            let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true, ranged: None });
             return self.add_file(file, free);
         }
         // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
@@ -623,6 +640,18 @@ impl Process {
             1 | 2 => true,
             _ => return EINVAL,
         };
+        // a file bigger than FILE_LIMIT that is not cut to zero stays on the volume
+        if flags & 0x200 == 0 && procfs::file(&path).is_none() {
+            if let Ok(size) = self.ask(Request::Stat(path.clone())).map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]))) {
+                if size > FILE_LIMIT as u64 {
+                    let at = if writing && flags & 0x400 != 0 { size as usize } else { 0 };
+                    if writing && flags & 0xC0 == 0xC0 {
+                        return EEXIST;
+                    }
+                    return self.add_file(Some(OpenFile { pipe: None, path, data: Vec::new(), at, writing, dir: false, ranged: Some(size) }), free);
+                }
+            }
+        }
         let data = if writing {
             let existing = if flags & 0x200 != 0 && flags & 0x80 == 0 { Some(Vec::new()) } else { self.ask(Request::Load(path.clone())).ok() };
             match existing {
@@ -643,7 +672,7 @@ impl Process {
             }
         };
         let at = if writing && flags & 0x400 != 0 { data.len() } else { 0 };
-        self.add_file(Some(OpenFile { pipe: None, path, data, at, writing, dir: false }), free)
+        self.add_file(Some(OpenFile { pipe: None, path, data, at, writing, dir: false, ranged: None }), free)
     }
 
     fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
@@ -1158,8 +1187,16 @@ impl Process {
             Vec::new()
         } else {
             let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return EBADF };
-            let from = (offset as usize).min(file.data.len());
-            file.data[from..file.data.len().min(from + length as usize)].to_vec()
+            if file.ranged.is_some() {
+                let path = file.path.clone();
+                match self.ask(Request::ReadAt(path, offset, length.min(PAGE_LIMIT as u64 * PAGE) as usize)) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return EIO,
+                }
+            } else {
+                let from = (offset as usize).min(file.data.len());
+                file.data[from..file.data.len().min(from + length as usize)].to_vec()
+            }
         };
         let start = if fixed { address } else { self.next_mapping };
         let (write, execute) = (protection & 2 != 0, protection & 4 != 0);
@@ -1223,6 +1260,16 @@ impl Process {
     /// ftruncate and fsync: the data of a file open for writing.
     fn truncate(&mut self, descriptor: u64, length: u64) -> i64 {
         let Some(file) = self.file(descriptor).filter(|f| f.writing) else { return EBADF };
+        if file.ranged.is_some() {
+            let path = file.path.clone();
+            if self.ask(Request::SetLen(path, length)).is_err() {
+                return EIO;
+            }
+            if let Some(file) = self.file(descriptor) {
+                file.ranged = Some(length);
+            }
+            return 0;
+        }
         if length as usize > FILE_LIMIT {
             return EFBIG;
         }
@@ -1301,11 +1348,12 @@ impl Process {
         let base = match whence {
             0 => 0,
             1 => file.at,
-            2 => file.data.len(),
+            2 => file.len() as usize,
             _ => return EINVAL,
         };
+        let limit = if file.ranged.is_some() { i64::MAX } else { FILE_LIMIT as i64 };
         match (base as i64).checked_add(offset as i64) {
-            Some(at) if (0..=FILE_LIMIT as i64).contains(&at) => {
+            Some(at) if (0..=limit).contains(&at) => {
                 file.at = at as usize;
                 at
             }
@@ -1321,6 +1369,23 @@ impl Process {
             return self.read_pipe(&end, address, length);
         }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return EBADF };
+        if let Some(size) = file.ranged {
+            let (path, at) = (file.path.clone(), file.at);
+            let length = (length as usize).min(1 << 20).min(size.saturating_sub(at as u64) as usize);
+            if !self.accessible(address, length as u64, true) {
+                return EFAULT;
+            }
+            let bytes = match self.ask(Request::ReadAt(path, at as u64, length)) {
+                Ok(bytes) => bytes,
+                Err(_) => return EIO,
+            };
+            let n = bytes.len().min(length);
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, n) }
+            if let Some(file) = self.file(descriptor) {
+                file.at += n;
+            }
+            return n as i64;
+        }
         let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
         let length = (length as usize).min(available);
         if !self.accessible(address, length as u64, true) {
@@ -1399,7 +1464,7 @@ impl Process {
             return EFAULT;
         }
         let pipe = Arc::new(Pipe::default());
-        let open = |end: PipeEnd| OpenFile { pipe: Some(end), path: String::new(), data: Vec::new(), at: 0, writing: false, dir: false };
+        let open = |end: PipeEnd| OpenFile { pipe: Some(end), path: String::new(), data: Vec::new(), at: 0, writing: false, dir: false, ranged: None };
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         if first + 1 >= OPEN_LIMIT {
             return EMFILE;
@@ -1464,6 +1529,28 @@ impl Process {
             console::print_for(self.output_terminal, &console::text_from_bytes(&data));
         } else if let Some(file) = self.file(descriptor) {
             let end = file.at + data.len();
+            if file.ranged.is_none() && end > FILE_LIMIT {
+                // grew past what is held in memory: stored as it is, from here on written through
+                let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+                let size = contents.len() as u64;
+                if self.ask(Request::Store(path, contents)).is_err() {
+                    return EIO;
+                }
+                let Some(file) = self.file(descriptor) else { return EBADF };
+                file.ranged = Some(size);
+            }
+            let Some(file) = self.file(descriptor) else { return EBADF };
+            if file.ranged.is_some() {
+                let (path, at) = (file.path.clone(), file.at as u64);
+                if self.ask(Request::WriteAt(path, at, data)).is_err() {
+                    return EIO;
+                }
+                if let Some(file) = self.file(descriptor) {
+                    file.at = end;
+                    file.ranged = file.ranged.map(|s| s.max(end as u64));
+                }
+                return length as i64;
+            }
             if end > FILE_LIMIT {
                 return EFBIG;
             }
@@ -1552,7 +1639,7 @@ impl Process {
         }
         let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
         let Some(file) = slot.and_then(Option::take) else { return EBADF };
-        if file.writing && self.ask(Request::Store(file.path, file.data)).is_err() {
+        if file.writing && file.ranged.is_none() && self.ask(Request::Store(file.path, file.data)).is_err() {
             return EIO;
         }
         0
