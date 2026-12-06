@@ -2,6 +2,9 @@
 
 [![ci](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml)
 
+**DERP** stands for **D**isk **E**xchange **R**untime **P**latform: a system that reads the disks of other
+operating systems and runs their programs.
+
 An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
 UEFI. Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
 [CONTRIBUTING.md](CONTRIBUTING.md).
