@@ -4,6 +4,8 @@ use super::chacha20poly1305::{chacha_block, open, poly1305, seal};
 use super::hkdf::{hkdf_expand, hkdf_extract};
 use super::hmac::hmac_sha256;
 use super::sha256::{Sha256, sha256};
+use super::sha512::sha384;
+use super::{p256, rsa, vectors};
 use super::x25519::{x25519, x25519_public};
 use alloc::vec::Vec;
 
@@ -75,6 +77,38 @@ pub fn run() -> Vec<(&'static str, bool)> {
             && x25519(&alice, &x25519_public(&bob)) == shared
             && x25519(&bob, &x25519_public(&alice)) == shared,
     ));
+    let message = hex(vectors::MESSAGE);
+    let mut bad = message.clone();
+    bad[22] ^= 1;
+    let (digest, digest384) = (sha256(&message), sha384(&message));
+    results.push(("SHA-384 of the test message", digest384.to_vec() == hex(vectors::SHA384_OF_MESSAGE)));
+    let (point, sig256, sig384) = (hex(vectors::EC_PUBLIC), hex(vectors::EC_SIG_SHA256), hex(vectors::EC_SIG_SHA384));
+    results.push((
+        "ECDSA P-256 with SHA-256 and SHA-384 (OpenSSL signatures)",
+        p256::verify(&point, &digest, &sig256) && p256::verify(&point, &digest384, &sig384),
+    ));
+    results.push((
+        "ECDSA rejects a changed message, a changed signature and another key",
+        !p256::verify(&point, &sha256(&bad), &sig256) && {
+            let mut broken = sig256.clone();
+            broken[10] ^= 1;
+            !p256::verify(&point, &digest, &broken)
+        } && {
+            let mut other = point.clone();
+            other[40] ^= 1;
+            !p256::verify(&other, &digest, &sig256)
+        },
+    ));
+    let (modulus, pkcs1, pss) = (hex(vectors::RSA_MODULUS), hex(vectors::RSA_PKCS1_SHA256), hex(vectors::RSA_PSS_SHA256));
+    let e = [1, 0, 1];
+    results.push(("RSA PKCS#1 v1.5 with SHA-256 (OpenSSL signature)", rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &digest, &pkcs1)));
+    results.push(("RSA-PSS with SHA-256 (OpenSSL signature)", rsa::verify_pss_sha256(&modulus, &e, &digest, &pss)));
+    results.push((
+        "RSA rejects a changed message and mixed up schemes",
+        !rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &sha256(&bad), &pkcs1)
+            && !rsa::verify_pss_sha256(&modulus, &e, &sha256(&bad), &pss)
+            && !rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &digest, &pss)
+            && !rsa::verify_pss_sha256(&modulus, &e, &digest, &pkcs1),
+    ));
     results
 }
-

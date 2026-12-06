@@ -8,16 +8,21 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bignum;
 pub mod chacha20poly1305;
 pub mod crc32;
+pub mod der;
 pub mod hkdf;
 pub mod hmac;
 pub mod inflate;
 pub mod lz4;
+pub mod p256;
+pub mod rsa;
 pub mod selftest;
 pub mod sha256;
 pub mod sha512;
 pub mod tlstest;
+pub mod vectors;
 pub mod x25519;
 
 use alloc::vec::Vec;
