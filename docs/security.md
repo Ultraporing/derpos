@@ -58,6 +58,12 @@ Design:
   later yescrypt), uid, gid and supplementary groups. Windows: the SAM and SYSTEM registry hives (NT hashes,
   boot key), SIDs and group membership, domain or Microsoft-account users only as far as cached verifiers allow
   (what cannot be verified offline is refused, never guessed). macOS later.
+- **Two ways to log in.** *Offline* (the main way, because an installed guest is switched off while DerpOS runs):
+  the guest's own account store is read from its disk. *Online* (optional, later): DerpOS logs in to a guest that
+  is running elsewhere (a server, a machine on the network) with its own protocol, SSH or SMB, as a client; then
+  the guest itself decides what the user may do, including two-factor login and domain accounts, and DerpOS only
+  shows the result. DerpOS never offers a login service of its own (no SSH server, no remote access: that would be
+  attack surface).
 - **Authentication.** The password is checked against the guest's own hash, offline and read-only; the typed
   password and keys are never stored or logged. Without a successful login no foreign volume is opened for
   data (listing the partition table stays possible).
