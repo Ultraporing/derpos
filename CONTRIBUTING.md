@@ -10,8 +10,10 @@ Workflow:
 2. Small commits that build; only files that belong to the topic.
 3. Test: `kernel\build.bat`, then `python -I tools/regress.py build-rs <empty dir> [image]`
    plus the feature's own tests.
-4. `git push -u origin feature/<name>`
-5. `git switch development`, `git merge --no-ff feature/<name>`, test again, push.
+4. `git push -u origin feature/<name>` (GitHub Actions does not run for topic branches: the local
+   `tools/regress.py` run in step 3 is the test, so it must pass before anyone pushes, agents included)
+5. `git switch development`, `git merge --no-ff feature/<name>`, test again, push. The CI runs on
+   `development` and `master` only, so a merge is the one moment the runners start.
 6. Delete the merged branch.
 
 Published history is never rewritten (no force push).
