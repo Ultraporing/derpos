@@ -18,6 +18,7 @@ pub mod hkdf;
 pub mod hmac;
 pub mod inflate;
 pub mod lz4;
+pub mod lzo;
 pub mod rsa;
 pub mod selftest;
 pub mod sha256;

@@ -47,5 +47,9 @@ pub fn run() -> Vec<(&'static str, bool)> {
         }
         all
     }));
+    // LZO1X: literals then a short match, and an overlapping long match
+    let lzo = |data: &[u8], want: &[u8]| super::lzo::decompress(data, 64).is_ok_and(|d| d == want);
+    results.push(("lzo", lzo(&[0x14, 0x61, 0x62, 0x63, 0x08, 0x00, 0x11, 0x00, 0x00], b"abcab") && lzo(&[0x14, 0x61, 0x62, 0x63, 0xA8, 0x00, 0x11, 0, 0], b"abcabcabc")));
+    results.push(("lzo damaged", super::lzo::decompress(&[0x14, 0x61, 0x62, 0x63, 0xA8, 0x00], 64).is_err() && super::lzo::decompress(&[0x14, 0x61, 0x62, 0x63, 0xA8, 0xFF, 0x11, 0, 0], 64).is_err() && super::lzo::decompress(&[0x14, 0x61, 0x62, 0x63, 0xA8, 0x00, 0x11, 0, 0], 8).is_err()));
     results
 }
