@@ -373,6 +373,14 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
 check("desktop: background output with a second terminal open", r.returncode == 0)
 shutil.rmtree(bwork, ignore_errors=True)
 os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--disk", udisk, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 25", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
+                    "type:echo second", "wait:2", "expect:second", "wait:25", "expect:awake", "type:echo done", "wait:1", "expect:done"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: a program in one terminal does not block another", r.returncode == 0 and r.stdout.index("second") < r.stdout.index("awake"))
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
                     os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
                     "type:gui", "wait:2", "type:help", "wait:1", "move:683,443", "down", "move:900,650", "move:1000,720", "up", "wait:1",

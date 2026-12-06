@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: `run program args` in a terminal window runs on a thread of its own and reads that terminal's keys, so several terminals can each run a program (an interactive `sh`, a long `sleep`) while the others stay usable. Programs with `|`, `>` or `&` and all other commands still run one at a time. The title label shows `0.13` in full
 
 ## 0.13.0
 - Linux programs can `unlink`, `rmdir`, `mkdir`, `rename`, `ftruncate`, `fsync` and open files read-write: busybox `mkdir`, `mv`, `cp`, `rm`, `rmdir`, `touch` and `sh` redirects work, and `bzip2` without `-k`
