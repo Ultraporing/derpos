@@ -40,7 +40,17 @@ pub trait FileSystem: Send {
             return Ok(DirEntry { name: String::from("/"), kind: Kind::Directory, size: 0 });
         }
         let entries = self.list(if parent.is_empty() { "/" } else { parent })?;
-        entries.into_iter().find(|e| e.name == name).ok_or("no such file or folder")
+        if let Some(entry) = entries.into_iter().find(|e| e.name == name) {
+            return Ok(entry);
+        }
+        // names may match without case (FAT, NTFS): the driver's own lookup decides
+        if let Ok(data) = self.read_file(path) {
+            return Ok(DirEntry { name: String::from(name), kind: Kind::File, size: data.len() as u64 });
+        }
+        if self.list(path).is_ok() {
+            return Ok(DirEntry { name: String::from(name), kind: Kind::Directory, size: 0 });
+        }
+        Err("no such file or folder")
     }
 
     /// Does this driver reach into a file without handling all of it? (`read_at`, `write_at` and `set_len` then
