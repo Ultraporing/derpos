@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- System calls return with sysret instead of iretq (not for frames of interrupts, threads started by fork, or odd return addresses)
+
 ## 0.10.0
 - User mode: signals (sigaction, sigprocmask, kill, sigreturn, pause), handlers run on the program stack; a crashed or killed child is now counted by wait4; clock_nanosleep
 - Waiting threads are woken at once (wait and wake, IPI for idle CPUs) instead of polling every 10 ms: opening and reading a file from a program takes 0.1 ms instead of 10 ms (QEMU)
