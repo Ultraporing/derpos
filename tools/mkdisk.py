@@ -104,7 +104,7 @@ def create(path, extra=()):
             + lfn(LONG_NAME, short) + dirent(short, 0x20, starts[1], len(big)))
     for i, (name, data) in enumerate(extra):
         stem, _, suffix = name.upper().partition(".")
-        if len(stem) > 8 or len(suffix) > 3 or name != name.upper() or "." in suffix:
+        if len(stem) > 8 or len(suffix) > 3 or "." in suffix:
             short = f"{stem.replace('.', '')[:6]:<6}~{i + 2}{suffix.replace('.', '')[:3]:<3}".encode()
             root += lfn(name, short) + dirent(short, 0x20, starts[2 + i], len(data))
         else:

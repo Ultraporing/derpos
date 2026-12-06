@@ -114,8 +114,33 @@ for kind, args in attach.items():
           and "tmp.txt" not in o[11].lower())
     check(f"{kind}: FAT32 structure", disk_ok(disk))
 
+# the programs and the demo stick the file and sound tests use
+demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "demo")
+musl = os.path.join(root, "user-std", "target", "x86_64-unknown-linux-musl", "release", "hello-std")
+# the same program linked at a fixed address (ELF type EXEC), built into its own target directory
+nopie_dir = os.path.join(work, "nopie")
+env = dict(os.environ, CARGO_TARGET_DIR=nopie_dir,
+           RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie")
+subprocess.run(["cargo", "build", "--release"], cwd=os.path.join(root, "user-std"), env=env, check=True, capture_output=True)
+nopie = os.path.join(nopie_dir, "x86_64-unknown-linux-musl", "release", "hello-std")
+udisk = os.path.join(work, "user.img")
+# a WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit
+import math, wave
+tone = os.path.join(work, "tone.wav")
+with wave.open(tone, "wb") as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(22050)
+    w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 800 * i / 22050))) for i in range(int(22050 * 0.4))))
+if os.path.exists(udisk):
+    os.remove(udisk)
+nl = chr(10)
+open(os.path.join(work, "s.sh"), "w", newline=nl).write("# a test script" + nl + "set WHO=world" + nl + "" + nl + "echo hello $WHO" + nl + "echo ${WHO}wide | rev" + nl)
+open(os.path.join(work, "r.sh"), "w", newline=nl).write("source R.SH" + nl)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "NOPIE.ELF=" + nopie, "TONE.WAV=" + tone, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
+new_disk("early.img")  # these tests change the stick; the demo stick stays as it is
 # file commands on a FAT32 volume: recursive copy, move into a folder, recursive remove
-o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+o = boot(["-drive", "format=raw,file=early.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
          ["mount d0p1 -w", "mkdir a", "write a/x.txt one", "mkdir a/b", "write a/b/y.txt two", "cp -r a c", "cat c/b/y.txt",
           "mv hello.txt c", "ls c", "touch t.txt", "wc a/x.txt", "head -1 a/b/y.txt", "rm -r a", "rm -r c", "ls", "rm -r /"])
 check("cp -r copies a folder tree", "two" in o[6])
@@ -125,7 +150,7 @@ check("rm -r removes folders", "<DIR>" not in o[14])
 check("rm -r / is refused", "refusing" in o[15])
 
 # long names on FAT32: created, listed, read back after a remount, removed
-o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
+o = boot(["-drive", "format=raw,file=early.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
          ["mount d0p1 -w", "write MixedCase.txt one", "mkdir Dokumente_und_Bilder", "write Dokumente_und_Bilder/Datei_äöü_€.txt two",
           "write a_really_long_file_name_number_two.document three", "write a_really_long_file_name_number_three.document four",
           "umount", "mount d0p1", "ls", "cat Dokumente_und_Bilder/Datei_äöü_€.txt", "mount d0p1 -w",
@@ -135,7 +160,7 @@ check("long name with Unicode in a folder", "two" in o[9])
 check("quoted name with a space", "\nhello there\n" in o[15])
 # the entry of a file made by DerpOS carries the time of the clock (QEMU's clock is the host's, UTC)
 import calendar, struct
-fat_image = open(os.path.join(work, "user.img"), "rb").read()
+fat_image = open(os.path.join(work, "early.img"), "rb").read()
 at = fat_image.find(b"MYNOTE~1TXT", 1 << 20)
 if at < 0:
     check("FAT timestamp from the clock", False)
@@ -220,14 +245,6 @@ check("backspace over a combining mark", "xé\b \by\nxy\n" in o[4])
 check("long line of wide characters", "\n" + "中" * 90 + ".\n" in o[5])
 check("console alive after Unicode", "\nok\n" in o[6])
 
-demo = os.path.join(root, "user", "target", "x86_64-unknown-none", "release", "demo")
-musl = os.path.join(root, "user-std", "target", "x86_64-unknown-linux-musl", "release", "hello-std")
-# the same program linked at a fixed address (ELF type EXEC), built into its own target directory
-nopie_dir = os.path.join(work, "nopie")
-env = dict(os.environ, CARGO_TARGET_DIR=nopie_dir,
-           RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie")
-subprocess.run(["cargo", "build", "--release"], cwd=os.path.join(root, "user-std"), env=env, check=True, capture_output=True)
-nopie = os.path.join(nopie_dir, "x86_64-unknown-linux-musl", "release", "hello-std")
 # a web server on the loopback; QEMU's user network reaches it as 10.0.2.2
 www = os.path.join(work, "www")
 os.makedirs(www, exist_ok=True)
@@ -237,21 +254,6 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(htt
 server.RequestHandlerClass.log_message = lambda *a: None
 threading.Thread(target=server.serve_forever, daemon=True).start()
 web_port = server.server_address[1]
-udisk = os.path.join(work, "user.img")
-# a WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit
-import math, wave
-tone = os.path.join(work, "tone.wav")
-with wave.open(tone, "wb") as w:
-    w.setnchannels(1)
-    w.setsampwidth(2)
-    w.setframerate(22050)
-    w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 800 * i / 22050))) for i in range(int(22050 * 0.4))))
-if os.path.exists(udisk):
-    os.remove(udisk)
-nl = chr(10)
-open(os.path.join(work, "s.sh"), "w", newline=nl).write("# a test script" + nl + "set WHO=world" + nl + "" + nl + "echo hello $WHO" + nl + "echo ${WHO}wide | rev" + nl)
-open(os.path.join(work, "r.sh"), "w", newline=nl).write("source R.SH" + nl)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "NOPIE.ELF=" + nopie, "TONE.WAV=" + tone, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
 o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1",
           "-netdev", "user,id=n0", "-device", "e1000,netdev=n0"],
          ["mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr",
