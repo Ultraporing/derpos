@@ -110,6 +110,7 @@ int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
 reboot    restart the machine
 shutdown  power off
+secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
@@ -159,6 +160,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             (runtime.reset_system)(efi::RESET_SHUTDOWN, 0, 0, core::ptr::null());
             println!("shutdown failed: {}", acpi::power_off());
         }
+        "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
         "poweroff-acpi" => println!("poweroff-acpi failed: {}", acpi::power_off()),
         _ => files.execute(command, args),

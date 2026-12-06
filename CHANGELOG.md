@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Secure Boot: signing tool, SBAT section, `secureboot` command, QEMU test,
+  [documentation](docs/secureboot.md)
+
 ## 0.4.0 - 2026-12-06
 - All CPU cores, preemptive kernel threads; the desktop stays usable during commands
 - Own page tables with explicit cache types, heap over all RAM, ACPI

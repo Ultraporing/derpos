@@ -14,6 +14,7 @@ pub fn is_error(s: Status) -> bool {
 #[derive(PartialEq)]
 pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
 
+pub const GLOBAL_VARIABLE_GUID: Guid = Guid(0x8be4df61, 0x93ca, 0x11d2, [0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c]);
 pub const GOP_GUID: Guid = Guid(0x9042a9de, 0x23dc, 0x4a38, [0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a]);
 pub const ACPI_20_GUID: Guid = Guid(0x8868e871, 0xe4f1, 0x11d3, [0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81]);
 pub const ACPI_10_GUID: Guid = Guid(0xeb9d2d30, 0x2d88, 0x11d3, [0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d]);
@@ -52,7 +53,10 @@ pub struct BootServices {
 #[repr(C)]
 pub struct RuntimeServices {
     header: TableHeader,
-    unused: [Unused; 10], // GetTime .. GetNextHighMonotonicCount
+    unused0: [Unused; 6], // GetTime .. ConvertPointer
+    // name, vendor, attributes (optional), data size, data
+    pub get_variable: extern "efiapi" fn(*const u16, *const Guid, *mut u32, *mut usize, *mut u8) -> Status,
+    unused1: [Unused; 3], // GetNextVariableName .. GetNextHighMonotonicCount
     pub reset_system: extern "efiapi" fn(u32, Status, usize, Unused), // should not return, but some firmware does
 }
 

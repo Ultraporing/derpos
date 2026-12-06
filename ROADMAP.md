@@ -14,6 +14,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 | Part | State (tested in QEMU) |
 |---|---|
 | UEFI boot, console, serial, shell, exceptions, timer | done |
+| Secure Boot (own key, or shim with MOK) | works in QEMU; open on real PCs |
 | Own page tables and stack, heap over all RAM | done (up to 16 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
 | All CPU cores, kernel threads | done (up to 8 CPUs) |
@@ -43,8 +44,8 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 ### Notes from testing on Windows
 - Windows Defender "Controlled folder access" blocks raw disk writes by other
   programs. A future Windows-side installer for DerpOS must expect that.
-- Real PCs often have Secure Boot on: DerpOS needs a signed boot path before it
-  can be started there without changing firmware settings.
+- Real PCs often have Secure Boot on: DerpOS has a signed boot path
+  ([docs/secureboot.md](docs/secureboot.md)); it still needs a key enrolled on the PC.
 
 ### Data safety rules
 - A partition is either mounted by DerpOS or owned by a running guest, never both.
@@ -55,8 +56,7 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
 
 ## Requested next (2026-12-05)
 
-- Boot with Secure Boot enabled (signed boot path; test in QEMU with a Secure Boot
-  firmware before touching real machines).
+- Boot with Secure Boot enabled: done in QEMU; trying a real machine is open.
 - ARM64 builds in addition to x86-64. This is a port of its own (interrupts, paging,
   CPU startup). 32-bit x86 and 32-bit ARM are not planned.
 
