@@ -83,7 +83,7 @@ const FREE: &[&str] = &[
     "WakeConditionVariable", "WakeAllConditionVariable", "GetCurrentThreadId", "GetCurrentProcessId", "TlsGetValue",
     "TlsSetValue", "GetLastError", "SetLastError", "GetTickCount", "QueryPerformanceCounter",
     "GetDlgItem",
-    "ChainNext", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem", "GetWindowTextW", "GetWindowTextLengthW",
+    "ChainNext", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem", "GetWindowTextW", "GetWindowTextLengthW", "IsDlgButtonChecked", "CheckDlgButton",
 ];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
@@ -113,7 +113,7 @@ const API: &[&str] = &[
     "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockShared",
     "TryAcquireSRWLockShared", "SleepConditionVariableSRW", "WakeConditionVariable", "WakeAllConditionVariable",
     "SetThreadDescription", "LoadLibraryW", "LoadLibraryExW", "FreeLibrary",
-    "ChainNext", "RegisterClassExW", "RegisterClassW", "CreateWindowExW", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "CreateSolidBrush", "CreatePen", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem", "GetWindowTextW", "GetWindowTextLengthW",
+    "ChainNext", "RegisterClassExW", "RegisterClassW", "CreateWindowExW", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "CreateSolidBrush", "CreatePen", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem", "GetWindowTextW", "GetWindowTextLengthW", "IsDlgButtonChecked", "CheckDlgButton",
     "RegOpenKeyExW", "RegOpenKeyExA", "RegCloseKey", "RegQueryValueExW", "RegQueryValueExA", "RegEnumKeyExW", "RegEnumValueW", "RegGetValueW",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
@@ -1331,7 +1331,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                     let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
                     let text = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
                     let control = p.stack_argument(rsp, 5);
-                    let handle = crate::gui::native::add_child(parent, control, match c { "button" => 1, "edit" => 2, _ => 0 }, (x, y, width.max(1), height.max(1)), text);
+                    let handle = crate::gui::native::add_child(parent, control, match c { "button" if a[3] & 0xF == 2 || a[3] & 0xF == 3 => 3, "button" => 1, "edit" => 2, _ => 0 }, (x, y, width.max(1), height.max(1)), text);
                     if handle == 0 {
                         p.win_error = 1400;
                     }
@@ -1428,6 +1428,18 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                 return p.call_chain(rsp, &[(lparam, [hwnd, 0x113, wparam, cpu::ticks()])], None);
             }
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
+        }
+        "SendMessageW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => Done::Return(crate::gui::native::child_message(a[0], a[1] as u32, a[2])),
+        "IsDlgButtonChecked" | "CheckDlgButton" => {
+            let handle = window_of(a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]));
+            if handle == 0 {
+                return none;
+            }
+            if name == "CheckDlgButton" {
+                crate::gui::native::child_message(handle, 0xF1, a[2]);
+                return Done::Return(1);
+            }
+            Done::Return(crate::gui::native::child_message(handle, 0xF0, 0))
         }
         "SendMessageW" => {
             let Some(wndproc) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else { return none };

@@ -362,8 +362,8 @@ shutil.rmtree(gwork, ignore_errors=True)
 os.makedirs(gwork)
 r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", gwork, "--disk", udisk, "--efi",
                     os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46101",
-                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gui", "wait:3", "move:200,194", "click", "wait:1", "move:150,246", "click", "wait:1", "type:hi", "wait:1", "move:400,130", "click", "wait:1", "type:q", "wait:2",
-                    "expect:buttons 1 edit \"hi\""],
+                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gui", "wait:3", "move:200,194", "click", "wait:1", "move:150,246", "click", "wait:1", "type:hi", "wait:1", "move:160,270", "click", "wait:1", "move:400,130", "click", "wait:1", "type:q", "wait:2",
+                    "expect:buttons 1 edit \"hi\" checked 1"],
                    capture_output=True, text=True, timeout=240)
 check("desktop: a Windows program opens a window, gets clicks and keys", r.returncode == 0)
 owin = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
