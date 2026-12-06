@@ -55,6 +55,8 @@ unsafe fn map(root: *mut u64, start: u64, end: u64, flags: u64) {
 /// Per-CPU part: PAT entry 4 = write combining, the others keep their
 /// power-on values.
 pub fn init_cpu() {
+    // EFER.NXE, for no-execute user pages
+    unsafe { asm!("rdmsr", "or eax, 0x800", "wrmsr", in("ecx") 0xC000_0080u32, out("eax") _, out("edx") _) }
     unsafe { asm!("wrmsr", in("ecx") 0x277u32, in("eax") 0x0007_0406u32, in("edx") 0x0007_0401u32) }
 }
 

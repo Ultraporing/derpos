@@ -20,7 +20,7 @@ More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
-- [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi`
+- [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none`
 - Test tools: Python 3
 
 An earlier C version of the kernel is kept under the tag `c-reference`.
@@ -43,6 +43,9 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
 - Write-through block cache (16 MiB per disk) with read-ahead
+- User mode: `run` starts a static, position independent 64-bit ELF program in its own
+  address space. First system calls of the Linux ABI: write, exit, mmap (anonymous),
+  nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
@@ -81,17 +84,19 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `selftest` | known-answer tests of the checksum and compression code |
 | `gui` | start the desktop (Esc returns to text mode) |
 | `cpus`, `threadtest` | CPU cores; run threads on all of them |
+| `run <file> [args]` | start a program from the mounted volume (Esc kills it) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
 | `reboot`, `shutdown` | power |
 
 ## Limitations
-- No user mode or programs yet; no thread priorities; one command at a time, and it cannot
+- Programs have no file access or input yet; non-PIE and dynamically linked binaries do
+  not run; no thread priorities; one command at a time, and it cannot
   be cancelled; the file browser ignores input while it runs; devices are polled
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
-- Everything runs in kernel mode with one identity map; ACPI tables are read, but the
+- The kernel occupies the low addresses of every address space; ACPI tables are read, but the
   IOAPIC is not used yet
 - With Secure Boot on, a signed build and an enrolled key (or shim with MOK) are needed;
   not yet tried on a real PC

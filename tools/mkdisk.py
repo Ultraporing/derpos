@@ -1,6 +1,7 @@
 """Creates a GPT test disk: a FAT32 partition and an empty Linux partition.
 
     python tools/mkdisk.py build/disk.img          create (refuses to overwrite)
+    python tools/mkdisk.py disk.img DEMO.ELF=file   ... with extra files
     python tools/mkdisk.py --check build/disk.img  verify the FAT32 structure
 """
 import struct
@@ -39,7 +40,8 @@ def lfn(name, short):
     return b"".join(reversed(out))
 
 
-def create(path):
+def create(path, extra=()):
+    """extra: ("NAME.EXT", bytes) files to add to the FAT32 root (8.3 names)."""
     img = bytearray(DISK_SECTORS * SECTOR)
 
     def put(lba, data):
@@ -81,7 +83,7 @@ def create(path):
     put(base + 1, info)
 
     big = "".join(f"line {i:04}\n" for i in range(300)).encode()  # spans several clusters
-    files = {3: b"Hello from FAT32!\n", 4: big}
+    files = {3: b"Hello from FAT32!\n", 4: big, **{5 + i: data for i, (_, data) in enumerate(extra)}}
     fat = {0: 0x0FFFFFF8, 1: 0x0FFFFFFF, 2: 0x0FFFFFFF}
     nxt = 3
     starts = []
@@ -100,6 +102,10 @@ def create(path):
     short = b"ALONGF~1TXT"
     root = (dirent(b"HELLO   TXT", 0x20, starts[0], len(files[3]))
             + lfn(LONG_NAME, short) + dirent(short, 0x20, starts[1], len(big)))
+    for i, (name, data) in enumerate(extra):
+        stem, _, suffix = name.upper().partition(".")
+        root += dirent(f"{stem:<8.8}{suffix:<3.3}".encode(), 0x20, starts[2 + i], len(data))
+    assert len(root) <= SECTOR, "too many files for the one-cluster root directory"
     put(base + DATA, root)
     with open(path, "xb") as f:
         f.write(img)
@@ -164,4 +170,4 @@ def check(path):
 if __name__ == "__main__":
     if sys.argv[1] == "--check":
         sys.exit(check(sys.argv[2]))
-    create(sys.argv[1])
+    create(sys.argv[1], [(name, open(source, "rb").read()) for name, source in (a.split("=", 1) for a in sys.argv[2:])])

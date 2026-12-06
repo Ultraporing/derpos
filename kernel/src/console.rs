@@ -243,6 +243,11 @@ pub fn enable_shadow() {
     c.clear();
 }
 
+pub fn print_str(text: &str) {
+    use fmt::Write;
+    let _ = CONSOLE.lock().write_str(text);
+}
+
 pub fn set_color(fg: u32, bg: u32) {
     let mut c = CONSOLE.lock();
     c.fg = fg;
@@ -258,6 +263,10 @@ pub fn set_color(fg: u32, bg: u32) {
 pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
     let c = CONSOLE.lock();
     (!c.fb.is_null() && !c.shadow.is_empty()).then(|| (c.fb, c.width, c.height, c.stride, c.bgr))
+}
+
+pub fn capturing() -> bool {
+    CONSOLE.lock().capture.is_some()
 }
 
 /// Stops drawing text (the serial mirror continues) until `end_capture`.

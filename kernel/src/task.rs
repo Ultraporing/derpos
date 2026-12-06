@@ -33,6 +33,34 @@ struct Thread {
     pin: Option<usize>,
     idle: bool,
     stack: usize, // top; 0 for stacks that were not allocated here
+    user: Option<Box<User>>,
+}
+
+/// What a user mode thread has in addition.
+#[repr(C, align(16))]
+struct User {
+    fpu: [u8; 512], // fxsave area; first, for its alignment
+    root: u64,      // page tables
+    fs_base: u64,
+    process: usize,
+    done: Arc<AtomicBool>,
+}
+
+static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
+
+/// The kernel's page tables.
+pub fn kernel_root() -> u64 {
+    KERNEL_ROOT.load(Ordering::Relaxed)
+}
+
+fn load_root(root: u64) {
+    unsafe {
+        let current: u64;
+        core::arch::asm!("mov {}, cr3", out(reg) current);
+        if current != root {
+            core::arch::asm!("mov cr3, {}", in(reg) root);
+        }
+    }
 }
 
 struct Scheduler {
@@ -73,12 +101,15 @@ fn first_frame(stack: usize, entry: u64, argument: u64) -> usize {
 }
 
 fn thread(state: State, running: bool, pin: Option<usize>, idle: bool) -> Thread {
-    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0 }
+    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0, user: None }
 }
 
 /// Turns the caller into the first thread, pinned to the boot CPU, which also
 /// gets an idle thread. Interrupts must be off.
 pub fn init() {
+    let root: u64;
+    unsafe { core::arch::asm!("mov {}, cr3", out(reg) root) }
+    KERNEL_ROOT.store(root, Ordering::Relaxed);
     let stack = new_stack();
     let mut idle = thread(State::Ready, false, Some(0), true);
     idle.stack = stack;
@@ -155,6 +186,19 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     s.threads[next].on_cpu.store(1, Ordering::Relaxed);
     s.current[cpu] = next;
     s.switches[cpu] += 1;
+    if let Some(user) = &mut s.threads[current].user {
+        unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) user.fpu.as_mut_ptr()) }
+    }
+    let stack = s.threads[next].stack as u64;
+    match &s.threads[next].user {
+        Some(user) => {
+            unsafe { core::arch::asm!("fxrstor64 [{}]", in(reg) user.fpu.as_ptr()) }
+            cpu::set_fs_base(user.fs_base);
+            cpu::set_kernel_stack(cpu, stack);
+            load_root(user.root);
+        }
+        None => load_root(kernel_root()),
+    }
     let resume = s.threads[next].frame as *mut Frame;
     // the stub releases the old thread once it is off its stack
     unsafe { (*resume).error = s.threads[current].on_cpu.as_ptr() as u64 };
@@ -224,11 +268,80 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
         // keep the old flag: the stub of another CPU may still point to it
         Some((i, _)) => {
             let slot = &mut s.threads[i];
-            (slot.frame, slot.state, slot.pin) = (t.frame, State::Ready, None);
+            (slot.frame, slot.state, slot.pin, slot.user) = (t.frame, State::Ready, None, None);
         }
         None => s.threads.push(t),
     }
     Handle(done)
+}
+
+/// A thread that starts in user mode with the page tables `root`.
+pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize) -> Handle {
+    let done = Arc::new(AtomicBool::new(false));
+    let mut fpu = [0; 512];
+    fpu[0..2].copy_from_slice(&0x037Fu16.to_le_bytes()); // x87 control word
+    fpu[24..28].copy_from_slice(&0x1F80u32.to_le_bytes()); // MXCSR
+    let user = Box::new(User { fpu, root, fs_base: 0, process, done: done.clone() });
+    let reusable = |t: &Thread| t.state == State::Done && t.on_cpu.load(Ordering::Acquire) == 0;
+    let free = {
+        let mut s = SCHEDULER.lock();
+        let found = s.threads.iter().position(reusable);
+        if let Some(i) = found {
+            s.threads[i].state = State::Sleeping(u64::MAX); // claimed
+        }
+        found.map(|i| (i, s.threads[i].stack))
+    };
+    let stack = free.map_or_else(new_stack, |f| f.1);
+    let frame = (stack - 256) as *mut Frame;
+    unsafe { frame.write(Frame::user(entry, user_stack)) }
+    let mut s = SCHEDULER.lock();
+    match free {
+        Some((i, _)) => {
+            let slot = &mut s.threads[i];
+            (slot.frame, slot.state, slot.pin, slot.user) = (frame as usize, State::Ready, None, Some(user));
+        }
+        None => {
+            let mut t = thread(State::Ready, false, None, false);
+            (t.frame, t.stack, t.user) = (frame as usize, stack, Some(user));
+            s.threads.push(t);
+        }
+    }
+    Handle(done)
+}
+
+fn with_user<R>(act: impl FnOnce(&mut User) -> R) -> Option<R> {
+    let mut s = SCHEDULER.lock();
+    if s.cpus == 0 {
+        return None;
+    }
+    let cpu = this_cpu(&s);
+    let current = s.current[cpu];
+    s.threads[current].user.as_deref_mut().map(act)
+}
+
+/// The `process` value of the running user thread, or 0.
+pub fn current_process() -> usize {
+    with_user(|u| u.process).unwrap_or(0)
+}
+
+pub fn set_fs_base(value: u64) {
+    with_user(|u| u.fs_base = value);
+    cpu::set_fs_base(value);
+}
+
+/// Ends the running user thread. The caller must switch away and never return
+/// to it. Interrupts must be off.
+pub fn exit_user() {
+    // leave the program's page tables before its owner may free them
+    load_root(kernel_root());
+    let mut s = SCHEDULER.lock();
+    let cpu = this_cpu(&s);
+    let current = s.current[cpu];
+    let t = &mut s.threads[current];
+    t.state = State::Done;
+    if let Some(user) = t.user.take() {
+        user.done.store(true, Ordering::Release);
+    }
 }
 
 extern "win64" fn start(job: *mut Job) -> ! {

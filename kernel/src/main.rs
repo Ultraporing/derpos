@@ -29,6 +29,7 @@ mod ntfs;
 mod nvme;
 mod paging;
 mod part;
+mod process;
 mod pci;
 mod secureboot;
 mod serial;

@@ -91,7 +91,8 @@ pub fn find_low_page(map: &[u8], descriptor_size: usize) -> Option<u64> {
 
 extern "win64" fn ap_main() -> ! {
     paging::init_cpu();
-    cpu::init_ap();
+    // CPUs are started one at a time, so this is the index it will get
+    cpu::init_ap(task::cpus().len());
     task::run_idle()
 }
 

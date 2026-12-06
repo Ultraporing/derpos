@@ -1,7 +1,7 @@
 //! The interactive shell. Input comes from a keyboard or COM1.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cache, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
+use crate::{acpi, cache, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
 use crate::sync::Mutex;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -93,6 +93,27 @@ fn threadtest() {
     );
 }
 
+/// `run <file> [arguments]`: a program in user mode. Esc or Ctrl+C kills it
+/// (not inside the desktop, which needs the keyboard itself).
+fn run_program(args: &str, files: &mut Files) {
+    let words: Vec<&str> = args.split_whitespace().collect();
+    let Some(&path) = words.first() else {
+        println!("usage: run <file> [arguments]");
+        return;
+    };
+    let foreground = !console::capturing();
+    let result = files.read(path).map_err(String::from).and_then(|file| {
+        process::run(&file, &words, || {
+            foreground && matches!(keyboard::get().or_else(usb::get_char).or_else(serial::get), Some('\x1b' | '\x03'))
+        })
+    });
+    match result {
+        Ok(0) => {}
+        Ok(code) => println!("exit code {code}"),
+        Err(error) => println!("error: {error}"),
+    }
+}
+
 const HELP: &str = "help      this text
 gui       graphical desktop (Esc returns)
 clear     clear the screen
@@ -114,6 +135,7 @@ lsusb     USB devices
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
+run <file> [args]  start a program (Esc kills it)
 ls cd pwd cat sum cp mkdir rm, write <file> <text>
 crc32 sha256 sha512 <file>
 selftest  check checksum and compression code";
@@ -141,6 +163,7 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             }
         }
         "threadtest" => threadtest(),
+        "run" => run_program(args, files),
         "uptime" => println!("{} s ({} ticks)", cpu::ticks() / cpu::TIMER_HZ, cpu::ticks()),
         "int3" => {
             unsafe { core::arch::asm!("int3") }
