@@ -665,7 +665,7 @@ impl Process {
             };
         }
         match found {
-            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100644 }, size),
+            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100755 }, size),
             Err(e) => e,
         }
     }
@@ -1275,7 +1275,7 @@ impl Process {
         } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
             (0o010600, 0) // a pipe
         } else if let Some(file) = self.file(descriptor) {
-            if file.dir { (0o040755, 0) } else { (0o100644, file.data.len() as u64) }
+            if file.dir { (0o040755, 0) } else { (0o100755, file.data.len() as u64) }
         } else {
             return EBADF;
         };
