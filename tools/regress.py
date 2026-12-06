@@ -320,7 +320,8 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "run demo.elf cat missing.txt",
           "run demo.elf copy demo.elf two.elf", "run two.elf memory", "mount d0p1", "run demo.elf copy hello.txt no.txt",
           "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing", "run musl.elf threads", "run musl.elf fork", "run musl.elf pipe", "run musl.elf bench", "run musl.elf signal"])
+          f"http 10.0.2.2:{web_port} /index.html", f"http 10.0.2.2:{web_port} /big.txt", "run demo.elf libc", "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing", "run musl.elf threads", "run musl.elf fork", "run musl.elf pipe", "run musl.elf bench", "run musl.elf signal",
+          "mount d0p1 -w", "run demo.elf bigseek big.bin", "stat big.bin"])
 ov = boot(["-cpu", "max", "-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
          ["mount d0p1", "run musl.elf avx"])
 check("AVX registers survive task switches", "avx: sums [2400000.0, 4800000.0, 7200000.0, 9600000.0]" in ov[1])
@@ -334,6 +335,7 @@ qo = boot([], ["set X=5", "echo '$X' \"a  b\" 'c d'", "echo 'x|y' | wc", "echo $
 check("shell: single quotes keep $X and | as text", "$X a  b c d" in qo[1] and "1 lines, 1 words, 4 bytes" in qo[2] and "5" in qo[3].split("\n")[1:2])
 check("memmap shows the reserved range", "is kept free" in on[6])
 check("program seeks", "seek OK" in o[18])
+check("big file (3 MiB) written in pieces, patched, read back by range", any("bigseek OK" in x for x in o) and any("big.bin: file, 3145731 bytes" in x for x in o))
 check("network card found", "e1000" in o[19] and "link up" in o[19])
 check("address by DHCP", "(DHCP)" in o[19] and "10.0.2.15" in o[19])
 check("ping gets answers", "4 of 4 answered" in o[20])

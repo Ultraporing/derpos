@@ -302,6 +302,16 @@ fn serve_request(files: &mut Files, request: process::Request) -> process::Respo
         process::Request::Remove(path) => files.remove_entry(&path).map(|()| Vec::new()),
         process::Request::Mkdir(path) => files.make_dir(&path).map(|()| Vec::new()),
         process::Request::Rename(from, to) => files.move_any(&from, &to).map(|()| Vec::new()),
+        process::Request::Stat(path) => files.stat(&path).map(|e| e.size.to_le_bytes().to_vec()),
+        process::Request::ReadAt(path, offset, length) => {
+            let mut buffer = alloc::vec![0u8; length];
+            files.read_at(&path, offset, &mut buffer).map(|n| {
+                buffer.truncate(n);
+                buffer
+            })
+        }
+        process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
+        process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
     }
 }
 
