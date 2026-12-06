@@ -1,2 +1,18 @@
 //! Ports of ntfs_check, sign_efi, sbtest.
-pub fn run(tool: &str, _args: &[String]) -> i32 { eprintln!("{tool}: not ported yet"); 2 }
+mod ntfs;
+mod rsa;
+mod sbtest;
+mod sha256;
+mod sign;
+
+pub fn run(tool: &str, args: &[String]) -> i32 {
+    match tool {
+        "ntfs-check" => ntfs::run(args),
+        "sign-efi" => sign::run(args),
+        "sbtest" => sbtest::run(args),
+        _ => {
+            eprintln!("{tool}: unknown check tool");
+            2
+        }
+    }
+}
