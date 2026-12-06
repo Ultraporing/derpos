@@ -47,6 +47,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
+- Sound: Intel HD Audio driver (QEMU's `hda-duplex`); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
 - Network: driver for the e1000 card QEMU emulates, ARP, IPv4, ICMP, UDP, TCP (one connection at a time), a DHCP
   client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`.
   In QEMU's user network this reaches the internet; no TLS, so no https

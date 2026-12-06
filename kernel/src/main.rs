@@ -27,6 +27,7 @@ mod gui;
 mod keyboard;
 mod mem;
 mod ntfs;
+mod hda;
 mod net;
 mod nvme;
 mod paging;
@@ -146,6 +147,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     ahci::init();
     nvme::init();
     net::init();
+    hda::init();
     usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
