@@ -63,18 +63,58 @@ impl Files {
 
     /// `path` must be absolute and normalized.
     pub fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>> {
-        self.fs()?.list(path)
+        match self.fs()?.list(path) {
+            Err(e) => match self.resolve(path)? {
+                resolved if resolved != path => self.fs()?.list(&resolved),
+                _ => Err(e),
+            },
+            ok => ok,
+        }
     }
 
     /// The entries of a directory, `path` relative to the current one or absolute.
     pub fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         let path = self.absolute(path);
-        self.fs()?.list(&path)
+        self.list_dir(&path)
     }
 
     pub fn read(&mut self, path: &str) -> Result<Vec<u8>> {
         let path = self.absolute(path);
-        self.fs()?.read_file(&path)
+        match self.fs()?.read_file(&path) {
+            Err(e) => match self.resolve(&path)? {
+                resolved if resolved != path => self.fs()?.read_file(&resolved),
+                _ => Err(e),
+            },
+            ok => ok,
+        }
+    }
+
+    /// Follows symbolic links in an absolute path; the path itself if there are none
+    /// (or the part that cannot be looked up: the caller's error stands).
+    fn resolve(&mut self, path: &str) -> Result<String> {
+        let mut path = String::from(path);
+        'again: for _ in 0..16 {
+            let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
+            let mut prefix = String::new();
+            for (i, part) in parts.iter().enumerate() {
+                let entries = match self.fs()?.list(if prefix.is_empty() { "/" } else { &prefix }) {
+                    Ok(entries) => entries,
+                    Err(_) => return Ok(path),
+                };
+                match entries.into_iter().find(|e| e.name == *part) {
+                    Some(DirEntry { kind: Kind::Symlink(target), .. }) if !target.is_empty() => {
+                        let base = if target.starts_with('/') { target } else { format!("{prefix}/{target}") };
+                        path = self.absolute(&format!("{base}/{}", parts[i + 1..].join("/")));
+                        continue 'again;
+                    }
+                    Some(_) => {}
+                    None => return Ok(path),
+                }
+                prefix = format!("{prefix}/{part}");
+            }
+            return Ok(path);
+        }
+        Err("too many levels of symbolic links")
     }
 
     /// Creates or replaces a file.
