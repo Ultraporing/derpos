@@ -410,11 +410,11 @@ jobs:
           cd user-win; cargo build --release; cd ..
           cd user-winstd; cargo build --release; cd ..
           cd user-windll; cargo build --release; cd ..
-          cd user-windll; cargo build --release; cd ..
           mkdir out
           copy user-win\target\x86_64-pc-windows-msvc\release\hello-win.exe out\WIN.EXE
           copy user-winstd\target\release\hello-winstd.exe out\WINSTD.EXE
           copy user-windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\TESTDLL.DLL
+          copy user-windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\OTHER.DLL
       - name: Windows runs them (the reference)
         shell: pwsh
         run: |
@@ -424,7 +424,9 @@ jobs:
           if ($a -ne 'Hello from Rust std on Windows, sum 55, args ["A", "B"]') { throw "unexpected: $a" }
           $t = .\WINSTD.EXE threads 12
           $d = .\WINSTD.EXE dll
-          if ($d -ne 'dll: add 42, counter 1 2, greeting "hello from a DLL", missing null true') { throw "unexpected: $d" }
+          if ($d -ne 'dll: add 42, counter 101 102, greeting "hello from a DLL", missing null true') { throw "unexpected: $d" }
+          $r = .\WINSTD.EXE dllrt
+          if ($r -ne 'dllrt: counter 101 102') { throw "unexpected: $r" }
           if ($t -ne 'threads 12: shared 71994000, joined 71994000, received 71994000') { throw "unexpected: $t" }
           Remove-Item HELLO.TXT
       - uses: actions/upload-artifact@v4
@@ -447,14 +449,14 @@ jobs:
       - name: DerpOS runs the same programs
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          python3 -I tools/mkdisk.py "$RUNNER_TEMP/win.img" WIN.EXE=winprog/WIN.EXE WINSTD.EXE=winprog/WINSTD.EXE TESTDLL.DLL=winprog/TESTDLL.DLL
+          python3 -I tools/mkdisk.py "$RUNNER_TEMP/win.img" WIN.EXE=winprog/WIN.EXE WINSTD.EXE=winprog/WINSTD.EXE TESTDLL.DLL=winprog/TESTDLL.DLL OTHER.DLL=winprog/OTHER.DLL
           python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/win.img" \
             'cmd:mount d0p1 -w' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' \
             'cmd:run winstd.exe a b' 'expect:Hello from Rust std on Windows, sum 55, args ["A", "B"]' \
             'cmd:run winstd.exe size HELLO.TXT' 'expect:HELLO.TXT is 18 bytes' \
             'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \
             'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000' \
-            'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 1 2, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42'
+            'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 101 102, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42' 'cmd:run winstd.exe dllrt' 'expect:dllrt: counter 101 102'
 
   ntfs-chkdsk:
     needs: ntfs-write

@@ -143,7 +143,7 @@ if os.path.exists(udisk):
 nl = chr(10)
 open(os.path.join(work, "s.sh"), "w", newline=nl).write("# a test script" + nl + "set WHO=world" + nl + "" + nl + "echo hello $WHO" + nl + "echo ${WHO}wide | rev" + nl)
 open(os.path.join(work, "r.sh"), "w", newline=nl).write("source R.SH" + nl)
-subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "NOPIE.ELF=" + nopie, "TONE.WAV=" + tone, "WIN.EXE=" + winexe, "WINSTD.EXE=" + winstd, "TESTDLL.DLL=" + testdll, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
+subprocess.run([sys.executable, "-I", mkdisk, udisk, "DEMO.ELF=" + demo, "MUSL.ELF=" + musl, "NOPIE.ELF=" + nopie, "TONE.WAV=" + tone, "WIN.EXE=" + winexe, "WINSTD.EXE=" + winstd, "TESTDLL.DLL=" + testdll, "OTHER.DLL=" + testdll, "S.SH=" + os.path.join(work, "s.sh"), "R.SH=" + os.path.join(work, "r.sh")], check=True, capture_output=True)
 new_disk("early.img")  # these tests change the stick; the demo stick stays as it is
 # file commands on a FAT32 volume: recursive copy, move into a folder, recursive remove
 o = boot(["-drive", "format=raw,file=early.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
@@ -358,8 +358,8 @@ check("desktop: a second terminal window", r.returncode == 0)
 om = boot(["-smp", "16", "-m", "16384"], ["mem", "cpus", "memtest", "threadtest"])
 check("16 CPUs and 16 GiB are used", "free of 16" in om[0] and "CPU 15: APIC id 15" in om[1] and "memtest: OK" in om[2] and "16 CPU(s) used" in om[3])
 owin = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
-            ["mount d0p1 -w", "run win.exe one \"two three\"", "cat WINOUT.TXT", "rm WINOUT.TXT", "run winstd.exe a b", "run winstd.exe size HELLO.TXT", "run winstd.exe copy HELLO.TXT W.TXT", "cat W.TXT", "rm W.TXT", "run winstd.exe threads 12", "run winstd.exe dll", "run winstd.exe dllimport"])
-check("Windows program with Rust std and the MSVC runtime", 'sum 55, args ["A", "B"]' in owin[4] and "HELLO.TXT is 18 bytes" in owin[5] and "copied 18 bytes" in owin[6] and "Hello from FAT32!" in owin[7] and "threads 12: shared 71994000, joined 71994000, received 71994000" in owin[9] and "dll: add 42, counter 1 2, greeting \"hello from a DLL\", missing null true" in owin[10] and "dllimport: add 42" in owin[11])
+            ["mount d0p1 -w", "run win.exe one \"two three\"", "cat WINOUT.TXT", "rm WINOUT.TXT", "run winstd.exe a b", "run winstd.exe size HELLO.TXT", "run winstd.exe copy HELLO.TXT W.TXT", "cat W.TXT", "rm W.TXT", "run winstd.exe threads 12", "run winstd.exe dll", "run winstd.exe dllimport", "run winstd.exe dllrt"])
+check("Windows program with Rust std and the MSVC runtime", 'sum 55, args ["A", "B"]' in owin[4] and "HELLO.TXT is 18 bytes" in owin[5] and "copied 18 bytes" in owin[6] and "Hello from FAT32!" in owin[7] and "threads 12: shared 71994000, joined 71994000, received 71994000" in owin[9] and "dll: add 42, counter 101 102, greeting \"hello from a DLL\", missing null true" in owin[10] and "dllimport: add 42" in owin[11] and "dllrt: counter 101 102" in owin[12])
 check("Windows program: PE loaded, kernel32 calls, files", "Hello from a Windows program" in owin[1] and 'command line: win.exe one "two three"' in owin[1] and "HELLO.TXT has 18 bytes: Hello from FAT32!" in owin[1] and "exit code 7" in owin[1] and "written by a Windows program" in owin[2])
 # signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
 det = os.path.join(work, "detect.img")

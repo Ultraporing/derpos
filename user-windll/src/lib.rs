@@ -8,6 +8,15 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 
 static mut COUNTER: i32 = 0;
 
+/// DLL_PROCESS_ATTACH (1) starts the counter at 100, so that a test sees that the loader called this.
+#[unsafe(no_mangle)]
+pub extern "system" fn DllMain(_module: *mut u8, reason: u32, _reserved: *mut u8) -> i32 {
+    if reason == 1 {
+        unsafe { COUNTER = 100 };
+    }
+    1
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn add(a: i32, b: i32) -> i32 {
     a + b
