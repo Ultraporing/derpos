@@ -584,6 +584,7 @@ if image:
                             "poke rt.bin 20000 XY", "stat rt.bin", "peek rt.bin 19998 4", "truncate rt.bin 4093",
                             "peek rt.bin 4088 16", "truncate rt.bin 9000", "sum rt.bin", "poke big.bin 8190 ABCDEFGH",
                             "peek big.bin 8188 12", "stat big.bin", f"mount {part}", "sum rt.bin", "peek big.bin 8188 12"])
+            rt = o  # this boot's output; `o` is replaced by the next boot below
             check("ext4: poke across a block boundary", "41 42 43 44 45 46 47 48 49 4a 4b 4c" in o[3])
             check("ext4: poke past the end leaves a gap of zeros", "file, 20002 bytes" in o[5] and "00 00 58 59" in o[6])
             check("ext4: truncate cuts, truncate grows with zeros", "41 42 43" in o[8] and "44 45" not in o[8]
@@ -596,9 +597,7 @@ if image:
             check("ext4: file with several extents", "45057 bytes, sum 518" in o[8])
             check("ext4: truncating a file with several extents", "20000 bytes, sum 240" in o[10] and "100 bytes, sum 107" in o[12])
             check("ext4: several-extent changes survive a remount", "100 bytes, sum 107" in o[14])
-            check("ext4: positional changes survive a remount", "9000 bytes, sum 733" in o[15] and "41 42 43 44 45 46 47 48" in o[16])
-            if "positional changes survive a remount" in failures[-1:]:
-                print("   got:", repr(o[14:]))
+            check("ext4: positional changes survive a remount", "9000 bytes, sum 733" in rt[15] and "41 42 43 44 45 46 47 48" in rt[16])
 
 if image:
     # positional I/O on NTFS (a copy of the Linux made image, checked from outside after the writes): resident files
