@@ -364,7 +364,7 @@ pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear
     spawn_frame(frame, root, process, fs_base, clear_tid, cpu::gs_base_now())
 }
 
-fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64, gs_base: u64) -> (Handle, u32) {
+pub fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64, gs_base: u64) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
     let fpu = VectorState::new();
@@ -439,6 +439,10 @@ pub fn set_root(root: u64) {
 pub fn set_fs_base(value: u64) {
     with_user(|u| u.fs_base = value);
     cpu::set_fs_base(value);
+}
+
+pub fn gs_base() -> u64 {
+    with_user(|u| u.gs_base).unwrap_or(0)
 }
 
 pub fn set_gs_base(value: u64) {

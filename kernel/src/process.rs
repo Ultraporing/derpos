@@ -37,7 +37,7 @@ const MAPPINGS: u64 = BASE + 0x1000_0000;
 const INTERPRETER: u64 = 0xA00_0000;
 const STACK_TOP: u64 = END - PAGE;
 const STACK_SIZE: u64 = 256 * 1024;
-const PAGE_LIMIT: usize = 64 * 1024 * 1024 / 4096;
+const PAGE_LIMIT: usize = 512 * 1024 * 1024 / 4096;
 
 const FILE_LIMIT: usize = 16 << 20;
 const OPEN_LIMIT: usize = 64;
@@ -236,7 +236,7 @@ const ESRCH: i64 = -3;
 const ENOEXEC: i64 = -8;
 const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
-const THREAD_LIMIT: u32 = 16;
+const THREAD_LIMIT: u32 = 64;
 
 fn page_layout() -> Layout {
     Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
@@ -897,6 +897,17 @@ impl Process {
             } else {
                 ticks
             });
+        }
+        self.futex_wait_until(address, expected, deadline)
+    }
+
+    /// The waiting of `futex_wait`; `deadline` is a time in ticks.
+    fn futex_wait_until(&mut self, address: u64, expected: u64, deadline: Option<u64>) -> i64 {
+        if address % 4 != 0 || !self.accessible(address, 4, false) {
+            return EFAULT;
+        }
+        if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+            return EAGAIN;
         }
         static TICKET: AtomicU32 = AtomicU32::new(1);
         let ticket = TICKET.fetch_add(1, Ordering::Relaxed) as u64;

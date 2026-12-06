@@ -35,7 +35,20 @@ pub(super) struct State {
     heap_end: u64,
     fls: u64,
     modules: Vec<String>,
+    tls_data: Vec<u8>, // what a new thread's thread local storage starts with
+    tls_size: u64,
+    tls_slots: u64,
 }
+
+/// Win32 functions that wait or that touch only the caller's own data: they run without the process lock,
+/// so that a thread that waits does not hold up the others.
+const FREE: &[&str] = &[
+    "Sleep", "SwitchToThread", "WaitForSingleObject", "WaitForSingleObjectEx", "WaitOnAddress", "WakeByAddressAll",
+    "WakeByAddressSingle", "AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive",
+    "AcquireSRWLockShared", "ReleaseSRWLockShared", "TryAcquireSRWLockShared", "SleepConditionVariableSRW",
+    "WakeConditionVariable", "WakeAllConditionVariable", "GetCurrentThreadId", "GetCurrentProcessId", "TlsGetValue",
+    "TlsSetValue", "GetLastError", "SetLastError", "GetTickCount", "QueryPerformanceCounter",
+];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
 const API: &[&str] = &[
@@ -60,6 +73,10 @@ const API: &[&str] = &[
     "GetSystemInfo", "GetProcessAffinityMask", "SwitchToThread", "GetCurrentDirectoryA",
     "IsProcessorFeaturePresent", "GetStartupInfoW", "GetSystemTimePreciseAsFileTime", "TerminateProcess", "UnhandledExceptionFilter",
     "EncodePointer", "DecodePointer", "RtlUnwindEx", "RtlPcToFileHeader", "RaiseException",
+    "CreateThread", "ExitThread", "TlsAlloc", "TlsGetValue", "TlsSetValue", "TlsFree", "AcquireSRWLockExclusive",
+    "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockShared",
+    "TryAcquireSRWLockShared", "SleepConditionVariableSRW", "WakeConditionVariable", "WakeAllConditionVariable",
+    "SetThreadDescription",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 const UNKNOWN: u64 = 1000;
@@ -251,6 +268,8 @@ impl Process {
             }
             self.copy_in(TLS_BLOCK, &data, true, false)?;
             self.write_qword(TLS_ARRAY, TLS_BLOCK)?;
+            self.winx.tls_size = length;
+            self.winx.tls_data = data;
         }
         self.windows = true;
         self.gs_base = WIN_AREA;
@@ -292,7 +311,8 @@ impl Process {
             self.copy_in(address, code, false, true)?;
             address
         } else {
-            let id = match API.iter().position(|k| *k == name && !k.is_empty()) {
+            let thread_return = name == "$thread_return";
+            let id = match API.iter().position(|k| *k == if thread_return { "ExitThread" } else { name } && !k.is_empty()) {
                 Some(n) => n as u64,
                 None => {
                     self.win_names.push(String::from(name));
@@ -306,7 +326,8 @@ impl Process {
             self.winx.slots += 1;
             // mov r10, rcx; mov eax, id; syscall; ret
             let mut code = [0xCC; 16];
-            code[..3].copy_from_slice(&[0x49, 0x89, 0xCA]);
+            // the thread function's result is in rax; ExitThread's argument is in r10
+            code[..3].copy_from_slice(if thread_return { &[0x49, 0x89, 0xC2] } else { &[0x49, 0x89, 0xCA] });
             code[3] = 0xB8;
             code[4..8].copy_from_slice(&(id as u32).to_le_bytes());
             code[8..11].copy_from_slice(&[0x0F, 0x05, 0xC3]);
@@ -415,6 +436,93 @@ impl Process {
         at + 16
     }
 
+    /// A spin free lock on a word: 0 free, 1 taken, 2 taken and somebody waits (the futex mutex of Drepper).
+    fn srw_acquire(&mut self, address: u64) {
+        if !self.accessible(address, 8, true) || address % 8 != 0 {
+            return;
+        }
+        let word = unsafe { &*(address as *const AtomicU64) };
+        let mut seen = match word.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(v) => v,
+        };
+        loop {
+            if seen == 2 || word.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_err_and(|v| v != 0) {
+                self.futex_wait_until(address, 2, None);
+            }
+            seen = match word.compare_exchange(0, 2, Ordering::Acquire, Ordering::Relaxed) {
+                Ok(_) => return,
+                Err(v) => v,
+            };
+            if self.interrupted() {
+                return;
+            }
+        }
+    }
+
+    fn srw_release(&mut self, address: u64) {
+        if !self.accessible(address, 8, true) || address % 8 != 0 {
+            return;
+        }
+        if unsafe { &*(address as *const AtomicU64) }.swap(0, Ordering::Release) == 2 {
+            self.futex_wake(address, 1);
+        }
+    }
+
+    /// CreateThread: a stack, a thread environment block with its own thread local storage, and the thread.
+    /// The handle is the address of a word that is 1 as long as the thread runs.
+    fn create_thread(&mut self, stack_size: u64, function: u64, parameter: u64, id_address: u64) -> u64 {
+        let fail = |p: &mut Process, code| {
+            p.win_error = code;
+            0
+        };
+        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+            return fail(self, 8);
+        }
+        let stack_size = if stack_size == 0 { 1 << 20 } else { stack_size.clamp(1 << 16, 64 << 20) }.div_ceil(PAGE) * PAGE;
+        let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
+        let block_size = 0x2000 + self.winx.tls_size.div_ceil(PAGE) * PAGE;
+        let block = self.mmap(0, block_size, 3, 0x22, u64::MAX, 0);
+        let done = self.heap_alloc(8);
+        if stack < 0 || block < 0 || done == 0 {
+            return fail(self, 8);
+        }
+        let (stack, block) = (stack as u64, block as u64);
+        let top = stack + stack_size;
+        let return_stub = match self.stub_for("$thread_return") {
+            Ok(a) => a,
+            Err(_) => return fail(self, 8),
+        };
+        let data = core::mem::take(&mut self.winx.tls_data);
+        let ok = (|| -> Result<(), &'static str> {
+            self.write_qword(block + 0x08, top)?;
+            self.write_qword(block + 0x10, stack)?;
+            self.write_qword(block + 0x30, block)?;
+            self.write_qword(block + 0x40, self.id as u64)?;
+            self.write_qword(block + 0x58, block + 0x1000)?;
+            self.write_qword(block + 0x60, WIN_AREA + 0x1000)?;
+            self.write_qword(block + 0x1000, block + 0x2000)?;
+            self.copy_in(block + 0x2000, &data, true, false)?;
+            self.write_qword(done, 1)?;
+            self.write_qword(top - 0x28, return_stub)
+        })();
+        self.winx.tls_data = data;
+        if ok.is_err() {
+            return fail(self, 8);
+        }
+        let mut frame = Frame::user(function, top - 0x28);
+        frame.saved[12] = parameter; // rcx
+        let pointer = self as *mut Process as usize;
+        let (handle, tid) = task::spawn_frame(frame, self.root, pointer, 0, done, block);
+        self.own.live.fetch_add(1, Ordering::AcqRel);
+        self.own.threads.lock().push(handle);
+        let _ = self.write_qword(block + 0x48, tid as u64);
+        if id_address != 0 {
+            self.store_dword(id_address, tid);
+        }
+        done
+    }
+
     /// Creates a handle for a Windows `CreateFile`.
     fn create_file(&mut self, path: String, access: u64, disposition: u32) -> u64 {
         let write = access & 0x4000_0000 != 0;
@@ -444,6 +552,7 @@ impl Process {
 enum Done {
     Return(u64),
     Exit(i32),
+    ThreadExit(i32),
 }
 
 /// A system call of a Windows program: `rax` is the function, the arguments are in r10 (rcx), rdx, r8 and r9.
@@ -451,23 +560,33 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
     let id = frame.saved[14];
     let args = [frame.saved[5], frame.saved[11], frame.saved[7], frame.saved[6]];
     cpu::sti();
-    own.lock();
+    let free = FREE.contains(&API.get(id as usize).copied().unwrap_or(""));
+    if !free {
+        own.lock();
+    }
     let done = call(process, frame.rsp, id, args);
+    let unlock = || if !free { own.unlock() };
     match done {
-        Done::Exit(code) => {
-            process.thread_exit(true, code & 0xFF);
-            own.unlock();
+        Done::Exit(code) | Done::ThreadExit(code) => {
+            process.thread_exit(matches!(done, Done::Exit(_)), code & 0xFF);
+            unlock();
             cpu::cli();
             task::exit_user();
             true
         }
         Done::Return(value) => {
-            own.unlock();
+            unlock();
             cpu::cli();
             frame.saved[14] = value;
             killed_for(Some(process), frame)
         }
     }
+}
+
+/// The time in ticks at which a wait of `milliseconds` ends; None for INFINITE.
+fn deadline_in(milliseconds: u64) -> Option<u64> {
+    let ms = milliseconds & 0xFFFF_FFFF;
+    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + ms.min(1 << 30) * cpu::TIMER_HZ / 1000)
 }
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
@@ -571,6 +690,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             };
             Done::Return(p.create_file(path, a[1], disposition))
         }
+        "CloseHandle" if a[0] >= BASE => Done::Return(1),
         "CloseHandle" => {
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
@@ -702,7 +822,8 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             task::yield_now();
             Done::Return(1)
         }
-        "GetCurrentProcessId" | "GetCurrentThreadId" => Done::Return(p.id as u64),
+        "GetCurrentProcessId" => Done::Return(p.id as u64),
+        "GetCurrentThreadId" => Done::Return(task::current_tid() as u64),
         "GetCurrentProcess" => Done::Return(u64::MAX),
         "GetCurrentThread" => Done::Return(u64::MAX - 1),
         "DeleteFileA" | "RemoveDirectoryA" => {
@@ -834,9 +955,121 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "FlsGetValue" | "IsThreadAFiber" | "IsDebuggerPresent" | "SetUnhandledExceptionFilter" | "RtlCaptureContext" | "RtlLookupFunctionEntry" | "RtlVirtualUnwind" | "FormatMessageW"
         | "GetEnvironmentVariableW" | "GetProcessAffinityMask" => none,
         "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
-        "WaitForSingleObject" | "WaitForSingleObjectEx" => none,
-        "WaitOnAddress" => Done::Return(1),
-        "WakeByAddressAll" | "WakeByAddressSingle" => none,
+        // a thread handle is the address of the word that becomes 0 when the thread ends; other objects are always signalled
+        "WaitForSingleObject" | "WaitForSingleObjectEx" => {
+            if a[0] < BASE {
+                return none;
+            }
+            let deadline = deadline_in(a[1]);
+            loop {
+                if !p.accessible(a[0], 4, false) || unsafe { (a[0] as *const u32).read_volatile() } == 0 {
+                    return none;
+                }
+                let r = p.futex_wait_until(a[0], 1, deadline);
+                if r == ETIMEDOUT {
+                    return Done::Return(0x102);
+                }
+                if r == EINTR {
+                    return Done::Return(0xFFFF_FFFF);
+                }
+            }
+        }
+        // WaitOnAddress(address, &compare, size, milliseconds)
+        "WaitOnAddress" => {
+            let size = a[2];
+            if !matches!(size, 1 | 2 | 4 | 8) || !p.accessible(a[0], size, false) || !p.accessible(a[1], size, false) {
+                p.win_error = 87;
+                return none;
+            }
+            let deadline = if a[3] & 0xFFFF_FFFF == 0xFFFF_FFFF { None } else { deadline_in(a[3] & 0xFFFF_FFFF) };
+            let equal = |p: &mut Process| p.accessible(a[0], size, false) && unsafe { core::slice::from_raw_parts(a[0] as *const u8, size as usize) == core::slice::from_raw_parts(a[1] as *const u8, size as usize) };
+            if size == 4 && a[0] % 4 == 0 {
+                let expected = unsafe { (a[1] as *const u32).read_unaligned() } as u64;
+                if p.futex_wait_until(a[0], expected, deadline) == ETIMEDOUT {
+                    p.win_error = 1460;
+                    return none;
+                }
+                return Done::Return(1);
+            }
+            while equal(p) {
+                if deadline.is_some_and(|d| cpu::ticks() >= d) {
+                    p.win_error = 1460;
+                    return none;
+                }
+                if p.interrupted() {
+                    break;
+                }
+                task::sleep(1);
+            }
+            Done::Return(1)
+        }
+        "WakeByAddressAll" => {
+            p.futex_wake(a[0], u64::MAX);
+            none
+        }
+        "WakeByAddressSingle" => {
+            p.futex_wake(a[0], 1);
+            none
+        }
+        "AcquireSRWLockExclusive" | "AcquireSRWLockShared" => {
+            p.srw_acquire(a[0]);
+            none
+        }
+        "ReleaseSRWLockExclusive" | "ReleaseSRWLockShared" => {
+            p.srw_release(a[0]);
+            none
+        }
+        "TryAcquireSRWLockExclusive" | "TryAcquireSRWLockShared" => Done::Return((p.accessible(a[0], 8, true) && unsafe { (&*(a[0] as *const AtomicU64)).compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok() }) as u64),
+        // SleepConditionVariableSRW(condition, lock, milliseconds, flags)
+        "SleepConditionVariableSRW" => {
+            if !p.accessible(a[0], 4, true) {
+                return none;
+            }
+            let seen = unsafe { (a[0] as *const u32).read_volatile() } as u64;
+            p.srw_release(a[1]);
+            let deadline = if a[2] & 0xFFFF_FFFF == 0xFFFF_FFFF { None } else { deadline_in(a[2] & 0xFFFF_FFFF) };
+            let r = p.futex_wait_until(a[0], seen, deadline);
+            p.srw_acquire(a[1]);
+            if r == ETIMEDOUT {
+                p.win_error = 1460;
+                return none;
+            }
+            Done::Return(1)
+        }
+        "WakeConditionVariable" | "WakeAllConditionVariable" => {
+            if p.accessible(a[0], 4, true) {
+                unsafe { (&*(a[0] as *const AtomicU32)).fetch_add(1, Ordering::Release) };
+                p.futex_wake(a[0], if name == "WakeConditionVariable" { 1 } else { u64::MAX });
+            }
+            none
+        }
+        "SetThreadDescription" => none,
+        "TlsAlloc" => {
+            if p.winx.tls_slots >= 64 {
+                p.win_error = 1168;
+                return Done::Return(0xFFFF_FFFF);
+            }
+            p.winx.tls_slots += 1;
+            Done::Return(p.winx.tls_slots - 1)
+        }
+        "TlsFree" => Done::Return(1),
+        "TlsGetValue" | "TlsSetValue" => {
+            let slot = task::gs_base() + 0x200 + (a[0] & 63) * 8;
+            if a[0] >= 64 || !p.accessible(slot, 8, true) {
+                p.win_error = 87;
+                return none;
+            }
+            p.win_error = 0;
+            if name == "TlsSetValue" {
+                unsafe { (slot as *mut u64).write_unaligned(a[1]) };
+                Done::Return(1)
+            } else {
+                Done::Return(unsafe { (slot as *const u64).read_unaligned() })
+            }
+        }
+        "ExitThread" => Done::ThreadExit(a[0] as i32),
+        // CreateThread(attributes, stack size, function, parameter, flags, &id)
+        "CreateThread" => { let id_address = p.stack_argument(rsp, 1); Done::Return(p.create_thread(a[1], a[2], a[3], id_address)) },
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 16) }
