@@ -32,6 +32,8 @@ fn main() {
                 println!("dll: add {}, counter {} {}, greeting {:?}, missing null {}", add(40, 2), counter(), counter(), CStr::from_ptr(greeting()), missing.is_null());
             }
         }
+        // a window with the Win32 API: paints text, counts clicks and typed characters, ends with the key q
+        Some("gui") => gui::run(),
         // reads values below HKEY_CURRENT_USER with the registry functions of advapi32
         Some("reg") => {
             use std::ffi::c_void;
@@ -120,6 +122,156 @@ fn main() {
             let total: u32 = (1..=10).sum();
             let words: Vec<String> = args.iter().skip(1).map(|a| a.to_uppercase()).collect();
             println!("Hello from Rust std on Windows, sum {total}, args {words:?}");
+        }
+    }
+}
+
+/// A small Win32 window program (user32 and gdi32), the same code runs on Windows and DerpOS.
+mod gui {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[repr(C)]
+    struct WndClass {
+        size: u32,
+        style: u32,
+        wndproc: unsafe extern "system" fn(isize, u32, usize, isize) -> isize,
+        class_extra: i32,
+        window_extra: i32,
+        instance: isize,
+        icon: isize,
+        cursor: isize,
+        background: isize,
+        menu: *const u16,
+        class: *const u16,
+        small: isize,
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        pt: [i32; 2],
+    }
+
+    #[repr(C)]
+    struct Paint {
+        hdc: isize,
+        erase: i32,
+        rect: [i32; 4],
+        restore: i32,
+        update: i32,
+        reserved: [u8; 32],
+    }
+
+    #[link(name = "user32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn RegisterClassExW(class: *const WndClass) -> u16;
+        fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: isize, menu: isize, instance: isize, param: *const u8) -> isize;
+        fn ShowWindow(hwnd: isize, show: i32) -> i32;
+        fn GetMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
+        fn TranslateMessage(msg: *const Msg) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
+        fn DefWindowProcW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> isize;
+        fn PostQuitMessage(code: i32);
+        fn DestroyWindow(hwnd: isize) -> i32;
+        fn BeginPaint(hwnd: isize, paint: *mut Paint) -> isize;
+        fn EndPaint(hwnd: isize, paint: *const Paint) -> i32;
+        fn InvalidateRect(hwnd: isize, rect: *const i32, erase: i32) -> i32;
+        fn FillRect(hdc: isize, rect: *const i32, brush: isize) -> i32;
+    }
+
+    #[link(name = "gdi32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn CreateSolidBrush(color: u32) -> isize;
+        fn SetTextColor(hdc: isize, color: u32) -> u32;
+        fn SetBkMode(hdc: isize, mode: i32) -> i32;
+        fn TextOutW(hdc: isize, x: i32, y: i32, text: *const u16, length: i32) -> i32;
+    }
+
+    static CLICKS: AtomicU32 = AtomicU32::new(0);
+    static TYPED: Mutex<String> = Mutex::new(String::new());
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    unsafe extern "system" fn procedure(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> isize {
+        unsafe {
+            match message {
+                0x000F => {
+                    let mut paint: Paint = std::mem::zeroed();
+                    let hdc = BeginPaint(hwnd, &mut paint);
+                    let banner = CreateSolidBrush(0x00C06020); // BGR: a blue
+                    FillRect(hdc, [0, 0, 400, 40].as_ptr(), banner);
+                    SetBkMode(hdc, 1);
+                    SetTextColor(hdc, 0x00FFFFFF);
+                    let title = wide("Hello from a Windows GUI program");
+                    TextOutW(hdc, 10, 12, title.as_ptr(), title.len() as i32 - 1);
+                    SetTextColor(hdc, 0);
+                    let line = wide(&format!("clicks {} typed {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap()));
+                    TextOutW(hdc, 10, 60, line.as_ptr(), line.len() as i32 - 1);
+                    EndPaint(hwnd, &paint);
+                    0
+                }
+                0x0201 => {
+                    CLICKS.fetch_add(1, Ordering::Relaxed);
+                    InvalidateRect(hwnd, std::ptr::null(), 1);
+                    0
+                }
+                0x0102 => {
+                    let c = char::from_u32(wparam as u32).unwrap_or('?');
+                    if c == 'q' {
+                        DestroyWindow(hwnd);
+                    } else {
+                        TYPED.lock().unwrap().push(c);
+                        InvalidateRect(hwnd, std::ptr::null(), 1);
+                    }
+                    0
+                }
+                0x0002 => {
+                    PostQuitMessage(0);
+                    0
+                }
+                _ => DefWindowProcW(hwnd, message, wparam, lparam),
+            }
+        }
+    }
+
+    pub fn run() {
+        unsafe {
+            let class = wide("DerpGui");
+            let description = WndClass {
+                size: std::mem::size_of::<WndClass>() as u32,
+                style: 0,
+                wndproc: procedure,
+                class_extra: 0,
+                window_extra: 0,
+                instance: 0,
+                icon: 0,
+                cursor: 0,
+                background: 6, // COLOR_WINDOW + 1
+                menu: std::ptr::null(),
+                class: class.as_ptr(),
+                small: 0,
+            };
+            RegisterClassExW(&description);
+            let title = wide("Windows program on DerpOS");
+            let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0x10CF0000, 100, 100, 416, 239, 0, 0, 0, std::ptr::null());
+            if hwnd == 0 {
+                println!("gui: no window");
+                return;
+            }
+            ShowWindow(hwnd, 1);
+            let mut msg: Msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            println!("gui: clicks {} typed {:?}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap());
         }
     }
 }

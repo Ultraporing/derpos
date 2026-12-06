@@ -37,6 +37,9 @@ pub(super) struct State {
     modules: Vec<String>,
     dlls: Vec<Dll>,
     next_dll: u64,
+    classes: Vec<(String, u64, Option<u32>)>, // window classes: lower case name, window procedure, background
+    objects: Vec<(u8, Option<u32>)>, // GDI brushes (1) and pens (2) with their color; None is the null object
+    quit: AtomicU64, // PostQuitMessage: 0 not asked, else the code plus 1
     hives: Vec<(String, Vec<u8>)>, // registry hive files read so far
     hives_missing: Vec<String>,
     keys: Vec<(usize, u32)>, // open registry keys: hive and key cell
@@ -79,6 +82,7 @@ const FREE: &[&str] = &[
     "AcquireSRWLockShared", "ReleaseSRWLockShared", "TryAcquireSRWLockShared", "SleepConditionVariableSRW",
     "WakeConditionVariable", "WakeAllConditionVariable", "GetCurrentThreadId", "GetCurrentProcessId", "TlsGetValue",
     "TlsSetValue", "GetLastError", "SetLastError", "GetTickCount", "QueryPerformanceCounter",
+    "ChainNext", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow",
 ];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
@@ -108,6 +112,7 @@ const API: &[&str] = &[
     "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockShared",
     "TryAcquireSRWLockShared", "SleepConditionVariableSRW", "WakeConditionVariable", "WakeAllConditionVariable",
     "SetThreadDescription", "LoadLibraryW", "LoadLibraryExW", "FreeLibrary",
+    "ChainNext", "RegisterClassExW", "RegisterClassW", "CreateWindowExW", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "CreateSolidBrush", "CreatePen", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow",
     "RegOpenKeyExW", "RegOpenKeyExA", "RegCloseKey", "RegQueryValueExW", "RegQueryValueExA", "RegEnumKeyExW", "RegEnumValueW", "RegGetValueW",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
@@ -504,8 +509,14 @@ impl Process {
             self.copy_in(address, code, false, true)?;
             address
         } else {
-            let thread_return = name == "$thread_return";
-            let id = match API.iter().position(|k| *k == if thread_return { "ExitThread" } else { name } && !k.is_empty()) {
+            // stubs that run after a function of the program returned: its result is in rax, the call gets it in r10
+            let thread_return = name == "$thread_return" || name == "$chain_next";
+            let named = match name {
+                "$thread_return" => "ExitThread",
+                "$chain_next" => "ChainNext",
+                other => other,
+            };
+            let id = match API.iter().position(|k| *k == named && !k.is_empty()) {
                 Some(n) => n as u64,
                 None => {
                     self.win_names.push(String::from(name));
@@ -716,6 +727,57 @@ impl Process {
         0
     }
 
+    fn peek32(&mut self, address: u64) -> u32 {
+        if address != 0 && self.accessible(address, 4, false) { unsafe { (address as *const u32).read_unaligned() } } else { 0 }
+    }
+
+    fn peek64(&mut self, address: u64) -> u64 {
+        if address != 0 && self.accessible(address, 8, false) { unsafe { (address as *const u64).read_unaligned() } } else { 0 }
+    }
+
+    /// Wide or narrow text of the given length (in units; -1: up to the NUL).
+    fn text_of(&mut self, address: u64, length: i32, wide: bool) -> Option<String> {
+        if length < 0 {
+            return if wide { self.wide(address, 1024) } else { self.path(address) };
+        }
+        let length = (length as u64).min(4096);
+        let size = if wide { length * 2 } else { length };
+        if !self.accessible(address, size, false) {
+            return None;
+        }
+        Some(if wide {
+            String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(address as *const u16, length as usize) })
+        } else {
+            String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }).into_owned()
+        })
+    }
+
+    /// Makes the program call functions (window procedures) before the system call returns. Each call is the function
+    /// and rcx, rdx, r8, r9. The result of the system call is `result`, or the last function's if that is None.
+    /// A frame on the program's stack holds the list; the stub `$chain_next` goes through it.
+    fn call_chain(&mut self, rsp: u64, calls: &[(u64, [u64; 4])], result: Option<u64>) -> Done {
+        let Some(first) = calls.first() else { return Done::Return(result.unwrap_or(0)) };
+        let size = (0x48 + 40 * calls.len() as u64).div_ceil(16) * 16;
+        let at = rsp - size;
+        let Ok(stub) = self.stub_for("$chain_next") else { return Done::Return(0) };
+        let mut data = alloc::vec![0u8; size as usize];
+        data[0..8].copy_from_slice(&stub.to_le_bytes());
+        data[0x30..0x38].copy_from_slice(&(calls.len() as u64).to_le_bytes());
+        data[0x38..0x40].copy_from_slice(&result.unwrap_or(0).to_le_bytes());
+        data[0x40..0x48].copy_from_slice(&(result.is_some() as u64).to_le_bytes());
+        for (i, (function, args)) in calls.iter().enumerate() {
+            let at = 0x48 + i * 40;
+            data[at..at + 8].copy_from_slice(&function.to_le_bytes());
+            for (k, a) in args.iter().enumerate() {
+                data[at + 8 + k * 8..at + 16 + k * 8].copy_from_slice(&a.to_le_bytes());
+            }
+        }
+        if self.copy_in(at, &data, true, false).is_err() {
+            return Done::Return(0);
+        }
+        Done::Enter(first.0, at, first.1)
+    }
+
     /// A spin free lock on a word: 0 free, 1 taken, 2 taken and somebody waits (the futex mutex of Drepper).
     fn srw_acquire(&mut self, address: u64) {
         if !self.accessible(address, 8, true) || address % 8 != 0 {
@@ -832,7 +894,9 @@ impl Process {
 enum Done {
     Return(u64),
     /// Continue in user mode at this address with this stack and rcx (DllMain(module, 1, 0)).
-    Enter(u64, u64, u64),
+    Enter(u64, u64, [u64; 4]),
+    /// Return to the caller with this result after the stack was rewound to this address.
+    Unwind(u64, u64),
     Exit(i32),
     ThreadExit(i32),
 }
@@ -856,12 +920,20 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             task::exit_user();
             true
         }
-        Done::Enter(rip, rsp, module) => {
+        Done::Enter(rip, rsp, args) => {
             unlock();
             cpu::cli();
             frame.rip = rip;
             frame.rsp = rsp;
-            (frame.saved[12], frame.saved[11], frame.saved[7]) = (module, 1, 0);
+            frame.vector = 0x81; // not a plain syscall return: sysret would overwrite rcx
+            (frame.saved[12], frame.saved[11], frame.saved[7], frame.saved[6]) = (args[0], args[1], args[2], args[3]);
+            killed_for(Some(process), frame)
+        }
+        Done::Unwind(value, rsp) => {
+            unlock();
+            cpu::cli();
+            frame.rsp = rsp;
+            frame.saved[14] = value;
             killed_for(Some(process), frame)
         }
         Done::Return(value) => {
@@ -870,6 +942,36 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             frame.saved[14] = value;
             killed_for(Some(process), frame)
         }
+    }
+}
+
+/// Windows of programs have handles from here (the id is added); device contexts and GDI objects have their own ranges.
+const WND_BASE: u64 = 0x200_0000;
+const DC_BASE: u64 = 0x6000_0000;
+const OBJECT_BASE: u64 = 0x7100_0000;
+
+fn window_of(handle: u64) -> Option<u32> {
+    handle.checked_sub(WND_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+}
+
+fn context_of(handle: u64) -> Option<u32> {
+    handle.checked_sub(DC_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+}
+
+/// COLORREF (0x00BBGGRR) to 0xRRGGBB.
+fn rgb(color: u32) -> u32 {
+    (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF)
+}
+
+/// System colors by index (COLOR_WINDOW and so on) as 0xRRGGBB.
+fn system_color(index: u32) -> u32 {
+    match index {
+        1 => 0x2A5A7A,
+        5 | 4 => 0xFFFFFF,
+        8 | 18 => 0x000000,
+        2 => 0x1C3F94,
+        15 | 22 | 3 => 0xC0C0C0,
+        _ => 0xE0E0E0,
     }
 }
 
@@ -1187,7 +1289,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                         frame[0..8].copy_from_slice(&stub.to_le_bytes());
                         frame[0x28..0x30].copy_from_slice(&base.to_le_bytes());
                         if p.copy_in(at, &frame[..0x30], true, false).is_ok() {
-                            return Done::Enter(entry, at, base);
+                            return Done::Enter(entry, at, [base, 1, 0, 0]);
                         }
                     }
                 }
@@ -1195,6 +1297,418 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             }
             p.winx.modules.push(module);
             Done::Return(0x7FFE_0000 + p.winx.modules.len() as u64 * 0x1_0000)
+        }
+        // ---- user32 and gdi32: windows of programs on the desktop
+        "RegisterClassExW" | "RegisterClassW" | "RegisterClassExA" => {
+            let (wndproc, background, class) = (p.peek64(a[0] + 8), p.peek64(a[0] + 48), p.peek64(a[0] + 64));
+            let class_name = if name == "RegisterClassExA" { p.path(class) } else { p.wide(class, 256) };
+            let Some(class_name) = class_name else { return Done::Return(0) };
+            let color = match background {
+                0 => None,
+                1..=31 => Some(system_color(background as u32 - 1)),
+                handle => handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1),
+            };
+            p.winx.classes.push((class_name.to_ascii_lowercase(), wndproc, color));
+            Done::Return(0xC000 + p.winx.classes.len() as u64 - 1)
+        }
+        // CreateWindowExW(exstyle, class, title, style, x, y, width, height, parent, menu, instance, parameter)
+        "CreateWindowExW" => {
+            let (width, height, parameter) = (p.stack_argument(rsp, 2) as i32, p.stack_argument(rsp, 3) as i32, p.stack_argument(rsp, 7));
+            if !crate::gui::active() {
+                console::print_for(p.output_terminal, "\nthis Windows program needs the desktop: start it after 'gui'\n");
+                p.win_error = 1400;
+                return none;
+            }
+            let class = if a[1] >= 0x1_0000 { p.wide(a[1], 256).map(|c| c.to_ascii_lowercase()) } else { None };
+            let entry = match class {
+                Some(c) => p.winx.classes.iter().find(|k| k.0 == c).cloned(),
+                None => p.winx.classes.get((a[1] as usize).wrapping_sub(0xC000)).cloned(),
+            };
+            let Some((_, wndproc, background)) = entry else {
+                p.win_error = 1407;
+                return none;
+            };
+            let title = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
+            // the size given is the outer one on Windows: a frame and a title bar of about this much
+            let (width, height) = if width == i32::MIN || height == i32::MIN { (640, 480) } else { (width.max(60) - 16, height.max(60) - 39) };
+            let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
+            let hwnd = WND_BASE + id as u64;
+            // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
+            let create = p.heap_alloc(80);
+            if create != 0 {
+                let mut data = [0u8; 80];
+                data[0..8].copy_from_slice(&parameter.to_le_bytes());
+                data[32..36].copy_from_slice(&height.to_le_bytes());
+                data[36..40].copy_from_slice(&width.to_le_bytes());
+                data[48..52].copy_from_slice(&(a[3] as u32).to_le_bytes());
+                data[56..64].copy_from_slice(&a[2].to_le_bytes());
+                data[64..72].copy_from_slice(&a[1].to_le_bytes());
+                let _ = p.copy_in(create, &data, true, false);
+            }
+            // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
+            p.call_chain(rsp, &[(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])], Some(hwnd))
+        }
+        "ShowWindow" | "EnableWindow" | "SetWindowPos" | "MoveWindow" | "SetForegroundWindow" | "BringWindowToTop" | "UpdateWindow" | "SetFocus" | "SetActiveWindow"
+        | "SetCapture" | "ReleaseCapture" => Done::Return((name != "ShowWindow" && name != "EnableWindow") as u64),
+        "IsWindow" | "IsWindowVisible" => Done::Return(window_of(a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64),
+        "GetFocus" | "GetActiveWindow" | "GetParent" => none,
+        "GetDesktopWindow" => Done::Return(1),
+        "DestroyWindow" => {
+            let Some(id) = window_of(a[0]) else { return none };
+            let wndproc = crate::gui::native::with(id, |w| w.wndproc);
+            crate::gui::native::close(id);
+            match wndproc {
+                Some(wndproc) => p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(1)),
+                None => none,
+            }
+        }
+        "PostQuitMessage" => {
+            p.winx.quit.store((a[0] as u32 as u64) + 1, Ordering::Release);
+            none
+        }
+        // GetMessageW(&message, window, min, max) waits; PeekMessageW(&message, window, min, max, flags) does not
+        "GetMessageW" | "PeekMessageW" => {
+            let filter = window_of(a[1]);
+            loop {
+                let found = crate::gui::native::next_message(p.id as u32, filter, cpu::ticks());
+                let (hwnd, message, wparam, lparam) = match found {
+                    Some((id, event)) => (WND_BASE + id as u64, event.message, event.wparam, event.lparam),
+                    None => match p.winx.quit.load(Ordering::Acquire) {
+                        0 => {
+                            if name == "PeekMessageW" {
+                                return none;
+                            }
+                            if p.interrupted() {
+                                return Done::Return(u64::MAX);
+                            }
+                            task::sleep(1);
+                            continue;
+                        }
+                        code => (0, 0x12, code - 1, 0),
+                    },
+                };
+                if !p.accessible(a[0], 48, true) {
+                    return Done::Return(u64::MAX);
+                }
+                let mut data = [0u8; 48];
+                data[0..8].copy_from_slice(&hwnd.to_le_bytes());
+                data[8..12].copy_from_slice(&message.to_le_bytes());
+                data[16..24].copy_from_slice(&wparam.to_le_bytes());
+                data[24..32].copy_from_slice(&lparam.to_le_bytes());
+                data[32..36].copy_from_slice(&((cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32).to_le_bytes());
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[0] as *mut u8, 48) }
+                return Done::Return(if name == "PeekMessageW" { 1 } else { (message != 0x12) as u64 });
+            }
+        }
+        "TranslateMessage" => none,
+        "DispatchMessageW" => {
+            let (hwnd, message, wparam, lparam) = (p.peek64(a[0]), p.peek32(a[0] + 8), p.peek64(a[0] + 16), p.peek64(a[0] + 24));
+            let Some(id) = window_of(hwnd) else { return none };
+            let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
+            // a timer with a function calls that: function(window, WM_TIMER, id, time)
+            if message == 0x113 && lparam != 0 {
+                return p.call_chain(rsp, &[(lparam, [hwnd, 0x113, wparam, cpu::ticks()])], None);
+            }
+            p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
+        }
+        "SendMessageW" => {
+            let Some(wndproc) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else { return none };
+            p.call_chain(rsp, &[(wndproc, a)], None)
+        }
+        "PostMessageW" => {
+            let Some(id) = window_of(a[0]) else { return none };
+            crate::gui::native::post(id, a[1] as u32, a[2], a[3]);
+            Done::Return(1)
+        }
+        "ChainNext" => {
+            // the list is on the stack: the stub that called us was entered by `ret` from the function, so the frame is just below
+            let at = rsp - 8;
+            let (index, count, fixed, result) = (p.peek64(at + 0x28) + 1, p.peek64(at + 0x30), p.peek64(at + 0x40), p.peek64(at + 0x38));
+            let size = (0x48 + 40 * count).div_ceil(16) * 16;
+            if index < count {
+                let entry = at + 0x48 + index * 40;
+                let (function, args) = (p.peek64(entry), [p.peek64(entry + 8), p.peek64(entry + 16), p.peek64(entry + 24), p.peek64(entry + 32)]);
+                p.store_qword(at + 0x28, index);
+                return Done::Enter(function, at, args);
+            }
+            Done::Unwind(if fixed != 0 { result } else { a[0] }, at + size)
+        }
+        // DefWindowProcW(window, message, wparam, lparam)
+        "DefWindowProcW" => {
+            let id = window_of(a[0]);
+            match a[1] as u32 {
+                0x10 => {
+                    // WM_CLOSE destroys the window
+                    let Some(id) = id else { return none };
+                    let wndproc = crate::gui::native::with(id, |w| w.wndproc);
+                    crate::gui::native::close(id);
+                    match wndproc {
+                        Some(wndproc) => p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(0)),
+                        None => none,
+                    }
+                }
+                0xF => {
+                    if let Some(id) = id {
+                        crate::gui::native::with(id, |w| w.paint = false);
+                    }
+                    none
+                }
+                0x14 | 0x81 | 0x84 => Done::Return(1),
+                _ => none,
+            }
+        }
+        "SetWindowTextW" => {
+            let (Some(id), Some(title)) = (window_of(a[0]), p.wide(a[1], 256)) else { return none };
+            crate::gui::native::with(id, |w| w.title = title);
+            Done::Return(1)
+        }
+        "SetWindowLongPtrW" | "SetWindowLongW" | "GetWindowLongPtrW" | "GetWindowLongW" => {
+            let Some(id) = window_of(a[0]) else { return none };
+            let set = name.starts_with("Set");
+            let index = a[1] as i32;
+            let value = a[2];
+            Done::Return(
+                crate::gui::native::with(id, |w| match (index, set) {
+                    (-21, false) => w.userdata,
+                    (-21, true) => core::mem::replace(&mut w.userdata, value),
+                    (-4, false) => w.wndproc,
+                    (-4, true) => core::mem::replace(&mut w.wndproc, value),
+                    _ => 0,
+                })
+                .unwrap_or(0),
+            )
+        }
+        "GetClientRect" | "GetWindowRect" => {
+            let Some((width, height)) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.width, w.height))) else { return none };
+            if !p.accessible(a[1], 16, true) {
+                return none;
+            }
+            let rect = [0i32, 0, width, height];
+            for (i, v) in rect.iter().enumerate() {
+                unsafe { (a[1] as *mut i32).add(i).write_unaligned(*v) }
+            }
+            Done::Return(1)
+        }
+        "AdjustWindowRect" | "AdjustWindowRectEx" | "ClientToScreen" | "ScreenToClient" | "SetCursor" => Done::Return(1),
+        "GetCursorPos" => {
+            if p.accessible(a[0], 8, true) {
+                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 8) }
+            }
+            Done::Return(1)
+        }
+        "InvalidateRect" => {
+            if let Some(id) = window_of(a[0]) {
+                crate::gui::native::with(id, |w| w.paint = true);
+            }
+            Done::Return(1)
+        }
+        "ValidateRect" => {
+            if let Some(id) = window_of(a[0]) {
+                crate::gui::native::with(id, |w| w.paint = false);
+            }
+            Done::Return(1)
+        }
+        // BeginPaint(window, &PAINTSTRUCT): erases with the class background; the structure holds the context and the area
+        "BeginPaint" => {
+            let Some(id) = window_of(a[0]) else { return none };
+            let Some((width, height)) = crate::gui::native::with(id, |w| {
+                w.paint = false;
+                if let Some(color) = w.background {
+                    let (width, height) = (w.width, w.height);
+                    w.fill(0, 0, width, height, color);
+                }
+                (w.width, w.height)
+            }) else {
+                return none;
+            };
+            if p.accessible(a[1], 72, true) {
+                let mut data = [0u8; 72];
+                data[0..8].copy_from_slice(&(DC_BASE + id as u64).to_le_bytes());
+                data[8..12].copy_from_slice(&1u32.to_le_bytes());
+                data[20..24].copy_from_slice(&width.to_le_bytes());
+                data[24..28].copy_from_slice(&height.to_le_bytes());
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[1] as *mut u8, 72) }
+            }
+            Done::Return(DC_BASE + id as u64)
+        }
+        "EndPaint" | "ReleaseDC" | "DeleteObject" => Done::Return(1),
+        "GetDC" => Done::Return(window_of(a[0]).map_or(0, |id| DC_BASE + id as u64)),
+        "TextOutW" | "TextOutA" => {
+            // TextOut(context, x, y, text, length)
+            let length = p.stack_argument(rsp, 0) as i32;
+            let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[3], length, name == "TextOutW")) else { return none };
+            crate::gui::native::with(id, |w| w.text(a[1] as i32, a[2] as i32, text.chars()));
+            Done::Return(1)
+        }
+        "SetTextColor" | "SetBkColor" => {
+            let Some(id) = context_of(a[0]) else { return none };
+            let new = rgb(a[1] as u32);
+            let old = crate::gui::native::with(id, |w| core::mem::replace(if name == "SetTextColor" { &mut w.context.text } else { &mut w.context.background }, new));
+            Done::Return(old.map_or(0, rgb) as u64)
+        }
+        "SetBkMode" => {
+            let Some(id) = context_of(a[0]) else { return none };
+            let old = crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.transparent, a[1] == 1));
+            Done::Return(if old == Some(true) { 1 } else { 2 })
+        }
+        // FillRect(context, &rect, brush): the brush is a handle, or a system color index plus 1
+        "FillRect" => {
+            let Some(id) = context_of(a[0]) else { return none };
+            let rect = [p.peek32(a[1]) as i32, p.peek32(a[1] + 4) as i32, p.peek32(a[1] + 8) as i32, p.peek32(a[1] + 12) as i32];
+            let color = match a[2] {
+                1..=31 => Some(system_color(a[2] as u32 - 1)),
+                handle => handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1),
+            };
+            if let Some(color) = color {
+                crate::gui::native::with(id, |w| w.fill(rect[0], rect[1], rect[2], rect[3], color));
+            }
+            Done::Return(1)
+        }
+        // Rectangle(context, left, top, right, bottom): filled with the brush, outlined with the pen
+        "Rectangle" => {
+            let (left, top, right, bottom) = (a[1] as i32, a[2] as i32, a[3] as i32, p.stack_argument(rsp, 0) as i32);
+            let Some(id) = context_of(a[0]) else { return none };
+            crate::gui::native::with(id, |w| {
+                let context = w.context;
+                if let Some(color) = context.brush {
+                    w.fill(left, top, right, bottom, color);
+                }
+                if let Some(color) = context.pen {
+                    w.line((left, top), (right - 1, top), color);
+                    w.line((right - 1, top), (right - 1, bottom - 1), color);
+                    w.line((right - 1, bottom - 1), (left, bottom - 1), color);
+                    w.line((left, bottom - 1), (left, top), color);
+                }
+            });
+            Done::Return(1)
+        }
+        "MoveToEx" => {
+            let Some(id) = context_of(a[0]) else { return none };
+            let old = crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.at, (a[1] as i32, a[2] as i32)));
+            if let (Some(old), true) = (old, p.accessible(a[3], 8, true)) {
+                unsafe {
+                    (a[3] as *mut i32).write_unaligned(old.0);
+                    (a[3] as *mut i32).add(1).write_unaligned(old.1);
+                }
+            }
+            Done::Return(1)
+        }
+        "LineTo" => {
+            let Some(id) = context_of(a[0]) else { return none };
+            crate::gui::native::with(id, |w| {
+                let (from, color) = (w.context.at, w.context.pen);
+                if let Some(color) = color {
+                    w.line(from, (a[1] as i32, a[2] as i32), color);
+                }
+                w.context.at = (a[1] as i32, a[2] as i32);
+            });
+            Done::Return(1)
+        }
+        "SetPixel" => {
+            let Some(id) = context_of(a[0]) else { return none };
+            crate::gui::native::with(id, |w| w.pixel(a[1] as i32, a[2] as i32, rgb(a[3] as u32)));
+            Done::Return(a[3] & 0xFF_FFFF)
+        }
+        // DrawTextW(context, text, length, &rect, format): one line; DT_CENTER (1), DT_RIGHT (2), DT_VCENTER (4)
+        "DrawTextW" => {
+            let format = p.stack_argument(rsp, 0) as u32;
+            let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[1], a[2] as i32, true)) else { return none };
+            let rect = [p.peek32(a[3]) as i32, p.peek32(a[3] + 4) as i32, p.peek32(a[3] + 8) as i32, p.peek32(a[3] + 12) as i32];
+            let line: String = text.chars().take_while(|&c| c != '\n' && c != '\r').collect();
+            let columns = crate::gui::native::columns(line.chars());
+            let x = if format & 1 != 0 { rect[0] + (rect[2] - rect[0] - columns * 8) / 2 } else if format & 2 != 0 { rect[2] - columns * 8 } else { rect[0] };
+            let y = if format & 4 != 0 { rect[1] + (rect[3] - rect[1] - 16) / 2 } else { rect[1] };
+            crate::gui::native::with(id, |w| w.text(x, y, line.chars()));
+            Done::Return(16)
+        }
+        // GetTextExtentPoint32W(context, text, length, &size)
+        "GetTextExtentPoint32W" => {
+            let Some(text) = p.text_of(a[1], a[2] as i32, true) else { return none };
+            if p.accessible(a[3], 8, true) {
+                unsafe {
+                    (a[3] as *mut i32).write_unaligned(crate::gui::native::columns(text.chars()) * 8);
+                    (a[3] as *mut i32).add(1).write_unaligned(16);
+                }
+            }
+            Done::Return(1)
+        }
+        "GetStockObject" => {
+            // WHITE_BRUSH 0, LTGRAY 1, GRAY 2, DKGRAY 3, BLACK 4, NULL 5; pens: WHITE 6, BLACK 7, NULL 8
+            Done::Return(match a[0] {
+                0 => 0x7180_0000,
+                1 => 0x7180_0001,
+                2 => 0x7180_0002,
+                3 => 0x7180_0003,
+                4 => 0x7180_0004,
+                5 => 0x7180_0005,
+                6 => 0x7180_0006,
+                7 => 0x7180_0007,
+                8 => 0x7180_0008,
+                _ => 0x7200_0001, // fonts and the rest
+            })
+        }
+        "CreateSolidBrush" | "CreatePen" => {
+            let color = rgb(if name == "CreatePen" { a[2] as u32 } else { a[0] as u32 });
+            let null = name == "CreatePen" && a[0] == 5;
+            p.winx.objects.push((if name == "CreatePen" { 2 } else { 1 }, if null { None } else { Some(color) }));
+            Done::Return(OBJECT_BASE + p.winx.objects.len() as u64 - 1)
+        }
+        "SelectObject" => {
+            let Some(id) = context_of(a[0]) else { return none };
+            // (kind, color) of the object: stock objects first
+            let object = match a[1] {
+                0x7180_0000 => Some((1, Some(0xFFFFFF))),
+                0x7180_0001 => Some((1, Some(0xC0C0C0))),
+                0x7180_0002 => Some((1, Some(0x808080))),
+                0x7180_0003 => Some((1, Some(0x404040))),
+                0x7180_0004 => Some((1, Some(0))),
+                0x7180_0005 => Some((1, None)),
+                0x7180_0006 => Some((2, Some(0xFFFFFF))),
+                0x7180_0007 => Some((2, Some(0))),
+                0x7180_0008 => Some((2, None)),
+                handle => handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).copied(),
+            };
+            crate::gui::native::with(id, |w| match object {
+                Some((1, color)) => w.context.brush = color,
+                Some((2, color)) => w.context.pen = color,
+                _ => {}
+            });
+            Done::Return(0x7180_0000)
+        }
+        "GetSysColor" => Done::Return({
+            let c = system_color(a[0] as u32);
+            ((c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF)) as u64
+        }),
+        "GetSysColorBrush" => Done::Return(a[0] + 1),
+        // SetTimer(window, id, milliseconds, function)
+        "SetTimer" => {
+            let Some(window) = window_of(a[0]) else { return none };
+            let id = if a[1] == 0 { 1 } else { a[1] };
+            let interval = ((a[2] & 0xFFFF_FFFF).max(10)) * cpu::TIMER_HZ / 1000;
+            crate::gui::native::with(window, |w| {
+                w.timers.retain(|t| t.0 != id);
+                w.timers.push((id, interval.max(1), cpu::ticks() + interval, a[3]));
+            });
+            Done::Return(id)
+        }
+        "KillTimer" => {
+            if let Some(window) = window_of(a[0]) {
+                crate::gui::native::with(window, |w| w.timers.retain(|t| t.0 != a[1]));
+            }
+            Done::Return(1)
+        }
+        "LoadCursorW" | "LoadIconW" | "LoadImageW" | "CreateFontW" => Done::Return(1),
+        "GetSystemMetrics" => Done::Return(match a[0] {
+            0 => 1280,
+            1 => 800,
+            _ => 0,
+        }),
+        "GetDeviceCaps" => Done::Return(if a[1] == 88 || a[1] == 90 { 96 } else { 0 }),
+        "GetKeyState" | "GetAsyncKeyState" => none,
+        "MessageBoxW" => {
+            let (text, caption) = (p.wide(a[1], 512).unwrap_or_default(), p.wide(a[2], 128).unwrap_or_default());
+            console::print_for(p.output_terminal, &alloc::format!("\n[{caption}] {text}\n"));
+            Done::Return(1)
         }
         "FreeLibrary" => Done::Return(1),
         // RegOpenKeyEx(key, subkey, options, access, &result)

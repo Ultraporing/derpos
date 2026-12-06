@@ -5,6 +5,7 @@
 mod browser;
 mod draw;
 pub mod mouse;
+pub mod native;
 mod terminal;
 
 use crate::files::Files;
@@ -30,6 +31,7 @@ enum App {
     Terminal(usize),
     Files,
     Viewer,
+    Native(u32), // a program's window
 }
 
 struct Window {
@@ -48,6 +50,9 @@ impl Window {
 
     /// The corner that resizes the window.
     fn grip(&self) -> Option<Rect> {
+        if matches!(self.app, App::Native(_)) {
+            return None;
+        }
         Some(Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
     }
 
@@ -82,6 +87,8 @@ struct Desktop<'a> {
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
     viewer: Option<Viewer>,
+    natives: Vec<(u32, String, i32, i32)>, // windows of programs
+    native_version: u64,
     x: i32,
     y: i32,
     left: bool,
@@ -148,6 +155,11 @@ impl Desktop<'_> {
             App::Terminal(n) => (40 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
             App::Files => (width - 520, 90, 480, 360),
             App::Viewer => (220, 180, 560, 360),
+            App::Native(id) => {
+                let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
+                let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
+                (120 + 30 * n, 60 + 30 * n, w + 4, h + 4 + TITLE)
+            }
         };
         let (w, h) = (w.min(width), h.min(height));
         let frame = Rect::new(x.clamp(0, width - w), y.clamp(0, height - h), w, h);
@@ -163,6 +175,7 @@ impl Desktop<'_> {
             App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
             App::Files => "Files",
             App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
+            App::Native(id) => return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone()),
         })
     }
 
@@ -266,7 +279,50 @@ impl Desktop<'_> {
                     v.key(unsafe { &mut *self.files }, content, c);
                 }
             }
+            App::Native(id) => {
+                let vk = match c {
+                    '\r' | '\n' => 0x0D,
+                    '\x08' => 0x08,
+                    '\t' => 0x09,
+                    ' ' => 0x20,
+                    text::UP => 0x26,
+                    text::DOWN => 0x28,
+                    text::LEFT => 0x25,
+                    text::RIGHT => 0x27,
+                    text::DELETE => 0x2E,
+                    text::HOME => 0x24,
+                    text::END => 0x23,
+                    c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
+                    _ => 0,
+                };
+                if vk != 0 {
+                    native::post(id, native::WM_KEYDOWN, vk as u64, 1);
+                }
+                if !c.is_control() || matches!(c, '\r' | '\x08' | '\t') {
+                    native::post(id, native::WM_CHAR, if c == '\n' { 13 } else { c as u64 }, 1);
+                }
+            }
         }
+    }
+
+    /// Opens a window for every program window that appeared and closes the ones that are gone.
+    fn sync_native(&mut self) {
+        self.natives = native::list();
+        let natives = &self.natives;
+        self.windows.retain(|w| match w.app {
+            App::Native(id) => natives.iter().any(|n| n.0 == id),
+            _ => true,
+        });
+        let new: Vec<u32> = self.natives.iter().map(|n| n.0).filter(|&id| !self.windows.iter().any(|w| w.app == App::Native(id))).collect();
+        for id in new {
+            self.open(App::Native(id));
+        }
+    }
+
+    /// The pointer in a program's window: client coordinates for its messages.
+    fn native_point(&self, window: &Window) -> Option<u64> {
+        let content = window.content();
+        content.contains(self.x, self.y).then(|| ((self.y - content.y) as u64 & 0xFFFF) << 16 | (self.x - content.x) as u64 & 0xFFFF)
     }
 
     fn menu_button(&self) -> Rect {
@@ -285,6 +341,7 @@ impl Desktop<'_> {
             App::Terminal(n) => (0, *n),
             App::Files => (1, 0),
             App::Viewer => (2, 0),
+            App::Native(id) => (3, *id as usize),
         });
         apps.into_iter()
             .enumerate()
@@ -324,6 +381,12 @@ impl Desktop<'_> {
         let Some(i) = self.windows.iter().rposition(|w| w.frame.contains(x, y)) else { return };
         let window = self.windows.remove(i);
         if window.close_button().contains(x, y) {
+            if let App::Native(id) = window.app {
+                // the program decides (WM_CLOSE), the window stays until it destroys it
+                native::post(id, native::WM_CLOSE, 0, 0);
+                self.windows.push(window);
+                return;
+            }
             if window.app == App::Viewer {
                 self.viewer = None;
             }
@@ -344,6 +407,11 @@ impl Desktop<'_> {
         }
         match app {
             App::Terminal(_) => {}
+            App::Native(id) => {
+                if let Some(point) = self.native_point(self.windows.last().unwrap()) {
+                    native::post(id, native::WM_LBUTTONDOWN, 1, point);
+                }
+            }
             App::Files if self.running => {}
             App::Files => {
                 self.collect_output();
@@ -397,6 +465,16 @@ impl Desktop<'_> {
         if event.left && !was_down {
             self.press();
         }
+        if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+            let point = self.native_point(self.windows.last().unwrap());
+            if let Some(point) = point {
+                if !event.left && was_down {
+                    native::post(id, native::WM_LBUTTONUP, 0, point);
+                } else if event.dx != 0 || event.dy != 0 {
+                    native::post(id, native::WM_MOUSEMOVE, event.left as u64, point);
+                }
+            }
+        }
         if !event.left {
             self.drag = None;
             self.sizing = false;
@@ -446,6 +524,7 @@ impl Desktop<'_> {
                         v.draw(canvas, content, n + 1 == self.windows.len());
                     }
                 }
+                App::Native(id) => native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row)),
             }
         }
 
@@ -492,6 +571,8 @@ impl Desktop<'_> {
             if finished {
                 self.finish_command();
             }
+            self.sync_native();
+            let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             while let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
                 self.key(c);
                 input = true;
@@ -513,7 +594,7 @@ impl Desktop<'_> {
                 last_input = now;
             }
             // output of a running command redraws at most 20 times a second
-            let redraw = input || finished || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
+            let redraw = input || finished || native_changed || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
             if redraw || now / cpu::TIMER_HZ != second {
                 second = now / cpu::TIMER_HZ;
                 last_render = now;
@@ -529,6 +610,11 @@ impl Desktop<'_> {
             }
         }
     }
+}
+
+/// Is the desktop running? Only then can a program open windows.
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
 }
 
 /// Runs the desktop until Esc or the menu's "Text mode".
@@ -553,6 +639,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 out: 0,
                 browser: Browser::new(),
                 viewer: None,
+                natives: Vec::new(),
+                native_version: 0,
                 x: width as i32 / 2,
                 y: height as i32 / 2,
                 left: false,

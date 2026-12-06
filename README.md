@@ -44,7 +44,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
-- Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
+- Kernel heap over all usable RAM (tested in QEMU up to 48 GiB)
 - Write-through block cache (16 MiB per disk) with read-ahead
 - User mode: `run` starts a static 64-bit ELF program (position independent, or linked at a fixed address
   between 0x200000 and the end of the range that `memmap` reports, normally 8 MiB) in its own

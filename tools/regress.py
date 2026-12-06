@@ -357,6 +357,15 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
 check("desktop: a second terminal window", r.returncode == 0)
 om = boot(["-smp", "16", "-m", "16384"], ["mem", "cpus", "memtest", "threadtest"])
 check("16 CPUs and 16 GiB are used", "free of 16" in om[0] and "CPU 15: APIC id 15" in om[1] and "memtest: OK" in om[2] and "16 CPU(s) used" in om[3])
+gwork = os.path.join(work, "gui-win")
+shutil.rmtree(gwork, ignore_errors=True)
+os.makedirs(gwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", gwork, "--disk", udisk, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46101",
+                    "cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gui", "wait:3", "move:300,250", "click", "wait:1", "click", "wait:1", "type:ab", "wait:1", "type:q", "wait:2",
+                    "expect:gui: clicks 2 typed"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: a Windows program opens a window, gets clicks and keys", r.returncode == 0)
 owin = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1"],
             ["mount d0p1 -w", "run win.exe one \"two three\"", "cat WINOUT.TXT", "rm WINOUT.TXT", "run winstd.exe a b", "run winstd.exe size HELLO.TXT", "run winstd.exe copy HELLO.TXT W.TXT", "cat W.TXT", "rm W.TXT", "run winstd.exe threads 12", "run winstd.exe dll", "run winstd.exe dllimport", "run winstd.exe dllrt", "reg NTUSER.HIV", "run winstd.exe reg " + chr(34) + "Sub One" + chr(34) + " " + chr(34) + chr(34)])
 check("Windows program with Rust std and the MSVC runtime", 'sum 55, args ["A", "B"]' in owin[4] and "HELLO.TXT is 18 bytes" in owin[5] and "copied 18 bytes" in owin[6] and "Hello from FAT32!" in owin[7] and "threads 12: shared 71994000, joined 71994000, received 71994000" in owin[9] and "dll: add 42, counter 101 102, greeting \"hello from a DLL\", missing null true" in owin[10] and "dllimport: add 42" in owin[11] and "dllrt: counter 101 102" in owin[12] and "Answer = REG_DWORD    42 (0x2a)" in owin[13] and "reg: status 0 kind 0 Greeting=" + chr(34) + "Hello Registry" + chr(34) + " missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]" in owin[14] and "reg: subkeys [" + chr(34) + "Sub One" + chr(34) + ", " + chr(34) + "Sub Two" + chr(34) + "]" in owin[14])
