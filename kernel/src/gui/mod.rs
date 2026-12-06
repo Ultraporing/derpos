@@ -46,9 +46,9 @@ impl Window {
         Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
     }
 
-    /// The corner that resizes the window; the terminal has a fixed size.
+    /// The corner that resizes the window.
     fn grip(&self) -> Option<Rect> {
-        (!matches!(self.app, App::Terminal(_))).then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
+        Some(Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
     }
 
     fn content(&self) -> Rect {

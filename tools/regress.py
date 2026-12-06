@@ -356,6 +356,14 @@ r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills"
                     "type:echo second", "wait:4", "expect:second", "expect:[1] musl.elf finished"],
                    capture_output=True, text=True, timeout=240)
 check("desktop: background output with a second terminal open", r.returncode == 0)
+shutil.rmtree(bwork, ignore_errors=True)
+os.makedirs(bwork)
+r = subprocess.run([sys.executable, "-I", os.path.join(root, ".claude", "skills", "run-derpos", "driver.py"), "--work", bwork, "--efi",
+                    os.path.join(build, "esp", "EFI", "BOOT", "BOOTX64.EFI"), "--port", "46100",
+                    "type:gui", "wait:2", "type:help", "wait:1", "move:683,443", "down", "move:900,650", "move:1000,720", "up", "wait:1",
+                    "type:echo after resizing", "wait:1", "expect:after resizing"],
+                   capture_output=True, text=True, timeout=240)
+check("desktop: terminal window can be resized", r.returncode == 0)
 check("tee, rev and grep with a file", "one two" in op[10] and "ananab elppa" in op[11] and "hello" in op[12] and "file name is missing" in op[13])
 check("fetch: downloads a file", "60750 bytes saved to got.bin" in of[2] and "got.bin" in of[3])
 check("fetch: follows a redirect", "redirect target OK" in of[5])
