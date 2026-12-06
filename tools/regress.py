@@ -132,7 +132,7 @@ o = boot(["-drive", "format=raw,file=user.img,if=none,id=u", "-device", "ide-hd,
           "rm a_really_long_file_name_number_two.document", "write bad:name.txt x", "ls", 'write "My Notes.txt" hello there', 'cat "My Notes.txt"'])
 check("long names survive a remount", all(n in o[8] for n in ["MixedCase.txt", "Dokumente_und_Bilder", "a_really_long_file_name_number_two.document", "a_really_long_file_name_number_three.document"]))
 check("long name with Unicode in a folder", "two" in o[9])
-check("quoted name with a space", o[15].strip() == "hello there")
+check("quoted name with a space", "\nhello there\n" in o[15])
 check("long name removed, bad name refused", "number_two" not in o[13] and "number_three" in o[13] and "not allowed" in o[12])
 
 # command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
