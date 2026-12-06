@@ -2,7 +2,7 @@
 
     python tools/mkext4.py build/disk.img
 
-Test helper only: it is written from the same documentation as src/ext4.c, so a
+Test helper only: it is written from the same documentation as the ext4 driver, so a
 test with it proves self-consistency, not compatibility. Also test with an image
 made by mkfs.ext4.  Layout: 4 KiB blocks, one group, 64bit + extents + flex_bg,
 64-byte descriptors, 256-byte inodes, no checksums.

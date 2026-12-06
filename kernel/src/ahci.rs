@@ -2,7 +2,7 @@
 
 use crate::block::{self, BlockDevice, Result};
 use crate::dma::Dma;
-use crate::sync::Lock;
+use crate::sync::Mutex;
 use crate::{cpu, pci, println};
 use alloc::sync::Arc;
 
@@ -86,7 +86,7 @@ impl Port {
 }
 
 struct Drive {
-    port: Lock<Port>,
+    port: Mutex<Port>,
     sectors: u64,
 }
 
@@ -180,7 +180,7 @@ fn port_init(regs: Regs, wide: bool) {
         }
         return;
     }
-    block::register(Arc::new(Drive { port: Lock::new(port), sectors }));
+    block::register(Arc::new(Drive { port: Mutex::new(port), sectors }));
 }
 
 pub fn init() {

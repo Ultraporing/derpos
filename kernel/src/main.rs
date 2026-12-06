@@ -6,8 +6,10 @@
 
 extern crate alloc;
 
+mod acpi;
 mod ahci;
 mod block;
+mod cache;
 mod console;
 mod cpu;
 mod crc32c;
@@ -30,7 +32,9 @@ mod part;
 mod pci;
 mod serial;
 mod shell;
+mod smp;
 mod sync;
+mod task;
 mod text;
 mod usb;
 
@@ -47,6 +51,7 @@ struct Boot {
     descriptor_size: usize,
     width: u32,
     height: u32,
+    low_page: Option<u64>, // for starting the other CPUs
 }
 
 #[unsafe(export_name = "efi_main")]
@@ -68,6 +73,8 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let start = cpu::rdtsc();
     (boot.stall)(100_000);
     let tsc_per_second = (cpu::rdtsc() - start) * 10;
+
+    let rsdp = acpi::find_rsdp(system);
 
     let map = &raw mut MEMORY_MAP as *mut u8;
     let (mut size, mut key, mut descriptor_size, mut version);
@@ -97,6 +104,8 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, mode.fb_base, mode.fb_size as u64);
+    // Copies what it needs before boot services memory is reclaimed.
+    acpi::init(rsdp, memory, descriptor_size);
 
     // Move to an own stack; the firmware's lies in memory that gets reclaimed.
     let boot_info = Boot {
@@ -105,6 +114,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
         descriptor_size,
         width: info.width,
         height: info.height,
+        low_page: smp::find_low_page(memory, descriptor_size),
     };
     let stack = alloc::vec![0u128; STACK_SIZE / 16].leak();
     let top = stack.as_mut_ptr_range().end;
@@ -125,15 +135,18 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
 extern "win64" fn run(boot: &'static Boot) -> ! {
     mem::reclaim_boot_services(boot.map, boot.descriptor_size);
     console::enable_shadow();
+    task::init();
     cpu::sti();
+    smp::init(boot.low_page);
     ahci::init();
     nvme::init();
     usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.3 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.4 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
-    println!("Framebuffer {}x{}, {} MiB heap. Type 'help'.\n", boot.width, boot.height, mem::stats().1 >> 20);
+    println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.\n", boot.width, boot.height,
+             mem::stats().1 >> 20, task::cpus().len());
 
     shell::run(boot.runtime)
 }
@@ -141,6 +154,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     cpu::cli();
+    cpu::stop_other_cpus();
     console::CONSOLE.force_unlock();
     console::set_color(console::WHITE, console::RED);
     println!("\nkernel panic: {info}");

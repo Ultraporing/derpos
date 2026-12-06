@@ -11,9 +11,12 @@ pub fn is_error(s: Status) -> bool {
 }
 
 #[repr(C)]
+#[derive(PartialEq)]
 pub struct Guid(pub u32, pub u16, pub u16, pub [u8; 8]);
 
 pub const GOP_GUID: Guid = Guid(0x9042a9de, 0x23dc, 0x4a38, [0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a]);
+pub const ACPI_20_GUID: Guid = Guid(0x8868e871, 0xe4f1, 0x11d3, [0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81]);
+pub const ACPI_10_GUID: Guid = Guid(0xeb9d2d30, 0x2d88, 0x11d3, [0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d]);
 
 #[repr(C)]
 pub struct TableHeader {
@@ -50,7 +53,7 @@ pub struct BootServices {
 pub struct RuntimeServices {
     header: TableHeader,
     unused: [Unused; 10], // GetTime .. GetNextHighMonotonicCount
-    pub reset_system: extern "efiapi" fn(u32, Status, usize, Unused) -> !,
+    pub reset_system: extern "efiapi" fn(u32, Status, usize, Unused), // should not return, but some firmware does
 }
 
 pub const RESET_COLD: u32 = 0;
@@ -69,6 +72,14 @@ pub struct SystemTable {
     std_err: Unused,
     pub runtime: *const RuntimeServices,
     pub boot: *const BootServices,
+    pub table_entries: usize,
+    pub configuration_table: *const ConfigurationTable,
+}
+
+#[repr(C)]
+pub struct ConfigurationTable {
+    pub guid: Guid,
+    pub table: *const core::ffi::c_void,
 }
 
 #[repr(C)]

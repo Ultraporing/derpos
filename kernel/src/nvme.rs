@@ -3,7 +3,7 @@
 
 use crate::block::{self, BlockDevice, Result};
 use crate::dma::Dma;
-use crate::sync::Lock;
+use crate::sync::Mutex;
 use crate::{cpu, pci, println};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -143,7 +143,7 @@ impl Controller {
 }
 
 struct Namespace {
-    controller: Arc<Lock<Controller>>,
+    controller: Arc<Mutex<Controller>>,
     nsid: u32,
     sector: usize,
     sectors: u64,
@@ -261,7 +261,7 @@ fn start(base: usize) -> Option<()> {
         }
         found.push((nsid, 1usize << shift, sectors));
     }
-    let controller = Arc::new(Lock::new(c));
+    let controller = Arc::new(Mutex::new(c));
     // The controller stays enabled, so its queues must never be freed.
     core::mem::forget(controller.clone());
     for (nsid, sector, sectors) in found {

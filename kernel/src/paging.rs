@@ -1,16 +1,19 @@
 //! The kernel's own page tables: an identity map (physical == virtual) of all
 //! memory the firmware reported, the first 4 GiB, device registers and the
 //! framebuffer, in 2 MiB pages. Page 0 stays unmapped to catch null pointers.
-//! Caching of device memory is left to the MTRRs; the framebuffer is mapped
+//! Only RAM is mapped write-back; everything else is explicitly uncached, so
+//! that device registers do not depend on the MTRRs. The framebuffer is mapped
 //! write-combining.
 
 use crate::efi::MemoryDescriptor;
 use crate::pci;
+use crate::sync::Lock;
 use alloc::alloc::{Layout, alloc_zeroed};
 use core::arch::asm;
 
 const PRESENT_WRITE: u64 = 3;
 const HUGE: u64 = 0x80;
+const UNCACHED: u64 = 0x18; // PCD | PWT: PAT entry 3
 const PAT_HUGE: u64 = 1 << 12; // selects PAT entry 4 in a 2 MiB page
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 const LARGE: u64 = 2 << 20;
@@ -43,12 +46,43 @@ unsafe fn map(root: *mut u64, start: u64, end: u64, flags: u64) {
             let pdpt = next(root.add(index(39)));
             let directory = next(pdpt.add(index(30)));
             let entry = directory.add(index(21));
-            // the first 2 MiB use a page table and are set up separately
-            if at != 0 {
-                *entry = at | PRESENT_WRITE | HUGE | flags;
-            }
+            *entry = at | PRESENT_WRITE | HUGE | flags;
         }
         at += LARGE;
+    }
+}
+
+/// Per-CPU part: PAT entry 4 = write combining, the others keep their
+/// power-on values.
+pub fn init_cpu() {
+    unsafe { asm!("wrmsr", in("ecx") 0x277u32, in("eax") 0x0007_0406u32, in("edx") 0x0007_0401u32) }
+}
+
+static TABLES: Lock<()> = Lock::new(());
+
+/// Makes one 4 KiB page of the identity map inaccessible (stack guard).
+pub fn unmap_page(address: u64) {
+    // Other CPUs keep stale TLB entries: they merely delay the guard there.
+    let _tables = TABLES.lock();
+    unsafe {
+        let root: u64;
+        asm!("mov {}, cr3", out(reg) root);
+        let index = |shift: u32| (address >> shift & 511) as usize;
+        let pdpt = next(((root & ADDRESS) as *mut u64).add(index(39)));
+        let directory = next(pdpt.add(index(30)));
+        let entry = directory.add(index(21));
+        if *entry & HUGE != 0 {
+            // split, keeping address and caching
+            let base = *entry & ADDRESS & !(LARGE - 1);
+            let flags = *entry & (PRESENT_WRITE | UNCACHED);
+            let pages = table();
+            for i in 0..512 {
+                *pages.add(i) = (base + i as u64 * 4096) | flags;
+            }
+            *entry = pages as u64 | PRESENT_WRITE;
+        }
+        *next(entry).add(index(12)) = 0;
+        asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _); // flush the TLB
     }
 }
 
@@ -56,11 +90,44 @@ unsafe fn map(root: *mut u64, start: u64, end: u64, flags: u64) {
 pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuffer_size: u64) {
     let root = table();
     unsafe {
-        map(root, 0, 4 << 30, 0);
-        for chunk in map_bytes.chunks_exact(descriptor_size) {
-            let d = (chunk.as_ptr() as *const MemoryDescriptor).read_unaligned();
-            let end = d.physical_start.saturating_add(d.pages.saturating_mul(4096));
-            map(root, d.physical_start, end, 0);
+        map(root, 0, 4 << 30, UNCACHED);
+        let descriptors = || {
+            map_bytes.chunks_exact(descriptor_size).map(|chunk| {
+                let d = (chunk.as_ptr() as *const MemoryDescriptor).read_unaligned();
+                let end = d.physical_start.saturating_add(d.pages.saturating_mul(4096));
+                (d.kind, d.physical_start, end)
+            })
+        };
+        // loader, boot services, runtime, conventional, ACPI and persistent memory
+        let is_ram = |kind: u32| matches!(kind, 1..=7 | 9 | 10 | 14);
+        for (kind, start, end) in descriptors() {
+            if is_ram(kind) {
+                map(root, start, end, 0);
+            } else if start >= 4 << 30 {
+                map(root, start, end, UNCACHED);
+            }
+        }
+        // 2 MiB pages that are only partly RAM get 4 KiB pages.
+        let ram_bytes = |from: u64, to: u64| -> u64 {
+            descriptors().filter(|d| is_ram(d.0)).map(|(_, s, e)| e.min(to).saturating_sub(s.max(from))).sum()
+        };
+        let mut at = 0;
+        while at < 4 << 30 {
+            let ram = ram_bytes(at, at + LARGE);
+            if at == 0 || (ram != 0 && ram != LARGE) {
+                let pages = table();
+                for i in 0..512 {
+                    let page = at + i as u64 * 4096;
+                    let cache = if ram_bytes(page, page + 4096) == 4096 { 0 } else { UNCACHED };
+                    // page 0 stays absent
+                    if page != 0 {
+                        *pages.add(i) = page | PRESENT_WRITE | cache;
+                    }
+                }
+                let directory = next(next(root).add((at >> 30) as usize));
+                *directory.add((at >> 21 & 511) as usize) = pages as u64 | PRESENT_WRITE;
+            }
+            at += LARGE;
         }
         // 64-bit PCI memory BARs may lie far above RAM. 16 MiB covers the
         // register blocks of the controllers DerpOS drives.
@@ -74,24 +141,15 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
                     let high = if wide && i + 1 < count { f.read(0x14 + 4 * i) as u64 } else { 0 };
                     let base = high << 32 | (low & !0xF) as u64;
                     if base >= 4 << 30 {
-                        map(root, base, base.saturating_add(16 << 20), 0);
+                        map(root, base, base.saturating_add(16 << 20), UNCACHED);
                     }
                 }
                 i += if wide { 2 } else { 1 };
             }
         });
 
-        // PAT entry 4 = write combining; the others keep their power-on values.
-        asm!("wrmsr", in("ecx") 0x277u32, in("eax") 0x0007_0406u32, in("edx") 0x0007_0401u32);
+        init_cpu();
         map(root, framebuffer, framebuffer.saturating_add(framebuffer_size), PAT_HUGE);
-
-        // first 2 MiB in 4 KiB pages, page 0 absent
-        let low = table();
-        for i in 1..512 {
-            *low.add(i) = (i as u64 * 4096) | PRESENT_WRITE;
-        }
-        let directory = next(next(root));
-        *directory = low as u64 | PRESENT_WRITE;
 
         asm!("wbinvd", "mov cr3, {}", in(reg) root as u64);
     }

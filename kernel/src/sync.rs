@@ -1,4 +1,6 @@
-//! A spin lock that also disables interrupts while held.
+//! `Lock`: a spin lock that also disables interrupts, for short sections.
+//! `Mutex`: for long operations (drivers); the holder stays preemptible and
+//! waiters give up their time slice.
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
@@ -55,5 +57,47 @@ impl<T> Drop for Guard<'_, T> {
         if self.interrupts_were_on {
             crate::cpu::sti();
         }
+    }
+}
+
+pub struct Mutex<T> {
+    taken: AtomicBool,
+    value: UnsafeCell<T>,
+}
+
+unsafe impl<T: Send> Sync for Mutex<T> {}
+
+pub struct MutexGuard<'a, T>(&'a Mutex<T>);
+
+impl<T> Mutex<T> {
+    pub const fn new(value: T) -> Self {
+        Mutex { taken: AtomicBool::new(false), value: UnsafeCell::new(value) }
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, T> {
+        while self.taken.swap(true, Ordering::Acquire) {
+            crate::task::yield_now();
+            core::hint::spin_loop();
+        }
+        MutexGuard(self)
+    }
+}
+
+impl<T> Deref for MutexGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        unsafe { &*self.0.value.get() }
+    }
+}
+
+impl<T> DerefMut for MutexGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        unsafe { &mut *self.0.value.get() }
+    }
+}
+
+impl<T> Drop for MutexGuard<'_, T> {
+    fn drop(&mut self) {
+        self.0.taken.store(false, Ordering::Release);
     }
 }

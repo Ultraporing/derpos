@@ -1,0 +1,258 @@
+//! Preemptive kernel threads on all CPUs. One run queue; each CPU's timer (or
+//! `yield_now`) switches round robin. The target is built without SSE, so a
+//! thread's state is just the register frame the interrupt stub pushes.
+
+use crate::cpu::{self, Frame};
+use crate::paging;
+use crate::sync::Lock;
+use alloc::alloc::{Layout, alloc_zeroed};
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+
+const STACK_SIZE: usize = 512 * 1024;
+const GUARD: usize = 4096;
+pub const MAX_CPUS: usize = 64;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Ready, // runnable or running
+    Sleeping(u64),
+    Done,
+}
+
+struct Thread {
+    frame: usize, // saved frame while not running
+    state: State,
+    /// Set while a CPU uses the stack. Cleared by the interrupt stub only after
+    /// it has left that stack, so no other CPU can resume the thread too early.
+    on_cpu: Box<AtomicU8>,
+    pin: Option<usize>,
+    idle: bool,
+    stack: usize, // top; 0 for stacks that were not allocated here
+}
+
+struct Scheduler {
+    threads: Vec<Thread>,
+    current: [usize; MAX_CPUS],
+    idle: [usize; MAX_CPUS],
+    apic_ids: [u32; MAX_CPUS],
+    switches: [u64; MAX_CPUS],
+    cpus: usize, // 0 until `init`
+}
+
+static SCHEDULER: Lock<Scheduler> = Lock::new(Scheduler {
+    threads: Vec::new(),
+    current: [0; MAX_CPUS],
+    idle: [0; MAX_CPUS],
+    apic_ids: [0; MAX_CPUS],
+    switches: [0; MAX_CPUS],
+    cpus: 0,
+});
+
+static SLEEP_CLOCK: AtomicU64 = AtomicU64::new(0);
+
+/// A stack above an unmapped guard page; returns its top. Never freed.
+pub fn new_stack() -> usize {
+    let layout = Layout::from_size_align(GUARD + STACK_SIZE, GUARD).unwrap();
+    let stack = unsafe { alloc_zeroed(layout) };
+    assert!(!stack.is_null(), "out of memory for a thread stack");
+    paging::unmap_page(stack as u64);
+    stack as usize + GUARD + STACK_SIZE
+}
+
+/// A frame at the top of `stack` that enters `entry(argument)`.
+fn first_frame(stack: usize, entry: u64, argument: u64) -> usize {
+    let frame = (stack - 256) as *mut Frame;
+    // 8 mod 16 with 32 bytes of shadow space, as after a call
+    unsafe { frame.write(Frame::new(entry, (stack - 40) as u64, argument)) }
+    frame as usize
+}
+
+fn thread(state: State, running: bool, pin: Option<usize>, idle: bool) -> Thread {
+    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0 }
+}
+
+/// Turns the caller into the first thread, pinned to the boot CPU, which also
+/// gets an idle thread. Interrupts must be off.
+pub fn init() {
+    let stack = new_stack();
+    let mut idle = thread(State::Ready, false, Some(0), true);
+    idle.stack = stack;
+    idle.frame = first_frame(stack, boot_idle as *const () as u64, 0);
+    let mut s = SCHEDULER.lock();
+    s.threads.push(thread(State::Ready, true, Some(0), false));
+    s.threads.push(idle);
+    s.idle[0] = 1;
+    s.apic_ids[0] = cpu::apic_id();
+    s.cpus = 1;
+}
+
+extern "win64" fn boot_idle() -> ! {
+    loop {
+        cpu::halt();
+    }
+}
+
+/// Registers the calling CPU and turns the caller into its idle thread.
+pub fn run_idle() -> ! {
+    {
+        let idle = thread(State::Ready, true, None, true);
+        let mut s = SCHEDULER.lock();
+        let cpu = s.cpus;
+        let index = s.threads.len();
+        s.threads.push(Thread { pin: Some(cpu), ..idle });
+        s.current[cpu] = index;
+        s.idle[cpu] = index;
+        s.apic_ids[cpu] = cpu::apic_id();
+        s.cpus += 1;
+    }
+    cpu::sti();
+    boot_idle()
+}
+
+fn this_cpu(s: &Scheduler) -> usize {
+    let id = cpu::apic_id();
+    s.apic_ids[..s.cpus].iter().position(|&a| a == id).unwrap_or(0)
+}
+
+/// Called by the interrupt handler: returns the frame to resume.
+pub fn switch(frame: *mut Frame) -> *mut Frame {
+    let mut s = SCHEDULER.lock();
+    if s.cpus == 0 {
+        return frame;
+    }
+    let cpu = this_cpu(&s);
+    let current = s.current[cpu];
+    let now = cpu::ticks();
+    SLEEP_CLOCK.store(now, Ordering::Relaxed);
+    let count = s.threads.len();
+    let mut next = None;
+    // everything after the current thread, then the current one
+    for step in 1..=count {
+        let i = (current + step) % count;
+        let t = &mut s.threads[i];
+        if matches!(t.state, State::Sleeping(until) if now >= until) {
+            t.state = State::Ready;
+        }
+        if t.state == State::Ready
+            && !t.idle
+            && t.pin.is_none_or(|p| p == cpu)
+            && (i == current || t.on_cpu.load(Ordering::Acquire) == 0)
+        {
+            next = Some(i);
+            break;
+        }
+    }
+    let next = next.unwrap_or(s.idle[cpu]);
+    if next == current {
+        return frame;
+    }
+    s.threads[current].frame = frame as usize;
+    s.threads[next].on_cpu.store(1, Ordering::Relaxed);
+    s.current[cpu] = next;
+    s.switches[cpu] += 1;
+    let resume = s.threads[next].frame as *mut Frame;
+    // the stub releases the old thread once it is off its stack
+    unsafe { (*resume).error = s.threads[current].on_cpu.as_ptr() as u64 };
+    resume
+}
+
+/// Gives up the rest of the time slice. Does nothing with interrupts off, where
+/// a spin lock may be held.
+pub fn yield_now() {
+    if cpu::interrupts_enabled() {
+        unsafe { core::arch::asm!("int 0x81") }
+    }
+}
+
+/// Blocks the calling thread for at least `ticks` timer ticks.
+pub fn sleep(ticks: u64) {
+    {
+        let mut s = SCHEDULER.lock();
+        if s.cpus > 0 {
+            let cpu = this_cpu(&s);
+            let current = s.current[cpu];
+            s.threads[current].state = State::Sleeping(cpu::ticks() + ticks);
+        }
+    }
+    yield_now();
+}
+
+pub struct Handle(Arc<AtomicBool>);
+
+impl Handle {
+    pub fn finished(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn join(&self) {
+        while !self.finished() {
+            sleep(1);
+        }
+    }
+}
+
+/// Runs `job` on a new thread, on any CPU.
+pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
+    let done = Arc::new(AtomicBool::new(false));
+    let signal = done.clone();
+    let job: Box<Job> = Box::new(Box::new(move || {
+        job();
+        signal.store(true, Ordering::Release);
+    }));
+    let argument = Box::into_raw(job) as u64;
+    // reuse the stack of a finished thread
+    let reusable = |t: &Thread| t.state == State::Done && t.on_cpu.load(Ordering::Acquire) == 0;
+    let free = {
+        let mut s = SCHEDULER.lock();
+        let found = s.threads.iter().position(reusable);
+        if let Some(i) = found {
+            s.threads[i].state = State::Sleeping(u64::MAX); // claimed
+        }
+        found.map(|i| (i, s.threads[i].stack))
+    };
+    let stack = free.map_or_else(new_stack, |f| f.1);
+    let mut t = thread(State::Ready, false, None, false);
+    t.stack = stack;
+    t.frame = first_frame(stack, start as *const () as u64, argument);
+    let mut s = SCHEDULER.lock();
+    match free {
+        // keep the old flag: the stub of another CPU may still point to it
+        Some((i, _)) => {
+            let slot = &mut s.threads[i];
+            (slot.frame, slot.state, slot.pin) = (t.frame, State::Ready, None);
+        }
+        None => s.threads.push(t),
+    }
+    Handle(done)
+}
+
+extern "win64" fn start(job: *mut Job) -> ! {
+    (*unsafe { Box::from_raw(job) })();
+    {
+        let mut s = SCHEDULER.lock();
+        let cpu = this_cpu(&s);
+        let current = s.current[cpu];
+        s.threads[current].state = State::Done;
+    }
+    loop {
+        yield_now();
+    }
+}
+
+/// (APIC id, context switches) of every running CPU.
+pub fn cpus() -> Vec<(u32, u64)> {
+    let mut list = Vec::with_capacity(MAX_CPUS);
+    let s = SCHEDULER.lock();
+    list.extend((0..s.cpus).map(|i| (s.apic_ids[i], s.switches[i])));
+    list
+}
+
+/// Index of the CPU running the caller (it may move right afterwards).
+pub fn current_cpu() -> usize {
+    this_cpu(&SCHEDULER.lock())
+}

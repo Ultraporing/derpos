@@ -6,7 +6,8 @@ use super::{USB, delay_ms};
 use crate::block::{BlockDevice, Result};
 use crate::dma::Dma;
 use crate::println;
-use crate::sync::Lock;
+use crate::sync::Mutex;
+use crate::task;
 
 const BOUNCE: usize = 65536;
 
@@ -101,7 +102,7 @@ impl Stick {
 }
 
 pub struct Disk {
-    stick: Lock<Stick>,
+    stick: Mutex<Stick>,
     sectors: u64,
 }
 
@@ -126,6 +127,7 @@ impl BlockDevice for Disk {
         let mut stick = self.stick.lock();
         for chunk in buf.chunks_mut(BOUNCE) {
             // locked per chunk so that a long read does not starve the keyboard
+            task::yield_now();
             let mut usb = USB.lock();
             let c = &mut usb.controllers[stick.controller];
             stick.rw(c, lba, chunk.len() / 512, false)?;
@@ -138,6 +140,7 @@ impl BlockDevice for Disk {
         self.check(lba, buf.len())?;
         let mut stick = self.stick.lock();
         for chunk in buf.chunks(BOUNCE) {
+            task::yield_now();
             let mut usb = USB.lock();
             let c = &mut usb.controllers[stick.controller];
             stick.bounce.bytes()[..chunk.len()].copy_from_slice(chunk);
@@ -218,5 +221,5 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
     }
     c.devices[device].drivers.push("usb-storage");
     println!("usb-storage: {} MiB", (last + 1) / 2048);
-    Some(Disk { stick: Lock::new(s), sectors: last + 1 })
+    Some(Disk { stick: Mutex::new(s), sectors: last + 1 })
 }
