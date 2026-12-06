@@ -266,7 +266,8 @@ http <host[:port]> [path]  fetch a web page (no https)
 dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Esc kills it, Ctrl+D ends input)
-ls cd pwd cat sum cp mkdir rm, write <file> <text>
+ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
+cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
 selftest  check checksum and compression code";
 
