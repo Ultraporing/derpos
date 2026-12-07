@@ -36,7 +36,20 @@ pub fn to_text(s: &Settings) -> String {
             out += &format!("format.{name}={}\n", REGIONS[region].id);
         }
     }
-    let list: Vec<&str> = (0..layouts.len()).filter(|&i| s.layouts >> i & 1 != 0).map(|i| layouts[i].code).collect();
+    // the chosen order first, then the enabled layouts that have no place in it
+    let ordered: Vec<usize> = s
+        .layout_order
+        .iter()
+        .copied()
+        .chain(0..layouts.len())
+        .filter(|&i| i < layouts.len() && s.layouts >> i & 1 != 0)
+        .fold(Vec::new(), |mut list, i| {
+            if !list.contains(&i) {
+                list.push(i);
+            }
+            list
+        });
+    let list: Vec<&str> = ordered.iter().map(|&i| layouts[i].code).collect();
     out += &format!("keyboard.layout={}\nkeyboard.layouts={}\n", layouts[s.layout].code, list.join(","));
     out += &format!("keyboard.shortcut={}\n", s.shortcut.name());
     out += &format!("timezone={}\nrtc={}\n", clock::zones::get(s.zone).name, if s.rtc_local { "local" } else { "utc" });
@@ -47,7 +60,7 @@ pub fn to_text(s: &Settings) -> String {
     };
     out += &format!("time.hours={hours}\ntime.auto={}\n", yes_no(s.auto_time));
     out += &format!("clock.weekday={}\nclock.date={}\n", yes_no(s.show_weekday), yes_no(s.show_date));
-    out += &format!("clock.seconds={}\n", yes_no(s.show_seconds));
+    out += &format!("clock.seconds={}\nclock.week={}\n", yes_no(s.show_seconds), yes_no(s.show_week));
     out
 }
 
@@ -71,6 +84,10 @@ pub fn set_key(s: &mut Settings, key: &str, value: &str) -> bool {
                 .filter(|list| !list.is_empty() && list.len() <= layouts.len())
                 .map(|list| {
                     s.layouts = list.iter().fold(0, |mask, &i| mask | 1 << i);
+                    // a list in the order of the table is no choice of an order: layouts enabled later then
+                    // take their place in the table
+                    let sorted = list.windows(2).all(|w| w.first() <= w.last());
+                    s.layout_order = if sorted { Default::default() } else { list };
                 })
                 .is_some()
         }
@@ -89,6 +106,7 @@ pub fn set_key(s: &mut Settings, key: &str, value: &str) -> bool {
         "clock.weekday" => flag(value).map(|v| s.show_weekday = v).is_some(),
         "clock.date" => flag(value).map(|v| s.show_date = v).is_some(),
         "clock.seconds" => flag(value).map(|v| s.show_seconds = v).is_some(),
+        "clock.week" => flag(value).map(|v| s.show_week = v).is_some(),
         _ => match key.strip_prefix("format.").and_then(|name| CATEGORIES.iter().find(|(_, n)| *n == name)) {
             Some((category, _)) => find_region(value).map(|v| s.formats[*category as usize] = Some(v)).is_some(),
             None => false,
@@ -147,8 +165,26 @@ fn boot_volume(writable: bool) -> Result<alloc::boxed::Box<dyn crate::fs::FileSy
 pub fn load_boot_volume() -> Result<Option<Report>, &'static str> {
     let mut fs = boot_volume(false)?;
     match fs.read_file(&format!("/{FILE_NAME}")) {
-        Ok(data) => load_text(&data).map(Some),
+        Ok(data) => {
+            LOADED.store(true, core::sync::atomic::Ordering::Relaxed);
+            load_text(&data).map(Some)
+        }
         Err(_) => Ok(None),
+    }
+}
+
+/// Was a settings file found on the boot volume at startup?
+static LOADED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// True on the very first start: no settings file was loaded, and the boot volume can be written (so that what the
+/// user chooses can be kept). A read-only or non-FAT32 boot volume never asks.
+pub fn needs_first_setup() -> bool {
+    if LOADED.load(core::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    match boot_volume(true) {
+        Ok(mut fs) => fs.read_file(&format!("/{FILE_NAME}")).is_err(),
+        Err(_) => false,
     }
 }
 

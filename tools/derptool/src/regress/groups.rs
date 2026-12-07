@@ -409,6 +409,19 @@ pub const GROUPS: &[Group] = &[
         run: g_gui_rename,
     },
     Group {
+        name: "gui-settings",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "settings: opens from the start menu with the map data and applies a change at once",
+            "settings: a change that cannot be saved says so and keeps applying",
+            "settings: pages, toggles, manual time and reset to defaults work",
+            "settings: the first setup opens by itself, the keyboard indicator and the clock open their pages",
+        ],
+        run: g_gui_settings_all,
+    },
+    Group {
         name: "gui-start",
         needs: 0,
         heavy: false,

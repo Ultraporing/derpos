@@ -31,14 +31,14 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow (index blocks are split, the index allocation is created or extended). CI checks the result with chkdsk and a B+tree checker. Next: delete in grown directories, MFT growth, journal |
 | APFS, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
-| Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; open: Settings dialog in the desktop (API in `docs/settings-api.md`), automatic time at boot, localized day and month names, the USB keyboard still has its own German table |
+| Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; Settings app in the desktop done (API in `docs/settings-api.md`); open: automatic time at boot, a time server list and background sync in the settings API, localized day and month names, the USB keyboard still has its own German table |
 | DerpScript | done: `.ds` files, variables, if/else, repeat, exit codes, step limit (`docs/derpscript.md`); open: arithmetic, functions |
 
 ## Next
 1. More system calls (files, memory), kernel moved to the high half so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser with places sidebar and mounting, text editor, start menu, power menu, clock);
-   open: layout switching from the tray, local time zone for the clock, a Settings app, .ds scripts in the explorer, built-in commands still one at a time for all terminals (programs run per terminal, side by side)
+   open: .ds scripts in the explorer, built-in commands still one at a time for all terminals (programs run per terminal, side by side)
 
 ## Interop with installed operating systems
 - **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux
