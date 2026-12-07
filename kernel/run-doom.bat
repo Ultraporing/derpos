@@ -14,6 +14,7 @@ if not defined WAD set "WAD=%CD%\.scratch\doom\DOOM.WAD"
 if not exist "%WAD%" echo No game data at "%WAD%". Use: run-doom.bat path\to\DOOM.WAD & exit /b 1
 for %%f in ("%WAD%") do set "NAME=%%~nxf"
 if /i "%NAME%"=="DOOM.WAD" set "NAME=DOOMU.WAD"
+if not defined FULL set "FAST=1"
 call kernel\build.bat || exit /b 1
 cd /d "%~dp0.."
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"

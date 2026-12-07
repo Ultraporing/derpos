@@ -19,6 +19,7 @@ rem --------------------------------
 rem keep the rest as typed: cmd would split QEMU options at commas and equal signs
 set EXTRA=%*
 if defined LIVE set EXTRA=%EXTRA:--live=%
+if not defined FULL set "FAST=1"
 call kernel\build.bat || exit /b 1
 cd /d "%~dp0.."
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
