@@ -178,6 +178,14 @@ pub const GROUPS: &[Group] = &[
         run: g_time_script,
     },
     Group {
+        name: "automount",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 25,
+        checks: &["automount: the volume is there after the start", "automount: only a volume name is accepted"],
+        run: g_automount,
+    },
+    Group {
         name: "luks",
         needs: 0,
         heavy: false,

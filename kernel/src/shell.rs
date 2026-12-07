@@ -738,6 +738,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 pub fn run(runtime: &efi::RuntimeServices) -> ! {
     let mut files = Files::new();
     shellcmd::load_boot_settings();
+    files.mount_at_start();
     loop {
         console::set_color(LIGHT_GREEN, BLACK);
         print!("derp> ");
