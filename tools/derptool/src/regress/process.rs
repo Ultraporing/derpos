@@ -28,7 +28,7 @@ pub fn g_stick(r: &mut R) {
 }
 
 /// signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
-fn detect_disk(r: &R) -> String {
+pub fn detect_disk(r: &R) -> String {
     let det = r.work.join("detect.img");
     let _ = fs::copy(&r.udisk, &det);
     let mut img =

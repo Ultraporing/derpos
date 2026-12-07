@@ -35,8 +35,8 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 ## Next
 1. More system calls (files, memory), kernel moved to the high half so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
-2. GUI: first version done (mouse, windows, terminal, file browser, text editor);
-   open: built-in commands still one at a time for all terminals (programs run per terminal, side by side)
+2. GUI: first version done (mouse, windows, terminal, file browser with places sidebar and mounting, text editor, start menu, power menu, clock);
+   open: layout switching from the tray, local time zone for the clock, a Settings app, .ds scripts in the explorer, built-in commands still one at a time for all terminals (programs run per terminal, side by side)
 
 ## Interop with installed operating systems
 - **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux
