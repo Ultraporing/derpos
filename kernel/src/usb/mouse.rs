@@ -25,13 +25,15 @@ impl Mouse {
         let r = self.report.bytes().get(..length.min(self.length as usize))?;
         match &self.tablet {
             Some(layout) => {
-                let (x, y, left) = layout.read(r)?;
-                Some(Event { dx: 0, dy: 0, left, absolute: Some((x, y)) })
+                let (x, y, left, wheel) = layout.read(r)?;
+                Some(Event { dx: 0, dy: 0, left, absolute: Some((x, y)), wheel: wheel.into() })
             }
-            // buttons, x, y; anything after that is not part of the boot report
+            // buttons, x, y; a wheel mouse adds its steps
             None => match *r {
-                [buttons, x, y, ..] => {
-                    Some(Event { dx: x as i8 as i32, dy: y as i8 as i32, left: buttons & 1 != 0, absolute: None })
+                [buttons, x, y, ref more @ ..] => {
+                    let wheel = more.first().map_or(0, |&w| i32::from(w as i8));
+                    let (dx, dy) = (i32::from(x as i8), i32::from(y as i8));
+                    Some(Event { dx, dy, left: buttons & 1 != 0, absolute: None, wheel })
                 }
                 _ => None,
             },

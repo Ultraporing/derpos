@@ -80,6 +80,8 @@ pub struct MouseEvent {
     pub left: bool,
     /// Where a tablet says the pointer is, as parts of `0xFFFF` of the screen; `dx` and `dy` are 0 then.
     pub absolute: Option<(u16, u16)>,
+    /// Wheel steps, positive away from the user.
+    pub wheel: i32,
 }
 
 #[derive(Clone, Copy)]

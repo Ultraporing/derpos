@@ -13,6 +13,7 @@ pub mod native;
 mod native_keys;
 mod pointer;
 mod render;
+mod scrollback;
 mod settings;
 mod startmenu;
 mod terminal;
@@ -21,6 +22,7 @@ mod trace;
 mod tray;
 mod viewer;
 mod widgets;
+mod window;
 
 use crate::files::Files;
 use crate::input::{self, Target};
@@ -36,6 +38,7 @@ use startmenu::Start;
 use termio::Term;
 use tray::Tray;
 use viewer::Viewer;
+use window::Window;
 
 const TITLE: i32 = 22;
 const TASKBAR: i32 = 30;
@@ -52,33 +55,6 @@ enum App {
     Native(u32), // a program's window
 }
 
-struct Window {
-    app: App,
-    frame: Rect,
-}
-
-impl Window {
-    fn title_bar(&self) -> Rect {
-        Rect::new(self.frame.x + 2, self.frame.y + 2, self.frame.w - 4, TITLE)
-    }
-
-    fn close_button(&self) -> Rect {
-        Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
-    }
-
-    /// The corner that resizes the window.
-    fn grip(&self) -> Option<Rect> {
-        if matches!(self.app, App::Native(_) | App::Settings) {
-            return None;
-        }
-        Some(Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
-    }
-
-    fn content(&self) -> Rect {
-        Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, self.frame.h - 4 - TITLE)
-    }
-}
-
 struct Desktop<'a> {
     canvas: Canvas,
     files: *mut Files, // the running command's while `running`
@@ -86,6 +62,8 @@ struct Desktop<'a> {
     job: Option<task::Handle>, // the running command
     running: bool,
     windows: Vec<Window>, // back to front; the last one has the keyboard
+    hidden: Vec<Window>,  // minimised
+    scrolling: bool,      // a terminal's scroll bar is being dragged
     terms: Vec<Term>,
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
@@ -115,6 +93,11 @@ impl Desktop<'_> {
     /// Opens a window, or raises it if it is open.
     fn open(&mut self, app: App) {
         self.drag = None;
+        if let Some(i) = self.hidden.iter().position(|w| w.app == app) {
+            let window = self.hidden.remove(i);
+            self.windows.push(window);
+            return;
+        }
         if let Some(i) = self.windows.iter().position(|w| w.app == app) {
             let window = self.windows.remove(i);
             self.windows.push(window);
@@ -134,7 +117,7 @@ impl Desktop<'_> {
         };
         let (w, h) = (w.min(width), h.min(height));
         let frame = Rect::new(x.clamp(0, width - w), y.clamp(0, height - h), w, h);
-        self.windows.push(Window { app, frame });
+        self.windows.push(Window { app, frame, restore: None });
         if app == App::Files {
             self.refresh_browser();
         }
@@ -156,6 +139,9 @@ impl Desktop<'_> {
     fn key(&mut self, c: char) {
         if self.login.is_some() {
             return self.login_key(c);
+        }
+        if self.scroll_key(c) && !self.start.open {
+            return;
         }
         if self.menu_key(c) {
             return;
@@ -185,6 +171,10 @@ impl Desktop<'_> {
     fn sync_native(&mut self) {
         self.natives = native::list();
         let natives = &self.natives;
+        self.hidden.retain(|w| match w.app {
+            App::Native(id) => natives.iter().any(|n| n.0 == id),
+            _ => true,
+        });
         self.windows.retain(|w| match w.app {
             App::Native(id) => natives.iter().any(|n| n.0 == id),
             _ => true,
@@ -193,24 +183,28 @@ impl Desktop<'_> {
             .natives
             .iter()
             .map(|n| n.0)
-            .filter(|&id| !self.windows.iter().any(|w| w.app == App::Native(id)))
+            .filter(|&id| !self.windows.iter().chain(&self.hidden).any(|w| w.app == App::Native(id)))
             .collect();
         for id in new {
             self.open(App::Native(id));
         }
     }
 
-    /// The pointer in a program's window: client coordinates for its messages.
+    /// The pointer in a program's window: client coordinates for its messages (the picture may be scaled).
     fn native_point(&self, window: &Window) -> Option<u64> {
-        let content = window.content();
-        content
+        let App::Native(id) = window.app else { return None };
+        let size = self.natives.iter().find(|n| n.0 == id).map(|n| (n.2, n.3))?;
+        let shown = window::fit(window.content(), size);
+        let back =
+            |at: i32, from: i32, to: i32| (i64::from(at) * i64::from(to) / i64::from(from.max(1))) as u64 & 0xFFFF;
+        shown
             .contains(self.x, self.y)
-            .then(|| ((self.y - content.y) as u64 & 0xFFFF) << 16 | (self.x - content.x) as u64 & 0xFFFF)
+            .then(|| back(self.y - shown.y, shown.h, size.1) << 16 | back(self.x - shown.x, shown.w, size.0))
     }
 
     /// Taskbar buttons of the open windows, in a fixed order.
     fn task_buttons(&self) -> Vec<(App, Rect)> {
-        let mut apps: Vec<App> = self.windows.iter().map(|w| w.app).collect();
+        let mut apps: Vec<App> = self.windows.iter().chain(&self.hidden).map(|w| w.app).collect();
         apps.sort_by_key(|a| match a {
             App::Terminal(n) => (0, *n),
             App::Files => (1, 0),
@@ -314,6 +308,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 job: None,
                 running: false,
                 windows: Vec::new(),
+                hidden: Vec::new(),
+                scrolling: false,
                 terms: alloc::vec![Term::new()],
                 out: 0,
                 browser: Browser::new(),
