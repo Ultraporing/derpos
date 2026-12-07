@@ -71,10 +71,6 @@ fn crc32b(crc: u32, value: u8) -> u32 {
     crc
 }
 
-fn word(data: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3], data[at + 4], data[at + 5], data[at + 6], data[at + 7]])
-}
-
 /// Advances a raw CRC-32C register (start with `!0`, invert at the end), like `crc32c::update`.
 /// The caller has checked `hw::sse42()`.
 pub fn update(crc: u32, data: &[u8]) -> u32 {
@@ -85,10 +81,11 @@ pub fn update(crc: u32, data: &[u8]) -> u32 {
         let (a, bc) = block.split_at(LONG);
         let (b, c) = bc.split_at(LONG);
         let (mut r0, mut r1, mut r2) = (reg as u64, 0u64, 0u64);
-        for i in (0..LONG).step_by(8) {
-            r0 = crc32q(r0, word(a, i));
-            r1 = crc32q(r1, word(b, i));
-            r2 = crc32q(r2, word(c, i));
+        // whole words with one load each (no bounds check per byte)
+        for ((x, y), z) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0).zip(c.as_chunks::<8>().0) {
+            r0 = crc32q(r0, u64::from_le_bytes(*x));
+            r1 = crc32q(r1, u64::from_le_bytes(*y));
+            r2 = crc32q(r2, u64::from_le_bytes(*z));
         }
         reg = shift(shift(r0 as u32) ^ r1 as u32) ^ r2 as u32;
         rest = tail;
