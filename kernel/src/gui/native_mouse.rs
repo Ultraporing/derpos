@@ -32,8 +32,9 @@ pub fn unpack(packed: u64) -> (i16, i16, u16, i16) {
 fn post_raw(id: u32, dx: i32, dy: i32, changes: u16, wheel: i32) {
     native::with(id, |w| {
         if changes == 0
-            && let Some(last) = w.events.back_mut().filter(|e| e.message == WM_INPUT)
+            && let Some(at) = native::last_movement(&w.events, WM_INPUT)
         {
+            let last = &mut w.events[at];
             let (x, y, old, turn) = unpack(last.lparam);
             if old == 0 && turn == 0 && wheel == 0 {
                 last.lparam = pack(dx.saturating_add(x.into()), dy.saturating_add(y.into()), 0, 0);

@@ -96,7 +96,8 @@ void I_InitGraphics(void) {
     ShowWindow(window, 5);
     RAWINPUTDEVICE mouse = {1, 2, 0, window};
     RegisterRawInputDevices(&mouse, 1, sizeof mouse);
-    ClipCursor(&mouse); // the pointer stays in the window; the Windows key lets it out
+    static const int area[4] = {0, 0, SCREENWIDTH * SCALE, SCREENHEIGHT * SCALE};
+    ClipCursor(area); // the pointer stays in the window; the Windows key lets it out
     dc = GetDC(window);
 }
 

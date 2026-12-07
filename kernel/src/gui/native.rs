@@ -124,13 +124,23 @@ pub fn with<R>(id: u32, act: impl FnOnce(&mut Native) -> R) -> Option<R> {
 pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
     with(id, |w| {
         // movements pile up while the program is busy: only the last one counts
-        if message == WM_MOUSEMOVE && w.events.back().is_some_and(|e| e.message == WM_MOUSEMOVE) {
-            w.events.pop_back();
+        if message == WM_MOUSEMOVE
+            && let Some(at) = last_movement(&w.events, WM_MOUSEMOVE)
+        {
+            w.events.remove(at);
         }
         if w.events.len() < 256 {
             w.events.push_back(Event { message, wparam, lparam });
         }
     });
+}
+
+/// Where the newest message of this kind waits, if only movement (the other kind of it) came after it: so a program
+/// that does not read for a while never fills its queue with movement and loses a key release.
+pub fn last_movement(events: &VecDeque<Event>, message: u32) -> Option<usize> {
+    let movement = |m| m == WM_MOUSEMOVE || m == super::native_mouse::WM_INPUT;
+    let newest = events.iter().enumerate().rev().take_while(|(_, e)| movement(e.message));
+    newest.into_iter().find(|(_, e)| e.message == message).map(|(at, _)| at)
 }
 
 /// Handles of controls: this plus the window id times 256 plus the index.
