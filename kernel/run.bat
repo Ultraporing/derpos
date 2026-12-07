@@ -3,8 +3,8 @@ rem Builds the Rust kernel and boots it in QEMU like an installed system: build-
 rem with a DerpOS system partition that keeps its files (derpos.conf) between runs; only the kernel is replaced.
 rem "run.bat --live" boots like from an install stick instead: a fresh USB stick (build-rs\live.img), with the
 rem system disk attached beside it if there is one. Delete system.img to start over. Other options go to QEMU.
-rem "run.bat --mouse" gives a relative mouse instead of the tablet, for games: a click in the window grabs the
-rem pointer, Ctrl+Alt+G lets it go.
+rem The standard configuration is below; change it there, or set a variable of the same name before the call.
+rem "run.bat --tablet" or "--mouse" picks the pointer for one run.
 setlocal
 cd /d "%~dp0.."
 if not defined QEMU_DIR set "QEMU_DIR=F:\qemu"
@@ -12,15 +12,25 @@ set "OUT=..\build-rs"
 set "LIVE="
 if /i "%~1"=="--live" set "LIVE=1"
 if /i "%~2"=="--live" set "LIVE=1"
-set "TABLET=-device usb-tablet,bus=usb.0"
-set "MOUSE="
-if /i "%~1"=="--mouse" set "MOUSE=1"
-if /i "%~2"=="--mouse" set "MOUSE=1"
-if defined MOUSE set "TABLET="
+rem ---- standard configuration ----
+rem mouse: relative, for games (a click in the window grabs the pointer, Ctrl+Alt+G lets it go)
+rem tablet: the pointer follows the host's without a grab, but games stop turning at the edge
+if not defined POINTER set "POINTER=mouse"
+if not defined MEMORY set "MEMORY=512"
+if not defined CPUS set "CPUS=4"
+rem --------------------------------
+set "OPTIONS="
+if /i "%~1"=="--mouse" set "POINTER=mouse" & set "OPTIONS=1"
+if /i "%~2"=="--mouse" set "POINTER=mouse" & set "OPTIONS=1"
+if /i "%~1"=="--tablet" set "POINTER=tablet" & set "OPTIONS=1"
+if /i "%~2"=="--tablet" set "POINTER=tablet" & set "OPTIONS=1"
+set "TABLET="
+if /i "%POINTER%"=="tablet" set "TABLET=-device usb-tablet,bus=usb.0"
 rem keep the rest as typed: cmd would split QEMU options at commas and equal signs
 set EXTRA=%*
 if defined LIVE set EXTRA=%EXTRA:--live=%
-if defined MOUSE set EXTRA=%EXTRA:--mouse=%
+if defined EXTRA if defined OPTIONS set EXTRA=%EXTRA:--mouse=%
+if defined EXTRA if defined OPTIONS set EXTRA=%EXTRA:--tablet=%
 call kernel\build.bat || exit /b 1
 cd /d "%~dp0.."
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
@@ -38,7 +48,7 @@ if defined LIVE (
 )
 if defined LIVE if exist build-rs\system.img set DISKS=%DISKS% -drive format=raw,file=build-rs\system.img,if=none,id=system -device ide-hd,drive=system,bus=ide.0
 rem on the processor itself where Windows allows it (feature "Windows Hypervisor Platform"), else emulated
-"%QEMU_DIR%\qemu-system-x86_64.exe" -machine q35 -m 512 -smp 4 -net none -serial stdio -accel whpx,kernel-irqchip=off -accel tcg ^
+"%QEMU_DIR%\qemu-system-x86_64.exe" -machine q35 -m %MEMORY% -smp %CPUS% -net none -serial stdio -accel whpx,kernel-irqchip=off -accel tcg ^
   -drive "if=pflash,format=raw,readonly=on,file=%QEMU_DIR%\share\edk2-x86_64-code.fd" ^
   -drive if=pflash,format=raw,file=build-rs\vars.fd ^
   -device qemu-xhci,id=usb %TABLET% ^

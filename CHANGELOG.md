@@ -5,7 +5,7 @@
 - Scheduler: multilevel feedback queue (threads that wait stay on top, threads that compute sink, everybody is lifted once a second); a woken thread preempts an idle or less important CPU at once. Mutexes, window messages and the desktop sleep until woken instead of polling or halting, and an input thread, parked until a device interrupt, reads keyboard and mouse.
 - USB: the xHCI controller raises message interrupts; transfers sleep on them and a report from a keyboard or mouse wakes a halted CPU at once. All disk drivers look for a few microseconds before they sleep (QEMU, 4 KiB reads: NVMe 31000, AHCI 36000, USB 28000 per second).
 - Disk interrupts: a completion that arrived just before the waiting thread fell asleep was lost and cost up to 10 ms. Small reads in QEMU: NVMe about 25 times faster, AHCI about twice.
-- Mouse in programs: right and middle button, wheel, raw movement (`RegisterRawInputDevices`, `WM_INPUT`) and `ClipCursor` for Windows programs; Doom is played with the mouse. `run.bat --mouse` gives the VM a relative mouse.
+- Mouse in programs: right and middle button, wheel, raw movement (`RegisterRawInputDevices`, `WM_INPUT`) and `ClipCursor` for Windows programs; Doom is played with the mouse. `run.bat` gives the VM a relative mouse by default (`--tablet` for the absolute one); memory, CPUs and pointer are set at the top of `kernel/run.bat`.
 - `bench disk <dX>` measures disk reads (sequential and random, driver and cache); `bench disk write` writes a temporary file on the mounted volume. Needs a login like `mount` when the login is on.
 
 ## 0.15.0
