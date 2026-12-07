@@ -113,7 +113,12 @@ pub fn ext4_verify(dir: &Path) -> R<()> {
     b[POKE_AT..POKE_AT + 8].copy_from_slice(b"BOUNDARY");
     same(dir, "big.bin", &b)?;
     same(dir, "big_cut.bin", &big()[..CUT])?;
-    same(dir, "created.txt", b"hello-ext4")?;
+    same(
+        dir,
+        "created.txt",
+        b"hello-ext4
+",
+    )?; // the shell command write adds a newline
     same(dir, "newdir/copy.txt", b"tiny ext4 file\n")?;
     same(dir, "renamed.txt", b"tiny ext4 file\n")?;
     same(dir, "medium.bin", &range256(300))?;
@@ -137,7 +142,12 @@ pub fn ext4_verify(dir: &Path) -> R<()> {
     for i in (0..HTREE).filter(|&i| i != 300) {
         same(dir, &htree_name(i), format!("h{i}").as_bytes())?;
     }
-    same(dir, "htree/added_entry", b"fresh")?;
+    same(
+        dir,
+        "htree/added_entry",
+        b"fresh
+",
+    )?;
     for (n, want) in [("htree", HTREE + 1), ("small", SMALL - 2)] {
         let got = count(dir, n)?;
         if got != want {
