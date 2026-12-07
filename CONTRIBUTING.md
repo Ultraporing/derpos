@@ -27,3 +27,20 @@ Parallel work (people or agents): each works in a separate copy or `git worktree
 Shared files (`main.rs`, `files.rs`, `shell.rs`, `ROADMAP.md`) are wired up at merge time.
 
 - README.md, ROADMAP.md and docs/ are updated on every feature branch, before it is merged.
+
+# Code style
+
+People have to maintain and read this code, so it follows ordinary clean-code rules:
+
+- **Formatting:** `rustfmt` with the `rustfmt.toml` in the repository root (edition 2024, 120 columns). Run it before every
+  commit (`rustfmt --check <file>` to look, no argument changes beyond formatting). Format only the files you change in
+  a feature commit; a pure formatting change gets its own commit so that diffs stay readable.
+- **Small files:** a file has one job. Aim for under 500 lines; above 800 lines a file is split before more is added
+  (move code into a module directory with `mod.rs` or a sibling file per topic; a pure move changes no behaviour and is
+  its own commit). No file of thousands of lines.
+- **Small functions:** a function does one thing and fits on a screen; long `match` arms call named functions.
+- **Names say what things are**; comments say why (the reason, the on-disk format, the threat), not what the next line does.
+- **No dead code, no commented-out code, no unused imports or warnings** left in a commit.
+- **Tools are Rust only** (std, no external crates): `tools/derptool`. No new Python, JavaScript or shell scripts for tooling.
+- **Tests with the code:** a new driver or algorithm comes with a self test or a regress check, and a hardware-accelerated
+  version with a check against its software twin (see `docs/performance-research.md`).
