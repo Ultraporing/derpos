@@ -118,6 +118,7 @@ fn selftest() {
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push(("web: redirects keep encryption", crate::web::selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
+    results.push(("luks: hostile headers", crate::luks::header::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -456,6 +457,7 @@ lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
+unlock <v>  open a LUKS1 volume (read-only), lock forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests

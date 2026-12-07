@@ -178,6 +178,19 @@ pub const GROUPS: &[Group] = &[
         run: g_time_script,
     },
     Group {
+        name: "luks",
+        needs: 0,
+        heavy: false,
+        weight: 30,
+        checks: &[
+            "luks: a locked volume is named and does not mount",
+            "luks: a wrong passphrase is refused",
+            "luks: the right one unlocks, files can be read",
+            "luks: lock forgets the keys",
+        ],
+        run: g_luks,
+    },
+    Group {
         name: "login",
         needs: PROGS | COPY,
         heavy: false,
