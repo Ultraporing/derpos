@@ -1,3 +1,4 @@
-# One style for all Rust code in the repository (kernel, user programs, tools). Run rustfmt before every commit.
+# One style for all Rust code in the repository (kernel, user programs, tools). `derptool fmt` runs rustfmt with this file.
 edition = "2024"
 max_width = 120
+use_small_heuristics = "Max"
