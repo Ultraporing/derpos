@@ -1,0 +1,350 @@
+//! Windows, messages and timers.
+
+use super::*;
+
+pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
+    let none = Done::Return(0);
+    match name {
+        // ---- user32 and gdi32: windows of programs on the desktop
+        "RegisterClassExW" | "RegisterClassW" | "RegisterClassExA" => {
+            let (wndproc, background, class) = (p.peek64(a[0] + 8), p.peek64(a[0] + 48), p.peek64(a[0] + 64));
+            let class_name = if name == "RegisterClassExA" { p.path(class) } else { p.wide(class, 256) };
+            let Some(class_name) = class_name else { return Done::Return(0) };
+            let color = match background {
+                0 => None,
+                1..=31 => Some(system_color(background as u32 - 1)),
+                handle => {
+                    handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1)
+                }
+            };
+            p.winx.classes.push((class_name.to_ascii_lowercase(), wndproc, color));
+            Done::Return(0xC000 + p.winx.classes.len() as u64 - 1)
+        }
+        // CreateWindowExW(exstyle, class, title, style, x, y, width, height, parent, menu, instance, parameter)
+        "CreateWindowExW" => {
+            let (width, height, parameter) =
+                (p.stack_argument(rsp, 2) as i32, p.stack_argument(rsp, 3) as i32, p.stack_argument(rsp, 7));
+            if !crate::gui::active() {
+                console::print_for(
+                    p.output_terminal,
+                    "\nthis Windows program needs the desktop: start it after 'gui'\n",
+                );
+                p.win_error = 1400;
+                return none;
+            }
+            let class = if a[1] >= 0x1_0000 { p.wide(a[1], 256).map(|c| c.to_ascii_lowercase()) } else { None };
+            // controls of the system: BUTTON and STATIC are children of a window and drawn by the desktop
+            if let (Some(c), Some(parent)) = (class.as_deref(), window_of(p.stack_argument(rsp, 4))) {
+                if c == "button" || c == "static" || c == "edit" {
+                    let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
+                    let text = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
+                    let control = p.stack_argument(rsp, 5);
+                    let handle = crate::gui::native::add_child(
+                        parent,
+                        control,
+                        match c {
+                            "button" if a[3] & 0xF == 2 || a[3] & 0xF == 3 => 3,
+                            "button" => 1,
+                            "edit" => 2,
+                            _ => 0,
+                        },
+                        (x, y, width.max(1), height.max(1)),
+                        text,
+                    );
+                    if handle == 0 {
+                        p.win_error = 1400;
+                    }
+                    return Done::Return(handle);
+                }
+            }
+            let entry = match class {
+                Some(c) => p.winx.classes.iter().find(|k| k.0 == c).cloned(),
+                None => p.winx.classes.get((a[1] as usize).wrapping_sub(0xC000)).cloned(),
+            };
+            let Some((_, wndproc, background)) = entry else {
+                p.win_error = 1407;
+                return none;
+            };
+            let title = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
+            // the size given is the outer one on Windows: a frame and a title bar of about this much
+            let (width, height) = if width == i32::MIN || height == i32::MIN {
+                (640, 480)
+            } else {
+                (width.max(60) - 16, height.max(60) - 39)
+            };
+            let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
+            let hwnd = WND_BASE + id as u64;
+            // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
+            let create = p.heap_alloc(80);
+            if create != 0 {
+                let mut data = [0u8; 80];
+                data[0..8].copy_from_slice(&parameter.to_le_bytes());
+                data[32..36].copy_from_slice(&height.to_le_bytes());
+                data[36..40].copy_from_slice(&width.to_le_bytes());
+                data[48..52].copy_from_slice(&(a[3] as u32).to_le_bytes());
+                data[56..64].copy_from_slice(&a[2].to_le_bytes());
+                data[64..72].copy_from_slice(&a[1].to_le_bytes());
+                let _ = p.copy_in(create, &data, true, false);
+            }
+            // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
+            p.call_chain(rsp, &[(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])], Some(hwnd))
+        }
+        "ShowWindow"
+        | "EnableWindow"
+        | "SetWindowPos"
+        | "MoveWindow"
+        | "SetForegroundWindow"
+        | "BringWindowToTop"
+        | "UpdateWindow"
+        | "SetFocus"
+        | "SetActiveWindow"
+        | "SetCapture"
+        | "ReleaseCapture" => Done::Return((name != "ShowWindow" && name != "EnableWindow") as u64),
+        "IsWindow" | "IsWindowVisible" => {
+            Done::Return(window_of(a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64)
+        }
+        "GetFocus" | "GetActiveWindow" | "GetParent" => none,
+        "GetDesktopWindow" => Done::Return(1),
+        "DestroyWindow" => {
+            let Some(id) = window_of(a[0]) else { return none };
+            let wndproc = crate::gui::native::with(id, |w| w.wndproc);
+            crate::gui::native::close(id);
+            match wndproc {
+                Some(wndproc) => p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(1)),
+                None => none,
+            }
+        }
+        "PostQuitMessage" => {
+            p.winx.quit.store((a[0] as u32 as u64) + 1, Ordering::Release);
+            none
+        }
+        // GetMessageW(&message, window, min, max) waits; PeekMessageW(&message, window, min, max, flags) does not
+        "GetMessageW" | "PeekMessageW" => {
+            let filter = window_of(a[1]);
+            loop {
+                let found = crate::gui::native::next_message(p.id as u32, filter, cpu::ticks());
+                let (hwnd, message, wparam, lparam) = match found {
+                    Some((id, event)) => (WND_BASE + id as u64, event.message, event.wparam, event.lparam),
+                    None => match p.winx.quit.load(Ordering::Acquire) {
+                        0 => {
+                            if name == "PeekMessageW" {
+                                return none;
+                            }
+                            if p.interrupted() {
+                                return Done::Return(u64::MAX);
+                            }
+                            task::sleep(1);
+                            continue;
+                        }
+                        code => (0, 0x12, code - 1, 0),
+                    },
+                };
+                if !p.accessible(a[0], 48, true) {
+                    return Done::Return(u64::MAX);
+                }
+                let mut data = [0u8; 48];
+                data[0..8].copy_from_slice(&hwnd.to_le_bytes());
+                data[8..12].copy_from_slice(&message.to_le_bytes());
+                data[16..24].copy_from_slice(&wparam.to_le_bytes());
+                data[24..32].copy_from_slice(&lparam.to_le_bytes());
+                data[32..36].copy_from_slice(&((cpu::ticks() * 1000 / cpu::TIMER_HZ) as u32).to_le_bytes());
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[0] as *mut u8, 48) }
+                return Done::Return(if name == "PeekMessageW" { 1 } else { (message != 0x12) as u64 });
+            }
+        }
+        "TranslateMessage" => none,
+        "DispatchMessageW" => {
+            let (hwnd, message, wparam, lparam) =
+                (p.peek64(a[0]), p.peek32(a[0] + 8), p.peek64(a[0] + 16), p.peek64(a[0] + 24));
+            let Some(id) = window_of(hwnd) else { return none };
+            let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
+            // a timer with a function calls that: function(window, WM_TIMER, id, time)
+            if message == 0x113 && lparam != 0 {
+                return p.call_chain(rsp, &[(lparam, [hwnd, 0x113, wparam, cpu::ticks()])], None);
+            }
+            p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
+        }
+        "SendMessageW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => {
+            Done::Return(crate::gui::native::child_message(a[0], a[1] as u32, a[2]))
+        }
+        "IsDlgButtonChecked" | "CheckDlgButton" => {
+            let handle = window_of(a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]));
+            if handle == 0 {
+                return none;
+            }
+            if name == "CheckDlgButton" {
+                crate::gui::native::child_message(handle, 0xF1, a[2]);
+                return Done::Return(1);
+            }
+            Done::Return(crate::gui::native::child_message(handle, 0xF0, 0))
+        }
+        "SendMessageW" => {
+            let Some(wndproc) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else {
+                return none;
+            };
+            p.call_chain(rsp, &[(wndproc, a)], None)
+        }
+        "PostMessageW" => {
+            let Some(id) = window_of(a[0]) else { return none };
+            crate::gui::native::post(id, a[1] as u32, a[2], a[3]);
+            Done::Return(1)
+        }
+        "ChainNext" => {
+            // the list is on the stack: the stub that called us was entered by `ret` from the function, so the frame is just below
+            let at = rsp - 8;
+            let (index, count, fixed, result) =
+                (p.peek64(at + 0x28) + 1, p.peek64(at + 0x30), p.peek64(at + 0x40), p.peek64(at + 0x38));
+            let size = (0x48 + 40 * count).div_ceil(16) * 16;
+            if index < count {
+                let entry = at + 0x48 + index * 40;
+                let (function, args) = (
+                    p.peek64(entry),
+                    [p.peek64(entry + 8), p.peek64(entry + 16), p.peek64(entry + 24), p.peek64(entry + 32)],
+                );
+                p.store_qword(at + 0x28, index);
+                return Done::Enter(function, at, args);
+            }
+            Done::Unwind(if fixed != 0 { result } else { a[0] }, at + size)
+        }
+        // DefWindowProcW(window, message, wparam, lparam)
+        "DefWindowProcW" => {
+            let id = window_of(a[0]);
+            match a[1] as u32 {
+                0x10 => {
+                    // WM_CLOSE destroys the window
+                    let Some(id) = id else { return none };
+                    let wndproc = crate::gui::native::with(id, |w| w.wndproc);
+                    crate::gui::native::close(id);
+                    match wndproc {
+                        Some(wndproc) => p.call_chain(rsp, &[(wndproc, [a[0], 2, 0, 0])], Some(0)),
+                        None => none,
+                    }
+                }
+                0xF => {
+                    if let Some(id) = id {
+                        crate::gui::native::with(id, |w| w.paint = false);
+                    }
+                    none
+                }
+                0x14 | 0x81 | 0x84 => Done::Return(1),
+                _ => none,
+            }
+        }
+        // GetWindowTextW(window, buffer, size) and GetWindowTextLengthW(window) of controls and windows
+        "GetWindowTextW" | "GetWindowTextLengthW" => {
+            let text = if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE {
+                crate::gui::native::child_text(a[0])
+            } else {
+                window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.title.clone()))
+            };
+            let Some(text) = text else { return none };
+            let units: Vec<u16> = text.encode_utf16().collect();
+            if name == "GetWindowTextLengthW" {
+                return Done::Return(units.len() as u64);
+            }
+            let room = (a[2] as i32).max(0) as usize;
+            if room == 0 || !p.accessible(a[1], room as u64 * 2, true) {
+                return none;
+            }
+            let n = units.len().min(room - 1);
+            unsafe {
+                core::ptr::copy_nonoverlapping(units.as_ptr(), a[1] as *mut u16, n);
+                (a[1] as *mut u16).add(n).write_unaligned(0);
+            }
+            Done::Return(n as u64)
+        }
+        "GetDlgItem" => Done::Return(window_of(a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]))),
+        "SetWindowTextW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => {
+            let Some(title) = p.wide(a[1], 256) else { return none };
+            Done::Return(crate::gui::native::set_child_text(a[0], title) as u64)
+        }
+        "SetWindowTextW" => {
+            let (Some(id), Some(title)) = (window_of(a[0]), p.wide(a[1], 256)) else { return none };
+            crate::gui::native::with(id, |w| w.title = title);
+            Done::Return(1)
+        }
+        "SetWindowLongPtrW" | "SetWindowLongW" | "GetWindowLongPtrW" | "GetWindowLongW" => {
+            let Some(id) = window_of(a[0]) else { return none };
+            let set = name.starts_with("Set");
+            let index = a[1] as i32;
+            let value = a[2];
+            Done::Return(
+                crate::gui::native::with(id, |w| match (index, set) {
+                    (-21, false) => w.userdata,
+                    (-21, true) => core::mem::replace(&mut w.userdata, value),
+                    (-4, false) => w.wndproc,
+                    (-4, true) => core::mem::replace(&mut w.wndproc, value),
+                    _ => 0,
+                })
+                .unwrap_or(0),
+            )
+        }
+        "GetClientRect" | "GetWindowRect" => {
+            let Some((width, height)) =
+                window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.width, w.height)))
+            else {
+                return none;
+            };
+            if !p.accessible(a[1], 16, true) {
+                return none;
+            }
+            let rect = [0i32, 0, width, height];
+            for (i, v) in rect.iter().enumerate() {
+                unsafe { (a[1] as *mut i32).add(i).write_unaligned(*v) }
+            }
+            Done::Return(1)
+        }
+        "AdjustWindowRect" | "AdjustWindowRectEx" | "ClientToScreen" | "ScreenToClient" | "SetCursor" => {
+            Done::Return(1)
+        }
+        "GetCursorPos" => {
+            if p.accessible(a[0], 8, true) {
+                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 8) }
+            }
+            Done::Return(1)
+        }
+        "InvalidateRect" => {
+            if let Some(id) = window_of(a[0]) {
+                crate::gui::native::with(id, |w| w.paint = true);
+            }
+            Done::Return(1)
+        }
+        "ValidateRect" => {
+            if let Some(id) = window_of(a[0]) {
+                crate::gui::native::with(id, |w| w.paint = false);
+            }
+            Done::Return(1)
+        }
+        // SetTimer(window, id, milliseconds, function)
+        "SetTimer" => {
+            let Some(window) = window_of(a[0]) else { return none };
+            let id = if a[1] == 0 { 1 } else { a[1] };
+            let interval = ((a[2] & 0xFFFF_FFFF).max(10)) * cpu::TIMER_HZ / 1000;
+            crate::gui::native::with(window, |w| {
+                w.timers.retain(|t| t.0 != id);
+                w.timers.push((id, interval.max(1), cpu::ticks() + interval, a[3]));
+            });
+            Done::Return(id)
+        }
+        "KillTimer" => {
+            if let Some(window) = window_of(a[0]) {
+                crate::gui::native::with(window, |w| w.timers.retain(|t| t.0 != a[1]));
+            }
+            Done::Return(1)
+        }
+        "LoadCursorW" | "LoadIconW" | "LoadImageW" | "CreateFontW" => Done::Return(1),
+        "GetSystemMetrics" => Done::Return(match a[0] {
+            0 => 1280,
+            1 => 800,
+            _ => 0,
+        }),
+        "GetDeviceCaps" => Done::Return(if a[1] == 88 || a[1] == 90 { 96 } else { 0 }),
+        "GetKeyState" | "GetAsyncKeyState" => none,
+        "MessageBoxW" => {
+            let (text, caption) = (p.wide(a[1], 512).unwrap_or_default(), p.wide(a[2], 128).unwrap_or_default());
+            console::print_for(p.output_terminal, &alloc::format!("\n[{caption}] {text}\n"));
+            Done::Return(1)
+        }
+        _ => Done::Next,
+    }
+}

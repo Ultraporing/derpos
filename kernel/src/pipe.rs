@@ -82,7 +82,13 @@ pub fn is_filter(command: &str) -> bool {
 
 /// Runs a filter on `input`. `read` loads a file when a name is given instead of input.
 /// `tee` returns the text unchanged, its file is written by the caller through `written`.
-pub fn filter(command: &str, args: &str, input: &str, read: &mut dyn FnMut(&str) -> Result<String, &'static str>, written: &mut Option<String>) -> Result<String, String> {
+pub fn filter(
+    command: &str,
+    args: &str,
+    input: &str,
+    read: &mut dyn FnMut(&str) -> Result<String, &'static str>,
+    written: &mut Option<String>,
+) -> Result<String, String> {
     let mut flags: Vec<String> = Vec::new();
     let mut rest: Vec<String> = Vec::new();
     for w in words(args) {
@@ -92,7 +98,9 @@ pub fn filter(command: &str, args: &str, input: &str, read: &mut dyn FnMut(&str)
             rest.push(w);
         }
     }
-    let has = |f: char| flags.iter().any(|x| x.starts_with('-') && x[1..].contains(f) && !x[1..].chars().all(|c| c.is_ascii_digit()));
+    let has = |f: char| {
+        flags.iter().any(|x| x.starts_with('-') && x[1..].contains(f) && !x[1..].chars().all(|c| c.is_ascii_digit()))
+    };
     let number = flags.iter().find_map(|x| x[1..].parse::<usize>().ok());
     let mut text = String::new();
     let source: &str = match command {
@@ -168,11 +176,19 @@ pub fn filter(command: &str, args: &str, input: &str, read: &mut dyn FnMut(&str)
         }
         "wc" => {
             let words = owned_source.split_whitespace().count();
-            text = format!("{} lines, {words} words, {} bytes\n", owned_source.matches('\n').count(), crate::console::text_to_bytes(&owned_source).len());
+            text = format!(
+                "{} lines, {words} words, {} bytes\n",
+                owned_source.matches('\n').count(),
+                crate::console::text_to_bytes(&owned_source).len()
+            );
         }
         "head" | "tail" => {
             let count = number.unwrap_or(10);
-            let shown = if command == "head" { &lines[..count.min(lines.len())] } else { &lines[lines.len().saturating_sub(count)..] };
+            let shown = if command == "head" {
+                &lines[..count.min(lines.len())]
+            } else {
+                &lines[lines.len().saturating_sub(count)..]
+            };
             for l in shown {
                 text.push_str(l);
                 text.push('\n');

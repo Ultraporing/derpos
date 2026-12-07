@@ -12,7 +12,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+fn max_file() -> u64 {
+    crate::mem::file_limit()
+}
 const BAD: &str = "damaged HFS+ filesystem";
 const ROOT: u32 = 2;
 const CATALOG_ID: u32 = 4;
@@ -195,10 +197,26 @@ impl Hfs {
             let name: String = char::decode_utf16(units).map(|c| c.unwrap_or('\u{FFFD}')).collect();
             let mode = be16(data, 42)?;
             if kind == 1 {
-                out.push(Entry { name, folder: true, id: be32(data, 8)?, size: 0, mode, compressed: false, fork: Fork::default() });
+                out.push(Entry {
+                    name,
+                    folder: true,
+                    id: be32(data, 8)?,
+                    size: 0,
+                    mode,
+                    compressed: false,
+                    fork: Fork::default(),
+                });
             } else {
                 let fork = Fork::read(data, 88)?;
-                out.push(Entry { name, folder: false, id: be32(data, 8)?, size: fork.size, mode, compressed: *data.get(41).ok_or(BAD)? & 0x20 != 0, fork });
+                out.push(Entry {
+                    name,
+                    folder: false,
+                    id: be32(data, 8)?,
+                    size: fork.size,
+                    mode,
+                    compressed: *data.get(41).ok_or(BAD)? & 0x20 != 0,
+                    fork,
+                });
             }
             Ok(true)
         })?;
@@ -206,7 +224,11 @@ impl Hfs {
     }
 
     fn same(&self, a: &str, b: &str) -> bool {
-        if self.case_sensitive { a == b } else { a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase)) }
+        if self.case_sensitive {
+            a == b
+        } else {
+            a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
+        }
     }
 
     /// The entry at a path; None for the root folder.
@@ -305,10 +327,10 @@ impl FileSystem for Hfs {
         if entry.compressed {
             return Err("compressed (decmpfs) file: not supported");
         }
-        if entry.size > MAX_FILE {
+        if entry.size > max_file() {
             return Err("file too big for DerpOS (64 MiB)");
         }
-        self.data(&entry, MAX_FILE)
+        self.data(&entry, max_file())
     }
 }
 

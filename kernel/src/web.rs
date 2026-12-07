@@ -69,7 +69,11 @@ impl Url {
             None => (authority, if secure { 443 } else { 80 }),
         };
         let path = path.split('#').next().unwrap_or("/");
-        if host.is_empty() || port == 0 || path.bytes().any(|b| b <= b' ' || b == 0x7F) || host.bytes().any(|b| b <= b' ' || b == b'@') {
+        if host.is_empty()
+            || port == 0
+            || path.bytes().any(|b| b <= b' ' || b == 0x7F)
+            || host.bytes().any(|b| b <= b' ' || b == b'@')
+        {
             return Err("bad web address".into());
         }
         Ok(Url { secure, host: host.into(), port, path: path.into() })
@@ -87,7 +91,8 @@ fn dechunk(mut data: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     loop {
         let line_end = data.windows(2).position(|w| w == b"\r\n")?;
-        let size = usize::from_str_radix(core::str::from_utf8(&data[..line_end]).ok()?.split(';').next()?.trim(), 16).ok()?;
+        let size =
+            usize::from_str_radix(core::str::from_utf8(&data[..line_end]).ok()?.split(';').next()?.trim(), 16).ok()?;
         data = &data[line_end + 2..];
         if size == 0 {
             return Some(out);
@@ -100,7 +105,10 @@ fn dechunk(mut data: &[u8]) -> Option<Vec<u8>> {
 /// One GET request; the whole answer is read (at most `limit` bytes of body).
 pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
     let mut link = Link::open(url.secure, &url.host, ip, url.port)?;
-    let request = format!("GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: DerpOS\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n", url.path, url.host);
+    let request = format!(
+        "GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: DerpOS\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        url.path, url.host
+    );
     let mut raw = Vec::new();
     let mut outcome = link.send(request.as_bytes());
     while outcome.is_ok() {
@@ -123,7 +131,11 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
     };
     let head = String::from_utf8_lossy(&raw[..end]).into_owned();
     let mut lines = head.lines();
-    let status = lines.next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse::<u16>().ok()).ok_or("not a web server answer")?;
+    let status = lines
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or("not a web server answer")?;
     let (mut length, mut chunked, mut location) = (None, false, None);
     for line in lines {
         let Some((name, value)) = line.split_once(':') else { continue };

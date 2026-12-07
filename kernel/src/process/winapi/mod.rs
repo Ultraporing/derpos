@@ -1,0 +1,199 @@
+//! Windows programs (PE32+ executables, x86-64) and a small part of the Win32 API.
+//!
+//! The loader maps the image, applies the base relocations and points every import at a
+//! 16 byte stub in the program's window. A stub puts the function's number in `eax` and runs
+//! `syscall`; `Process`'s system call entry sends such a process here instead of to the
+//! Linux calls. Win32 functions are implemented on top of the Linux style file and memory
+//! calls of `process/mod.rs` (this is a child module of it). A function that is not implemented
+//! ends the program with a message naming it when the program calls it.
+
+use super::*;
+
+/// Where the import stubs lie, from the program's image base.
+pub(super) const STUBS: u64 = 0x900_0000;
+/// Stubs that are machine code (memcpy, _initterm, ...) lie after the one page of 16 byte system call stubs.
+const NATIVE: u64 = STUBS + 0x1000;
+const SLOTS: u64 = 256;
+/// A handle is the file descriptor plus this, so that no handle is 0.
+const HANDLE_BASE: u64 = 0x100;
+const INVALID_HANDLE: i64 = -1;
+/// Where the thread environment block, the process block, scratch data and thread local storage lie.
+pub(super) const WIN_AREA: u64 = BASE + 0x1_0000;
+const SCRATCH: u64 = WIN_AREA + 0x2000;
+const TLS_ARRAY: u64 = WIN_AREA + 0x3000;
+const TLS_BLOCK: u64 = WIN_AREA + 0x4000;
+const TLS_LIMIT: u64 = 0x10_0000;
+const HEAP_CHUNK: u64 = 1 << 20;
+
+/// What a Windows program's process keeps besides the common fields.
+#[derive(Default)]
+pub(super) struct State {
+    stubs: Vec<(String, u64)>,
+    slots: u64,
+    natives: u64,
+    heap_cur: u64,
+    heap_end: u64,
+    fls: u64,
+    modules: Vec<String>,
+    dlls: Vec<Dll>,
+    next_dll: u64,
+    classes: Vec<(String, u64, Option<u32>)>, // window classes: lower case name, window procedure, background
+    objects: Vec<(u8, Option<u32>)>,          // GDI brushes (1) and pens (2) with their color; None is the null object
+    quit: AtomicU64,                          // PostQuitMessage: 0 not asked, else the code plus 1
+    hives: Vec<(String, Vec<u8>)>,            // registry hive files read so far
+    hives_missing: Vec<String>,
+    keys: Vec<(usize, u32)>, // open registry keys: hive and key cell
+    init: Vec<(u64, u64)>,   // DllMain and module of the DLLs loaded with the program, in the order they start
+    dll_main: u64,           // the DllMain of the DLL that was just loaded (0: none)
+    absent: Vec<String>,     // modules that are not files (system DLLs), so that they are asked for once
+    tls_data: Vec<u8>,       // what a new thread's thread local storage starts with
+    tls_size: u64,
+    tls_slots: u64,
+}
+
+/// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
+type Fetch<'a> = Option<&'a mut dyn FnMut(&str) -> Option<Vec<u8>>>;
+
+/// A DLL loaded from a file: its name without folder and extension, where it lies and its exported functions.
+pub(super) struct Dll {
+    stem: String,
+    base: u64,
+    exports: Vec<(String, u64)>,
+}
+
+mod dll;
+mod files;
+mod gdi;
+mod native;
+mod pe;
+mod registry;
+mod runtime;
+mod tables;
+mod threads;
+mod usermem;
+mod window;
+
+use native::*;
+use tables::*;
+
+enum Done {
+    Return(u64),
+    /// Continue in user mode at this address with this stack and rcx (DllMain(module, 1, 0)).
+    Enter(u64, u64, [u64; 4]),
+    /// Return to the caller with this result after the stack was rewound to this address.
+    Unwind(u64, u64),
+    Exit(i32),
+    ThreadExit(i32),
+    /// Not a function of the group asked: the next group is tried.
+    Next,
+}
+
+/// A system call of a Windows program: `rax` is the function, the arguments are in r10 (rcx), rdx, r8 and r9.
+pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> bool {
+    let id = frame.saved[14];
+    let args = [frame.saved[5], frame.saved[11], frame.saved[7], frame.saved[6]];
+    cpu::sti();
+    let free = FREE.contains(&API.get(id as usize).copied().unwrap_or(""));
+    if !free {
+        own.lock();
+    }
+    let done = call(process, frame.rsp, id, args);
+    let unlock = || {
+        if !free {
+            own.unlock()
+        }
+    };
+    match done {
+        Done::Exit(code) | Done::ThreadExit(code) => {
+            process.thread_exit(matches!(done, Done::Exit(_)), code & 0xFF);
+            unlock();
+            cpu::cli();
+            task::exit_user();
+            true
+        }
+        Done::Enter(rip, rsp, args) => {
+            unlock();
+            cpu::cli();
+            frame.rip = rip;
+            frame.rsp = rsp;
+            frame.vector = 0x81; // not a plain syscall return: sysret would overwrite rcx
+            (frame.saved[12], frame.saved[11], frame.saved[7], frame.saved[6]) = (args[0], args[1], args[2], args[3]);
+            killed_for(Some(process), frame)
+        }
+        Done::Unwind(value, rsp) => {
+            unlock();
+            cpu::cli();
+            frame.rsp = rsp;
+            frame.saved[14] = value;
+            killed_for(Some(process), frame)
+        }
+        Done::Next => unreachable!("`call` answers every function"),
+        Done::Return(value) => {
+            unlock();
+            cpu::cli();
+            frame.saved[14] = value;
+            killed_for(Some(process), frame)
+        }
+    }
+}
+
+/// Windows of programs have handles from here (the id is added); device contexts and GDI objects have their own ranges.
+const WND_BASE: u64 = 0x200_0000;
+const DC_BASE: u64 = 0x6000_0000;
+const OBJECT_BASE: u64 = 0x7100_0000;
+
+fn a_stack(p: &mut Process, rsp: u64, n: u64) -> i32 {
+    p.stack_argument(rsp, n) as i32
+}
+
+fn window_of(handle: u64) -> Option<u32> {
+    handle.checked_sub(WND_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+}
+
+fn context_of(handle: u64) -> Option<u32> {
+    handle.checked_sub(DC_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+}
+
+/// COLORREF (0x00BBGGRR) to 0xRRGGBB.
+fn rgb(color: u32) -> u32 {
+    (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF)
+}
+
+/// System colors by index (COLOR_WINDOW and so on) as 0xRRGGBB.
+fn system_color(index: u32) -> u32 {
+    match index {
+        1 => 0x2A5A7A,
+        5 | 4 => 0xFFFFFF,
+        8 | 18 => 0x000000,
+        2 => 0x1C3F94,
+        15 | 22 | 3 => 0xC0C0C0,
+        _ => 0xE0E0E0,
+    }
+}
+
+/// The time in ticks at which a wait of `milliseconds` ends; None for INFINITE.
+fn deadline_in(milliseconds: u64) -> Option<u64> {
+    let ms = milliseconds & 0xFFFF_FFFF;
+    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + ms.min(1 << 30) * cpu::TIMER_HZ / 1000)
+}
+
+/// The groups of Win32 functions, each a file.
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 7] =
+    [runtime::call, files::call, window::call, gdi::call, threads::call, registry::call, dll::call];
+
+fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
+    if id >= UNKNOWN {
+        let name = p.win_names.get((id - UNKNOWN) as usize).cloned().unwrap_or_default();
+        console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} is not implemented\n"));
+        return Done::Exit(127);
+    }
+    let name = API.get(id as usize).copied().unwrap_or("");
+    for group in GROUPS {
+        let done = group(p, rsp, name, a);
+        if !matches!(done, Done::Next) {
+            return done;
+        }
+    }
+    console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} has no code\n"));
+    Done::Exit(127)
+}

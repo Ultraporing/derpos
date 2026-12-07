@@ -9,33 +9,34 @@ with their own installations, kernels and drivers, as close to native as possibl
 
 ## Status
 The port from C to Rust is complete; the C kernel is kept under the tag `c-reference`.
-Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
+Test with `derptool regress <build dir> <work dir> [image]`.
 
 | Part | State (tested in QEMU) |
 |---|---|
 | UEFI boot, console, serial, shell, exceptions, timer | done |
 | Secure Boot (own key, or shim with MOK) | works in QEMU; open on real PCs |
-| Own page tables and stack, heap over all RAM | done (up to 16 GiB) |
+| Own page tables and stack, heap over all RAM | done (tested up to 48 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
 | User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control) |
-| All CPU cores, kernel threads | done (up to 8 CPUs) |
+| All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
+| Device interrupts | MSI/MSI-X: NVMe and AHCI done; USB, virtio, PS/2, serial, HDA still polled, no IOAPIC |
 | PS/2 and USB keyboard and mouse | done; no hubs, hot plug, key repeat |
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write (no journaling), checked with `e2fsck` |
-| NTFS | read; overwrite, create and delete files and folders, growing allowed. CI checks the result with chkdsk. Next: bigger directories, journal |
-| APFS, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS, btrfs and HFS+ are read-only supported) |
+| NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow (index blocks are split, the index allocation is created or extended). CI checks the result with chkdsk and a B+tree checker. Next: delete in grown directories, MFT growth, journal |
+| APFS, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4; no ciphers yet |
 
 ## Next
 1. More system calls (files, memory), kernel moved to the high half so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser, text editor);
-   open: one command at a time for all terminals (background programs print to their own terminal)
+   open: built-in commands still one at a time for all terminals (programs run per terminal, side by side)
 
 ## Interop with installed operating systems
 - **Hypervisor route (main path):** DerpOS boots the installed Windows or Linux
@@ -43,7 +44,9 @@ Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
   pass-through for GPU and USB) and later shows its programs in DerpOS windows.
   Their kernels and drivers run unmodified.
 - **Per-program route:** a Linux system call layer that runs programs from an
-  installed distribution. Doing the same for Windows programs is far harder.
+  installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
+  MSVC runtime, threads, DLLs from files, registry hives read only, and windows on the desktop with
+  a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 
 ### Notes from testing on Windows

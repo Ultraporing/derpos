@@ -24,8 +24,8 @@ struct Line {
 
 #[derive(Default)]
 struct State {
-    lines: BTreeMap<u64, Line>,   // by line number
-    by_age: BTreeMap<u64, u64>,   // last use -> line number
+    lines: BTreeMap<u64, Line>, // by line number
+    by_age: BTreeMap<u64, u64>, // last use -> line number
     clock: u64,
 }
 

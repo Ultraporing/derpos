@@ -38,7 +38,8 @@ fn variable(runtime: &efi::RuntimeServices, name: &str) -> u8 {
         *to = from;
     }
     let (mut value, mut size) = (0u8, 1usize);
-    let status = (runtime.get_variable)(wide.as_ptr(), &efi::GLOBAL_VARIABLE_GUID, core::ptr::null_mut(), &mut size, &mut value);
+    let status =
+        (runtime.get_variable)(wide.as_ptr(), &efi::GLOBAL_VARIABLE_GUID, core::ptr::null_mut(), &mut size, &mut value);
     if efi::is_error(status) || size != 1 { UNKNOWN } else { value }
 }
 

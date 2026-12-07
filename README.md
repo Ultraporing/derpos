@@ -2,6 +2,9 @@
 
 [![ci](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml)
 
+**DERP** stands for **D**isk **E**xchange **R**untime **P**latform: a system that reads the disks of other
+operating systems and runs their programs.
+
 An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
 UEFI. Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
 [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -14,14 +17,14 @@ data you care about.
 
 | Desktop | Text mode |
 |---|---|
-| ![Desktop with terminal, file browser and viewer](docs/screenshots/desktop.png) | ![Shell with an ext4 volume mounted](docs/screenshots/terminal.png) |
+| ![Desktop: two terminals run a Linux sleep and a Windows program side by side, with the file browser](docs/screenshots/desktop-0.13.png) | ![Text mode: lsblk and Alpine's Linux busybox, dynamically linked](docs/screenshots/text-linux-0.13.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
 - [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none`
-- Test tools: Python 3
+- Test tools: derptool (Rust, std only; `cargo build --release --manifest-path tools/derptool/Cargo.toml`)
 
 An earlier C version of the kernel is kept under the tag `c-reference`.
 
@@ -30,7 +33,7 @@ An earlier C version of the kernel is kept under the tag `c-reference`.
 
 To attach a test disk (FAT32 and an empty Linux partition):
 
-    python -I tools\mkdisk.py disk.img
+    tools/derptool/target/release/derptool mkdisk disk.img
     kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
 Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
@@ -41,7 +44,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
-- Kernel heap over all usable RAM (tested in QEMU up to 16 GiB)
+- Kernel heap over all usable RAM (tested in QEMU up to 48 GiB)
 - Write-through block cache (16 MiB per disk) with read-ahead
 - User mode: `run` starts a static 64-bit ELF program (position independent, or linked at a fixed address
   between 0x200000 and the end of the range that `memmap` reports, normally 8 MiB) in its own
@@ -50,7 +53,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
-- Sound: Intel HD Audio driver (QEMU's `hda-duplex`); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
+- Sound: Intel HD Audio driver (QEMU's `hda-output` (also `hda-duplex`)); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
 - Network: drivers for the e1000 card QEMU emulates and for virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, stop and wait), a DHCP
   client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`, `https <[name@]host[:port]> [path]`, `trust [file]`, `fetch <url> [file]`.
   In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
@@ -83,11 +86,12 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   manual `e2fsck`. New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
 - NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created
-  where the directory index has room, files and empty folders can be deleted, and folders created (not on
+  (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
   dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
-- XFS (versions 4 and 5), btrfs (one device, subvolumes, zlib, zstd and LZO compression) and
-  HFS+/HFSX (macOS Extended) can be read, not written; checked in CI against images made by
+- XFS (versions 4 and 5; existing files can be overwritten), btrfs (one device, subvolumes, zlib, zstd and LZO compression) and
+  HFS+/HFSX (macOS Extended) can be read; of these only XFS can be written, and only to overwrite
+  existing files (`xfs_repair` and a Linux mount check the result in CI); all three are tested against images made by
   `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS, ReFS, BitLocker and LUKS are recognized and named
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
@@ -105,12 +109,13 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
-| `write <file> <text>`, `cp`, `mkdir`, `rm` | change files |
+| `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |
+| `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
 | `gui` | start the desktop (Esc returns to text mode) |
 | `cpus`, `threadtest` | CPU cores; run threads on all of them |
-| `run <file> [args]` | start a program from the mounted volume (Esc kills it) |
+| `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Esc kills it) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
@@ -119,7 +124,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or
   replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
-  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); no thread priorities; one command at a time, and it cannot
+  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); no thread priorities; one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
   be cancelled; the file browser ignores input while it runs; devices are polled
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
@@ -129,13 +134,13 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   not yet tried on a real PC
 
 ## Testing
-    python -I tools\regress.py build-rs <empty work dir> [linuxwin.img]
+    derptool regress [build dir] [work dir] [linuxwin.img]   (defaults: build-rs, .regress/<branch>; - keeps a default)
 
 Boots headless in QEMU and checks the shell, timer, selftest, DerpFS and FAT32 on AHCI, NVMe and
 USB. The optional image is a disk with an NTFS and an ext4 partition created by
 real Windows/Linux tools; it is not part of the repository.
 
-Secure Boot has its own test, `tools/sbtest.py`; see
+Secure Boot has its own test, `derptool sbtest`; see
 [docs/secureboot.md](docs/secureboot.md).
 
 ## License
@@ -146,7 +151,7 @@ data has its own license, see below.
 ## Font
 The console and desktop use GNU Unifont 18.0.02 (Basic Multilingual Plane) under the SIL
 Open Font License 1.1, see `kernel/src/unifont-LICENSE.txt`. `kernel/src/unifont.bin` is
-generated with `tools/mkunifont.py`.
+generated with `derptool mkunifont`.
 
 ## Continuous integration
 

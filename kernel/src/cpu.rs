@@ -153,7 +153,16 @@ impl Frame {
 
     /// A thread that starts in user mode.
     pub fn user(entry: u64, stack: u64) -> Frame {
-        Frame { saved: [0; 15], vector: 0, error: 0, rip: entry, cs: USER_CODE, rflags: 0x202, rsp: stack, ss: USER_DATA }
+        Frame {
+            saved: [0; 15],
+            vector: 0,
+            error: 0,
+            rip: entry,
+            cs: USER_CODE,
+            rflags: 0x202,
+            rsp: stack,
+            ss: USER_DATA,
+        }
     }
 }
 
@@ -215,11 +224,26 @@ pub fn set_fs_base(value: u64) {
     wrmsr(0xC000_0100, value);
 }
 
+/// The user GS base of the running thread (what `set_gs_base` last wrote).
+pub fn gs_base_now() -> u64 {
+    rdmsr(0xC000_0101)
+}
+
+/// The base of GS in user mode (the kernel's own is swapped in only inside `syscall_entry`).
+pub fn set_gs_base(value: u64) {
+    wrmsr(0xC000_0101, value);
+}
+
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static BOOT_APIC_ID: AtomicU32 = AtomicU32::new(0);
 static TIMER_COUNT: AtomicU32 = AtomicU32::new(0);
 static HALTING: AtomicBool = AtomicBool::new(false);
 static TSC_PER_SECOND: AtomicU64 = AtomicU64::new(0);
+
+/// TSC ticks per second (0 before calibration).
+pub fn tsc_per_second() -> u64 {
+    TSC_PER_SECOND.load(Ordering::Relaxed)
+}
 
 /// A timeout that also expires while interrupts are off (drivers hold locks).
 pub struct Deadline(u64);
@@ -258,7 +282,10 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
         let cr2: u64;
         unsafe { asm!("mov {}, cr2", out(reg) cr2) }
         crate::console::CONSOLE.force_unlock();
-        crate::console::set_color(crate::console::WHITE, if vector == 3 { crate::console::BLUE } else { crate::console::RED });
+        crate::console::set_color(
+            crate::console::WHITE,
+            if vector == 3 { crate::console::BLUE } else { crate::console::RED },
+        );
         crate::println!("\nCPU exception {vector}, error {:x}, RIP {:016x}, CR2 {cr2:016x}", frame.error, frame.rip);
         if vector != 3 {
             crate::println!("System halted.");
@@ -276,6 +303,10 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     }
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
+    }
+    if crate::irq::handles(vector) {
+        // a device: the handler runs after the EOI (edge triggered messages), and a woken thread may get the CPU
+        return if crate::irq::dispatch(vector) { crate::task::switch(pointer) } else { pointer };
     }
     if vector == TIMER_VECTOR || vector == WAKE_VECTOR {
         if from_user {
@@ -326,7 +357,8 @@ struct IdtEntry {
 // null, kernel code and data, TSS (two slots), user data and code
 const GDT_INITIAL: [u64; 7] = [0, 0x00AF9A000000FFFF, 0x00CF92000000FFFF, 0, 0, 0x00CFF2000000FFFF, 0x00AFFA000000FFFF];
 static mut GDT: [u64; 7] = GDT_INITIAL;
-static mut TSS: Tss = Tss { reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104 };
+static mut TSS: Tss =
+    Tss { reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104 };
 static mut FAULT_STACK: Stack = Stack([0; 8192]);
 static mut IDT: [IdtEntry; 256] =
     [IdtEntry { offset_low: 0, selector: 0, ist: 0, flags: 0, offset_mid: 0, offset_high: 0, zero: 0 }; 256];
@@ -400,6 +432,11 @@ fn apic_read(reg: u32) -> u32 {
         0 => rdmsr(0x800 + (reg >> 4)) as u32,
         base => unsafe { ((base + reg as u64) as *const u32).read_volatile() },
     }
+}
+
+/// The boot CPU's APIC id, where device messages are sent; None if it does not fit the 8 bits of an MSI address.
+pub fn message_destination() -> Option<u32> {
+    Some(BOOT_APIC_ID.load(Ordering::Relaxed)).filter(|&id| id < 256)
 }
 
 pub fn apic_id() -> u32 {
@@ -490,7 +527,13 @@ fn timer_start() {
 pub fn init_ap(cpu: usize) {
     // each CPU needs its own TSS, and so its own GDT and fault stack
     let tss = alloc::boxed::Box::leak(alloc::boxed::Box::new(Tss {
-        reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104,
+        reserved0: 0,
+        rsp: [0; 3],
+        reserved1: 0,
+        ist: [0; 7],
+        reserved2: 0,
+        reserved3: 0,
+        iomap_base: 104,
     }));
     let stack = alloc::boxed::Box::leak(alloc::boxed::Box::new(Stack([0; 8192])));
     tss.ist[0] = stack as *mut Stack as u64 + 8192;
@@ -500,6 +543,7 @@ pub fn init_ap(cpu: usize) {
         syscall_init(cpu, tss);
         load_idt();
     }
+    harden();
     if xsave_size() != 0 {
         enable_xsave(xsave_mask());
     }
@@ -531,6 +575,40 @@ fn enable_xsave(mask: u64) {
         asm!("mov cr4, {}", in(reg) cr4 | 1 << 18); // OSXSAVE
         asm!("xsetbv", in("ecx") 0, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
     }
+}
+
+/// Switches on what the CPU offers against attacks from user mode, on the calling CPU: write protect in
+/// supervisor mode (CR0.WP, read-only pages stay read-only for the kernel too), SMEP (the kernel never runs code
+/// from a user page: a kernel bug cannot be turned into "jump to the program's memory"). UMIP is left off on
+/// purpose: some guest programs (copy protection, runtimes) read the descriptor tables with SGDT/SIDT/SMSW and would
+/// fault. Protections must not take away what a guest program uses; they guard the kernel, not the guest's habits.
+fn harden() {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    let extended = if __cpuid(0).eax >= 7 { __cpuid_count(7, 0) } else { __cpuid(0) };
+    let has = |bit: u32, reg: u32| __cpuid(0).eax >= 7 && reg >> bit & 1 != 0;
+    let mut cr4_bits = 0u64;
+    if has(7, extended.ebx) {
+        cr4_bits |= 1 << 20; // SMEP
+    }
+    unsafe {
+        let (cr0, cr4): (u64, u64);
+        asm!("mov {}, cr0", out(reg) cr0);
+        asm!("mov cr0, {}", in(reg) cr0 | 1 << 16);
+        asm!("mov {}, cr4", out(reg) cr4);
+        asm!("mov cr4, {}", in(reg) cr4 | cr4_bits);
+    }
+}
+
+/// What `harden` achieved on the calling CPU: (CR0.WP, EFER.NXE, SMEP, UMIP, SMAP offered by the CPU).
+pub fn hardening() -> (bool, bool, bool, bool, bool) {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    let (cr0, cr4): (u64, u64);
+    unsafe {
+        asm!("mov {}, cr0", out(reg) cr0);
+        asm!("mov {}, cr4", out(reg) cr4);
+    }
+    let smap = __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx >> 20 & 1 != 0;
+    (cr0 >> 16 & 1 != 0, efer() >> 11 & 1 != 0, cr4 >> 20 & 1 != 0, cr4 >> 11 & 1 != 0, smap)
 }
 
 /// XSAVE on the boot CPU; the others follow in `init_ap`.
@@ -569,6 +647,7 @@ pub fn vector_text() -> &'static str {
 
 pub fn init(tsc_per_second: u64) {
     cli();
+    harden();
     init_vectors();
     TSC_PER_SECOND.store(tsc_per_second, Ordering::Relaxed);
     unsafe { load_tables() }

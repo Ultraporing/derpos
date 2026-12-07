@@ -1,0 +1,137 @@
+//! Reading and writing the program's memory.
+
+use super::*;
+
+impl Process {
+    pub(super) fn read_byte(&mut self, address: u64) -> Result<u8, &'static str> {
+        let physical = self.translate(address, false).ok_or("damaged PE file")?;
+        Ok(unsafe { *(physical as *const u8) })
+    }
+
+    pub(super) fn read_word16(&mut self, address: u64) -> Result<u16, &'static str> {
+        Ok(self.read_byte(address)? as u16 | (self.read_byte(address + 1)? as u16) << 8)
+    }
+
+    pub(super) fn read_dword(&mut self, address: u64) -> Result<u32, &'static str> {
+        Ok(self.read_word16(address)? as u32 | (self.read_word16(address + 2)? as u32) << 16)
+    }
+
+    pub(super) fn read_qword(&mut self, address: u64) -> Result<u64, &'static str> {
+        Ok(self.read_dword(address)? as u64 | (self.read_dword(address + 4)? as u64) << 32)
+    }
+
+    pub(super) fn write_qword(&mut self, address: u64, value: u64) -> Result<(), &'static str> {
+        self.copy_in(address, &value.to_le_bytes(), true, false)
+    }
+
+    /// A NUL terminated UTF-16 string from user memory.
+    pub(super) fn wide(&mut self, address: u64, limit: u64) -> Option<String> {
+        let mut units = Vec::new();
+        for i in 0..limit {
+            let low = self.translate(address.checked_add(i * 2)?, false)?;
+            let high = self.translate(address.checked_add(i * 2 + 1)?, false)?;
+            let unit = unsafe { (low as *const u8).read() as u16 | ((high as *const u8).read() as u16) << 8 };
+            if unit == 0 {
+                return Some(String::from_utf16_lossy(&units));
+            }
+            units.push(unit);
+        }
+        None
+    }
+
+    /// Writes `text` as UTF-16 with a NUL if it fits in `capacity` units. Returns the units written without the NUL,
+    /// or, if it did not fit, the units needed with it.
+    pub(super) fn put_wide(&mut self, address: u64, capacity: u64, text: &str) -> u64 {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let needed = units.len() as u64 + 1;
+        if address == 0 || capacity < needed || !self.accessible(address, needed * 2, true) {
+            return needed;
+        }
+        for (i, u) in units.iter().chain(core::iter::once(&0)).enumerate() {
+            unsafe { (address as *mut u16).add(i).write_unaligned(*u) }
+        }
+        needed - 1
+    }
+
+    /// A Windows path as DerpOS knows it: slashes, no drive letter.
+    pub(super) fn convert_path(path: &str) -> String {
+        let path = path.replace('\\', "/");
+        let path = path.strip_prefix("//?/").unwrap_or(&path);
+        let path = if path.as_bytes().get(1) == Some(&b':') { &path[2..] } else { path };
+        String::from(path)
+    }
+
+    pub(super) fn windows_path(&mut self, address: u64) -> Option<String> {
+        let path = self.path(address)?;
+        Some(Self::convert_path(&path))
+    }
+
+    pub(super) fn store_dword(&mut self, address: u64, value: u32) {
+        if address != 0 && self.accessible(address, 4, true) {
+            unsafe { (address as *mut u32).write_unaligned(value) }
+        }
+    }
+
+    pub(super) fn store_qword(&mut self, address: u64, value: u64) {
+        if address != 0 && self.accessible(address, 8, true) {
+            unsafe { (address as *mut u64).write_unaligned(value) }
+        }
+    }
+
+    /// The fifth and later arguments lie on the stack, after the return address and the shadow space.
+    pub(super) fn stack_argument(&mut self, rsp: u64, n: u64) -> u64 {
+        let at = rsp + 0x28 + n * 8;
+        if self.accessible(at, 8, false) { unsafe { (at as *const u64).read_unaligned() } } else { 0 }
+    }
+
+    /// Memory for the program's heap: a bump allocator over pages, nothing is reused.
+    pub(super) fn heap_alloc(&mut self, size: u64) -> u64 {
+        let need = size.max(1).div_ceil(16) * 16 + 16;
+        if self.winx.heap_cur + need > self.winx.heap_end {
+            let chunk = need.max(HEAP_CHUNK).div_ceil(PAGE) * PAGE;
+            let start = self.mmap(0, chunk, 3, 0x22, u64::MAX, 0);
+            if start < 0 {
+                return 0;
+            }
+            (self.winx.heap_cur, self.winx.heap_end) = (start as u64, start as u64 + chunk);
+        }
+        let at = self.winx.heap_cur;
+        self.winx.heap_cur += need;
+        self.store_qword(at, size); // the size lies before the block
+        at + 16
+    }
+
+    pub(super) fn peek32(&mut self, address: u64) -> u32 {
+        if address != 0 && self.accessible(address, 4, false) {
+            unsafe { (address as *const u32).read_unaligned() }
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn peek64(&mut self, address: u64) -> u64 {
+        if address != 0 && self.accessible(address, 8, false) {
+            unsafe { (address as *const u64).read_unaligned() }
+        } else {
+            0
+        }
+    }
+
+    /// Wide or narrow text of the given length (in units; -1: up to the NUL).
+    pub(super) fn text_of(&mut self, address: u64, length: i32, wide: bool) -> Option<String> {
+        if length < 0 {
+            return if wide { self.wide(address, 1024) } else { self.path(address) };
+        }
+        let length = (length as u64).min(4096);
+        let size = if wide { length * 2 } else { length };
+        if !self.accessible(address, size, false) {
+            return None;
+        }
+        Some(if wide {
+            String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(address as *const u16, length as usize) })
+        } else {
+            String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) })
+                .into_owned()
+        })
+    }
+}

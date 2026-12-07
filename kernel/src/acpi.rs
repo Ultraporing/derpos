@@ -281,11 +281,9 @@ fn parse_madt(acpi: &mut Acpi, madt: &[u8]) {
             // processor local APIC; flags bit 0 = enabled
             0 if length >= 8 && word(4) & 1 != 0 => cpu(entry[3] as u32),
             1 if length >= 12 => acpi.io_apics.push(IoApic { id: entry[2], address: word(4), gsi_base: word(8) }),
-            2 if length >= 10 => acpi.overrides.push(Override {
-                source: entry[3],
-                gsi: word(4),
-                flags: u16_at(entry, 8).unwrap_or(0),
-            }),
+            2 if length >= 10 => {
+                acpi.overrides.push(Override { source: entry[3], gsi: word(4), flags: u16_at(entry, 8).unwrap_or(0) })
+            }
             5 if length >= 12 => acpi.local_apic = u64_at(entry, 4).unwrap_or(acpi.local_apic),
             // processor local x2APIC
             9 if length >= 16 && word(8) & 1 != 0 => cpu(word(4)),
@@ -453,8 +451,13 @@ pub fn print_info() {
         println!("ACPI: no usable tables");
         return;
     };
-    println!("ACPI revision {} via {}, {} tables, {} rejected", acpi.revision,
-             if acpi.xsdt { "XSDT" } else { "RSDT" }, acpi.tables.len(), acpi.rejected);
+    println!(
+        "ACPI revision {} via {}, {} tables, {} rejected",
+        acpi.revision,
+        if acpi.xsdt { "XSDT" } else { "RSDT" },
+        acpi.tables.len(),
+        acpi.rejected
+    );
     for table in &acpi.tables {
         print!("  ");
         print_signature(table.signature);
@@ -474,8 +477,12 @@ pub fn print_info() {
     for o in &acpi.overrides {
         println!("  override: IRQ {} -> GSI {}, flags {:x}", o.source, o.gsi, o.flags);
     }
-    println!("PM1a {:x?}, PM1b {:x?}{}", acpi.pm1a, acpi.pm1b,
-             if acpi.hardware_reduced { ", hardware-reduced" } else { "" });
+    println!(
+        "PM1a {:x?}, PM1b {:x?}{}",
+        acpi.pm1a,
+        acpi.pm1b,
+        if acpi.hardware_reduced { ", hardware-reduced" } else { "" }
+    );
     match acpi.s5 {
         Some((a, b)) => println!("S5 sleep type: {a}, {b}"),
         None => println!("S5 sleep type: not found"),

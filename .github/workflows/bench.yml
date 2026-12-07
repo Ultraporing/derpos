@@ -1,0 +1,37 @@
+name: bench
+# Runs the DerpOS micro benchmarks (`bench algos`) on a GitHub runner with real CPU acceleration (KVM).
+# Not part of the normal CI: it only runs by hand (workflow_dispatch) or when the branch ci-bench-once is pushed.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci-bench-once]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install QEMU and UEFI firmware, enable KVM
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo "no /dev/kvm: the numbers will be from software emulation"
+      - name: Build
+        run: |
+          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          cargo build --release --manifest-path tools/derptool/Cargo.toml
+      - name: Run bench algos in DerpOS
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(sha_ni|pclmulqdq|avx2|avx512f|vaes|vpclmulqdq|aes|bmi2|adx|sse4_2)$' | tr '\n' ' '; echo
+          printf '#!/bin/sh\nif [ -w /dev/kvm ]; then exec qemu-system-x86_64 -accel kvm "$@"; else exec qemu-system-x86_64 "$@"; fi\n' > "$RUNNER_TEMP/qemu.sh"
+          chmod +x "$RUNNER_TEMP/qemu.sh"
+          mkdir -p "$RUNNER_TEMP/esp/EFI/BOOT"
+          cpu=host; [ -w /dev/kvm ] || cpu=max
+          QEMU="$RUNNER_TEMP/qemu.sh" tools/derptool/target/release/derptool drive --work "$RUNNER_TEMP/bench" \
+            --efi kernel/target/x86_64-unknown-uefi/release/derpos.efi --cpu "$cpu" --smp 2 \
+            'cmd:cpus' 'cmd:bench algos' 'cmd:bench algos' | tee "$RUNNER_TEMP/bench.txt"
+          { echo '```'; grep -E '^[a-z0-9]+/' "$RUNNER_TEMP/bench.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

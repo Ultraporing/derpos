@@ -1,0 +1,37 @@
+//! sound
+
+use super::*;
+
+pub fn g_sound(r: &mut R) {
+    // the HDA card records into a WAV file; the pitch and length are measured
+    let sound_boot = |r: &R, steps: Vec<Step>| -> (Outs, Option<(f64, f64, i32)>) {
+        let wav = r.work.join("out.wav");
+        let _ = fs::remove_file(&wav);
+        let mut extra = sv![
+            "-audiodev",
+            format!("wav,id=snd0,path={}", wav.display()),
+            "-device",
+            "intel-hda",
+            "-device",
+            "hda-output,audiodev=snd0"
+        ];
+        extra.extend(r.u());
+        let o = r.boot(extra, steps);
+        let m = if wav.exists() { measure(&wav) } else { None };
+        (o, m)
+    };
+    let fmt = |m: &Option<(f64, f64, i32)>| m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or_default();
+    let (o, m) = sound_boot(r, steps!["sound", "beep 1000 300", "beep 5 5"]);
+    r.check("sound card found", o[0].contains("HDA codec") && o[0].contains("output"));
+    r.check(
+        &format!("beep: 1000 Hz for 0.3 s{}", fmt(&m)),
+        m.map(|m| (m.0 - 1000.0).abs() < 60.0 && (m.1 - 0.3).abs() < 0.08 && m.2 > 6000).unwrap_or(false),
+    );
+    r.check("bad beep arguments are reported", o[2].contains("usage: beep"));
+    let (o, m) = sound_boot(r, steps!["mount d0p1", "play tone.wav", "play missing.wav"]);
+    r.check(
+        &format!("play: WAV file (22.05 kHz mono) at 800 Hz for 0.4 s{}", fmt(&m)),
+        m.map(|m| (m.0 - 800.0).abs() < 60.0 && (m.1 - 0.4).abs() < 0.1).unwrap_or(false),
+    );
+    r.check("missing sound file is reported", o[2].contains("play: "));
+}

@@ -43,6 +43,79 @@ impl Function {
     }
 }
 
+impl Function {
+    /// The configuration space offset of the capability `id`, if the device has it.
+    pub fn capability(self, id: u8) -> Option<u32> {
+        if self.read(4) >> 16 & 0x10 == 0 {
+            return None; // no capability list
+        }
+        let mut at = self.read(0x34) & 0xFC;
+        for _ in 0..48 {
+            if at < 0x40 {
+                return None;
+            }
+            let header = self.read(at);
+            if header & 0xFF == id as u32 {
+                return Some(at);
+            }
+            at = header >> 8 & 0xFC;
+        }
+        None
+    }
+
+    /// Routes the device's interrupt to `handler` through MSI-X or MSI (one message, vector 0 of the device) and
+    /// turns the pin interrupt off. Returns the vector, or None if the device cannot send messages.
+    pub fn message_interrupt(self, handler: crate::irq::Handler, data: u64) -> Option<u32> {
+        let destination = crate::cpu::message_destination()?;
+        let address = 0xFEE0_0000 | destination << 12;
+        let msix = self.capability(0x11);
+        let msi = self.capability(0x05);
+        if msix.is_none() && msi.is_none() {
+            return None;
+        }
+        let vector = crate::irq::register(handler, data)?;
+        if let Some(cap) = msix {
+            // the table lies in a memory BAR
+            let table = self.read(cap + 4);
+            let bar = 0x10 + (table & 7) * 4;
+            let low = self.read(bar);
+            if low & 1 == 0 && table & 7 < 6 {
+                let high = if low >> 1 & 3 == 2 { self.read(bar + 4) as u64 } else { 0 };
+                let base = (high << 32 | (low & !0xF) as u64) + (table & !7) as u64;
+                let entry = base as *mut u32;
+                let control = self.read(cap);
+                unsafe {
+                    // mask the function while the table is written
+                    self.write(cap, control | 1 << 30);
+                    entry.add(3).write_volatile(1); // vector masked
+                    entry.write_volatile(address);
+                    entry.add(1).write_volatile(0);
+                    entry.add(2).write_volatile(vector);
+                    entry.add(3).write_volatile(0);
+                }
+                // enable (bit 31 of the dword at the capability), unmask the function (bit 30)
+                self.write(cap, (self.read(cap) & !(1 << 30)) | 1 << 31);
+                self.write(4, self.read(4) & 0xFFFF | 1 << 10); // no pin interrupts
+                return Some(vector);
+            }
+        }
+        let cap = msi?;
+        let control = self.read(cap) >> 16;
+        let wide = control & 0x80 != 0;
+        self.write(cap + 4, address);
+        if wide {
+            self.write(cap + 8, 0);
+            self.write(cap + 12, vector);
+        } else {
+            self.write(cap + 8, vector);
+        }
+        // enable, one message (clear the multiple message enable bits)
+        self.write(cap, (self.read(cap) & !(0x7 << 20)) | 1 << 16);
+        self.write(4, self.read(4) & 0xFFFF | 1 << 10);
+        Some(vector)
+    }
+}
+
 pub fn for_each(mut visit: impl FnMut(Function)) {
     for bus in 0..256u32 {
         for device in 0..32u32 {
@@ -64,7 +137,14 @@ pub fn for_each(mut visit: impl FnMut(Function)) {
 pub fn list() {
     for_each(|f| {
         let id = f.read(0);
-        println!("{}:{}.{}  {:x}:{:x}  class {:x}", f.0 >> 16 & 0xFF, f.0 >> 11 & 31, f.0 >> 8 & 7,
-                 id & 0xFFFF, id >> 16, f.class());
+        println!(
+            "{}:{}.{}  {:x}:{:x}  class {:x}",
+            f.0 >> 16 & 0xFF,
+            f.0 >> 11 & 31,
+            f.0 >> 8 & 7,
+            id & 0xFFFF,
+            id >> 16,
+            f.class()
+        );
     });
 }

@@ -174,4 +174,4 @@ each: `key[16]`, `u64 child block`, `u64 child generation`.
 - All three bitmaps (the working copy plus the two areas) are kept in memory,
   each about 32 KiB per GiB.
 - The kernel's `mkfs` does not change the GPT type.
-  `tools/mkderpfs.py format --set-type` does.
+  `derptool mkderpfs format --set-type` does.

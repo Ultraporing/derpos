@@ -1,0 +1,166 @@
+//! Threads and futexes.
+
+use super::*;
+
+impl Process {
+    /// Lets the other threads of the program run for a moment.
+    pub(super) fn sleep_unlocked(&self, key: usize) {
+        self.own.unlock();
+        task::wait(key, 1);
+        self.own.lock();
+    }
+
+    /// Wakes up to `count` threads waiting at `address`.
+    pub(super) fn futex_wake(&self, address: u64, count: u64) -> i64 {
+        let mut woken = 0;
+        for waiter in FUTEX.lock().iter_mut().filter(|w| w.process == self.id && w.address == address && !w.woken) {
+            if woken >= count {
+                break;
+            }
+            waiter.woken = true;
+            woken += 1;
+        }
+        if woken > 0 {
+            task::wake(address as usize);
+        }
+        woken as i64
+    }
+
+    /// futex wait: sleeps while the word at `address` still has the value `expected`.
+    /// `timeout` is a user pointer to a timespec or 0; `absolute` says what it means.
+    pub(super) fn futex_wait(
+        &mut self,
+        address: u64,
+        expected: u64,
+        timeout: u64,
+        absolute: bool,
+        realtime: bool,
+    ) -> i64 {
+        if address % 4 != 0 || !self.accessible(address, 4, false) {
+            return EFAULT;
+        }
+        if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+            return EAGAIN;
+        }
+        let mut deadline = None;
+        if timeout != 0 {
+            if !self.accessible(timeout, 16, false) {
+                return EFAULT;
+            }
+            let [seconds, nanoseconds] = unsafe { (timeout as *const [u64; 2]).read_unaligned() };
+            let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ)
+                + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+            deadline = Some(if !absolute {
+                cpu::ticks() + ticks
+            } else if realtime {
+                cpu::ticks() + ticks.saturating_sub(crate::clock::unix_time().saturating_mul(cpu::TIMER_HZ))
+            } else {
+                ticks
+            });
+        }
+        self.futex_wait_until(address, expected, deadline)
+    }
+
+    /// The waiting of `futex_wait`; `deadline` is a time in ticks.
+    pub(super) fn futex_wait_until(&mut self, address: u64, expected: u64, deadline: Option<u64>) -> i64 {
+        if address % 4 != 0 || !self.accessible(address, 4, false) {
+            return EFAULT;
+        }
+        if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+            return EAGAIN;
+        }
+        static TICKET: AtomicU32 = AtomicU32::new(1);
+        let ticket = TICKET.fetch_add(1, Ordering::Relaxed) as u64;
+        FUTEX.lock().push(Waiter { process: self.id, address, ticket, woken: false });
+        let mut spins = 0;
+        let result = loop {
+            if spins < 50 {
+                spins += 1;
+                task::yield_now();
+            } else {
+                task::wait(address as usize, 1);
+            }
+            if FUTEX.lock().iter().any(|w| w.ticket == ticket && w.woken) {
+                break 0;
+            }
+            if self.interrupted() {
+                break EINTR;
+            }
+            if deadline.is_some_and(|d| cpu::ticks() >= d) {
+                break ETIMEDOUT;
+            }
+        };
+        FUTEX.lock().retain(|w| w.ticket != ticket);
+        result
+    }
+
+    /// The running thread ends. The last one decides the exit code; exit_group ends all.
+    pub(super) fn thread_exit(&mut self, group: bool, code: i32) {
+        let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
+        if last {
+            crate::gui::native::close_all(self.id as u32);
+            // the other end of a pipe must see the close
+            self.files.clear();
+            self.stdio = [None, None, None];
+        }
+        if group || (last && !self.own.exiting.load(Ordering::Acquire)) {
+            self.own.exit_code.store(code, Ordering::Release);
+        }
+        if group {
+            self.own.exiting.store(true, Ordering::Release);
+        }
+        if last {
+            task::wake(key(&self.shared.family)); // wait4
+        }
+        // a thread that waits for this one (pthread_join) listens here
+        let address = task::clear_tid();
+        if address != 0 && self.accessible(address, 4, true) {
+            unsafe { (address as *mut u32).write_volatile(0) }
+            self.futex_wake(address, u64::MAX);
+        }
+    }
+
+    /// clone for a new thread of this program.
+    pub(super) fn spawn_thread(
+        &mut self,
+        frame: &Frame,
+        flags: u64,
+        stack: u64,
+        parent_tid: u64,
+        child_tid: u64,
+        tls: u64,
+    ) -> i64 {
+        const NEEDED: u64 = 0x100 | 0x10000; // CLONE_VM | CLONE_THREAD: no fork yet
+        if flags & NEEDED != NEEDED {
+            return ENOSYS;
+        }
+        if !(BASE..END).contains(&stack) {
+            return EINVAL;
+        }
+        if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
+            return EAGAIN;
+        }
+        let tls = if flags & 0x80000 != 0 { tls } else { task::fs_base() };
+        let clear = if flags & 0x200000 != 0 { child_tid } else { 0 };
+        let pointer = self as *mut Process as usize;
+        let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);
+        self.own.live.fetch_add(1, Ordering::AcqRel);
+        self.own.threads.lock().push(handle);
+        for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
+            if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {
+                unsafe { (address as *mut u32).write_volatile(tid) }
+            }
+        }
+        tid as i64
+    }
+}
+
+/// Threads waiting in `futex`.
+struct Waiter {
+    process: u32,
+    address: u64,
+    ticket: u64,
+    woken: bool,
+}
+
+static FUTEX: Lock<Vec<Waiter>> = Lock::new(Vec::new());

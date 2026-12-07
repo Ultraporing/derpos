@@ -1,13 +1,16 @@
 //! Shell commands for disks and files.
 
+mod range;
+mod write;
+
 use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{btrfs, console, hfsplus, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, xfs};
+use crate::{btrfs, console, derpfs, exfat, ext4, fat32, hfsplus, ntfs, pci, print, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
@@ -52,7 +55,8 @@ impl Files {
 
     /// (name for `mount`, description) of every volume.
     pub fn volume_list(&self) -> Vec<(String, String)> {
-        self.volumes.iter()
+        self.volumes
+            .iter()
             .map(|v| {
                 let name = format!("d{}p{}", v.disk, v.number);
                 let text = format!("{name}  {} MiB  {}", v.sectors / 2048, v.kind);
@@ -92,6 +96,39 @@ impl Files {
             },
             ok => ok,
         }
+    }
+
+    /// Size and kind of a path (symbolic links followed), without reading the file.
+    pub fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let path = self.absolute(path);
+        match self.fs()?.stat(&path) {
+            Err(e) => match self.resolve(&path)? {
+                resolved if resolved != path => self.fs()?.stat(&resolved),
+                _ => Err(e),
+            },
+            ok => ok,
+        }
+    }
+
+    /// Reads up to `out.len()` bytes at `offset` (symbolic links followed); how many were read.
+    pub fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let path = self.absolute(path);
+        let path = self.resolve(&path)?;
+        self.fs()?.read_at(&path, offset, out)
+    }
+
+    /// Writes at `offset`, growing the file if needed.
+    pub fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        let path = self.absolute(path);
+        let path = self.resolve(&path)?;
+        self.fs()?.write_at(&path, offset, data)
+    }
+
+    /// Cuts or extends a file.
+    pub fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        let path = self.absolute(path);
+        let path = self.resolve(&path)?;
+        self.fs()?.set_len(&path, len)
     }
 
     /// Follows symbolic links in an absolute path; the path itself if there are none
@@ -201,7 +238,9 @@ impl Files {
 
     pub fn exists(&mut self, path: &str) -> bool {
         let path = self.absolute(path);
-        self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
+        self.fs().is_ok_and(|fs| fs.stat(&path).is_ok())
+            || self.is_dir(&path)
+            || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
     }
 
     fn is_dir(&mut self, path: &str) -> bool {
@@ -234,7 +273,13 @@ impl Files {
             match entry.kind {
                 Kind::Directory => {
                     *folders += 1;
-                    self.measure(&format!("{}/{}", path.trim_end_matches('/'), entry.name), bytes, files, folders, depth + 1)?;
+                    self.measure(
+                        &format!("{}/{}", path.trim_end_matches('/'), entry.name),
+                        bytes,
+                        files,
+                        folders,
+                        depth + 1,
+                    )?;
                 }
                 Kind::File => {
                     *files += 1;
@@ -252,7 +297,10 @@ impl Files {
             self.fs()?.mkdir(to)?;
         }
         for entry in self.list_dir(from)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
-            let (source, target) = (format!("{}/{}", from.trim_end_matches('/'), entry.name), format!("{}/{}", to.trim_end_matches('/'), entry.name));
+            let (source, target) = (
+                format!("{}/{}", from.trim_end_matches('/'), entry.name),
+                format!("{}/{}", to.trim_end_matches('/'), entry.name),
+            );
             match entry.kind {
                 Kind::Directory => self.copy_tree(&source, &target)?,
                 Kind::File => {
@@ -366,11 +414,12 @@ impl Files {
             "pwd" => println!("{}", self.cwd),
             "find" => {
                 let first = word(&mut args);
-                let (start, pattern) = if first.starts_with('/') || first == "." || first == ".." || self.is_dir(&self.absolute(first)) {
-                    (self.absolute(first), word(&mut args).to_lowercase())
-                } else {
-                    (self.cwd.clone(), first.to_lowercase())
-                };
+                let (start, pattern) =
+                    if first.starts_with('/') || first == "." || first == ".." || self.is_dir(&self.absolute(first)) {
+                        (self.absolute(first), word(&mut args).to_lowercase())
+                    } else {
+                        (self.cwd.clone(), first.to_lowercase())
+                    };
                 let mut found = 0;
                 self.find(&start, &pattern, &mut found, 0)?;
                 println!("{found} found");
@@ -386,12 +435,37 @@ impl Files {
                 let count = word(&mut args).parse::<usize>().unwrap_or(256).min(4096);
                 let data = self.read_abs(&path)?;
                 for (n, row) in data.iter().take(count).copied().collect::<Vec<u8>>().chunks(16).enumerate() {
-                    let hex: String = (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
-                    let text: String = row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
+                    let hex: String =
+                        (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
+                    let text: String =
+                        row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
                     println!("{:08x}  {hex} {text}", n * 16);
                 }
                 if data.len() > count {
                     println!("... {} bytes in all", data.len());
+                }
+            }
+            // reg <hive file> [key]: a Windows registry hive (SOFTWARE, SYSTEM, NTUSER.DAT or `reg save`), read only
+            "reg" => {
+                let path = self.absolute(word(&mut args));
+                let key_path = word(&mut args);
+                let data = self.read_abs(&path)?;
+                let hive = crate::registry::Hive::new(&data).ok_or("not a registry hive")?;
+                let key = hive.find(&key_path).ok_or("no such key")?;
+                println!(
+                    "[{}]",
+                    if key_path.is_empty() {
+                        hive.key_name(key).unwrap_or_default()
+                    } else {
+                        String::from(key_path.trim_matches(['\\', '/']))
+                    }
+                );
+                for value in hive.values(key) {
+                    let name = if value.name.is_empty() { "(Default)" } else { &value.name };
+                    println!("  {name} = {}", crate::registry::describe(value.kind, &value.data));
+                }
+                for (name, _) in hive.subkeys(key) {
+                    println!("  [{name}]");
                 }
             }
             "cmp" => {
@@ -399,7 +473,11 @@ impl Files {
                 let (da, db) = (self.read_abs(&a)?, self.read_abs(&b)?);
                 match da.iter().zip(&db).position(|(x, y)| x != y) {
                     Some(at) => println!("differ at byte {at}: {:02x} and {:02x}", da[at], db[at]),
-                    None if da.len() != db.len() => println!("one file ends after {} bytes, the other has {}", da.len().min(db.len()), da.len().max(db.len())),
+                    None if da.len() != db.len() => println!(
+                        "one file ends after {} bytes, the other has {}",
+                        da.len().min(db.len()),
+                        da.len().max(db.len())
+                    ),
                     None => println!("identical, {} bytes", da.len()),
                 }
             }
@@ -409,9 +487,41 @@ impl Files {
                     let entries = self.list_dir(&path)?.into_iter().filter(|e| e.name != "." && e.name != "..").count();
                     println!("{path}: folder, {entries} entries");
                 } else {
-                    let data = self.read_abs(&path)?;
-                    println!("{path}: file, {} bytes", data.len());
+                    let size = self.stat(&path)?.size;
+                    println!("{path}: file, {size} bytes");
                 }
+            }
+            // peek <file> <offset> [length]: a hex dump of a range, without reading the whole file
+            "peek" => {
+                let path = word(&mut args).to_string();
+                let offset: u64 = word(&mut args).parse().map_err(|_| "usage: peek <file> <offset> [length]")?;
+                let length: usize = match word(&mut args) {
+                    "" => 64,
+                    n => n.parse().map_err(|_| "usage: peek <file> <offset> [length]")?,
+                };
+                let mut buffer = alloc::vec![0u8; length.min(4096)];
+                let n = self.read_at(&path, offset, &mut buffer)?;
+                for (i, row) in buffer[..n].chunks(16).enumerate() {
+                    let hex: String = row.iter().map(|b| format!("{b:02x} ")).collect();
+                    let text: String =
+                        row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
+                    println!("{:08x}  {hex:<48} {text}", offset + (i * 16) as u64);
+                }
+                println!("{n} bytes");
+            }
+            // poke <file> <offset> <text>: writes text at a position inside the file
+            "poke" => {
+                let path = word(&mut args).to_string();
+                if let Some(offset) = range::number_arg(&mut args, "offset", "usage: poke <file> <offset> <text>") {
+                    self.write_at(&path, offset, args.as_bytes())?;
+                    println!("wrote {} bytes at {offset}", args.len());
+                }
+            }
+            "truncate" => {
+                let path = word(&mut args).to_string();
+                let len: u64 = word(&mut args).parse().map_err(|_| "usage: truncate <file> <length>")?;
+                self.set_len(&path, len)?;
+                println!("{path} is now {len} bytes");
             }
             "cd" => {
                 let path = self.absolute(word(&mut args));
@@ -460,15 +570,8 @@ impl Files {
                 }
                 println!("  {path}");
             }
-            "write" => {
-                let name = word(&mut args);
-                if name.is_empty() {
-                    println!("usage: write <file> <text>");
-                } else {
-                    let path = self.absolute(name);
-                    self.fs()?.write_file(&path, format!("{args}\n").as_bytes())?;
-                }
-            }
+            "write" => self.write_command(args)?,
+            "cut" => self.cut_command(args),
             "cp" | "mv" => {
                 let mut first = word(&mut args);
                 let recursive = command == "cp" && first == "-r";
@@ -537,7 +640,11 @@ impl Files {
                 let data = self.read_abs(&path)?;
                 let text = String::from_utf8_lossy(&data);
                 let lines: Vec<&str> = text.lines().collect();
-                let shown = if command == "head" { &lines[..count.min(lines.len())] } else { &lines[lines.len().saturating_sub(count)..] };
+                let shown = if command == "head" {
+                    &lines[..count.min(lines.len())]
+                } else {
+                    &lines[lines.len().saturating_sub(count)..]
+                };
                 for line in shown {
                     println!("{}", line.chars().filter(|c| !c.is_control()).collect::<String>());
                 }

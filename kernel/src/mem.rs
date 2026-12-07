@@ -115,11 +115,30 @@ static MAP: Lock<Vec<(u32, u64, u64)>> = Lock::new(Vec::new());
 
 /// The firmware's memory map from boot, one line per region, for `memmap`.
 pub fn map_lines() -> Vec<alloc::string::String> {
-    let names = ["reserved", "loader code", "loader data", "boot code", "boot data", "runtime code", "runtime data", "free", "unusable", "ACPI", "ACPI NVS", "MMIO", "MMIO ports", "PAL"];
+    let names = [
+        "reserved",
+        "loader code",
+        "loader data",
+        "boot code",
+        "boot data",
+        "runtime code",
+        "runtime data",
+        "free",
+        "unusable",
+        "ACPI",
+        "ACPI NVS",
+        "MMIO",
+        "MMIO ports",
+        "PAL",
+    ];
     MAP.lock()
         .iter()
         .map(|&(kind, start, pages)| {
-            alloc::format!("{start:#012x} {:>8} KiB  {}", pages * 4, names.get(kind as usize).copied().unwrap_or("other"))
+            alloc::format!(
+                "{start:#012x} {:>8} KiB  {}",
+                pages * 4,
+                names.get(kind as usize).copied().unwrap_or("other")
+            )
         })
         .collect()
 }
@@ -168,7 +187,11 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
         let end = d.physical_start as usize + d.pages as usize * 4096;
         // without the range that non-PIE programs use
         let (low_start, low_end) = (LOW_START as usize, self::low_end() as usize);
-        let pieces = if low_reserved() { [(start, end.min(low_start)), (start.max(low_end), end)] } else { [(start, end), (0, 0)] };
+        let pieces = if low_reserved() {
+            [(start, end.min(low_start)), (start.max(low_end), end)]
+        } else {
+            [(start, end), (0, 0)]
+        };
         for (start, end) in pieces {
             if end > start {
                 let len = end - start;
@@ -200,6 +223,12 @@ pub fn reclaim_boot_services(map: &[u8], descriptor_size: usize) {
     }
     *MAP.lock() = regions;
     add_regions(map, descriptor_size, &[BOOT_SERVICES_CODE, BOOT_SERVICES_DATA]);
+}
+
+/// The biggest file a driver reads whole: a quarter of the memory, between 32 and 512 MiB (a Windows registry hive
+/// is up to some hundred MiB, a VM disk is not read whole).
+pub fn file_limit() -> u64 {
+    ((stats().1 / 4) as u64).clamp(32 << 20, 512 << 20)
 }
 
 /// (free bytes, total bytes)

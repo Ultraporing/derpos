@@ -90,7 +90,8 @@ fn parse_time(tag: u8, text: &[u8]) -> Option<u64> {
     if *rest.last()? != b'Z' {
         return None;
     }
-    let (month, day, hour, minute, second) = (digits(&rest[0..2])?, digits(&rest[2..4])?, digits(&rest[4..6])?, digits(&rest[6..8])?, digits(&rest[8..10])?);
+    let (month, day, hour, minute, second) =
+        (digits(&rest[0..2])?, digits(&rest[2..4])?, digits(&rest[4..6])?, digits(&rest[6..8])?, digits(&rest[8..10])?);
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
         return None;
     }
@@ -231,7 +232,9 @@ impl<'a> Certificate<'a> {
             (Scheme::Pkcs1(hash), Key::Rsa { modulus, exponent }) => {
                 rsa::verify_pkcs1(modulus, exponent, hash.prefix(), &hash.digest(self.tbs), self.signature)
             }
-            (Scheme::Ecdsa(hash), Key::Ec { curve, point }) => ecdsa::verify(curve, point, &hash.digest(self.tbs), self.signature),
+            (Scheme::Ecdsa(hash), Key::Ec { curve, point }) => {
+                ecdsa::verify(curve, point, &hash.digest(self.tbs), self.signature)
+            }
             _ => false,
         }
     }
@@ -263,7 +266,8 @@ impl<'a> Certificate<'a> {
 /// authority) or when it was issued by one; what follows it in the chain is
 /// then not needed.
 pub fn verify_chain(chain: &[&[u8]], host: &str, now: u64, roots: &[&[u8]]) -> Result<(), &'static str> {
-    let certificates: Vec<Certificate> = chain.iter().map(|c| Certificate::parse(c)).collect::<Option<_>>().ok_or("damaged certificate")?;
+    let certificates: Vec<Certificate> =
+        chain.iter().map(|c| Certificate::parse(c)).collect::<Option<_>>().ok_or("damaged certificate")?;
     if certificates.is_empty() {
         return Err("no certificate");
     }
@@ -276,10 +280,14 @@ pub fn verify_chain(chain: &[&[u8]], host: &str, now: u64, roots: &[&[u8]]) -> R
     if certificates.iter().any(|c| !c.valid_at(now)) {
         return Err("certificate expired or not yet valid");
     }
-    let anchors: Vec<Certificate> = roots.iter().filter_map(|r| Certificate::parse(r)).filter(|a| a.valid_at(now)).collect();
+    let anchors: Vec<Certificate> =
+        roots.iter().filter_map(|r| Certificate::parse(r)).filter(|a| a.valid_at(now)).collect();
     for (k, certificate) in certificates.iter().enumerate() {
         for anchor in &anchors {
-            if certificate.subject == anchor.subject && certificate.key == anchor.key && certificate.key != Key::Unsupported {
+            if certificate.subject == anchor.subject
+                && certificate.key == anchor.key
+                && certificate.key != Key::Unsupported
+            {
                 return Ok(());
             }
             if certificate.issuer == anchor.subject && anchor.may_sign_certificates() && certificate.signed_by(anchor) {

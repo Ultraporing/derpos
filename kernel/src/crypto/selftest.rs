@@ -81,21 +81,51 @@ fn run_checksums() -> Vec<(&'static str, bool)> {
         ("xxh32", lz4::xxh32(b"") == 0x02CC_5D05),
         ("sha256 empty", is_hex(&sha256(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")),
         ("sha256 abc", is_hex(&sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")),
-        ("sha256 two blocks", is_hex(&sha256(TWO_BLOCKS), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")),
-        ("sha256 million a", is_hex(&sha256(&million), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")),
-        ("sha512 empty", is_hex(&sha512(b""), "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e")),
-        ("sha512 abc", is_hex(&sha512(b"abc"), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")),
-        ("sha512 million a", is_hex(&sha512(&million), "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b")),
+        (
+            "sha256 two blocks",
+            is_hex(&sha256(TWO_BLOCKS), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+        ),
+        (
+            "sha256 million a",
+            is_hex(&sha256(&million), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+        ),
+        (
+            "sha512 empty",
+            is_hex(
+                &sha512(b""),
+                "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+            )
+        ),
+        (
+            "sha512 abc",
+            is_hex(
+                &sha512(b"abc"),
+                "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+            )
+        ),
+        (
+            "sha512 million a",
+            is_hex(
+                &sha512(&million),
+                "e718483d0ce769644e2e42c7bc15b4638e1f98b13b2044285632a803afa973ebde0ff244877ea60a4cb0432ce577c31beb009c5c2c49aa2e4eadb217ad8cc09b"
+            )
+        ),
         ("hmac-sha256", is_hex(&tag, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")),
         ("hmac verify", mac.clone().verify(&tag) && !mac.clone().verify(&tag[..31]) && !mac.verify(&[0; 32])),
         ("deflate", ok(inflate(RAW, n)) && ok(inflate(FIXED, n))),
         ("zlib dynamic", zlib_decompress(DYNAMIC, 400).is_ok_and(|d| is_hex(&sha256(&d), DYNAMIC_SHA256))),
         ("gzip", ok(gzip_decompress(GZIP, n))),
         ("inflate limit", inflate(RAW, n - 1).is_err() && gzip_decompress(GZIP, n - 1).is_err()),
-        ("inflate damaged", damaged(RAW, inflate) && damaged(DYNAMIC, zlib_decompress) && damaged(GZIP, gzip_decompress)),
+        (
+            "inflate damaged",
+            damaged(RAW, inflate) && damaged(DYNAMIC, zlib_decompress) && damaged(GZIP, gzip_decompress)
+        ),
         ("lz4 block", ok(lz4::decompress_block(LZ4_BLOCK, n))),
         ("lz4 frame", ok(lz4::decompress_frame(LZ4_FRAME, n))),
-        ("lz4 limit", lz4::decompress_block(LZ4_BLOCK, n - 1).is_err() && lz4::decompress_frame(LZ4_FRAME, n - 1).is_err()),
+        (
+            "lz4 limit",
+            lz4::decompress_block(LZ4_BLOCK, n - 1).is_err() && lz4::decompress_frame(LZ4_FRAME, n - 1).is_err()
+        ),
         // A truncated raw block can still be a valid shorter one.
         ("lz4 damaged", {
             damaged(LZ4_BLOCK, lz4::decompress_block);

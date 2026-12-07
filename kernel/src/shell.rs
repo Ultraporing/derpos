@@ -1,13 +1,16 @@
 //! The interactive shell. Input comes from a keyboard or COM1.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cache, clock, hda, net, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
-use crate::sync::Mutex;
-use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU64, Ordering};
 use crate::files::Files;
+use crate::sync::Mutex;
+use crate::{
+    acpi, cache, clock, cpu, crypto, efi, gui, hda, keyboard, mem, net, print, println, process, serial, task, text,
+    usb,
+};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 fn read_char(files: &mut Files) -> char {
     loop {
@@ -98,7 +101,8 @@ fn memtest() -> bool {
 }
 
 fn selftest() {
-    let results = crypto::selftest::run();
+    let mut results = crypto::selftest::run();
+    results.extend(crate::hw::selftest());
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -170,7 +174,8 @@ fn http(args: &str, secure: bool) {
     let name = name.unwrap_or(host);
     let result = net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
         let mut link = Link::open(secure, name, ip, port)?;
-        let request = alloc::format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
+        let request =
+            alloc::format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
         let mut outcome = link.send(request.as_bytes());
         let mut answer = Vec::new();
         while outcome.is_ok() && answer.len() < 256 * 1024 {
@@ -214,25 +219,28 @@ fn two_connections(args: &str) {
         Some((h, p)) => (h, p.parse().unwrap_or(80)),
         None => (target, 80),
     };
-    let result: Result<(usize, usize), String> = net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
-        let a = net::tcp_connect(ip, port)?;
-        let b = net::tcp_connect(ip, port)?;
-        let request = alloc::format!("GET {path} HTTP/1.0
+    let result: Result<(usize, usize), String> =
+        net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
+            let a = net::tcp_connect(ip, port)?;
+            let b = net::tcp_connect(ip, port)?;
+            let request = alloc::format!(
+                "GET {path} HTTP/1.0
 Host: {host}
 Connection: close
 
-");
-        net::tcp_send(a, request.as_bytes())?;
-        net::tcp_send(b, request.as_bytes())?;
-        let (mut na, mut nb) = (0, 0);
-        for (socket, total) in [(b, &mut nb), (a, &mut na)] {
-            while let Some(data) = net::tcp_receive(socket, 5000)? {
-                *total += data.len();
+"
+            );
+            net::tcp_send(a, request.as_bytes())?;
+            net::tcp_send(b, request.as_bytes())?;
+            let (mut na, mut nb) = (0, 0);
+            for (socket, total) in [(b, &mut nb), (a, &mut na)] {
+                while let Some(data) = net::tcp_receive(socket, 5000)? {
+                    *total += data.len();
+                }
+                net::tcp_close(socket);
             }
-            net::tcp_close(socket);
-        }
-        Ok((na, nb))
-    });
+            Ok((na, nb))
+        });
     match result {
         Ok((a, b)) => println!("two connections: {a} and {b} bytes"),
         Err(e) => println!("twoconn: {e}"),
@@ -249,7 +257,16 @@ fn fetch(args: &str, files: &mut Files) {
     let name = match words.next() {
         Some(n) => String::from(n),
         None => {
-            let last = address.split('#').next().unwrap_or("").split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("");
+            let last = address
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split('?')
+                .next()
+                .unwrap_or("")
+                .rsplit('/')
+                .next()
+                .unwrap_or("");
             if last.is_empty() || last.contains(':') { String::from("index.html") } else { String::from(last) }
         }
     };
@@ -302,6 +319,16 @@ fn serve_request(files: &mut Files, request: process::Request) -> process::Respo
         process::Request::Remove(path) => files.remove_entry(&path).map(|()| Vec::new()),
         process::Request::Mkdir(path) => files.make_dir(&path).map(|()| Vec::new()),
         process::Request::Rename(from, to) => files.move_any(&from, &to).map(|()| Vec::new()),
+        process::Request::Stat(path) => files.stat(&path).map(|e| e.size.to_le_bytes().to_vec()),
+        process::Request::ReadAt(path, offset, length) => {
+            let mut buffer = alloc::vec![0u8; length];
+            files.read_at(&path, offset, &mut buffer).map(|n| {
+                buffer.truncate(n);
+                buffer
+            })
+        }
+        process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
+        process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
     }
 }
 
@@ -361,6 +388,12 @@ reboot    restart the machine
 shutdown  power off
 secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
+irq       device interrupts per vector
+security  which CPU protections are on
+bench     bench [-n N] <command>: time a command; bench list | bench algos [filter]: micro benchmarks
+peek      peek <file> <offset> [length]: hex dump of a range
+poke      poke <file> <offset> <text>: write text inside a file
+truncate  truncate <file> <length>: cut or extend a file
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
 lsusb     USB devices
@@ -382,10 +415,12 @@ dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Esc kills it, Ctrl+D ends input); with & at the end it runs in the background
 ps, kill <number>  programs in the background (their files are served at the prompt)
-ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
+ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
+write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH
+cut <file> <offset> <length>  remove a range and close the gap (insert and cut are not atomic)
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
-find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>
+find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>, reg <hive> [key]
 selftest  check checksum, compression and TLS crypto code";
 
 static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
@@ -496,7 +531,8 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     }
     let mut input = String::new();
     for (n, segment) in segments.iter().enumerate() {
-        let (command_line, redirect) = if n + 1 == segments.len() { crate::pipe::split_redirect(segment) } else { (*segment, None) };
+        let (command_line, redirect) =
+            if n + 1 == segments.len() { crate::pipe::split_redirect(segment) } else { (*segment, None) };
         let command_line = command_line.trim();
         let (command, args) = command_line.split_once(' ').unwrap_or((command_line, ""));
         let (collect, mut tee) = (n + 1 < segments.len() || redirect.is_some() || command == "tee", None);
@@ -583,9 +619,37 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 println!("{line}");
             }
             match mem::low_end() {
-                0 => println!("programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"),
-                end => println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free"),
+                0 => println!(
+                    "programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"
+                ),
+                end => {
+                    println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free")
+                }
             }
+        }
+        "bench" => crate::bench::run(args, runtime, files),
+        "security" => {
+            let (wp, nx, smep, umip, smap) = cpu::hardening();
+            let word = |on: bool| if on { "on" } else { "OFF" };
+            println!("kernel write protect (CR0.WP): {}", word(wp));
+            println!("no-execute pages (EFER.NXE):   {}", word(nx));
+            println!("SMEP (no kernel code from user pages): {}", if smep { "on" } else { "not offered by this CPU" });
+            println!(
+                "UMIP: {}",
+                if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" }
+            );
+            println!(
+                "SMAP: {}",
+                if smap {
+                    "offered by the CPU, not used yet (the kernel reads user memory directly)"
+                } else {
+                    "not offered by this CPU"
+                }
+            );
+            println!(
+                "random numbers from hardware: {}",
+                if crate::rng::hardware() { "yes" } else { "NO (timing jitter, not secure)" }
+            );
         }
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
@@ -607,10 +671,13 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "twoconn" => two_connections(args),
         "trust" => match args.trim() {
             "" => println!("{} trusted root certificates (built in and added)", crate::tls::root_count()),
-            path => match files.read(path.trim_matches('"')).map_err(String::from).and_then(|data| crate::tls::trust(&data)) {
-                Ok(()) => println!("trusted: {} roots now", crate::tls::root_count()),
-                Err(e) => println!("trust: {e}"),
-            },
+            path => {
+                match files.read(path.trim_matches('"')).map_err(String::from).and_then(|data| crate::tls::trust(&data))
+                {
+                    Ok(()) => println!("trusted: {} roots now", crate::tls::root_count()),
+                    Err(e) => println!("trust: {e}"),
+                }
+            }
         },
         "sound" => match hda::status() {
             Some(line) => println!("{line}"),
@@ -663,6 +730,11 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         }
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
+        "irq" => {
+            for line in crate::irq::report() {
+                println!("{line}");
+            }
+        }
         "poweroff-acpi" => println!("poweroff-acpi failed: {}", acpi::power_off()),
         _ => files.execute(command, args),
     }

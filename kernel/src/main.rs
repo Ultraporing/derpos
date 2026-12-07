@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod acpi;
 mod ahci;
+mod bench;
 mod block;
 mod btrfs;
 mod cache;
@@ -24,21 +25,24 @@ mod ext4;
 mod fat32;
 mod files;
 mod fs;
-mod hfsplus;
 mod gui;
+mod hda;
+mod hfsplus;
+mod hw;
+mod irq;
 mod keyboard;
 mod mem;
-mod ntfs;
-mod hda;
 mod net;
+mod ntfs;
 mod nvme;
 mod paging;
-mod pipe;
-mod rng;
 mod part;
+mod pci;
+mod pipe;
 mod process;
 mod procfs;
-mod pci;
+mod registry;
+mod rng;
 mod secureboot;
 mod serial;
 mod shell;
@@ -114,7 +118,13 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     // From here on the machine is ours.
     cpu::cli();
     serial::init();
-    console::init(mode.fb_base as *mut u32, info.width as usize, info.height as usize, info.stride as usize, info.pixel_format == 1);
+    console::init(
+        mode.fb_base as *mut u32,
+        info.width as usize,
+        info.height as usize,
+        info.stride as usize,
+        info.pixel_format == 1,
+    );
     cpu::init(tsc_per_second);
     println!("Vector units: {}", cpu::vector_text());
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
@@ -161,10 +171,15 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     usb::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.13 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.14 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
-    println!("Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.", boot.width, boot.height,
-             mem::stats().1 >> 20, task::cpus().len());
+    println!(
+        "Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.",
+        boot.width,
+        boot.height,
+        mem::stats().1 >> 20,
+        task::cpus().len()
+    );
     println!("Secure Boot: {}\n", secureboot::state());
 
     shell::run(boot.runtime)

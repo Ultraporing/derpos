@@ -1,0 +1,32 @@
+//! Compression. Inflate and zstd are missing: they need a compressor or fixtures to build their input from.
+use super::{Case, Prepared, Unit, text};
+use crate::crypto::lz4;
+
+const SIZE: usize = 256 * 1024;
+
+fn raw() -> Prepared {
+    Prepared { input: text(SIZE), work: SIZE }
+}
+
+fn packed() -> Prepared {
+    Prepared { input: lz4::compress_frame(&text(SIZE)).unwrap_or_default(), work: SIZE }
+}
+
+pub const CASES: &[Case] = &[
+    Case {
+        group: "lz4",
+        name: "compress",
+        requires: super::always,
+        unit: Unit::Bytes,
+        prepare: raw,
+        run: |d| lz4::compress_block(d).map_or(0, |v| v.len() as u64),
+    },
+    Case {
+        group: "lz4",
+        name: "decompress",
+        requires: super::always,
+        unit: Unit::Bytes,
+        prepare: packed,
+        run: |d| lz4::decompress_frame(d, 2 * SIZE).map_or(0, |v| v.len() as u64),
+    },
+];

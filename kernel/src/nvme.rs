@@ -4,7 +4,7 @@
 use crate::block::{self, BlockDevice, Result};
 use crate::dma::Dma;
 use crate::sync::Mutex;
-use crate::{cpu, pci, println};
+use crate::{cpu, irq, pci, println};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{Ordering, fence};
@@ -36,6 +36,7 @@ struct Controller {
     prp_list: Dma,
     max_bytes: usize,
     dead: bool,
+    msi: bool, // completions raise an interrupt (vector 0), threads sleep instead of spinning
 }
 
 #[derive(Default)]
@@ -76,15 +77,20 @@ impl Controller {
         if self.dead {
             return Err("I/O error");
         }
-        let (base, stride) = (self.base, self.stride);
+        let (base, stride, msi) = (self.base, self.stride, self.msi);
         let q = if admin { &mut self.admin } else { &mut self.io };
         let at = q.tail * 64;
         q.submit.bytes()[at..at + 64].fill(0);
         let words = [
-            (0, c.opcode as u32 | (q.tail as u32) << 16), (1, c.nsid),
-            (6, c.prp1 as u32), (7, (c.prp1 >> 32) as u32),
-            (8, c.prp2 as u32), (9, (c.prp2 >> 32) as u32),
-            (10, c.cdw10), (11, c.cdw11), (12, c.cdw12),
+            (0, c.opcode as u32 | (q.tail as u32) << 16),
+            (1, c.nsid),
+            (6, c.prp1 as u32),
+            (7, (c.prp1 >> 32) as u32),
+            (8, c.prp2 as u32),
+            (9, (c.prp2 >> 32) as u32),
+            (10, c.cdw10),
+            (11, c.cdw11),
+            (12, c.cdw12),
         ];
         for (i, w) in words {
             q.submit.write32(at + i * 4, w);
@@ -96,20 +102,19 @@ impl Controller {
         };
         doorbell(2 * q.id, q.tail);
 
-        let end = cpu::Deadline::after_ms(10_000);
-        let status = loop {
-            let entry = (q.complete.addr() as usize + q.head * 16 + 14) as *const u16;
-            let status = unsafe { entry.read_volatile() };
-            if status & 1 == q.phase {
-                break status >> 1;
-            }
-            if end.expired() {
-                self.dead = true;
-                println!("nvme: command timed out, controller disabled");
-                return Err("I/O error");
-            }
-            core::hint::spin_loop();
-        };
+        let entry = (q.complete.addr() as usize + q.head * 16 + 14) as *const u16;
+        let phase = q.phase;
+        let mut status = 0u16;
+        let arrived = irq::wait_for(base, 10_000, msi, || {
+            status = unsafe { entry.read_volatile() };
+            status & 1 == phase
+        });
+        if !arrived {
+            self.dead = true;
+            println!("nvme: command timed out, controller disabled");
+            return Err("I/O error");
+        }
+        let status = status >> 1;
         q.head = (q.head + 1) % DEPTH;
         if q.head == 0 {
             q.phase ^= 1;
@@ -152,15 +157,18 @@ struct Namespace {
 impl Namespace {
     fn transfer(&self, c: &mut Controller, opcode: u8, lba: u64, len: usize) -> Result<()> {
         let (prp1, prp2) = c.prps(len);
-        c.submit(false, Command {
-            opcode,
-            nsid: self.nsid,
-            prp1,
-            prp2,
-            cdw10: lba as u32,
-            cdw11: (lba >> 32) as u32,
-            cdw12: (len / self.sector - 1) as u32,
-        })
+        c.submit(
+            false,
+            Command {
+                opcode,
+                nsid: self.nsid,
+                prp1,
+                prp2,
+                cdw10: lba as u32,
+                cdw11: (lba >> 32) as u32,
+                cdw12: (len / self.sector - 1) as u32,
+            },
+        )
     }
 
     fn check(&self, lba: u64, len: usize) -> Result<()> {
@@ -205,9 +213,19 @@ impl BlockDevice for Namespace {
     }
 }
 
-fn start(base: usize) -> Option<()> {
+fn start(function: pci::Function, base: usize) -> Option<()> {
     let (admin, io) = (Queue::new(0)?, Queue::new(1)?);
-    let mut c = Controller { base, stride: 4, admin, io, bounce: Dma::new(BOUNCE)?, prp_list: Dma::new(4096)?, max_bytes: BOUNCE, dead: false };
+    let mut c = Controller {
+        base,
+        stride: 4,
+        admin,
+        io,
+        bounce: Dma::new(BOUNCE)?,
+        prp_list: Dma::new(4096)?,
+        max_bytes: BOUNCE,
+        dead: false,
+        msi: false,
+    };
     let (cap_low, cap_high) = (c.read32(0), c.read32(4));
     c.stride = 4 << (cap_high & 0xF);
     let timeout = ((cap_low >> 24) as u64 + 1) * 500;
@@ -221,6 +239,8 @@ fn start(base: usize) -> Option<()> {
     c.write32(0x24, ((DEPTH - 1) << 16 | (DEPTH - 1)) as u32);
     c.write64(0x28, c.admin.submit.addr());
     c.write64(0x30, c.admin.complete.addr());
+    // completions as MSI-X or MSI messages when the device has them (vector 0 for both queues)
+    c.msi = function.message_interrupt(irq::wake_key, base as u64).is_some();
     c.write32(0x14, 4 << 20 | 6 << 16 | 1);
     if !c.wait_ready(1, timeout) {
         core::mem::forget(c);
@@ -236,8 +256,14 @@ fn start(base: usize) -> Option<()> {
         c.max_bytes = BOUNCE.min(4096 << mdts);
     }
     let (cq, sq, size) = (c.io.complete.addr(), c.io.submit.addr(), ((DEPTH - 1) << 16 | 1) as u32);
-    let created = c.submit(true, Command { opcode: 5, prp1: cq, cdw10: size, cdw11: 1, ..Default::default() })
-        .and_then(|()| c.submit(true, Command { opcode: 1, prp1: sq, cdw10: size, cdw11: 1 << 16 | 1, ..Default::default() }));
+    let created = c
+        .submit(
+            true,
+            Command { opcode: 5, prp1: cq, cdw10: size, cdw11: 1 | (c.msi as u32) << 1, ..Default::default() },
+        )
+        .and_then(|()| {
+            c.submit(true, Command { opcode: 1, prp1: sq, cdw10: size, cdw11: 1 << 16 | 1, ..Default::default() })
+        });
     if created.is_err() {
         core::mem::forget(c); // the controller still knows the admin queues
         return None;
@@ -283,7 +309,7 @@ pub fn init() {
             continue;
         }
         f.write(4, f.read(4) & 0xFFFF | 6);
-        if start(base as usize).is_none() {
+        if start(f, base as usize).is_none() {
             println!("nvme: controller could not be started");
         }
     }

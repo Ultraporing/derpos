@@ -1,0 +1,234 @@
+//! Files, handles and directories.
+
+use super::*;
+
+impl Process {
+    /// Creates a handle for a Windows `CreateFile`.
+    fn create_file(&mut self, path: String, access: u64, disposition: u32) -> u64 {
+        let write = access & 0x4000_0000 != 0;
+        let read = access & 0x8000_0000 != 0 || !write;
+        let mut flags = match (read, write) {
+            (_, false) => 0,
+            (false, true) => 1,
+            (true, true) => 2,
+        };
+        flags |= match disposition {
+            1 => 0x40 | 0x80,
+            2 => 0x40 | 0x200,
+            4 => 0x40,
+            5 => 0x200,
+            _ => 0,
+        };
+        let result = self.open_named(Self::convert_path(&path), flags);
+        if result < 0 {
+            self.win_error = if result == ENOENT {
+                2
+            } else if result == EEXIST {
+                80
+            } else {
+                5
+            };
+            INVALID_HANDLE as u64
+        } else {
+            result as u64 + HANDLE_BASE
+        }
+    }
+}
+
+pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
+    let fd = |handle: u64| handle.wrapping_sub(HANDLE_BASE);
+    let ok = |condition: bool, p: &mut Process| {
+        p.win_error = if condition { 0 } else { 5 };
+        Done::Return(condition as u64)
+    };
+    let none = Done::Return(0);
+    match name {
+        // GetStdHandle: -10 input, -11 output, -12 error
+        "GetStdHandle" => Done::Return(match a[0] as u32 {
+            0xFFFF_FFF6 => HANDLE_BASE,
+            0xFFFF_FFF5 => HANDLE_BASE + 1,
+            0xFFFF_FFF4 => HANDLE_BASE + 2,
+            _ => INVALID_HANDLE as u64,
+        }),
+        // WriteFile and WriteConsoleA(handle, buffer, count, &written, reserved)
+        "WriteFile" | "WriteConsoleA" => {
+            let n = p.write(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
+            if n >= 0 {
+                p.store_dword(a[3], n as u32);
+            }
+            ok(n >= 0, p)
+        }
+        // WriteConsoleW(handle, UTF-16 buffer, units, &written, reserved): converted to UTF-8 in heap memory
+        "WriteConsoleW" => {
+            let units = (a[2] & 0xFFFF_FFFF).min(1 << 16);
+            if !p.accessible(a[1], units * 2, false) {
+                return ok(false, p);
+            }
+            let text =
+                String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[1] as *const u16, units as usize) });
+            let bytes = text.into_bytes();
+            let buffer = p.heap_alloc(bytes.len() as u64);
+            if buffer == 0 || p.copy_in(buffer, &bytes, true, false).is_err() {
+                return ok(false, p);
+            }
+            let written = p.write(fd(a[0]), buffer, bytes.len() as u64);
+            if written >= 0 {
+                p.store_dword(a[3], units as u32);
+            }
+            ok(written >= 0, p)
+        }
+        "ReadFile" => {
+            let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
+            if n >= 0 {
+                p.store_dword(a[3], n as u32);
+            }
+            ok(n >= 0, p)
+        }
+        // NtWriteFile and NtReadFile(handle, event, apc, context, &status block, buffer, length, &offset, key)
+        "NtWriteFile" | "NtReadFile" => {
+            let (block, buffer, length, offset) = (
+                p.stack_argument(rsp, 0),
+                p.stack_argument(rsp, 1),
+                p.stack_argument(rsp, 2) & 0xFFFF_FFFF,
+                p.stack_argument(rsp, 3),
+            );
+            let handle = fd(a[0]);
+            let restore = p.file(handle).map(|f| f.at);
+            if offset != 0 && p.accessible(offset, 8, false) {
+                let at = unsafe { (offset as *const i64).read_unaligned() };
+                if at >= 0 {
+                    if let Some(f) = p.file(handle) {
+                        f.at = at as usize;
+                    }
+                }
+            }
+            let n =
+                if name == "NtWriteFile" { p.write(handle, buffer, length) } else { p.read(handle, buffer, length) };
+            if offset != 0 {
+                if let (Some(at), Some(f)) = (restore, p.file(handle)) {
+                    f.at = at;
+                }
+            }
+            let status: u64 = if n < 0 {
+                0xC000_0001
+            } else if n == 0 && name == "NtReadFile" && length > 0 {
+                0xC000_0011
+            } else {
+                0
+            };
+            p.store_qword(block, status);
+            p.store_qword(block + 8, if n > 0 { n as u64 } else { 0 });
+            Done::Return(status)
+        }
+        // CreateFileA/W(name, access, share, security, disposition, flags, template)
+        "CreateFileA" | "CreateFileW" => {
+            let disposition = p.stack_argument(rsp, 0) as u32;
+            let path = if name == "CreateFileA" { p.path(a[0]) } else { p.wide(a[0], 1024) };
+            let Some(path) = path else {
+                p.win_error = 87;
+                return Done::Return(INVALID_HANDLE as u64);
+            };
+            Done::Return(p.create_file(path, a[1], disposition))
+        }
+        "CloseHandle" if a[0] >= BASE => Done::Return(1),
+        "CloseHandle" => {
+            let result = p.close(fd(a[0]));
+            ok(result >= 0, p)
+        }
+        // GetFileSize(handle, &high)
+        "GetFileSize" => {
+            let size = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).map(|f| f.len());
+            match size {
+                Some(size) => {
+                    p.store_dword(a[1], (size >> 32) as u32);
+                    Done::Return(size & 0xFFFF_FFFF)
+                }
+                None => Done::Return(0xFFFF_FFFF),
+            }
+        }
+        // GetFileInformationByHandle(handle, &info): a BY_HANDLE_FILE_INFORMATION of 52 bytes
+        "GetFileInformationByHandle" => {
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else {
+                return ok(false, p);
+            };
+            if !p.accessible(a[1], 52, true) {
+                return ok(false, p);
+            }
+            let mut info = [0u8; 52];
+            info[0..4].copy_from_slice(&(if dir { 0x10u32 } else { 0x20 }).to_le_bytes());
+            info[32..36].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
+            info[36..40].copy_from_slice(&(size as u32).to_le_bytes());
+            info[40..44].copy_from_slice(&1u32.to_le_bytes());
+            unsafe { core::ptr::copy_nonoverlapping(info.as_ptr(), a[1] as *mut u8, 52) }
+            ok(true, p)
+        }
+        // GetFileInformationByHandleEx(handle, class, buffer, size): basic (0), standard (1), attribute tag (9)
+        "GetFileInformationByHandleEx" => {
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else {
+                return ok(false, p);
+            };
+            let attributes: u32 = if dir { 0x10 } else { 0x20 };
+            let mut out = [0u8; 40];
+            let length = match a[1] {
+                0 => {
+                    out[32..36].copy_from_slice(&attributes.to_le_bytes());
+                    40
+                }
+                1 => {
+                    out[0..8].copy_from_slice(&size.to_le_bytes());
+                    out[8..16].copy_from_slice(&size.to_le_bytes());
+                    out[16..20].copy_from_slice(&1u32.to_le_bytes());
+                    out[21] = dir as u8;
+                    24
+                }
+                9 => {
+                    out[0..4].copy_from_slice(&attributes.to_le_bytes());
+                    8
+                }
+                _ => {
+                    p.win_error = 87;
+                    return Done::Return(0);
+                }
+            };
+            if a[3] < length as u64 || !p.accessible(a[2], length as u64, true) {
+                p.win_error = 24;
+                return Done::Return(0);
+            }
+            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }
+            ok(true, p)
+        }
+        "DeleteFileA" | "RemoveDirectoryA" => {
+            let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
+            let result = match p.ask(Request::Remove(path)) {
+                Ok(_) => 0,
+                Err(e) => Process::errno(e),
+            };
+            ok(result == 0, p)
+        }
+        "CreateDirectoryA" => {
+            let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
+            let result = match p.ask(Request::Mkdir(path)) {
+                Ok(_) => 0,
+                Err(e) => Process::errno(e),
+            };
+            ok(result == 0, p)
+        }
+        "GetCurrentDirectoryW" => Done::Return(p.put_wide(a[1], a[0], "C:\\")),
+        "GetCurrentDirectoryA" => {
+            if a[0] >= 4 && p.accessible(a[1], 4, true) {
+                unsafe { core::ptr::copy_nonoverlapping(b"C:\\\0".as_ptr(), a[1] as *mut u8, 4) }
+                Done::Return(3)
+            } else {
+                Done::Return(4)
+            }
+        }
+        // GetFullPathNameW(name, size, buffer, &file part): the name as it is
+        "GetFullPathNameW" => {
+            let Some(path) = p.wide(a[0], 1024) else { return none };
+            let n = p.put_wide(a[2], a[1], &path);
+            p.store_qword(a[3], 0);
+            Done::Return(n)
+        }
+        _ => Done::Next,
+    }
+}

@@ -1,0 +1,263 @@
+//! Reading and writing descriptors, pipes and dup.
+
+use super::*;
+
+impl Process {
+    fn read_input(&mut self, address: u64, length: u64) -> i64 {
+        let length = length.min(4096);
+        if !self.accessible(address, length, true) {
+            return EFAULT;
+        }
+        loop {
+            // the end is looked at first: lines typed before it are still read
+            let end = self.shared.input_end.load(Ordering::Acquire) || self.shared.kill.load(Ordering::Acquire);
+            let data: Vec<u8> = {
+                let mut input = self.shared.input.lock();
+                let n = input.len().min(length as usize);
+                input.drain(..n).collect()
+            };
+            if !data.is_empty() || length == 0 || end {
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                return data.len() as i64;
+            }
+            self.sleep_unlocked(key(&self.shared.input));
+        }
+    }
+
+    pub(super) fn read(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        if descriptor == 0 && self.stdio[0].is_none() {
+            return self.read_input(address, length);
+        }
+        if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
+            return self.read_pipe(&end, address, length);
+        }
+        let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return EBADF };
+        if let Some(size) = file.ranged {
+            let (path, at) = (file.path.clone(), file.at);
+            let length = (length as usize).min(1 << 20).min(size.saturating_sub(at as u64) as usize);
+            if !self.accessible(address, length as u64, true) {
+                return EFAULT;
+            }
+            let bytes = match self.ask(Request::ReadAt(path, at as u64, length)) {
+                Ok(bytes) => bytes,
+                Err(_) => return EIO,
+            };
+            let n = bytes.len().min(length);
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, n) }
+            if let Some(file) = self.file(descriptor) {
+                file.at += n;
+            }
+            return n as i64;
+        }
+        let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
+        let length = (length as usize).min(available);
+        if !self.accessible(address, length as u64, true) {
+            return EFAULT;
+        }
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        unsafe { core::ptr::copy_nonoverlapping(file.data[at..at + length].as_ptr(), address as *mut u8, length) }
+        file.at += length;
+        length as i64
+    }
+
+    fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+        if end.write {
+            return EBADF;
+        }
+        let length = length.min(1 << 16);
+        if !self.accessible(address, length, true) {
+            return EFAULT;
+        }
+        loop {
+            // the writers are looked at first: bytes written before the last close are still read
+            let open = end.pipe.writers.load(Ordering::Acquire) != 0;
+            let data: Vec<u8> = {
+                let mut bytes = end.pipe.bytes.lock();
+                let n = bytes.len().min(length as usize);
+                bytes.drain(..n).collect()
+            };
+            if !data.is_empty() || length == 0 || !open {
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
+                if !data.is_empty() {
+                    task::wake(key(&*end.pipe)); // room for a waiting writer
+                }
+                return data.len() as i64;
+            }
+            if self.interrupted() {
+                return EINTR;
+            }
+            self.sleep_unlocked(key(&*end.pipe));
+        }
+    }
+
+    fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+        if !end.write {
+            return EBADF;
+        }
+        let length = length.min(1 << 20);
+        if !self.accessible(address, length, false) {
+            return EFAULT;
+        }
+        let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        let mut done = 0;
+        while done < data.len() {
+            if end.pipe.readers.load(Ordering::Acquire) == 0 {
+                return if done > 0 { done as i64 } else { EPIPE };
+            }
+            {
+                let mut bytes = end.pipe.bytes.lock();
+                let room = PIPE_SIZE.saturating_sub(bytes.len()).min(data.len() - done);
+                bytes.extend(&data[done..done + room]);
+                done += room;
+            }
+            task::wake(key(&*end.pipe));
+            if done < data.len() {
+                if self.interrupted() {
+                    return EINTR;
+                }
+                self.sleep_unlocked(key(&*end.pipe));
+            }
+        }
+        length as i64
+    }
+
+    /// pipe2: two descriptors, read end first.
+    pub(super) fn pipe(&mut self, address: u64) -> i64 {
+        if !self.accessible(address, 8, true) {
+            return EFAULT;
+        }
+        let pipe = Arc::new(Pipe::default());
+        let open = |end: PipeEnd| OpenFile {
+            pipe: Some(end),
+            path: String::new(),
+            data: Vec::new(),
+            at: 0,
+            writing: false,
+            dir: false,
+            ranged: None,
+        };
+        let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        if first + 1 >= OPEN_LIMIT {
+            return EMFILE;
+        }
+        let read = self.add_file(Some(open(PipeEnd::new(&pipe, false))), first);
+        let second = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        let write = self.add_file(Some(open(PipeEnd::new(&pipe, true))), second);
+        unsafe { (address as *mut [i32; 2]).write_unaligned([read as i32, write as i32]) }
+        0
+    }
+
+    /// dup, dup2, dup3: `new` is the wanted descriptor, or None for the lowest free one.
+    pub(super) fn duplicate(&mut self, old: u64, new: Option<u64>) -> i64 {
+        let copy = if old < 3 { self.stdio[old as usize].clone() } else { self.file(old).cloned() };
+        if old >= 3 && copy.is_none() || old < 3 && old > 2 {
+            return EBADF;
+        }
+        match new {
+            Some(n) if n == old => n as i64,
+            Some(n) if n < 3 => {
+                self.stdio[n as usize] = copy; // None: back to the terminal
+                n as i64
+            }
+            Some(n) => {
+                let Some(copy) = copy else { return EBADF };
+                let index = (n - 3) as usize;
+                if index >= OPEN_LIMIT {
+                    return EBADF;
+                }
+                if index >= self.files.len() {
+                    self.files.resize(index + 1, None);
+                }
+                self.files[index] = Some(copy);
+                n as i64
+            }
+            None => {
+                let Some(copy) = copy else { return EBADF };
+                let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+                if free >= OPEN_LIMIT {
+                    return EMFILE;
+                }
+                self.add_file(Some(copy), free)
+            }
+        }
+    }
+
+    pub(super) fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
+            return self.write_pipe(&end, address, length);
+        }
+        let console = (descriptor == 1 || descriptor == 2) && self.stdio[descriptor as usize].is_none();
+        let length = length.min(if console { 4096 } else { 1 << 20 });
+        if !console && self.file(descriptor).is_none_or(|f| !f.writing) {
+            return EBADF;
+        }
+        if !self.accessible(address, length, false) {
+            return EFAULT;
+        }
+        // copied, so that user memory is not read under the console lock
+        let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        if console {
+            console::print_for(self.output_terminal, &console::text_from_bytes(&data));
+        } else if let Some(file) = self.file(descriptor) {
+            let end = file.at + data.len();
+            if file.ranged.is_none() && end > FILE_LIMIT {
+                // grew past what is held in memory: stored as it is, from here on written through
+                let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+                let size = contents.len() as u64;
+                if self.ask(Request::Store(path, contents)).is_err() {
+                    return EIO;
+                }
+                let Some(file) = self.file(descriptor) else { return EBADF };
+                file.ranged = Some(size);
+            }
+            let Some(file) = self.file(descriptor) else { return EBADF };
+            if file.ranged.is_some() {
+                let (path, at) = (file.path.clone(), file.at as u64);
+                if self.ask(Request::WriteAt(path, at, data)).is_err() {
+                    return EIO;
+                }
+                if let Some(file) = self.file(descriptor) {
+                    file.at = end;
+                    file.ranged = file.ranged.map(|s| s.max(end as u64));
+                }
+                return length as i64;
+            }
+            if end > FILE_LIMIT {
+                return EFBIG;
+            }
+            if end > file.data.len() {
+                file.data.resize(end, 0);
+            }
+            file.data[file.at..end].copy_from_slice(&data);
+            file.at = end;
+        }
+        length as i64
+    }
+
+    /// readv and writev: the vectors one after the other, stopping at a short transfer.
+    pub(super) fn vectored(&mut self, write: bool, descriptor: u64, vectors: u64, count: u64) -> i64 {
+        if count > 16 {
+            return EINVAL;
+        }
+        if !self.accessible(vectors, count * 16, false) {
+            return EFAULT;
+        }
+        let mut total = 0;
+        for i in 0..count {
+            let [address, length] = unsafe { (vectors as *const [u64; 2]).add(i as usize).read_unaligned() };
+            if length == 0 {
+                continue;
+            }
+            let done =
+                if write { self.write(descriptor, address, length) } else { self.read(descriptor, address, length) };
+            if done < 0 {
+                return if total > 0 { total } else { done };
+            }
+            total += done;
+            if (done as u64) < length {
+                break;
+            }
+        }
+        total
+    }
+}

@@ -37,9 +37,25 @@ pub struct Canvas {
 
 // '#' outline, '.' fill
 const CURSOR: [&[u8]; 19] = [
-    b"#", b"##", b"#.#", b"#..#", b"#...#", b"#....#", b"#.....#", b"#......#", b"#.......#", b"#........#",
-    b"#.....#####", b"#..#..#", b"#.# #..#", b"##  #..#", b"#    #..#", b"     #..#", b"      #..#",
-    b"      #..#", b"       ##",
+    b"#",
+    b"##",
+    b"#.#",
+    b"#..#",
+    b"#...#",
+    b"#....#",
+    b"#.....#",
+    b"#......#",
+    b"#.......#",
+    b"#........#",
+    b"#.....#####",
+    b"#..#..#",
+    b"#.# #..#",
+    b"##  #..#",
+    b"#    #..#",
+    b"     #..#",
+    b"      #..#",
+    b"      #..#",
+    b"       ##",
 ];
 
 impl Canvas {
@@ -133,6 +149,19 @@ impl Canvas {
         }
     }
 
+    /// One row of a program's window.
+    pub fn blit_row(&mut self, x: i32, y: i32, row: &[u32]) {
+        if y < 0 || y >= self.height {
+            return;
+        }
+        let from = (-x).max(0) as usize;
+        let to = row.len().min((self.width - x).max(0) as usize);
+        if from < to {
+            let start = (y * self.width + x) as usize;
+            self.back[start + from..start + to].copy_from_slice(&row[from..to]);
+        }
+    }
+
     pub fn present(&mut self) {
         let width = self.width as usize;
         for y in 0..self.height as usize {
@@ -144,7 +173,8 @@ impl Canvas {
                 let color = self.back[y * width + x];
                 if color != self.front[y * width + x] {
                     self.front[y * width + x] = color;
-                    let value = if self.bgr { color } else { (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF) };
+                    let value =
+                        if self.bgr { color } else { (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF) };
                     unsafe { self.fb.add(y * self.stride + x).write_volatile(value) }
                 }
             }
