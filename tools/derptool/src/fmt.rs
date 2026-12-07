@@ -2,8 +2,9 @@
 //! rustfmt and the `rustfmt.toml` in the repository root.
 //!
 //! Without paths it covers the kernel, the user programs and the tools. `--check` changes nothing and fails when a
-//! file is not formatted. `--staged` looks only at the files staged in git (what the pre-commit hook does).
-//! `--install-hook` writes `.git/hooks/pre-commit`, which runs `derptool fmt --check --staged`.
+//! file is not formatted. `--staged` looks only at the files staged in git; without `--check` it formats them and stages
+//! the result again (a file that also has unstaged changes is refused, so nothing unstaged slips into the commit).
+//! `--install-hook` writes `.git/hooks/pre-commit`, which runs `derptool fmt --staged`, so every commit is formatted.
 //! rustfmt is taken from the environment variable RUSTFMT, or from the PATH (rustup component add rustfmt).
 
 use std::path::{Path, PathBuf};
@@ -24,7 +25,9 @@ const ROOTS: [&str; 7] = [
 const BATCH: usize = 40;
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().unwrap_or_default()
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().unwrap_or_default();
+    // canonicalize gives the extended prefix `\\?\` on Windows; sh and git do not all understand it
+    PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"))
 }
 
 fn collect(path: &Path, out: &mut Vec<PathBuf>) {
@@ -42,19 +45,39 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn staged_files(root: &Path) -> Vec<PathBuf> {
-    let output =
-        Command::new("git").current_dir(root).args(["diff", "--cached", "--name-only", "--diff-filter=ACM"]).output();
+/// Names of the `.rs` files that `git diff <args>` lists, as absolute paths.
+fn git_rs_files(root: &Path, args: &[&str]) -> Vec<PathBuf> {
+    let output = Command::new("git").current_dir(root).arg("diff").args(args).arg("--name-only").output();
     let Ok(output) = output else { return Vec::new() };
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.lines().filter(|l| l.ends_with(".rs")).map(|l| root.join(l)).filter(|p| p.exists()).collect()
+}
+
+fn staged_files(root: &Path) -> Vec<PathBuf> {
+    git_rs_files(root, &["--cached", "--diff-filter=ACM"])
+}
+
+/// Stages the formatted files again; refuses files with unstaged changes (their formatting is left in the tree).
+fn restage(root: &Path, files: &[PathBuf], unstaged: &[PathBuf]) -> i32 {
+    if let Some(file) = files.iter().find(|f| unstaged.contains(f)) {
+        eprintln!("fmt: {} has unstaged changes; stage or stash them and commit again", file.display());
+        return 1;
+    }
+    for batch in files.chunks(BATCH) {
+        if !Command::new("git").current_dir(root).arg("add").args(batch).status().is_ok_and(|s| s.success()) {
+            eprintln!("fmt: git add failed");
+            return 1;
+        }
+    }
+    0
 }
 
 fn install_hook(root: &Path) -> i32 {
     let hook = root.join(".git").join("hooks").join("pre-commit");
     let exe = root.join("tools/derptool/target/release/derptool");
     let script = format!(
-        "#!/bin/sh\n# written by `derptool fmt --install-hook`\nexec \"{}\" fmt --check --staged\n",
+        "#!/bin/sh\n# written by `derptool fmt --install-hook`: formats the staged Rust files on every commit\n\
+         [ -x \"{0}.exe\" ] || [ -x \"{0}\" ] || exit 0\nexec \"{0}\" fmt --staged\n",
         exe.display().to_string().replace('\\', "/")
     );
     match std::fs::write(&hook, script) {
@@ -94,6 +117,8 @@ pub fn run(args: &[String]) -> i32 {
     if files.is_empty() {
         return 0;
     }
+    // look before formatting: afterwards the formatting itself would count as an unstaged change
+    let unstaged = if staged && !check { git_rs_files(&root, &[]) } else { Vec::new() };
     let rustfmt = std::env::var("RUSTFMT").unwrap_or_else(|_| "rustfmt".to_string());
     let mut failed = false;
     for batch in files.chunks(BATCH) {
@@ -112,6 +137,9 @@ pub fn run(args: &[String]) -> i32 {
     }
     if failed && check {
         eprintln!("fmt: some files are not formatted; run `derptool fmt` to fix them");
+    }
+    if staged && !check && !failed {
+        return restage(&root, &files, &unstaged);
     }
     i32::from(failed)
 }
