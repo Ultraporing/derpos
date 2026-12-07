@@ -1,0 +1,103 @@
+//! The mouse of program windows beyond the left button and positions: the other buttons, the wheel, raw movement
+//! (`WM_INPUT`, what games turn with) and `ClipCursor`. Only the top window gets any of it, and nothing while the
+//! start menu or a message box is open.
+
+use super::native::{self, Event};
+use super::*;
+
+pub const WM_INPUT: u32 = 0x00FF;
+const WM_RBUTTONDOWN: u32 = 0x0204;
+const WM_RBUTTONUP: u32 = 0x0205;
+const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_MBUTTONUP: u32 = 0x0208;
+const WM_MOUSEWHEEL: u32 = 0x020A;
+
+/// The `MK_` flags of the held buttons.
+pub fn keys(buttons: u8) -> u64 {
+    u64::from(buttons & 3) | if buttons & mouse::Event::MIDDLE != 0 { 0x10 } else { 0 }
+}
+
+/// A `WM_INPUT` carries its report in `lparam` (the handle that `GetRawInputData` unpacks): dx, dy, the button
+/// changes (`RI_MOUSE_*`) and the wheel's turn, 16 bits each.
+fn pack(dx: i32, dy: i32, changes: u16, wheel: i32) -> u64 {
+    let short = |v: i32| u64::from(v.clamp(i16::MIN.into(), i16::MAX.into()) as u16);
+    short(dx) | short(dy) << 16 | u64::from(changes) << 32 | short(wheel) << 48
+}
+
+pub fn unpack(packed: u64) -> (i16, i16, u16, i16) {
+    (packed as u16 as i16, (packed >> 16) as u16 as i16, (packed >> 32) as u16, (packed >> 48) as u16 as i16)
+}
+
+/// Adds a report; movement that nobody has read yet is summed, not replaced.
+fn post_raw(id: u32, dx: i32, dy: i32, changes: u16, wheel: i32) {
+    native::with(id, |w| {
+        if changes == 0
+            && let Some(last) = w.events.back_mut().filter(|e| e.message == WM_INPUT)
+        {
+            let (x, y, old, turn) = unpack(last.lparam);
+            if old == 0 && turn == 0 && wheel == 0 {
+                last.lparam = pack(dx.saturating_add(x.into()), dy.saturating_add(y.into()), 0, 0);
+                return;
+            }
+        }
+        if w.events.len() < 256 {
+            w.events.push_back(Event { message: WM_INPUT, wparam: 0, lparam: pack(dx, dy, changes, wheel) });
+        }
+    });
+}
+
+impl Desktop<'_> {
+    /// The program window that has the mouse: the top one, with nothing of the desktop open above it.
+    fn mouse_window(&self) -> Option<u32> {
+        match self.windows.last().map(|w| w.app) {
+            Some(App::Native(id)) if !self.start.open && self.notice.is_none() => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Keeps the pointer inside a window that asked for it. The start menu key, closing the window and the end of
+    /// the program release it.
+    pub(super) fn confine(&mut self) {
+        let Some(id) = self.mouse_window() else { return };
+        if native::with(id, |w| w.clip) != Some(true) {
+            return;
+        }
+        let Some(window) = self.windows.last() else { return };
+        let area = window.content();
+        self.x = self.x.clamp(area.x, area.x + area.w.max(1) - 1);
+        self.y = self.y.clamp(area.y, area.y + area.h.max(1) - 1);
+    }
+
+    pub(super) fn program_mouse(&mut self, moved: (i32, i32), held: u8, event: &mouse::Event) {
+        let Some(id) = self.mouse_window() else { return };
+        let changed = held ^ event.buttons;
+        // RI_MOUSE_*: two bits (down, up) per button; 0x800 is the wheel
+        let mut changes = 0u16;
+        for button in 0..3 {
+            if changed & 1 << button != 0 {
+                changes |= if event.buttons & 1 << button != 0 { 1 } else { 2 } << (button * 2);
+            }
+        }
+        let wheel = event.wheel.saturating_mul(120);
+        if wheel != 0 {
+            changes |= 0x800;
+        }
+        if native::with(id, |w| w.raw_mouse) == Some(true) && (moved != (0, 0) || changes != 0) {
+            post_raw(id, moved.0, moved.1, changes, wheel);
+        }
+        let Some(point) = self.windows.last().and_then(|w| self.native_point(w)) else { return };
+        let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
+        let keys = keys(event.buttons);
+        for (button, down, up) in
+            [(mouse::Event::RIGHT, WM_RBUTTONDOWN, WM_RBUTTONUP), (mouse::Event::MIDDLE, WM_MBUTTONDOWN, WM_MBUTTONUP)]
+        {
+            if changed & button != 0 {
+                native::mouse(id, if event.buttons & button != 0 { down } else { up }, keys, x, y);
+            }
+        }
+        if wheel != 0 {
+            let turn = u64::from(wheel.clamp(i16::MIN.into(), i16::MAX.into()) as u16);
+            native::mouse(id, WM_MOUSEWHEEL, turn << 16 | keys, x, y);
+        }
+    }
+}

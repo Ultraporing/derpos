@@ -9,3 +9,6 @@ DispatchMessageW
 DefWindowProcW
 PostQuitMessage
 GetDC
+RegisterRawInputDevices
+GetRawInputData
+ClipCursor

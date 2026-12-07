@@ -6,7 +6,7 @@ use crate::cpu::{Deadline, inb, outb};
 use crate::sync::Lock;
 use crate::{cpu, input, keyboard};
 
-/// Movement in screen coordinates (y grows downwards) and the left button.
+/// Movement in screen coordinates (y grows downwards) and the buttons.
 pub use crate::input::MouseEvent as Event;
 
 struct Ps2Mouse {
@@ -52,7 +52,7 @@ fn packet(byte: u8) -> Option<Event> {
     }
     let dx = x as i32 - ((flags as i32) << 4 & 0x100);
     let dy = y as i32 - ((flags as i32) << 3 & 0x100);
-    Some(Event { dx, dy: -dy, left: flags & 1 != 0, absolute: None, wheel: 0 })
+    Some(Event { dx, dy: -dy, buttons: flags & 7, absolute: None, wheel: 0 })
 }
 
 fn wait_status(mask: u8, want: u8, ms: u64) -> bool {

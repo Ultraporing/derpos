@@ -379,6 +379,9 @@ pub(super) const API: &[&str] = &[
     "RegGetValueW",
     "SetConsoleMode",
     "StretchDIBits",
+    "RegisterRawInputDevices",
+    "GetRawInputData",
+    "ClipCursor",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 pub(super) const UNKNOWN: u64 = 1000;

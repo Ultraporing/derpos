@@ -60,7 +60,9 @@ pub struct Native {
     pub height: i32,
     pub pixels: Vec<u32>,
     pub events: VecDeque<Event>,
-    pub paint: bool, // needs a WM_PAINT
+    pub paint: bool,     // needs a WM_PAINT
+    pub raw_mouse: bool, // asked for WM_INPUT (RegisterRawInputDevices)
+    pub clip: bool,      // holds the pointer inside while it is the top window (ClipCursor)
     pub closed: bool,
     pub wndproc: u64,
     pub userdata: u64,
@@ -100,6 +102,8 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         children: Vec::new(),
         pressed: None,
         focus: None,
+        raw_mouse: false,
+        clip: false,
     };
     TABLE.lock().push(window);
     id
@@ -278,6 +282,11 @@ pub fn close(id: u32) {
     if let Some(w) = TABLE.lock().iter_mut().find(|w| w.id == id) {
         w.closed = true;
     }
+}
+
+/// Runs `act` on every open window of a program.
+pub fn of_process(owner: u32, mut act: impl FnMut(&mut Native)) {
+    TABLE.lock().iter_mut().filter(|w| w.owner == owner && !w.closed).for_each(&mut act);
 }
 
 pub fn close_all(owner: u32) {

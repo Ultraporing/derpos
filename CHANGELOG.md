@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Mouse in programs: right and middle button, wheel, raw movement (`RegisterRawInputDevices`, `WM_INPUT`) and `ClipCursor` for Windows programs; Doom is played with the mouse. `run.bat --mouse` gives the VM a relative mouse.
 - `bench disk <dX>` measures disk reads (sequential and random, driver and cache); `bench disk write` writes a temporary file on the mounted volume. Needs a login like `mount` when the login is on.
 
 ## 0.15.0

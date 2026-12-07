@@ -19,13 +19,14 @@ impl Queue {
 
     /// Adds an event. Returns true if the oldest one had to be dropped for it.
     pub fn push(&mut self, event: Event) -> bool {
-        // pointer movement that follows pointer movement with the same button is one movement
+        // pointer movement that follows pointer movement with the same buttons is one movement
         if let (Event::Mouse(new), Some(Event::Mouse(last))) = (&event, self.events.back_mut())
-            && last.left == new.left
+            && last.buttons == new.buttons
         {
             last.absolute = new.absolute.or(last.absolute);
             last.dx = last.dx.saturating_add(new.dx);
             last.dy = last.dy.saturating_add(new.dy);
+            last.wheel = last.wheel.saturating_add(new.wheel);
             return false;
         }
         let full = self.events.len() >= CAPACITY;
