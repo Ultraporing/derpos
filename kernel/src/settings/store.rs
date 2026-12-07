@@ -125,6 +125,17 @@ fn servers(value: &str) -> Option<Vec<String>> {
     fine.then(|| list.iter().map(|s| String::from(*s)).collect())
 }
 
+/// `none`, `dXpY` or `dXpY -w`, nothing else: the value is handed to `mount`.
+fn mount_target(value: &str) -> Option<String> {
+    if value == "none" {
+        return Some(String::new());
+    }
+    let name = value.strip_suffix(" -w").unwrap_or(value);
+    let (disk, part) = name.strip_prefix('d')?.split_once('p')?;
+    let number = |s: &str| !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit());
+    (number(disk) && number(part)).then(|| String::from(value))
+}
+
 /// Sets the key; false if the value is not valid for it.
 fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
     let layouts = keymap::layouts();
@@ -171,6 +182,7 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
         "clock.date" => flag(value).map(|v| s.show_date = v).is_some(),
         "clock.seconds" => flag(value).map(|v| s.show_seconds = v).is_some(),
         "clock.week" => flag(value).map(|v| s.show_week = v).is_some(),
+        "storage.mount" => mount_target(&lower).map(|v| s.mount = v).is_some(),
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");
             let Some((category, _)) = CATEGORIES.iter().find(|(_, n)| *n == name) else { return false };

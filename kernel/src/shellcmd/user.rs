@@ -115,7 +115,10 @@ pub fn login(args: &str, files: &mut Files) {
     }
     let Some(password) = prompt::read("Password: ", files) else { return };
     match session::login(name, &password) {
-        Ok(()) => println!("logged in as {name}"),
+        Ok(()) => {
+            println!("logged in as {name}");
+            files.mount_at_start();
+        }
         Err(e) => {
             fail(&alloc::format!("login: {e}"));
             if e == LoginError::Wrong {

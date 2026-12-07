@@ -18,6 +18,7 @@
 
 #[macro_use]
 mod util;
+mod automount;
 mod clock;
 mod clock_checks;
 mod console;
@@ -53,6 +54,7 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use automount::*;
 use clock::*;
 use clock_checks::*;
 use console::*;

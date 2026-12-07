@@ -349,6 +349,18 @@ impl Files {
         }
     }
 
+    /// Mounts the volume of the setting `Storage.Mount`, if one is set and nothing is mounted. With a login this
+    /// happens when somebody has logged in.
+    pub fn mount_at_start(&mut self) {
+        let target = crate::settings::get().mount;
+        let allowed = crate::session::gate() == crate::session::Gate::Open || crate::session::logged_in().is_some();
+        if !target.is_empty() && allowed && self.mounted.is_none() {
+            if let Err(e) = self.mount(&target) {
+                println!("mount at start ({target}): {e}");
+            }
+        }
+    }
+
     fn mount(&mut self, mut args: &str) -> Result<()> {
         let (name, flag) = (word(&mut args), word(&mut args));
         let known = self.volumes.iter().any(|v| format!("d{}p{}", v.disk, v.number) == name);

@@ -78,6 +78,8 @@ pub struct Settings {
     pub auto_zone: bool,
     /// Follow the zone's daylight saving rule; off: the standard offset all year.
     pub dst_auto: bool,
+    /// The volume the shell mounts when it starts, as `mount` takes it (`d1p1` or `d1p1 -w`); empty: none.
+    pub mount: String,
 }
 
 impl Default for Settings {
@@ -101,6 +103,7 @@ impl Default for Settings {
             time_servers: clock::sntp::DEFAULT_SERVERS.iter().map(|s| String::from(*s)).collect(),
             auto_zone: false,
             dst_auto: true,
+            mount: String::new(),
         }
     }
 }

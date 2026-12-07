@@ -178,6 +178,18 @@ pub const GROUPS: &[Group] = &[
         run: g_time_script,
     },
     Group {
+        name: "automount",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 25,
+        checks: &[
+            "automount: the volume is there after the start",
+            "automount: only a volume name is accepted",
+            "automount: -w mounts read-write and survives save and load",
+        ],
+        run: g_automount,
+    },
+    Group {
         name: "luks",
         needs: 0,
         heavy: false,
@@ -217,7 +229,7 @@ pub const GROUPS: &[Group] = &[
             "login: selftest covers the store parser, the command table and the backoff",
             "login: no typed password appears in any output (not echoed, not printed)",
             "login: derpos.users has names and salted hashes and no password",
-            "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works",
+            "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works and mounts",
             "login: at the next start the login is on and the accounts were read from the boot volume",
             "login: user del removes accounts; without any account the system is open again",
         ],

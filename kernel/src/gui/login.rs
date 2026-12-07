@@ -128,6 +128,11 @@ impl Desktop<'_> {
     pub(super) fn login_key(&mut self, c: char) {
         if self.login.as_mut().is_some_and(|l| l.key(c)) {
             trace::line("gui: login ok");
+            if !self.running {
+                // SAFETY: no command is running, so nothing else uses `files`
+                let files = unsafe { &mut *self.files };
+                files.mount_at_start();
+            }
             self.sync_login();
         }
     }

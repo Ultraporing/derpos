@@ -241,6 +241,7 @@ pub fn g_login(r: &mut R) {
             "expect:Password:",
             "type:hunter22",
             "expect:logged in as alice",
+            "type:settings set Storage.Mount d0p1",
             "type:gui trace",
             "wait:3",
             "type:logout",
@@ -254,10 +255,11 @@ pub fn g_login(r: &mut R) {
             "wait:2",
             "type:hunter22",
             "expect:gui: login ok",
+            "expect:mounted d0p1 (FAT32)",
         ],
     );
     r.check(
-        "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works",
+        "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works and mounts",
         ok,
     );
     if !ok {
