@@ -34,6 +34,7 @@ mod irq;
 mod keyboard;
 mod keymap;
 mod location;
+mod luks;
 mod mem;
 mod net;
 mod ntfs;

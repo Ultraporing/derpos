@@ -71,6 +71,15 @@ fn add(state: &mut [u8; BLOCK], key: &[u8; BLOCK]) {
     state.iter_mut().zip(key).for_each(|(s, k)| *s ^= k);
 }
 
+/// The round keys are overwritten when the cipher is dropped.
+impl Drop for Aes {
+    fn drop(&mut self) {
+        self.encrypt = [[0; BLOCK]; MAX_KEYS];
+        self.decrypt = [[0; BLOCK]; MAX_KEYS];
+        core::hint::black_box((&self.encrypt, &self.decrypt));
+    }
+}
+
 impl Aes {
     /// The key is 16 or 32 bytes long; anything else is refused.
     pub fn new(key: &[u8]) -> Option<Aes> {

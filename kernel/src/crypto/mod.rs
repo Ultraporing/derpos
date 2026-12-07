@@ -3,8 +3,7 @@
 //!
 //! Decompressors take untrusted input: they return an error instead of
 //! panicking and never produce more than the caller's `max_out` bytes.
-//! No hardware acceleration: it would need `unsafe`, and the SHA and carry-less
-//! multiply instructions also use XMM registers, which interrupts do not save.
+//! Hardware instructions live in `crate::hw`, which holds the `unsafe` code for them.
 
 #![forbid(unsafe_code)]
 

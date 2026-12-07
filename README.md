@@ -107,7 +107,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   identical contents and its drive scan finds no errors
 
 - Library: CRC32, CRC32C, SHA-256, SHA-512, HMAC-SHA256; DEFLATE/zlib/gzip
-  decompression, LZ4 compression and decompression (no encryption ciphers yet)
+  decompression, LZ4 compression and decompression AES and AES-XTS; LUKS1 volumes can be unlocked read-only (`unlock d0p1`)
 
 ### Shell commands
 | Command | Purpose |

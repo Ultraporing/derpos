@@ -188,3 +188,11 @@ to the program; that is planned, and it must default to what the guest configure
 - No `unwrap` or unchecked indexing on data from disk, network or programs.
 - User pointers only through the checked copy functions.
 - A new feature is off or read-only until it has a test; a short threat note goes into the commit message.
+
+## Encrypted volumes (LUKS1)
+
+`unlock d0p1` asks for the passphrase on the text console (not echoed) and shows the volume decrypted; `mount` then
+works as usual. Read-only. Only LUKS1 with aes-xts-plain64 and sha256 (LUKS2, the default of today's `cryptsetup`,
+needs Argon2id and is not supported yet). The header is treated as hostile: sizes, offsets, stripe and iteration
+counts are checked before use. `lock` and `logout` forget the keys of that shell; passphrase and derived keys are
+overwritten after use. The keys of an unlocked volume stay in memory while it is unlocked.

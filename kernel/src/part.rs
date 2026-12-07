@@ -39,7 +39,7 @@ impl Volume {
             return Some("ReFS (Windows, not supported)");
         }
         if &first[0..6] == b"LUKS\xba\xbe" {
-            return Some("LUKS (encrypted Linux volume, cannot be unlocked)");
+            return Some("LUKS (encrypted Linux volume: unlock)");
         }
         if &first[32..36] == b"NXSB" {
             return Some("APFS (macOS, not supported yet)");
@@ -71,6 +71,11 @@ impl Volume {
     pub fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
         self.device.write(self.start + lba, buf)
+    }
+    /// The same partition seen through another device (an unlocked, decrypted view).
+    pub fn viewed_through(&self, device: Arc<dyn BlockDevice>, kind: &'static str) -> Volume {
+        let sectors = device.sector_count();
+        Volume { device, start: 0, sectors, kind, ..self.clone() }
     }
     pub fn flush(&self) -> Result<()> {
         self.device.flush()

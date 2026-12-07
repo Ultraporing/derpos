@@ -3,6 +3,7 @@
 mod places;
 pub use places::Place;
 mod range;
+mod unlock;
 mod write;
 
 use crate::block::Result;
@@ -411,6 +412,8 @@ impl Files {
             "lspci" => pci::list(),
             "lsblk" => part::list(&self.volumes),
             "mount" => self.mount(args)?,
+            "unlock" => self.unlock(word(&mut args))?,
+            "lock" => self.lock()?,
             "mkfs" => self.mkfs(args)?,
             "umount" => self.unmount()?,
             "pwd" => println!("{}", self.cwd),
