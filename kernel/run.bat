@@ -28,7 +28,8 @@ if defined LIVE (
   set DISKS=-drive format=raw,file=build-rs\system.img,if=none,id=system -device ide-hd,drive=system,bus=ide.0,bootindex=0
 )
 if defined LIVE if exist build-rs\system.img set DISKS=%DISKS% -drive format=raw,file=build-rs\system.img,if=none,id=system -device ide-hd,drive=system,bus=ide.0
-"%QEMU_DIR%\qemu-system-x86_64.exe" -machine q35 -m 256 -net none -serial stdio ^
+rem on the processor itself where Windows allows it (feature "Windows Hypervisor Platform"), else emulated
+"%QEMU_DIR%\qemu-system-x86_64.exe" -machine q35 -m 512 -smp 4 -net none -serial stdio -accel whpx,kernel-irqchip=off -accel tcg ^
   -drive "if=pflash,format=raw,readonly=on,file=%QEMU_DIR%\share\edk2-x86_64-code.fd" ^
   -drive if=pflash,format=raw,file=build-rs\vars.fd ^
   -device qemu-xhci,id=usb -device usb-tablet,bus=usb.0 ^

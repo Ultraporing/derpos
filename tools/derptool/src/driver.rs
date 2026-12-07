@@ -176,6 +176,10 @@ pub struct Vm {
 /// The default CPU model qemu64 asks for `svm`, which a runner cannot give (QEMU warns), so it is switched off; a
 /// `-cpu` given later on the command line wins.
 pub fn accel_args() -> Vec<String> {
+    // DERP_ACCEL=whpx: the Windows Hypervisor Platform, only on request (an optional Windows feature)
+    if std::env::var("DERP_ACCEL").is_ok_and(|v| v == "whpx") {
+        return ["-accel", "whpx,kernel-irqchip=off"].map(String::from).to_vec();
+    }
     let allowed = std::env::var("DERP_ACCEL").map_or(true, |v| v != "tcg");
     let usable = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok();
     if allowed && usable { ["-accel", "kvm", "-cpu", "qemu64,-svm"].map(String::from).to_vec() } else { Vec::new() }
