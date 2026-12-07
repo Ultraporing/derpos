@@ -46,6 +46,19 @@ impl Controller {
         }
     }
 
+    /// Waits until the events say `done`, sleeping on the interrupt where there is one. False after `ms`.
+    fn wait_events(&mut self, ms: u64, mut done: impl FnMut(&Controller) -> bool) -> bool {
+        crate::irq::wait_for(self.runtime, ms, self.interrupt, || {
+            self.handle_events();
+            let finished = done(self);
+            if !finished && self.interrupt {
+                // an interrupt for events that were read before it arrived leaves the ring marked busy
+                write64(self.runtime + 0x38, (self.events.addr() + self.event_index as u64 * 16) | 8);
+            }
+            finished
+        })
+    }
+
     /// Runs one command; returns the slot of the completion event.
     pub(super) fn command(&mut self, parameter: u64, control: u32) -> Result<u8> {
         if self.dead {
@@ -54,22 +67,17 @@ impl Controller {
         self.command_result = None;
         self.command_trb = self.command_ring.push(parameter, 0, control);
         write32(self.doorbells, 0);
-        let end = cpu::Deadline::after_ms(2000);
-        loop {
-            self.handle_events();
-            if let Some((code, slot)) = self.command_result {
-                if code != CC_SUCCESS {
-                    println!("xhci: command {} failed, code {code}", control >> 10 & 63);
-                    return Err(Error::Failed);
-                }
-                return Ok(slot);
+        if !self.wait_events(2000, |c| c.command_result.is_some()) {
+            println!("xhci: command {} timed out, controller disabled", control >> 10 & 63);
+            self.dead = true;
+            return Err(Error::Failed);
+        }
+        match self.command_result {
+            Some((CC_SUCCESS, slot)) => Ok(slot),
+            other => {
+                println!("xhci: command {} failed, code {}", control >> 10 & 63, other.map_or(0, |r| r.0));
+                Err(Error::Failed)
             }
-            if end.expired() {
-                println!("xhci: command {} timed out, controller disabled", control >> 10 & 63);
-                self.dead = true;
-                return Err(Error::Failed);
-            }
-            core::hint::spin_loop();
         }
     }
 
@@ -85,18 +93,12 @@ impl Controller {
     }
 
     pub(super) fn wait_endpoint(&mut self, device: usize, index: usize, ms: u64) -> Result<()> {
-        let end = cpu::Deadline::after_ms(ms);
-        loop {
-            self.handle_events();
-            if !self.devices[device].endpoints[index].busy {
-                return Ok(());
-            }
-            if self.dead || end.expired() {
-                println!("usb: transfer timed out, device on port {} disabled", self.devices[device].port);
-                self.devices[device].dead = true;
-                return Err(Error::Failed);
-            }
-            core::hint::spin_loop();
+        let finished = self.wait_events(ms, |c| c.dead || !c.devices[device].endpoints[index].busy);
+        if !finished || self.devices[device].endpoints[index].busy {
+            println!("usb: transfer timed out, device on port {} disabled", self.devices[device].port);
+            self.devices[device].dead = true;
+            return Err(Error::Failed);
         }
+        Ok(())
     }
 }

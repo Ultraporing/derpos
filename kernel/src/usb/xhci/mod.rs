@@ -204,6 +204,7 @@ pub struct Controller {
     command_trb: u64,
     command_result: Option<(u8, u8)>,
     dead: bool,
+    interrupt: bool, // events raise a message interrupt, waiting threads sleep
     pub devices: Vec<Device>,
     _tables: Vec<Dma>, // event ring segment table and scratchpad pages
 }
