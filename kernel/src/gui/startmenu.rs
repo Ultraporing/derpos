@@ -7,7 +7,7 @@ use super::trace;
 use crate::text;
 use alloc::format;
 
-pub const APPS: [&str; 3] = ["Terminal", "New terminal", "File Explorer"];
+pub const APPS: [&str; 4] = ["Terminal", "New terminal", "File Explorer", "Settings"];
 pub const POWER: [&str; 3] = ["Shell", "Restart", "Shut down"];
 
 const WIDTH: i32 = 230;
@@ -22,12 +22,13 @@ pub enum Action {
     Terminal,
     NewTerminal,
     Explorer,
+    Settings,
     Shell,
     Restart,
     Shutdown,
 }
 
-const APP_ACTIONS: [Action; 3] = [Action::Terminal, Action::NewTerminal, Action::Explorer];
+const APP_ACTIONS: [Action; 4] = [Action::Terminal, Action::NewTerminal, Action::Explorer, Action::Settings];
 const POWER_ACTIONS: [Action; 3] = [Action::Shell, Action::Restart, Action::Shutdown];
 
 #[derive(Default)]
@@ -66,11 +67,22 @@ fn dot(canvas: &mut Canvas, x: i32, y: i32, color: u32) {
     canvas.fill(Rect::new(x, y, 1, 1), color);
 }
 
-/// The four-pane flag.
-fn flag(canvas: &mut Canvas, x: i32, y: i32) {
-    for (n, color) in [0xE04030, 0x40B040, 0x3070E0, 0xF0C020].into_iter().enumerate() {
-        canvas.fill(Rect::new(x + (n as i32 % 2) * 9, y + (n as i32 / 2) * 9, 8, 8), color);
+/// The DerpOS mark: a blue disc with a white block letter D.
+fn logo(canvas: &mut Canvas, x: i32, y: i32) {
+    for dy in -9i32..9 {
+        for dx in -9i32..9 {
+            if (2 * dx + 1) * (2 * dx + 1) + (2 * dy + 1) * (2 * dy + 1) <= 324 {
+                dot(canvas, x + 9 + dx, y + 9 + dy, 0x2E7BD6);
+            }
+        }
     }
+    let (left, top) = (x + 5, y + 4);
+    canvas.fill(Rect::new(left, top, 2, 10), WHITE); // the stem
+    canvas.fill(Rect::new(left, top, 5, 2), WHITE); // top and bottom bars
+    canvas.fill(Rect::new(left, top + 8, 5, 2), WHITE);
+    canvas.fill(Rect::new(left + 5, top + 1, 2, 2), WHITE); // the rounded back
+    canvas.fill(Rect::new(left + 5, top + 7, 2, 2), WHITE);
+    canvas.fill(Rect::new(left + 6, top + 3, 2, 4), WHITE);
 }
 
 /// The power symbol: a ring open at the top with a bar through the gap.
@@ -190,7 +202,7 @@ impl Start {
     pub fn draw_button(&self, canvas: &mut Canvas, bar_y: i32) {
         let r = button(bar_y);
         canvas.button(r, "", if self.open { 0x90A8D0 } else { 0xE0E0E0 });
-        flag(canvas, r.x + 6, r.y + 3);
+        logo(canvas, r.x + 6, r.y + 3);
         canvas.label(r.x + 30, r.y + (r.h - 16) / 2, "Start", 7, BLACK);
     }
 
@@ -202,7 +214,7 @@ impl Start {
         canvas.fill(p, 0xE8E8E8);
         canvas.frame(p, 0x202020);
         canvas.fill(Rect::new(p.x + 1, p.y + 1, p.w - 2, HEADER - 1), 0x1C3F94);
-        flag(canvas, p.x + 10, p.y + 11);
+        logo(canvas, p.x + 10, p.y + 11);
         canvas.label(p.x + 40, p.y + 12, "DerpOS", 16, WHITE);
         let shade = |on: bool, hover: bool| match (on, hover && pressed) {
             (_, true) => 0x6080B8,
@@ -218,6 +230,13 @@ impl Start {
                 0 | 1 => {
                     canvas.fill(icon, 0x101010);
                     canvas.label(icon.x + 2, icon.y + 2, ">_", 2, 0x40E040);
+                }
+                3 => {
+                    // sliders: three bars with a knob each
+                    for (row, knob) in [(2, 12), (9, 5), (16, 14)] {
+                        canvas.fill(Rect::new(icon.x, icon.y + row + 1, 20, 2), 0x606060);
+                        canvas.fill(Rect::new(icon.x + knob - 2, icon.y + row - 1, 5, 6), 0x1C3F94);
+                    }
                 }
                 _ => {
                     canvas.fill(Rect::new(icon.x, icon.y + 4, 20, 14), 0xE8C040);

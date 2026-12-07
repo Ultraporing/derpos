@@ -96,6 +96,8 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
 
 /// At startup: reads `derpos.conf` from the boot volume if there is one.
 pub fn load_boot_settings() {
+    // the clock and the keyboard start from their own static values: make them follow the defaults first
+    crate::settings::Settings::default().apply();
     if let Ok(Some(r)) = crate::settings::load_boot_volume() {
         println!("settings: derpos.conf loaded ({} lines used, {} ignored)", r.applied, r.ignored);
     }

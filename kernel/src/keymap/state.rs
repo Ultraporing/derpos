@@ -2,6 +2,8 @@
 //! keyboard path reads them without a lock.
 
 use super::{Layout, Shortcut, layouts};
+use crate::sync::Lock;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 /// The default layout is the German one (the kernel's keyboard has always been German).
@@ -70,10 +72,50 @@ pub fn set_enabled_mask(mask: u32) {
     changed();
 }
 
-/// Switches to the next enabled layout (wraps around); the number of the new one.
+/// The order the user chose for switching (layout numbers, 0xFF for an unused slot). Kept apart from the mask:
+/// `order()` joins the two, so a layout enabled by `kbd enable` is simply appended.
+static ORDER: Lock<[u8; 32]> = Lock::new([0xFF; 32]);
+
+/// Only what the user ordered himself (empty: the order of the table).
+pub fn chosen_order() -> Vec<usize> {
+    ORDER.lock().iter().map(|&b| b as usize).filter(|&n| n < layouts().len()).collect()
+}
+
+/// The enabled layouts in switching order: the chosen order first, enabled layouts without a place after them in
+/// the order of the table.
+pub fn order() -> Vec<usize> {
+    let mask = enabled_mask();
+    let stored = *ORDER.lock();
+    let mut list: Vec<usize> = Vec::new();
+    for n in stored.iter().map(|&b| b as usize).chain(0..layouts().len()) {
+        if n < layouts().len() && mask >> n & 1 != 0 && !list.contains(&n) {
+            list.push(n);
+        }
+    }
+    list
+}
+
+/// Sets the switching order (numbers that do not exist, or twice, are skipped). It does not change which layouts
+/// are enabled.
+pub fn set_order(list: &[usize]) {
+    let mut stored = [0xFF; 32];
+    let valid = list.iter().copied().filter(|&n| n < layouts().len().min(32));
+    for (slot, n) in stored.iter_mut().zip(valid) {
+        *slot = n as u8;
+    }
+    *ORDER.lock() = stored;
+    changed();
+}
+
+/// Switches to the next enabled layout in the chosen order (wraps around); the number of the new one.
 pub fn next() -> usize {
-    let (mask, count, from) = (enabled_mask(), layouts().len(), current());
-    let to = (1..=count).map(|step| (from + step) % count).find(|&i| mask & 1 << i != 0).unwrap_or(from);
+    let (list, from) = (order(), current());
+    let at = list.iter().position(|&n| n == from);
+    let to = match at {
+        Some(i) => list.get((i + 1) % list.len()).copied(),
+        None => list.first().copied(),
+    }
+    .unwrap_or(from);
     CURRENT.store(to, Ordering::Relaxed);
     changed();
     to

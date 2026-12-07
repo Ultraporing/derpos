@@ -19,6 +19,7 @@ pub fn g_time_script(r: &mut R) {
 fn clock_checks(r: &mut R, o: &Outs) {
     r.check("date: set and read back", o[2].contains("00:59:30 UTC") && o[2].contains("29 Mar 2026"));
     r.check("date: the set time counts on", o[3].contains("2026-03-29_00:59:") && o[3].contains("_UTC_+0000"));
+    r.check("tz: Europe/Berlin is the zone right after boot", o[0].contains("Europe/Berlin"));
     r.check("tz: Berlin is CET (+0100) before the change", o[5].contains("01:59:") && o[5].contains("_CET_+0100"));
     r.check(
         "tz: Berlin switches to CEST (+0200) at 01:00 UTC",
