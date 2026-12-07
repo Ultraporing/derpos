@@ -1,0 +1,352 @@
+//! User mode: loads a static 64-bit ELF program into its own address space and
+//! serves a first few system calls of the Linux x86-64 ABI.
+//!
+//! Files are handled whole: `open` reads the file into kernel memory, writing
+//! collects it there and `close` stores it. The mounted volume belongs to the
+//! thread waiting in `run`, which serves these requests.
+//!
+//! The kernel's identity map occupies the low addresses, so programs normally live
+//! in a window high up and must be position independent. Programs linked at fixed
+//! addresses (ELF type EXEC, most older Linux binaries) can run if they fit in
+//! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
+//! program's private page tables map its pages there in place of the identity map.
+
+mod family;
+mod files;
+mod io;
+mod jobs;
+mod loader;
+mod memory;
+mod run;
+mod signals;
+mod syscalls;
+mod threads;
+mod winapi;
+
+pub use jobs::{
+    answer_background, background_key, job_key, job_list, kill_job, next_background_request, start_background,
+    start_interactive, take_finished,
+};
+pub use run::run;
+use signals::killed_for;
+pub use syscalls::syscall;
+
+use crate::cpu::Frame;
+use crate::mem::LOW_START;
+use crate::sync::Lock;
+use crate::{console, cpu, mem, println, procfs, task, text};
+use alloc::alloc::{Layout, alloc_zeroed, dealloc};
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+
+const PAGE: u64 = 4096;
+/// The user window: 1 GiB in PML4 slot 255.
+const BASE: u64 = 0x7F80_0000_0000;
+const END: u64 = BASE + (1 << 30);
+const IMAGE: u64 = BASE + 0x40_0000;
+const BRK_BASE: u64 = BASE + 0x0800_0000;
+const BRK_LIMIT: u64 = 64 << 20;
+const MAPPINGS: u64 = BASE + 0x1000_0000;
+/// Where the dynamic linker lies, from the program's base (past the program's own 128 MiB at most).
+const INTERPRETER: u64 = 0xA00_0000;
+const STACK_TOP: u64 = END - PAGE;
+const STACK_SIZE: u64 = 256 * 1024;
+const PAGE_LIMIT: usize = 512 * 1024 * 1024 / 4096;
+
+/// Files up to this size are held in memory while open (read whole, written back at close); bigger ones are
+/// opened by range: every read and write goes to the volume at its offset, so there is no size limit.
+const FILE_LIMIT: usize = 1 << 20;
+const OPEN_LIMIT: usize = 64;
+const PIPE_SIZE: usize = 64 * 1024;
+
+/// What the program asks of the thread that owns the volume.
+pub enum Request {
+    Load(String),
+    Store(String, Vec<u8>),
+    /// A directory: the answer is made by `encode_listing`.
+    List(String),
+    /// Removes a file or an empty folder.
+    Remove(String),
+    Mkdir(String),
+    Rename(String, String),
+    /// The size of a file, 8 bytes little endian.
+    Stat(String),
+    /// `length` bytes at an offset (fewer at the end of the file).
+    ReadAt(String, u64, usize),
+    /// Writes into the file at an offset, which grows if needed.
+    WriteAt(String, u64, Vec<u8>),
+    /// Cuts the file or extends it with zeros.
+    SetLen(String, u64),
+}
+
+/// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
+pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for e in entries.iter().take(100_000) {
+        out.push(match e.kind {
+            crate::fs::Kind::Directory => b'd',
+            crate::fs::Kind::Symlink(_) => b'l',
+            crate::fs::Kind::File => b'f',
+        });
+        out.extend_from_slice(&e.size.to_le_bytes());
+        let name = &e.name.as_bytes()[..e.name.len().min(255)];
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(name);
+    }
+    out
+}
+
+/// The loaded data (empty after storing) or an error.
+pub type Response = Result<Vec<u8>, &'static str>;
+
+/// A pipe: bytes written at one end are read at the other.
+#[derive(Default)]
+struct Pipe {
+    bytes: Lock<alloc::collections::VecDeque<u8>>,
+    readers: AtomicU32,
+    writers: AtomicU32,
+}
+
+/// One end of a pipe. Copies (dup, fork) count, so the other end sees the last close.
+struct PipeEnd {
+    pipe: Arc<Pipe>,
+    write: bool,
+}
+
+impl PipeEnd {
+    fn new(pipe: &Arc<Pipe>, write: bool) -> PipeEnd {
+        let count = if write { &pipe.writers } else { &pipe.readers };
+        count.fetch_add(1, Ordering::AcqRel);
+        PipeEnd { pipe: pipe.clone(), write }
+    }
+}
+
+impl Clone for PipeEnd {
+    fn clone(&self) -> PipeEnd {
+        PipeEnd::new(&self.pipe, self.write)
+    }
+}
+
+impl Drop for PipeEnd {
+    fn drop(&mut self) {
+        let count = if self.write { &self.pipe.writers } else { &self.pipe.readers };
+        count.fetch_sub(1, Ordering::AcqRel);
+        task::wake(key(&*self.pipe)); // the other end sees the close
+    }
+}
+
+#[derive(Clone)]
+struct OpenFile {
+    pipe: Option<PipeEnd>,
+    path: String,
+    data: Vec<u8>,
+    at: usize,
+    writing: bool,
+    dir: bool,           // `data` is a listing, read with getdents
+    ranged: Option<u64>, // a big file, not held in memory: its size; reads and writes go to the volume
+}
+
+impl OpenFile {
+    fn len(&self) -> u64 {
+        self.ranged.unwrap_or(self.data.len() as u64)
+    }
+}
+
+const PRESENT: u64 = 1;
+const WRITABLE: u64 = 2;
+const USER: u64 = 4;
+const NO_EXECUTE: u64 = 1 << 63;
+const HUGE: u64 = 0x80;
+const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
+
+pub struct Process {
+    root: u64,
+    low: bool,       // the first GiB of its page tables is private (see mem::LOW_START)
+    pages: Vec<u64>, // everything allocated for it
+    next_mapping: u64,
+    brk: u64,
+    gs_base: u64,           // a Windows program's TEB
+    windows: bool,          // a Windows program: its system calls are Win32 stubs (winapi.rs)
+    win_error: u32,         // GetLastError
+    cmdline: u64,           // GetCommandLineA
+    win_names: Vec<String>, // imports that are not implemented
+    winx: winapi::State,
+    aux: [u64; 5], // for the start-up code: program headers, their size, count, entry point, interpreter base
+    id: u32,
+    output_terminal: u8,          // the desktop terminal that gets what it prints
+    files: Vec<Option<OpenFile>>, // descriptor 3 is the first
+    stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
+    shared: Arc<Shared>,
+    own: Arc<Own>,
+    handlers: [SigAction; 65], // by signal number
+}
+
+/// What both threads use. Kept apart from `Process`, which the program's thread
+/// borrows exclusively while it handles a system call.
+#[derive(Default)]
+struct Shared {
+    kill: AtomicBool,
+    request: Lock<Option<Request>>,
+    response: Lock<Option<Response>>,
+    input: Lock<Vec<u8>>, // finished lines the program has not read yet
+    input_end: AtomicBool,
+    asking: AtomicBool,                // one request at a time, from any process
+    family: Lock<Vec<Child>>,          // everything started with fork
+    table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
+}
+
+/// What belongs to one process (the first and the ones made by fork).
+#[derive(Default)]
+struct Own {
+    exit_code: AtomicI32,
+    busy: AtomicBool,    // the process is inside a system call: one thread at a time
+    exiting: AtomicBool, // the whole process is ending
+    live: AtomicU32,     // threads that have not ended
+    pending: AtomicU64,  // signals sent, not yet delivered (bit n-1 is signal n)
+    blocked: AtomicU64,
+    threads: Lock<Vec<task::Handle>>, // all but the first
+}
+
+/// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
+#[derive(Clone, Copy, Default)]
+struct SigAction {
+    handler: u64, // 0 default, 1 ignore, else the function
+    flags: u64,
+    restorer: u64,
+    mask: u64,
+}
+
+const SA_NODEFER: u64 = 0x4000_0000;
+const SA_RESETHAND: u64 = 0x8000_0000;
+/// Signals that cannot be caught, blocked or ignored: SIGKILL and SIGSTOP.
+const UNCATCHABLE: u64 = 1 << 8 | 1 << 18;
+/// Words of a saved context on the user stack: 15 registers, rip, rsp, rflags, old mask.
+const CONTEXT_WORDS: u64 = 19;
+
+/// The address of something, as the key threads wait and wake each other by.
+fn key<T>(x: &T) -> usize {
+    x as *const T as usize
+}
+
+/// A process made by fork. The box keeps its memory alive until `run` is over.
+struct Child {
+    id: u32,
+    parent: u32,
+    own: Arc<Own>,
+    handle: task::Handle,
+    reaped: bool,
+    #[allow(dead_code)]
+    process: Box<Process>,
+}
+
+impl Own {
+    fn lock(&self) {
+        while self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            task::yield_now();
+        }
+    }
+
+    fn unlock(&self) {
+        self.busy.store(false, Ordering::Release);
+    }
+}
+
+const EAGAIN: i64 = -11;
+const ECHILD: i64 = -10;
+const EPIPE: i64 = -32;
+const ESRCH: i64 = -3;
+const ENOEXEC: i64 = -8;
+const EINTR: i64 = -4;
+const ETIMEDOUT: i64 = -110;
+const THREAD_LIMIT: u32 = 64;
+
+fn page_layout() -> Layout {
+    Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
+}
+
+impl Process {
+    fn new() -> Result<Box<Process>, &'static str> {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let mut p = Box::new(Process {
+            root: 0,
+            low: false,
+            pages: Vec::new(),
+            next_mapping: MAPPINGS,
+            brk: BRK_BASE,
+            gs_base: 0,
+            windows: false,
+            win_error: 0,
+            cmdline: 0,
+            win_names: Vec::new(),
+            winx: winapi::State::default(),
+            aux: [0; 5],
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            output_terminal: console::NO_TERMINAL,
+            files: Vec::new(),
+            stdio: [None, None, None],
+            shared: Arc::default(),
+            own: Arc::default(),
+            handlers: [SigAction::default(); 65],
+        });
+        p.root = p.page()?;
+        // share the kernel's mappings; without the user bit they stay private
+        unsafe {
+            core::ptr::copy_nonoverlapping(task::kernel_root() as *const u64, p.root as *mut u64, 512);
+            if *(p.root as *const u64).add((BASE >> 39) as usize) != 0 {
+                return Err("the user window is in use by the kernel");
+            }
+        }
+        Ok(p)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        for &page in &self.pages {
+            unsafe { dealloc(page as *mut u8, page_layout()) }
+        }
+    }
+}
+
+/// The process of the running thread, if it is a user thread.
+fn current() -> Option<&'static mut Process> {
+    // A process has one thread, and `run` keeps it alive until that has ended.
+    unsafe { (task::current_process() as *mut Process).as_mut() }
+}
+
+/// Ends the running user thread. Interrupts must be off; the caller switches.
+fn end(code: i32) {
+    if let Some(p) = current() {
+        p.thread_exit(true, code); // counts the thread, closes the files, wakes wait4
+    }
+    task::exit_user();
+}
+
+/// A CPU exception in user mode ends the program, not the system.
+pub fn fault(frame: &Frame, address: u64) {
+    println!(
+        "program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
+        frame.vector, frame.error, frame.rip
+    );
+    end(139);
+}
+
+/// Called before returning to user mode: true if the thread was ended instead.
+pub fn killed(frame: &mut Frame) -> bool {
+    killed_for(current(), frame)
+}
+
+const ENOENT: i64 = -2;
+const EIO: i64 = -5;
+const EBADF: i64 = -9;
+const ENOMEM: i64 = -12;
+const EFAULT: i64 = -14;
+const ENOTTY: i64 = -25;
+const EINVAL: i64 = -22;
+const EEXIST: i64 = -17;
+const EMFILE: i64 = -24;
+const EFBIG: i64 = -27;
+const ENOSYS: i64 = -38;
