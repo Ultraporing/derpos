@@ -452,3 +452,40 @@ pub fn g_gui_locked(r: &mut R) {
     );
     r.check("desktop explorer: encrypted and unsupported volumes are refused with a message", ok);
 }
+
+pub fn g_gui_frames(r: &mut R) {
+    let udisk = r.udisk.clone();
+    // minimise the terminal, bring it back from the taskbar, maximise it and give it its size again
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "move:607,53",
+            "click",
+            "wait:1",
+            "move:160,785",
+            "click",
+            "wait:1",
+            "type:echo restored",
+            "expect:restored",
+            "move:627,53",
+            "click",
+            "wait:1",
+            "move:1238,13",
+            "click",
+            "wait:1",
+            "move:607,53",
+            "click",
+            "wait:1",
+            "move:160,785",
+            "click",
+            "wait:1",
+            "type:echo again",
+            "expect:again",
+        ],
+    );
+    r.check("desktop: minimise, restore from the taskbar and maximise", ok);
+}

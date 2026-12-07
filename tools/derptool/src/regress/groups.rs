@@ -423,6 +423,14 @@ pub const GROUPS: &[Group] = &[
         run: g_gui_win,
     },
     Group {
+        name: "gui-frames",
+        needs: PROGS,
+        heavy: false,
+        weight: 20,
+        checks: &["desktop: minimise, restore from the taskbar and maximise"],
+        run: g_gui_frames,
+    },
+    Group {
         name: "gui-bgout",
         needs: PROGS,
         heavy: false,

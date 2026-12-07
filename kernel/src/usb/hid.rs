@@ -15,13 +15,15 @@ pub struct Layout {
     button: u32,
     x: Axis,
     y: Axis,
+    /// Where the relative wheel byte starts, if there is one.
+    wheel: Option<u32>,
 }
 
 const MAX_BITS: u32 = 64 * 8;
 
 impl Layout {
-    /// Position scaled to `0..=0xFFFF` and the first button; `None` if the report is too short.
-    pub fn read(&self, report: &[u8]) -> Option<(u16, u16, bool)> {
+    /// Position scaled to `0..=0xFFFF`, the first button and the wheel's steps; `None` if the report is too short.
+    pub fn read(&self, report: &[u8]) -> Option<(u16, u16, bool, i8)> {
         let field = |bit: u32, size: u32| {
             (0..size).try_fold(0u32, |value, i| {
                 let at = bit + i;
@@ -30,7 +32,8 @@ impl Layout {
             })
         };
         let scale = |a: Axis| Some((u64::from(field(a.bit, a.size)?.min(a.max)) * 0xFFFF / u64::from(a.max)) as u16);
-        Some((scale(self.x)?, scale(self.y)?, field(self.button, 1)? != 0))
+        let wheel = self.wheel.and_then(|bit| field(bit, 8)).unwrap_or(0) as u8 as i8;
+        Some((scale(self.x)?, scale(self.y)?, field(self.button, 1)? != 0, wheel))
     }
 }
 
@@ -39,7 +42,7 @@ pub fn absolute_pointer(descriptor: &[u8]) -> Option<Layout> {
     let (mut page, mut size, mut count, mut max, mut bit) = (0u32, 0u32, 0u32, 0u32, 0u32);
     let mut usages = [0u32; 8];
     let mut used = 0;
-    let (mut button, mut x, mut y) = (None, None, None);
+    let (mut button, mut x, mut y, mut wheel) = (None, None, None, None);
     let mut at = 0;
     while at < descriptor.len() {
         let prefix = descriptor[at];
@@ -75,6 +78,11 @@ pub fn absolute_pointer(descriptor: &[u8]) -> Option<Layout> {
                         }
                     }
                 }
+                // data, variable, relative: the wheel
+                if value & 0x07 == 0x06 && page == 1 && size == 8 {
+                    let at = usages.iter().take(used.min(count as usize)).position(|&u| u == 0x38);
+                    wheel = wheel.or(at.map(|n| bit + 8 * n as u32));
+                }
                 bit += size * count;
                 used = 0;
             }
@@ -83,7 +91,7 @@ pub fn absolute_pointer(descriptor: &[u8]) -> Option<Layout> {
             _ => {}
         }
     }
-    Some(Layout { button: button?, x: x?, y: y? })
+    Some(Layout { button: button?, x: x?, y: y?, wheel })
 }
 
 /// The report of QEMU's tablet: three buttons, X and Y of 15 bits in 16, a relative wheel.
@@ -95,7 +103,7 @@ pub fn selftest() -> bool {
         0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xC0, 0xC0,
     ];
     let Some(layout) = absolute_pointer(TABLET) else { return false };
-    layout.read(&[1, 0xFF, 0x7F, 0, 0, 0]) == Some((0xFFFF, 0, true))
+    layout.read(&[1, 0xFF, 0x7F, 0, 0, 0xFF]) == Some((0xFFFF, 0, true, -1))
         && layout.read(&[0, 0, 0]).is_none()
         && absolute_pointer(&TABLET[..TABLET.len() - 20]).is_none()
         && absolute_pointer(&[0x26, 0xFF]).is_none()

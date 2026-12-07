@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet.
 - A DOS program is now called that (it was "damaged PE file").
 - Doom: id's released source builds as a program for DerpOS (`user-doom`, `derptool doom`); bring your own game data.
 - Windows programs: `StretchDIBits` (32 bit), `SetFilePointer`, `WM_KEYUP` and key down for Shift, Ctrl and Alt.

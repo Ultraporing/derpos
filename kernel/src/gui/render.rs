@@ -3,7 +3,7 @@
 use super::draw::{BLACK, Rect, WHITE};
 use super::tray::{self, Tray};
 use super::widgets::Ui;
-use super::{App, Desktop, TASKBAR, native, trace};
+use super::{App, Desktop, TASKBAR, native, trace, window};
 use crate::cpu;
 use alloc::format;
 use alloc::string::String;
@@ -25,7 +25,11 @@ impl Desktop<'_> {
             canvas.fill(window.frame, 0xC0C0C0);
             canvas.frame(window.frame, 0x202020);
             canvas.fill(window.title_bar(), if focused { 0x1C3F94 } else { 0x707880 });
-            canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 36) / 8, WHITE);
+            canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 76) / 8, WHITE);
+            canvas.button(window.minimise_button(), "_", 0xE0E0E0);
+            if let Some(button) = window.maximise_button() {
+                canvas.button(button, if window.restore.is_some() { "\u{2750}" } else { "\u{25A1}" }, 0xE0E0E0);
+            }
             canvas.button(window.close_button(), "x", 0xE08080);
             if let Some(grip) = window.grip() {
                 for k in [4, 8, 12] {
@@ -36,7 +40,10 @@ impl Desktop<'_> {
             let content = window.content();
             match window.app {
                 App::Terminal(n) => self.terms[n].terminal.draw(canvas, content),
-                App::Files => self.browser.draw(canvas, content, (self.x, self.y)),
+                App::Files => {
+                    self.browser.draw(canvas, content, (self.x, self.y));
+                    self.browser.draw_bar(canvas, content);
+                }
                 App::Viewer => {
                     if let Some(v) = &self.viewer {
                         v.draw(canvas, content, n + 1 == self.windows.len());
@@ -49,7 +56,14 @@ impl Desktop<'_> {
                     }
                 }
                 App::Native(id) => {
-                    native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row));
+                    let size = self.natives.iter().find(|n| n.0 == id).map_or((content.w, content.h), |n| (n.2, n.3));
+                    let shown = window::fit(content, size);
+                    if shown.w == size.0 && shown.h == size.1 {
+                        native::pixels(id, |y, row| canvas.blit_row(shown.x, shown.y + y, row));
+                    } else {
+                        canvas.fill(content, 0x000000);
+                        scaled(canvas, id, shown, size);
+                    }
                     for ((x, y, w, h), text, kind, pressed, checked) in native::children(id) {
                         let r = Rect::new(content.x + x, content.y + y, w, h);
                         if kind == 2 {
@@ -109,4 +123,22 @@ impl Desktop<'_> {
         self.canvas.cursor(self.x, self.y);
         self.canvas.present();
     }
+}
+
+/// A program's picture stretched or shrunk to `to`, each pixel from the nearest one.
+fn scaled(canvas: &mut super::draw::Canvas, id: u32, to: Rect, size: (i32, i32)) {
+    let columns: alloc::vec::Vec<usize> =
+        (0..to.w).map(|x| (i64::from(x) * i64::from(size.0) / i64::from(to.w)) as usize).collect();
+    let mut line = alloc::vec![0u32; columns.len()];
+    let mut next = 0; // the next row on the screen
+    native::pixels(id, |y, row| {
+        // rows of the screen that show source row y
+        while next < to.h && i64::from(next) * i64::from(size.1) / i64::from(to.h) <= i64::from(y) {
+            for (out, &x) in line.iter_mut().zip(&columns) {
+                *out = row.get(x).copied().unwrap_or(0);
+            }
+            canvas.blit_row(to.x, to.y + next, &line);
+            next += 1;
+        }
+    });
 }

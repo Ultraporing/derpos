@@ -36,7 +36,12 @@ impl Desktop<'_> {
                 trace::line("gui: clock clicked");
                 self.open_settings(settings::Pg::DateTime);
             } else if let Some((app, _)) = self.task_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
-                self.open(app);
+                // the button of the window on top puts it away
+                if self.windows.last().is_some_and(|w| w.app == app) {
+                    self.minimise();
+                } else {
+                    self.open(app);
+                }
             }
             return;
         }
@@ -57,13 +62,23 @@ impl Desktop<'_> {
             }
             return;
         }
+        let maximise = window.maximise_button().is_some_and(|b| b.contains(x, y));
+        if maximise || window.minimise_button().contains(x, y) {
+            self.windows.push(window);
+            if maximise {
+                self.toggle_maximised();
+            } else {
+                self.minimise();
+            }
+            return;
+        }
         let (app, content) = (window.app, window.content());
         if window.grip().is_some_and(|g| g.contains(x, y)) {
             self.sizing = true;
             self.windows.push(window);
             return;
         }
-        if window.title_bar().contains(x, y) {
+        if window.title_bar().contains(x, y) && window.restore.is_none() {
             self.drag = Some((x - window.frame.x, y - window.frame.y));
         }
         self.windows.push(window);
@@ -71,7 +86,9 @@ impl Desktop<'_> {
             return;
         }
         match app {
-            App::Terminal(_) => {}
+            App::Terminal(_) => {
+                self.drag_bar(true);
+            }
             App::Settings => {
                 if let Some(app) = self.settings.as_mut() {
                     app.press(content, x, y);
@@ -83,6 +100,7 @@ impl Desktop<'_> {
                 }
             }
             App::Files if self.running => {}
+            App::Files if self.browser.on_bar(content, x, y) => self.scrolling = true,
             App::Files => {
                 self.collect_output();
                 let viewer = self.browser.click(unsafe { &mut *self.files }, content, x, y);
@@ -165,9 +183,16 @@ impl Desktop<'_> {
         if !event.left {
             self.drag = None;
             self.sizing = false;
+            self.scrolling = false;
             if was_down && self.browser.holding() {
                 self.drop();
             }
+        }
+        if event.wheel != 0 {
+            self.wheel(event.wheel);
+        }
+        if self.scrolling {
+            self.drag_bar(false);
         }
         if self.sizing {
             let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);

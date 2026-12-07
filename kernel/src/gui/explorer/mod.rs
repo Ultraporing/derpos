@@ -4,6 +4,7 @@
 mod files;
 mod mounts;
 mod places;
+mod scroll;
 
 use super::draw::{BLACK, Canvas, Rect, WHITE};
 use super::trace;
@@ -248,7 +249,7 @@ impl Browser {
         canvas.label(area.x + 128, area.y + 5, title, (area.w - 128 - 56) / 8, BLACK);
 
         let list = browser_list(area);
-        let columns = (list.w - 8) / 8;
+        let columns = (list.w - 8 - super::scrollback::BAR) / 8;
         for (row, n) in (self.scroll..self.rows()).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
             let background = if self.selected == Some(n) {
