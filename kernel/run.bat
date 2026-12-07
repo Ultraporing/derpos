@@ -39,5 +39,5 @@ rem on the processor itself where Windows allows it (feature "Windows Hypervisor
 "%QEMU_DIR%\qemu-system-x86_64.exe" -machine q35 -m %MEMORY% -smp %CPUS% -net none -serial stdio -accel whpx,kernel-irqchip=off -accel tcg ^
   -drive "if=pflash,format=raw,readonly=on,file=%QEMU_DIR%\share\edk2-x86_64-code.fd" ^
   -drive if=pflash,format=raw,file=build-rs\vars.fd ^
-  -device qemu-xhci,id=usb -display sdl ^
+  -device qemu-xhci,id=usb ^
   %DISKS% %EXTRA%
