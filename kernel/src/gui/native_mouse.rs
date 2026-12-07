@@ -76,12 +76,6 @@ impl Desktop<'_> {
         }
     }
 
-    /// Whether the top window is holding the pointer right now.
-    pub(super) fn holds_pointer(&self) -> bool {
-        let wanted = self.mouse_window().filter(|&id| native::with(id, |w| w.clip) == Some(true));
-        wanted.is_some_and(|id| self.grip == Some((id, true)))
-    }
-
     /// Keeps the pointer inside a window that asked for it. The start menu key, closing the window and the end of
     /// the program release it; once released, it is held again only after a click into the window, so that the
     /// title bar and the rest of the desktop stay within reach.
