@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod acpi;
 mod ahci;
+mod bench;
 mod block;
 mod btrfs;
 mod cache;
@@ -30,6 +31,7 @@ mod keyboard;
 mod mem;
 mod ntfs;
 mod hda;
+mod hw;
 mod net;
 mod nvme;
 mod paging;

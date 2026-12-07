@@ -231,6 +231,11 @@ static TIMER_COUNT: AtomicU32 = AtomicU32::new(0);
 static HALTING: AtomicBool = AtomicBool::new(false);
 static TSC_PER_SECOND: AtomicU64 = AtomicU64::new(0);
 
+/// TSC ticks per second (0 before calibration).
+pub fn tsc_per_second() -> u64 {
+    TSC_PER_SECOND.load(Ordering::Relaxed)
+}
+
 /// A timeout that also expires while interrupts are off (drivers hold locks).
 pub struct Deadline(u64);
 

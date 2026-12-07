@@ -98,7 +98,8 @@ fn memtest() -> bool {
 }
 
 fn selftest() {
-    let results = crypto::selftest::run();
+    let mut results = crypto::selftest::run();
+    results.extend(crate::hw::selftest());
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -373,6 +374,7 @@ secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
 irq       device interrupts per vector
 security  which CPU protections are on
+bench     bench [-n N] <command>: time a command; bench list | bench algos [filter]: micro benchmarks
 peek      peek <file> <offset> [length]: hex dump of a range
 poke      poke <file> <offset> <text>: write text inside a file
 truncate  truncate <file> <length>: cut or extend a file
@@ -602,6 +604,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 end => println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free"),
             }
         }
+        "bench" => crate::bench::run(args, runtime, files),
         "security" => {
             let (wp, nx, smep, umip, smap) = cpu::hardening();
             let word = |on: bool| if on { "on" } else { "OFF" };
