@@ -66,7 +66,7 @@ impl Tray {
 
     pub fn draw(&self, canvas: &mut Canvas, bar: Rect, hover: bool, pressed: bool) {
         let button = Self::layout_button(bar);
-        let color = if pressed {
+        let color = if pressed && hover {
             0x90A8D0
         } else if hover {
             0xF4F4F4
