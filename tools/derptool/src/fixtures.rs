@@ -2,14 +2,15 @@
 //! images (replaces the inline Python scripts of .github/workflows/ci.yml). The bytes are the same as the
 //! Python scripts wrote, including CPython's random.seed(n) / random.choice / random.randrange word text.
 //!
-//! fixture names: ntfs-files xfs-read xfs-write btrfs-plain btrfs-zstd btrfs-lzo hfsplus-read
-//! verify names:  xfs-verify
+//! fixture names: ntfs-files xfs-read xfs-write ext4-write btrfs-plain btrfs-zstd btrfs-lzo hfsplus-read
+//! verify names:  xfs-verify ext4-verify
 
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
 mod btrfs;
+mod ext4;
 mod hfsplus;
 mod mt;
 mod ntfs;
@@ -28,6 +29,7 @@ pub fn run(tool: &str, args: &[String]) -> i32 {
             "ntfs-files" => ntfs::ntfs_files(dir),
             "xfs-read" => xfs::xfs_read(dir),
             "xfs-write" => xfs::xfs_write(dir),
+            "ext4-write" => ext4::ext4_write(dir),
             "btrfs-plain" => btrfs::btrfs_plain(dir),
             "btrfs-zstd" => btrfs::zstd(dir),
             "btrfs-lzo" => btrfs::lzo(dir),
@@ -37,6 +39,7 @@ pub fn run(tool: &str, args: &[String]) -> i32 {
     } else {
         match args[0].as_str() {
             "xfs-verify" => xfs::xfs_verify(dir),
+            "ext4-verify" => ext4::ext4_verify(dir),
             n => Err(format!("unknown verify name {n}")),
         }
     };
