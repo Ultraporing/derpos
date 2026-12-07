@@ -581,7 +581,10 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
     match command {
         "" => {}
-        "gui" => gui::run(runtime, files),
+        "gui" => {
+            gui::set_trace(args.trim() == "trace");
+            gui::run(runtime, files)
+        }
         "selftest" => selftest(),
         "set" => set_variable(args),
         "ps" | "jobs" => {

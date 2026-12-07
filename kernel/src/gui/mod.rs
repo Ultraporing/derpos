@@ -2,26 +2,35 @@
 //! polling event loop; a command typed in the terminal window runs on the worker
 //! task. While it runs it owns `files`, so the file browser ignores input.
 
-mod browser;
+mod actions;
 mod draw;
+mod explorer;
 pub mod mouse;
+mod msgbox;
 pub mod native;
+mod render;
+mod startmenu;
 mod terminal;
+mod trace;
+mod tray;
+mod viewer;
 
 use crate::files::Files;
 use crate::{console, cpu, efi, keyboard, print, println, process, serial, shell, task, text, usb};
 use alloc::collections::VecDeque;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use browser::{Browser, Viewer};
 use core::sync::atomic::{AtomicBool, Ordering};
-use draw::{BLACK, Canvas, Rect, WHITE};
+use draw::{Canvas, Rect};
+use explorer::Browser;
+use msgbox::MessageBox;
+use startmenu::Start;
 use terminal::Terminal;
+use tray::Tray;
+use viewer::Viewer;
 
 const TITLE: i32 = 22;
 const TASKBAR: i32 = 30;
-const MENU: [&str; 4] = ["Terminal", "New terminal", "Files", "Text mode"];
 const MAX_TERMINALS: usize = 4;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -94,7 +103,9 @@ struct Desktop<'a> {
     left: bool,
     drag: Option<(i32, i32)>, // pointer offset in the top window's frame
     sizing: bool,             // the top window's corner is being dragged
-    menu: bool,
+    start: Start,
+    tray: Tray,
+    notice: Option<MessageBox>, // a modal message box
     quit: bool,
 }
 
@@ -152,8 +163,8 @@ impl Desktop<'_> {
         }
         let (width, height) = (self.canvas.width, self.canvas.height - TASKBAR);
         let (x, y, w, h) = match app {
-            App::Terminal(n) => (40 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
-            App::Files => (width - 520, 90, 480, 360),
+            App::Terminal(n) => (8 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
+            App::Files => (width - 616, 90, 608, 360),
             App::Viewer => (220, 180, 560, 360),
             App::Native(id) => {
                 let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
@@ -265,6 +276,9 @@ impl Desktop<'_> {
     }
 
     fn key(&mut self, c: char) {
+        if self.menu_key(c) {
+            return;
+        }
         if c == '\x1b' {
             self.quit = true;
             return;
@@ -315,8 +329,12 @@ impl Desktop<'_> {
     /// A program opened in the file browser runs in the topmost terminal, as if its path was typed after `run`.
     fn launch_program(&mut self) {
         let Some(path) = self.browser.launch.take() else { return };
-        let terminal =
+        let mut terminal =
             self.windows.iter().rev().find_map(|w| if let App::Terminal(n) = w.app { Some(n) } else { None });
+        if terminal.is_none() {
+            self.open(App::Terminal(0)); // the program needs a terminal to run in
+            terminal = Some(0);
+        }
         if let Some(n) = terminal {
             for c in alloc::format!(
                 "run \"{path}\"
@@ -356,15 +374,6 @@ impl Desktop<'_> {
             .then(|| ((self.y - content.y) as u64 & 0xFFFF) << 16 | (self.x - content.x) as u64 & 0xFFFF)
     }
 
-    fn menu_button(&self) -> Rect {
-        Rect::new(3, self.canvas.height - TASKBAR + 3, 72, TASKBAR - 6)
-    }
-
-    fn menu_entry(&self, n: usize) -> Rect {
-        let top = self.canvas.height - TASKBAR - MENU.len() as i32 * 26;
-        Rect::new(3, top + n as i32 * 26, 140, 26)
-    }
-
     /// Taskbar buttons of the open windows, in a fixed order.
     fn task_buttons(&self) -> Vec<(App, Rect)> {
         let mut apps: Vec<App> = self.windows.iter().map(|w| w.app).collect();
@@ -374,36 +383,41 @@ impl Desktop<'_> {
             App::Viewer => (2, 0),
             App::Native(id) => (3, *id as usize),
         });
+        // from the start button to the tray; the buttons shrink when there are many
+        let room = self.canvas.width - tray::WIDTH - 100 - 110;
+        let width = (room / apps.len().max(1) as i32 - 4).clamp(40, 120);
         apps.into_iter()
             .enumerate()
-            .map(|(n, app)| (app, Rect::new(84 + n as i32 * 124, self.canvas.height - TASKBAR + 3, 120, TASKBAR - 6)))
+            .map(|(n, app)| {
+                (app, Rect::new(100 + n as i32 * (width + 4), self.canvas.height - TASKBAR + 3, width, TASKBAR - 6))
+            })
             .collect()
     }
 
     /// The left button went down at the pointer.
     fn press(&mut self) {
         let (x, y) = (self.x, self.y);
-        if core::mem::take(&mut self.menu) {
-            match (0..MENU.len()).find(|&n| self.menu_entry(n).contains(x, y)) {
-                Some(0) => self.open(App::Terminal(0)),
-                Some(1) if self.terms.len() < MAX_TERMINALS => {
-                    let mut term = Term::new();
-                    for c in "derp> ".chars() {
-                        term.terminal.feed(c);
-                    }
-                    self.terms.push(term);
-                    self.open(App::Terminal(self.terms.len() - 1));
-                }
-                Some(1) => {}
-                Some(2) => self.open(App::Files),
-                Some(_) => self.quit = true,
-                None => {} // closes the menu
+        if self.notice.is_some() {
+            let screen = (self.canvas.width, self.canvas.height);
+            if self.notice.as_ref().is_some_and(|n| n.press(screen, x, y)) {
+                self.notice = None;
             }
             return;
         }
-        if y >= self.canvas.height - TASKBAR {
-            if self.menu_button().contains(x, y) {
-                self.menu = true;
+        let bar_y = self.canvas.height - TASKBAR;
+        if y >= bar_y && startmenu::button(bar_y).contains(x, y) {
+            self.start.toggle();
+            return;
+        }
+        if self.start.open {
+            if let Some(action) = self.start.press(bar_y, x, y) {
+                self.start_action(action);
+            }
+            return;
+        }
+        if y >= bar_y {
+            if tray::Tray::layout_button(Rect::new(0, bar_y, self.canvas.width, TASKBAR)).contains(x, y) {
+                trace::line("gui: layout button clicked"); // cycles the layouts when the keymap module is wired in
             } else if let Some((app, _)) = self.task_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
                 self.open(app);
             }
@@ -447,6 +461,7 @@ impl Desktop<'_> {
             App::Files => {
                 self.collect_output();
                 let viewer = self.browser.click(unsafe { &mut *self.files }, content, x, y);
+                self.take_notice();
                 // mounting from the browser prints: keep it off the prompt line
                 // and show the prompt and the typed text again
                 let output = console::take_capture();
@@ -484,6 +499,7 @@ impl Desktop<'_> {
         };
         self.collect_output();
         let viewer = self.browser.release(unsafe { &mut *self.files }, content, self.x, self.y);
+        self.take_notice();
         if let Some(viewer) = viewer {
             self.viewer = Some(viewer);
             self.open(App::Viewer);
@@ -495,6 +511,8 @@ impl Desktop<'_> {
         self.x = (self.x + event.dx).clamp(0, self.canvas.width - 1);
         self.y = (self.y + event.dy).clamp(0, self.canvas.height - 1);
         let was_down = core::mem::replace(&mut self.left, event.left);
+        let bar_y = self.canvas.height - TASKBAR;
+        self.start.hover(bar_y, self.x, self.y);
         if event.left && !was_down {
             self.press();
         }
@@ -530,94 +548,6 @@ impl Desktop<'_> {
             window.frame.x = (self.x - ox).clamp(60 - window.frame.w, self.canvas.width - 60);
             window.frame.y = (self.y - oy).clamp(0, self.canvas.height - TASKBAR - TITLE);
         }
-    }
-
-    fn render(&mut self) {
-        let (width, height) = (self.canvas.width, self.canvas.height);
-        self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.14", 11, 0x9CC0D8);
-        for (n, window) in self.windows.iter().enumerate() {
-            let focused = n + 1 == self.windows.len();
-            let title = self.title(window.app);
-            let canvas = &mut self.canvas;
-            canvas.fill(window.frame, 0xC0C0C0);
-            canvas.frame(window.frame, 0x202020);
-            canvas.fill(window.title_bar(), if focused { 0x1C3F94 } else { 0x707880 });
-            canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 36) / 8, WHITE);
-            canvas.button(window.close_button(), "x", 0xE08080);
-            if let Some(grip) = window.grip() {
-                for k in [4, 8, 12] {
-                    canvas.fill(Rect::new(grip.x + grip.w - k, grip.y + grip.h - 2, k, 1), 0x606060);
-                    canvas.fill(Rect::new(grip.x + grip.w - 2, grip.y + grip.h - k, 1, k), 0x606060);
-                }
-            }
-            let content = window.content();
-            match window.app {
-                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content),
-                App::Files => self.browser.draw(canvas, content),
-                App::Viewer => {
-                    if let Some(v) = &self.viewer {
-                        v.draw(canvas, content, n + 1 == self.windows.len());
-                    }
-                }
-                App::Native(id) => {
-                    native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row));
-                    for ((x, y, w, h), text, kind, pressed, checked) in native::children(id) {
-                        let r = Rect::new(content.x + x, content.y + y, w, h);
-                        if kind == 2 {
-                            canvas.fill(r, 0xFFFFFF);
-                            canvas.frame(r, if pressed { 0x2060C0 } else { 0x808080 });
-                            let shown = (w - 8) / 8;
-                            let skip = (text.chars().count() as i32 + pressed as i32 - shown).max(0) as usize;
-                            let visible: String = text.chars().skip(skip).collect();
-                            canvas.label(r.x + 4, r.y + (h - 16).max(0) / 2, &visible, w - 8, 0x000000);
-                            if pressed {
-                                let caret = r.x + 4 + visible.chars().count() as i32 * 8;
-                                canvas.fill(Rect::new(caret, r.y + 3, 1, (h - 6).max(1)), 0x000000);
-                            }
-                        } else if kind == 3 {
-                            let b = Rect::new(r.x, r.y + (h - 13).max(0) / 2, 13, 13);
-                            canvas.fill(b, if pressed { 0xD0D0D0 } else { 0xFFFFFF });
-                            canvas.frame(b, 0x606060);
-                            if checked {
-                                canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0x000000);
-                            }
-                            canvas.label(r.x + 20, r.y + (h - 16).max(0) / 2, &text, (w - 20).max(0), 0x000000);
-                        } else if kind == 1 {
-                            canvas.button(r, &text, if pressed { 0xA0A0A0 } else { 0xE0E0E0 });
-                        } else {
-                            canvas.label(r.x, r.y + (h - 16).max(0) / 2, &text, w, 0x000000);
-                        }
-                    }
-                }
-            }
-        }
-
-        let bar = Rect::new(0, height - TASKBAR, width, TASKBAR);
-        self.canvas.fill(bar, 0xC0C0C0);
-        self.canvas.fill(Rect::new(0, bar.y, width, 1), WHITE);
-        let button = self.menu_button();
-        self.canvas.button(button, "DerpOS", if self.menu { 0x90A8D0 } else { 0xE0E0E0 });
-        let top = self.windows.last().map(|w| w.app);
-        for (app, r) in self.task_buttons() {
-            let color = if top == Some(app) { 0x90A8D0 } else { 0xE0E0E0 };
-            let title = self.title(app);
-            self.canvas.button(r, &title, color);
-        }
-        let seconds = cpu::ticks() / cpu::TIMER_HZ;
-        let busy = if self.running { "working...   " } else { "" };
-        let status = format!("{busy}Esc: text mode   up {}:{:02}", seconds / 60, seconds % 60);
-        self.canvas.label(width - 8 - status.len() as i32 * 8, bar.y + 7, &status, 40, BLACK);
-
-        if self.menu {
-            for (n, name) in MENU.iter().enumerate() {
-                let r = self.menu_entry(n);
-                let hover = r.contains(self.x, self.y);
-                self.canvas.button(r, name, if hover { 0x90A8D0 } else { 0xE8E8E8 });
-            }
-        }
-        self.canvas.cursor(self.x, self.y);
-        self.canvas.present();
     }
 
     fn run(&mut self) {
@@ -680,6 +610,11 @@ impl Desktop<'_> {
     }
 }
 
+/// `gui trace`: the desktop reports its state on the serial port, for the regression tests.
+pub fn set_trace(on: bool) {
+    trace::set(on);
+}
+
 /// Is the desktop running? Only then can a program open windows.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -714,7 +649,9 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 left: false,
                 drag: None,
                 sizing: false,
-                menu: false,
+                start: Start::default(),
+                tray: Tray::new(),
+                notice: None,
                 quit: false,
             };
             println!("DerpOS terminal. Type 'help'. Esc returns to text mode.");
