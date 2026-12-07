@@ -14,6 +14,10 @@ pub trait BlockDevice: Send + Sync {
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()>;
     fn write(&self, lba: u64, buf: &[u8]) -> Result<()>;
     fn flush(&self) -> Result<()>;
+    /// The device behind a cache, for measurements; `None` if this one is not cached.
+    fn raw(&self) -> Option<Arc<dyn BlockDevice>> {
+        None
+    }
 }
 
 static DEVICES: Lock<Vec<Arc<dyn BlockDevice>>> = Lock::new(Vec::new());

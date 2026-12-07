@@ -66,6 +66,10 @@ pub fn wrap(disk: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
 }
 
 impl BlockDevice for Cached {
+    fn raw(&self) -> Option<Arc<dyn BlockDevice>> {
+        Some(self.disk.clone())
+    }
+
     fn sector_size(&self) -> usize {
         self.disk.sector_size()
     }
