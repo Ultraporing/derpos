@@ -150,6 +150,26 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
         }
+        // SetFilePointer(handle, low, &high, from): from the start, the current place or the end
+        "SetFilePointer" => {
+            let high = if a[2] != 0 { p.peek32(a[2]) as i64 } else { (a[1] as i32 >> 31) as i64 };
+            let offset = high << 32 | (a[1] & 0xFFFF_FFFF) as i64;
+            let place = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).and_then(|f| {
+                let base = match a[3] as u32 {
+                    0 => 0,
+                    1 => f.at as i64,
+                    2 => f.len() as i64,
+                    _ => return None,
+                };
+                let at = base.checked_add(offset).filter(|&at| (0..=u32::MAX as i64).contains(&at))?;
+                f.at = at as usize;
+                Some(at as u64)
+            });
+            if let (Some(at), true) = (place, a[2] != 0) {
+                p.store_dword(a[2], (at >> 32) as u32);
+            }
+            Done::Return(place.map_or(0xFFFF_FFFF, |at| at & 0xFFFF_FFFF))
+        }
         // GetFileSize(handle, &high)
         "GetFileSize" => {
             let size = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).map(|f| f.len());

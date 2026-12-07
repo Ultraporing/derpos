@@ -140,6 +140,11 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `user add|list|del`, `passwd`, `login <name>`, `logout`, `whoami` | optional DerpOS login, off until the first account exists |
 | `reboot`, `shutdown` | power |
 
+## Doom
+
+id Software's released Doom runs on DerpOS as a program you build yourself; bring your own game data. See
+[user-doom/README.md](user-doom/README.md).
+
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or
   replaced as a whole (up to 16 MiB); dynamically linked binaries run only if

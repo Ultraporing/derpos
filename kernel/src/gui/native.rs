@@ -16,6 +16,7 @@ pub const WM_PAINT: u32 = 0x000F;
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_QUIT: u32 = 0x0012;
 pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_CHAR: u32 = 0x0102;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
@@ -388,22 +389,7 @@ pub fn key_input(id: u32, c: char) {
     if key(id, c) {
         return;
     }
-    let vk = match c {
-        '\r' | '\n' => 0x0D,
-        '\x08' => 0x08,
-        '\t' => 0x09,
-        '\x1b' => 0x1B,
-        ' ' => 0x20,
-        text::UP => 0x26,
-        text::DOWN => 0x28,
-        text::LEFT => 0x25,
-        text::RIGHT => 0x27,
-        text::DELETE => 0x2E,
-        text::HOME => 0x24,
-        text::END => 0x23,
-        c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
-        _ => 0,
-    };
+    let vk = super::native_keys::vk(c);
     if vk != 0 {
         post(id, WM_KEYDOWN, vk as u64, 1);
     }

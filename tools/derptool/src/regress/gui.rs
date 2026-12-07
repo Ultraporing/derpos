@@ -153,8 +153,10 @@ pub fn g_gui_win(r: &mut R) {
             "move:400,130",
             "click",
             "wait:1",
+            "key:shift",
+            "wait:1",
             "type:q",
-            "expect:buttons 1 edit \"hi\" checked 1",
+            "expect:buttons 1 edit \"hi\" checked 1 blit 2 keyup 16",
         ],
     );
     r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);

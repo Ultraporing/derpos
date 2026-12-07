@@ -284,9 +284,28 @@ mod gui {
         fn SetTextColor(hdc: isize, color: u32) -> u32;
         fn SetBkMode(hdc: isize, mode: i32) -> i32;
         fn TextOutW(hdc: isize, x: i32, y: i32, text: *const u16, length: i32) -> i32;
+        #[allow(clippy::too_many_arguments)]
+        fn StretchDIBits(
+            h: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            t: i32,
+            sx: i32,
+            sy: i32,
+            sw: i32,
+            sh: i32,
+            bits: *const u32,
+            info: *const u32,
+            usage: u32,
+            op: u32,
+        ) -> i32;
     }
 
     static CLICKS: AtomicU32 = AtomicU32::new(0);
+    // what StretchDIBits answered (the source lines drawn), and the last key released (virtual key code)
+    static BLIT: AtomicU32 = AtomicU32::new(0);
+    static KEYUP: AtomicU32 = AtomicU32::new(0);
     static EDITED: Mutex<String> = Mutex::new(String::new());
     static CHECKED: AtomicU32 = AtomicU32::new(0);
     static BUTTONS: AtomicU32 = AtomicU32::new(0);
@@ -312,6 +331,12 @@ mod gui {
                     let line =
                         wide(&format!("clicks {} typed {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap()));
                     TextOutW(hdc, 10, 60, line.as_ptr(), line.len() as i32 - 1);
+                    // a 2x2 bitmap (BITMAPINFOHEADER: top down, 32 bit), scaled to 16x16 in the corner
+                    let info: [u32; 10] = [40, 2, -2i32 as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0];
+                    let bits: [u32; 4] = [0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF];
+                    let drawn =
+                        StretchDIBits(hdc, 380, 4, 16, 16, 0, 0, 2, 2, bits.as_ptr(), info.as_ptr(), 0, 0x00CC0020);
+                    BLIT.store(drawn as u32, Ordering::Relaxed);
                     EndPaint(hwnd, &paint);
                     0
                 }
@@ -345,6 +370,12 @@ mod gui {
                     } else {
                         TYPED.lock().unwrap().push(c);
                         InvalidateRect(hwnd, std::ptr::null(), 1);
+                    }
+                    0
+                }
+                0x0101 => {
+                    if wparam != 0x51 {
+                        KEYUP.store(wparam as u32, Ordering::Relaxed);
                     }
                     0
                 }
@@ -462,12 +493,14 @@ mod gui {
                 DispatchMessageW(&msg);
             }
             println!(
-                "gui: clicks {} typed {:?} buttons {} edit {:?} checked {}",
+                "gui: clicks {} typed {:?} buttons {} edit {:?} checked {} blit {} keyup {}",
                 CLICKS.load(Ordering::Relaxed),
                 TYPED.lock().unwrap(),
                 BUTTONS.load(Ordering::Relaxed),
                 EDITED.lock().unwrap(),
-                CHECKED.load(Ordering::Relaxed)
+                CHECKED.load(Ordering::Relaxed),
+                BLIT.load(Ordering::Relaxed),
+                KEYUP.load(Ordering::Relaxed)
             );
         }
     }
