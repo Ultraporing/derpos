@@ -1,0 +1,137 @@
+//! DerpScript parser: the whole file is checked and turned into a tree before a single command runs, so
+//! a missing `end` is reported with its line number and nothing has happened yet.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+pub const MAX_LINES: usize = 10_000;
+pub const MAX_LINE: usize = 1000;
+pub const MAX_DEPTH: usize = 16;
+
+pub struct Command {
+    pub line: usize,
+    pub text: String,
+    /// `@`: do not show the line when it runs.
+    pub quiet: bool,
+    /// `-`: a failure does not stop the script.
+    pub ignore: bool,
+}
+
+pub enum Node {
+    Command(Command),
+    If {
+        condition: Command,
+        then: Vec<Node>,
+        otherwise: Vec<Node>,
+    },
+    /// `repeat N [VARIABLE]`: the body N times; the variable gets 1, 2, ...
+    Repeat {
+        head: Command,
+        body: Vec<Node>,
+    },
+}
+
+enum Stop {
+    End(usize),
+    Else(usize),
+    Eof,
+}
+
+struct Parser<'a> {
+    lines: Vec<(usize, &'a str)>,
+    at: usize,
+}
+
+/// Splits off the `@` and `-` markers in front of a line.
+fn markers(line: &str) -> (bool, bool, &str) {
+    let (mut quiet, mut ignore, mut rest) = (false, false, line);
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '@' => quiet = true,
+            '-' if rest.chars().nth(1).is_some_and(|n| n == '@' || n.is_whitespace() || n.is_alphabetic()) => {
+                ignore = true
+            }
+            _ => break,
+        }
+        rest = rest[1..].trim_start();
+    }
+    (quiet, ignore, rest)
+}
+
+fn command(line: usize, quiet: bool, ignore: bool, text: &str) -> Command {
+    Command { line, text: String::from(text), quiet, ignore }
+}
+
+impl Parser<'_> {
+    fn block(&mut self, depth: usize) -> Result<(Vec<Node>, Stop), String> {
+        if depth > MAX_DEPTH {
+            return Err(format!("line {}: blocks nested more than {MAX_DEPTH} deep", self.lines[self.at - 1].0));
+        }
+        let mut nodes = Vec::new();
+        while let Some(&(number, raw)) = self.lines.get(self.at) {
+            self.at += 1;
+            let (quiet, ignore, text) = markers(raw);
+            let (word, rest) = text.split_once(char::is_whitespace).map_or((text, ""), |(w, r)| (w, r.trim()));
+            match word {
+                "end" if rest.is_empty() => return Ok((nodes, Stop::End(number))),
+                "else" if rest.is_empty() => return Ok((nodes, Stop::Else(number))),
+                "if" => {
+                    let condition = rest.strip_suffix(" then").unwrap_or(rest).trim();
+                    if condition.is_empty() || condition == "then" {
+                        return Err(format!("line {number}: if needs a command"));
+                    }
+                    let condition = command(number, quiet, ignore, condition);
+                    let (then, stop) = self.block(depth + 1)?;
+                    let otherwise = match stop {
+                        Stop::End(_) => Vec::new(),
+                        Stop::Else(_) => match self.block(depth + 1)? {
+                            (nodes, Stop::End(_)) => nodes,
+                            (_, Stop::Else(line)) => return Err(format!("line {line}: a second else")),
+                            (_, Stop::Eof) => return Err(format!("line {number}: if without end")),
+                        },
+                        Stop::Eof => return Err(format!("line {number}: if without end")),
+                    };
+                    nodes.push(Node::If { condition, then, otherwise });
+                }
+                "repeat" => {
+                    if rest.is_empty() {
+                        return Err(format!("line {number}: repeat needs a number"));
+                    }
+                    let (body, stop) = self.block(depth + 1)?;
+                    if !matches!(stop, Stop::End(_)) {
+                        return Err(format!("line {number}: repeat without end"));
+                    }
+                    nodes.push(Node::Repeat { head: command(number, quiet, ignore, rest), body });
+                }
+                _ => nodes.push(Node::Command(command(number, quiet, ignore, text))),
+            }
+        }
+        Ok((nodes, Stop::Eof))
+    }
+}
+
+/// Parses a script; the error names the line.
+pub fn parse(text: &str) -> Result<Vec<Node>, String> {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let mut lines = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.chars().count() > MAX_LINE {
+            return Err(format!("line {}: longer than {MAX_LINE} characters", i + 1));
+        }
+        if lines.len() >= MAX_LINES {
+            return Err(format!("more than {MAX_LINES} lines"));
+        }
+        lines.push((i + 1, line));
+    }
+    let mut parser = Parser { lines, at: 0 };
+    match parser.block(0)? {
+        (nodes, Stop::Eof) => Ok(nodes),
+        (_, Stop::End(line)) => Err(format!("line {line}: end without if or repeat")),
+        (_, Stop::Else(line)) => Err(format!("line {line}: else without if")),
+    }
+}

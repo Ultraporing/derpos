@@ -344,6 +344,7 @@ impl Files {
         let volume = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned();
         let (Some(volume), "" | "-w") = (volume, flag) else {
             println!("usage: mount <volume from lsblk> [-w]");
+            crate::script::fail();
             return Ok(());
         };
         let writable = flag == "-w";
@@ -377,6 +378,7 @@ impl Files {
         let volume = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned();
         let (Some(volume), "" | "--force") = (volume, flag) else {
             println!("usage: mkfs <volume from lsblk> [--force]");
+            crate::script::fail();
             return Ok(());
         };
         let force = flag == "--force";
@@ -581,6 +583,7 @@ impl Files {
                 let to = word(&mut args);
                 if first.is_empty() || to.is_empty() {
                     println!("usage: {command} {}<from> <to or folder>", if command == "cp" { "[-r] " } else { "" });
+                    crate::script::fail();
                 } else {
                     let from = self.absolute(first);
                     let mut to = self.absolute(to);
@@ -617,6 +620,7 @@ impl Files {
                 let name = word(&mut args);
                 if name.is_empty() {
                     println!("usage: touch <file>");
+                    crate::script::fail();
                 } else {
                     let path = self.absolute(name);
                     if self.read_abs(&path).is_err() {
@@ -669,7 +673,10 @@ impl Files {
                     self.fs()?.remove(&path)?;
                 }
             }
-            _ => println!("unknown command: {command} (try 'help')"),
+            _ => {
+                println!("unknown command: {command} (try 'help')");
+                crate::script::fail();
+            }
         }
         Ok(())
     }
@@ -677,6 +684,7 @@ impl Files {
     pub fn execute(&mut self, command: &str, args: &str) {
         if let Err(e) = self.run(command, args) {
             println!("error: {e}");
+            crate::script::fail();
         }
     }
 }

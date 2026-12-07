@@ -1,0 +1,243 @@
+//! Runs a parsed script. One step budget is shared by nested scripts and reset only when the outermost one
+//! starts, so no script can keep the shell busy forever.
+
+use super::parse::{self, Command, Node};
+use super::{interrupt, set_status, status};
+use crate::files::Files;
+use crate::{efi, println, shell};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+/// Most steps (commands, conditions, loop rounds) one run may execute.
+pub const MAX_STEPS: u64 = 1_000_000;
+const MAX_NESTING: u32 = 8;
+const MAX_REPEAT: u64 = 1_000_000;
+const MAX_FILE: usize = 256 * 1024;
+
+static DEPTH: AtomicU32 = AtomicU32::new(0);
+static STEPS: AtomicU64 = AtomicU64::new(0);
+static LIMIT: AtomicU64 = AtomicU64::new(MAX_STEPS);
+
+#[derive(Clone, Copy)]
+pub struct Options {
+    /// Show every command before it runs (`@` in front of a line hides it).
+    pub echo: bool,
+    /// Step limit for this run (at most `MAX_STEPS`); only used by the outermost script.
+    pub limit: u64,
+    /// The command word in error messages: `ds` or `source`.
+    pub label: &'static str,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { echo: true, limit: MAX_STEPS, label: "ds" }
+    }
+}
+
+enum Flow {
+    Done,
+    Exit(i32),
+    Failed(i32),
+}
+
+struct Run<'a> {
+    name: &'a str,
+    echo: bool,
+    runtime: &'a efi::RuntimeServices,
+    files: &'a mut Files,
+}
+
+/// The positional parameters `$0`..`$9` and `$#`, saved around a script and restored after it.
+fn swap_parameters(name: &str, args: &[String]) -> Vec<(String, Option<String>)> {
+    let mut saved = Vec::new();
+    let mut set = |key: String, value: Option<String>| {
+        saved.push((key.clone(), crate::vars::variable_get(&key)));
+        match value {
+            Some(v) => crate::vars::variable_set(&key, &v),
+            None => crate::vars::variable_unset(&key),
+        }
+    };
+    set(String::from("0"), Some(String::from(name)));
+    for n in 1..=9usize {
+        set(alloc::format!("{n}"), args.get(n - 1).cloned());
+    }
+    set(String::from("#"), Some(alloc::format!("{}", args.len())));
+    saved
+}
+
+impl Run<'_> {
+    /// Counts one step; `Some` when the script has to stop.
+    fn step(&self) -> Option<Flow> {
+        if interrupt::interrupted() {
+            println!("{}: interrupted", self.name);
+            return Some(Flow::Failed(130));
+        }
+        let steps = STEPS.fetch_add(1, Ordering::Relaxed) + 1;
+        if steps > LIMIT.load(Ordering::Relaxed) {
+            println!("{}: stopped after {} steps (limit)", self.name, LIMIT.load(Ordering::Relaxed));
+            return Some(Flow::Failed(124));
+        }
+        None
+    }
+
+    /// Runs a command line; its status is in `status()` afterwards.
+    fn execute(&mut self, command: &Command) -> Flow {
+        let line = crate::vars::expand(&command.text);
+        if self.echo && !command.quiet {
+            println!("> {line}");
+        }
+        let (word, rest) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+        match word {
+            "exit" => {
+                let code = rest.trim();
+                return Flow::Exit(if code.is_empty() { 0 } else { code.parse().unwrap_or(2) });
+            }
+            "trace" => match rest.trim() {
+                "on" => self.echo = true,
+                "off" => self.echo = false,
+                _ => {
+                    println!("usage: trace on|off");
+                    super::fail();
+                }
+            },
+            _ => shell::execute_expanded(&line, self.runtime, self.files),
+        }
+        Flow::Done
+    }
+
+    fn command(&mut self, command: &Command) -> Flow {
+        if let Some(stop) = self.step() {
+            return stop;
+        }
+        match self.execute(command) {
+            Flow::Done if status() != 0 && !command.ignore => {
+                println!("{}: line {} failed (status {})", self.name, command.line, status());
+                Flow::Failed(status())
+            }
+            other => other,
+        }
+    }
+
+    fn block(&mut self, nodes: &[Node]) -> Flow {
+        for node in nodes {
+            let flow = match node {
+                Node::Command(command) => self.command(command),
+                Node::If { condition, then, otherwise } => self.branch(condition, then, otherwise),
+                Node::Repeat { head, body } => self.repeat(head, body),
+            };
+            if !matches!(flow, Flow::Done) {
+                return flow;
+            }
+        }
+        Flow::Done
+    }
+
+    fn branch(&mut self, condition: &Command, then: &[Node], otherwise: &[Node]) -> Flow {
+        if let Some(stop) = self.step() {
+            return stop;
+        }
+        match self.execute(condition) {
+            Flow::Done => {}
+            other => return other,
+        }
+        self.block(if status() == 0 { then } else { otherwise })
+    }
+
+    fn repeat(&mut self, head: &Command, body: &[Node]) -> Flow {
+        let line = crate::vars::expand(&head.text);
+        let mut words = line.split_whitespace();
+        let count = words.next().and_then(|w| w.parse::<u64>().ok());
+        let Some(count) = count.filter(|&n| n <= MAX_REPEAT) else {
+            println!("{}: line {}: repeat needs a number up to {MAX_REPEAT}", self.name, head.line);
+            return Flow::Failed(2);
+        };
+        let variable = words.next().filter(|v| v.chars().all(|c| c.is_alphanumeric() || c == '_'));
+        for round in 1..=count {
+            if let Some(stop) = self.step() {
+                return stop;
+            }
+            if let Some(name) = variable {
+                crate::vars::variable_set(name, &alloc::format!("{round}"));
+            }
+            match self.block(body) {
+                Flow::Done => {}
+                other => return other,
+            }
+        }
+        Flow::Done
+    }
+}
+
+/// Runs the text of a script. Returns the exit status; it is also left in `status()`.
+pub fn run_text(
+    name: &str,
+    text: &str,
+    args: &[String],
+    options: Options,
+    runtime: &efi::RuntimeServices,
+    files: &mut Files,
+) -> i32 {
+    if DEPTH.fetch_add(1, Ordering::Relaxed) >= MAX_NESTING {
+        DEPTH.fetch_sub(1, Ordering::Relaxed);
+        println!("source: scripts nested too deeply");
+        super::fail();
+        return 1;
+    }
+    if DEPTH.load(Ordering::Relaxed) == 1 {
+        STEPS.store(0, Ordering::Relaxed);
+        LIMIT.store(options.limit.clamp(1, MAX_STEPS), Ordering::Relaxed);
+        interrupt::clear();
+    }
+    let code = match parse::parse(text) {
+        Err(error) => {
+            println!("{name}: {error}");
+            2
+        }
+        Ok(tree) => {
+            let saved = swap_parameters(name, args);
+            let mut run = Run { name, echo: options.echo, runtime, files };
+            let flow = run.block(&tree);
+            for (key, old) in saved.into_iter().rev() {
+                match old {
+                    Some(v) => crate::vars::variable_set(&key, &v),
+                    None => crate::vars::variable_unset(&key),
+                }
+            }
+            match flow {
+                Flow::Done => 0,
+                Flow::Exit(code) | Flow::Failed(code) => code,
+            }
+        }
+    };
+    if DEPTH.fetch_sub(1, Ordering::Relaxed) == 1 {
+        interrupt::clear();
+    }
+    set_status(code);
+    code
+}
+
+/// Reads a script file and runs it.
+pub fn run_file(
+    path: &str,
+    args: &[String],
+    options: Options,
+    runtime: &efi::RuntimeServices,
+    files: &mut Files,
+) -> i32 {
+    let path = path.trim().trim_matches('"');
+    let data = match files.read(path) {
+        Ok(data) if data.len() <= MAX_FILE => data,
+        Ok(_) => {
+            println!("{}: {path}: script larger than {} KiB", options.label, MAX_FILE / 1024);
+            super::fail();
+            return 1;
+        }
+        Err(e) => {
+            println!("{}: {path}: {e}", options.label);
+            super::fail();
+            return 1;
+        }
+    };
+    run_text(path, &String::from_utf8_lossy(&data), args, options, runtime, files)
+}

@@ -1,0 +1,10 @@
+# sysinfo.ds: a short report of the machine. A "-" in front of a line lets it fail without stopping the script.
+@trace off
+echo == DerpOS system report ==
+date
+uptime
+tz
+kbd
+mem
+-net
+echo == end ==
