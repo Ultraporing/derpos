@@ -5,6 +5,7 @@
 
 mod check;
 mod disk;
+mod doom;
 mod driver;
 mod fixtures;
 mod fmt;
@@ -23,6 +24,16 @@ fn main() {
         Some("mkdisk") | Some("bootstick") | Some("mkext4") | Some("mkderpfs") | Some("mk4k") | Some("make-roots")
         | Some("mkunifont") => disk::run(&args[0], &args[1..]),
         Some("ntfs-check") | Some("sign-efi") | Some("sbtest") | Some("varstore") => check::run(&args[0], &args[1..]),
+        Some("doom") => {
+            let out = args.get(1).map_or("user-doom/target/DOOM.EXE", String::as_str);
+            doom::build(std::path::Path::new("."), std::path::Path::new(out)).map_or_else(
+                |e| {
+                    eprintln!("{e}");
+                    1
+                },
+                |()| 0,
+            )
+        }
         Some("fmt") => fmt::run(&args[1..]),
         Some("mapgen") => mapgen::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),

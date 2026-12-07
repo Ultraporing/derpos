@@ -59,3 +59,6 @@ user-windll/target/
 .regress/
 .scratch/
 tools/derptool/target/
+user-doom/target/
+*.wad
+*.WAD

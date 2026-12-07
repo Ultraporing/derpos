@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Doom: id's released source builds as a program for DerpOS (`user-doom`, `derptool doom`); bring your own game data.
+- Windows programs: `StretchDIBits` (32 bit), `SetFilePointer`, `WM_KEYUP` and key down for Shift, Ctrl and Alt.
 - Auto localisation, only on demand: `location update [zone,region,language,keyboard]` and the Settings page "Auto Localisation" take these from ip-info.com over HTTPS (no redirects, 4 KiB limit, only values known to DerpOS); it says that the public IP goes to that service.
 - DerpOS login, first slice (optional, off until the first account): `user add|list|del`, `passwd`, `login <name>`, `logout`, `whoami`; accounts in `derpos.users` on the boot volume (PBKDF2-HMAC-SHA256, random salt, about 100 ms per guess measured at run time, constant-time compare, doubling delay up to 30 s after wrong tries). With an account, `mount`, `run`, scripts, `gui`, file and network commands and changes of clock and settings need a session (`login required: login <name>`); the list of what works without one is in `session/policy.rs`. The desktop shows a login screen when the session ends. `pbkdf2` in `crypto/` with RFC 7914 vectors in the selftest (now 69 checks); regress group `login`. See `docs/security.md`
 - USB tablets (absolute pointer, report descriptor parsed as device input) move the pointer one to one. `run.bat` boots like an installed system from a persistent disk that can be written (settings are kept), `run-live.bat` like from an install stick; `derptool bootstick` makes the images.

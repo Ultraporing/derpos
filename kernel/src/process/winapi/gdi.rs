@@ -116,6 +116,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             });
             Done::Return(1)
         }
+        "StretchDIBits" => blit::stretch(p, rsp, a),
         "SetPixel" => {
             let Some(id) = context_of(a[0]) else { return none };
             crate::gui::native::with(id, |w| w.pixel(a[1] as i32, a[2] as i32, rgb(a[3] as u32)));

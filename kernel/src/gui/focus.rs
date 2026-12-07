@@ -86,6 +86,9 @@ impl Desktop<'_> {
             let Some(event) = input::next_event(Target::DESKTOP) else { break };
             match event {
                 Event::Key(key) => {
+                    if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+                        super::native_keys::track(id, &key);
+                    }
                     if let Some(c) = key.typed() {
                         self.key(c);
                     }

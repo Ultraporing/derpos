@@ -61,6 +61,7 @@ pub(super) struct Dll {
     exports: Vec<(String, u64)>,
 }
 
+mod blit;
 mod dll;
 mod files;
 mod gdi;

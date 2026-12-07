@@ -95,6 +95,7 @@ pub(super) const FREE: &[&str] = &[
     "MoveToEx",
     "LineTo",
     "SetPixel",
+    "StretchDIBits",
     "DrawTextW",
     "GetTextExtentPoint32W",
     "GetStockObject",
@@ -153,6 +154,7 @@ pub(super) const API: &[&str] = &[
     "CreateFileA",
     "CloseHandle",
     "GetFileSize",
+    "SetFilePointer",
     "GetCommandLineA",
     "GetLastError",
     "SetLastError",
@@ -376,6 +378,7 @@ pub(super) const API: &[&str] = &[
     "RegEnumValueW",
     "RegGetValueW",
     "SetConsoleMode",
+    "StretchDIBits",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 pub(super) const UNKNOWN: u64 = 1000;

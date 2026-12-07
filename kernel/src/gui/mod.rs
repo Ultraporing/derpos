@@ -10,6 +10,7 @@ mod login;
 pub mod mouse;
 mod msgbox;
 pub mod native;
+mod native_keys;
 mod pointer;
 mod render;
 mod settings;
