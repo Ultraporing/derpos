@@ -1,5 +1,5 @@
 //! Unicode: the glyph table (GNU Unifont, see unifont-LICENSE.txt, built by
-//! tools/mkunifont.py), column widths, UTF-8 input and line editing. Nothing
+//! derptool mkunifont), column widths, UTF-8 input and line editing. Nothing
 //! here needs the heap to look up or decode, so early boot and panics can print.
 
 use alloc::string::String;

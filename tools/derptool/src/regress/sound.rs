@@ -13,7 +13,7 @@ pub fn g_sound(r: &mut R) {
             "-device",
             "intel-hda",
             "-device",
-            "hda-duplex,audiodev=snd0"
+            "hda-output,audiodev=snd0"
         ];
         extra.extend(r.u());
         let o = r.boot(extra, steps);

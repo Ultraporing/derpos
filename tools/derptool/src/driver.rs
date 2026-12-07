@@ -221,7 +221,7 @@ impl Vm {
                 "-device".into(),
                 "intel-hda".into(),
                 "-device".into(),
-                "hda-duplex,audiodev=snd0".into(),
+                "hda-output,audiodev=snd0".into(),
             ]);
         }
         a.extend([
