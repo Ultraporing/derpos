@@ -29,7 +29,7 @@ pub fn g_ntp(r: &mut R) {
     .map(|&(mode, text)| (server(mode, GOOD_TIME), text))
     .collect();
 
-    r.boot_stick("boot.img", &format!("# written by the test\n[DateTime]\nTimeServers = {good}\n"));
+    r.boot_stick("boot.img", &format!("# written by the test\\n[DateTime]\\nTimeServers = {good}\\n"));
     let from_stick = || {
         let mut args =
             sv!["-drive", "format=raw,file=boot.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1,bootindex=0"];

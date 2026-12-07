@@ -154,7 +154,7 @@ pub fn g_login(r: &mut R) {
     r.check(
         "login: settings, lsblk, tz list, date, security, whoami, help and cpus work before the login",
         open.iter().all(|&i| !b1[i].contains(REFUSED))
-            && b1[open[0]].contains("language=")
+            && b1[open[0]].contains("Europe/Berlin")
             && b1[open[1]].contains("d0p1")
             && b1[open[2]].contains("Europe/Berlin")
             && b1[open[4]].contains("DerpOS login: on (1 account(s)), nobody is logged in")
