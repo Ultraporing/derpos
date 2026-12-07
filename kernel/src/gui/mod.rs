@@ -6,6 +6,7 @@ mod actions;
 mod draw;
 mod explorer;
 mod focus;
+mod login;
 pub mod mouse;
 mod msgbox;
 pub mod native;
@@ -98,7 +99,8 @@ struct Desktop<'a> {
     sizing: bool,             // the top window's corner is being dragged
     start: Start,
     tray: Tray,
-    notice: Option<MessageBox>, // a modal message box
+    notice: Option<MessageBox>,        // a modal message box
+    login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
     quit: bool,
 }
 
@@ -151,6 +153,9 @@ impl Desktop<'_> {
     }
 
     fn key(&mut self, c: char) {
+        if self.login.is_some() {
+            return self.login_key(c);
+        }
         if self.menu_key(c) {
             return;
         }
@@ -239,6 +244,9 @@ impl Desktop<'_> {
             if finished {
                 self.finish_command();
             }
+            if !self.running {
+                self.sync_login();
+            }
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
@@ -285,6 +293,9 @@ pub fn active() -> bool {
 
 /// Runs the desktop until Ctrl+Alt+Q or the menu's "Text mode".
 pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
+    if !crate::session::policy::refuse_unless(crate::session::Right::Desktop) {
+        return;
+    }
     if ACTIVE.swap(true, Ordering::Relaxed) {
         println!("the desktop is already running (Ctrl+Alt+Q leaves it)");
         return;
@@ -317,6 +328,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 start: Start::default(),
                 tray: Tray::new(),
                 notice: None,
+                login: None,
                 quit: false,
             };
             println!("DerpOS terminal. Type 'help'. Ctrl+Alt+Q returns to text mode.");

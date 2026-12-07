@@ -1,4 +1,4 @@
-//! Shell commands for time, locale, keyboard layout, settings and DerpScript. `run` is called by the shell's
+//! Shell commands for time, locale, keyboard layout, settings, DerpScript and the DerpOS login. `run` is called by the shell's
 //! one dispatcher; it returns false for a command that is not one of these.
 
 mod date;
@@ -7,6 +7,7 @@ mod locale;
 mod ntp;
 mod settings;
 mod tz;
+mod user;
 
 use crate::efi;
 use crate::files::Files;
@@ -87,6 +88,11 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "locale" => locale::locale(args),
         "kbd" => kbd::kbd(args),
         "settings" => settings::settings(args, files),
+        "user" => user::user(args, files),
+        "passwd" => user::passwd(files),
+        "login" => user::login(args, files),
+        "logout" => user::logout(files),
+        "whoami" => user::whoami(),
         "ds" => ds(args, runtime, files),
         "source" => source(args, runtime, files),
         _ if script::is_script(command) => run_script_command(command, &crate::pipe::words(args), runtime, files),
@@ -110,6 +116,9 @@ pub fn load_boot_settings() {
         _ => println!(
             "Tip: no saved settings yet. Set your time zone and keyboard with `tz set`, `kbd set` (or in Settings on the desktop), then `settings save`."
         ),
+    }
+    if let Some(line) = crate::session::load_boot() {
+        println!("{line}");
     }
     crate::clock::sync::start();
 }

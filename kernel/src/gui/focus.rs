@@ -65,7 +65,12 @@ impl Drop for Input {
 impl Desktop<'_> {
     /// Keys go to the program of the terminal window on top, else to the desktop itself.
     pub(super) fn sync_focus(&self) {
-        let target = match self.windows.last().map(|w| w.app).filter(|_| !self.start.open && self.notice.is_none()) {
+        let target = match self
+            .windows
+            .last()
+            .map(|w| w.app)
+            .filter(|_| !self.start.open && self.notice.is_none() && self.login.is_none())
+        {
             Some(App::Terminal(n)) => self.terms.get(n).and_then(|t| t.job).map_or(Target::DESKTOP, Target::job),
             _ => Target::DESKTOP,
         };

@@ -77,6 +77,34 @@ impl R {
         path
     }
 
+    /// A FAT32 stick that DerpOS can boot from and write to (the usual vvfat esp is FAT16 and read only), built with
+    /// DerpOS itself. `conf` becomes its `derpos.conf` (written as the `write` command takes it).
+    pub fn boot_stick(&mut self, name: &str, conf: &str) -> PathBuf {
+        let path = self.work.join(name);
+        let _ = fs::remove_file(&path);
+        let efi = self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
+        self.tool_ok("mkdisk", &[s_(&path), format!("K.EFI={}", efi.display())]);
+        let made = self.boot(
+            self.ide(name, false),
+            steps![
+                "mount d0p1 -w",
+                "mkdir EFI",
+                "mkdir EFI/BOOT",
+                "cp K.EFI EFI/BOOT/BOOTX64.EFI",
+                format!("write derpos.conf {conf}"),
+                "ls EFI/BOOT",
+                "umount"
+            ],
+        );
+        if !made[5].contains("BOOTX64.EFI") {
+            self.say(format!(
+                "making the boot stick failed: {:?}",
+                (0..7).map(|i| made[i].clone()).collect::<Vec<_>>()
+            ));
+        }
+        path
+    }
+
     pub fn disk_ok(&self, path: &Path) -> bool {
         self.tool("mkdisk", &["--check".to_string(), s_(path)]).0 == 0
     }

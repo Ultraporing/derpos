@@ -29,25 +29,7 @@ pub fn g_ntp(r: &mut R) {
     .map(|&(mode, text)| (server(mode, GOOD_TIME), text))
     .collect();
 
-    let disk = r.work.join("boot.img");
-    let _ = fs::remove_file(&disk);
-    let efi = r.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
-    r.tool_ok("mkdisk", &[s_(&disk), format!("K.EFI={}", efi.display())]);
-    let made = r.boot(
-        r.ide("boot.img", false),
-        steps![
-            "mount d0p1 -w",
-            "mkdir EFI",
-            "mkdir EFI/BOOT",
-            "cp K.EFI EFI/BOOT/BOOTX64.EFI",
-            format!("write derpos.conf # written by the test\\n[DateTime]\\nTimeServers = {good}\\n"),
-            "ls EFI/BOOT",
-            "umount"
-        ],
-    );
-    if !made[5].contains("BOOTX64.EFI") {
-        r.say(format!("making the boot stick failed: {:?}", (0..7).map(|i| made[i].clone()).collect::<Vec<_>>()));
-    }
+    r.boot_stick("boot.img", &format!("# written by the test\\n[DateTime]\\nTimeServers = {good}\\n"));
     let from_stick = || {
         let mut args =
             sv!["-drive", "format=raw,file=boot.img,if=none,id=u", "-device", "ide-hd,drive=u,bus=ide.1,bootindex=0"];

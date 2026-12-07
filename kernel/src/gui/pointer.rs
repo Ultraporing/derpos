@@ -6,6 +6,9 @@ impl Desktop<'_> {
     /// The left button went down at the pointer.
     pub(super) fn press(&mut self) {
         let (x, y) = (self.x, self.y);
+        if self.login.is_some() {
+            return;
+        }
         if self.notice.is_some() {
             let screen = (self.canvas.width, self.canvas.height);
             if self.notice.as_ref().is_some_and(|n| n.press(screen, x, y)) {
@@ -140,6 +143,9 @@ impl Desktop<'_> {
         };
         (self.x, self.y) = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
         let was_down = core::mem::replace(&mut self.left, event.left);
+        if self.login.is_some() {
+            return; // the login screen takes the keyboard only
+        }
         let bar_y = self.canvas.height - TASKBAR;
         self.start.hover(bar_y, self.x, self.y);
         if event.left && !was_down {

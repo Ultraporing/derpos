@@ -5,6 +5,7 @@ use super::crc32::{crc32, crc32c};
 use super::hmac::{HmacSha256, hmac_sha256};
 use super::inflate::{adler32, gzip_decompress, inflate, zlib_decompress};
 use super::lz4;
+use super::pbkdf2::pbkdf2_hmac_sha256;
 use super::sha256::sha256;
 use super::sha512::sha512;
 use alloc::vec::Vec;
@@ -54,6 +55,26 @@ pub fn run() -> Vec<(&'static str, bool)> {
     results.extend(super::tlstest::run());
     results.extend(super::zstdtest::run());
     results
+}
+
+/// RFC 7914 section 11 (one and two output blocks) and a longer run (4096 rounds, computed with an independent
+/// implementation).
+fn pbkdf2_known_answers() -> bool {
+    let derive = |password: &[u8], salt: &[u8], rounds: u32, length: usize| {
+        let mut out = alloc::vec![0u8; length];
+        pbkdf2_hmac_sha256(password, salt, rounds, &mut out);
+        out
+    };
+    is_hex(
+        &derive(b"passwd", b"salt", 1, 64),
+        "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783",
+    ) && is_hex(
+        &derive(b"password", b"salt", 1, 32),
+        "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+    ) && is_hex(
+        &derive(b"password", b"salt", 4096, 32),
+        "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
+    )
 }
 
 fn run_checksums() -> Vec<(&'static str, bool)> {
@@ -112,6 +133,7 @@ fn run_checksums() -> Vec<(&'static str, bool)> {
         ),
         ("hmac-sha256", is_hex(&tag, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")),
         ("hmac verify", mac.clone().verify(&tag) && !mac.clone().verify(&tag[..31]) && !mac.verify(&[0; 32])),
+        ("pbkdf2-hmac-sha256", pbkdf2_known_answers()),
         ("deflate", ok(inflate(RAW, n)) && ok(inflate(FIXED, n))),
         ("zlib dynamic", zlib_decompress(DYNAMIC, 400).is_ok_and(|d| is_hex(&sha256(&d), DYNAMIC_SHA256))),
         ("gzip", ok(gzip_decompress(GZIP, n))),

@@ -103,6 +103,9 @@ impl Desktop<'_> {
         if let Some(notice) = &self.notice {
             notice.draw(&mut self.canvas, pointer, self.left);
         }
+        if let Some(login) = &self.login {
+            login.draw(&mut self.canvas);
+        }
         self.canvas.cursor(self.x, self.y);
         self.canvas.present();
     }

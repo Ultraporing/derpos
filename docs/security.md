@@ -99,6 +99,37 @@ Out of scope for now: physical attacks, side channels between processes on one C
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
 - **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start
   (`rng.rs`). Seeds from timing jitter are flagged as not secure.
+- **DerpOS login (step 1, first slice)**: optional and off while no account exists, so tests and the first start
+  work as before. `user add <name>` (password typed twice, not echoed) creates the first account; from then on,
+  also at the next boot, the gate is on. Details:
+  - *Store*: `derpos.users` in the root of the boot volume (next to `derpos.conf`): `user=<name>:<rounds>:<salt>:<hash>`
+    per line, hashes only. An account is created only if the file could be written and read back identical;
+    otherwise `user add` says the boot volume cannot be written and refuses. Changing accounts needs no volume
+    mounted by the shell (`umount` first). The file is parsed as hostile input: at most 8 KiB, 16 accounts, strict
+    syntax and name charset, round count limited to 10,000 .. 2,000,000, no panics; a file that is there but
+    unusable keeps the system locked (nobody can log in; delete the file from another system to recover).
+  - *Hash*: PBKDF2-HMAC-SHA256 (`crypto/pbkdf2.rs`, RFC 7914 vectors in the selftest), 16 random salt bytes from
+    `rng`, rounds measured once per boot for about 100 ms on this CPU (at least 10,000), stored per account.
+    Compared in constant time. Unknown names do the same work as wrong passwords and get the same message.
+  - *Passwords* are read without echo into a fixed buffer (`session/secret.rs`, wiped on drop by volatile
+    writes: the only `unsafe` of the module), never stored, printed or put in the history.
+  - *Backoff*: after a wrong try the next try is refused unchecked for 1, 2, 4 ... up to 30 s (one counter for
+    all names; reset by a success or a reboot).
+  - *Gate*: `session::policy::allow_line`, called by `shell::execute_expanded` for every command of a line
+    (typed, from scripts, from desktop terminals, from `bench`); redirects need file access. It is an allowlist in
+    ONE place (`session/policy.rs`): help, lsblk, login/logout/whoami, security, date/tz/locale/kbd/settings
+    (read-only forms), cpus, mem, selftest, input, echo/set, sleep, hardware lists, shutdown/reboot work without a
+    session; everything else (mount in all forms, mkfs, run, `ds` and `./x.ds`, gui, file commands, network, clock
+    and settings changes, `user`, `passwd`) needs one. Pipe filters count as file commands. `logout` unmounts.
+  - *Desktop*: `gui` needs a session. If the session ends inside the desktop (`logout` in a terminal window), a
+    login screen (`gui/login.rs`) covers it until a login works. Start menu windows, the explorer's mounting and
+    `run` in a terminal check the right again. Passwords cannot be typed into a desktop terminal: `user add`,
+    `passwd` and `login` there say so (use the text console or the login screen).
+  - *Limits, honestly*: it protects against someone at the prompt, not against physical access (a stick that boots
+    earlier, or one that comes with its own or no `derpos.users`, deletes the gate; the boot volume is the partition
+    the kernel was started from, or the first FAT32 with `/EFI` if the firmware does not say); the gate is DerpOS's own and does not unlock encrypted volumes (they still need their key);
+    Secure Boot protects the image, not the account file; background programs and program windows keep running
+    after `logout` (known gap); the backoff counter resets at reboot; there is no remote access and none was added.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse

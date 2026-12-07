@@ -120,6 +120,7 @@ impl Desktop<'_> {
                 let words = crate::pipe::words(line.trim());
                 // a program with nothing piped or redirected has its own thread: terminals run them side by side
                 if words.first().map(String::as_str) == Some("run")
+                    && crate::session::require(crate::session::Right::Run).is_ok()
                     && words.len() > 1
                     && words.last().map(String::as_str) != Some("&")
                     && !line.contains(['|', '>'])

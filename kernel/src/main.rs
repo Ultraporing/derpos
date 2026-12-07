@@ -48,6 +48,7 @@ mod rng;
 mod script;
 mod secureboot;
 mod serial;
+mod session;
 mod settings;
 mod shell;
 mod shellcmd;

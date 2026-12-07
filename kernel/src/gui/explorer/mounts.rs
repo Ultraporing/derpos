@@ -48,6 +48,8 @@ impl Browser {
                 } else if let Some(reason) = refusal {
                     let text = if reason.starts_with(fs) { String::from(reason) } else { format!("{fs}: {reason}") };
                     self.say(&format!("Cannot open {name}"), text);
+                } else if crate::session::require(crate::session::Right::Mount).is_err() {
+                    self.say("Login required", String::from("Log in before mounting a volume."));
                 } else {
                     // the tick box counts for one mount only: the next foreign disk is read-only again
                     let writable = core::mem::take(&mut self.places.read_write);

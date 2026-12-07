@@ -21,6 +21,7 @@ pub mod inflate;
 pub mod lz4;
 pub mod lzo;
 mod output;
+pub mod pbkdf2;
 pub mod rsa;
 mod sample;
 pub mod selftest;

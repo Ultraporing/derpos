@@ -2,7 +2,7 @@
 //! time display and automatic time. `get()` returns all of it as one plain value, `set()` applies a changed
 //! one (keyboard and clock state live in `keymap` and `clock`). Persistence is in `store`.
 
-mod boot;
+pub mod boot;
 mod display;
 pub mod keys;
 mod regions;

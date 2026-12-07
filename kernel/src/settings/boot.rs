@@ -21,7 +21,7 @@ fn is_boot_partition(v: &Volume, p: &crate::efi::BootPart) -> bool {
 }
 
 /// The volume with the settings file and how it was found.
-fn boot_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
+pub(crate) fn boot_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
     let volumes = part::scan();
     if let Some(boot) = *crate::efi::BOOT_PART.lock() {
         let Some(volume) = volumes.iter().find(|v| is_boot_partition(v, &boot)) else {
