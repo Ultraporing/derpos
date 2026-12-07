@@ -46,6 +46,10 @@ const OPEN: &[&str] = &[
 
 /// The right a command line needs; `None` if it works without a session.
 pub fn right_for(command: &str, args: &str) -> Option<Right> {
+    // reads disks without a file system in between: like mounting them
+    if command == "bench" && crate::pipe::words(args).first().is_some_and(|w| w == "disk") {
+        return Some(Right::Mount);
+    }
     if OPEN.contains(&command) {
         return None;
     }

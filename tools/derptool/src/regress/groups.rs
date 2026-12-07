@@ -178,6 +178,18 @@ pub const GROUPS: &[Group] = &[
         run: g_time_script,
     },
     Group {
+        name: "disk-bench",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 15,
+        checks: &[
+            "disk-bench: reads straight from the driver and through the cache",
+            "disk-bench: no write on a read-only mount",
+            "disk-bench: writes a temporary file and removes it",
+        ],
+        run: g_disk_bench,
+    },
+    Group {
         name: "automount",
         needs: PROGS | COPY,
         heavy: false,

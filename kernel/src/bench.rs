@@ -3,6 +3,7 @@
 //!     bench [-n N] <command>     run the shell command N times (default 1) and print the time of each run
 //!     bench list                 the built-in benchmarks, by group
 //!     bench algos [filter]       run them (all, or the groups/names that contain `filter`)
+//!     bench disk ...             disk throughput, see `bench/disk.rs`
 //!
 //! Modular: every group is one file in `bench/` that exports `CASES`, a list of `Case`s. A new algorithm or a
 //! faster variant of an old one is one more line in its group's list (give both the same group, the table shows
@@ -20,6 +21,7 @@ mod aead;
 mod compress;
 mod crc;
 mod curve;
+mod disk;
 mod hash;
 mod memory;
 
@@ -204,9 +206,12 @@ pub fn run(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let args = args.trim();
     let (word, rest) = args.split_once(' ').unwrap_or((args, ""));
     match word {
-        "" => println!("usage: bench [-n N] <command> | bench list | bench algos [filter]"),
+        "" => {
+            println!("usage: bench [-n N] <command> | bench list | bench algos [filter] | bench disk <dX|write> [MiB]")
+        }
         "list" => list(),
         "algos" => algos(rest.trim()),
+        "disk" => disk::run(rest, files),
         "-n" => {
             let (n, line) = rest.trim().split_once(' ').unwrap_or((rest, ""));
             match n.parse::<u32>() {

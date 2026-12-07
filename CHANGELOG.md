@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `bench disk <dX>` measures disk reads (sequential and random, driver and cache); `bench disk write` writes a temporary file on the mounted volume. Needs a login like `mount` when the login is on.
 
 ## 0.15.0
 - Storage: the setting `Storage.Mount` (`d1p1`, `"d1p1 -w"` or `none`) mounts one volume when the shell starts, with a login after logging in.

@@ -124,3 +124,15 @@ Noted for later: Chorba as table-free CRC fallback, multi-buffer SHA, static B-t
 
 Not found or not readable: Intel "Fast SHA-256 implementations", the Intel manual section on `rep movsb`, the CRC32C number table of the Biggers patch, concrete ADX cycle counts for s2n-bignum. Not researched:
 radix sort, hash maps, page cache, Duda's ANS/FSE paper, LZO sources.
+
+## Disk baseline (`bench disk d0 16`, QEMU TCG on Windows, 2026-12-07)
+
+Relative values only; real hardware differs. Raw reads in MB/s (random: IOPS).
+
+| Controller | seq 4 KiB | seq 64 KiB | seq 1 MiB | random 4 KiB |
+|---|---|---|---|---|
+| AHCI | 45 | 1139 | 1132 | 13456 IOPS |
+| NVMe | 3 | 871 | 876 | 1091 IOPS |
+| USB (xHCI) | 141 | 1357 | 1334 | 33648 IOPS |
+
+Small NVMe reads stand out (about 1 ms each): look at how the driver waits for completion.
