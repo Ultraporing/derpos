@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod aes;
 pub mod bignum;
 pub mod chacha20poly1305;
 mod compare;
@@ -31,6 +32,7 @@ pub mod tlstest;
 pub mod vectors;
 pub mod x25519;
 pub mod x509;
+pub mod xts;
 pub mod zstd;
 mod zstdtest;
 
