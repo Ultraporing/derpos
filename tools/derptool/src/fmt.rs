@@ -24,7 +24,15 @@ const ROOTS: [&str; 7] = [
 /// Files per rustfmt call (keeps the command line short enough for Windows).
 const BATCH: usize = 40;
 
+/// The checkout the command is run in (git worktrees have their own), else the one this binary was built from.
 fn repo_root() -> PathBuf {
+    let top = Command::new("git").args(["rev-parse", "--show-toplevel"]).output();
+    if let Some(dir) = top.ok().filter(|o| o.status.success()) {
+        let dir = String::from_utf8_lossy(&dir.stdout).trim().to_string();
+        if Path::new(&dir).join("rustfmt.toml").exists() {
+            return PathBuf::from(dir);
+        }
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").canonicalize().unwrap_or_default();
     // canonicalize gives the extended prefix `\\?\` on Windows; sh and git do not all understand it
     PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"))
