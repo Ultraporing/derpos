@@ -1,0 +1,104 @@
+//! The programs and the demo stick (user.img) that many groups use, made once before the groups start.
+
+use super::*;
+
+/// A WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit.
+fn tone_wav() -> Vec<u8> {
+    let frames = (22050.0 * 0.4) as usize;
+    let mut pcm = Vec::new();
+    for i in 0..frames {
+        let v = (12000.0 * (2.0 * std::f64::consts::PI * 800.0 * i as f64 / 22050.0).sin()) as i16;
+        pcm.extend(v.to_le_bytes());
+    }
+    let mut w = b"RIFF".to_vec();
+    w.extend((36 + pcm.len() as u32).to_le_bytes());
+    w.extend(b"WAVEfmt ");
+    w.extend(16u32.to_le_bytes());
+    w.extend(1u16.to_le_bytes());
+    w.extend(1u16.to_le_bytes());
+    w.extend(22050u32.to_le_bytes());
+    w.extend((22050u32 * 2).to_le_bytes());
+    w.extend(2u16.to_le_bytes());
+    w.extend(16u16.to_le_bytes());
+    w.extend(b"data");
+    w.extend((pcm.len() as u32).to_le_bytes());
+    w.extend(pcm);
+    w
+}
+
+/// Builds the guest programs (the five cargo builds run side by side).
+fn build_guests(root: &Path, tmp: &Path, nopie_dir: &Path) {
+    let flags = "-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie";
+    std::thread::scope(|s| {
+        s.spawn(|| cargo_build(root, tmp, "user-std", &[]));
+        s.spawn(|| {
+            let env = [("CARGO_TARGET_DIR", s_(nopie_dir)), ("RUSTFLAGS", flags.to_string())];
+            cargo_build(root, tmp, "user-std", &env)
+        });
+        s.spawn(|| cargo_build(root, tmp, "user-win", &[]));
+        s.spawn(|| cargo_build(root, tmp, "user-winstd", &[]));
+        s.spawn(|| cargo_build(root, tmp, "user-windll", &[]));
+    });
+}
+
+/// Builds the guest programs and makes the demo stick (user.img) in the shared work dir.
+pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
+    let nopie_dir = work.join("nopie");
+    build_guests(root, tmp, &nopie_dir);
+    let linux = |dir: &Path| dir.join("x86_64-unknown-linux-musl").join("release").join("hello-std");
+    let windows = |dir: &str, exe: &str| {
+        root.join(dir)
+            .join("target")
+            .join("x86_64-pc-windows-msvc")
+            .join("release")
+            .join(exe)
+    };
+    let demo = root
+        .join("user")
+        .join("target")
+        .join("x86_64-unknown-none")
+        .join("release")
+        .join("demo");
+    let musl = linux(&root.join("user-std").join("target"));
+    let nopie = linux(&nopie_dir);
+    let winexe = windows("user-win", "hello-win.exe");
+    let winstd = root
+        .join("user-winstd")
+        .join("target")
+        .join("release")
+        .join("hello-winstd.exe");
+    let testdll = windows("user-windll", "testdll.dll");
+    let tone = work.join("tone.wav");
+    fs::write(&tone, tone_wav()).unwrap_or_else(|e| fatal(&format!("cannot write tone.wav: {e}")));
+    let _ = fs::remove_file(udisk);
+    let _ = fs::write(
+        work.join("s.sh"),
+        "# a test script\nset WHO=world\n\necho hello $WHO\necho ${WHO}wide | rev\n",
+    );
+    let _ = fs::write(work.join("r.sh"), "source R.SH\n");
+    let exe = std::env::current_exe().unwrap_or_else(|_| fatal("cannot find derptool itself"));
+    let out = command(&exe, tmp)
+        .arg("mkdisk")
+        .args([
+            s_(udisk),
+            format!("DEMO.ELF={}", demo.display()),
+            format!("MUSL.ELF={}", musl.display()),
+            format!("NOPIE.ELF={}", nopie.display()),
+            format!("TONE.WAV={}", tone.display()),
+            format!("WIN.EXE={}", winexe.display()),
+            format!("WINSTD.EXE={}", winstd.display()),
+            format!("TESTDLL.DLL={}", testdll.display()),
+            format!("OTHER.DLL={}", testdll.display()),
+            format!(
+                "NTUSER.HIV={}",
+                root.join("tools").join("fixtures").join("derptest.hiv").display()
+            ),
+            format!("S.SH={}", work.join("s.sh").display()),
+            format!("R.SH={}", work.join("r.sh").display()),
+        ])
+        .output()
+        .unwrap_or_else(|e| fatal(&format!("cannot run mkdisk: {e}")));
+    if !out.status.success() {
+        fatal(&format!("mkdisk failed: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+}
