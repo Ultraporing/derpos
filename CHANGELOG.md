@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Renaming on FAT32 only changes the directory entry (it copied the whole file; a 12 MB file took very long).
 - Windows programs may import up to 16384 functions (was 256) and DLLs may export 65536 (was 4096).
 - Security: `fetch` no longer follows a redirect from HTTPS to unencrypted HTTP.
 - Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet.

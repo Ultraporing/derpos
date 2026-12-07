@@ -182,7 +182,7 @@ impl Browser {
                 } else if files.exists(&target) {
                     Err("that name is taken")
                 } else {
-                    files.copy_any(&from, &target).and_then(|()| files.remove_all(&from))
+                    files.move_any(&from, &target)
                 };
                 self.refresh(files);
                 self.status = match result {

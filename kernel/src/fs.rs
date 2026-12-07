@@ -24,6 +24,11 @@ pub trait FileSystem: Send {
     fn write_file(&mut self, _path: &str, _data: &[u8]) -> Result<()> {
         Err("read-only filesystem")
     }
+    /// Gives a file or folder another name by changing only the directory, without touching its data. `false`: this
+    /// driver cannot (for this case), and the caller copies and removes instead.
+    fn rename(&mut self, _from: &str, _to: &str) -> Result<bool> {
+        Ok(false)
+    }
     fn mkdir(&mut self, _path: &str) -> Result<()> {
         Err("read-only filesystem")
     }
