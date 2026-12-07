@@ -12,6 +12,8 @@ pub(super) struct Output {
     max: usize,
     slack: usize,
     hint: usize,
+    /// `pos` when the decoder started.
+    origin: usize,
 }
 
 impl Output {
@@ -19,7 +21,7 @@ impl Output {
     /// a guess of the size of the output (a multiple of the input size): the first growth goes that far at once,
     /// which saves the copies of repeated doubling.
     pub fn new(out: Vec<u8>, max: usize, slack: usize, hint: usize) -> Self {
-        Output { pos: out.len(), buf: out, max, slack, hint: hint.max(256) }
+        Output { pos: out.len(), origin: out.len(), buf: out, max, slack, hint: hint.max(256) }
     }
 
     /// The most bytes the output may have.
@@ -46,7 +48,10 @@ impl Output {
             return Err("output too large");
         }
         let first = self.pos.saturating_add(self.hint).saturating_add(self.slack).min(cap);
-        let doubled = need.max(self.buf.len().saturating_mul(2)).min(cap);
+        // Geometric in what this decoder has produced (not in what `out` held before it), so decoding a frame
+        // block by block does not grow the whole buffer for every block.
+        let produced = self.pos - self.origin;
+        let doubled = need.max(self.pos.saturating_add(produced)).min(cap);
         // The guess may be too generous for the heap that is left: settle for less, down to what is needed.
         for len in [doubled.max(first), doubled, need] {
             if self.buf.try_reserve(len - self.buf.len()).is_ok() {
