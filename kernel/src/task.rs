@@ -280,17 +280,30 @@ pub fn sleep(ticks: u64) {
 /// Blocks the calling thread until `wake(key)` or, at the latest, for `ticks`
 /// timer ticks (a tick is 10 ms). The caller checks its condition again after
 /// returning; a wake-up that comes just before the call is not lost for long.
+/// Where it must not be lost at all: `prepare_wait`, check, then `yield_now` or `cancel_wait`.
 pub fn wait(key: usize, ticks: u64) {
-    {
-        let mut s = SCHEDULER.lock();
-        if s.cpus > 0 {
-            let cpu = this_cpu(&s);
-            let current = s.current[cpu];
-            s.threads[current].state = State::Sleeping(cpu::ticks() + ticks);
-            s.threads[current].key = key;
-        }
-    }
+    prepare_wait(key, ticks);
     yield_now();
+}
+
+/// Marks the calling thread as waiting for `key` without giving up the CPU yet: a `wake` from now on counts.
+pub fn prepare_wait(key: usize, ticks: u64) {
+    set_state(State::Sleeping(cpu::ticks() + ticks), key);
+}
+
+/// What was waited for is there already.
+pub fn cancel_wait() {
+    set_state(State::Ready, 0);
+}
+
+fn set_state(state: State, key: usize) {
+    let mut s = SCHEDULER.lock();
+    if s.cpus > 0 {
+        let cpu = this_cpu(&s);
+        let current = s.current[cpu];
+        s.threads[current].state = state;
+        s.threads[current].key = key;
+    }
 }
 
 /// Makes the threads waiting for `key` runnable, and wakes idle CPUs for them.

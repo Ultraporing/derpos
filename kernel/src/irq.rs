@@ -67,7 +67,14 @@ pub fn wait_for(key: usize, timeout_ms: u64, interrupt: bool, mut done: impl FnM
             return false;
         }
         if interrupt && crate::cpu::interrupts_enabled() && task::running() {
-            task::wait(key, 1);
+            // look again after announcing the wait: an interrupt between the check above and the sleep would
+            // otherwise be lost and cost a whole timer tick
+            task::prepare_wait(key, 1);
+            if done() {
+                task::cancel_wait();
+                return true;
+            }
+            task::yield_now();
         } else {
             core::hint::spin_loop();
         }
