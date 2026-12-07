@@ -133,5 +133,6 @@ fn run_checksums() -> Vec<(&'static str, bool)> {
         }),
         ("lz4 round trip", round_trip(b"") && round_trip(&text) && round_trip(&mixed)),
         ("lz4 fast = reference", super::compare::lz4()),
+        ("lzo fast = reference", super::compare::lzo()),
     ]
 }

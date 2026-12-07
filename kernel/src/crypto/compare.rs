@@ -37,6 +37,18 @@ fn noise_agrees(reference: Decoder, fast: Decoder) -> bool {
     })
 }
 
+pub fn lzo() -> bool {
+    let mut rng = Rng(0x4C5A_4F00);
+    let streams: Vec<Vec<u8>> = (0..60)
+        .map(|_| {
+            let size = rng.below(40_000);
+            super::lzo::testgen::stream(&mut rng, size)
+        })
+        .collect();
+    let (reference, fast): (Decoder, Decoder) = (super::lzo::reference::decompress, super::lzo::decompress);
+    all_agree(reference, fast, &streams) && noise_agrees(reference, fast)
+}
+
 pub fn lz4() -> bool {
     let inputs = corpus(0x4C5A_3400, 60, 40_000);
     let streams: Vec<Vec<u8>> = inputs.iter().filter_map(|data| super::lz4::compress_block(data).ok()).collect();
