@@ -3,7 +3,7 @@
 const BLOCK: usize = 64;
 
 /// First 32 bits of the fractional parts of the cube roots of the first 64 primes.
-const K: [u32; 64] = [
+pub(crate) const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
     0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
     0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
@@ -17,7 +17,7 @@ const K: [u32; 64] = [
 /// The same for the square roots of the first 8 primes.
 const H: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
-fn compress(state: &mut [u32; 8], block: &[u8; BLOCK]) {
+pub(crate) fn compress_soft(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     let mut w = [0 as u32; 64];
     for (word, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {
         *word = u32::from_be_bytes(*bytes);
@@ -68,12 +68,11 @@ impl Sha256 {
             if used + n < BLOCK {
                 return;
             }
-            compress(&mut self.state, &self.buffer);
+            compress_soft(&mut self.state, &self.buffer);
         }
         let (blocks, rest) = data.as_chunks::<BLOCK>();
-        for block in blocks {
-            compress(&mut self.state, block);
-        }
+        // the SHA extensions for longer runs of blocks (when the CPU has them), the code above otherwise
+        crate::hw::sha256::compress_blocks(&mut self.state, blocks);
         self.buffer[..rest.len()].copy_from_slice(rest);
     }
 

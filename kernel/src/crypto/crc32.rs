@@ -55,7 +55,13 @@ pub fn crc32(data: &[u8]) -> u32 {
 
 /// Continues a CRC-32: `crc32_update(crc32(a), b) == crc32(a ++ b)`.
 pub fn crc32_update(crc: u32, data: &[u8]) -> u32 {
-    !run(&IEEE, !crc, data)
+    // PCLMULQDQ folding for longer input when the CPU has it (`hw/crc32.rs`), the tables otherwise
+    !crate::hw::crc32::update(!crc, data)
+}
+
+/// The raw CRC-32 register advanced with the tables only: the software twin of `hw::crc32::update`.
+pub(crate) fn crc32_raw_soft(crc: u32, data: &[u8]) -> u32 {
+    run(&IEEE, crc, data)
 }
 
 /// Advances a raw CRC-32C register (start with `!0`, invert at the end): what the file system drivers keep between calls.
