@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- CI: five jobs instead of twelve (linux-core, ntfs-xfs, btrfs-hfs-busybox, windows, macos-reference); apt, rustup targets, derptool and the kernel are set up once per job, each check keeps its own step; ntfs-xfs -> windows -> linux-core pass the NTFS image and the Windows programs as artifacts; new step "Check formatting" (`derptool fmt --check`).
 - `bench`: times shell commands (`bench [-n N] <command>`) and runs micro benchmarks of the algorithms (`bench list`, `bench algos [filter]`; CRC, hashes, AEAD, curves, compression, memory) in modular cases that are skipped when the CPU lacks a feature; one-off runs on a GitHub runner with KVM through `bench.yml` (manual only).
 - Hardware first: new `hw/` module with CPUID dispatch. CRC32C uses the `crc32` instruction with three parallel streams (11.5 times the table code on a KVM runner); the software code stays as fallback and as the reference of the self test. `docs/performance-research.md` ranks the next candidates.
 - Tools: all host tooling is Rust (`tools/derptool`, std only): drive, disk image makers, NTFS check, Secure Boot signing and test (own variable store editor), fuzz, Linux VM, `fmt`, `mbrwrap`, `fixture`/`verify`, `serve`, `varstore`; `regress` runs its groups in parallel (about 2 minutes instead of 6). No Python is left in the repository or in CI.
