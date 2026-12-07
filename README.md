@@ -69,7 +69,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 - GUI terminal: command history with Up and Down, shared with text mode
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
-- Shell: variables (`set NAME=value`, `$NAME`) and scripts (`source file`)
+- Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`)
+- Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
@@ -107,7 +108,14 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | Command | Purpose |
 |---|---|
 | `help`, `clear`, `echo` | basics |
-| `mem`, `memtest`, `uptime` | memory and time |
+| `mem`, `memtest`, `uptime` | memory and time since boot |
+| `date [-u] [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | local date and time with zone (`Mon 07 Dec 2026 04:12:09 CET`), UTC, `%`-formats, set the clock |
+| `tz`, `tz list [filter]`, `tz set <zone>`, `tz rtc utc|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
+| `locale`, `locale list`, `locale set <region>`, `locale format <category> <region>`, `locale hours 24|12` | language, region and a region per format category |
+| `kbd`, `kbd list`, `kbd set <name>`, `kbd next`, `kbd enable|disable <name>`, `kbd shortcut <name>` | keyboard layouts (19, dead keys, AltGr), switch with Alt+Shift or Super+Space |
+| `settings`, `settings set <key> <value>`, `settings save|load [file]` | all settings, stored as `derpos.conf` |
+| `ntp sync [server]`, `ntp on|off` | set the clock over the network (SNTP) |
+| `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |

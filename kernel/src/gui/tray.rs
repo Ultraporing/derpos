@@ -2,35 +2,28 @@
 //! writes only the pixels that changed to video memory, so the tick costs a few glyphs, not a screen.
 
 use super::draw::{BLACK, Canvas, Rect};
-use alloc::format;
 use alloc::string::String;
 
 const LAYOUT_W: i32 = 30;
 const DATE_W: i32 = 10 * 8;
-const TIME_W: i32 = 8 * 8;
+const TIME_W: i32 = 11 * 8; // "12:05:09 PM" is the longest
 const GAP: i32 = 10;
 /// Width of the whole tray including the margin at the right edge.
 pub const WIDTH: i32 = LAYOUT_W + GAP + DATE_W + GAP + TIME_W + 2 * GAP;
 
-/// Two-letter code of the active keyboard layout. A constant until the keymap module is wired in.
+/// Two-letter code of the active keyboard layout.
 pub fn layout_code() -> &'static str {
-    "EN"
+    crate::keymap::current_code()
 }
 
-/// Year, month, day, hour, minute, second of the wall clock.
-/// This reads the RTC as UTC; it is replaced by `clock::local_time()` when that lands.
-fn now() -> Option<(u32, u32, u32, u32, u32, u32)> {
-    match crate::clock::unix_time() {
-        0 => None,
-        t => Some(crate::clock::civil(t)),
-    }
-}
-
-/// The time of day "HH:MM:SS" and the date "YYYY-MM-DD" (dashes if the clock does not work), from one read of
-/// the clock.
+/// The time of day and the date as the settings want them (local time, region format, 24 h or AM/PM), from one
+/// read of the clock (dashes if the clock does not work). The tray shows seconds, so they are always on here.
 pub fn clock_text() -> (String, String) {
-    match now() {
-        Some((y, mo, d, h, m, s)) => (format!("{h:02}:{m:02}:{s:02}"), format!("{y:04}-{mo:02}-{d:02}")),
+    match crate::clock::local::local_time() {
+        Some((civil, _)) => {
+            let settings = crate::settings::Settings { show_seconds: true, ..crate::settings::get() };
+            (crate::settings::time_text(&settings, &civil), crate::settings::date_text(&settings, &civil))
+        }
         None => (String::from("--:--:--"), String::from("----------")),
     }
 }

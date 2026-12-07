@@ -1,0 +1,11 @@
+# checks.ds: conditions and exit codes. Run: ds checks.ds FILE
+@trace off
+if test -z "$1"
+  echo usage: ds checks.ds FILE
+  exit 2
+end
+if test -f $1
+  echo $1 is a file
+else
+  echo $1 is not a file
+end

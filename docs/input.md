@@ -39,9 +39,11 @@ Hooks in the kernel today:
 |---|---|---|
 | Ctrl+C | `input/builtin.rs` | interrupts the program that reads the focused target (`process::interrupt`); passes the key on when there is none or the program turned the signal keys off |
 | Ctrl+Alt+Del | `input/builtin.rs` | the emergency stop: ends the program that reads the focused target with exit code 130, also one that handles, ignores or blocks SIGINT or has turned the signal keys off (`process::kill`); passes the key on when there is no such program |
+| Ctrl+C for scripts | `input/builtin.rs` | while a DerpScript runs and no program took the key: `script::request_interrupt()`; the engine polls input every 64 steps and while it sleeps |
+| Layout switch | `input/builtin.rs` | Alt+Shift (on release) or Super+Space: `keymap::next()`; the modifier events pass on, only the space is consumed; PS/2 only (USB reports no modifier-only events) |
 | Ctrl+Alt+Q | `gui/focus.rs`, registered while the desktop runs | asks the desktop to leave; compares the physical key, so it is the same on every layout |
 
-Planned users: the keyboard layout switch and global shortcuts. Ctrl+Alt+Del does not reboot: the way out of a stuck program is the emergency stop, and `reboot` is a shell command.
+Planned users: global shortcuts. Ctrl+Alt+Del does not reboot: the way out of a stuck program is the emergency stop, and `reboot` is a shell command.
 
 ## Targets and focus
 

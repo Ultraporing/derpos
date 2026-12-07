@@ -15,12 +15,14 @@ mod dhcp;
 mod e1000;
 mod stack;
 mod tcp;
+mod udp;
 
 pub use api::*;
 use dhcp::*;
 use e1000::*;
 use stack::*;
 pub use tcp::*;
+pub use udp::udp_exchange;
 
 pub type Ip = [u8; 4];
 type Mac = [u8; 6];

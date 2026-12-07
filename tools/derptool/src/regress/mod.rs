@@ -18,6 +18,8 @@
 
 #[macro_use]
 mod util;
+mod clock;
+mod clock_checks;
 mod console;
 mod context;
 mod exfat;
@@ -47,6 +49,8 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use clock::*;
+use clock_checks::*;
 use console::*;
 use context::*;
 use exfat::*;

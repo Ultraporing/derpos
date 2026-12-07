@@ -423,7 +423,8 @@ impl Desktop<'_> {
         }
         if y >= bar_y {
             if tray::Tray::layout_button(Rect::new(0, bar_y, self.canvas.width, TASKBAR)).contains(x, y) {
-                trace::line("gui: layout button clicked"); // cycles the layouts when the keymap module is wired in
+                trace::line("gui: layout button clicked");
+                crate::keymap::next();
             } else if let Some((app, _)) = self.task_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
                 self.open(app);
             }

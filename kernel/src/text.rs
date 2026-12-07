@@ -50,6 +50,11 @@ impl Glyph {
     }
 }
 
+/// Does the font have a glyph of its own for `c`?
+pub fn has_glyph(c: char) -> bool {
+    entry(c as u32) != NONE
+}
+
 /// The glyph of `c`; characters without one show U+FFFD.
 pub fn glyph(c: char) -> Glyph {
     let code = c as u32;
