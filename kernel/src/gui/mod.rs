@@ -13,6 +13,7 @@ pub mod native;
 mod native_keys;
 pub mod native_mouse;
 mod pointer;
+mod present;
 mod render;
 mod scrollback;
 mod settings;
