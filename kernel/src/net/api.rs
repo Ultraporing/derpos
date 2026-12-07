@@ -1,0 +1,181 @@
+//! Public network entry points: init, status, ping and DNS.
+
+use super::*;
+
+pub fn init() {
+    let mut cards = Vec::new();
+    pci::for_each(|f| {
+        // 82540EM and 82545EM, and virtio network cards
+        if matches!(f.read(0), 0x100E_8086 | 0x100F_8086) || crate::virtio::Net::matches(f) {
+            cards.push(f);
+        }
+    });
+    for f in cards {
+        let nic = if crate::virtio::Net::matches(f) {
+            crate::virtio::Net::start(f).map(Nic::Virtio)
+        } else {
+            let base = (f.read(0x10) & !0xF) as usize;
+            if base == 0 {
+                continue;
+            }
+            f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
+            E1000::start(base).map(Nic::Intel)
+        };
+        match nic {
+            Some(nic) => {
+                *NET.lock() = Some(Net {
+                    nic,
+                    ip: [10, 0, 2, 15],
+                    mask: [255, 255, 255, 0],
+                    gateway: [10, 0, 2, 2],
+                    arp: Vec::new(),
+                    replies: Vec::new(),
+                    next_id: 1,
+                    dns: [10, 0, 2, 3],
+                    dhcp: false,
+                    udp: Vec::new(),
+                    conns: Vec::new(),
+                    next_socket: 1,
+                });
+                if let Some(net) = NET.lock().as_mut() {
+                    net.dhcp();
+                }
+                return;
+            }
+            None => println!("net: the network card could not be started"),
+        }
+    }
+}
+
+pub fn ip_text(ip: Ip) -> String {
+    let mut s = String::new();
+    let _ = write!(s, "{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
+    s
+}
+
+pub fn parse_ip(text: &str) -> Option<Ip> {
+    let mut parts = text.split('.');
+    let mut ip = [0u8; 4];
+    for byte in &mut ip {
+        *byte = parts.next()?.parse().ok()?;
+    }
+    parts.next().is_none().then_some(ip)
+}
+
+/// A line about the network card, or None without one.
+pub fn status() -> Option<String> {
+    let mut net = NET.lock();
+    let net = net.as_mut()?;
+    let m = net.nic.mac();
+    Some(alloc::format!(
+        "{} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {} ({}), gateway {}, DNS {}",
+        net.nic.name(),
+        m[0],
+        m[1],
+        m[2],
+        m[3],
+        m[4],
+        m[5],
+        if net.nic.link_up() { "up" } else { "down" },
+        ip_text(net.ip),
+        if net.dhcp { "DHCP" } else { "static" },
+        ip_text(net.gateway),
+        ip_text(net.dns)
+    ))
+}
+
+/// Sends one echo request and waits for the answer. Returns the time in ticks.
+pub fn ping(destination: Ip, sequence: u16) -> Result<u64, &'static str> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut().ok_or("no network card")?;
+    let mac = net.resolve(destination).ok_or("no answer to the address request")?;
+    let id = net.next_id;
+    net.next_id = net.next_id.wrapping_add(1);
+    let mut echo = alloc::vec![8, 0, 0, 0];
+    echo.extend_from_slice(&id.to_be_bytes());
+    echo.extend_from_slice(&sequence.to_be_bytes());
+    echo.extend_from_slice(b"DerpOS ping data");
+    let sum = checksum(&echo);
+    echo[2..4].copy_from_slice(&sum.to_be_bytes());
+    let start = cpu::ticks();
+    net.replies.clear();
+    if !net.ipv4(mac, destination, 1, &echo) {
+        return Err("could not send");
+    }
+    while cpu::ticks() - start < 2 * cpu::TIMER_HZ {
+        net.poll();
+        if net.replies.iter().any(|r| r.0 == id && r.1 == sequence && r.2 == destination) {
+            return Ok(cpu::ticks() - start);
+        }
+        task::sleep(1);
+    }
+    Err("timed out")
+}
+
+/// Asks the DHCP server again.
+pub fn renew() -> bool {
+    NET.lock().as_mut().is_some_and(|net| net.dhcp())
+}
+
+/// An address for a name: a dotted number as it is, or an A record from the DNS server.
+pub fn resolve(name: &str) -> Result<Ip, &'static str> {
+    if let Some(ip) = parse_ip(name) {
+        return Ok(ip);
+    }
+    let valid = !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|l| {
+            (1..=63).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
+    if !valid {
+        return Err("not an address or a valid name");
+    }
+    let mut guard = NET.lock();
+    let net = guard.as_mut().ok_or("no network card")?;
+    let server = net.dns;
+    let mac = net.resolve(server).ok_or("no answer from the network (DNS server not reachable)")?;
+    static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(49152);
+    for attempt in 0..2 {
+        let port = PORT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) | 0xC000;
+        let id = (cpu::ticks() as u16).wrapping_add(attempt);
+        let mut query = Vec::new();
+        query.extend_from_slice(&id.to_be_bytes());
+        query.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]); // ask recursively, one question
+        for label in name.split('.') {
+            query.push(label.len() as u8);
+            query.extend_from_slice(label.as_bytes());
+        }
+        query.extend_from_slice(&[0, 0, 1, 0, 1]); // type A, class IN
+        net.udp_send(mac, server, port, 53, &query);
+        let Some((_, answer)) =
+            net.udp_wait(port, 2000, |from, d| *from == server && d.len() >= 12 && d[0..2] == id.to_be_bytes())
+        else {
+            continue;
+        };
+        if answer[2] & 0x80 == 0 || answer[3] & 15 != 0 {
+            return Err("the name does not exist");
+        }
+        let (questions, answers) =
+            (u16::from_be_bytes([answer[4], answer[5]]), u16::from_be_bytes([answer[6], answer[7]]));
+        let mut at = 12;
+        for _ in 0..questions {
+            at = skip_name(&answer, at).ok_or("damaged DNS answer")? + 4;
+        }
+        for _ in 0..answers {
+            at = skip_name(&answer, at).ok_or("damaged DNS answer")?;
+            let record = answer.get(at..at + 10).ok_or("damaged DNS answer")?;
+            let (kind, class, length) = (
+                u16::from_be_bytes([record[0], record[1]]),
+                u16::from_be_bytes([record[2], record[3]]),
+                u16::from_be_bytes([record[8], record[9]]) as usize,
+            );
+            let data = answer.get(at + 10..at + 10 + length).ok_or("damaged DNS answer")?;
+            if kind == 1 && class == 1 && length == 4 {
+                return Ok(data.try_into().unwrap());
+            }
+            at += 10 + length;
+        }
+        return Err("the name has no address");
+    }
+    Err("no answer from the DNS server")
+}
