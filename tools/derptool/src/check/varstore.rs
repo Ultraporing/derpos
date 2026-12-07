@@ -45,7 +45,10 @@ const fn guid_bytes(s: &str) -> [u8; 16] {
             i += 1;
         }
     }
-    [raw[3], raw[2], raw[1], raw[0], raw[5], raw[4], raw[7], raw[6], raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]]
+    [
+        raw[3], raw[2], raw[1], raw[0], raw[5], raw[4], raw[7], raw[6], raw[8], raw[9], raw[10], raw[11], raw[12],
+        raw[13], raw[14], raw[15],
+    ]
 }
 
 fn guid_text(b: &[u8]) -> String {
@@ -57,7 +60,9 @@ fn guid_text(b: &[u8]) -> String {
 
 fn check_guid(s: &str) -> R<[u8; 16]> {
     let ok = s.len() == 36
-        && s.bytes().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() });
+        && s.bytes()
+            .enumerate()
+            .all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() });
     if ok { Ok(guid_bytes(s)) } else { Err(format!("bad GUID {s}")) }
 }
 
@@ -120,16 +125,22 @@ impl Store {
                 return Err("variable header past end of store".into());
             }
             let (ns, ds) = (le32(&self.img, at + 36), le32(&self.img, at + 40));
-            let total = VAR_HDR.checked_add(ns).and_then(|t| t.checked_add(ds)).filter(|t| at + t <= self.end && ns % 2 == 0 && ns >= 2);
+            let total = VAR_HDR
+                .checked_add(ns)
+                .and_then(|t| t.checked_add(ds))
+                .filter(|t| at + t <= self.end && ns % 2 == 0 && ns >= 2);
             let total = total.ok_or("variable overruns the store")?;
             let name: Vec<u16> = (0..ns / 2 - 1).map(|i| le16(&self.img, at + VAR_HDR + 2 * i) as u16).collect();
-            f(at, Var {
-                name: String::from_utf16_lossy(&name),
-                guid: guid_text(&self.img[at + 44..at + 60]),
-                attrs: le32(&self.img, at + 4) as u32,
-                state: self.img[at + 2],
-                size: ds,
-            });
+            f(
+                at,
+                Var {
+                    name: String::from_utf16_lossy(&name),
+                    guid: guid_text(&self.img[at + 44..at + 60]),
+                    attrs: le32(&self.img, at + 4) as u32,
+                    state: self.img[at + 2],
+                    size: ds,
+                },
+            );
             at += align4(total);
         }
         Ok(at.min(self.end))
@@ -225,8 +236,25 @@ pub fn enroll(vars_in: &str, vars_out: &str, owner: &str, pk: &str, kek: &str, d
     std::fs::write(vars_out, st.into_image()).map_err(|e| format!("{vars_out}: {e}"))
 }
 
-/// Lists the variables of a store (for manual checks).
-pub fn describe(vars: &str) -> R<String> {
+/// `derptool varstore <vars.fd>`: lists the variables of a store (for manual checks).
+pub fn run(args: &[String]) -> i32 {
+    let Some(path) = args.first() else {
+        eprintln!("usage: derptool varstore <vars.fd>");
+        return 2;
+    };
+    match describe(path) {
+        Ok(text) => {
+            print!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("varstore: {e}");
+            1
+        }
+    }
+}
+
+fn describe(vars: &str) -> R<String> {
     let st = Store::parse(std::fs::read(vars).map_err(|e| format!("{vars}: {e}"))?)?;
     let mut s = String::new();
     for v in st.list() {

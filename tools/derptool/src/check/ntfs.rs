@@ -104,7 +104,16 @@ impl Volume {
     pub fn open(path: &str, start_sector: u64) -> R<Volume> {
         let f = File::open(path).map_err(|e| format!("{path}: {e}"))?;
         let file_len = f.metadata().map_err(|e| e.to_string())?.len();
-        let mut v = Volume { f, file_len, start: start_sector * 512, cluster: 0, total: 0, record: 0, mft: vec![], upcase: None };
+        let mut v = Volume {
+            f,
+            file_len,
+            start: start_sector * 512,
+            cluster: 0,
+            total: 0,
+            record: 0,
+            mft: vec![],
+            upcase: None,
+        };
         let boot = v.read(0, 512)?;
         let sector = u16at(&boot, 11)? as u64;
         v.cluster = sector * boot[13] as u64;
@@ -322,7 +331,13 @@ impl Volume {
             self.upcase = Some(data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect());
         }
         let up = self.upcase.as_ref().unwrap();
-        Ok(name.chunks_exact(2).map(|c| { let u = u16::from_le_bytes([c[0], c[1]]); up.get(u as usize).copied().unwrap_or(u) }).collect())
+        Ok(name
+            .chunks_exact(2)
+            .map(|c| {
+                let u = u16::from_le_bytes([c[0], c[1]]);
+                up.get(u as usize).copied().unwrap_or(u)
+            })
+            .collect())
     }
 }
 
@@ -369,7 +384,12 @@ fn entries_of(node: &[u8], label: &str) -> R<(Vec<Entry>, u32)> {
         if 0x42 + 2 * nlen > key_len {
             return fail(format!("{label}: name does not fit its key"));
         }
-        out.push((Some(key[0x42..0x42 + 2 * nlen].to_vec()), eref, child, Some((u64at(key, 0x28)?, u64at(key, 0x30)?))));
+        out.push((
+            Some(key[0x42..0x42 + 2 * nlen].to_vec()),
+            eref,
+            child,
+            Some((u64at(key, 0x28)?, u64at(key, 0x30)?)),
+        ));
         at += length;
     }
     if at != end {
@@ -532,7 +552,13 @@ pub fn check_dir(vol: &mut Volume, number: u64, expected: &[String]) -> R<Vec<Na
             check_file(vol, &names, spec)?;
         }
     }
-    println!("NTFS CHECK OK: {} entries, {} blocks in use of {}, {} levels of blocks", names.len(), seen.len(), total_blocks, deepest);
+    println!(
+        "NTFS CHECK OK: {} entries, {} blocks in use of {}, {} levels of blocks",
+        names.len(),
+        seen.len(),
+        total_blocks,
+        deepest
+    );
     Ok(names)
 }
 
@@ -561,7 +587,9 @@ fn check_file(vol: &mut Volume, names: &[Name], spec: &str) -> R<()> {
     } else {
         let (alloc, dsize, init) = (u64at(a, 0x28)?, u64at(a, 0x30)?, u64at(a, 0x38)?);
         if dsize != size || init != size || alloc < size || alloc % vol.cluster != 0 || entry_alloc != alloc {
-            return fail(format!("{name}: alloc {alloc} size {dsize} init {init} (entry alloc {entry_alloc}), expected size {size}"));
+            return fail(format!(
+                "{name}: alloc {alloc} size {dsize} init {init} (entry alloc {entry_alloc}), expected size {size}"
+            ));
         }
         let runs = vol.decode_runs(a)?;
         let rec6 = vol.mft_record(6)?;
@@ -583,7 +611,10 @@ fn check_file(vol: &mut Volume, names: &[Name], spec: &str) -> R<()> {
             }
         }
         if covered as u128 * vol.cluster as u128 != alloc as u128 {
-            return fail(format!("{name}: runs cover {} bytes, allocated {alloc}", covered as u128 * vol.cluster as u128));
+            return fail(format!(
+                "{name}: runs cover {} bytes, allocated {alloc}",
+                covered as u128 * vol.cluster as u128
+            ));
         }
         data = vol.read_runs(&runs, size)?;
     }
@@ -639,7 +670,9 @@ fn walk_to_folder(vol: &mut Volume, folder: &str) -> R<u64> {
 
 pub fn run(args: &[String]) -> i32 {
     if args.len() < 3 {
-        eprintln!("usage: derptool ntfs-check <image> <partition start sector> <folder> [expected-name ...] [file:name=size[:sha256] ...]");
+        eprintln!(
+            "usage: derptool ntfs-check <image> <partition start sector> <folder> [expected-name ...] [file:name=size[:sha256] ...]"
+        );
         return 2;
     }
     let result = (|| -> R<()> {

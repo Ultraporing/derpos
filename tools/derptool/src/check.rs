@@ -11,6 +11,7 @@ pub fn run(tool: &str, args: &[String]) -> i32 {
         "ntfs-check" => ntfs::run(args),
         "sign-efi" => sign::run(args),
         "sbtest" => sbtest::run(args),
+        "varstore" => varstore::run(args),
         _ => {
             eprintln!("{tool}: unknown check tool");
             2

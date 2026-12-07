@@ -21,7 +21,7 @@ fn main() {
         Some("mkdisk") | Some("mkext4") | Some("mkderpfs") | Some("mk4k") | Some("make-roots") | Some("mkunifont") => {
             disk::run(&args[0], &args[1..])
         }
-        Some("ntfs-check") | Some("sign-efi") | Some("sbtest") => check::run(&args[0], &args[1..]),
+        Some("ntfs-check") | Some("sign-efi") | Some("sbtest") | Some("varstore") => check::run(&args[0], &args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
@@ -30,7 +30,7 @@ fn main() {
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
         Some("serve") => serve::run(&args[1..]),
         _ => {
-            eprintln!("usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]");
+            eprintln!("usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]");
             2
         }
     };
