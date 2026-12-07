@@ -43,6 +43,7 @@ fn post_raw(id: u32, dx: i32, dy: i32, changes: u16, wheel: i32) {
         }
         if w.events.len() < 256 {
             w.events.push_back(Event { message: WM_INPUT, wparam: 0, lparam: pack(dx, dy, changes, wheel) });
+            crate::task::wake(crate::task::message_key(w.owner));
         }
     });
 }

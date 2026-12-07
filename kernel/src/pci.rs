@@ -66,10 +66,19 @@ impl Function {
     /// Routes the device's interrupt to `handler` through MSI-X or MSI (one message, vector 0 of the device) and
     /// turns the pin interrupt off. Returns the vector, or None if the device cannot send messages.
     pub fn message_interrupt(self, handler: crate::irq::Handler, data: u64) -> Option<u32> {
+        self.message_interrupt_at(0, handler, data)
+    }
+
+    /// The same for message `index` of the device; every index above 0 needs an MSI-X table that has it.
+    pub fn message_interrupt_at(self, index: u32, handler: crate::irq::Handler, data: u64) -> Option<u32> {
         let destination = crate::cpu::message_destination()?;
         let address = 0xFEE0_0000 | destination << 12;
         let msix = self.capability(0x11);
         let msi = self.capability(0x05);
+        let table_has = |cap: u32| (self.read(cap) >> 16 & 0x7FF) >= index;
+        if index > 0 && !msix.is_some_and(table_has) {
+            return None;
+        }
         if msix.is_none() && msi.is_none() {
             return None;
         }
@@ -82,7 +91,7 @@ impl Function {
             if low & 1 == 0 && table & 7 < 6 {
                 let high = if low >> 1 & 3 == 2 { self.read(bar + 4) as u64 } else { 0 };
                 let base = (high << 32 | (low & !0xF) as u64) + (table & !7) as u64;
-                let entry = base as *mut u32;
+                let entry = (base + u64::from(index) * 16) as *mut u32;
                 let control = self.read(cap);
                 unsafe {
                     // mask the function while the table is written
@@ -99,7 +108,7 @@ impl Function {
                 return Some(vector);
             }
         }
-        let cap = msi?;
+        let cap = msi.filter(|_| index == 0)?;
         let control = self.read(cap) >> 16;
         let wide = control & 0x80 != 0;
         self.write(cap + 4, address);

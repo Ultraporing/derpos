@@ -21,8 +21,9 @@ COM1 terminal    ┘  usb/, serial.rs                                  (keys: fo
 - Queues are bounded (256 events). When one is full the oldest event is dropped and counted, so a program that never
   reads or a hostile device cannot use up memory. There are at most 16 queues. The shell command `input` shows the
   focus, the length and dropped count of each queue and the number of hooks.
-- Polling: nothing runs on an interrupt yet. `next_event(target)` looks at the queue first and only reads the hardware
-  (`poll`) when it is empty.
+- The input thread reads the devices: it is parked until a device interrupt (xHCI) wakes it, and looks once a tick
+  for the devices without an interrupt yet (PS/2, serial). `next_event(target)` still reads the hardware itself when
+  its queue is empty. Hooks run in whichever of the two reads.
 
 ## Program windows
 

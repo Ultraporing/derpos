@@ -131,6 +131,7 @@ pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
         }
         if w.events.len() < 256 {
             w.events.push_back(Event { message, wparam, lparam });
+            crate::task::wake(crate::task::message_key(w.owner));
         }
     });
 }
@@ -258,6 +259,7 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
                     let (control, handle) = (child.control, child.handle);
                     if w.events.len() < 256 {
                         w.events.push_back(Event { message: WM_COMMAND, wparam: control & 0xFFFF, lparam: handle });
+                        crate::task::wake(crate::task::message_key(w.owner));
                     }
                 }
                 true
