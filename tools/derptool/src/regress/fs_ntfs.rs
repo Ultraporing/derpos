@@ -195,16 +195,19 @@ impl Ntfs {
     }
 }
 
-pub fn g_fs_ntfs(r: &mut R) {
-    if let Some(image) = r.image.clone() {
-        image_tests(r, &image, "NTFS");
-        ntfs_range_tests(r, &image);
-    }
+/// The plan of the positional I/O test on NTFS (a copy of the Linux made image, as disk d1 of the boot).
+pub struct NtfsRange {
+    pub nimg: PathBuf,
+    pub ntfs_start: u64,
+    pub model: Vec<(String, Vec<u8>)>,
+    pub ops: Vec<String>,
+    pub marks: Vec<Option<String>>,
+    pub names: Vec<String>,
 }
 
-/// Positional I/O on NTFS (a copy of the Linux made image, checked from outside after the writes): resident files that
-/// stay in the record or move out, fragmented files, gaps, shrinking and growing again, remount.
-pub fn ntfs_range_tests(r: &mut R, image: &Path) {
+/// Positional I/O on NTFS (checked from outside after the writes): resident files that stay in the record or move
+/// out, fragmented files, gaps, shrinking and growing again, remount.
+pub fn ntfs_range_prepare(r: &mut R, image: &Path) -> NtfsRange {
     let ntfs_start = {
         let mut f = fs::File::open(image).unwrap_or_else(|e| fatal(&format!("{}: {e}", image.display())));
         let mut b = [0u8; 128];
@@ -218,7 +221,7 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
     let nimg = r.work.join("ntfsrange.img");
     let _ = fs::copy(image, &nimg);
     let mut model: Vec<(String, Vec<u8>)> = vec![("hello.txt".into(), hello), ("big.bin".into(), big)];
-    let mut ops: Vec<String> = vec!["mount d0p1 -w".into()];
+    let mut ops: Vec<String> = vec!["mount d1p1 -w".into()];
     let mut marks: Vec<Option<String>> = vec![None];
 
     fn find<'a>(model: &'a mut Vec<(String, Vec<u8>)>, name: &str) -> &'a mut Vec<u8> {
@@ -309,13 +312,18 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
     rec.poke("big.bin", blen + 5000, "past-the-end");
     let names: Vec<String> = model.iter().map(|(n, _)| n.clone()).collect();
     ops.push("umount".into());
-    let o = r.boot(r.ide_d1(&base(&nimg), false), ops.iter().map(|s| Step::C(s.clone())).collect());
+    NtfsRange { nimg, ntfs_start, model, ops, marks, names }
+}
+
+/// The checks after the writes: the outputs `o` of the plan, the image from outside, a boot of its own that reads it.
+pub fn ntfs_range_checks(r: &mut R, nt: &NtfsRange, o: &Outs) {
+    let NtfsRange { nimg, ntfs_start, model, marks, names, .. } = nt;
     r.check(
         "NTFS positional writes ran",
         marks.iter().enumerate().all(|(i, m)| m.as_ref().map(|m| o[i].contains(m.as_str())).unwrap_or(true)),
     );
-    let mut targs = vec![s_(&nimg), ntfs_start.to_string(), String::new()];
-    for n in &names {
+    let mut targs = vec![s_(nimg), ntfs_start.to_string(), String::new()];
+    for n in names {
         let d = &model.iter().find(|(x, _)| x == n).unwrap().1;
         targs.push(format!("file:{n}={}:{}", d.len(), sha_hex(d)));
     }
@@ -329,7 +337,7 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
 
     // the kernel reads it back by ranges after a remount
     let mut reads: Vec<(String, i64, usize)> = Vec::new();
-    for n in &names {
+    for n in names {
         let size = model.iter().find(|(x, _)| x == n).unwrap().1.len() as i64;
         let mut offsets: BTreeSet<i64> =
             [0, (size - 70).max(0), 4090, 4096 * 3 - 5, size - 1, size].into_iter().collect();
@@ -348,7 +356,7 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
     let mut st: Vec<String> = vec!["mount d0p1".into()];
     st.extend(reads.iter().map(|(n, off, ln)| format!("peek {n} {off} {ln}")));
     st.extend(names.iter().map(|n| format!("stat {n}")));
-    let o = r.boot(r.ide_d1(&base(&nimg), true), st.iter().map(|s| Step::C(s.clone())).collect());
+    let o = r.boot(r.ide_n(&base(nimg), "d1", 1, true), st.iter().map(|s| Step::C(s.clone())).collect());
     let mut good = true;
     for (i, (n, off, ln)) in reads.iter().enumerate() {
         let m = &model.iter().find(|(x, _)| x == n).unwrap().1;
