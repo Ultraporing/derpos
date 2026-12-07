@@ -161,6 +161,30 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
     Ok(Response { status, location, body })
 }
 
+/// The address a redirect leads to. An encrypted request is never continued without encryption.
+fn redirect(from: Url, location: String) -> Result<Url, String> {
+    if location.starts_with("http://") || location.starts_with("https://") {
+        let to = Url::parse(&location)?;
+        if from.secure && !to.secure {
+            return Err(format!("refused: redirect from https to {location}"));
+        }
+        Ok(to)
+    } else if location.starts_with('/') && !location.starts_with("//") {
+        Ok(Url { path: location, ..from })
+    } else {
+        Err(format!("unsupported redirect to {location}"))
+    }
+}
+
+pub fn selftest() -> bool {
+    let follow = |from: &str, to: &str| Url::parse(from).and_then(|u| redirect(u, to.into()));
+    follow("https://a/", "http://a/x").is_err()
+        && follow("https://a/", "//b/x").is_err()
+        && follow("https://a/", "https://b/x").is_ok_and(|u| u.secure && u.host == "b")
+        && follow("http://a/", "https://a/x").is_ok_and(|u| u.secure)
+        && follow("https://a/", "/x").is_ok_and(|u| u.secure && u.host == "a" && u.path == "/x")
+}
+
 /// Downloads `address`, following up to five redirects. Returns the final body.
 pub fn fetch(address: &str, limit: usize) -> Result<Vec<u8>, String> {
     let mut url = Url::parse(address)?;
@@ -169,13 +193,7 @@ pub fn fetch(address: &str, limit: usize) -> Result<Vec<u8>, String> {
         let response = get(&url, ip, limit)?;
         match (response.status, response.location) {
             (301 | 302 | 303 | 307 | 308, Some(location)) => {
-                url = if location.starts_with("http://") || location.starts_with("https://") {
-                    Url::parse(&location)?
-                } else if location.starts_with('/') {
-                    Url { path: location, host: url.host, secure: url.secure, port: url.port }
-                } else {
-                    return Err(format!("unsupported redirect to {location}"));
-                };
+                url = redirect(url, location)?;
             }
             (200..=299, _) => {
                 if response.body.len() > limit {
