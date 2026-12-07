@@ -35,6 +35,7 @@ pub(super) fn run_with(
         && let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id)
     {
         j.shared = Some(shared.clone());
+        shared.kill.store(j.doomed, Ordering::Release);
     }
     let own = process.own.clone();
     // from here until the thread has ended, only it touches `process`

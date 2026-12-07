@@ -13,6 +13,8 @@ pub(super) struct Job {
     exit: Option<i32>,
     /// A program a terminal window waits for: it reads that terminal's keys.
     terminal: Option<u8>,
+    /// To be ended as soon as it has started (asked before its program was loaded).
+    pub(super) doomed: bool,
 }
 
 pub(super) static JOBS: Lock<Vec<Job>> = Lock::new(Vec::new());
@@ -35,7 +37,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
     {
         let mut jobs = JOBS.lock();
         jobs.retain(|j| j.exit.is_none()); // finished ones were reported when they ended
-        jobs.push(Job { id, name: String::from(name), shared: None, exit: None, terminal: None });
+        jobs.push(Job { id, name: String::from(name), shared: None, exit: None, terminal: None, doomed: false });
     }
     let label = String::from(name);
     let owner = console::origin();
@@ -95,7 +97,7 @@ pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, St
     {
         let mut jobs = JOBS.lock();
         jobs.retain(|j| j.exit.is_none());
-        jobs.push(Job { id, name: path.clone(), shared: None, exit: None, terminal: Some(terminal) });
+        jobs.push(Job { id, name: path.clone(), shared: None, exit: None, terminal: Some(terminal), doomed: false });
     }
     task::spawn(move || {
         let serve = |request| {
@@ -172,4 +174,15 @@ pub fn kill_job(id: u32) -> Result<(), &'static str> {
     shared.kill.store(true, Ordering::Release);
     task::wake(key(&shared.input));
     Ok(())
+}
+
+/// Ends every program that runs in the background or in a terminal window (on logout: they belong to the session).
+pub fn end_all_jobs() {
+    for job in JOBS.lock().iter_mut().filter(|j| j.exit.is_none()) {
+        job.doomed = true;
+        if let Some(shared) = &job.shared {
+            shared.kill.store(true, Ordering::Release);
+            task::wake(key(&shared.input));
+        }
+    }
 }
