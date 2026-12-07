@@ -94,6 +94,8 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
         return 1 << 63 | 3; // unsupported
     }
 
+    efi::find_boot_partition(boot, image);
+
     // TSC frequency, while the firmware can still time for us.
     let start = cpu::rdtsc();
     (boot.stall)(100_000);

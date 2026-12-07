@@ -2,7 +2,7 @@
 //! counts only when it was written and read back identical: an account that cannot persist is not created.
 
 use super::store::{self, Account};
-use crate::settings::store::boot_volume;
+use crate::settings::boot::boot_volume;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -21,7 +21,7 @@ fn path() -> String {
 
 /// Reads the store (read only). Call it while the shell has no volume mounted.
 pub fn load() -> Loaded {
-    let Ok(mut fs) = boot_volume(false) else { return Loaded::Missing };
+    let Ok((mut fs, _)) = boot_volume(false) else { return Loaded::Missing };
     let path = path();
     match fs.stat(&path) {
         Ok(entry) if entry.size > store::MAX_BYTES as u64 => return Loaded::Damaged("too large"),
@@ -41,11 +41,11 @@ pub fn save(accounts: &[Account]) -> Result<(), String> {
     let cannot = |why: &str| {
         format!("the boot volume cannot be written ({why}), so the account would be lost at the next start")
     };
-    let mut fs = boot_volume(true).map_err(|e| cannot(e))?;
+    let (mut fs, _) = boot_volume(true).map_err(|e| cannot(e))?;
     fs.write_file(&path(), text.as_bytes()).map_err(|e| cannot(e))?;
     fs.sync().map_err(|e| cannot(e))?;
     drop(fs);
-    let mut fs = boot_volume(false).map_err(|e| cannot(e))?;
+    let (mut fs, _) = boot_volume(false).map_err(|e| cannot(e))?;
     match fs.read_file(&path()) {
         Ok(data) if data == text.as_bytes() => Ok(()),
         _ => Err(cannot("it did not keep the file")),

@@ -5,7 +5,7 @@ use super::draw::{BLACK, Canvas, Rect};
 use alloc::string::String;
 
 const LAYOUT_W: i32 = 30;
-const DATE_W: i32 = 10 * 8;
+const DATE_W: i32 = 18 * 8; // "Mon 07.12.2026 W50" is the longest
 const TIME_W: i32 = 11 * 8; // "12:05:09 PM" is the longest
 const GAP: i32 = 10;
 /// Width of the whole tray including the margin at the right edge.
@@ -17,35 +17,41 @@ pub fn layout_code() -> &'static str {
 }
 
 /// The time of day and the date as the settings want them (local time, region format, 24 h or AM/PM), from one
-/// read of the clock (dashes if the clock does not work). The tray shows seconds, so they are always on here.
+/// read of the clock (dashes if the clock does not work). The weekday, the date, the week number and the seconds
+/// are shown as the Settings app has them.
 pub fn clock_text() -> (String, String) {
     match crate::clock::local::local_time() {
         Some((civil, _)) => {
-            let settings = crate::settings::Settings { show_seconds: true, ..crate::settings::get() };
-            (crate::settings::time_text(&settings, &civil), crate::settings::date_text(&settings, &civil))
+            let settings = crate::settings::get();
+            (crate::settings::time_text(&settings, &civil), crate::settings::date_line(&settings, &civil))
         }
-        None => (String::from("--:--:--"), String::from("----------")),
+        None => (String::from("--:--"), String::from("----------")),
     }
 }
 
 pub struct Tray {
-    second: u64, // the second of uptime the texts were read in
+    second: u64,  // the second of uptime the texts were read in
+    changes: u32, // the settings generation they were made for
     time: String,
     date: String,
 }
 
 impl Tray {
     pub fn new() -> Tray {
-        Tray { second: u64::MAX, time: String::new(), date: String::new() }
+        Tray { second: u64::MAX, changes: u32::MAX, time: String::new(), date: String::new() }
     }
 
-    /// Reads the clock again if `second` (uptime) is a new one. True if the text changed.
+    /// Reads the clock again if `second` (uptime) is a new one or the settings changed. True if the text changed.
     pub fn update(&mut self, second: u64) -> bool {
-        if core::mem::replace(&mut self.second, second) == second {
+        let changes = crate::settings::generation();
+        if core::mem::replace(&mut self.second, second) == second
+            && core::mem::replace(&mut self.changes, changes) == changes
+        {
             return false;
         }
+        self.changes = changes;
         let (time, date) = clock_text();
-        let changed = time != self.time;
+        let changed = time != self.time || date != self.date;
         self.time = time;
         self.date = date;
         changed
@@ -64,7 +70,7 @@ impl Tray {
         Rect::new(bar.x + bar.w - WIDTH + GAP, bar.y + 4, LAYOUT_W, bar.h - 8)
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, bar: Rect, hover: bool, pressed: bool) {
+    pub fn draw(&self, canvas: &mut Canvas, bar: Rect, hover: bool, clock_hover: bool, pressed: bool) {
         let button = Self::layout_button(bar);
         let color = if pressed && hover {
             0x90A8D0
@@ -74,9 +80,21 @@ impl Tray {
             0xE0E0E0
         };
         canvas.button(button, layout_code(), color);
-        let (date_x, time_x) = (button.x + LAYOUT_W + GAP, button.x + LAYOUT_W + GAP + DATE_W + GAP);
+        let clock = Self::clock_button(bar);
+        if clock_hover {
+            canvas.fill(clock, if pressed { 0x90A8D0 } else { 0xD8E4F4 });
+        }
+        // both texts end at the right edge of their slot: a shorter one leaves the gap on its left
         let y = bar.y + (bar.h - 16) / 2 + 1;
-        canvas.label(date_x, y, &self.date, 10, BLACK);
-        canvas.label(time_x, y, &self.time, 8, BLACK);
+        let (date_end, time_end) = (button.x + LAYOUT_W + GAP + DATE_W, button.x + WIDTH - GAP - GAP);
+        let (date_cols, time_cols) = (crate::text::columns(&self.date) as i32, crate::text::columns(&self.time) as i32);
+        canvas.label(date_end - date_cols * 8, y, &self.date, date_cols, BLACK);
+        canvas.label(time_end - time_cols * 8, y, &self.time, time_cols, BLACK);
+    }
+
+    /// The clock (date and time); a click opens Date & Time in the Settings app.
+    pub fn clock_button(bar: Rect) -> Rect {
+        let x = Self::layout_button(bar).x + LAYOUT_W + GAP / 2;
+        Rect::new(x, bar.y + 2, DATE_W + GAP + TIME_W + GAP, bar.h - 4)
     }
 }

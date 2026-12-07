@@ -42,7 +42,7 @@ pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
 
 pub fn clock_steps() -> Vec<Step> {
     steps![
-        "mount d0p1 -w",
+        "tz", // right after boot, with no settings file: the default zone
         "tz set UTC",
         "date -s \"2026-03-29 00:59:30\"",
         "date +%F_%T_%Z_%z",
@@ -76,6 +76,17 @@ pub fn clock_steps() -> Vec<Step> {
         "date -u +%T",
         "tz rtc utc",
         "tz set UTC",
+        // 34: daylight saving switch (the fixed date is in summer)
+        "tz set Europe/Berlin",
+        "date -u -s \"2026-07-01 12:00:00\"",
+        "tz",
+        "tz dst off",
+        "date +%T_%Z_%z",
+        "tz dst on",
+        "date +%T_%Z_%z",
+        "tz dst maybe",
+        "tz list Berlin",
+        "tz set UTC",
     ]
 }
 
@@ -104,7 +115,27 @@ pub fn settings_steps() -> Vec<Step> {
         "kbd next",
         "kbd set de",
         "settings save",
-        "ntp sync nosuch.invalid"
+        "ntp sync nosuch.invalid",
+        // 24: the settings commands
+        "settings get",
+        "settings get Keyboard",
+        "settings get DateTime Timezone",
+        "settings set DateTime.Timezone Mars/Base",
+        "settings set ntp.servers a.example,b.example",
+        "settings get TimeServers",
+        "settings reset",
+        "settings get DstAuto",
+        "settings list",
+        "settings path",
+        // 34: a file edited by hand, with comments and a bad line
+        "write c.cfg # my note\\n[datetime]\\ntimezone = Asia/Kolkata\\nDstAuto = maybe\\n[Clock]\\nshowseconds = on\\n",
+        "settings load c.cfg",
+        "settings get Timezone",
+        "settings get ShowSeconds",
+        "ntp",
+        // 39: the usual esp is FAT16 and read only: saving must say so
+        "umount",
+        "settings save"
     ]
 }
 

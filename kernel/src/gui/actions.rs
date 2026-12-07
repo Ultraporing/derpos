@@ -68,6 +68,7 @@ impl Desktop<'_> {
                 }
             }
             Action::Explorer => self.open(App::Files),
+            Action::Settings => self.open_settings(super::settings::Pg::Region),
             Action::Shell => self.leave_desktop(),
             Action::Restart => self.power("reboot"),
             Action::Shutdown => self.power("shutdown"),

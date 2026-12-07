@@ -381,3 +381,33 @@ impl Native {
 pub fn columns(chars: impl IntoIterator<Item = char>) -> i32 {
     chars.into_iter().map(|c| text::glyph(c).cells as i32).sum()
 }
+
+/// A key typed in the window of program `id`: first the program's own key hook, then as the messages a Windows
+/// program expects (`WM_KEYDOWN` with a virtual key code, `WM_CHAR` with the character).
+pub fn key_input(id: u32, c: char) {
+    if key(id, c) {
+        return;
+    }
+    let vk = match c {
+        '\r' | '\n' => 0x0D,
+        '\x08' => 0x08,
+        '\t' => 0x09,
+        '\x1b' => 0x1B,
+        ' ' => 0x20,
+        text::UP => 0x26,
+        text::DOWN => 0x28,
+        text::LEFT => 0x25,
+        text::RIGHT => 0x27,
+        text::DELETE => 0x2E,
+        text::HOME => 0x24,
+        text::END => 0x23,
+        c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
+        _ => 0,
+    };
+    if vk != 0 {
+        post(id, WM_KEYDOWN, vk as u64, 1);
+    }
+    if !c.is_control() || matches!(c, '\r' | '\x08' | '\t') {
+        post(id, WM_CHAR, if c == '\n' { 13 } else { c as u64 }, 1);
+    }
+}

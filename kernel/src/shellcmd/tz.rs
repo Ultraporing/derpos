@@ -25,8 +25,49 @@ fn describe_zone(index: usize, utc: i64) -> String {
 
 fn show() {
     let utc = clock::now().unwrap_or(0);
-    println!("time zone: {}", describe_zone(local::zone_index(), utc));
+    let index = local::zone_index();
+    let offset = local::offset_at(zones::get(index), utc);
+    println!("time zone: {}", describe_zone(index, utc));
+    println!("label: {}", zones::label(zones::get(index)));
+    println!(
+        "offset: {} ({}), daylight saving time: {}{}",
+        format::offset_text(offset.seconds, true),
+        offset.abbreviation,
+        if local::dst_auto() { "automatic" } else { "off (standard offset all year)" },
+        if offset.dst { ", in force now" } else { "" }
+    );
+    let s = settings::get();
+    println!(
+        "automatic time zone: {} (stored only: there is no location service)",
+        if s.auto_zone { "on" } else { "off" }
+    );
     println!("hardware clock keeps: {}", if local::rtc_is_local() { "local time" } else { "UTC" });
+}
+
+fn set_dst(mode: &str) {
+    match mode {
+        "on" | "off" => {
+            settings::update(|s| s.dst_auto = mode == "on");
+            show();
+        }
+        _ => {
+            println!("usage: tz dst on|off");
+            script::fail();
+        }
+    }
+}
+
+fn set_auto(mode: &str) {
+    match mode {
+        "on" | "off" => {
+            settings::update(|s| s.auto_zone = mode == "on");
+            println!("automatic time zone: {mode} (stored only: there is no location service, choose with `tz set`)");
+        }
+        _ => {
+            println!("usage: tz auto on|off");
+            script::fail();
+        }
+    }
 }
 
 fn list(filter: &str) {
@@ -38,7 +79,9 @@ fn list(filter: &str) {
             let offset = local::offset_at(zone, utc);
             let mark = if i == local::zone_index() { '*' } else { ' ' };
             println!(
-                "{mark} {:<34} {:<6} {}",
+                "{mark} {:>3} {:<32} {:<26} {:<6} {}",
+                i + 1,
+                zones::label(zone),
                 zone.name,
                 offset.abbreviation,
                 format::offset_text(offset.seconds, true)
@@ -52,7 +95,8 @@ fn list(filter: &str) {
 }
 
 fn set_zone(name: &str) {
-    let Some(index) = zones::find(name) else {
+    let by_number = name.parse::<usize>().ok().filter(|n| (1..=zones::ZONES.len()).contains(n)).map(|n| n - 1);
+    let Some(index) = by_number.or_else(|| zones::find(name)) else {
         println!("tz: unknown zone \"{name}\" (try: tz list {})", name.rsplit('/').next().unwrap_or(""));
         script::fail();
         return;
@@ -84,8 +128,12 @@ pub fn tz(args: &str) {
         ["list", filter] => list(filter),
         ["set", name] => set_zone(name),
         ["rtc", mode] => set_rtc(mode),
+        ["dst", mode] => set_dst(mode),
+        ["auto", mode] => set_auto(mode),
         _ => {
-            println!("usage: tz | tz list [filter] | tz set <zone, like Europe/Berlin> | tz rtc utc|local");
+            println!(
+                "usage: tz | tz list [filter] | tz set <zone name or number> | tz dst on|off | tz auto on|off | tz rtc utc|local"
+            );
             script::fail();
         }
     }
@@ -102,7 +150,7 @@ pub fn timedatectl(args: &str) {
         ["list-timezones"] => list(""),
         ["list-timezones", filter] => list(filter),
         ["set-local-rtc", v] => set_rtc(if matches!(*v, "yes" | "true" | "1") { "local" } else { "utc" }),
-        ["set-ntp", v] => super::date::ntp(if matches!(*v, "yes" | "true" | "1") { "on" } else { "off" }),
+        ["set-ntp", v] => super::ntp::ntp(if matches!(*v, "yes" | "true" | "1") { "on" } else { "off" }),
         ["set-time", text] => super::date::date(&alloc::format!("-s \"{text}\"")),
         _ => {
             println!(
@@ -127,4 +175,5 @@ fn status() {
     println!("       Time zone: {}", describe_zone(local::zone_index(), utc));
     println!("   RTC in local TZ: {}", if local::rtc_is_local() { "yes" } else { "no" });
     println!("  Automatic time: {}", if settings::get().auto_time { "yes" } else { "no" });
+    println!("  Daylight saving: {}", if local::dst_auto() { "automatic" } else { "off" });
 }

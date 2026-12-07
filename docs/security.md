@@ -126,8 +126,8 @@ Out of scope for now: physical attacks, side channels between processes on one C
     `run` in a terminal check the right again. Passwords cannot be typed into a desktop terminal: `user add`,
     `passwd` and `login` there say so (use the text console or the login screen).
   - *Limits, honestly*: it protects against someone at the prompt, not against physical access (a stick that boots
-    earlier, or one that comes with its own or no `derpos.users`, deletes the gate; the boot volume is the first
-    FAT32 with `/EFI`); the gate is DerpOS's own and does not unlock encrypted volumes (they still need their key);
+    earlier, or one that comes with its own or no `derpos.users`, deletes the gate; the boot volume is the partition
+    the kernel was started from, or the first FAT32 with `/EFI` if the firmware does not say); the gate is DerpOS's own and does not unlock encrypted volumes (they still need their key);
     Secure Boot protects the image, not the account file; background programs and program windows keep running
     after `logout` (known gap); the backoff counter resets at reboot; there is no remote access and none was added.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).

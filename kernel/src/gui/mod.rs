@@ -10,12 +10,16 @@ mod login;
 pub mod mouse;
 mod msgbox;
 pub mod native;
+mod pointer;
 mod render;
+mod settings;
 mod startmenu;
 mod terminal;
+mod termio;
 mod trace;
 mod tray;
 mod viewer;
+mod widgets;
 
 use crate::files::Files;
 use crate::input::{self, Target};
@@ -28,7 +32,7 @@ use draw::{Canvas, Rect};
 use explorer::Browser;
 use msgbox::MessageBox;
 use startmenu::Start;
-use terminal::Terminal;
+use termio::Term;
 use tray::Tray;
 use viewer::Viewer;
 
@@ -43,6 +47,7 @@ enum App {
     Terminal(usize),
     Files,
     Viewer,
+    Settings,
     Native(u32), // a program's window
 }
 
@@ -62,7 +67,7 @@ impl Window {
 
     /// The corner that resizes the window.
     fn grip(&self) -> Option<Rect> {
-        if matches!(self.app, App::Native(_)) {
+        if matches!(self.app, App::Native(_) | App::Settings) {
             return None;
         }
         Some(Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
@@ -70,21 +75,6 @@ impl Window {
 
     fn content(&self) -> Rect {
         Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, self.frame.h - 4 - TITLE)
-    }
-}
-
-/// One terminal window's text, the line being typed and what was typed during a command.
-struct Term {
-    terminal: Terminal,
-    line: String, // command being typed
-    back: usize,  // steps back in the history while browsing it
-    typed_ahead: VecDeque<char>,
-    job: Option<u32>, // a program this terminal runs: keys go to it
-}
-
-impl Term {
-    fn new() -> Term {
-        Term { terminal: Terminal::new(), line: String::new(), back: 0, typed_ahead: VecDeque::new(), job: None }
     }
 }
 
@@ -99,6 +89,7 @@ struct Desktop<'a> {
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
     viewer: Option<Viewer>,
+    settings: Option<alloc::boxed::Box<settings::SettingsApp>>,
     natives: Vec<(u32, String, i32, i32)>, // windows of programs
     native_version: u64,
     x: i32,
@@ -120,43 +111,6 @@ impl Desktop<'_> {
         }
     }
 
-    /// Runs a command line on the worker task.
-    fn start_command(&mut self, line: String) {
-        let (files, runtime) = (self.files as usize, self.runtime as *const efi::RuntimeServices as usize);
-        // firmware runtime calls stay on the boot CPU, where the desktop runs
-        let inline = matches!(line.trim(), "reboot" | "shutdown" | "poweroff-acpi");
-        let job = move || {
-            // Sound because the desktop does not touch `files` while the job
-            // runs, and does not return before it has finished.
-            let (files, runtime) = unsafe { (&mut *(files as *mut Files), &*(runtime as *const efi::RuntimeServices)) };
-            shell::execute(&line, runtime, files);
-        };
-        if inline {
-            job();
-            print!("derp> ");
-        } else {
-            self.job = Some(task::spawn(job));
-            self.running = true;
-        }
-    }
-
-    /// The command is done: prompt, new listing, keys typed meanwhile.
-    fn finish_command(&mut self) {
-        self.running = false;
-        self.job = None;
-        self.collect_output();
-        print!("derp> ");
-        if self.windows.iter().any(|w| w.app == App::Files) {
-            self.refresh_browser();
-        }
-        for n in 0..self.terms.len() {
-            while !self.running {
-                let Some(c) = self.terms[n].typed_ahead.pop_front() else { break };
-                self.type_in_terminal(n, c);
-            }
-        }
-    }
-
     /// Opens a window, or raises it if it is open.
     fn open(&mut self, app: App) {
         self.drag = None;
@@ -170,6 +124,7 @@ impl Desktop<'_> {
             App::Terminal(n) => (8 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
             App::Files => (width - 616, 90, 608, 360),
             App::Viewer => (220, 180, 560, 360),
+            App::Settings => (160, 40, 760, 540),
             App::Native(id) => {
                 let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
@@ -189,102 +144,12 @@ impl Desktop<'_> {
             App::Terminal(0) => "Terminal",
             App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
             App::Files => "Files",
+            App::Settings => "Settings",
             App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
             App::Native(id) => {
                 return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone());
             }
         })
-    }
-
-    /// Hands printed text to the terminals: a tag character says which one the rest is for.
-    fn feed(&mut self, text: &[char]) {
-        let mut target = self.out;
-        for &c in text {
-            let tag = (c as u32).wrapping_sub(console::TAG_BASE);
-            if tag < 256 {
-                target = if tag as usize >= self.terms.len() { self.out } else { tag as usize };
-            } else {
-                self.terms[target].terminal.feed(c);
-            }
-        }
-    }
-
-    /// Moves what the kernel printed into the terminal window.
-    fn collect_output(&mut self) -> bool {
-        let output = console::take_capture();
-        self.feed(&output);
-        !output.is_empty()
-    }
-
-    /// A key for terminal `n`. While a command runs (in any terminal) it is kept for later.
-    fn type_in_terminal(&mut self, n: usize, c: char) {
-        if let Some(id) = self.terms[n].job {
-            // normally the keys of a window with a program go to the program directly (sync_focus)
-            if c != '\x03' || !process::interrupt(Target::job(id)) {
-                input::send_char(Target::job(id), c);
-            }
-            return;
-        }
-        if self.running {
-            if self.terms[n].typed_ahead.len() < 256 {
-                self.terms[n].typed_ahead.push_back(c);
-            }
-            return;
-        }
-        if self.out != n {
-            self.collect_output(); // what is left belongs to the one before
-            self.out = n;
-        }
-        match c {
-            text::UP => {
-                if let Some(old) = shell::recall(self.terms[n].back + 1) {
-                    self.terms[n].back += 1;
-                    shell::replace_line(&mut self.terms[n].line, &old);
-                }
-            }
-            text::DOWN => {
-                if self.terms[n].back > 0 {
-                    self.terms[n].back -= 1;
-                    let back = self.terms[n].back;
-                    shell::replace_line(&mut self.terms[n].line, &shell::recall(back).unwrap_or_default());
-                }
-            }
-            '\r' | '\n' => {
-                console::put('\n');
-                let line = core::mem::take(&mut self.terms[n].line);
-                shell::remember(&line);
-                self.terms[n].back = 0;
-                self.collect_output();
-                console::set_origin(n as u8);
-                let words = crate::pipe::words(line.trim());
-                // a program with nothing piped or redirected has its own thread: terminals run them side by side
-                if words.first().map(String::as_str) == Some("run")
-                    && crate::session::require(crate::session::Right::Run).is_ok()
-                    && words.len() > 1
-                    && words.last().map(String::as_str) != Some("&")
-                    && !line.contains(['|', '>'])
-                {
-                    match process::start_interactive(words[1..].to_vec(), n as u8) {
-                        Ok(id) => self.terms[n].job = Some(id),
-                        Err(e) => print!("error: {e}\nderp> "),
-                    }
-                } else {
-                    self.start_command(line);
-                }
-            }
-            // Ctrl+C gives up the line
-            '\x03' => {
-                self.terms[n].line.clear();
-                self.terms[n].back = 0;
-                print!("^C\nderp> ");
-            }
-            '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.terms[n].line)),
-            c => {
-                if text::type_char(&mut self.terms[n].line, c) {
-                    console::put(c);
-                }
-            }
-        }
     }
 
     fn key(&mut self, c: char) {
@@ -309,53 +174,9 @@ impl Desktop<'_> {
                 }
             }
             App::Native(id) => {
-                if native::key(id, c) {
-                    return;
-                }
-                let vk = match c {
-                    '\r' | '\n' => 0x0D,
-                    '\x08' => 0x08,
-                    '\t' => 0x09,
-                    '\x1b' => 0x1B,
-                    ' ' => 0x20,
-                    text::UP => 0x26,
-                    text::DOWN => 0x28,
-                    text::LEFT => 0x25,
-                    text::RIGHT => 0x27,
-                    text::DELETE => 0x2E,
-                    text::HOME => 0x24,
-                    text::END => 0x23,
-                    c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
-                    _ => 0,
-                };
-                if vk != 0 {
-                    native::post(id, native::WM_KEYDOWN, vk as u64, 1);
-                }
-                if !c.is_control() || matches!(c, '\r' | '\x08' | '\t') {
-                    native::post(id, native::WM_CHAR, if c == '\n' { 13 } else { c as u64 }, 1);
-                }
+                native::key_input(id, c);
             }
-        }
-    }
-
-    /// A program opened in the file browser runs in the topmost terminal, as if its path was typed after `run`.
-    fn launch_program(&mut self) {
-        let Some(path) = self.browser.launch.take() else { return };
-        let mut terminal =
-            self.windows.iter().rev().find_map(|w| if let App::Terminal(n) = w.app { Some(n) } else { None });
-        if terminal.is_none() {
-            self.open(App::Terminal(0)); // the program needs a terminal to run in
-            terminal = Some(0);
-        }
-        if let Some(n) = terminal {
-            for c in alloc::format!(
-                "run \"{path}\"
-"
-            )
-            .chars()
-            {
-                self.type_in_terminal(n, c);
-            }
+            App::Settings => self.settings_key(c),
         }
     }
 
@@ -393,6 +214,7 @@ impl Desktop<'_> {
             App::Terminal(n) => (0, *n),
             App::Files => (1, 0),
             App::Viewer => (2, 0),
+            App::Settings => (2, 1),
             App::Native(id) => (3, *id as usize),
         });
         // from the start button to the tray; the buttons shrink when there are many
@@ -404,169 +226,6 @@ impl Desktop<'_> {
                 (app, Rect::new(100 + n as i32 * (width + 4), self.canvas.height - TASKBAR + 3, width, TASKBAR - 6))
             })
             .collect()
-    }
-
-    /// The left button went down at the pointer.
-    fn press(&mut self) {
-        let (x, y) = (self.x, self.y);
-        if self.login.is_some() {
-            return;
-        }
-        if self.notice.is_some() {
-            let screen = (self.canvas.width, self.canvas.height);
-            if self.notice.as_ref().is_some_and(|n| n.press(screen, x, y)) {
-                self.notice = None;
-            }
-            return;
-        }
-        let bar_y = self.canvas.height - TASKBAR;
-        if y >= bar_y && startmenu::button(bar_y).contains(x, y) {
-            self.start.toggle();
-            return;
-        }
-        if self.start.open {
-            if let Some(action) = self.start.press(bar_y, x, y) {
-                self.start_action(action);
-            }
-            return;
-        }
-        if y >= bar_y {
-            if tray::Tray::layout_button(Rect::new(0, bar_y, self.canvas.width, TASKBAR)).contains(x, y) {
-                trace::line("gui: layout button clicked");
-                crate::keymap::next();
-            } else if let Some((app, _)) = self.task_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
-                self.open(app);
-            }
-            return;
-        }
-        let Some(i) = self.windows.iter().rposition(|w| w.frame.contains(x, y)) else { return };
-        let window = self.windows.remove(i);
-        if window.close_button().contains(x, y) {
-            if let App::Native(id) = window.app {
-                // the program decides (WM_CLOSE), the window stays until it destroys it
-                native::post(id, native::WM_CLOSE, 0, 0);
-                self.windows.push(window);
-                return;
-            }
-            if window.app == App::Viewer {
-                self.viewer = None;
-            }
-            return;
-        }
-        let (app, content) = (window.app, window.content());
-        if window.grip().is_some_and(|g| g.contains(x, y)) {
-            self.sizing = true;
-            self.windows.push(window);
-            return;
-        }
-        if window.title_bar().contains(x, y) {
-            self.drag = Some((x - window.frame.x, y - window.frame.y));
-        }
-        self.windows.push(window);
-        if !content.contains(x, y) {
-            return;
-        }
-        match app {
-            App::Terminal(_) => {}
-            App::Native(id) => {
-                if let Some(point) = self.native_point(self.windows.last().unwrap()) {
-                    native::mouse(id, native::WM_LBUTTONDOWN, 1, (point & 0xFFFF) as i32, (point >> 16) as i32);
-                }
-            }
-            App::Files if self.running => {}
-            App::Files => {
-                self.collect_output();
-                let viewer = self.browser.click(unsafe { &mut *self.files }, content, x, y);
-                self.take_notice();
-                // mounting from the browser prints: keep it off the prompt line
-                // and show the prompt and the typed text again
-                let output = console::take_capture();
-                if !output.is_empty() {
-                    let n = self.out;
-                    self.terms[n].terminal.feed('\n');
-                    self.feed(&output);
-                    // not via the console: serial has had its prompt already
-                    let line = self.terms[n].line.clone();
-                    for c in "derp> ".chars().chain(line.chars()) {
-                        self.terms[n].terminal.feed(c);
-                    }
-                }
-                if let Some(viewer) = viewer {
-                    // a new file replaces the one shown
-                    self.viewer = Some(viewer);
-                    self.open(App::Viewer);
-                }
-                self.launch_program();
-            }
-            App::Viewer => {
-                if let Some(v) = &mut self.viewer {
-                    v.click(unsafe { &mut *self.files }, content, x, y);
-                }
-            }
-        }
-    }
-
-    /// The button went up after it had grabbed a row of the file browser.
-    fn drop(&mut self) {
-        let content = self.windows.iter().find(|w| w.app == App::Files).map(|w| w.content());
-        let Some(content) = content.filter(|_| !self.running) else {
-            self.browser.release_nowhere();
-            return;
-        };
-        self.collect_output();
-        let viewer = self.browser.release(unsafe { &mut *self.files }, content, self.x, self.y);
-        self.take_notice();
-        if let Some(viewer) = viewer {
-            self.viewer = Some(viewer);
-            self.open(App::Viewer);
-        }
-        self.launch_program();
-    }
-
-    fn pointer(&mut self, event: mouse::Event) {
-        self.x = (self.x + event.dx).clamp(0, self.canvas.width - 1);
-        self.y = (self.y + event.dy).clamp(0, self.canvas.height - 1);
-        let was_down = core::mem::replace(&mut self.left, event.left);
-        if self.login.is_some() {
-            return; // the login screen takes the keyboard only
-        }
-        let bar_y = self.canvas.height - TASKBAR;
-        self.start.hover(bar_y, self.x, self.y);
-        if event.left && !was_down {
-            self.press();
-        }
-        if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
-            let point = self.native_point(self.windows.last().unwrap());
-            if let Some(point) = point {
-                let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
-                if !event.left && was_down {
-                    native::mouse(id, native::WM_LBUTTONUP, 0, x, y);
-                } else if event.dx != 0 || event.dy != 0 {
-                    native::mouse(id, native::WM_MOUSEMOVE, event.left as u64, x, y);
-                }
-            }
-        }
-        if !event.left {
-            self.drag = None;
-            self.sizing = false;
-            if was_down && self.browser.holding() {
-                self.drop();
-            }
-        }
-        if self.sizing {
-            let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);
-            if let Some(window) = self.windows.last_mut() {
-                window.frame.w = (self.x - window.frame.x + 8)
-                    .clamp(300.min(screen_w), (screen_w - window.frame.x).max(300.min(screen_w)));
-                window.frame.h = (self.y - window.frame.y + 8)
-                    .clamp(180.min(screen_h), (screen_h - window.frame.y).max(180.min(screen_h)));
-            }
-        }
-        if let (Some((ox, oy)), Some(window)) = (self.drag, self.windows.last_mut()) {
-            // part of the title bar must stay reachable
-            window.frame.x = (self.x - ox).clamp(60 - window.frame.w, self.canvas.width - 60);
-            window.frame.y = (self.y - oy).clamp(0, self.canvas.height - TASKBAR - TITLE);
-        }
     }
 
     fn run(&mut self) {
@@ -645,6 +304,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
         Some((fb, width, height, stride, bgr)) if width >= 640 && height >= 480 => {
             let ps2 = mouse::enable();
             let keys = focus::Input::take();
+            let setup = settings::setup_wanted(files);
             console::start_capture();
             let mut desktop = Desktop {
                 canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
@@ -657,6 +317,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 out: 0,
                 browser: Browser::new(),
                 viewer: None,
+                settings: None,
                 natives: Vec::new(),
                 native_version: 0,
                 x: width as i32 / 2,
@@ -677,6 +338,9 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             print!("derp> ");
             desktop.open(App::Files);
             desktop.open(App::Terminal(0));
+            if setup {
+                desktop.open_setup();
+            }
             desktop.run();
             drop(keys);
             mouse::disable();

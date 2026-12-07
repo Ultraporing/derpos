@@ -19,6 +19,7 @@ pub fn g_time_script(r: &mut R) {
 fn clock_checks(r: &mut R, o: &Outs) {
     r.check("date: set and read back", o[2].contains("00:59:30 UTC") && o[2].contains("29 Mar 2026"));
     r.check("date: the set time counts on", o[3].contains("2026-03-29_00:59:") && o[3].contains("_UTC_+0000"));
+    r.check("tz: Europe/Berlin is the zone right after boot", o[0].contains("Europe/Berlin"));
     r.check("tz: Berlin is CET (+0100) before the change", o[5].contains("01:59:") && o[5].contains("_CET_+0100"));
     r.check(
         "tz: Berlin switches to CEST (+0200) at 01:00 UTC",
@@ -58,14 +59,28 @@ fn clock_checks(r: &mut R, o: &Outs) {
     );
     r.check("uptime shows ticks", o[28].contains(" up ") && o[28].contains("ticks"));
     r.check("RTC in local time keeps the same instant", o[30].contains("18:30:") && o[31].contains("17:30:"));
+    r.check(
+        "tz status: label, offset and daylight saving",
+        has_all(&o[36], &["(UTC+01:00) Berlin", "+02:00 (CEST)", "automatic, in force now"]),
+    );
+    r.check(
+        "tz dst off uses the standard offset in summer, on restores it",
+        o[37].contains("off (standard offset all year)")
+            && o[38].contains("13:00:")
+            && o[38].contains("_CET_+0100")
+            && o[40].contains("14:00:")
+            && o[40].contains("_CEST_+0200")
+            && o[41].contains("usage: tz dst"),
+    );
+    r.check("tz list shows the Windows style label", o[42].contains("(UTC+01:00) Berlin"));
 }
 
 fn settings_checks(r: &mut R, o: &Outs) {
     r.check("locale: the region sets the formats", o[1].contains("1,234,567.89") && o[1].contains("$1,234,567.89"));
     r.check(
         "settings: keys are listed, bad values refused",
-        has_all(&o[6], &["region=en_US", "format.numbers=de_DE", "time.hours=12", "clock.seconds=yes"])
-            && o[5].contains("unknown key or invalid value"),
+        has_all(&o[6], &["[Region]", "Region = en_US", "Numbers = de_DE", "Hour24 = no", "ShowSeconds = yes"])
+            && o[5].contains("invalid value for clock.seconds; allowed: yes or no"),
     );
     r.check(
         "settings: save and load a file restores them",
@@ -87,6 +102,37 @@ fn settings_checks(r: &mut R, o: &Outs) {
     );
     r.check("settings save does not touch a mounted volume", o[22].contains("umount"));
     r.check("ntp: no network is reported", o[23].contains("ntp: no network card"));
+    r.check(
+        "settings get: a table with category, key, value and source",
+        has_all(&o[24], &["Category", "Source", "TimeServers", "ShowSeconds", "file", "changed-not-saved"])
+            && o[24].lines().all(|l| l.chars().count() <= 80)
+            && o[25].contains("SwitchShortcut")
+            && !o[25].contains("Timezone")
+            && o[26].contains("UTC"),
+    );
+    r.check(
+        "settings set by Category.Key and alias, bad values name the allowed ones, reset",
+        o[27].contains("allowed: a zone name")
+            && o[29].contains("a.example,b.example")
+            && o[31].contains("yes")
+            && has_all(&o[32], &["DateTime.TimeServers = ", "up to 4"])
+            && o[33].contains("derpos.conf"),
+    );
+    r.check(
+        "settings: a hand edited file applies, the bad line is reported with its number",
+        o[35].contains("2 lines used, 1 ignored")
+            && o[35].contains("line 4: invalid value (DstAuto)")
+            && o[36].contains("Asia/Kolkata")
+            && o[37].contains("yes"),
+    );
+    r.check(
+        "settings: saving to a boot partition that cannot be written is explained",
+        has_all(&o[40], &["not saved", "the partition the kernel was started from", "lost at reboot"]),
+    );
+    r.check(
+        "ntp: status without a network",
+        o[38].contains("automatic time: on") && o[38].contains("time.cloudflare.com"),
+    );
 }
 
 fn script_checks(r: &mut R, o: &Outs) {

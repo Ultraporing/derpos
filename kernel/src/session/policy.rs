@@ -58,7 +58,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "timedatectl" => matches!(first, "" | "status" | "list-timezones"),
         "locale" => matches!(first, "" | "show" | "list"),
         "kbd" => matches!(first, "" | "list"),
-        "settings" => words.is_empty(),
+        "settings" => matches!(first, "" | "get" | "list" | "path"),
         _ => false,
     };
     if read_only {

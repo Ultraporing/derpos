@@ -84,6 +84,11 @@ pub struct Browser {
 }
 
 impl Browser {
+    /// Was a volume mounted at the last `refresh`?
+    pub fn is_mounted(&self) -> bool {
+        self.mounted
+    }
+
     pub fn new() -> Browser {
         Browser {
             path: String::from("/"),

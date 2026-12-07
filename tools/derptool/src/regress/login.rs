@@ -48,9 +48,8 @@ impl Steps {
     }
 }
 
-/// Three boots. The kernel keeps `derpos.users` on the first FAT32 volume with an `/EFI` folder. QEMU's boot
-/// folder is FAT16, so in all other groups there is no such volume and no account can be made; here a second disk
-/// gets the folder and stays attached for two boots in a row.
+/// The kernel keeps `derpos.users` on the partition it was booted from. QEMU's boot folder is FAT16 and read only, so
+/// no account can be made there; the later boots start from a FAT32 stick that stays attached for two in a row.
 pub fn g_login(r: &mut R) {
     // 1. nowhere to keep an account: it is refused, the system stays open
     let mut s = Steps::default();
@@ -63,14 +62,20 @@ pub fn g_login(r: &mut R) {
         o[add].contains("cannot be written") && o[add].contains("no login") && o[mount].contains("mounted d0p1"),
     );
 
-    // 2. a writable FAT32 volume with /EFI
-    let kept = r.new_disk("keep.img");
+    // 2. booted from a writable stick (it has a settings file, so the desktop does not open its first setup)
+    let kept = r.boot_stick(
+        "keep.img",
+        "# login test
+",
+    );
     let mut disks = r.u();
-    disks.extend(r.ide_n("keep.img", "d1", 2, false));
+    disks.extend(sv![
+        "-drive",
+        "format=raw,file=keep.img,if=none,id=d1",
+        "-device",
+        "ide-hd,drive=d1,bus=ide.2,bootindex=0"
+    ]);
     let mut s = Steps::default();
-    s.c("mount d1p1 -w");
-    s.c("mkdir EFI");
-    s.c("umount");
     let open_mount = s.c("mount d0p1 -w");
     let busy = s.c("user add alice");
     s.c("echo mount d0p1 > S.DS");
@@ -212,14 +217,16 @@ pub fn g_login(r: &mut R) {
     );
 
     // the desktop: a `logout` in a terminal window brings up the login screen, which takes the password
-    let screen = r.new_disk("screen.img");
+    let screen = r.boot_stick(
+        "screen.img",
+        "# login test
+",
+    );
     let (ok, out) = r.gui(
         "screen",
         Some(&screen),
         &[
-            "cmd:mount d0p1 -w",
-            "cmd:mkdir EFI",
-            "cmd:umount",
+            "--boot-disk",
             "type:user add alice",
             "expect:New password:",
             "type:hunter22",

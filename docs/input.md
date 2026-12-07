@@ -53,6 +53,10 @@ and the text mode run with the console focused; the desktop takes the focus and 
 terminal window on top (`gui/focus.rs`), so that program reads its keys directly. A target that ends is closed
 (`input::close`) and its queued events are dropped.
 
+## Desktop windows with widgets
+
+The desktop receives translated characters plus the `text::UP/DOWN/LEFT/RIGHT/HOME/END/PAGE_UP/PAGE_DOWN/DELETE` constants; a window of native widgets (the Settings app) gets them through `native::key_input`. Tab (`'\t'`) moves the focus, Space and Enter activate, an open drop-down list captures the keys until Esc or a choice.
+
 ## Ctrl+C, Esc, Ctrl+D
 
 - **Esc kills nothing.** It is an ordinary key (0x1B).

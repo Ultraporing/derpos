@@ -2,6 +2,7 @@
 
 use super::draw::{BLACK, Rect, WHITE};
 use super::tray::{self, Tray};
+use super::widgets::Ui;
 use super::{App, Desktop, TASKBAR, native, trace};
 use crate::cpu;
 use alloc::format;
@@ -10,6 +11,7 @@ use alloc::string::String;
 impl Desktop<'_> {
     pub(super) fn render(&mut self) {
         self.take_notice();
+        self.settings_service();
         if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
         }
@@ -38,6 +40,12 @@ impl Desktop<'_> {
                 App::Viewer => {
                     if let Some(v) = &self.viewer {
                         v.draw(canvas, content, n + 1 == self.windows.len());
+                    }
+                }
+                App::Settings => {
+                    if let Some(app) = self.settings.as_mut() {
+                        let ui = Ui { pointer: (self.x, self.y), down: self.left };
+                        app.draw(canvas, content, &ui, cpu::ticks());
                     }
                 }
                 App::Native(id) => {
@@ -85,7 +93,8 @@ impl Desktop<'_> {
         }
         let pointer = (self.x, self.y);
         let layout = Tray::layout_button(bar);
-        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), self.left);
+        let clock = Tray::clock_button(bar).contains(pointer.0, pointer.1);
+        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.left);
         if self.running {
             let busy = "working...";
             self.canvas.label(width - tray::WIDTH - 8 - busy.len() as i32 * 8, bar.y + 7, busy, 10, BLACK);
