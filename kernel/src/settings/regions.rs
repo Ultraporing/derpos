@@ -1,0 +1,283 @@
+//! Regions (locales) with their formats, and the languages. A compact table of 18 regions, not the CLDR.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DateOrder {
+    Dmy,
+    Mdy,
+    Ymd,
+}
+
+pub struct Region {
+    /// `de_DE`
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Index into `LANGUAGES`.
+    pub language: usize,
+    pub decimal: char,
+    pub group: char,
+    pub currency_symbol: &'static str,
+    pub currency_code: &'static str,
+    pub currency_after: bool,
+    pub date_order: DateOrder,
+    pub date_separator: char,
+    pub hour24: bool,
+    pub metric: bool,
+    /// 0 Sunday, 1 Monday, 6 Saturday.
+    pub first_weekday: u8,
+    /// Layout (`keymap` code) and zone (`clock::zones` name) a new installation would pick.
+    pub keyboard: &'static str,
+    pub zone: &'static str,
+}
+
+/// Language codes (ISO 639-1) and their names. The kernel's own texts are English; this is the setting the
+/// programs and the desktop read.
+pub const LANGUAGES: [(&str, &str); 15] = [
+    ("en", "English"),
+    ("de", "Deutsch"),
+    ("fr", "Français"),
+    ("es", "Español"),
+    ("it", "Italiano"),
+    ("pt", "Português"),
+    ("nl", "Nederlands"),
+    ("pl", "Polski"),
+    ("ru", "Russian"),
+    ("ja", "Japanese"),
+    ("zh", "Chinese"),
+    ("sv", "Svenska"),
+    ("nb", "Norsk bokmål"),
+    ("da", "Dansk"),
+    ("fi", "Suomi"),
+];
+
+const fn r(
+    id: &'static str,
+    name: &'static str,
+    language: usize,
+    (decimal, group): (char, char),
+    (currency_symbol, currency_code, currency_after): (&'static str, &'static str, bool),
+    (date_order, date_separator): (DateOrder, char),
+    (hour24, metric, first_weekday): (bool, bool, u8),
+    keyboard: &'static str,
+    zone: &'static str,
+) -> Region {
+    Region {
+        id,
+        name,
+        language,
+        decimal,
+        group,
+        currency_symbol,
+        currency_code,
+        currency_after,
+        date_order,
+        date_separator,
+        hour24,
+        metric,
+        first_weekday,
+        keyboard,
+        zone,
+    }
+}
+
+use DateOrder::{Dmy, Mdy, Ymd};
+
+pub const REGIONS: [Region; 18] = [
+    r(
+        "en_US",
+        "English (United States)",
+        0,
+        ('.', ','),
+        ("$", "USD", false),
+        (Mdy, '/'),
+        (false, false, 0),
+        "us",
+        "America/New_York",
+    ),
+    r(
+        "en_GB",
+        "English (United Kingdom)",
+        0,
+        ('.', ','),
+        ("£", "GBP", false),
+        (Dmy, '/'),
+        (true, true, 1),
+        "uk",
+        "Europe/London",
+    ),
+    r(
+        "de_DE",
+        "Deutsch (Deutschland)",
+        1,
+        (',', '.'),
+        ("€", "EUR", true),
+        (Dmy, '.'),
+        (true, true, 1),
+        "de",
+        "Europe/Berlin",
+    ),
+    r(
+        "de_AT",
+        "Deutsch (Österreich)",
+        1,
+        (',', '.'),
+        ("€", "EUR", false),
+        (Dmy, '.'),
+        (true, true, 1),
+        "de",
+        "Europe/Vienna",
+    ),
+    r(
+        "de_CH",
+        "Deutsch (Schweiz)",
+        1,
+        ('.', '\''),
+        ("CHF", "CHF", false),
+        (Dmy, '.'),
+        (true, true, 1),
+        "ch-de",
+        "Europe/Zurich",
+    ),
+    r(
+        "fr_FR",
+        "Français (France)",
+        2,
+        (',', ' '),
+        ("€", "EUR", true),
+        (Dmy, '/'),
+        (true, true, 1),
+        "fr",
+        "Europe/Paris",
+    ),
+    r(
+        "es_ES",
+        "Español (España)",
+        3,
+        (',', '.'),
+        ("€", "EUR", true),
+        (Dmy, '/'),
+        (true, true, 1),
+        "es",
+        "Europe/Madrid",
+    ),
+    r(
+        "it_IT",
+        "Italiano (Italia)",
+        4,
+        (',', '.'),
+        ("€", "EUR", true),
+        (Dmy, '/'),
+        (true, true, 1),
+        "it",
+        "Europe/Rome",
+    ),
+    r(
+        "pt_BR",
+        "Português (Brasil)",
+        5,
+        (',', '.'),
+        ("R$", "BRL", false),
+        (Dmy, '/'),
+        (true, true, 0),
+        "pt-br",
+        "America/Sao_Paulo",
+    ),
+    r(
+        "nl_NL",
+        "Nederlands (Nederland)",
+        6,
+        (',', '.'),
+        ("€", "EUR", false),
+        (Dmy, '-'),
+        (true, true, 1),
+        "nl",
+        "Europe/Amsterdam",
+    ),
+    r(
+        "pl_PL",
+        "Polski (Polska)",
+        7,
+        (',', ' '),
+        ("zł", "PLN", true),
+        (Dmy, '.'),
+        (true, true, 1),
+        "pl",
+        "Europe/Warsaw",
+    ),
+    r(
+        "ru_RU",
+        "Russian (Russia)",
+        8,
+        (',', ' '),
+        ("RUB", "RUB", true),
+        (Dmy, '.'),
+        (true, true, 1),
+        "ru",
+        "Europe/Moscow",
+    ),
+    r("ja_JP", "Japanese (Japan)", 9, ('.', ','), ("¥", "JPY", false), (Ymd, '/'), (true, true, 0), "us", "Asia/Tokyo"),
+    r(
+        "zh_CN",
+        "Chinese (China)",
+        10,
+        ('.', ','),
+        ("¥", "CNY", false),
+        (Ymd, '-'),
+        (true, true, 1),
+        "us",
+        "Asia/Shanghai",
+    ),
+    r(
+        "sv_SE",
+        "Svenska (Sverige)",
+        11,
+        (',', ' '),
+        ("kr", "SEK", true),
+        (Ymd, '-'),
+        (true, true, 1),
+        "se",
+        "Europe/Stockholm",
+    ),
+    r(
+        "nb_NO",
+        "Norsk bokmål (Norge)",
+        12,
+        (',', ' '),
+        ("kr", "NOK", true),
+        (Dmy, '.'),
+        (true, true, 1),
+        "no",
+        "Europe/Oslo",
+    ),
+    r(
+        "da_DK",
+        "Dansk (Danmark)",
+        13,
+        (',', '.'),
+        ("kr.", "DKK", true),
+        (Dmy, '.'),
+        (true, true, 1),
+        "dk",
+        "Europe/Copenhagen",
+    ),
+    r(
+        "fi_FI",
+        "Suomi (Suomi)",
+        14,
+        (',', ' '),
+        ("€", "EUR", true),
+        (Dmy, '.'),
+        (true, true, 1),
+        "fi",
+        "Europe/Helsinki",
+    ),
+];
+
+/// Region number of an id like `de_DE` or `de-de` (any case).
+pub fn find_region(id: &str) -> Option<usize> {
+    let id = id.trim();
+    REGIONS.iter().position(|region| region.id.eq_ignore_ascii_case(&id.replace('-', "_")))
+}
+
+pub fn find_language(code: &str) -> Option<usize> {
+    LANGUAGES.iter().position(|(c, _)| c.eq_ignore_ascii_case(code.trim()))
+}

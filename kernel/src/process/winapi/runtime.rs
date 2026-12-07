@@ -179,13 +179,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             p.winx.fls += 1;
             Done::Return(p.winx.fls)
         }
-        "FlsFree"
-        | "FlsSetValue"
-        | "CreateMutexA"
-        | "ReleaseMutex"
-        | "SetFileInformationByHandle"
-        | "SetFileTime"
-        | "SetConsoleCtrlHandler" => Done::Return(1),
+        "FlsFree" | "FlsSetValue" | "CreateMutexA" | "ReleaseMutex" | "SetFileInformationByHandle" | "SetFileTime" => {
+            Done::Return(1)
+        }
         "FlsGetValue"
         | "IsThreadAFiber"
         | "IsDebuggerPresent"

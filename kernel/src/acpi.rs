@@ -50,6 +50,8 @@ pub struct Override {
 #[derive(Default)]
 pub struct Acpi {
     pub revision: u8,
+    /// CMOS register of the century, from the FADT (0: none).
+    pub century: u8,
     pub xsdt: bool,
     pub tables: Vec<Table>,
     /// Referenced tables that were unreadable, too long or had a bad checksum.
@@ -318,6 +320,7 @@ fn parse_fadt(acpi: &mut Acpi, fadt: &[u8]) {
         acpi.reset = generic_address(fadt, 116).zip(u8_at(fadt, 128));
     }
     acpi.sleep_control = generic_address(fadt, 244);
+    acpi.century = if fadt.len() > 108 { u8_at(fadt, 108).unwrap_or(0) } else { 0 };
 }
 
 /// `Name (\_S5, Package () { SLP_TYPa, SLP_TYPb, .. })` in AML byte code.

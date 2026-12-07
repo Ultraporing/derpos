@@ -3,7 +3,8 @@
 
 use super::xhci::{self, Controller};
 use crate::dma::Dma;
-use crate::println;
+use crate::input::{KeyEvent, Mods, Source};
+use crate::{println, text};
 use alloc::collections::VecDeque;
 
 // HID usages 0x04..=0x38
@@ -73,7 +74,32 @@ impl Keyboard {
         }
     }
 
-    pub fn poll(&mut self, c: &mut Controller, typed: &mut VecDeque<char>) {
+    /// The meaning of a key: Ctrl+letter is the control code, keys without a character are cursor and function keys.
+    fn key(&mut self, usage: u8, modifiers: u8) -> char {
+        if modifiers & 0x11 != 0 && modifiers & 0x44 == 0 && (0x04..=0x1D).contains(&usage) {
+            let letter = NORMAL.chars().nth(usage as usize - 4).unwrap_or('\0');
+            if letter.is_ascii_lowercase() {
+                return (letter as u8 & 0x1F) as char;
+            }
+        }
+        match self.translate(usage, modifiers) {
+            '\0' => match usage {
+                0x3A..=0x45 => text::function(usage as usize - 0x3A + 1),
+                0x49 => text::INSERT,
+                0x4A => text::HOME,
+                0x4B => text::PAGE_UP,
+                0x4C => text::DELETE,
+                0x4D => text::END,
+                0x4E => text::PAGE_DOWN,
+                0x4F => text::RIGHT,
+                0x50 => text::LEFT,
+                _ => '\0',
+            },
+            c => c,
+        }
+    }
+
+    pub fn poll(&mut self, c: &mut Controller, typed: &mut VecDeque<KeyEvent>) {
         if self.errors >= 3 {
             return;
         }
@@ -85,12 +111,28 @@ impl Keyboard {
                 // r[2] == 1: too many keys
                 if length >= 8 && r[2] != 1 {
                     self.reports += 1;
+                    let mods = Mods::of(0)
+                        .with(Mods::SHIFT, r[0] & 0x22 != 0)
+                        .with(Mods::CTRL, r[0] & 0x11 != 0)
+                        .with(Mods::ALT, r[0] & 0x04 != 0)
+                        .with(Mods::ALTGR, r[0] & 0x40 != 0);
+                    let event = |code: u8, key: char, pressed: bool| KeyEvent {
+                        source: Source::Usb,
+                        code: code as u16,
+                        key,
+                        pressed,
+                        repeat: false,
+                        mods,
+                    };
                     for &usage in &r[2..] {
-                        if usage >= 4 && !self.last[2..].contains(&usage) {
-                            let ch = self.translate(usage, r[0]);
-                            if ch != '\0' && typed.len() < 64 {
-                                typed.push_back(ch);
-                            }
+                        if usage >= 4 && !self.last[2..].contains(&usage) && typed.len() < 64 {
+                            let key = self.key(usage, r[0]);
+                            typed.push_back(event(usage, key, true));
+                        }
+                    }
+                    for &usage in &self.last[2..] {
+                        if usage >= 4 && !r[2..].contains(&usage) && typed.len() < 64 {
+                            typed.push_back(event(usage, '\0', false));
                         }
                     }
                     self.last = r;

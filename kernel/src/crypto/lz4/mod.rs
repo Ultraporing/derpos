@@ -1,7 +1,10 @@
 //! LZ4 block and frame formats, and the xxHash32 checksum the frames use.
 
-use super::{Result, copy_match, reserve};
+use super::{Result, reserve};
 use alloc::vec::Vec;
+
+mod fast;
+pub mod reference;
 
 const TRUNCATED: &str = "truncated LZ4 data";
 const FRAME_MAGIC: u32 = 0x184D_2204;
@@ -72,34 +75,10 @@ fn read_length(data: &mut &[u8], nibble: u8) -> Result<usize> {
     Ok(length)
 }
 
-/// Appends a decoded block to `out`. Matches may reach back to `out[window..]`;
-/// `out` may not grow beyond `max` bytes.
-fn block_into(mut data: &[u8], out: &mut Vec<u8>, window: usize, max: usize) -> Result<()> {
-    loop {
-        let token = split(&mut data, 1)?[0];
-        let length = read_length(&mut data, token >> 4)?;
-        let literals = split(&mut data, length)?;
-        reserve(out, literals.len(), max)?;
-        out.extend_from_slice(literals);
-        // The last sequence is only literals.
-        if data.is_empty() {
-            return if token & 15 == 0 { Ok(()) } else { Err(TRUNCATED) };
-        }
-        let offset = split(&mut data, 2)?;
-        let distance = u16::from_le_bytes([offset[0], offset[1]]) as usize;
-        if distance == 0 || distance > out.len() - window {
-            return Err("bad LZ4 match offset");
-        }
-        let length = read_length(&mut data, token & 15)?.checked_add(4).ok_or("LZ4 length overflow")?;
-        reserve(out, length, max)?;
-        copy_match(out, distance, length);
-    }
-}
-
 /// Decompresses one raw block into at most `max_out` bytes.
 pub fn decompress_block(data: &[u8], max_out: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    block_into(data, &mut out, 0, max_out)?;
+    fast::block_into(data, &mut out, 0, max_out)?;
     Ok(out)
 }
 
@@ -255,7 +234,7 @@ fn frame_into(data: &mut &[u8], out: &mut Vec<u8>, max: usize) -> Result<()> {
             out.extend_from_slice(block);
         } else {
             let window = if independent { out.len() } else { start };
-            block_into(block, out, window, limit)?;
+            fast::block_into(block, out, window, limit)?;
         }
     }
     let content = &out[start..];

@@ -20,6 +20,13 @@ impl Process {
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 return data.len() as i64;
             }
+            if self.shared.tty_nowait.load(Ordering::Acquire) {
+                return 0; // raw mode with VMIN 0
+            }
+            // a signal (Ctrl+C) that the program handles ends the read; one that kills it is acted on when the call returns
+            if self.own.pending.load(Ordering::Acquire) & !self.own.blocked.load(Ordering::Acquire) != 0 {
+                return EINTR;
+            }
             self.sleep_unlocked(key(&self.shared.input));
         }
     }
