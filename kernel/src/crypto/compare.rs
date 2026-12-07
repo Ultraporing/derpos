@@ -37,6 +37,16 @@ fn noise_agrees(reference: Decoder, fast: Decoder) -> bool {
     })
 }
 
+pub fn inflate() -> bool {
+    let mut rng = Rng(0x1F1A_7E00);
+    let inputs = corpus(0x1F1A_7E01, 60, 40_000);
+    let streams: Vec<Vec<u8>> = inputs.iter().map(|data| super::inflate::encode::mixed(data, &mut rng)).collect();
+    let (reference, fast): (Decoder, Decoder) = (super::inflate::reference::inflate, super::inflate::inflate);
+    streams.iter().zip(&inputs).all(|(s, data)| fast(s, BIG).ok().as_ref() == Some(data))
+        && all_agree(reference, fast, &streams)
+        && noise_agrees(reference, fast)
+}
+
 pub fn lzo() -> bool {
     let mut rng = Rng(0x4C5A_4F00);
     let streams: Vec<Vec<u8>> = (0..60)

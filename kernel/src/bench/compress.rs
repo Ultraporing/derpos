@@ -1,6 +1,7 @@
-//! Compression. Inflate and zstd are missing: they need a compressor or fixtures to build their input from.
+//! Compression: LZ4, LZO and inflate, each decoder next to its straightforward reference decoder (the table shows the ratio).
+//! zstd is missing: it needs a compressor or fixtures to build its input from.
 use super::{Case, Prepared, Unit, text};
-use crate::crypto::{lz4, lzo};
+use crate::crypto::{inflate, lz4, lzo};
 
 const SIZE: usize = 256 * 1024;
 
@@ -22,7 +23,27 @@ fn lzo_stream() -> Prepared {
     Prepared { input, work }
 }
 
+fn deflated() -> Prepared {
+    Prepared { input: inflate::encode::dynamic(&text(SIZE)), work: SIZE }
+}
+
 pub const CASES: &[Case] = &[
+    Case {
+        group: "inflate-decode",
+        name: "reference",
+        requires: super::always,
+        unit: Unit::Bytes,
+        prepare: deflated,
+        run: |d| inflate::reference::inflate(d, 2 * SIZE).map_or(0, |v| v.len() as u64),
+    },
+    Case {
+        group: "inflate-decode",
+        name: "fast",
+        requires: super::always,
+        unit: Unit::Bytes,
+        prepare: deflated,
+        run: |d| inflate::inflate(d, 2 * SIZE).map_or(0, |v| v.len() as u64),
+    },
     Case {
         group: "lzo-decode",
         name: "reference",
