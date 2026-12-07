@@ -84,7 +84,10 @@ pub fn set_key(s: &mut Settings, key: &str, value: &str) -> bool {
                 .filter(|list| !list.is_empty() && list.len() <= layouts.len())
                 .map(|list| {
                     s.layouts = list.iter().fold(0, |mask, &i| mask | 1 << i);
-                    s.layout_order = list;
+                    // a list in the order of the table is no choice of an order: layouts enabled later then
+                    // take their place in the table
+                    let sorted = list.windows(2).all(|w| w.first() <= w.last());
+                    s.layout_order = if sorted { Default::default() } else { list };
                 })
                 .is_some()
         }

@@ -30,11 +30,11 @@ impl Desktop<'_> {
 
     /// Closes the window; a change that could not be saved is tried once more.
     pub(in crate::gui) fn close_settings(&mut self) {
+        if let Some(app) = self.settings.as_mut() {
+            app.env.save_now |= app.env.dirty;
+        }
         let can = self.can_save();
-        if let Some(app) = self.settings.as_mut()
-            && app.env.dirty
-        {
-            app.env.save_now = true;
+        if let Some(app) = self.settings.as_mut() {
             app.service(can);
         }
         self.settings = None;
@@ -42,9 +42,12 @@ impl Desktop<'_> {
     }
 
     /// Saving writes the boot volume: only when no command runs and the shell has nothing mounted.
-    fn can_save(&self) -> bool {
-        // SAFETY: `files` is the desktop's own while no command runs; it is only read here.
-        !self.running && unsafe { (*self.files).mounted_name().is_none() }
+    fn can_save(&mut self) -> bool {
+        if self.running || !self.settings.as_ref().is_some_and(|s| s.env.save_now) {
+            return false;
+        }
+        self.refresh_browser(); // what is mounted now
+        !self.browser.is_mounted()
     }
 
     /// Once per frame: writes the settings after a change, closes the window when the setup is done.
@@ -90,16 +93,9 @@ impl SettingsApp {
     }
 }
 
-static FORCE_SETUP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-
-/// `gui setup` opens the first setup window whatever the boot volume looks like (for the tests).
-pub fn force_setup(on: bool) {
-    FORCE_SETUP.store(on, core::sync::atomic::Ordering::Relaxed);
-}
-
 /// Should the first setup open? Only on a boot volume that we can write, without a settings file (so the choice
-/// can be kept) and with nothing mounted.
+/// can be kept) and with nothing mounted. The shell variable `GUI_SETUP` forces it (for the tests).
 pub fn setup_wanted(files: &crate::files::Files) -> bool {
-    FORCE_SETUP.load(core::sync::atomic::Ordering::Relaxed)
+    crate::vars::variable_get("GUI_SETUP").is_some()
         || (files.mounted_name().is_none() && settings::store::needs_first_setup())
 }

@@ -18,7 +18,7 @@ mod zonedata;
 use super::draw::{Canvas, Rect};
 use super::trace;
 use super::widgets::{Button, Ev, Item, Label, ListBox, Ui, Widget};
-pub use host::{force_setup, setup_wanted};
+pub use host::setup_wanted;
 
 use about::About;
 use alloc::string::String;

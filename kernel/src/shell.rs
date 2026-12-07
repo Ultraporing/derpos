@@ -552,9 +552,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     match command {
         "" => {}
         "gui" => {
-            let has = |word: &str| args.split_whitespace().any(|a| a == word);
-            gui::set_trace(has("trace"));
-            gui::force_setup(has("setup"));
+            gui::set_trace(args.trim() == "trace");
             gui::run(runtime, files)
         }
         "selftest" => selftest(),

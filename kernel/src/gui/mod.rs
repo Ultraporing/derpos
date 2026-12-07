@@ -278,11 +278,6 @@ pub fn set_trace(on: bool) {
     trace::set(on);
 }
 
-/// `gui setup`: open the first setup window even if a settings file exists (for the tests).
-pub fn force_setup(on: bool) {
-    settings::force_setup(on);
-}
-
 /// Is the desktop running? Only then can a program open windows.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)

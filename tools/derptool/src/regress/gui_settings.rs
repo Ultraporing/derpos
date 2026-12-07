@@ -48,11 +48,16 @@ fn g_gui_settings(r: &mut R) {
             "move:636,256",
             "click",
             "expect:gui: settings manual time opened",
-            "key:esc",
+            "move:532,207",
+            "click",
+            "wait:1",
             // clock display tab: seconds
             "move:540,88",
             "click",
             "wait:1",
+            "move:352,252",
+            "click",
+            "expect:gui: settings clock: weekday=1 date=1 seconds=1",
             // reset to defaults
             "move:832,557",
             "click",
@@ -72,6 +77,7 @@ fn g_gui_settings(r: &mut R) {
         "settings: pages, toggles, manual time and reset to defaults work",
         out.contains("automatic time: on")
             && out.contains("manual time opened")
+            && out.contains("seconds=1")
             && out.contains("gui: settings reset:"),
     );
 }
@@ -82,7 +88,8 @@ fn g_gui_settings_entry(r: &mut R) {
         "gui",
         None,
         &[
-            "type:gui trace setup",
+            "type:set GUI_SETUP=1",
+            "type:gui trace",
             "wait:3",
             "expect:gui: settings opened: region (setup)",
             "key:tab",
@@ -93,11 +100,14 @@ fn g_gui_settings_entry(r: &mut R) {
             "move:1230,785",
             "click",
             "expect:gui: settings page: datetime",
+            "move:868,557",
+            "click",
+            "expect:gui: settings setup done",
             "key:ctrl-alt-q",
         ],
     );
     r.check(
         "settings: the first setup opens by itself, the keyboard indicator and the clock open their pages",
-        ok && out.contains("(setup)") && out.contains("page: keyboard") && out.contains("page: datetime"),
+        ok && out.contains("(setup)") && out.contains("page: keyboard") && out.contains("setup done"),
     );
 }
