@@ -1,6 +1,10 @@
 //! Port of tools/regress.py: the full regression test. Boots builds in QEMU and checks shell output.
 //!
-//!     derptool regress [build dir] [work dir] [linuxwin.img]
+//!     derptool regress [--jobs N] [--only g1,g2] [--list] [--skip-heavy] [build dir] [work dir] [linuxwin.img]
+//!
+//! The checks are split into groups; every group runs its boots one after the other in a work directory of its own
+//! (own vars.fd, esp, disk copies, ports), up to N groups at the same time (default 4). The results are printed in
+//! the fixed order of the group list, whatever finished first.
 //!
 //! "-" stands for the default of a position. The build dir defaults to build-rs of this checkout (built with
 //! kernel\build.bat when it is missing), the work dir to .regress/<branch> (cleared at the start, so every branch or
@@ -16,6 +20,7 @@ use std::net::{TcpListener, TcpStream};
 use std::ops::Index;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,6 +29,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn fatal(msg: &str) -> ! {
     eprintln!("regress: {msg}");
+    // in a group thread: unwind (the QEMU guards kill their children), the runner reports the group as aborted
+    if std::thread::current().name().map(|n| n.starts_with("group-")).unwrap_or(false) {
+        std::panic::resume_unwind(Box::new("regress fatal"));
+    }
     std::process::exit(1);
 }
 
@@ -89,17 +98,24 @@ fn base(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+static PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// A free port pair (p, p+1); handed out once per run, so concurrent boots never get the same one.
 fn free_port() -> u16 {
-    for _ in 0..200 {
+    let mut used = PORTS.lock().unwrap_or_else(|e| e.into_inner());
+    for _ in 0..500 {
         if let Ok(a) = TcpListener::bind("127.0.0.1:0") {
             if let Ok(addr) = a.local_addr() {
                 let p = addr.port();
-                if p < 65535 && TcpListener::bind(("127.0.0.1", p + 1)).is_ok() {
+                if p < 65535 && !used.contains(&p) && !used.contains(&(p + 1)) && TcpListener::bind(("127.0.0.1", p + 1)).is_ok() {
+                    used.push(p);
+                    used.push(p + 1);
                     return p;
                 }
             }
         }
     }
+    drop(used);
     fatal("no free port");
 }
 
@@ -118,10 +134,14 @@ macro_rules! sv {
 }
 
 /// One step of a boot: a command line, raw bytes (sent as they are) or a pause.
+#[derive(Clone)]
 enum Step {
     C(String),
     B(Vec<u8>),
+    /// a fixed pause (only where the test is about time passing)
     W(f64),
+    /// waits until the text shows up in the output (at most that many seconds)
+    U(&'static str, f64),
 }
 
 impl From<&str> for Step {
@@ -237,24 +257,70 @@ fn sha_hex(data: &[u8]) -> String {
 struct Conn {
     stream: TcpStream,
     log: Vec<u8>,
+    closed: bool,
+    /// end of the last prompt found in the log
+    after: usize,
+}
+
+fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 impl Conn {
+    fn fill(&mut self, buf: &mut [u8]) {
+        match self.stream.read(buf) {
+            Ok(0) => self.closed = true, // the peer closed: QEMU is gone
+            Ok(n) => self.log.extend_from_slice(&buf[..n]),
+            Err(_) => {}
+        }
+    }
+
+    /// Reads until `mark` shows up in the new output (or the time is up, or the connection is closed).
     fn until(&mut self, mark: &[u8], seconds: f64) -> String {
         let start = self.log.len();
+        self.wait_from(start, None, mark, seconds)
+    }
+
+    /// Like `until`, but the mark only counts after the first appearance of `echo` (the typed command line comes back
+    /// first; a prompt still in flight from the command before cannot end the wait too early).
+    fn wait_from(&mut self, start: usize, echo: Option<&[u8]>, mark: &[u8], seconds: f64) -> String {
         let end = Instant::now() + Duration::from_secs_f64(seconds);
         let mut buf = vec![0u8; 65536];
-        while Instant::now() < end {
-            match self.stream.read(&mut buf) {
-                Ok(0) => sleep(Duration::from_millis(10)),
-                Ok(n) => self.log.extend_from_slice(&buf[..n]),
-                Err(_) => {}
-            }
-            if self.log[start..].windows(mark.len()).any(|w| w == mark) {
+        while Instant::now() < end && !self.closed {
+            self.fill(&mut buf);
+            if self.found(start, echo, mark) {
                 break;
             }
         }
         String::from_utf8_lossy(&self.log[start..]).replace('\r', "")
+    }
+
+    fn found(&mut self, start: usize, echo: Option<&[u8]>, mark: &[u8]) -> bool {
+        let t = &self.log[start..];
+        let from = match echo {
+            Some(e) => find_sub(t, e).map(|p| p + e.len()),
+            None => Some(0),
+        };
+        if let Some(f) = from {
+            if let Some(p) = find_sub(&t[f..], mark) {
+                self.after = start + f + p + mark.len();
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// A QEMU child that is killed when the guard goes away (also when a group thread unwinds).
+struct Qemu(std::process::Child);
+
+impl Drop for Qemu {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -887,16 +953,24 @@ fn handle(mut s: TcpStream, www: &Path) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// the test run
+// the test run: the context of one group
 
 struct R {
+    name: &'static str,
     root: PathBuf,
     build: PathBuf,
+    /// the work directory of this group
     work: PathBuf,
+    /// the shared work directory (user.img and friends made before the groups start)
+    base_work: PathBuf,
     image: Option<PathBuf>,
     qemu_dir: PathBuf,
-    port: u16,
     tmp: PathBuf,
+    web_port: u16,
+    udisk: PathBuf,
+    esp_ready: std::cell::Cell<bool>,
+    lines: Vec<String>,
+    names: Vec<String>,
     failures: Vec<String>,
 }
 
@@ -906,45 +980,49 @@ fn command(prog: impl AsRef<std::ffi::OsStr>, tmp: &Path) -> Command {
     c
 }
 
+fn netargs() -> Vec<String> {
+    sv!["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"]
+}
+
+fn cargo_build(root: &Path, tmp: &Path, dir: &str, env: &[(&str, String)]) {
+    let mut c = command("cargo", tmp);
+    c.args(["build", "--release"]).current_dir(root.join(dir));
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    let out = c.output().unwrap_or_else(|e| fatal(&format!("cannot run cargo: {e}")));
+    if !out.status.success() {
+        fatal(&format!("cargo build in {dir} failed:\n{}", last_chars(&String::from_utf8_lossy(&out.stderr), 2000)));
+    }
+}
+
 impl R {
     fn check(&mut self, name: &str, ok: bool) {
-        println!("{}{}", if ok { "PASS " } else { "FAIL " }, name);
+        self.lines.push(format!("{}{}", if ok { "PASS " } else { "FAIL " }, name));
+        self.names.push(name.to_string());
         if !ok {
             self.failures.push(name.to_string());
         }
+    }
+
+    /// A line of diagnostics, printed with the results of the group.
+    fn say(&mut self, text: String) {
+        self.lines.push(text);
     }
 
     fn cmd(&self, prog: impl AsRef<std::ffi::OsStr>) -> Command {
         command(prog, &self.tmp)
     }
 
-    /// Runs `derptool <name> args`; if that tool is not ported yet (exit 2) the Python original runs instead.
-    /// Returns (exit code, stdout, stderr).
+    /// Runs `derptool <name> args`. Returns (exit code, stdout, stderr).
     fn tool(&self, name: &str, args: &[String]) -> (i32, String, String) {
         let exe = std::env::current_exe().unwrap_or_else(|_| fatal("cannot find derptool itself"));
         let out = self.cmd(&exe).arg(name).args(args).output().unwrap_or_else(|e| fatal(&format!("cannot run {name}: {e}")));
-        if out.status.code() != Some(2) {
-            return (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned());
+        let code = out.status.code().unwrap_or(-1);
+        if code == 2 {
+            fatal(&format!("derptool {name} is not available (exit 2): {}", String::from_utf8_lossy(&out.stderr)));
         }
-        let file = match name {
-            "mkdisk" => "mkdisk.py",
-            "mkext4" => "mkext4.py",
-            "mkderpfs" => "mkderpfs.py",
-            "mk4k" => "mk4k.py",
-            "make-roots" => "make-roots.py",
-            "ntfs-check" => "ntfs_check.py",
-            other => fatal(&format!("no fallback for tool {other}")),
-        };
-        let py = if cfg!(windows) { "python" } else { "python3" };
-        let out = self
-            .cmd(py)
-            .arg("-I")
-            .arg(self.root.join("tools").join(file))
-            .args(args)
-            .current_dir(&self.root)
-            .output()
-            .unwrap_or_else(|e| fatal(&format!("cannot run python for {name}: {e}")));
-        (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+        (code, String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }
 
     fn tool_ok(&self, name: &str, args: &[String]) {
@@ -969,61 +1047,97 @@ impl R {
         self.qemu_dir.join(if cfg!(windows) { "qemu-system-x86_64.exe" } else { "qemu-system-x86_64" })
     }
 
-    /// Boots one QEMU with the extra arguments and runs the steps; returns the output per command.
+    /// Boots one QEMU with the extra arguments and runs the steps; returns the output per command. A QEMU that does
+    /// not come up (died, no connection) is started again, up to three times.
     fn boot(&self, extra: Vec<String>, steps: Vec<Step>) -> Outs {
+        for _ in 0..3 {
+            if let Some(o) = self.boot_once(&extra, &steps) {
+                return o;
+            }
+            eprintln!("[{}] QEMU did not come up, starting it again", self.name);
+        }
+        eprintln!("[{}] boot: cannot connect to QEMU", self.name);
+        Outs(vec![String::new(); 64])
+    }
+
+    fn boot_once(&self, extra: &[String], steps: &[Step]) -> Option<Outs> {
         let share = self.qemu_dir.join("share");
         let _ = fs::copy(share.join("edk2-i386-vars.fd"), self.work.join("vars.fd"));
-        rmtree(&self.work.join("esp"));
-        if let Err(e) = copy_dir(&self.build.join("esp"), &self.work.join("esp")) {
-            fatal(&format!("cannot copy the esp: {e}"));
+        if !self.esp_ready.get() {
+            rmtree(&self.work.join("esp"));
+            if let Err(e) = copy_dir(&self.build.join("esp"), &self.work.join("esp")) {
+                fatal(&format!("cannot copy the esp: {e}"));
+            }
+            self.esp_ready.set(true);
         }
+        let port = free_port();
         let mut args = sv![
             "-machine", "q35", "-m", "512", "-smp", "4", "-net", "none", "-display", "none", "-serial",
-            format!("tcp:127.0.0.1:{},server=on,wait=off", self.port), "-drive",
+            format!("tcp:127.0.0.1:{port},server=on,wait=off"), "-drive",
             format!("if=pflash,format=raw,readonly=on,file={}", share.join("edk2-x86_64-code.fd").display()),
             "-drive", "if=pflash,format=raw,file=vars.fd", "-drive", "format=raw,file=fat:esp,if=none,id=boot,readonly=on",
             "-device", "virtio-blk-pci,drive=boot,bootindex=1"
         ];
-        args.extend(extra);
-        let mut child = self
-            .cmd(self.qemu_exe())
-            .args(&args)
-            .current_dir(&self.work)
-            .spawn()
-            .unwrap_or_else(|e| fatal(&format!("cannot start QEMU: {e}")));
-        let mut outputs = Vec::new();
+        args.extend(extra.iter().cloned());
+        let mut q = Qemu(
+            self.cmd(self.qemu_exe())
+                .args(&args)
+                .current_dir(&self.work)
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap_or_else(|e| fatal(&format!("cannot start QEMU: {e}"))),
+        );
         let mut conn = None;
-        for _ in 0..40 {
-            sleep(Duration::from_millis(250));
-            if let Ok(s) = TcpStream::connect(("127.0.0.1", self.port)) {
-                let _ = s.set_read_timeout(Some(Duration::from_millis(200)));
-                conn = Some(Conn { stream: s, log: Vec::new() });
+        let give_up = Instant::now() + Duration::from_secs(40);
+        while Instant::now() < give_up {
+            if let Ok(Some(_)) = q.0.try_wait() {
+                return None;
+            }
+            if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
+                let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
+                conn = Some(Conn { stream: s, log: Vec::new(), closed: false, after: 0 });
                 break;
             }
+            sleep(Duration::from_millis(50));
         }
-        if let Some(mut c) = conn {
-            c.until(b"derp> ", 90.0);
-            for step in steps {
-                let bytes = match step {
-                    Step::W(secs) => {
-                        sleep(Duration::from_secs_f64(secs));
-                        continue;
-                    }
-                    Step::C(s) => s.into_bytes(),
-                    Step::B(b) => b,
-                };
-                let mut line = bytes;
-                line.push(b'\r');
-                let _ = c.stream.write_all(&line);
-                outputs.push(c.until(b"derp> ", 60.0));
-            }
-        } else {
-            println!("boot: cannot connect to QEMU");
+        let mut c = conn?;
+        c.until(b"derp> ", 90.0);
+        if c.closed {
+            return None;
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        c.after = c.log.len();
+        let mut outputs = Vec::new();
+        let mut carry = String::new();
+        for step in steps {
+            let (bytes, echo) = match step {
+                Step::W(secs) => {
+                    sleep(Duration::from_secs_f64(*secs));
+                    continue;
+                }
+                Step::U(mark, secs) => {
+                    // output that arrived since the last prompt counts too (it may have come while that was read)
+                    let from = c.after;
+                    carry = c.wait_from(from, None, mark.as_bytes(), *secs);
+                    continue;
+                }
+                Step::C(s) => {
+                    // a plain ASCII line is echoed back as typed: the prompt only counts after that
+                    let plain = s.bytes().all(|b| (0x20..0x7f).contains(&b));
+                    (s.clone().into_bytes(), if plain && !s.is_empty() { Some(s.clone().into_bytes()) } else { None })
+                }
+                Step::B(b) => (b.clone(), None),
+            };
+            let mut line = bytes;
+            line.push(b'\r');
+            let start = c.log.len();
+            let _ = c.stream.write_all(&line);
+            let out = c.wait_from(start, echo.as_deref(), b"derp> ", 60.0);
+            outputs.push(carry + &out);
+            carry = String::new();
+        }
+        drop(q);
         outputs.extend(std::iter::repeat_n(String::new(), 64));
-        Outs(outputs)
+        Some(Outs(outputs))
     }
 
     /// Runs the desktop driver (`derptool drive`) in a fresh work dir; returns (success, its stdout).
@@ -1048,7 +1162,7 @@ impl R {
         let ok = loop {
             match child.try_wait() {
                 Ok(Some(st)) => break st.success(),
-                Ok(None) if Instant::now() < end => sleep(Duration::from_millis(200)),
+                Ok(None) if Instant::now() < end => sleep(Duration::from_millis(100)),
                 _ => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -1068,6 +1182,11 @@ impl R {
         ]
     }
 
+    /// The group's own copy of the demo stick.
+    fn u(&self) -> Vec<String> {
+        self.ide("user.img", false)
+    }
+
     /// Like `ide`, with the drive id d1 (used by the tests of the Linux made image).
     fn ide_d1(&self, file: &str, snapshot: bool) -> Vec<String> {
         sv![
@@ -1085,74 +1204,326 @@ impl R {
             _ => sv!["-device", "qemu-xhci,id=x", "-drive", format!("format=raw,file={d},if=none,id=d1"), "-device", "usb-storage,bus=x.0,drive=d1"],
         }
     }
-
-    fn cargo(&self, dir: &str, env: &[(&str, String)]) {
-        let mut c = self.cmd("cargo");
-        c.args(["build", "--release"]).current_dir(self.root.join(dir));
-        for (k, v) in env {
-            c.env(k, v);
-        }
-        let out = c.output().unwrap_or_else(|e| fatal(&format!("cannot run cargo: {e}")));
-        if !out.status.success() {
-            fatal(&format!("cargo build in {dir} failed:\n{}", last_chars(&String::from_utf8_lossy(&out.stderr), 2000)));
-        }
-    }
 }
 
-pub fn run(args: &[String]) -> i32 {
-    let root = project_root();
-    let tmp = root.join(".scratch").join("tmp");
-    let _ = fs::create_dir_all(&tmp);
-    let arg = |i: usize| args.get(i).filter(|a| a.as_str() != "-").cloned();
-    let build = match arg(0) {
-        Some(b) => clean(Path::new(&b)),
-        None => root.join("build-rs"),
-    };
-    let work = match arg(1) {
-        Some(w) => clean(Path::new(&w)),
-        None => {
-            let out = Command::new("git").arg("-C").arg(&root).args(["branch", "--show-current"]).output();
-            let name: String = out
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                .unwrap_or_default()
-                .chars()
-                .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
-                .collect();
-            let w = root.join(".regress").join(if name.is_empty() { "detached".to_string() } else { name });
-            rmtree(&w);
-            let _ = fs::create_dir_all(&w);
-            w
-        }
-    };
-    let image = arg(2).map(|i| clean(Path::new(&i)));
-    let qemu_dir = PathBuf::from(std::env::var("QEMU_DIR").unwrap_or_else(|_| r"F:\qemu".to_string()));
-    let port = match std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
-        Some(p) if p != 0 => p,
-        _ => free_port(),
-    };
-    let mut r = R { root, build, work, image, qemu_dir, port, tmp, failures: Vec::new() };
-    let _ = fs::create_dir_all(&r.work);
+// ---------------------------------------------------------------------------------------------------------------
+// the groups
 
-    // the kernel: built with kernel\build.bat when the build dir has none yet
-    let efi = r.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
-    if !efi.exists() {
-        println!("building the kernel into {}", r.build.display());
-        let script = r.root.join("kernel").join(if cfg!(windows) { "build.bat" } else { "build.sh" });
-        let st = r.cmd(&script).env("OUT", &r.build).current_dir(r.root.join("kernel")).stdout(Stdio::null()).status();
-        if !matches!(st, Ok(s) if s.success()) || !efi.exists() {
-            fatal("the kernel build failed");
-        }
-    }
-    regress(&mut r);
-    println!("{} {}", if r.failures.is_empty() { "all passed" } else { "FAILURES:" }, r.failures.join(", "));
-    if r.failures.is_empty() { 0 } else { 1 }
+const PROGS: u8 = 1; // needs the demo stick (user.img) of the shared work dir
+const COPY: u8 = 2; // gets its own copy of it in the group's work dir
+const IMAGE: u8 = 4; // needs the Linux made image
+const WEB: u8 = 8; // needs the web server
+
+struct Group {
+    name: &'static str,
+    needs: u8,
+    /// takes long: left out by --skip-heavy
+    heavy: bool,
+    /// rough run time in seconds, for the order of the queue only
+    weight: u32,
+    checks: &'static [&'static str],
+    run: fn(&mut R),
 }
 
-fn regress(r: &mut R) {
-    let root = r.root.clone();
-    let work = r.work.clone();
+const GROUPS: &[Group] = &[
+    Group {
+        name: "shell",
+        needs: 0,
+        heavy: false,
+        weight: 20,
+        checks: &[
+            "help", "memtest", "int3", "timer rate (N ticks in ~5 s)", "Up recalls the last command", "Up twice recalls an older one",
+            "Down returns to an empty line", "date shows the clock", "UTF-8 echo", "invalid UTF-8 shows U+FFFD",
+            "overlong, surrogate and too large are rejected", "backspace over a wide character", "backspace over a combining mark",
+            "long line of wide characters", "console alive after Unicode", "shell: single quotes keep $X and | as text",
+        ],
+        run: g_shell,
+    },
+    Group {
+        name: "shell-pipes",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 8,
+        checks: &[
+            "redirect: > and >> write files", "pipe: cat | wc", "pipe: ls | grep", "pipe: ls | sort -r | head -2", "quotes protect | and >",
+            "pipe into a non-filter is refused", "source: runs a script with variables", "variables: $NAME, set and unset",
+            "source: nesting is limited, missing file reported", "find and du", "stat, hexdump and cmp", "tee, rev and grep with a file",
+        ],
+        run: g_shell_pipes,
+    },
+    Group {
+        name: "smp",
+        needs: 0,
+        heavy: false,
+        weight: 5,
+        checks: &["four CPUs started", "threads on all CPUs"],
+        run: g_smp,
+    },
+    Group {
+        name: "heavy-smp16",
+        needs: 0,
+        heavy: true,
+        weight: 60,
+        checks: &["16 CPUs and 16 GiB are used"],
+        run: g_smp16,
+    },
+    Group {
+        name: "fs-fat",
+        needs: 0,
+        heavy: false,
+        weight: 14,
+        checks: &[
+            "ahci: FAT32 write and re-read", "ahci: FAT32 structure", "ahci: completion interrupts arrive", "nvme: FAT32 write and re-read",
+            "nvme: FAT32 structure", "nvme: completion interrupts arrive", "usb: FAT32 write and re-read", "usb: FAT32 structure",
+            "4K sectors: partitions found", "4K sectors: FAT32 write and re-read",
+        ],
+        run: g_fs_fat,
+    },
+    Group {
+        name: "fs-fat-files",
+        needs: 0,
+        heavy: false,
+        weight: 10,
+        checks: &[
+            "cp -r copies a folder tree", "mv moves a file into a folder", "touch, wc and head", "rm -r removes folders", "rm -r / is refused",
+            "positional I/O (peek, poke, truncate)", "long names survive a remount", "long name with Unicode in a folder",
+            "quoted name with a space", "FAT timestamp from the clock (N s off)", "long name removed, bad name refused",
+        ],
+        run: g_fs_fat_files,
+    },
+    Group {
+        name: "fs-fat-range",
+        needs: 0,
+        heavy: false,
+        weight: 15,
+        checks: &[
+            "FAT32: range I/O (peek, poke, truncate) matches the model", "FAT32: structure after range I/O",
+            "FAT32 (wide): range I/O (peek, poke, truncate) matches the model", "FAT32 (wide): structure after range I/O",
+        ],
+        run: g_fs_fat_range,
+    },
+    Group {
+        name: "fs-exfat",
+        needs: 0,
+        heavy: false,
+        weight: 8,
+        checks: &["exFAT: range I/O (peek, poke, truncate) matches the model", "exFAT: structure after range I/O"],
+        run: g_fs_exfat,
+    },
+    Group {
+        name: "fs-derpfs",
+        needs: 0,
+        heavy: false,
+        weight: 4,
+        checks: &["DerpFS: write and re-read", "DerpFS: non-ASCII names round-trip", "DerpFS: structure"],
+        run: g_fs_derpfs,
+    },
+    Group {
+        name: "fs-detect",
+        needs: PROGS,
+        heavy: false,
+        weight: 5,
+        checks: &["lsblk names BitLocker and APFS", "mount explains an unsupported volume"],
+        run: g_fs_detect,
+    },
+    Group {
+        name: "fs-ext4",
+        needs: IMAGE,
+        heavy: false,
+        weight: 30,
+        checks: &[
+            "ext4: mount", "ext4: sums", "ext4: 300 files listed", "ext4: non-ASCII name listed", "ext4: non-ASCII name round-trip",
+            "ext4: poke across a block boundary", "ext4: poke past the end leaves a gap of zeros", "ext4: truncate cuts, truncate grows with zeros",
+            "ext4: poke inside a big file keeps its size", "ext4: file with several extents", "ext4: truncating a file with several extents",
+            "ext4: several-extent changes survive a remount", "ext4: positional changes survive a remount",
+        ],
+        run: g_fs_ext4,
+    },
+    Group {
+        name: "fs-ntfs",
+        needs: IMAGE,
+        heavy: false,
+        weight: 25,
+        checks: &[
+            "NTFS: mount", "NTFS: sums", "NTFS: 300 files listed", "NTFS: non-ASCII name listed", "NTFS positional writes ran",
+            "NTFS positional writes: structure, sizes and content checked from outside",
+            "NTFS read_at: ranges over clusters, fragments, gaps and the end", "NTFS stat sizes",
+        ],
+        run: g_fs_ntfs,
+    },
+    Group {
+        name: "sound",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 6,
+        checks: &[
+            "sound card found", "beep: 1000 Hz for 0.3 s (N Hz, N s)", "bad beep arguments are reported",
+            "play: WAV file (22.05 kHz mono) at 800 Hz for 0.4 s (N Hz, N s)", "missing sound file is reported",
+        ],
+        run: g_sound,
+    },
+    Group {
+        name: "process",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 16,
+        checks: &[
+            "AVX registers survive task switches", "without AVX the program notices", "program linked at a fixed address runs",
+            "fixed address program: fork, threads, signals", "memmap shows the reserved range", "program seeks",
+            "big file (3 MiB) written in pieces, patched, read back by range", "C library style system calls", "std program lists a directory",
+            "std program asks for file sizes", "std threads: spawn, join, mutex and channel", "fork, wait and execve",
+            "pipe, dup2, fork and exec", "signals: handler, default action, handler in a child", "syscall benchmark runs",
+            "Rust std program with musl", "program copies a file", "program reads a file", "program sees a missing file",
+            "program copies in several pieces", "program cannot write a read-only volume", "user program", "user cannot read kernel memory",
+            "user cannot use cli", "system calls refuse bad input", "user memory", "sleep and exit code", "system survives",
+        ],
+        run: g_process,
+    },
+    Group {
+        name: "process-bg",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 12,
+        checks: &[
+            "background: nothing running at first", "background: started, listed, killed", "background: its files are served at the prompt",
+            "kill: unknown number refused, shell alive",
+        ],
+        run: g_process_bg,
+    },
+    Group {
+        name: "win",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 6,
+        checks: &["Windows program with Rust std and the MSVC runtime", "Windows program: PE loaded, kernel32 calls, files"],
+        run: g_win,
+    },
+    Group {
+        name: "net",
+        needs: WEB,
+        heavy: false,
+        weight: 14,
+        checks: &[
+            "network card found", "address by DHCP", "ping gets answers", "web page over TCP", "large answer over TCP", "two TCP connections at once",
+        ],
+        run: g_net,
+    },
+    Group {
+        name: "net-fetch",
+        needs: PROGS | COPY | WEB,
+        heavy: false,
+        weight: 6,
+        checks: &["fetch: downloads a file", "fetch: follows a redirect", "fetch: errors are reported"],
+        run: g_net_fetch,
+    },
+    Group {
+        name: "net-virtio",
+        needs: WEB,
+        heavy: false,
+        weight: 14,
+        checks: &["virtio-net: found, address by DHCP", "virtio-net: ping and a 60 KB page over TCP"],
+        run: g_net_virtio,
+    },
+    Group {
+        name: "tls",
+        needs: 0,
+        heavy: false,
+        weight: 8,
+        checks: &["https: unknown CA is refused", "https: TLS 1.3 page with a trusted CA", "https: wrong host name is refused"],
+        run: g_tls,
+    },
+    Group {
+        name: "crypto",
+        needs: 0,
+        heavy: false,
+        weight: 4,
+        checks: &["checksum, compression and TLS crypto selftest"],
+        run: g_crypto,
+    },
+    Group {
+        name: "gui-bgterm",
+        needs: PROGS,
+        heavy: false,
+        weight: 45,
+        checks: &["background program from the desktop terminal"],
+        run: g_gui_bgterm,
+    },
+    Group {
+        name: "gui-second",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &["desktop: a second terminal window"],
+        run: g_gui_second,
+    },
+    Group {
+        name: "gui-launch",
+        needs: PROGS,
+        heavy: false,
+        weight: 20,
+        checks: &["desktop: opening a program in the file browser runs it"],
+        run: g_gui_launch,
+    },
+    Group {
+        name: "gui-win",
+        needs: PROGS,
+        heavy: false,
+        weight: 30,
+        checks: &["desktop: a Windows program opens a window, gets clicks and keys"],
+        run: g_gui_win,
+    },
+    Group {
+        name: "gui-bgout",
+        needs: PROGS,
+        heavy: false,
+        weight: 35,
+        checks: &["desktop: background output with a second terminal open"],
+        run: g_gui_bgout,
+    },
+    Group {
+        name: "gui-block",
+        needs: PROGS,
+        heavy: false,
+        weight: 40,
+        checks: &["desktop: a program in one terminal does not block another"],
+        run: g_gui_block,
+    },
+    Group {
+        name: "gui-resize",
+        needs: 0,
+        heavy: false,
+        weight: 20,
+        checks: &["desktop: terminal window can be resized"],
+        run: g_gui_resize,
+    },
+    Group {
+        name: "gui-dnd",
+        needs: 0,
+        heavy: false,
+        weight: 45,
+        checks: &["desktop file browser: drag and drop moves a file"],
+        run: g_gui_dnd,
+    },
+    Group {
+        name: "gui-editor",
+        needs: 0,
+        heavy: false,
+        weight: 50,
+        checks: &["desktop editor edits and saves a file"],
+        run: g_gui_editor,
+    },
+    Group {
+        name: "gui-rename",
+        needs: 0,
+        heavy: false,
+        weight: 50,
+        checks: &["desktop file browser renames a file"],
+        run: g_gui_rename,
+    },
+];
 
-    // --- the console, timer, memory
+fn g_shell(r: &mut R) {
+    // the console, timer, memory
     let o = r.boot(vec![], steps!["help", "mem", "memtest", "int3", "uptime", Step::W(5.0), "uptime"]);
     r.check("help", o[0].contains("shutdown"));
     r.check("memtest", o[2].contains("memtest: OK"));
@@ -1163,7 +1534,101 @@ fn regress(r: &mut R) {
         _ => r.check("timer rate", false),
     }
 
-    // --- FAT32 on AHCI, NVMe and USB
+    // command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
+    let o = r.boot(vec![], steps!["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"]);
+    r.check("Up recalls the last command", o[2].matches("second").count() == 2);
+    r.check("Up twice recalls an older one", o[3].matches("first").count() == 2);
+    r.check("Down returns to an empty line", !o[4].contains("\nfirst\n") && !o[4].contains("\nsecond\n"));
+
+    let o = r.boot(vec![], steps!["date"]);
+    r.check("date shows the clock", find_utc(&o[0]).map(|t| (t - now_secs()).abs() < 600.0).unwrap_or(false));
+
+    // UTF-8 on the serial line: echo of the typed line and the output of echo
+    let text = "€ éà ΔЖ 中文 é \u{1F600}";
+    let o = r.boot(
+        vec![],
+        steps![
+            format!("echo {text}"),
+            b"echo a\xffb\xe2\x82", // invalid byte, truncated sequence before Enter
+            b"echo \xc0\xaf/\xed\xa0\x80/\xf4\x90\x80\x80", // overlong, surrogate, too large
+            "echo x中\x7f\x7fy",
+            "echo xé\x7fy",
+            format!("echo {}.", "中".repeat(90)),
+            "echo ok"
+        ],
+    );
+    r.check("UTF-8 echo", o[0].matches(text).count() == 2);
+    r.check("invalid UTF-8 shows U+FFFD", o[1].contains("\na\u{FFFD}b\u{FFFD}\n"));
+    r.check(
+        "overlong, surrogate and too large are rejected",
+        o[2].contains(&format!("\n{}/{}/{}\n", "\u{FFFD}".repeat(2), "\u{FFFD}".repeat(3), "\u{FFFD}".repeat(4))),
+    );
+    // DEL removes the wide character (two columns), the next one the space or x before it
+    r.check("backspace over a wide character", o[3].contains(&format!("x中{}y\ny\n", "\x08 \x08".repeat(3))));
+    r.check("backspace over a combining mark", o[4].contains("xé\x08 \x08y\nxy\n"));
+    r.check("long line of wide characters", o[5].contains(&format!("\n{}.\n", "中".repeat(90))));
+    r.check("console alive after Unicode", o[6].contains("\nok\n"));
+
+    let qo = r.boot(vec![], steps!["set X=5", "echo '$X' \"a  b\" 'c d'", "echo 'x|y' | wc", "echo $X"]);
+    r.check(
+        "shell: single quotes keep $X and | as text",
+        qo[1].contains("$X a  b c d") && qo[2].contains("1 lines, 1 words, 4 bytes") && qo[3].split('\n').nth(1) == Some("5"),
+    );
+}
+
+fn g_shell_pipes(r: &mut R) {
+    let op = r.boot(
+        r.u(),
+        steps![
+            "mount d0p1 -w", "echo hello > r.txt", "cat r.txt", "echo more >> r.txt", "cat r.txt | wc", "ls | grep -i demo",
+            "ls | sort -r | head -2", "echo \"a|b > c\"", "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt",
+            "echo apple banana | rev", "grep hello r.txt", "echo a > ", "source S.SH", "echo $WHO", "set", "unset WHO", "echo [$WHO]",
+            "source R.SH", "source nothing.sh", "find tone", "find / -", "du", "stat hello.txt", "hexdump hello.txt 16",
+            "cmp hello.txt hello.txt", "cmp hello.txt demo.elf"
+        ],
+    );
+    r.check("redirect: > and >> write files", op[2].contains("hello") && op[2].contains("hello"));
+    r.check("pipe: cat | wc", op[4].contains("2 lines, 2 words"));
+    r.check("pipe: ls | grep", op[5].contains("DEMO.ELF") && !op[5].contains("MUSL.ELF"));
+    r.check("pipe: ls | sort -r | head -2", op[6].matches('\n').count() == 3);
+    r.check("quotes protect | and >", op[7].contains("a|b > c"));
+    r.check("pipe into a non-filter is refused", op[8].contains("cannot read from a pipe"));
+    r.check(
+        "source: runs a script with variables",
+        op[14].contains("hello world") && op[14].contains("ediwdlrow") && !op[14].contains("a test script"),
+    );
+    r.check("variables: $NAME, set and unset", op[15].contains("world") && op[16].contains("WHO=world") && op[18].contains("[]"));
+    r.check("source: nesting is limited, missing file reported", op[19].contains("nested too deeply") && op[20].contains("source:"));
+    r.check(
+        "find and du",
+        op[21].contains("/TONE.WAV") && op[21].contains("1 found") && op[23].contains("bytes in") && op[23].contains("files"),
+    );
+    r.check(
+        "stat, hexdump and cmp",
+        op[24].contains("file, 18 bytes") && op[25].contains("00000000  ") && op[26].contains("identical, 18 bytes") && op[27].contains("differ at byte"),
+    );
+    r.check(
+        "tee, rev and grep with a file",
+        op[10].contains("one two") && op[11].contains("ananab elppa") && op[12].contains("hello") && op[13].contains("file name is missing"),
+    );
+}
+
+fn g_smp(r: &mut R) {
+    let o = r.boot(vec![], steps!["cpus", "threadtest"]);
+    r.check("four CPUs started", o[0].contains("CPU 3: APIC id 3"));
+    r.check("threads on all CPUs", o[1].contains("threadtest: OK") && o[1].contains("4 CPU(s) used"));
+}
+
+fn g_smp16(r: &mut R) {
+    let om = r.boot(sv!["-smp", "16", "-m", "16384"], steps!["mem", "cpus", "memtest", "threadtest"]);
+    r.check(
+        "16 CPUs and 16 GiB are used",
+        om[0].contains("free of 16") && om[1].contains("CPU 15: APIC id 15") && om[2].contains("memtest: OK") && om[3].contains("16 CPU(s) used"),
+    );
+}
+
+fn g_fs_fat(r: &mut R) {
+    // FAT32 on AHCI, NVMe and USB
     for kind in ["ahci", "nvme", "usb"] {
         let disk = r.new_disk(&format!("{kind}.img"));
         let o = r.boot(
@@ -1187,71 +1652,23 @@ fn regress(r: &mut R) {
         }
     }
 
-    // --- the programs and the demo stick the file and sound tests use
-    let demo = root.join("user").join("target").join("x86_64-unknown-none").join("release").join("demo");
-    let musl = root.join("user-std").join("target").join("x86_64-unknown-linux-musl").join("release").join("hello-std");
-    r.cargo("user-std", &[]);
-    let nopie_dir = work.join("nopie");
-    r.cargo(
-        "user-std",
-        &[
-            ("CARGO_TARGET_DIR", s_(&nopie_dir)),
-            ("RUSTFLAGS", "-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie".to_string()),
+    // a disk with 4096-byte sectors (NVMe): partitions, reading and writing through the 512-byte view
+    let d512 = r.new_disk("d512.img");
+    let d4k = r.work.join("d4k.img");
+    r.tool_ok("mk4k", &[s_(&d512), s_(&d4k)]);
+    let o = r.boot(
+        sv![
+            "-drive", "format=raw,file=d4k.img,if=none,id=d1", "-device",
+            "nvme,drive=d1,serial=derp4k,logical_block_size=4096,physical_block_size=4096"
         ],
+        steps!["lsblk", "mount d0p1 -w", "write new.txt written on 4K", "cp hello.txt copy.txt", "mount d0p1", "cat new.txt", "cat copy.txt"],
     );
-    let nopie = nopie_dir.join("x86_64-unknown-linux-musl").join("release").join("hello-std");
-    r.cargo("user-win", &[]);
-    let winexe = root.join("user-win").join("target").join("x86_64-pc-windows-msvc").join("release").join("hello-win.exe");
-    r.cargo("user-winstd", &[]);
-    let winstd = root.join("user-winstd").join("target").join("release").join("hello-winstd.exe");
-    r.cargo("user-windll", &[]);
-    let testdll = root.join("user-windll").join("target").join("x86_64-pc-windows-msvc").join("release").join("testdll.dll");
-    let udisk = work.join("user.img");
-    // a WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit
-    let tone = work.join("tone.wav");
-    {
-        let frames = (22050.0 * 0.4) as usize;
-        let mut pcm = Vec::new();
-        for i in 0..frames {
-            let v = (12000.0 * (2.0 * std::f64::consts::PI * 800.0 * i as f64 / 22050.0).sin()) as i16;
-            pcm.extend(v.to_le_bytes());
-        }
-        let mut w = b"RIFF".to_vec();
-        w.extend((36 + pcm.len() as u32).to_le_bytes());
-        w.extend(b"WAVEfmt ");
-        w.extend(16u32.to_le_bytes());
-        w.extend(1u16.to_le_bytes());
-        w.extend(1u16.to_le_bytes());
-        w.extend(22050u32.to_le_bytes());
-        w.extend((22050u32 * 2).to_le_bytes());
-        w.extend(2u16.to_le_bytes());
-        w.extend(16u16.to_le_bytes());
-        w.extend(b"data");
-        w.extend((pcm.len() as u32).to_le_bytes());
-        w.extend(pcm);
-        fs::write(&tone, w).unwrap_or_else(|e| fatal(&format!("cannot write tone.wav: {e}")));
-    }
-    let _ = fs::remove_file(&udisk);
-    let _ = fs::write(work.join("s.sh"), "# a test script\nset WHO=world\n\necho hello $WHO\necho ${WHO}wide | rev\n");
-    let _ = fs::write(work.join("r.sh"), "source R.SH\n");
-    r.tool_ok(
-        "mkdisk",
-        &[
-            s_(&udisk),
-            format!("DEMO.ELF={}", demo.display()),
-            format!("MUSL.ELF={}", musl.display()),
-            format!("NOPIE.ELF={}", nopie.display()),
-            format!("TONE.WAV={}", tone.display()),
-            format!("WIN.EXE={}", winexe.display()),
-            format!("WINSTD.EXE={}", winstd.display()),
-            format!("TESTDLL.DLL={}", testdll.display()),
-            format!("OTHER.DLL={}", testdll.display()),
-            format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),
-            format!("S.SH={}", work.join("s.sh").display()),
-            format!("R.SH={}", work.join("r.sh").display()),
-        ],
-    );
-    r.new_disk("early.img"); // these tests change the stick; the demo stick stays as it is
+    r.check("4K sectors: partitions found", o[0].contains("d0p1") && o[0].contains("d0p2"));
+    r.check("4K sectors: FAT32 write and re-read", o[5].contains("written on 4K") && o[6].contains("Hello from FAT32!"));
+}
+
+fn g_fs_fat_files(r: &mut R) {
+    r.new_disk("early.img");
 
     // file commands on a FAT32 volume: recursive copy, move into a folder, recursive remove
     let o = r.boot(
@@ -1297,7 +1714,7 @@ fn regress(r: &mut R) {
     r.check("long name with Unicode in a folder", o[9].contains("two"));
     r.check("quoted name with a space", o[15].contains("\nhello there\n"));
     // the entry of a file made by DerpOS carries the time of the clock (QEMU's clock is the host's, UTC)
-    let fat_image = fs::read(work.join("early.img")).unwrap_or_default();
+    let fat_image = fs::read(r.work.join("early.img")).unwrap_or_default();
     let needle = b"MYNOTE~1TXT";
     let at = (1usize << 20..fat_image.len().saturating_sub(needle.len())).find(|&i| fat_image[i] == b'M' && &fat_image[i..i + needle.len()] == needle);
     match at {
@@ -1312,13 +1729,93 @@ fn regress(r: &mut R) {
         }
     }
     r.check("long name removed, bad name refused", !o[13].contains("number_two") && o[13].contains("number_three") && o[12].contains("not allowed"));
+}
 
-    // sound: the HDA card records into a WAV file; the pitch and length are measured
+/// Native range I/O on FAT32 and exFAT: peek, poke and truncate against a model, across cluster borders, with gaps,
+/// after a remount; then a structure check of the image.
+fn range_check(r: &mut R, fs_name: &str, disk: PathBuf, wide: bool) {
+    let (st, expected) = range_scenario("d0p1", wide || fs_name == "exFAT"); // exFAT clusters are 4 KiB too
+    let o = r.boot(r.attach("ahci", &base(&disk)), st.iter().map(|s| Step::C(s.clone())).collect());
+    let texts: Vec<&String> = o.0.iter().take(st.len()).collect();
+    let shas: Vec<String> = texts.iter().flat_map(|t| find_shas(t)).collect();
+    let sizes: Vec<usize> = texts.iter().flat_map(|t| find_sizes(t)).collect();
+    let ok = shas == expected.iter().map(|e| e.1.clone()).collect::<Vec<_>>() && sizes == expected.iter().map(|e| e.2).collect::<Vec<_>>();
+    r.check(&format!("{fs_name}: range I/O (peek, poke, truncate) matches the model"), ok && o[st.len() - 1].contains("0 bytes"));
+    let structure = if fs_name == "exFAT" { exfat_disk_problem(&disk).is_none() } else { r.disk_ok(&disk) };
+    r.check(&format!("{fs_name}: structure after range I/O"), structure);
+}
+
+fn g_fs_fat_range(r: &mut R) {
+    let d = r.new_disk("range.img");
+    range_check(r, "FAT32", d, false);
+    let d = r.new_disk("range2.img");
+    range_check(r, "FAT32 (wide)", d, true);
+}
+
+fn g_fs_exfat(r: &mut R) {
+    let exfat_disk = r.work.join("exfat.img");
+    make_exfat_disk(&exfat_disk);
+    range_check(r, "exFAT", exfat_disk, false);
+}
+
+fn g_fs_derpfs(r: &mut R) {
+    let disk = r.new_disk("derpfs.img");
+    let o = r.boot(
+        r.attach("ahci", &base(&disk)),
+        steps![
+            "mkfs d0p2 --force", "mount d0p2 -w", "mkdir d", "write d/a.txt kept", "cp d/a.txt b.txt", "rm d/a.txt", "mount d0p2", "cat b.txt", "ls d",
+            "mount d0p2 -w", "mkdir \"Ordner €\"", "write \"Ordner €/中文 é.txt\" Inhalt ßЖ", "mount d0p2", "ls \"Ordner €\"", "cat \"Ordner €/中文 é.txt\"", "ls"
+        ],
+    );
+    r.check("DerpFS: write and re-read", o[7].contains("kept") && !o[8].contains("a.txt"));
+    r.check(
+        "DerpFS: non-ASCII names round-trip",
+        o[13].contains("  中文 é.txt\n") && o[14].contains("Inhalt ßЖ\n") && o[15].contains("Ordner €"),
+    );
+    let ok = r.tool("mkderpfs", &["check".to_string(), s_(&disk), "2".to_string()]).0 == 0;
+    r.check("DerpFS: structure", ok);
+}
+
+fn g_fs_detect(r: &mut R) {
+    // signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
+    let det = r.work.join("detect.img");
+    let _ = fs::copy(&r.udisk, &det);
+    {
+        let mut img = fs::OpenOptions::new().read(true).write(true).open(&det).unwrap_or_else(|e| fatal(&format!("detect.img: {e}")));
+        let mut entries = vec![0u8; 512];
+        let _ = img.seek(SeekFrom::Start(2 * 512));
+        let _ = img.read_exact(&mut entries);
+        let starts: Vec<u64> = (0..2).map(|i| u64_at(&entries, 128 * i + 32)).collect();
+        let _ = img.seek(SeekFrom::Start(starts[0] * 512 + 3));
+        let _ = img.write_all(b"-FVE-FS-");
+        let _ = img.seek(SeekFrom::Start(starts[1] * 512 + 32));
+        let _ = img.write_all(b"NXSB");
+    }
+    let od = r.boot(r.ide("detect.img", false), steps!["lsblk", "mount d0p1", "mount d0p2"]);
+    r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
+    r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("not supported yet"));
+}
+
+fn g_fs_ext4(r: &mut R) {
+    if let Some(image) = r.image.clone() {
+        image_tests(r, &image, "ext4");
+    }
+}
+
+fn g_fs_ntfs(r: &mut R) {
+    if let Some(image) = r.image.clone() {
+        image_tests(r, &image, "NTFS");
+        ntfs_range_tests(r, &image);
+    }
+}
+
+fn g_sound(r: &mut R) {
+    // the HDA card records into a WAV file; the pitch and length are measured
     let sound_boot = |r: &R, steps: Vec<Step>| -> (Outs, Option<(f64, f64, i32)>) {
         let wav = r.work.join("out.wav");
         let _ = fs::remove_file(&wav);
         let mut extra = sv!["-audiodev", format!("wav,id=snd0,path={}", wav.display()), "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"];
-        extra.extend(r.ide("user.img", false));
+        extra.extend(r.u());
         let o = r.boot(extra, steps);
         let m = if wav.exists() { measure(&wav) } else { None };
         (o, m)
@@ -1337,96 +1834,34 @@ fn regress(r: &mut R) {
         m.map(|m| (m.0 - 800.0).abs() < 60.0 && (m.1 - 0.4).abs() < 0.1).unwrap_or(false),
     );
     r.check("missing sound file is reported", o[2].contains("play: "));
+}
 
-    // command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
-    let o = r.boot(vec![], steps!["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"]);
-    r.check("Up recalls the last command", o[2].matches("second").count() == 2);
-    r.check("Up twice recalls an older one", o[3].matches("first").count() == 2);
-    r.check("Down returns to an empty line", !o[4].contains("\nfirst\n") && !o[4].contains("\nsecond\n"));
-
-    // a disk with 4096-byte sectors (NVMe): partitions, reading and writing through the 512-byte view
-    let d512 = r.new_disk("d512.img");
-    let d4k = work.join("d4k.img");
-    r.tool_ok("mk4k", &[s_(&d512), s_(&d4k)]);
+fn g_process(r: &mut R) {
     let o = r.boot(
-        sv![
-            "-drive", "format=raw,file=d4k.img,if=none,id=d1", "-device",
-            "nvme,drive=d1,serial=derp4k,logical_block_size=4096,physical_block_size=4096"
-        ],
-        steps!["lsblk", "mount d0p1 -w", "write new.txt written on 4K", "cp hello.txt copy.txt", "mount d0p1", "cat new.txt", "cat copy.txt"],
-    );
-    r.check("4K sectors: partitions found", o[0].contains("d0p1") && o[0].contains("d0p2"));
-    r.check("4K sectors: FAT32 write and re-read", o[5].contains("written on 4K") && o[6].contains("Hello from FAT32!"));
-
-    let o = r.boot(vec![], steps!["date"]);
-    r.check("date shows the clock", find_utc(&o[0]).map(|t| (t - now_secs()).abs() < 600.0).unwrap_or(false));
-
-    let o = r.boot(vec![], steps!["cpus", "threadtest"]);
-    r.check("four CPUs started", o[0].contains("CPU 3: APIC id 3"));
-    r.check("threads on all CPUs", o[1].contains("threadtest: OK") && o[1].contains("4 CPU(s) used"));
-
-    // UTF-8 on the serial line: echo of the typed line and the output of echo
-    let text = "€ éà ΔЖ 中文 é \u{1F600}";
-    let o = r.boot(
-        vec![],
-        steps![
-            format!("echo {text}"),
-            b"echo a\xffb\xe2\x82", // invalid byte, truncated sequence before Enter
-            b"echo \xc0\xaf/\xed\xa0\x80/\xf4\x90\x80\x80", // overlong, surrogate, too large
-            "echo x中\x7f\x7fy",
-            "echo xé\x7fy",
-            format!("echo {}.", "中".repeat(90)),
-            "echo ok"
-        ],
-    );
-    r.check("UTF-8 echo", o[0].matches(text).count() == 2);
-    r.check("invalid UTF-8 shows U+FFFD", o[1].contains("\na\u{FFFD}b\u{FFFD}\n"));
-    r.check(
-        "overlong, surrogate and too large are rejected",
-        o[2].contains(&format!("\n{}/{}/{}\n", "\u{FFFD}".repeat(2), "\u{FFFD}".repeat(3), "\u{FFFD}".repeat(4))),
-    );
-    // DEL removes the wide character (two columns), the next one the space or x before it
-    r.check("backspace over a wide character", o[3].contains(&format!("x中{}y\ny\n", "\x08 \x08".repeat(3))));
-    r.check("backspace over a combining mark", o[4].contains("xé\x08 \x08y\nxy\n"));
-    r.check("long line of wide characters", o[5].contains(&format!("\n{}.\n", "中".repeat(90))));
-    r.check("console alive after Unicode", o[6].contains("\nok\n"));
-
-    // a web server on the loopback; QEMU's user network reaches it as 10.0.2.2
-    let www = work.join("www");
-    let _ = fs::create_dir_all(&www);
-    let _ = fs::write(www.join("index.html"), "DerpOS TCP test OK\r\n");
-    // 60750 bytes: the Python test wrote its text files with CRLF on Windows
-    let _ = fs::write(www.join("big.txt"), format!("{}\r\n", "x".repeat(79)).repeat(750));
-    let web_port = serve(www.clone());
-    let u = |r: &R| r.ide("user.img", false);
-    let netargs = || sv!["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"];
-    let mut extra = u(r);
-    extra.extend(netargs());
-    let o = r.boot(
-        extra,
+        r.u(),
         steps![
             "mount d0p1", "run demo.elf", "run demo.elf fault", "run demo.elf priv", "run demo.elf badptr", "run demo.elf memory",
             "run demo.elf count", "echo alive", "mount d0p1 -w", "run demo.elf copy hello.txt copy.txt", "cat copy.txt",
             "run demo.elf cat copy.txt", "run demo.elf cat missing.txt", "run demo.elf copy demo.elf two.elf", "run two.elf memory",
-            "mount d0p1", "run demo.elf copy hello.txt no.txt", "mount d0p1 -w", "run demo.elf seek seek.txt", "net", "ping 10.0.2.2",
-            format!("http 10.0.2.2:{web_port} /index.html"), format!("http 10.0.2.2:{web_port} /big.txt"), "run demo.elf libc",
+            "mount d0p1", "run demo.elf copy hello.txt no.txt", "mount d0p1 -w", "run demo.elf seek seek.txt", "run demo.elf libc",
             "run musl.elf a b", "run musl.elf ls /", "run musl.elf size hello.txt", "run musl.elf size nothing", "run musl.elf threads",
             "run musl.elf fork", "run musl.elf pipe", "run musl.elf bench", "run musl.elf signal", "mount d0p1 -w",
             "run demo.elf bigseek big.bin", "stat big.bin"
         ],
     );
     let mut extra = sv!["-cpu", "max"];
-    extra.extend(u(r));
+    extra.extend(r.u());
     let ov = r.boot(extra, steps!["mount d0p1", "run musl.elf avx"]);
     r.check("AVX registers survive task switches", ov[1].contains("avx: sums [2400000.0, 4800000.0, 7200000.0, 9600000.0]"));
-    let ov = r.boot(u(r), steps!["mount d0p1", "run musl.elf avx"]);
+    let ov = r.boot(r.u(), steps!["mount d0p1", "run musl.elf avx"]);
     r.check("without AVX the program notices", ov[1].contains("avx: not available"));
     let on = r.boot(
-        u(r),
+        r.u(),
         steps!["mount d0p1", "run nopie.elf a b", "run nopie.elf fork", "run nopie.elf threads", "run nopie.elf signal", "run nopie.elf ls /", "memmap", "memtest"],
     );
     if !on[1].contains("sum 55") {
-        println!("nopie output: {:?}", &on.0[..8]);
+        let t = format!("nopie output: {:?}", &on.0[..8]);
+        r.say(t);
     }
     r.check(
         "program linked at a fixed address runs",
@@ -1436,43 +1871,29 @@ fn regress(r: &mut R) {
         "fixed address program: fork, threads, signals",
         on[2].contains("child sees 99") && on[3].contains("joined 8002000") && on[4].contains("child ended by signal 15"),
     );
-    let qo = r.boot(vec![], steps!["set X=5", "echo '$X' \"a  b\" 'c d'", "echo 'x|y' | wc", "echo $X"]);
-    r.check(
-        "shell: single quotes keep $X and | as text",
-        qo[1].contains("$X a  b c d") && qo[2].contains("1 lines, 1 words, 4 bytes") && qo[3].split('\n').nth(1) == Some("5"),
-    );
     r.check("memmap shows the reserved range", on[6].contains("is kept free"));
     r.check("program seeks", o[18].contains("seek OK"));
     r.check(
         "big file (3 MiB) written in pieces, patched, read back by range",
         o.all().any(|x| x.contains("bigseek OK")) && o.all().any(|x| x.contains("big.bin: file, 3145731 bytes")),
     );
-    r.check("network card found", o[19].contains("e1000") && o[19].contains("link up"));
-    r.check("address by DHCP", o[19].contains("(DHCP)") && o[19].contains("10.0.2.15"));
-    r.check("ping gets answers", o[20].contains("4 of 4 answered"));
-    r.check("web page over TCP", o[21].contains("200 OK") && o[21].contains("DerpOS TCP test OK"));
-    let size: Option<u64> = o[22].match_indices('[').find_map(|(i, _)| {
-        let rest = &o[22][i + 1..];
-        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !digits.is_empty() && rest[digits.len()..].starts_with(" bytes in all") { digits.parse().ok() } else { None }
-    });
-    r.check("C library style system calls", o[23].contains("libc OK"));
-    r.check("std program lists a directory", o[25].contains("file 18 HELLO.TXT") && o[25].contains("entries"));
-    r.check("std program asks for file sizes", o[26].contains("hello.txt is 18 bytes") && o[27].contains("No such file"));
-    r.check("std threads: spawn, join, mutex and channel", o[28].contains("threads: total 8002000 joined 8002000 seen [0, 1, 2, 3]"));
+    r.check("C library style system calls", o[19].contains("libc OK"));
+    r.check("std program lists a directory", o[21].contains("file 18 HELLO.TXT") && o[21].contains("entries"));
+    r.check("std program asks for file sizes", o[22].contains("hello.txt is 18 bytes") && o[23].contains("No such file"));
+    r.check("std threads: spawn, join, mutex and channel", o[24].contains("threads: total 8002000 joined 8002000 seen [0, 1, 2, 3]"));
     r.check(
         "fork, wait and execve",
-        has_all(&o[29], &["child sees 99", "parent value 1, waited true, status 7", "hello.txt is 18 bytes", "exec child finished true, status 0"]),
+        has_all(&o[25], &["child sees 99", "parent value 1, waited true, status 7", "hello.txt is 18 bytes", "exec child finished true, status 0"]),
     );
-    r.check("pipe, dup2, fork and exec", o[30].contains("pipe: got \"hello.txt is 18 bytes\", status 0") && o[30].contains("write without reader -1"));
+    r.check("pipe, dup2, fork and exec", o[26].contains("pipe: got \"hello.txt is 18 bytes\", status 0") && o[26].contains("write without reader -1"));
     r.check(
         "signals: handler, default action, handler in a child",
-        has_all(&o[32], &["signal: handler ran 2 times", "child ended by signal 15", "handler in the child, status 5"]),
+        has_all(&o[28], &["signal: handler ran 2 times", "child ended by signal 15", "handler in the child, status 5"]),
     );
-    println!("{}", o[31].lines().filter(|l| l.starts_with("bench:")).collect::<Vec<_>>().join("\n"));
-    r.check("syscall benchmark runs", o[31].contains("bench: open+read"));
-    r.check("Rust std program with musl", o[24].contains("sum 55") && o[24].contains("[\"musl.elf\", \"a\", \"b\"]"));
-    r.check("large answer over TCP", size.map(|s| s >= 60000).unwrap_or(false));
+    let bench = o[27].lines().filter(|l| l.starts_with("bench:")).collect::<Vec<_>>().join("\n");
+    r.say(bench);
+    r.check("syscall benchmark runs", o[27].contains("bench: open+read"));
+    r.check("Rust std program with musl", o[20].contains("sum 55") && o[20].contains("[\"musl.elf\", \"a\", \"b\"]"));
     r.check("program copies a file", o[9].contains("copied") && o[10].contains("Hello from FAT32"));
     r.check("program reads a file", o[11].contains("Hello from FAT32"));
     r.check("program sees a missing file", o[12].contains("cat failed"));
@@ -1485,66 +1906,22 @@ fn regress(r: &mut R) {
     r.check("user memory", o[5].contains("memory OK"));
     r.check("sleep and exit code", o[6].contains("5 done") && o[6].contains("exit code 7"));
     r.check("system survives", o[7].contains("alive"));
+}
 
-    let ot2 = r.boot(netargs(), steps!["dhcp", format!("twoconn 10.0.2.2:{web_port} /big.txt")]);
-    let two_ok = match ot2[1].split("two connections:").nth(1) {
-        Some(rest) if ot2[1].contains("two connections:") => {
-            let sizes: BTreeSet<&str> = rest.split(" bytes").next().unwrap_or("").trim().split(" and ").collect();
-            sizes.len() == 1 && !ot2[1].contains("twoconn:")
-        }
-        _ => false,
-    };
-    if !two_ok {
-        println!("twoconn output: {:?}", ot2[1]);
-    }
-    r.check("two TCP connections at once", two_ok);
-    let _ = fs::create_dir_all(www.join("sub"));
-    let _ = fs::write(www.join("sub").join("index.html"), "redirect target OK\r\n");
-    let mut extra = u(r);
-    extra.extend(netargs());
-    let of = r.boot(
-        extra,
-        steps![
-            "mount d0p1 -w", "dhcp", format!("fetch http://10.0.2.2:{web_port}/big.txt got.bin"), "ls",
-            format!("fetch http://10.0.2.2:{web_port}/sub redir.txt"), "cat redir.txt",
-            format!("fetch http://10.0.2.2:{web_port}/nothing.txt"), "fetch ftp://x/y"
-        ],
-    );
-    let op = r.boot(
-        u(r),
-        steps![
-            "mount d0p1 -w", "echo hello > r.txt", "cat r.txt", "echo more >> r.txt", "cat r.txt | wc", "ls | grep -i demo",
-            "ls | sort -r | head -2", "echo \"a|b > c\"", "echo x | nosuch", "echo one two | tee t.txt", "cat t.txt",
-            "echo apple banana | rev", "grep hello r.txt", "echo a > ", "source S.SH", "echo $WHO", "set", "unset WHO", "echo [$WHO]",
-            "source R.SH", "source nothing.sh", "find tone", "find / -", "du", "stat hello.txt", "hexdump hello.txt 16",
-            "cmp hello.txt hello.txt", "cmp hello.txt demo.elf"
-        ],
-    );
-    r.check("redirect: > and >> write files", op[2].contains("hello") && op[2].contains("hello"));
-    r.check("pipe: cat | wc", op[4].contains("2 lines, 2 words"));
-    r.check("pipe: ls | grep", op[5].contains("DEMO.ELF") && !op[5].contains("MUSL.ELF"));
-    r.check("pipe: ls | sort -r | head -2", op[6].matches('\n').count() == 3);
-    r.check("quotes protect | and >", op[7].contains("a|b > c"));
-    r.check("pipe into a non-filter is refused", op[8].contains("cannot read from a pipe"));
-    r.check(
-        "source: runs a script with variables",
-        op[14].contains("hello world") && op[14].contains("ediwdlrow") && !op[14].contains("a test script"),
-    );
-    r.check("variables: $NAME, set and unset", op[15].contains("world") && op[16].contains("WHO=world") && op[18].contains("[]"));
-    r.check("source: nesting is limited, missing file reported", op[19].contains("nested too deeply") && op[20].contains("source:"));
-    r.check(
-        "find and du",
-        op[21].contains("/TONE.WAV") && op[21].contains("1 found") && op[23].contains("bytes in") && op[23].contains("files"),
-    );
-    r.check(
-        "stat, hexdump and cmp",
-        op[24].contains("file, 18 bytes") && op[25].contains("00000000  ") && op[26].contains("identical, 18 bytes") && op[27].contains("differ at byte"),
-    );
+fn g_process_bg(r: &mut R) {
+    // a short sleep keeps the program alive for ps and kill; the notices are waited for, not slept for
     let ob = r.boot(
-        u(r),
-        steps!["mount d0p1", "ps", "run musl.elf sleep 60 &", Step::W(1.0), "ps", "kill 1", Step::W(1.0), "ps", "run musl.elf ls / &", Step::W(2.0), "ps", "kill 99", "echo alive"],
+        r.u(),
+        steps![
+            "mount d0p1", "ps", "run musl.elf sleep 4 &", "ps", "kill 1", Step::U("[1] musl.elf finished", 30.0), "ps", "run musl.elf ls / &",
+            Step::U("[2] musl.elf finished", 30.0), "ps", "kill 99", "echo alive"
+        ],
     );
     let bgall: String = ob.all().cloned().collect();
+    if !bgall.contains("exit code 130") {
+        let t = format!("background output: {:?}", &ob.0[..12]);
+        r.say(t);
+    }
     r.check("background: nothing running at first", ob[1].contains("no programs in the background"));
     r.check(
         "background: started, listed, killed",
@@ -1556,43 +1933,11 @@ fn regress(r: &mut R) {
     );
     let last_nonempty = ob.all().rev().find(|x| !x.is_empty()).cloned().unwrap_or_default();
     r.check("kill: unknown number refused, shell alive", bgall.contains("no such program") && last_nonempty.contains("alive"));
-    let (ok, _) = r.gui(
-        "bgdesk",
-        Some(&udisk),
-        &["cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf ls / &", "wait:3", "type:ps", "wait:1", "expect:HELLO.TXT", "expect:[1] musl.elf finished", "expect:done (0)"],
-    );
-    r.check("background program from the desktop terminal", ok);
-    let (ok, _) = r.gui(
-        "bgdesk",
-        None,
-        &[
-            "type:gui", "wait:2", "type:echo first", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1", "type:echo second", "wait:1",
-            "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again",
-        ],
-    );
-    r.check("desktop: a second terminal window", ok);
-    let om = r.boot(sv!["-smp", "16", "-m", "16384"], steps!["mem", "cpus", "memtest", "threadtest"]);
-    r.check(
-        "16 CPUs and 16 GiB are used",
-        om[0].contains("free of 16") && om[1].contains("CPU 15: APIC id 15") && om[2].contains("memtest: OK") && om[3].contains("16 CPU(s) used"),
-    );
-    let (ok, _) = r.gui(
-        "gui-launch",
-        Some(&udisk),
-        &["cmd:mount d0p1", "type:gui", "wait:2", "move:850,390", "click", "wait:1", "click", "wait:3", "expect:Hello from Rust std on Windows"],
-    );
-    r.check("desktop: opening a program in the file browser runs it", ok);
-    let (ok, _) = r.gui(
-        "gui-win",
-        Some(&udisk),
-        &[
-            "cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gui", "wait:3", "move:200,194", "click", "wait:1", "move:150,246", "click", "wait:1",
-            "type:hi", "wait:1", "move:160,270", "click", "wait:1", "move:400,130", "click", "wait:1", "type:q", "wait:2", "expect:buttons 1 edit \"hi\" checked 1",
-        ],
-    );
-    r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);
+}
+
+fn g_win(r: &mut R) {
     let owin = r.boot(
-        u(r),
+        r.u(),
         steps![
             "mount d0p1 -w", "run win.exe one \"two three\"", "cat WINOUT.TXT", "rm WINOUT.TXT", "run winstd.exe a b", "run winstd.exe size HELLO.TXT",
             "run winstd.exe copy HELLO.TXT W.TXT", "cat W.TXT", "rm W.TXT", "run winstd.exe threads 12", "run winstd.exe dll", "run winstd.exe dllimport",
@@ -1621,38 +1966,136 @@ fn regress(r: &mut R) {
             && owin[1].contains("exit code 7")
             && owin[2].contains("written by a Windows program"),
     );
-    // signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
-    let det = work.join("detect.img");
-    let _ = fs::copy(&udisk, &det);
-    {
-        let mut img = fs::OpenOptions::new().read(true).write(true).open(&det).unwrap_or_else(|e| fatal(&format!("detect.img: {e}")));
-        let mut entries = vec![0u8; 512];
-        let _ = img.seek(SeekFrom::Start(2 * 512));
-        let _ = img.read_exact(&mut entries);
-        let starts: Vec<u64> = (0..2).map(|i| u64_at(&entries, 128 * i + 32)).collect();
-        let _ = img.seek(SeekFrom::Start(starts[0] * 512 + 3));
-        let _ = img.write_all(b"-FVE-FS-");
-        let _ = img.seek(SeekFrom::Start(starts[1] * 512 + 32));
-        let _ = img.write_all(b"NXSB");
+}
+
+fn g_net(r: &mut R) {
+    let web_port = r.web_port;
+    let o = r.boot(netargs(), steps!["net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /index.html"), format!("http 10.0.2.2:{web_port} /big.txt")]);
+    r.check("network card found", o[0].contains("e1000") && o[0].contains("link up"));
+    r.check("address by DHCP", o[0].contains("(DHCP)") && o[0].contains("10.0.2.15"));
+    r.check("ping gets answers", o[1].contains("4 of 4 answered"));
+    r.check("web page over TCP", o[2].contains("200 OK") && o[2].contains("DerpOS TCP test OK"));
+    let size: Option<u64> = o[3].match_indices('[').find_map(|(i, _)| {
+        let rest = &o[3][i + 1..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() && rest[digits.len()..].starts_with(" bytes in all") { digits.parse().ok() } else { None }
+    });
+    r.check("large answer over TCP", size.map(|s| s >= 60000).unwrap_or(false));
+
+    let ot2 = r.boot(netargs(), steps!["dhcp", format!("twoconn 10.0.2.2:{web_port} /big.txt")]);
+    let two_ok = match ot2[1].split("two connections:").nth(1) {
+        Some(rest) if ot2[1].contains("two connections:") => {
+            let sizes: BTreeSet<&str> = rest.split(" bytes").next().unwrap_or("").trim().split(" and ").collect();
+            sizes.len() == 1 && !ot2[1].contains("twoconn:")
+        }
+        _ => false,
+    };
+    if !two_ok {
+        let t = format!("twoconn output: {:?}", ot2[1]);
+        r.say(t);
     }
-    let od = r.boot(r.ide("detect.img", false), steps!["lsblk", "mount d0p1", "mount d0p2"]);
-    r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
-    r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("not supported yet"));
+    r.check("two TCP connections at once", two_ok);
+}
+
+fn g_net_fetch(r: &mut R) {
+    let web_port = r.web_port;
+    let mut extra = r.u();
+    extra.extend(netargs());
+    let of = r.boot(
+        extra,
+        steps![
+            "mount d0p1 -w", "dhcp", format!("fetch http://10.0.2.2:{web_port}/big.txt got.bin"), "ls",
+            format!("fetch http://10.0.2.2:{web_port}/sub redir.txt"), "cat redir.txt",
+            format!("fetch http://10.0.2.2:{web_port}/nothing.txt"), "fetch ftp://x/y"
+        ],
+    );
+    r.check("fetch: downloads a file", of[2].contains("60750 bytes saved to got.bin") && of[3].contains("got.bin"));
+    r.check("fetch: follows a redirect", of[5].contains("redirect target OK"));
+    r.check("fetch: errors are reported", of[6].contains("answered 404") && of[7].contains("must start with http"));
+}
+
+fn g_net_virtio(r: &mut R) {
+    let web_port = r.web_port;
+    let ov2 = r.boot(
+        sv!["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"],
+        steps!["net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
+    );
+    r.check("virtio-net: found, address by DHCP", ov2[0].contains("virtio-net") && ov2[0].contains("link up") && ov2[0].contains("10.0.2.15"));
+    r.check("virtio-net: ping and a 60 KB page over TCP", ov2[1].contains("4 of 4 answered") && ov2[2].contains("bytes in all"));
+}
+
+fn g_crypto(r: &mut R) {
+    let o = r.boot(vec![], steps!["selftest"]);
+    r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 56 of 56 passed"));
+}
+
+fn g_gui_bgterm(r: &mut R) {
+    let udisk = r.udisk.clone();
     let (ok, _) = r.gui(
-        "bgdesk",
+        "gui",
+        Some(&udisk),
+        &["cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf ls / &", "expect:[1] musl.elf finished", "type:ps", "expect:HELLO.TXT", "expect:done (0)"],
+    );
+    r.check("background program from the desktop terminal", ok);
+}
+
+fn g_gui_second(r: &mut R) {
+    let (ok, _) = r.gui(
+        "gui",
+        None,
+        &[
+            "type:gui", "wait:2", "type:echo first", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1", "type:echo second", "wait:1",
+            "move:140,785", "click", "wait:1", "type:echo again", "wait:1", "expect:first", "expect:second", "expect:again",
+        ],
+    );
+    r.check("desktop: a second terminal window", ok);
+}
+
+fn g_gui_launch(r: &mut R) {
+    let udisk = r.udisk.clone();
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &["cmd:mount d0p1", "type:gui", "wait:2", "move:850,390", "click", "wait:1", "click", "expect:Hello from Rust std on Windows"],
+    );
+    r.check("desktop: opening a program in the file browser runs it", ok);
+}
+
+fn g_gui_win(r: &mut R) {
+    let udisk = r.udisk.clone();
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gui", "wait:3", "move:200,194", "click", "wait:1", "move:150,246", "click", "wait:1",
+            "type:hi", "wait:1", "move:160,270", "click", "wait:1", "move:400,130", "click", "wait:1", "type:q", "expect:buttons 1 edit \"hi\" checked 1",
+        ],
+    );
+    r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);
+}
+
+fn g_gui_bgout(r: &mut R) {
+    let udisk = r.udisk.clone();
+    let (ok, _) = r.gui(
+        "gui",
         Some(&udisk),
         &[
             "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 2 &", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
-            "type:echo second", "wait:4", "expect:second", "expect:[1] musl.elf finished",
+            "type:echo second", "expect:second", "expect:[1] musl.elf finished",
         ],
     );
     r.check("desktop: background output with a second terminal open", ok);
+}
+
+fn g_gui_block(r: &mut R) {
+    let udisk = r.udisk.clone();
+    // the program sleeps 15 s: the other terminal must answer meanwhile ("second" before "awake")
     let (ok, out) = r.gui(
-        "bgdesk",
+        "gui",
         Some(&udisk),
         &[
-            "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 25", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
-            "type:echo second", "wait:2", "expect:second", "wait:25", "expect:awake", "type:echo done", "wait:1", "expect:done",
+            "cmd:mount d0p1", "type:gui", "wait:2", "type:run musl.elf sleep 15", "wait:1", "move:40,785", "click", "wait:1", "move:40,705", "click", "wait:1",
+            "type:echo second", "expect:second", "expect:awake", "type:echo done", "expect:done",
         ],
     );
     let order = match (out.find("second"), out.find("awake")) {
@@ -1660,8 +2103,11 @@ fn regress(r: &mut R) {
         _ => false,
     };
     r.check("desktop: a program in one terminal does not block another", ok && order);
+}
+
+fn g_gui_resize(r: &mut R) {
     let (ok, _) = r.gui(
-        "bgdesk",
+        "gui",
         None,
         &[
             "type:gui", "wait:2", "type:help", "wait:1", "move:683,443", "down", "move:900,650", "move:1000,720", "up", "wait:1", "type:echo after resizing", "wait:1",
@@ -1669,9 +2115,12 @@ fn regress(r: &mut R) {
         ],
     );
     r.check("desktop: terminal window can be resized", ok);
+}
+
+fn g_gui_dnd(r: &mut R) {
     // drag and drop in the desktop's file browser: drop note.txt on the folder box
     let (ok, out) = r.gui(
-        "bgdesk",
+        "gui",
         None,
         &[
             "cmd:mount d0p1 -w", "cmd:write note.txt hello", "cmd:mkdir box", "type:gui", "wait:2", "move:850,228", "down", "move:850,200", "move:850,174", "up",
@@ -1680,23 +2129,12 @@ fn regress(r: &mut R) {
     );
     let after = out.rsplit("derp> ls /").next().unwrap_or("");
     r.check("desktop file browser: drag and drop moves a file", ok && !after.contains("note.txt"));
-    r.check(
-        "tee, rev and grep with a file",
-        op[10].contains("one two") && op[11].contains("ananab elppa") && op[12].contains("hello") && op[13].contains("file name is missing"),
-    );
-    r.check("fetch: downloads a file", of[2].contains("60750 bytes saved to got.bin") && of[3].contains("got.bin"));
-    r.check("fetch: follows a redirect", of[5].contains("redirect target OK"));
-    r.check("fetch: errors are reported", of[6].contains("answered 404") && of[7].contains("must start with http"));
-    let ov2 = r.boot(
-        sv!["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"],
-        steps!["net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
-    );
-    r.check("virtio-net: found, address by DHCP", ov2[0].contains("virtio-net") && ov2[0].contains("link up") && ov2[0].contains("10.0.2.15"));
-    r.check("virtio-net: ping and a 60 KB page over TCP", ov2[1].contains("4 of 4 answered") && ov2[2].contains("bytes in all"));
+}
 
+fn g_gui_editor(r: &mut R) {
     // the desktop's text editor: open a file with the mouse, type, save with Ctrl+S
     let (ok, _) = r.gui(
-        "editor",
+        "gui",
         None,
         &[
             "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1", "click", "wait:1", "key:end", "key:shift-1",
@@ -1704,9 +2142,12 @@ fn regress(r: &mut R) {
         ],
     );
     r.check("desktop editor edits and saves a file", ok);
+}
+
+fn g_gui_rename(r: &mut R) {
     // renaming in the desktop's file browser: select a file, press Rename, append a letter, Enter
     let (ok, _) = r.gui(
-        "editor",
+        "gui",
         None,
         &[
             "cmd:mount d0p1 -w", "cmd:write note.txt hello", "type:gui", "wait:2", "move:850,210", "click", "wait:1", "move:1032,153", "click", "wait:1", "key:x",
@@ -1714,56 +2155,13 @@ fn regress(r: &mut R) {
         ],
     );
     r.check("desktop file browser renames a file", ok);
-
-    let o = r.boot(vec![], steps!["selftest"]);
-    r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 56 of 56 passed"));
-
-    // https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust
-    https_test(r);
-
-    let disk = r.new_disk("derpfs.img");
-    let o = r.boot(
-        r.attach("ahci", &base(&disk)),
-        steps![
-            "mkfs d0p2 --force", "mount d0p2 -w", "mkdir d", "write d/a.txt kept", "cp d/a.txt b.txt", "rm d/a.txt", "mount d0p2", "cat b.txt", "ls d",
-            "mount d0p2 -w", "mkdir \"Ordner €\"", "write \"Ordner €/中文 é.txt\" Inhalt ßЖ", "mount d0p2", "ls \"Ordner €\"", "cat \"Ordner €/中文 é.txt\"", "ls"
-        ],
-    );
-    r.check("DerpFS: write and re-read", o[7].contains("kept") && !o[8].contains("a.txt"));
-    r.check(
-        "DerpFS: non-ASCII names round-trip",
-        o[13].contains("  中文 é.txt\n") && o[14].contains("Inhalt ßЖ\n") && o[15].contains("Ordner €"),
-    );
-    let ok = r.tool("mkderpfs", &["check".to_string(), s_(&disk), "2".to_string()]).0 == 0;
-    r.check("DerpFS: structure", ok);
-
-    if let Some(image) = r.image.clone() {
-        image_tests(r, &image);
-        ntfs_range_tests(r, &image);
-    }
-
-    // native range I/O on FAT32 and exFAT: peek, poke and truncate against a model, across cluster borders, with
-    // gaps, after a remount; then a structure check of the image
-    let exfat_disk = work.join("exfat.img");
-    make_exfat_disk(&exfat_disk);
-    let list = [("FAT32", r.new_disk("range.img"), false), ("FAT32 (wide)", r.new_disk("range2.img"), true), ("exFAT", exfat_disk, false)];
-    for (fs_name, disk, wide) in list {
-        let (st, expected) = range_scenario("d0p1", wide || fs_name == "exFAT"); // exFAT clusters are 4 KiB too
-        let o = r.boot(r.attach("ahci", &base(&disk)), st.iter().map(|s| Step::C(s.clone())).collect());
-        let texts: Vec<&String> = o.0.iter().take(st.len()).collect();
-        let shas: Vec<String> = texts.iter().flat_map(|t| find_shas(t)).collect();
-        let sizes: Vec<usize> = texts.iter().flat_map(|t| find_sizes(t)).collect();
-        let ok = shas == expected.iter().map(|e| e.1.clone()).collect::<Vec<_>>() && sizes == expected.iter().map(|e| e.2).collect::<Vec<_>>();
-        r.check(&format!("{fs_name}: range I/O (peek, poke, truncate) matches the model"), ok && o[st.len() - 1].contains("0 bytes"));
-        let structure = if fs_name == "exFAT" { exfat_disk_problem(&disk).is_none() } else { r.disk_ok(&disk) };
-        r.check(&format!("{fs_name}: structure after range I/O"), structure);
-    }
 }
 
-fn https_test(r: &mut R) {
+fn g_tls(r: &mut R) {
+    // https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust
     let have = Command::new("openssl").arg("version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
     if !have {
-        println!("SKIP https (no openssl)");
+        r.say("SKIP https (no openssl)".to_string());
         return;
     }
     let tls = r.work.join("tls");
@@ -1794,8 +2192,8 @@ fn https_test(r: &mut R) {
     ossl(&["req", "-new", "-key", "leaf.key", "-subj", "/CN=test.derpos", "-out", "leaf.csr"]);
     ossl(&["x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-sha256", "-extfile", "leaf.ext", "-out", "leaf.pem"]);
     let _ = fs::write(tls.join("index.html"), "hello over TLS\r\n");
-    let tport = 18000 + std::process::id() % 1000;
-    let mut srv = Command::new("openssl")
+    let tport = free_port();
+    let srv = Command::new("openssl")
         .args(["s_server", "-accept", &tport.to_string(), "-cert", "leaf.pem", "-key", "leaf.key", "-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-WWW", "-quiet"])
         .current_dir(&tls)
         .stdin(Stdio::null())
@@ -1803,13 +2201,18 @@ fn https_test(r: &mut R) {
         .stderr(Stdio::null())
         .spawn()
         .unwrap_or_else(|e| fatal(&format!("openssl s_server: {e}")));
+    let _srv = Qemu(srv); // killed when the group ends, also on an abort
     let tdisk = r.work.join("tls.img");
     let _ = fs::remove_file(&tdisk);
     r.tool_ok("mkdisk", &[s_(&tdisk), format!("CA.DER={}", tls.join("ca.der").display())]);
-    sleep(Duration::from_secs(1));
+    // wait until the server accepts connections
+    let give_up = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < give_up && TcpStream::connect(("127.0.0.1", tport)).is_err() {
+        sleep(Duration::from_millis(50));
+    }
     let mut extra = sv!["-cpu", "max"];
     extra.extend(r.ide("tls.img", false));
-    extra.extend(sv!["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"]);
+    extra.extend(netargs());
     let ot = r.boot(
         extra,
         steps![
@@ -1817,17 +2220,18 @@ fn https_test(r: &mut R) {
             format!("https test.derpos@10.0.2.2:{tport} /index.html"), format!("https other.derpos@10.0.2.2:{tport} /index.html")
         ],
     );
-    let _ = srv.kill();
-    let _ = srv.wait();
     r.check("https: unknown CA is refused", ot[2].contains("not signed by a trusted authority"));
     r.check("https: TLS 1.3 page with a trusted CA", ot[4].contains("hello over TLS"));
     r.check("https: wrong host name is refused", ot[5].contains("not for this host") && !ot[5].contains("hello over TLS"));
 }
 
-/// ext4 and NTFS from an image made by real Linux tools (mounted with snapshot=on, nothing is written back).
-fn image_tests(r: &mut R, image: &Path) {
+/// ext4 or NTFS from an image made by real Linux tools (mounted with snapshot=on, nothing is written back).
+fn image_tests(r: &mut R, image: &Path, only: &str) {
     let args = r.ide_d1(&s_(image), true);
     for (part, fs_name, hello_sum, long_sum, umlaut_sum) in [("d0p2", "ext4", 1432, 2869, 3559), ("d0p1", "NTFS", 1486, 2923, 3613)] {
+        if fs_name != only {
+            continue;
+        }
         let o = r.boot(
             args.clone(),
             steps![
@@ -2002,7 +2406,8 @@ fn ntfs_range_tests(r: &mut R, image: &Path) {
         targs.push(format!("file:{n}={}:{}", d.len(), sha_hex(d)));
     }
     let (code, out, err) = r.tool("ntfs-check", &targs);
-    println!("{} {}", last_chars(&out, 600), last_chars(&err, 300));
+    let t = format!("{} {}", last_chars(&out, 600), last_chars(&err, 300));
+    r.say(t);
     r.check(
         "NTFS positional writes: structure, sizes and content checked from outside",
         code == 0 && out.matches("NTFS FILE OK").count() == names.len(),
@@ -2040,7 +2445,8 @@ fn ntfs_range_tests(r: &mut R, image: &Path) {
         let got = hexbytes(&o[1 + i]);
         if got != want {
             good = false;
-            println!("peek mismatch {n} {off} {:?} {:?}", &got[..got.len().min(40)], &want[..want.len().min(40)]);
+            let t = format!("peek mismatch {n} {off} {:?} {:?}", &got[..got.len().min(40)], &want[..want.len().min(40)]);
+            r.say(t);
         }
     }
     r.check("NTFS read_at: ranges over clusters, fragments, gaps and the end", good);
@@ -2049,3 +2455,333 @@ fn ntfs_range_tests(r: &mut R, image: &Path) {
         names.iter().enumerate().all(|(i, n)| o[1 + reads.len() + i].contains(&format!("file, {} bytes", model.iter().find(|(x, _)| x == n).unwrap().1.len()))),
     );
 }
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// the runner
+
+struct Shared {
+    root: PathBuf,
+    build: PathBuf,
+    base_work: PathBuf,
+    image: Option<PathBuf>,
+    qemu_dir: PathBuf,
+    tmp: PathBuf,
+    web_port: u16,
+    udisk: PathBuf,
+}
+
+struct Done {
+    lines: Vec<String>,
+    names: Vec<String>,
+    failures: Vec<String>,
+    secs: f64,
+    aborted: bool,
+}
+
+fn norm_name(n: &str) -> &str {
+    n.rfind(" (").map(|i| &n[..i]).unwrap_or(n)
+}
+
+fn usage() -> i32 {
+    eprintln!("usage: derptool regress [--jobs N] [--only group[,group...]] [--list] [--skip-heavy] [build dir] [work dir] [linuxwin.img]");
+    2
+}
+
+/// A group is selected by its name or by the beginning of it up to a dash (`fs` selects fs-fat, fs-ntfs, ...).
+fn selected(g: &Group, only: &[String]) -> bool {
+    only.iter().any(|o| g.name == o || (g.name.starts_with(o.as_str()) && g.name[o.len()..].starts_with('-')))
+}
+
+fn run_group(sh: &Shared, g: &Group, idx: usize) -> Done {
+    let t0 = Instant::now();
+    let work = sh.base_work.join(format!("g{idx:02}-{}", g.name));
+    rmtree(&work);
+    let _ = fs::create_dir_all(&work);
+    if g.needs & COPY != 0 {
+        if let Err(e) = fs::copy(&sh.udisk, work.join("user.img")) {
+            fatal(&format!("cannot copy the demo stick: {e}"));
+        }
+    }
+    let mut r = R {
+        name: g.name,
+        root: sh.root.clone(),
+        build: sh.build.clone(),
+        work,
+        base_work: sh.base_work.clone(),
+        image: sh.image.clone(),
+        qemu_dir: sh.qemu_dir.clone(),
+        tmp: sh.tmp.clone(),
+        web_port: sh.web_port,
+        udisk: sh.udisk.clone(),
+        esp_ready: std::cell::Cell::new(false),
+        lines: Vec::new(),
+        names: Vec::new(),
+        failures: Vec::new(),
+    };
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (g.run)(&mut r)));
+    let aborted = res.is_err();
+    if aborted {
+        r.lines.push(format!("FAIL group {} aborted", g.name));
+        r.failures.push(format!("group {} aborted", g.name));
+    }
+    Done { lines: r.lines, names: r.names, failures: r.failures, secs: t0.elapsed().as_secs_f64(), aborted }
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let mut jobs = 4usize;
+    let mut only: Vec<String> = Vec::new();
+    let mut list = false;
+    let mut skip_heavy = false;
+    let mut pos: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let mut value = |name: &str| -> Option<String> {
+            if let Some(v) = a.strip_prefix(&format!("{name}=")) {
+                return Some(v.to_string());
+            }
+            if a == name {
+                i += 1;
+                return args.get(i).cloned();
+            }
+            None
+        };
+        if a == "--list" {
+            list = true;
+        } else if a == "--skip-heavy" {
+            skip_heavy = true;
+        } else if a == "--jobs" || a.starts_with("--jobs=") {
+            match value("--jobs").and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 0) {
+                Some(n) => jobs = n,
+                None => return usage(),
+            }
+        } else if a == "--only" || a.starts_with("--only=") {
+            match value("--only") {
+                Some(v) => only.extend(v.split(',').filter(|s| !s.is_empty()).map(|s| s.to_string())),
+                None => return usage(),
+            }
+        } else if a.starts_with("--") {
+            return usage();
+        } else {
+            pos.push(a.clone());
+        }
+        i += 1;
+    }
+    if list {
+        for g in GROUPS {
+            println!("{}{}", g.name, if g.heavy { "  (heavy)" } else { "" });
+            for c in g.checks {
+                println!("    {c}");
+            }
+        }
+        return 0;
+    }
+    for o in &only {
+        if !GROUPS.iter().any(|g| selected(g, std::slice::from_ref(o))) {
+            eprintln!("regress: unknown group {o} (see --list)");
+            return 2;
+        }
+    }
+    let chosen: Vec<usize> = (0..GROUPS.len())
+        .filter(|&k| (only.is_empty() || selected(&GROUPS[k], &only)) && !(skip_heavy && GROUPS[k].heavy))
+        .collect();
+
+    let root = project_root();
+    let tmp = root.join(".scratch").join("tmp");
+    let _ = fs::create_dir_all(&tmp);
+    let arg = |i: usize| pos.get(i).filter(|a| a.as_str() != "-").cloned();
+    let build = match arg(0) {
+        Some(b) => clean(Path::new(&b)),
+        None => root.join("build-rs"),
+    };
+    let work = match arg(1) {
+        Some(w) => clean(Path::new(&w)),
+        None => {
+            let out = Command::new("git").arg("-C").arg(&root).args(["branch", "--show-current"]).output();
+            let name: String = out
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default()
+                .chars()
+                .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+                .collect();
+            let w = root.join(".regress").join(if name.is_empty() { "detached".to_string() } else { name });
+            rmtree(&w);
+            let _ = fs::create_dir_all(&w);
+            w
+        }
+    };
+    let _ = fs::create_dir_all(&work);
+    let image = arg(2).map(|i| clean(Path::new(&i)));
+    let qemu_dir = PathBuf::from(std::env::var("QEMU_DIR").unwrap_or_else(|_| r"F:\qemu".to_string()));
+    let t_all = Instant::now();
+
+    // groups that need the Linux made image are skipped without one
+    let mut skipped: Vec<&str> = Vec::new();
+    let chosen: Vec<usize> = chosen
+        .into_iter()
+        .filter(|&k| {
+            let ok = GROUPS[k].needs & IMAGE == 0 || image.is_some();
+            if !ok {
+                skipped.push(GROUPS[k].name);
+            }
+            ok
+        })
+        .collect();
+    let needs = chosen.iter().fold(0u8, |a, &k| a | GROUPS[k].needs);
+
+    // the kernel: built with kernel\build.bat when the build dir has none yet
+    let efi = build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
+    if !efi.exists() {
+        println!("building the kernel into {}", build.display());
+        let script = root.join("kernel").join(if cfg!(windows) { "build.bat" } else { "build.sh" });
+        let st = command(&script, &tmp).env("OUT", &build).current_dir(root.join("kernel")).stdout(Stdio::null()).status();
+        if !matches!(st, Ok(s) if s.success()) || !efi.exists() {
+            fatal("the kernel build failed");
+        }
+    }
+
+    // the programs and the demo stick the file and sound tests use
+    let udisk = work.join("user.img");
+    if needs & (PROGS | COPY) != 0 {
+        prepare_programs(&root, &tmp, &work, &udisk);
+    }
+    // a web server on the loopback; QEMU's user network reaches it as 10.0.2.2
+    let mut web_port = 0;
+    if needs & WEB != 0 {
+        let www = work.join("www");
+        let _ = fs::create_dir_all(www.join("sub"));
+        let _ = fs::write(www.join("index.html"), "DerpOS TCP test OK\r\n");
+        // 60750 bytes: the Python test wrote its text files with CRLF on Windows
+        let _ = fs::write(www.join("big.txt"), format!("{}\r\n", "x".repeat(79)).repeat(750));
+        let _ = fs::write(www.join("sub").join("index.html"), "redirect target OK\r\n");
+        web_port = serve(www);
+    }
+    let sh = Shared { root, build, base_work: work, image, qemu_dir, tmp, web_port, udisk };
+
+    // longest groups first
+    let mut queue: Vec<usize> = chosen.clone();
+    queue.sort_by_key(|&k| GROUPS[k].weight);
+    let queue = Mutex::new(queue);
+    let done: Mutex<Vec<Option<Done>>> = Mutex::new((0..GROUPS.len()).map(|_| None).collect());
+    let workers = jobs.min(chosen.len()).max(1);
+    std::thread::scope(|s| {
+        for w in 0..workers {
+            let (sh, queue, done) = (&sh, &queue, &done);
+            let _ = std::thread::Builder::new().name(format!("group-w{w}")).spawn_scoped(s, move || {
+                loop {
+                    let k = match queue.lock().unwrap_or_else(|e| e.into_inner()).pop() {
+                        Some(k) => k,
+                        None => break,
+                    };
+                    let d = run_group(sh, &GROUPS[k], k);
+                    eprintln!("[{}] {} checks, {:.1} s{}", GROUPS[k].name, d.names.len(), d.secs, if d.failures.is_empty() { "" } else { ", FAILED" });
+                    done.lock().unwrap_or_else(|e| e.into_inner())[k] = Some(d);
+                }
+            });
+        }
+    });
+
+    // the results in the fixed order of the group list
+    let done = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    let mut failures: Vec<String> = Vec::new();
+    for (k, d) in done.iter().enumerate() {
+        let Some(d) = d else { continue };
+        for l in &d.lines {
+            println!("{l}");
+        }
+        failures.extend(d.failures.iter().cloned());
+        if !d.aborted {
+            for n in &d.names {
+                let known = GROUPS[k].checks.iter().any(|c| *c == n || norm_name(c) == norm_name(n) || c.starts_with(n.as_str()));
+                if !known {
+                    eprintln!("regress: check \"{n}\" of group {} is missing in its list (--list)", GROUPS[k].name);
+                }
+            }
+        }
+    }
+    for s in &skipped {
+        println!("SKIP group {s} (no image given)");
+    }
+    eprintln!("regress: {:.0} s with {workers} concurrent groups", t_all.elapsed().as_secs_f64());
+    println!("{} {}", if failures.is_empty() { "all passed" } else { "FAILURES:" }, failures.join(", "));
+    if failures.is_empty() { 0 } else { 1 }
+}
+
+/// Builds the guest programs and makes the demo stick (user.img) of the shared work dir.
+fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
+    let nopie_dir = work.join("nopie");
+    std::thread::scope(|s| {
+        s.spawn(|| cargo_build(root, tmp, "user-std", &[]));
+        s.spawn(|| {
+            cargo_build(
+                root,
+                tmp,
+                "user-std",
+                &[
+                    ("CARGO_TARGET_DIR", s_(&nopie_dir)),
+                    ("RUSTFLAGS", "-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie".to_string()),
+                ],
+            )
+        });
+        s.spawn(|| cargo_build(root, tmp, "user-win", &[]));
+        s.spawn(|| cargo_build(root, tmp, "user-winstd", &[]));
+        s.spawn(|| cargo_build(root, tmp, "user-windll", &[]));
+    });
+    let demo = root.join("user").join("target").join("x86_64-unknown-none").join("release").join("demo");
+    let musl = root.join("user-std").join("target").join("x86_64-unknown-linux-musl").join("release").join("hello-std");
+    let nopie = nopie_dir.join("x86_64-unknown-linux-musl").join("release").join("hello-std");
+    let winexe = root.join("user-win").join("target").join("x86_64-pc-windows-msvc").join("release").join("hello-win.exe");
+    let winstd = root.join("user-winstd").join("target").join("release").join("hello-winstd.exe");
+    let testdll = root.join("user-windll").join("target").join("x86_64-pc-windows-msvc").join("release").join("testdll.dll");
+    // a WAV file for the sound test: 0.4 s of 800 Hz at 22050 Hz, mono, 16 bit
+    let tone = work.join("tone.wav");
+    {
+        let frames = (22050.0 * 0.4) as usize;
+        let mut pcm = Vec::new();
+        for i in 0..frames {
+            let v = (12000.0 * (2.0 * std::f64::consts::PI * 800.0 * i as f64 / 22050.0).sin()) as i16;
+            pcm.extend(v.to_le_bytes());
+        }
+        let mut w = b"RIFF".to_vec();
+        w.extend((36 + pcm.len() as u32).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend(1u16.to_le_bytes());
+        w.extend(1u16.to_le_bytes());
+        w.extend(22050u32.to_le_bytes());
+        w.extend((22050u32 * 2).to_le_bytes());
+        w.extend(2u16.to_le_bytes());
+        w.extend(16u16.to_le_bytes());
+        w.extend(b"data");
+        w.extend((pcm.len() as u32).to_le_bytes());
+        w.extend(pcm);
+        fs::write(&tone, w).unwrap_or_else(|e| fatal(&format!("cannot write tone.wav: {e}")));
+    }
+    let _ = fs::remove_file(udisk);
+    let _ = fs::write(work.join("s.sh"), "# a test script\nset WHO=world\n\necho hello $WHO\necho ${WHO}wide | rev\n");
+    let _ = fs::write(work.join("r.sh"), "source R.SH\n");
+    let exe = std::env::current_exe().unwrap_or_else(|_| fatal("cannot find derptool itself"));
+    let out = command(&exe, tmp)
+        .arg("mkdisk")
+        .args([
+            s_(udisk),
+            format!("DEMO.ELF={}", demo.display()),
+            format!("MUSL.ELF={}", musl.display()),
+            format!("NOPIE.ELF={}", nopie.display()),
+            format!("TONE.WAV={}", tone.display()),
+            format!("WIN.EXE={}", winexe.display()),
+            format!("WINSTD.EXE={}", winstd.display()),
+            format!("TESTDLL.DLL={}", testdll.display()),
+            format!("OTHER.DLL={}", testdll.display()),
+            format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),
+            format!("S.SH={}", work.join("s.sh").display()),
+            format!("R.SH={}", work.join("r.sh").display()),
+        ])
+        .output()
+        .unwrap_or_else(|e| fatal(&format!("cannot run mkdisk: {e}")));
+    if !out.status.success() {
+        fatal(&format!("mkdisk failed: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+}
+
