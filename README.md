@@ -24,7 +24,7 @@ More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
 - [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none`
-- Test tools: Python 3
+- Test tools: derptool (Rust, std only; `cargo build --release --manifest-path tools/derptool/Cargo.toml`)
 
 An earlier C version of the kernel is kept under the tag `c-reference`.
 
@@ -33,7 +33,7 @@ An earlier C version of the kernel is kept under the tag `c-reference`.
 
 To attach a test disk (FAT32 and an empty Linux partition):
 
-    python -I tools\mkdisk.py disk.img
+    tools/derptool/target/release/derptool mkdisk disk.img
     kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
 Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
@@ -133,13 +133,13 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   not yet tried on a real PC
 
 ## Testing
-    python -I tools\regress.py [build dir] [work dir] [linuxwin.img]   (defaults: build-rs, .regress/<branch>; - keeps a default)
+    derptool regress [build dir] [work dir] [linuxwin.img]   (defaults: build-rs, .regress/<branch>; - keeps a default)
 
 Boots headless in QEMU and checks the shell, timer, selftest, DerpFS and FAT32 on AHCI, NVMe and
 USB. The optional image is a disk with an NTFS and an ext4 partition created by
 real Windows/Linux tools; it is not part of the repository.
 
-Secure Boot has its own test, `tools/sbtest.py`; see
+Secure Boot has its own test, `derptool sbtest`; see
 [docs/secureboot.md](docs/secureboot.md).
 
 ## License
@@ -150,7 +150,7 @@ data has its own license, see below.
 ## Font
 The console and desktop use GNU Unifont 18.0.02 (Basic Multilingual Plane) under the SIL
 Open Font License 1.1, see `kernel/src/unifont-LICENSE.txt`. `kernel/src/unifont.bin` is
-generated with `tools/mkunifont.py`.
+generated with `derptool mkunifont`.
 
 ## Continuous integration
 
