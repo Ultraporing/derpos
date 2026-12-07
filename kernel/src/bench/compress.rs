@@ -13,6 +13,6 @@ fn packed() -> Prepared {
 }
 
 pub const CASES: &[Case] = &[
-    Case { group: "lz4", name: "compress", unit: Unit::Bytes, prepare: raw, run: |d| lz4::compress_block(d).map_or(0, |v| v.len() as u64) },
-    Case { group: "lz4", name: "decompress", unit: Unit::Bytes, prepare: packed, run: |d| lz4::decompress_frame(d, 2 * SIZE).map_or(0, |v| v.len() as u64) },
+    Case { group: "lz4", name: "compress", requires: super::always, unit: Unit::Bytes, prepare: raw, run: |d| lz4::compress_block(d).map_or(0, |v| v.len() as u64) },
+    Case { group: "lz4", name: "decompress", requires: super::always, unit: Unit::Bytes, prepare: packed, run: |d| lz4::decompress_frame(d, 2 * SIZE).map_or(0, |v| v.len() as u64) },
 ];

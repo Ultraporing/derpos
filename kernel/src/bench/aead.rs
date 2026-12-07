@@ -14,4 +14,4 @@ fn seal(data: &[u8]) -> u64 {
     tag[0] as u64 ^ buffer[0] as u64
 }
 
-pub const CASES: &[Case] = &[Case { group: "chacha20poly1305", name: "seal 16 KiB", unit: Unit::Bytes, prepare, run: seal }];
+pub const CASES: &[Case] = &[Case { group: "chacha20poly1305", name: "seal 16 KiB", requires: super::always, unit: Unit::Bytes, prepare, run: seal }];

@@ -98,7 +98,8 @@ fn memtest() -> bool {
 }
 
 fn selftest() {
-    let results = crypto::selftest::run();
+    let mut results = crypto::selftest::run();
+    results.extend(crate::hw::selftest());
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }

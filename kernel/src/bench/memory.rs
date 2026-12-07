@@ -25,7 +25,7 @@ fn compare(data: &[u8]) -> u64 {
 }
 
 pub const CASES: &[Case] = &[
-    Case { group: "memory", name: "copy 1 MiB (with alloc)", unit: Unit::Bytes, prepare, run: copy },
-    Case { group: "memory", name: "fill 1 MiB (with alloc)", unit: Unit::Bytes, prepare, run: fill },
-    Case { group: "memory", name: "copy+compare 1 MiB", unit: Unit::Bytes, prepare, run: compare },
+    Case { group: "memory", name: "copy 1 MiB (with alloc)", requires: super::always, unit: Unit::Bytes, prepare, run: copy },
+    Case { group: "memory", name: "fill 1 MiB (with alloc)", requires: super::always, unit: Unit::Bytes, prepare, run: fill },
+    Case { group: "memory", name: "copy+compare 1 MiB", requires: super::always, unit: Unit::Bytes, prepare, run: compare },
 ];

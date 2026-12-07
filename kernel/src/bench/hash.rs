@@ -9,7 +9,7 @@ fn prepare() -> Prepared {
 }
 
 pub const CASES: &[Case] = &[
-    Case { group: "sha256", name: "software", unit: Unit::Bytes, prepare, run: |d| sha256::sha256(d)[0] as u64 },
-    Case { group: "sha512", name: "software", unit: Unit::Bytes, prepare, run: |d| sha512::sha512(d)[0] as u64 },
-    Case { group: "xxh32", name: "software", unit: Unit::Bytes, prepare, run: |d| lz4::xxh32(d) as u64 },
+    Case { group: "sha256", name: "software", requires: super::always, unit: Unit::Bytes, prepare, run: |d| sha256::sha256(d)[0] as u64 },
+    Case { group: "sha512", name: "software", requires: super::always, unit: Unit::Bytes, prepare, run: |d| sha512::sha512(d)[0] as u64 },
+    Case { group: "xxh32", name: "software", requires: super::always, unit: Unit::Bytes, prepare, run: |d| lz4::xxh32(d) as u64 },
 ];

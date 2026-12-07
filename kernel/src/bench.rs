@@ -41,6 +41,8 @@ pub struct Prepared {
 pub struct Case {
     pub group: &'static str,
     pub name: &'static str,
+    /// The CPU feature the case needs; the case is skipped (listed as unavailable) without it.
+    pub requires: fn() -> bool,
     pub unit: Unit,
     pub prepare: fn() -> Prepared,
     /// One run. Returns a value that depends on the result, so the work cannot be optimized away.
@@ -50,6 +52,10 @@ pub struct Case {
 /// All groups. A new file in `bench/` is listed here.
 fn groups() -> [&'static [Case]; 6] {
     [crc::CASES, hash::CASES, aead::CASES, curve::CASES, compress::CASES, memory::CASES]
+}
+
+pub fn always() -> bool {
+    true
 }
 
 /// `len` bytes that look random and are the same on every boot.
@@ -117,6 +123,10 @@ fn algos(filter: &str) {
             }
             let label = alloc::format!("{}/{}", case.group, case.name);
             if !filter.is_empty() && !label.contains(filter) {
+                continue;
+            }
+            if !(case.requires)() {
+                println!("{label:<28} not available on this CPU");
                 continue;
             }
             let Prepared { input, work } = (case.prepare)();

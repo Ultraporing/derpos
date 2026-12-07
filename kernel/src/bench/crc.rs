@@ -10,7 +10,8 @@ fn prepare() -> Prepared {
 }
 
 pub const CASES: &[Case] = &[
-    Case { group: "crc32c", name: "table (crypto)", unit: Unit::Bytes, prepare, run: |d| crc32::crc32c(d) as u64 },
-    Case { group: "crc32c", name: "raw register (file systems)", unit: Unit::Bytes, prepare, run: |d| crate::crc32c::crc32c(d) as u64 },
-    Case { group: "crc32", name: "table", unit: Unit::Bytes, prepare, run: |d| crc32::crc32(d) as u64 },
+    Case { group: "crc32c", name: "table (crypto)", requires: super::always, unit: Unit::Bytes, prepare, run: |d| crc32::crc32c(d) as u64 },
+    Case { group: "crc32c", name: "raw register (file systems)", requires: super::always, unit: Unit::Bytes, prepare, run: |d| crate::crc32c::crc32c(d) as u64 },
+    Case { group: "crc32c", name: "crc32 instruction, 3 streams", requires: crate::hw::sse42, unit: Unit::Bytes, prepare, run: |d| !crate::hw::crc32c::update(!0, d) as u64 },
+    Case { group: "crc32", name: "table", requires: super::always, unit: Unit::Bytes, prepare, run: |d| crc32::crc32(d) as u64 },
 ];
