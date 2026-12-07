@@ -21,6 +21,64 @@ pub fn g_gui_bgterm(r: &mut R) {
     r.check("background program from the desktop terminal", ok);
 }
 
+pub fn g_gui_keys(r: &mut R) {
+    // Esc does not leave the desktop: it goes to the program in the terminal window (keys come through the
+    // PS/2 keyboard here). Ctrl+C stops a program there, Ctrl+Alt+Q leaves the desktop.
+    let udisk = r.udisk.clone();
+    let (ok, out) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "key:esc",
+            "type:echo still-in-the-desktop",
+            "expect:still-in-the-desktop",
+            "type:run demo.elf keys",
+            "expect:raw mode",
+            "key:esc",
+            "expect:key 1b",
+            "key:a",
+            "expect:key 61",
+            "key:q",
+            "expect:bye",
+            "type:run demo.elf spin",
+            "expect:spinning",
+            "key:ctrl-c",
+            "expect:exit code 130",
+            "key:ctrl-alt-q",
+            "wait:1",
+            "cmd:echo back-in-text-mode",
+            "expect:back-in-text-mode",
+        ],
+    );
+    // the desktop was left once, by the chord and after the program had been stopped: not by Esc earlier
+    let left = out.matches("back in text mode").count() == 1
+        && out.rfind("back in text mode") > out.rfind("exit code 130")
+        && out.rfind("exit code 130").is_some();
+    r.check("desktop: Esc goes to the program, Ctrl+Alt+Q leaves, Ctrl+C stops it", ok && left);
+
+    // the emergency stop in text mode: a program that has turned the signal keys off cannot be stopped by
+    // Ctrl+C (it reads byte 3), but Ctrl+Alt+Del ends it
+    let (ok, out) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:run demo.elf keys nosig",
+            "expect:raw mode",
+            "key:ctrl-c",
+            "expect:key 03",
+            "key:ctrl-alt-delete",
+            "expect:exit code 130",
+            "cmd:echo shell-is-back",
+            "expect:shell-is-back",
+        ],
+    );
+    r.check("Ctrl+Alt+Del ends a program that has turned Ctrl+C off", ok && !out.contains("bye"));
+}
+
 pub fn g_gui_second(r: &mut R) {
     let (ok, _) = r.gui(
         "gui",
@@ -199,7 +257,7 @@ pub fn g_gui_dnd(r: &mut R) {
             "move:850,174",
             "up",
             "wait:1",
-            "key:esc",
+            "key:ctrl-alt-q",
             "wait:1",
             "cmd:cat /box/note.txt",
             "expect:hello",
@@ -233,7 +291,7 @@ pub fn g_gui_editor(r: &mut R) {
             "key:b",
             "key:ctrl-s",
             "wait:1",
-            "key:esc",
+            "key:ctrl-alt-q",
             "wait:1",
             "cmd:cat note.txt",
             "expect:abhello!",
@@ -261,7 +319,7 @@ pub fn g_gui_rename(r: &mut R) {
             "key:x",
             "key:ret",
             "wait:1",
-            "key:esc",
+            "key:ctrl-alt-q",
             "wait:1",
             "cmd:cat note.txtx",
             "expect:hello",

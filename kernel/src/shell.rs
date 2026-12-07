@@ -4,8 +4,7 @@ use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
 use crate::files::Files;
 use crate::sync::Mutex;
 use crate::{
-    acpi, cache, clock, cpu, crypto, efi, gui, hda, keyboard, mem, net, print, println, process, serial, task, text,
-    usb,
+    acpi, cache, clock, cpu, crypto, efi, gui, hda, input, mem, net, print, println, process, task, text, usb,
 };
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -14,7 +13,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 fn read_char(files: &mut Files) -> char {
     loop {
-        if let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
+        if let Some(c) = input::next_char(input::Target::CONSOLE) {
             return c;
         }
         serve_background(files);
@@ -75,6 +74,13 @@ fn read_line(files: &mut Files) -> String {
                 }
             }
             '\r' | '\n' => break,
+            // Ctrl+C gives up the line
+            '\x03' => {
+                console::put('^');
+                console::put('C');
+                line.clear();
+                break;
+            }
             '\x08' | '\x7F' => console::erase(text::erase_char(&mut line)),
             c => {
                 if text::type_char(&mut line, c) {
@@ -361,7 +367,7 @@ fn run_program(args: &str, files: &mut Files) {
     }
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| serve_request(files, request);
-        let keys = foreground.then_some(|| keyboard::get().or_else(usb::get_char).or_else(serial::get));
+        let keys = foreground.then_some(input::Target::CONSOLE);
         process::run(&file, &words, serve, keys)
     });
     match result {
@@ -372,7 +378,7 @@ fn run_program(args: &str, files: &mut Files) {
 }
 
 const HELP: &str = "help      this text
-gui       graphical desktop (Esc returns)
+gui       graphical desktop (Ctrl+Alt+Q returns)
 clear     clear the screen
 echo ..   print text
 mem       memory usage
@@ -397,6 +403,7 @@ truncate  truncate <file> <length>: cut or extend a file
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
 lsusb     USB devices
+input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
@@ -413,7 +420,7 @@ trust [file]  add a root certificate (DER or PEM); without a file: count the roo
 sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
-run <file> [args]  start a program (Esc kills it, Ctrl+D ends input); with & at the end it runs in the background
+run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
 ps, kill <number>  programs in the background (their files are served at the prompt)
 ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
 write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH
@@ -607,6 +614,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         }
         "source" => source(args, runtime, files),
         "lsusb" => usb::list(),
+        "input" => input::report(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),
         "echo" => println!("{}", crate::pipe::words(args).join(" ")),
