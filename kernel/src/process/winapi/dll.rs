@@ -36,7 +36,12 @@ impl Process {
 
     /// Loads a DLL from a file (once), or finds it if it is loaded; None for the system's modules and missing files.
     pub(super) fn load_library(&mut self, name: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
-        let stem = Self::module_stem(name);
+        let mut stem = Self::module_stem(name);
+        let mut name = name;
+        // the C runtime's API sets are all one file; with it beside the program it comes from there
+        if stem.starts_with("api-ms-win-crt-") {
+            (stem, name) = (String::from("ucrtbase"), "ucrtbase.dll");
+        }
         if let Some(dll) = self.winx.dlls.iter().find(|d| d.stem == stem) {
             return Some(dll.base);
         }

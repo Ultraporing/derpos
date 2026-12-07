@@ -70,6 +70,7 @@ mod native;
 mod pe;
 mod registry;
 mod runtime;
+mod system;
 mod tables;
 mod threads;
 mod usermem;
@@ -180,8 +181,8 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 7] =
-    [runtime::call, files::call, window::call, gdi::call, threads::call, registry::call, dll::call];
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 8] =
+    [runtime::call, files::call, window::call, gdi::call, threads::call, registry::call, dll::call, system::call];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
     if id >= UNKNOWN {
