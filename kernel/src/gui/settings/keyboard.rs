@@ -155,7 +155,8 @@ impl Page for Keyboard {
         let test = top + LIST_ROWS * 20 + 10;
         self.test.rect = Rect::new(area.x, test, area.w, 24);
         let low = test + 24 + 26;
-        let list_w = (area.w - 150).clamp(120, lw + 60);
+        // the right column needs room for "Alt+Shift or Super+Space" behind its radio button
+        let list_w = (area.w - 78 - 232).clamp(120, lw + 60);
         self.enabled.rect = Rect::new(area.x, low + 18, list_w, 5 * 20 + 2);
         let bx = area.x + list_w + 8;
         self.add.rect = Rect::new(bx, low + 18, 70, 24);
