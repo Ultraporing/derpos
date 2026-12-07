@@ -135,4 +135,10 @@ Relative values only; real hardware differs. Raw reads in MB/s (random: IOPS).
 | NVMe | 3 | 871 | 876 | 1091 IOPS |
 | USB (xHCI) | 141 | 1357 | 1334 | 33648 IOPS |
 
-Small NVMe reads stand out (about 1 ms each): look at how the driver waits for completion.
+Small NVMe reads stood out (about 1 ms each): the wake-up of the completion interrupt was lost when it came before the
+thread slept. Fixed the same day (`irq::wait_for`):
+
+| Controller | seq 4 KiB | random 4 KiB |
+|---|---|---|
+| AHCI | 105 | 25006 IOPS |
+| NVMe | 92 | 21670 IOPS |

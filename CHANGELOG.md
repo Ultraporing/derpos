@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Disk interrupts: a completion that arrived just before the waiting thread fell asleep was lost and cost up to 10 ms. Small reads in QEMU: NVMe about 25 times faster, AHCI about twice.
 - Mouse in programs: right and middle button, wheel, raw movement (`RegisterRawInputDevices`, `WM_INPUT`) and `ClipCursor` for Windows programs; Doom is played with the mouse. `run.bat --mouse` gives the VM a relative mouse.
 - `bench disk <dX>` measures disk reads (sequential and random, driver and cache); `bench disk write` writes a temporary file on the mounted volume. Needs a login like `mount` when the login is on.
 
