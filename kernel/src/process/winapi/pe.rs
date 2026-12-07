@@ -149,6 +149,8 @@ impl Process {
         self.write_qword(WIN_AREA + 0x58, TLS_ARRAY)?;
         self.write_qword(WIN_AREA + 0x60, WIN_AREA + 0x1000)?;
         self.write_qword(WIN_AREA + 0x1000 + 0x10, image)?; // the PEB: where the image lies
+        // the process parameters: the C runtime reads their flags (all zero)
+        self.write_qword(WIN_AREA + 0x1000 + 0x20, WIN_AREA + 0x1800)?;
         if tls != 0 {
             // IMAGE_TLS_DIRECTORY64 (its addresses are relocated already): raw data start and end, index, callbacks, zero fill
             let (start, end, zero) = (

@@ -163,9 +163,6 @@ pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
         }
         nxt += count;
     }
-    for f in 0..FATS {
-        put(&mut img, (base + RESERVED + f * FATSZ) * SECTOR, &table);
-    }
     let short = b"ALONGF~1TXT";
     let mut root = Vec::new();
     root.extend(dirent(b"HELLO   TXT", 0x20, starts[0] as u32, files[0].len() as u32));
@@ -178,9 +175,10 @@ pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
             None => (upper.clone(), String::new()),
         };
         if stem.chars().count() > 8 || suffix.chars().count() > 3 || suffix.contains('.') {
-            let st: String = stem.replace('.', "").chars().take(6).collect();
+            let number = format!("~{}", i + 2);
+            let st: String = stem.replace('.', "").chars().take(8 - number.len()).collect();
             let su: String = suffix.replace('.', "").chars().take(3).collect();
-            let short = format!("{st:<6}~{}{su:<3}", i + 2).into_bytes();
+            let short = format!("{}{su:<3}", fit(&format!("{st}{number}"), 8)).into_bytes();
             root.extend(lfn(name, &short));
             root.extend(dirent(&short, 0x20, starts[2 + i] as u32, data.len() as u32));
         } else {
@@ -188,10 +186,20 @@ pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
             root.extend(dirent(&short, 0x20, starts[2 + i] as u32, data.len() as u32));
         }
     }
-    if root.len() > SECTOR {
-        return Err("too many files for the one-cluster root directory".into());
+    // the root directory starts at cluster 2 and goes on after the files
+    let mut cluster = 2;
+    for (n, part) in root.chunks(SECTOR).enumerate() {
+        if n > 0 {
+            p32(&mut table, cluster * 4, nxt as u32);
+            p32(&mut table, nxt * 4, 0x0FFF_FFFF);
+            cluster = nxt;
+            nxt += 1;
+        }
+        put(&mut img, (base + DATA + cluster - 2) * SECTOR, part);
     }
-    put(&mut img, (base + DATA) * SECTOR, &root);
+    for f in 0..FATS {
+        put(&mut img, (base + RESERVED + f * FATSZ) * SECTOR, &table);
+    }
     let mut f =
         io(std::fs::OpenOptions::new().write(true).create_new(true).open(path)).map_err(|e| format!("{path}: {e}"))?;
     io(f.write_all(&img))?;

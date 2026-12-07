@@ -336,6 +336,9 @@ pub fn fault(frame: &Frame, address: u64) {
         "program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
         frame.vector, frame.error, frame.rip
     );
+    if let Some(place) = current().and_then(|p| p.dll_at(frame.rip)) {
+        println!("in {place}");
+    }
     end(139);
 }
 

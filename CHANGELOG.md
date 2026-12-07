@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Windows programs: process parameters and fiber local storage for the installed C runtime; a crash names the DLL and offset. `derptool mkdisk` takes any number of files. `run-dosbox.bat` shows how far DOSBox Staging gets (it loads all its DLLs and ends during start-up).
 - Windows programs: with `ucrtbase.dll` from a Windows installation beside the program, the whole C runtime (also the `api-ms-win-crt-*` names) comes from it; DerpOS provides the system functions it needs to start (critical sections, code page and environment questions).
 
 - `run.bat` and `run-doom.bat` build quickly (no LTO; `set FULL=1` for the optimized kernel). Doom draws three times its size.
