@@ -88,6 +88,11 @@ impl<T> Mutex<T> {
         MutexGuard(self)
     }
 
+    /// The lock if nobody holds it.
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        (!self.taken.swap(true, Ordering::Acquire)).then(|| MutexGuard(self))
+    }
+
     #[cold]
     fn wait_for_it(&self) {
         self.waiters.fetch_add(1, Ordering::SeqCst);

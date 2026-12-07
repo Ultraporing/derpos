@@ -1,6 +1,8 @@
 //! Preemptive kernel threads on all CPUs. One run queue; each CPU's timer (or
-//! `yield_now`) switches round robin. The target is built without SSE, so a
+//! `yield_now`) switches, in the order of a multilevel feedback queue (`mlfq`). The target is built without SSE, so a
 //! thread's state is just the register frame the interrupt stub pushes.
+
+mod mlfq;
 
 use crate::cpu::{self, Frame};
 use crate::paging;
@@ -35,6 +37,7 @@ struct Thread {
     stack: usize, // top; 0 for stacks that were not allocated here
     user: Option<Box<User>>,
     key: usize, // what it sleeps for (see `wait`); 0: only the time
+    priority: mlfq::Priority,
 }
 
 /// What a user mode thread has in addition.
@@ -123,6 +126,7 @@ struct Scheduler {
     apic_ids: [u32; MAX_CPUS],
     switches: [u64; MAX_CPUS],
     cpus: usize, // 0 until `init`
+    lifted: u64, // the tick of the last priority lift
 }
 
 static SCHEDULER: Lock<Scheduler> = Lock::new(Scheduler {
@@ -132,6 +136,7 @@ static SCHEDULER: Lock<Scheduler> = Lock::new(Scheduler {
     apic_ids: [0; MAX_CPUS],
     switches: [0; MAX_CPUS],
     cpus: 0,
+    lifted: 0,
 });
 
 /// Set once the scheduler runs; read often, so not behind its lock.
@@ -164,7 +169,17 @@ fn first_frame(stack: usize, entry: u64, argument: u64) -> usize {
 }
 
 fn thread(state: State, running: bool, pin: Option<usize>, idle: bool) -> Thread {
-    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0, user: None, key: 0 }
+    Thread {
+        frame: 0,
+        state,
+        on_cpu: Box::new(AtomicU8::new(running as u8)),
+        pin,
+        idle,
+        stack: 0,
+        user: None,
+        key: 0,
+        priority: Default::default(),
+    }
 }
 
 /// Turns the caller into the first thread, pinned to the boot CPU, which also
@@ -225,8 +240,12 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     let now = cpu::ticks();
     SLEEP_CLOCK.store(now, Ordering::Relaxed);
     let count = s.threads.len();
-    let mut next = None;
-    // everything after the current thread, then the current one
+    let mut next: Option<(u8, usize)> = None;
+    if now >= s.lifted + mlfq::BOOST_TICKS {
+        s.lifted = now;
+        s.threads.iter_mut().for_each(|t| t.priority.lift());
+    }
+    // the highest level wins; within it everything after the current thread comes first, then the current one
     for step in 1..=count {
         let i = (current + step) % count;
         let t = &mut s.threads[i];
@@ -237,12 +256,12 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
             && !t.idle
             && t.pin.is_none_or(|p| p == cpu)
             && (i == current || t.on_cpu.load(Ordering::Acquire) == 0)
+            && next.is_none_or(|(level, _)| t.priority.level() < level)
         {
-            next = Some(i);
-            break;
+            next = Some((t.priority.level(), i));
         }
     }
-    let next = next.unwrap_or(s.idle[cpu]);
+    let next = next.map_or(s.idle[cpu], |n| n.1);
     if next == current {
         return frame;
     }
@@ -268,6 +287,16 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     // the stub releases the old thread once it is off its stack
     unsafe { (*resume).error = s.threads[current].on_cpu.as_ptr() as u64 };
     resume
+}
+
+/// The timer ticked: the running thread has used a tick of its allotment.
+pub fn charge() {
+    let mut s = SCHEDULER.lock();
+    if s.cpus > 0 {
+        let cpu = this_cpu(&s);
+        let current = s.current[cpu];
+        s.threads[current].priority.charge();
+    }
 }
 
 /// Gives up the rest of the time slice. Does nothing with interrupts off, where
@@ -317,21 +346,41 @@ fn set_state(state: State, key: usize) {
     }
 }
 
-/// Makes the threads waiting for `key` runnable, and wakes idle CPUs for them.
+/// Makes the threads waiting for `key` runnable. A CPU that is idle, or busy with a thread of a lower level, is told
+/// to switch to them at once instead of at its next tick.
 pub fn wake(key: usize) {
-    let mut woken = false;
-    let idle_cpu = {
+    let mut targets = [0u32; 4];
+    let mut count = 0;
+    {
         let mut s = SCHEDULER.lock();
-        for t in s.threads.iter_mut().filter(|t| t.key == key && matches!(t.state, State::Sleeping(_))) {
+        let mut taken = 0u64; // CPUs that already got one of the woken threads
+        for i in 0..s.threads.len() {
+            let t = &mut s.threads[i];
+            if t.key != key || !matches!(t.state, State::Sleeping(_)) {
+                continue;
+            }
             t.state = State::Ready;
             t.key = 0;
-            woken = true;
+            let (level, pin, running) = (t.priority.level(), t.pin, t.on_cpu.load(Ordering::Acquire) != 0);
+            if running || count == targets.len() {
+                continue; // it has not left its CPU yet, or enough CPUs are on their way
+            }
+            // how willingly a CPU gives up what it does: idle before the lowest level
+            let rank = |c: usize| {
+                let current = &s.threads[s.current[c]];
+                if current.idle { u8::MAX } else { current.priority.level() }
+            };
+            let best = (0..s.cpus)
+                .filter(|&c| taken & 1 << c == 0 && pin.is_none_or(|p| p == c) && rank(c) > level)
+                .max_by_key(|&c| rank(c));
+            if let Some(c) = best {
+                taken |= 1 << c;
+                targets[count] = s.apic_ids[c];
+                count += 1;
+            }
         }
-        s.cpus > 1 && (0..s.cpus).any(|c| s.current[c] == s.idle[c])
-    };
-    if woken && idle_cpu {
-        cpu::wake_others();
     }
+    targets[..count].iter().for_each(|&id| cpu::reschedule(id));
 }
 
 pub struct Handle(Arc<AtomicBool>);
@@ -377,6 +426,7 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
         Some((i, _)) => {
             let slot = &mut s.threads[i];
             (slot.frame, slot.state, slot.pin, slot.user) = (t.frame, State::Ready, None, None);
+            slot.priority.lift();
         }
         None => s.threads.push(t),
     }
@@ -423,6 +473,7 @@ pub fn spawn_frame(
         Some((i, _)) => {
             let slot = &mut s.threads[i];
             (slot.frame, slot.state, slot.pin, slot.user) = (frame as usize, State::Ready, None, Some(user));
+            slot.priority.lift();
         }
         None => {
             let mut t = thread(State::Ready, false, None, false);

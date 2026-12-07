@@ -312,6 +312,9 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
         if from_user {
             crate::process::killed(unsafe { &mut *pointer });
         }
+        if vector == TIMER_VECTOR {
+            crate::task::charge();
+        }
         crate::task::switch(pointer)
     } else {
         pointer
@@ -458,8 +461,9 @@ fn send_ipi(destination: u32, command: u32) {
 }
 
 /// Wakes the idle CPUs so that they pick up a thread that has become runnable.
-pub fn wake_others() {
-    send_ipi(0, 0xC4000 | WAKE_VECTOR); // fixed, all excluding self
+/// Makes one CPU look for a better thread to run.
+pub fn reschedule(apic_id: u32) {
+    send_ipi(apic_id, 0x4000 | WAKE_VECTOR); // fixed
 }
 
 fn wait_us(microseconds: u64) {

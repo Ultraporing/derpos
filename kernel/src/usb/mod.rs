@@ -78,7 +78,8 @@ pub fn init() {
 /// Reads the USB keyboards and mice and submits what they reported to the input layer.
 pub fn poll_input() {
     let (keys, moves) = {
-        let mut usb = USB.lock();
+        // during a disk transfer the next look is soon enough: waiting here would slow the transfer down
+        let Some(mut usb) = USB.try_lock() else { return };
         if usb.keyboards.is_empty() && usb.mice.is_empty() {
             return;
         }

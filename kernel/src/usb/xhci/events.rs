@@ -4,16 +4,29 @@ use super::*;
 
 impl Controller {
     pub(super) fn handle_events(&mut self) {
+        for ring in 0..self.rings.len() {
+            self.drain(ring);
+        }
+    }
+
+    /// Tells the controller how far a ring has been read; bit 3 clears Event Handler Busy.
+    fn acknowledge(&self, ring: usize) {
+        let r = &self.rings[ring];
+        write64(r.registers + 0x18, (r.page.addr() + r.index as u64 * 16) | 8);
+    }
+
+    fn drain(&mut self, ring: usize) {
         let mut any = false;
         loop {
-            let at = self.event_index * 16;
-            let control = self.events.read32(at + 12);
-            if control & 1 != self.event_cycle {
+            let r = &self.rings[ring];
+            let at = r.index * 16;
+            let control = r.page.read32(at + 12);
+            if control & 1 != r.cycle {
                 break;
             }
             fence(Ordering::SeqCst);
-            let trb = self.events.read32(at) as u64 | (self.events.read32(at + 4) as u64) << 32;
-            let status = self.events.read32(at + 8);
+            let trb = r.page.read32(at) as u64 | (r.page.read32(at + 4) as u64) << 32;
+            let status = r.page.read32(at + 8);
             let (kind, slot, code) = (control >> 10 & 63, (control >> 24) as u8, (status >> 24) as u8);
             if kind == COMMAND_EVENT && trb == self.command_trb {
                 self.command_result = Some((code, slot));
@@ -34,15 +47,15 @@ impl Controller {
                 }
             }
             any = true;
-            self.event_index += 1;
-            if self.event_index == RING_TRBS {
-                self.event_index = 0;
-                self.event_cycle ^= 1;
+            let r = &mut self.rings[ring];
+            r.index += 1;
+            if r.index == RING_TRBS {
+                r.index = 0;
+                r.cycle ^= 1;
             }
         }
         if any {
-            // bit 3 clears Event Handler Busy
-            write64(self.runtime + 0x38, (self.events.addr() + self.event_index as u64 * 16) | 8);
+            self.acknowledge(ring);
         }
     }
 
@@ -53,7 +66,7 @@ impl Controller {
             let finished = done(self);
             if !finished && self.interrupt {
                 // an interrupt for events that were read before it arrived leaves the ring marked busy
-                write64(self.runtime + 0x38, (self.events.addr() + self.event_index as u64 * 16) | 8);
+                self.acknowledge(0);
             }
             finished
         })

@@ -58,7 +58,14 @@ impl Controller {
     }
 
     /// Queues a bulk or interrupt transfer. The buffer must not cross 64 KiB.
+    /// The completion is reported on the ring for what devices send by themselves (a key, a movement, a packet),
+    /// whose interrupt wakes the input thread. `transfer` is for what the caller waits for.
     pub fn submit(&mut self, device: usize, address: u8, buffer: u64, length: u32) -> Result<()> {
+        let ring = self.rings.len() as u32 - 1;
+        self.queue(ring, device, address, buffer, length)
+    }
+
+    fn queue(&mut self, target: u32, device: usize, address: u8, buffer: u64, length: u32) -> Result<()> {
         let index = dci(address);
         let d = &mut self.devices[device];
         let slot = d.slot;
@@ -68,7 +75,7 @@ impl Controller {
             return Err(Error::Failed);
         }
         let ring = e.ring.as_mut().ok_or(Error::Failed)?;
-        let trb = ring.push(buffer, length, NORMAL << 10 | ISP | IOC);
+        let trb = ring.push(buffer, length | target << 22, NORMAL << 10 | ISP | IOC);
         (e.data_trb, e.last_trb, e.length, e.residual) = (trb, trb, length, 0);
         (e.busy, e.submitted) = (true, true);
         write32(self.doorbells + 4 * slot as usize, index as u32);
@@ -100,7 +107,7 @@ impl Controller {
     }
 
     pub fn transfer(&mut self, device: usize, address: u8, buffer: u64, length: u32, ms: u64) -> Result<usize> {
-        self.submit(device, address, buffer, length)?;
+        self.queue(0, device, address, buffer, length)?;
         self.wait_endpoint(device, dci(address), ms)?;
         self.result(device, address)?.ok_or(Error::Failed)
     }

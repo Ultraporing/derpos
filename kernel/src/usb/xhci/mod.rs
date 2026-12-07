@@ -187,6 +187,13 @@ pub struct EndpointInfo {
     burst: u8,
 }
 
+struct EventRing {
+    page: Dma,
+    index: usize,
+    cycle: u32,
+    registers: usize, // of its interrupter
+}
+
 pub struct Controller {
     function: pci::Function,
     op: usize,
@@ -198,9 +205,8 @@ pub struct Controller {
     port_major: [u8; 256],
     dcbaa: Dma,
     command_ring: Ring,
-    events: Dma,
-    event_index: usize,
-    event_cycle: u32,
+    /// Ring 0: what a thread waits for. Ring 1, where there is a second message: what devices report by themselves.
+    rings: Vec<EventRing>,
     command_trb: u64,
     command_result: Option<(u8, u8)>,
     dead: bool,
