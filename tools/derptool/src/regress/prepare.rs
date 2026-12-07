@@ -81,4 +81,5 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     if !out.status.success() {
         fatal(&format!("mkdisk failed: {}", String::from_utf8_lossy(&out.stderr)));
     }
+    make_script_disk(root, tmp, work);
 }
