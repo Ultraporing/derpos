@@ -105,8 +105,28 @@ fn send(value: u8) -> bool {
     false
 }
 
+/// Changes the controller's configuration byte. The keyboard is held off so that the answer cannot be confused
+/// with a scancode.
+pub fn configure(change: impl FnOnce(u8) -> u8) -> bool {
+    if inb(0x64) == 0xFF || !command(0xAD) {
+        return false;
+    }
+    keyboard::poll();
+    let mut done = false;
+    if command(0x20) && wait_status(1, 1, 100) {
+        let config = inb(0x60);
+        done = command(0x60) && data(change(config));
+    }
+    command(0xAE);
+    done
+}
+
 /// Opens the second port and turns on reporting. False without a PS/2 mouse.
 pub fn enable() -> bool {
+    crate::input::exclusive(enable_port)
+}
+
+fn enable_port() -> bool {
     {
         let mut m = MOUSE.lock();
         m.enabled = false;
@@ -115,17 +135,8 @@ pub fn enable() -> bool {
     if inb(0x64) == 0xFF || !command(0xA8) {
         return false;
     }
-    // Configuration byte: second port clock on, its interrupt off. The keyboard
-    // is held off so that the answer cannot be confused with a scancode.
-    command(0xAD);
-    keyboard::poll();
-    if command(0x20) && wait_status(1, 1, 100) {
-        let config = inb(0x60);
-        if command(0x60) {
-            data(config & !0x22);
-        }
-    }
-    command(0xAE);
+    // second port clock on
+    configure(|config| config & !0x20);
     let ok = send(0xF6) && send(0xF4); // defaults, enable reporting
     MOUSE.lock().enabled = ok;
     ok
@@ -134,7 +145,6 @@ pub fn enable() -> bool {
 pub fn disable() {
     let was_enabled = core::mem::replace(&mut MOUSE.lock().enabled, false);
     if was_enabled {
-        send(0xF5);
-        keyboard::poll();
+        crate::input::exclusive(|| send(0xF5));
     }
 }

@@ -4,6 +4,9 @@
 //! spinning: it sleeps until the handler wakes it, or until a timer tick passes (the fallback when an interrupt
 //! gets lost, and the only way before the scheduler runs).
 
+mod isa;
+pub use isa::route as route_isa;
+
 use crate::task;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 

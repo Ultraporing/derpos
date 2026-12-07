@@ -149,8 +149,8 @@ id Software's released Doom runs on DerpOS as a program you build yourself; brin
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or
   replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
-  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); no thread priorities; one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
-  be cancelled; the file browser ignores input while it runs; devices are polled
+  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
+  be cancelled; the file browser ignores input while it runs
 - No USB hubs, hot plug or key repeat
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - The kernel occupies the low addresses of every address space; ACPI tables are read, but the

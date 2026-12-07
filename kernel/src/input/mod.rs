@@ -25,10 +25,36 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 static MOUSE_WANTED: AtomicBool = AtomicBool::new(false);
 static POLLING: AtomicBool = AtomicBool::new(false);
 
+/// Keyboard, mouse and serial port tell the input thread that they have something; without an IOAPIC the tick does.
+fn route_interrupts() {
+    let wake: crate::irq::Handler = |_| {
+        crate::task::wake(crate::task::INPUT_KEY);
+        true
+    };
+    if crate::keyboard::enable_interrupts() {
+        crate::irq::route_isa(1, wake, 0);
+        crate::irq::route_isa(12, wake, 0);
+    }
+    if crate::irq::route_isa(4, wake, 0).is_some() {
+        crate::serial::enable_interrupt();
+    }
+}
+
+/// Runs `job`, which talks to a device itself, while nobody else reads the devices.
+pub fn exclusive<R>(job: impl FnOnce() -> R) -> R {
+    while POLLING.swap(true, Ordering::Acquire) {
+        crate::task::yield_now();
+    }
+    let result = job();
+    POLLING.store(false, Ordering::Release);
+    result
+}
+
 /// Registers the kernel's own hooks and starts the input thread. Once, at boot.
 pub fn init() {
     builtin::register_all();
-    // parked until a device interrupt wakes it; the tick serves the devices that have none yet (PS/2, serial)
+    route_interrupts();
+    // parked until a device interrupt wakes it; the tick covers a lost one and devices without
     crate::task::spawn(|| {
         loop {
             poll();
