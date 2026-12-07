@@ -126,7 +126,7 @@ pub fn get() -> Settings {
     Settings {
         layout: keymap::current(),
         layouts: keymap::enabled_mask(),
-        layout_order: keymap::order(),
+        layout_order: keymap::chosen_order(),
         shortcut: keymap::shortcut(),
         zone: clock::local::zone_index(),
         rtc_local: clock::local::rtc_is_local(),

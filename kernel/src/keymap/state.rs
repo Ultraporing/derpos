@@ -76,6 +76,11 @@ pub fn set_enabled_mask(mask: u32) {
 /// `order()` joins the two, so a layout enabled by `kbd enable` is simply appended.
 static ORDER: Lock<[u8; 32]> = Lock::new([0xFF; 32]);
 
+/// Only what the user ordered himself (empty: the order of the table).
+pub fn chosen_order() -> Vec<usize> {
+    ORDER.lock().iter().map(|&b| b as usize).filter(|&n| n < layouts().len()).collect()
+}
+
 /// The enabled layouts in switching order: the chosen order first, enabled layouts without a place after them in
 /// the order of the table.
 pub fn order() -> Vec<usize> {

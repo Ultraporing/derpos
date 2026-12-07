@@ -141,7 +141,7 @@ impl Keyboard {
 
     fn order_codes(&self) -> Vec<&'static str> {
         let layouts = keymap::layouts();
-        settings::get().layout_order.iter().filter_map(|&n| layouts.get(n)).map(|l| l.code).collect()
+        keymap::order().iter().filter_map(|&n| layouts.get(n)).map(|l| l.code).collect()
     }
 }
 
@@ -249,7 +249,7 @@ impl Page for Keyboard {
     fn sync(&mut self) {
         let s = settings::get();
         self.shortcut.selected = SHORTCUTS.iter().position(|x| x.1 == s.shortcut).unwrap_or(0);
-        self.order = s.layout_order;
+        self.order = keymap::order();
         let group = self.group_of(s.layout);
         self.languages.selected = Some(group);
         self.fill_variants(group, Some(s.layout));
@@ -282,7 +282,7 @@ impl Page for Keyboard {
 impl Keyboard {
     /// The enabled list and the buttons follow `order`.
     fn sync_lists(&mut self) {
-        self.order = settings::get().layout_order;
+        self.order = keymap::order();
         self.fill_enabled();
         self.buttons();
     }
