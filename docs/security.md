@@ -25,7 +25,7 @@ the guest systems. The hardening therefore has two halves:
 - **Keep strangers out of DerpOS**: no network service listens by default; nothing runs automatically from a
   foreign disk (no autorun, no execution of programs found on a volume unless the user starts them); Secure
   Boot with a signed image where available; a session in DerpOS is protected by its own login, and mounting a
-  foreign volume, mounting it with `-w`, and running programs need that session (planned, see below).
+  foreign volume, mounting it with `-w`, and running programs need that session (the optional login, see below).
 - **Respect what the guest protects**: encrypted volumes (BitLocker, LUKS, FileVault) are not bypassed, they are
   opened only with the key from the user; when the guest's own rules are known, a session acts as one guest user
   (uid/gid or SID, mode bits and ACLs) after that user has proven themselves with the guest's own credentials.
