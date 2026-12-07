@@ -6,6 +6,10 @@ license = "GPL-2.0-or-later"
 
 [dependencies]
 
+[features]
+# No writes to any disk or to the hardware clock: for trying DerpOS on a machine with real data.
+readonly = []
+
 [profile.release]
 panic = "abort"
 lto = true

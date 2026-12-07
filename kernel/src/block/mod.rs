@@ -1,5 +1,8 @@
 //! Block device interface. Drivers register devices here.
 
+#[cfg(feature = "readonly")]
+mod readonly;
+
 use crate::sync::Lock;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -23,6 +26,8 @@ pub trait BlockDevice: Send + Sync {
 static DEVICES: Lock<Vec<Arc<dyn BlockDevice>>> = Lock::new(Vec::new());
 
 pub fn register(device: Arc<dyn BlockDevice>) {
+    #[cfg(feature = "readonly")]
+    let device = readonly::wrap(device);
     let device = crate::cache::wrap(device);
     DEVICES.lock().push(device);
 }
