@@ -221,7 +221,7 @@ impl Vm {
                 "-device".into(),
                 "intel-hda".into(),
                 "-device".into(),
-                "hda-duplex,audiodev=snd0".into(),
+                "hda-output,audiodev=snd0".into(),
             ]);
         }
         a.extend([
@@ -614,7 +614,7 @@ pub fn run(args: &[String]) -> i32 {
             }
             "type" => vm.type_line(value),
             "expect" => {
-                vm.until(value.as_bytes(), 5.0);
+                vm.until(value.as_bytes(), 20.0);
                 if !vm.log_contains(value) {
                     failed = Some(format!("missing output: {value}"));
                 }

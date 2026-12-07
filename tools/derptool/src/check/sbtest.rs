@@ -3,8 +3,8 @@
 //!     derptool sbtest <unsigned BOOTX64.EFI> <empty work dir>
 //!
 //! Generates throwaway keys in the work dir (keep it outside the repository) and enrolls them into a QEMU variable
-//! store file only. Needs openssl and virt-fw-vars (Python package virt-firmware). Environment: QEMU_DIR, PORT,
-//! OPENSSL, VIRT_FW_VARS. Everything runs headless.
+//! store file only. Needs openssl (key generation); the variable store is edited by check/varstore.rs.
+//! Environment: QEMU_DIR, PORT, OPENSSL. Everything runs headless.
 
 use super::sign;
 use std::io::{Read, Write};
@@ -94,7 +94,10 @@ impl Ctx {
             .arg("-chardev")
             .arg(format!("socket,id=s0,host=127.0.0.1,port={},server=on,wait=off,logfile={log}", self.port))
             .args(["-serial", "chardev:s0", "-drive"])
-            .arg(format!("if=pflash,format=raw,unit=0,readonly=on,file={}", self.qemu.join("share").join(code).display()))
+            .arg(format!(
+                "if=pflash,format=raw,unit=0,readonly=on,file={}",
+                self.qemu.join("share").join(code).display()
+            ))
             .arg("-drive")
             .arg(format!("if=pflash,format=raw,unit=1,file={vars}"))
             .arg("-drive")
@@ -163,7 +166,7 @@ fn go(efi: &str, work: &str) -> R<bool> {
     let work = std::path::absolute(work).map_err(|e| e.to_string())?;
     let qemu = PathBuf::from(env("QEMU_DIR", r"F:\qemu"));
     let port: u16 = env("PORT", "45881").parse().map_err(|_| "bad PORT")?;
-    let (openssl, virt_fw_vars) = (env("OPENSSL", "openssl"), env("VIRT_FW_VARS", "virt-fw-vars"));
+    let openssl = env("OPENSSL", "openssl");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     if std::fs::read_dir(&work).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} is not empty", work.display()));
@@ -171,17 +174,36 @@ fn go(efi: &str, work: &str) -> R<bool> {
     let mut c = Ctx { work, qemu, port, failures: vec![] };
     let p = |c: &Ctx, n: &str| c.path(n).to_string_lossy().into_owned();
     for key in ["PK", "KEK", "db", "other"] {
-        run_cmd(&openssl, &[
-            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "30",
-            "-subj", &format!("/CN=DerpOS test {key}/"), "-keyout", &p(&c, &format!("{key}.key")), "-out", &p(&c, &format!("{key}.pem")),
-        ])?;
+        run_cmd(
+            &openssl,
+            &[
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-sha256",
+                "-days",
+                "30",
+                "-subj",
+                &format!("/CN=DerpOS test {key}/"),
+                "-keyout",
+                &p(&c, &format!("{key}.key")),
+                "-out",
+                &p(&c, &format!("{key}.pem")),
+            ],
+        )?;
     }
     let empty = c.qemu.join("share").join("edk2-i386-vars.fd");
     let enrolled = c.path("enrolled.vars.fd");
-    run_cmd(&virt_fw_vars, &[
-        "-i", &empty.to_string_lossy(), "-o", &enrolled.to_string_lossy(),
-        "--set-pk", GUID, &p(&c, "PK.pem"), "--add-kek", GUID, &p(&c, "KEK.pem"), "--add-db", GUID, &p(&c, "db.pem"), "--secure-boot",
-    ])?;
+    super::varstore::enroll(
+        &empty.to_string_lossy(),
+        &enrolled.to_string_lossy(),
+        GUID,
+        &p(&c, "PK.pem"),
+        &p(&c, "KEK.pem"),
+        &p(&c, "db.pem"),
+    )?;
 
     let efi_s = efi.to_string_lossy().into_owned();
     for (key, target) in [("db", "signed.efi"), ("other", "otherkey.efi")] {
@@ -199,11 +221,14 @@ fn go(efi: &str, work: &str) -> R<bool> {
     std::fs::write(c.path("tampered.efi"), &image).map_err(|e| e.to_string())?;
 
     let (signed, plain) = (c.path("signed.efi"), c.path("signed.efi"));
-    let (o, exited) = c.boot("signed", &signed, &enrolled, true, &["secureboot", "cpus", "reboot", "secureboot", "shutdown"])?;
+    let (o, exited) =
+        c.boot("signed", &signed, &enrolled, true, &["secureboot", "cpus", "reboot", "secureboot", "shutdown"])?;
     c.check("signed image boots with Secure Boot", o.contains("Secure Boot: enabled") && o.contains("CPU 3:"));
     c.check("reboot comes back up", count(&o, " (x86-64, UEFI, Rust) ") == 2 && count(&o, "derp> secureboot") == 2);
     c.check("shutdown powers the machine off", exited);
-    for (name, file) in [("unsigned", efi.clone()), ("tampered", c.path("tampered.efi")), ("otherkey", c.path("otherkey.efi"))] {
+    for (name, file) in
+        [("unsigned", efi.clone()), ("tampered", c.path("tampered.efi")), ("otherkey", c.path("otherkey.efi"))]
+    {
         let (o, _) = c.boot(name, &file, &enrolled, true, &[])?;
         c.check(
             &format!("{name} image is refused"),
@@ -213,7 +238,10 @@ fn go(efi: &str, work: &str) -> R<bool> {
     let (o, _) = c.boot("setupmode", &efi, &empty, true, &["secureboot"])?;
     c.check("unsigned image boots in setup mode", o.contains("Secure Boot: disabled (setup mode"));
     let (o, exited) = c.boot("plain", &plain, &empty, false, &["secureboot", "shutdown"])?;
-    c.check("signed image boots on firmware without Secure Boot", o.contains("derp> secureboot\nSecure Boot: ") && exited);
+    c.check(
+        "signed image boots on firmware without Secure Boot",
+        o.contains("derp> secureboot\nSecure Boot: ") && exited,
+    );
 
     println!("{} {}", if c.failures.is_empty() { "all passed" } else { "FAILURES:" }, c.failures.join(", "));
     Ok(!c.failures.is_empty())

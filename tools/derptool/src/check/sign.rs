@@ -113,7 +113,7 @@ fn base64(text: &str) -> R<Vec<u8>> {
     Ok(out)
 }
 
-fn pem(path: &str, kinds: &[&str]) -> R<(String, Vec<u8>)> {
+pub fn pem(path: &str, kinds: &[&str]) -> R<(String, Vec<u8>)> {
     let raw = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let text = String::from_utf8_lossy(&raw);
     for kind in kinds {
@@ -284,7 +284,13 @@ fn signature_block(digest: &[u8; 32], key: &Key, cert: &[u8], issuer: &[u8], ser
         &rsa_alg(),
         &octets(&signature),
     ]);
-    let signed = seq(&[&one, &der(0x31, &[&sha256_alg()]), &seq(&[&spc_indirect, &der(0xA0, &[&content])]), &der(0xA0, &[cert]), &der(0x31, &[&signer])]);
+    let signed = seq(&[
+        &one,
+        &der(0x31, &[&sha256_alg()]),
+        &seq(&[&spc_indirect, &der(0xA0, &[&content])]),
+        &der(0xA0, &[cert]),
+        &der(0x31, &[&signer]),
+    ]);
     Ok(seq(&[&oid("1.2.840.113549.1.7.2"), &der(0xA0, &[&signed])]))
 }
 

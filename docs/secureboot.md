@@ -7,8 +7,7 @@ real PC.**
 ## What DerpOS provides
 - The kernel is one UEFI application and loads no further code from disk, so one
   signature covers all of it.
-- `tools/sign_efi.py` signs it (Authenticode, SHA-256, RSA; Python standard library
-  only). `kernel\build.bat` signs automatically when `SB_KEY` and `SB_CERT` are set.
+- `derptool sign-efi` (`tools/derptool`, Rust, std only) signs it (Authenticode, SHA-256, RSA). `kernel\build.bat` signs automatically when `SB_KEY` and `SB_CERT` are set.
 - An `.sbat` section (`derpos,1`), which shim requires. Raise the generation number in
   `kernel/src/secureboot.rs` only to revoke older builds after a security fix.
 - The boot screen and the `secureboot` command show the firmware's `SecureBoot` and
@@ -30,20 +29,16 @@ OpenSSL that comes with Git:
     set SB_CERT=D:\keys\db.pem
     kernel\build.bat
 
-`-nodes` leaves the key unencrypted, which `sign_efi.py` needs. Whoever obtains it can sign
+`-nodes` leaves the key unencrypted, which `derptool sign-efi` needs. Whoever obtains it can sign
 code that every PC trusting `derpos.cer` will start: keep it offline or on an encrypted
-drive. `sign_efi.py` is not hardened against timing attacks and adds no timestamp.
+drive. `derptool sign-efi` is not hardened against timing attacks and adds no timestamp.
 
 ## Test in QEMU
-    python -m venv <dir>
-    <dir>\Scripts\pip install virt-firmware
-    set VIRT_FW_VARS=<dir>\Scripts\virt-fw-vars.exe
-    python -I tools\sbtest.py kernel\target\x86_64-unknown-uefi\release\derpos.efi <empty work dir outside the repository>
+    cargo build --release --manifest-path tools\derptool\Cargo.toml
+    tools\derptool\target\release\derptool sbtest kernel\target\x86_64-unknown-uefi\release\derpos.efi <empty work dir outside the repository>
 
-The script needs `openssl`. From cmd or PowerShell Git's copy is usually not on `PATH`;
-then name it, for example `set OPENSSL=C:\Program Files\Git\usr\bin\openssl.exe`. On Windows with Python 3.15 the install failed while
-building the `crypt_r` dependency; `pip install cryptography pefile` followed by
-`pip install --no-deps virt-firmware` worked (Python 3.14).
+The test needs `openssl` and edits the variable store itself (`derptool varstore <vars.fd>` lists one). From cmd or PowerShell Git's copy is usually not on `PATH`;
+then name it, for example `set OPENSSL=C:\Program Files\Git\usr\bin\openssl.exe`.
 
 It creates throwaway PK, KEK and db keys, writes them into a copy of the QEMU variable
 store and checks: signed image boots; `reboot` and `shutdown` work; unsigned, tampered and

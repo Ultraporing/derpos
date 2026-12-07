@@ -102,7 +102,7 @@ Out of scope for now: physical attacks, side channels between processes on one C
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
-  damaged structures instead of trusting sizes, counts and offsets. Tools: `tools/fuzz.py` damages images at
+  damaged structures instead of trusting sizes, counts and offsets. Tools: `derptool fuzz` damages images at
   random and checks that mounting and walking never panics.
 - **TLS**: certificate chains are verified against built-in roots (`tls.rs`, `crypto/`); the crypto code has self
   tests with known vectors (`crypto/selftest.rs`).

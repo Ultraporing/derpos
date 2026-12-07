@@ -3,13 +3,12 @@ name: run-derpos
 description: Build, run, boot, drive, test and screenshot DerpOS (the Rust UEFI kernel) in headless QEMU.
 ---
 
-DerpOS is a UEFI kernel; it only runs in a machine. `driver.py` (next to this
-file) boots it headless in QEMU and types commands over the serial port, sends
+DerpOS is a UEFI kernel; it only runs in a machine. `derptool drive` (`tools/derptool/src/driver.rs`) boots it headless in QEMU and types commands over the serial port, sends
 keys and mouse movement through the QEMU monitor and saves PNG screenshots.
 Paths below are relative to the repository root.
 
 ## Prerequisites (Windows, as verified)
-rustup with `rustup target add x86_64-unknown-uefi`, Python 3, QEMU in `F:\qemu`
+rustup with `rustup target add x86_64-unknown-uefi`, QEMU in `F:\qemu`
 (override with the `QEMU`, `OVMF_CODE`, `OVMF_VARS` variables). CI runs the same
 driver on Ubuntu with the `qemu-system-x86` and `ovmf` packages.
 
@@ -17,15 +16,16 @@ driver on Ubuntu with the `qemu-system-x86` and `ovmf` packages.
     cmd //c '.\build.bat'
 
 ## Run and drive
-    python -I .claude/skills/run-derpos/driver.py --work <empty dir> \
+    cargo build --release --manifest-path tools/derptool/Cargo.toml
+    tools/derptool/target/release/derptool drive --work <empty dir> \
       'cmd:cpus' 'cmd:mount d0p1' 'cmd:ls' 'shot:terminal' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo done'
 
 Screenshots land in `<dir>` (or `--shots`). `--disk <raw image>` attaches a copy of
 your own disk; the default one has a FAT32 and an empty Linux partition. All
-steps are listed at the top of `driver.py`. Look at the screenshots you take.
+steps are listed at the top of `driver.rs`. Look at the screenshots you take.
 
 ## Tests
-    python -I tools/regress.py - - [linuxwin.img]   # build-rs, .regress/<branch>, free ports
+    tools/derptool/target/release/derptool regress - - [linuxwin.img]   # parallel groups; --list, --only <group>, --jobs N
 
 ## Gotchas
 - `mouse_move` is relative and the pointer starts in the middle of the screen;

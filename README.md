@@ -24,7 +24,7 @@ More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
 - [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none`
-- Test tools: Python 3
+- Test tools: derptool (Rust, std only; `cargo build --release --manifest-path tools/derptool/Cargo.toml`)
 
 An earlier C version of the kernel is kept under the tag `c-reference`.
 
@@ -33,7 +33,7 @@ An earlier C version of the kernel is kept under the tag `c-reference`.
 
 To attach a test disk (FAT32 and an empty Linux partition):
 
-    python -I tools\mkdisk.py disk.img
+    tools/derptool/target/release/derptool mkdisk disk.img
     kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
 Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
@@ -53,7 +53,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
-- Sound: Intel HD Audio driver (QEMU's `hda-duplex`); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
+- Sound: Intel HD Audio driver (QEMU's `hda-output` (also `hda-duplex`)); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
 - Network: drivers for the e1000 card QEMU emulates and for virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, stop and wait), a DHCP
   client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`, `https <[name@]host[:port]> [path]`, `trust [file]`, `fetch <url> [file]`.
   In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
@@ -133,13 +133,13 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   not yet tried on a real PC
 
 ## Testing
-    python -I tools\regress.py [build dir] [work dir] [linuxwin.img]   (defaults: build-rs, .regress/<branch>; - keeps a default)
+    derptool regress [build dir] [work dir] [linuxwin.img]   (defaults: build-rs, .regress/<branch>; - keeps a default)
 
 Boots headless in QEMU and checks the shell, timer, selftest, DerpFS and FAT32 on AHCI, NVMe and
 USB. The optional image is a disk with an NTFS and an ext4 partition created by
 real Windows/Linux tools; it is not part of the repository.
 
-Secure Boot has its own test, `tools/sbtest.py`; see
+Secure Boot has its own test, `derptool sbtest`; see
 [docs/secureboot.md](docs/secureboot.md).
 
 ## License
@@ -150,7 +150,7 @@ data has its own license, see below.
 ## Font
 The console and desktop use GNU Unifont 18.0.02 (Basic Multilingual Plane) under the SIL
 Open Font License 1.1, see `kernel/src/unifont-LICENSE.txt`. `kernel/src/unifont.bin` is
-generated with `tools/mkunifont.py`.
+generated with `derptool mkunifont`.
 
 ## Continuous integration
 

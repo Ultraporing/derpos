@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [development, master] # topic branches are tested locally (tools/regress.py) before they are pushed
+    branches: [development, master] # topic branches are tested locally (derptool regress) before they are pushed
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,20 +58,24 @@ jobs:
           echo "::notice title=mach-o::$(otool -l syscall | awk '$1=="cmd"{printf "%s ", $2}')"
   boot-test:
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Install QEMU and UEFI firmware
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
       - name: Build and boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
-          python3 -I -m http.server 8099 --bind 127.0.0.1 --directory "$RUNNER_TEMP/www" > /dev/null 2>&1 &
+          "$DT" serve "$RUNNER_TEMP/www" 8099 > /dev/null 2>&1 &
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
           (cd user && rustup target add x86_64-unknown-none && cargo build --release)
           (cd user-std && rustup target add x86_64-unknown-linux-musl && cargo build --release)
           (cd user-win && rustup target add x86_64-pc-windows-msvc && cargo build --release)
-          python3 -I tools/mkdisk.py "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe
-          python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
+          "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:56 of 56 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
             'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' 'cmd:sound' 'expect:HDA codec' 'cmd:beep 1000 300' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'cmd:mount d0p1 -w' 'cmd:write MixedCase.txt one' 'cmd:mkdir Dokumente_und_Bilder' 'cmd:write Dokumente_und_Bilder/Datei_äöü_€.txt two' 'cmd:write a_really_long_file_name_number_two.document three' 'cmd:cp -r Dokumente_und_Bilder Copy_of_the_folder' 'cmd:write tmp_to_remove_with_a_long_name.txt x' 'cmd:rm tmp_to_remove_with_a_long_name.txt' 'cmd:umount' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
@@ -96,15 +100,19 @@ jobs:
   # DerpOS writes to NTFS; the ntfs-3g tools check the result.
   ntfs-write:
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Install QEMU, firmware and NTFS tools
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf ntfs-3g
       - name: Overwrite a file on NTFS
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
           cd "$RUNNER_TEMP"
-          python3 -I -c 'open("old","wb").write(b"old content\n" * 5000); open("new","wb").write(b"NEW CONTENT\n" * 5000); open("short","wb").write(b"short\n" * 500); open("long","wb").write(b"L" * 61000); open("huge","wb").write(bytes(range(256)) * 2000); open("small","wb").write(b"tiny file" + bytes([10]))'
+          "$DT" fixture ntfs-files .
           truncate -s 64M fs.img
           mkntfs -F -Q -q -s 512 -p 2048 -H 255 -S 63 fs.img
           ntfscp fs.img old target.bin
@@ -123,13 +131,13 @@ jobs:
           sudo mount -t ntfs-3g -o loop fs.img mnt
           sudo sh -c 'for i in $(seq 1 320); do : > mnt/pad_$i; done; rm mnt/pad_*'
           sudo umount mnt
-          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
+          "$DT" mbrwrap fs.img disk.img
           # enough new files to split directory indexes: a folder that had only a root in its file record, and the volume's root
           steps=()
           for i in $(seq 1 200); do steps+=("cmd:cp small.bin newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
           for i in $(seq 1 80); do steps+=("cmd:cp small.bin root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
           # the driver works on a copy of the disk, which it leaves in its work directory
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:mkdir newdir' 'cmd:cp small.bin newdir/inside.txt' 'cmd:mkdir tmpdir' 'cmd:rm tmpdir' "${steps[@]}" 'cmd:umount'
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
           ntfscat after.img target.bin | cmp - new
@@ -156,8 +164,8 @@ jobs:
           n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 80
           for i in 1 100 200; do ntfscat after.img "newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt" | cmp - small; done
           for i in 1 40 80; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
-          python3 -I "$GITHUB_WORKSPACE/tools/ntfs_check.py" after.img 0 newdir inside.txt
-          python3 -I "$GITHUB_WORKSPACE/tools/ntfs_check.py" after.img 0 "" reused.txt newdir
+          "$DT" ntfs-check after.img 0 newdir inside.txt
+          "$DT" ntfs-check after.img 0 "" reused.txt newdir
           ntfsfix --no-action after.img
           qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
       - uses: actions/upload-artifact@v7
@@ -169,8 +177,12 @@ jobs:
   # DerpOS reads XFS made by mkfs.xfs: small and fragmented files, big directories.
   xfs-read:
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Install QEMU, firmware and XFS tools
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xfsprogs
       - name: Read files and directories from XFS
@@ -182,26 +194,7 @@ jobs:
           mkdir mnt
           sudo mount -o loop fs.img mnt
           sudo chown "$USER" mnt
-          python3 -I - <<'EOF'
-          import os
-          m = "mnt/"
-          open(m + "small.txt", "wb").write(b"tiny xfs file")
-          open(m + "medium.bin", "wb").write(bytes(range(256)) * 300)
-          # two files written in turns: many extents, so the extent tree is a B+tree
-          a, b = open(m + "frag_a.bin", "wb"), open(m + "frag_b.bin", "wb")
-          for i in range(400):
-              a.write(bytes([i % 251]) * 4096); a.flush(); os.fsync(a.fileno())
-              b.write(bytes([i % 241]) * 4096); b.flush(); os.fsync(b.fileno())
-          a.close(); b.close()
-          os.mkdir(m + "few"); os.mkdir(m + "many"); os.mkdir(m + "huge")
-          for i in range(5):
-              open(m + "few/f%d" % i, "wb").write(b"x")
-          for i in range(300):
-              open(m + "many/file_with_a_rather_long_name_%05d" % i, "wb").write(b"y")
-          for i in range(3000):
-              open(m + "huge/file_with_a_rather_long_name_%05d" % i, "wb").write(b"z")
-          os.symlink("small.txt", m + "link")
-          EOF
+          "$DT" fixture xfs-read mnt
           sync
           sudo umount mnt
           xfs_repair -n fs.img
@@ -212,14 +205,18 @@ jobs:
           fa=$(sha256sum mnt/frag_a.bin | cut -d' ' -f1)
           fb=$(sha256sum mnt/frag_b.bin | cut -d' ' -f1)
           sudo umount mnt
-          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
 
   # DerpOS overwrites files on XFS made by mkfs.xfs; Linux checks the result with xfs_repair and compares the files.
   xfs-write:
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Install QEMU, firmware and XFS tools
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xfsprogs
       - name: Overwrite files on XFS
@@ -231,23 +228,12 @@ jobs:
           mkdir mnt
           sudo mount -o loop fs.img mnt
           sudo chown "$USER" mnt
-          python3 -I - <<'EOF'
-          m = "mnt/"
-          old = b"old content\n" * 3300          # 39600 bytes, 10 blocks
-          open(m + "target.bin", "wb").write(old)
-          open(m + "shrink.bin", "wb").write(old)
-          open(m + "regrow.bin", "wb").write(b"r" * 20000)
-          open(m + "toobig.bin", "wb").write(b"b" * 100000)
-          open(m + "tiny.txt", "wb").write(b"tiny")
-          open(m + "new.bin", "wb").write(b"NEW CONTENT\n" * 3300)
-          open(m + "short.bin", "wb").write(b"short\n" * 800)
-          open(m + "mid.bin", "wb").write(b"m" * 14000)
-          EOF
+          "$DT" fixture xfs-write mnt
           sync
           sudo umount mnt
           xfs_repair -n fs.img
-          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
             'cmd:cp new.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp mid.bin regrow.bin' \
             'cmd:cp toobig.bin tiny.txt' 'expect:does not fit' \
@@ -256,24 +242,18 @@ jobs:
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
           xfs_repair -n after.img
           sudo mount -o loop,ro after.img mnt
-          python3 -I - <<'EOF'
-          m = "mnt/"
-          def read(n): return open(m + n, "rb").read()
-          assert read("target.bin") == b"NEW CONTENT\n" * 3300, "target"
-          assert read("shrink.bin") == b"short\n" * 800, "shrink"
-          assert read("regrow.bin") == b"m" * 14000, "regrow"
-          assert read("tiny.txt") == b"tiny", "tiny stays"
-          assert read("toobig.bin") == b"b" * 100000, "toobig stays"
-          assert read("new.bin") == b"NEW CONTENT\n" * 3300 and read("short.bin") == b"short\n" * 800
-          print("XFS overwrite ok")
-          EOF
+          "$DT" verify xfs-verify mnt
           sudo umount mnt
 
   # DerpOS reads btrfs made by mkfs.btrfs: compressed files, big directories, a subvolume.
   btrfs-read:
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Install QEMU, firmware and btrfs tools
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf btrfs-progs
       - name: Read files and directories from btrfs
@@ -287,41 +267,13 @@ jobs:
           sudo chown "$USER" mnt
           sudo btrfs subvolume create mnt/sub
           sudo chown "$USER" mnt/sub
-          python3 -I - <<'EOF'
-          import os
-          m = "mnt/"
-          open(m + "small.txt", "wb").write(b"tiny btrfs file")
-          open(m + "medium.bin", "wb").write(bytes(range(256)) * 300)
-          open(m + "text.txt", "wb").write(b"compressible line of text " * 40000)
-          open(m + "sub/inside.txt", "wb").write(b"inside the subvolume")
-          a, b = open(m + "frag_a.bin", "wb"), open(m + "frag_b.bin", "wb")
-          for i in range(200):
-              a.write(os.urandom(4096)); a.flush(); os.fsync(a.fileno())
-              b.write(os.urandom(4096)); b.flush(); os.fsync(b.fileno())
-          a.close(); b.close()
-          os.mkdir(m + "many")
-          for i in range(2000):
-              open(m + "many/file_with_a_rather_long_name_%05d" % i, "wb").write(b"y")
-          os.symlink("small.txt", m + "link")
-          EOF
+          "$DT" fixture btrfs-plain mnt
           # the same volume again with zstd, as Fedora and others mount it
           sudo mount -o remount,compress=zstd mnt
-          python3 -I - <<'EOF'
-          import random
-          random.seed(3)
-          words = ["derp", "kernel", "block", "extent", "zstd", "btrfs", "file", "tree", "node", "leaf"]
-          open("mnt/zstd_text.txt", "wb").write(" ".join(random.choice(words) + str(random.randrange(30)) for _ in range(150000)).encode())
-          open("mnt/zstd_small.txt", "wb").write(b"a small file " * 20)
-          EOF
+          "$DT" fixture btrfs-zstd mnt
           # and with LZO
           sudo mount -o remount,compress=lzo mnt
-          python3 -I - <<'EOF'
-          import random
-          random.seed(5)
-          words = ["lzo", "derp", "sector", "page", "extent", "tree", "inode", "leaf", "name", "key"]
-          open("mnt/lzo_text.txt", "wb").write(" ".join(random.choice(words) + str(random.randrange(30)) for _ in range(120000)).encode())
-          open("mnt/lzo_small.txt", "wb").write(b"a small lzo file " * 20)
-          EOF
+          "$DT" fixture btrfs-lzo mnt
           sync
           sudo umount mnt
           btrfs check --readonly fs.img
@@ -336,14 +288,18 @@ jobs:
           lt=$(sha256sum mnt/lzo_text.txt | cut -d' ' -f1)
           ls=$(sha256sum mnt/lzo_small.txt | cut -d' ' -f1)
           sudo umount mnt
-          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img             "cmd:mount d0p1" "expect:(btrfs) read-only" "cmd:sha256 /zstd_text.txt" "expect:$zt" "cmd:sha256 /zstd_small.txt" "expect:$zs" "cmd:sha256 /lzo_text.txt" "expect:$lt" "cmd:sha256 /lzo_small.txt" "expect:$ls" 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img             "cmd:mount d0p1" "expect:(btrfs) read-only" "cmd:sha256 /zstd_text.txt" "expect:$zt" "cmd:sha256 /zstd_small.txt" "expect:$zs" "cmd:sha256 /lzo_text.txt" "expect:$lt" "cmd:sha256 /lzo_small.txt" "expect:$ls" 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
 
   # DerpOS reads HFS+ made by mkfs.hfsplus: small and fragmented files, big directories.
   hfsplus-read:
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Install QEMU, firmware and HFS+ tools
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf hfsprogs
       - name: Read files and directories from HFS+
@@ -356,22 +312,7 @@ jobs:
           sudo modprobe hfsplus || true
           sudo mount -t hfsplus -o loop,rw,force fs.img mnt
           sudo chown "$USER" mnt
-          python3 -I - <<'EOF'
-          import os
-          m = "mnt/"
-          open(m + "small.txt", "wb").write(b"tiny hfs+ file")
-          open(m + "medium.bin", "wb").write(bytes(range(256)) * 300)
-          a, b = open(m + "frag_a.bin", "wb"), open(m + "frag_b.bin", "wb")
-          for i in range(300):
-              a.write(bytes([i % 251]) * 4096); a.flush(); os.fsync(a.fileno())
-              b.write(bytes([i % 241]) * 4096); b.flush(); os.fsync(b.fileno())
-          a.close(); b.close()
-          os.mkdir(m + "few"); os.mkdir(m + "many")
-          for i in range(5):
-              open(m + "few/f%d" % i, "wb").write(b"x")
-          for i in range(1500):
-              open(m + "many/file_with_a_rather_long_name_%05d" % i, "wb").write(b"y")
-          EOF
+          "$DT" fixture hfsplus-read mnt
           sync
           sudo umount mnt
           fsck.hfsplus -f fs.img || true
@@ -381,8 +322,8 @@ jobs:
           fa=$(sha256sum mnt/frag_a.bin | cut -d' ' -f1)
           fb=$(sha256sum mnt/frag_b.bin | cut -d' ' -f1)
           sudo umount mnt
-          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" fs.img disk.img
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
             'cmd:mount d0p1' 'expect:(HFS+) read-only' 'cmd:ls /' 'expect:frag_a.bin' \
             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium" \
             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb" \
@@ -391,8 +332,12 @@ jobs:
   # A real Linux program, Alpine's static busybox, runs on DerpOS.
   busybox:
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Install QEMU and firmware
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf
       - name: Run busybox applets
@@ -404,9 +349,9 @@ jobs:
           curl -fsS -O "$base/$name"
           mkdir pkg && tar -xzf "$name" -C pkg 2>/dev/null
           printf 'one\ntwo\nthree\n' > list.txt
-          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" disk.img BUSYBOX.ELF=pkg/bin/busybox.static LIST.TXT=list.txt
+          "$DT" mkdisk disk.img BUSYBOX.ELF=pkg/bin/busybox.static LIST.TXT=list.txt
           sum=$(sha256sum list.txt | cut -d' ' -f1)
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
             'cmd:mount d0p1' 'cmd:run busybox.elf echo hello busybox' 'expect:hello busybox' \
             'cmd:run busybox.elf uname -s' 'expect:Linux' \
             'cmd:run busybox.elf wc -l /LIST.TXT' 'expect:3 /LIST.TXT' \
@@ -423,16 +368,16 @@ jobs:
             curl -fsS -O "$base/$name"
             mkdir -p dyn && tar -xzf "$name" -C dyn 2>/dev/null
           done
-          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" dyn.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot3" --disk dyn.img \
+          "$DT" mkdisk dyn.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
+          "$DT" drive --work "$RUNNER_TEMP/boot3" --disk dyn.img \
             'cmd:mount d0p1' 'cmd:run busybox.elf echo dynamic hello' 'expect:dynamic hello' \
             'cmd:run busybox.elf uname -s' 'expect:Linux' \
             'cmd:run busybox.elf sha256sum /HELLO.TXT' 'expect:5f56dfde76e8d0add012d7c4b659e6ab61bb599f1096b40b962410806339d480'
       - name: Create, move, copy and remove files from a Linux program
         run: |
           cd "$RUNNER_TEMP"
-          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" files.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot5" --disk files.img             'cmd:mount d0p1 -w' 'cmd:run busybox.elf mkdir /d1' 'cmd:run busybox.elf mv /HELLO.TXT /d1/H2.TXT'             'cmd:run busybox.elf cp /d1/H2.TXT /d1/H3.TXT' 'cmd:run busybox.elf rm /d1/H2.TXT'             'cmd:run busybox.elf ls /d1' 'expect:H3.TXT' 'cmd:run busybox.elf touch /new.txt'             "cmd:run busybox.elf sh -c 'echo one > /y.txt; echo two >> /y.txt'" 'cmd:cat /y.txt' 'expect:two' 'cmd:ls' 'expect:new.txt'
+          "$DT" mkdisk files.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
+          "$DT" drive --work "$RUNNER_TEMP/boot5" --disk files.img             'cmd:mount d0p1 -w' 'cmd:run busybox.elf mkdir /d1' 'cmd:run busybox.elf mv /HELLO.TXT /d1/H2.TXT'             'cmd:run busybox.elf cp /d1/H2.TXT /d1/H3.TXT' 'cmd:run busybox.elf rm /d1/H2.TXT'             'cmd:run busybox.elf ls /d1' 'expect:H3.TXT' 'cmd:run busybox.elf touch /new.txt'             "cmd:run busybox.elf sh -c 'echo one > /y.txt; echo two >> /y.txt'" 'cmd:cat /y.txt' 'expect:two' 'cmd:ls' 'expect:new.txt'
       - name: Run bzip2, which loads a second shared library (libbz2)
         run: |
           cd "$RUNNER_TEMP"
@@ -444,9 +389,9 @@ jobs:
             curl -fsS -O "$base/$name"
             tar -xzf "$name" -C bz 2>/dev/null || true
           done
-          python3 -c "import bz2;open('t.bz2','wb').write(bz2.compress(b'compressed by the host, read by libbz2 on DerpOS\n' * 20))"
-          python3 -I "$GITHUB_WORKSPACE/tools/mkdisk.py" bz.img BZIP2.ELF=bz/usr/bin/bzip2 libbz2.so.1=bz/usr/lib/libbz2.so.1.0.8 ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1 T.BZ2=t.bz2
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot4" --disk bz.img \
+          for i in $(seq 20); do echo 'compressed by the host, read by libbz2 on DerpOS'; done | bzip2 > t.bz2
+          "$DT" mkdisk bz.img BZIP2.ELF=bz/usr/bin/bzip2 libbz2.so.1=bz/usr/lib/libbz2.so.1.0.8 ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1 T.BZ2=t.bz2
+          "$DT" drive --work "$RUNNER_TEMP/boot4" --disk bz.img \
             'cmd:mount d0p1 -w' 'cmd:mkdir lib' 'cmd:mv libbz2.so.1 lib' \
             'cmd:run bzip2.elf -dc /T.BZ2 | wc' 'expect:20 lines, 180 words, 980 bytes' \
             'cmd:run bzip2.elf -c /HELLO.TXT > OUT.BZ' 'cmd:run bzip2.elf -dc /OUT.BZ > BACK.TXT' 'cmd:cmp BACK.TXT HELLO.TXT' 'expect:identical, 18 bytes' \
@@ -462,8 +407,8 @@ jobs:
           ln -s etc/list.txt root/list-link
           truncate -s 64M root.img
           mkfs.ext4 -q -d root root.img
-          python3 -I "$GITHUB_WORKSPACE/tools/mbrwrap.py" root.img rootdisk.img
-          python3 -I "$GITHUB_WORKSPACE/.claude/skills/run-derpos/driver.py" --work "$RUNNER_TEMP/boot2" --disk rootdisk.img \
+          "$DT" mbrwrap root.img rootdisk.img
+          "$DT" drive --work "$RUNNER_TEMP/boot2" --disk rootdisk.img \
             'cmd:mount d0p1' 'cmd:cat /list-link' 'expect:three' 'cmd:ls /usr/bin' 'expect:busybox' \
             'cmd:run /bin/cat /list-link' 'expect:two' 'cmd:run /usr/bin/wc -l /etc/list.txt' 'expect:3 /etc/list.txt' \
             "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'expect:list.txt' 'expect:3 /list-link'
@@ -514,8 +459,12 @@ jobs:
   windows-programs:
     needs: windows-build
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - uses: actions/download-artifact@v8
         with:
           name: windows-programs
@@ -525,8 +474,8 @@ jobs:
       - name: DerpOS runs the same programs
         run: |
           (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          python3 -I tools/mkdisk.py "$RUNNER_TEMP/win.img" WIN.EXE=winprog/WIN.EXE WINSTD.EXE=winprog/WINSTD.EXE TESTDLL.DLL=winprog/TESTDLL.DLL OTHER.DLL=winprog/OTHER.DLL NTUSER.HIV=tools/fixtures/derptest.hiv
-          python3 -I .claude/skills/run-derpos/driver.py --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/win.img" \
+          "$DT" mkdisk "$RUNNER_TEMP/win.img" WIN.EXE=winprog/WIN.EXE WINSTD.EXE=winprog/WINSTD.EXE TESTDLL.DLL=winprog/TESTDLL.DLL OTHER.DLL=winprog/OTHER.DLL NTUSER.HIV=tools/fixtures/derptest.hiv
+          "$DT" drive --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/win.img" \
             'cmd:mount d0p1 -w' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' \
             'cmd:run winstd.exe a b' 'expect:Hello from Rust std on Windows, sum 55, args ["A", "B"]' \
             'cmd:run winstd.exe size HELLO.TXT' 'expect:HELLO.TXT is 18 bytes' \
