@@ -58,3 +58,4 @@ user-winstd/target/
 user-windll/target/
 .regress/
 .scratch/
+tools/derptool/target/

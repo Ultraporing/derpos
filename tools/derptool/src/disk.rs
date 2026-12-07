@@ -1,0 +1,30 @@
+//! Ports of the disk image makers (mkdisk, mkext4, mkderpfs, mk4k, make-roots, mkunifont).
+//! Output is byte-identical to the Python originals; the only randomness is the GUIDs (see common::uuid4).
+
+mod common;
+mod mk4k;
+mod mkderpfs;
+mod mkdisk;
+mod mkext4;
+mod roots;
+mod unicat;
+mod unifont;
+
+pub fn run(tool: &str, args: &[String]) -> i32 {
+    let r = match tool {
+        "mkdisk" => mkdisk::run(args),
+        "mkext4" => mkext4::run(args),
+        "mkderpfs" => mkderpfs::run(args),
+        "mk4k" => mk4k::run(args),
+        "make-roots" => roots::run(args),
+        "mkunifont" => unifont::run(args),
+        _ => Err(format!("{tool}: unknown tool")),
+    };
+    match r {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
