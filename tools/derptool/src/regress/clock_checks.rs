@@ -174,6 +174,9 @@ pub fn g_keyboard(r: &mut R) {
             "key:alt-shift",
             "wait:1",
             "cmd:kbd",
+            "key:a",
+            "key:ret",
+            "expect:unknown command: a (",
         ],
     );
     r.check("keyboard: de swaps y and z, AltGr+q is @, a dead key makes \u{e9}", ok);

@@ -43,7 +43,10 @@ impl Keyboard {
         let (code, down) = (byte & 0x7F, byte & 0x80 == 0);
         if self.switcher.feed(extended, code, down, keymap::shortcut()) {
             keymap::next(); // Alt+Shift or Super+Space: the next layout
-            return '\0';
+            if code == 0x39 {
+                return '\0'; // the space of Super+Space belongs to the shortcut
+            }
+            // the release of Alt or Shift goes on below, so that the modifier is not left pressed
         }
         match (extended, code) {
             (false, 0x2A | 0x36) => self.shift = down,
