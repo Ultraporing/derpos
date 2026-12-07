@@ -11,6 +11,9 @@ const Q_PS2: u16 = 0x10;
 const Q_USB: u16 = 0x14;
 
 static LEAVE: AtomicBool = AtomicBool::new(false);
+static SWITCH: AtomicBool = AtomicBool::new(false);
+const TAB_PS2: u16 = 0x0F;
+const TAB_USB: u16 = 0x2B;
 
 /// The Win key (PS/2: 0xE0 0x5B and 0x5C) and Ctrl+Esc open the start menu; the menu belongs to the desktop even
 /// when a program in a window has the keys, so the hook hands it a `MENU` key.
@@ -31,6 +34,10 @@ fn desktop_keys(event: &Event) -> Action {
                     || key.chord(Mods::CTRL, ESC_PS2, ESC_USB)) =>
         {
             input::send_char(Target::DESKTOP, text::MENU);
+            Action::Consume
+        }
+        Event::Key(key) if !key.repeat && key.chord(Mods::ALT, TAB_PS2, TAB_USB) => {
+            SWITCH.store(true, Ordering::Release);
             Action::Consume
         }
         _ => Action::Pass,
@@ -57,6 +64,7 @@ impl Drop for Input {
             hook::unregister(id);
         }
         input::wanted_mouse(false);
+        input::vmmouse::set_relative(false);
         input::set_focus(Target::CONSOLE);
         input::close(Target::DESKTOP);
     }
@@ -108,6 +116,12 @@ impl Desktop<'_> {
                 }
             }
         }
+        if SWITCH.swap(false, Ordering::AcqRel) {
+            self.switch_window();
+            any = true;
+        }
+        self.release_pointer_if_covered();
+        input::vmmouse::set_relative(self.holds_pointer());
         if LEAVE.swap(false, Ordering::AcqRel) {
             self.quit = true;
             any = true;
