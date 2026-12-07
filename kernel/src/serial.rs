@@ -43,21 +43,56 @@ fn wait_byte() -> Option<u8> {
     None
 }
 
+/// What follows `ESC [`: a number and a final byte, as xterm sends cursor and function keys.
+fn sequence() -> Option<char> {
+    let mut number = 0u32;
+    for _ in 0..16 {
+        match wait_byte()? {
+            digit @ b'0'..=b'9' => number = number.saturating_mul(10).saturating_add((digit - b'0') as u32),
+            b';' => {}
+            last => return crate::input::encode::from_csi(number, last),
+        }
+    }
+    None
+}
+
+/// Submits what has arrived on the port to the input layer, as key presses (a terminal sends no releases).
+pub fn poll() {
+    for _ in 0..256 {
+        let Some(key) = get() else { break };
+        // a control code is what Ctrl+letter makes; Enter, Tab, Backspace and Esc are keys of their own
+        let ctrl = key.is_ascii_control() && !matches!(key, '\r' | '\n' | '\t' | '\x08' | '\x1b');
+        crate::input::submit(crate::input::Event::Key(crate::input::KeyEvent {
+            source: crate::input::Source::Serial,
+            code: 0,
+            key,
+            pressed: true,
+            repeat: false,
+            mods: crate::input::Mods::of(0).with(crate::input::Mods::CTRL, ctrl),
+        }));
+    }
+}
+
 /// Next character received.
-pub fn get() -> Option<char> {
+fn get() -> Option<char> {
     let mut input = INPUT.lock();
     if let Some(c) = input.1.take() {
         return Some(c);
     }
     while let Some(byte) = get_byte() {
         if byte == 0x1B {
-            // an arrow key arrives as ESC [ A or ESC [ B, all at once; a lone ESC is Escape
+            // a cursor or function key arrives as ESC [ ... or ESC O ..., all at once; a lone ESC is Escape
             let next = wait_byte();
             if next == Some(b'[') {
-                match wait_byte() {
-                    Some(b'A') => return Some(crate::text::UP),
-                    Some(b'B') => return Some(crate::text::DOWN),
-                    _ => continue, // other keys with a sequence are ignored
+                match sequence() {
+                    Some(key) => return Some(key),
+                    None => continue, // other keys with a sequence are ignored
+                }
+            }
+            if next == Some(b'O') {
+                match wait_byte().and_then(crate::input::encode::from_ss3) {
+                    Some(key) => return Some(key),
+                    None => continue,
                 }
             }
             if let Some(b) = next {

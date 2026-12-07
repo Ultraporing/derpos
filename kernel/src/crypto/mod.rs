@@ -10,6 +10,7 @@
 
 pub mod bignum;
 pub mod chacha20poly1305;
+mod compare;
 pub mod crc32;
 pub mod der;
 pub mod ecdsa;
@@ -19,7 +20,9 @@ pub mod hmac;
 pub mod inflate;
 pub mod lz4;
 pub mod lzo;
+mod output;
 pub mod rsa;
+mod sample;
 pub mod selftest;
 pub mod sha256;
 pub mod sha512;

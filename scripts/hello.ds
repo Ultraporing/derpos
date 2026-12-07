@@ -1,0 +1,8 @@
+# hello.ds: the smallest DerpScript. Run it with: ds hello.ds [name]
+@trace off
+set WHO=world
+if test $# -gt 0
+  set WHO=$1
+end
+echo Hello, $WHO!
+date

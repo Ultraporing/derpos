@@ -14,6 +14,7 @@ pub fn g_stick(r: &mut R) {
     let nopie = p.add(nopie_steps());
     let bg = p.add(bg_steps());
     let win = p.add(win_steps());
+    let keys = p.add(input_steps());
     let detect = p.add(steps!["lsblk", "mount d1p1", "mount d1p2"]);
     let mut extra = r.u();
     extra.extend(r.ide_n(&det, "d1", 2, false));
@@ -22,13 +23,14 @@ pub fn g_stick(r: &mut R) {
     process_checks(r, &all.seg(main), &all.seg(noavx), &all.seg(nopie));
     process_bg_checks(r, &all.seg(bg));
     win_checks(r, &all.seg(win));
+    input_checks(r, &all.seg(keys));
     let od = all.seg(detect);
     r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
     r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("not supported yet"));
 }
 
 /// signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
-fn detect_disk(r: &R) -> String {
+pub fn detect_disk(r: &R) -> String {
     let det = r.work.join("detect.img");
     let _ = fs::copy(&r.udisk, &det);
     let mut img =
@@ -79,6 +81,56 @@ fn process_steps() -> Vec<Step> {
         "run demo.elf bigseek big.bin",
         "stat big.bin"
     ]
+}
+
+/// Keys and Ctrl+C: a program that never stops, one that reads raw keys, a line given up at the prompt. The serial
+/// port is the keyboard here: byte 3 is Ctrl+C, byte 0x1B Esc, `ESC [ A` the Up key.
+fn input_steps() -> Vec<Step> {
+    let line = |text: &str| Step::N(format!("{text}\r").into_bytes());
+    vec![
+        Step::from("mount d0p1"),
+        line("run demo.elf spin"),
+        Step::A("spinning", 30.0),
+        Step::N(vec![3]),
+        Step::U("derp> ", 30.0),
+        Step::from("echo one"),
+        line("run demo.elf keys"),
+        Step::A("raw mode", 30.0),
+        Step::N(vec![0x1b]),
+        Step::A("key 1b", 20.0),
+        Step::N(b"\x1b[A".to_vec()),
+        Step::A("key 41", 20.0),
+        Step::N(b"q".to_vec()),
+        Step::U("derp> ", 30.0),
+        Step::from("echo two"),
+        line("run demo.elf keys nosig"),
+        Step::A("raw mode", 30.0),
+        Step::N(vec![3]),
+        Step::A("key 03", 20.0),
+        Step::N(b"q".to_vec()),
+        Step::U("derp> ", 30.0),
+        Step::from("echo three"),
+        Step::N(b"echo typed".to_vec()),
+        Step::N(vec![3]),
+        Step::U("derp> ", 30.0),
+        Step::from("echo four"),
+    ]
+}
+
+fn input_checks(r: &mut R, o: &Outs) {
+    r.check(
+        "Ctrl+C stops a running program with exit code 130",
+        has_all(&o[1], &["spinning", "^C", "exit code 130", "one"]),
+    );
+    r.check(
+        "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
+        has_all(&o[2], &["raw mode", "key 1b", "key 5b", "key 41", "bye", "two"]) && !o[2].contains("exit code"),
+    );
+    r.check(
+        "raw mode without ISIG: Ctrl+C is read as byte 3",
+        has_all(&o[3], &["raw mode", "key 03", "bye", "three"]) && !o[3].contains("exit code"),
+    );
+    r.check("Ctrl+C at the prompt gives up the line", has_all(&o[4], &["^C", "four"]) && !o[4].contains("\ntyped\n"));
 }
 
 fn nopie_steps() -> Vec<Step> {

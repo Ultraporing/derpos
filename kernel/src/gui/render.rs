@@ -1,0 +1,100 @@
+//! Draws the desktop: windows, taskbar, menus, message box, pointer.
+
+use super::draw::{BLACK, Rect, WHITE};
+use super::tray::{self, Tray};
+use super::{App, Desktop, TASKBAR, native, trace};
+use crate::cpu;
+use alloc::format;
+use alloc::string::String;
+
+impl Desktop<'_> {
+    pub(super) fn render(&mut self) {
+        self.take_notice();
+        if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
+            trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
+        }
+        let (width, height) = (self.canvas.width, self.canvas.height);
+        self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.14", 11, 0x9CC0D8);
+        for (n, window) in self.windows.iter().enumerate() {
+            let focused = n + 1 == self.windows.len();
+            let title = self.title(window.app);
+            let canvas = &mut self.canvas;
+            canvas.fill(window.frame, 0xC0C0C0);
+            canvas.frame(window.frame, 0x202020);
+            canvas.fill(window.title_bar(), if focused { 0x1C3F94 } else { 0x707880 });
+            canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 36) / 8, WHITE);
+            canvas.button(window.close_button(), "x", 0xE08080);
+            if let Some(grip) = window.grip() {
+                for k in [4, 8, 12] {
+                    canvas.fill(Rect::new(grip.x + grip.w - k, grip.y + grip.h - 2, k, 1), 0x606060);
+                    canvas.fill(Rect::new(grip.x + grip.w - 2, grip.y + grip.h - k, 1, k), 0x606060);
+                }
+            }
+            let content = window.content();
+            match window.app {
+                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content),
+                App::Files => self.browser.draw(canvas, content, (self.x, self.y)),
+                App::Viewer => {
+                    if let Some(v) = &self.viewer {
+                        v.draw(canvas, content, n + 1 == self.windows.len());
+                    }
+                }
+                App::Native(id) => {
+                    native::pixels(id, |y, row| canvas.blit_row(content.x, content.y + y, row));
+                    for ((x, y, w, h), text, kind, pressed, checked) in native::children(id) {
+                        let r = Rect::new(content.x + x, content.y + y, w, h);
+                        if kind == 2 {
+                            canvas.fill(r, 0xFFFFFF);
+                            canvas.frame(r, if pressed { 0x2060C0 } else { 0x808080 });
+                            let shown = (w - 8) / 8;
+                            let skip = (text.chars().count() as i32 + pressed as i32 - shown).max(0) as usize;
+                            let visible: String = text.chars().skip(skip).collect();
+                            canvas.label(r.x + 4, r.y + (h - 16).max(0) / 2, &visible, w - 8, 0x000000);
+                            if pressed {
+                                let caret = r.x + 4 + visible.chars().count() as i32 * 8;
+                                canvas.fill(Rect::new(caret, r.y + 3, 1, (h - 6).max(1)), 0x000000);
+                            }
+                        } else if kind == 3 {
+                            let b = Rect::new(r.x, r.y + (h - 13).max(0) / 2, 13, 13);
+                            canvas.fill(b, if pressed { 0xD0D0D0 } else { 0xFFFFFF });
+                            canvas.frame(b, 0x606060);
+                            if checked {
+                                canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0x000000);
+                            }
+                            canvas.label(r.x + 20, r.y + (h - 16).max(0) / 2, &text, (w - 20).max(0), 0x000000);
+                        } else if kind == 1 {
+                            canvas.button(r, &text, if pressed { 0xA0A0A0 } else { 0xE0E0E0 });
+                        } else {
+                            canvas.label(r.x, r.y + (h - 16).max(0) / 2, &text, w, 0x000000);
+                        }
+                    }
+                }
+            }
+        }
+
+        let bar = Rect::new(0, height - TASKBAR, width, TASKBAR);
+        self.canvas.fill(bar, 0xC0C0C0);
+        self.canvas.fill(Rect::new(0, bar.y, width, 1), WHITE);
+        self.start.draw_button(&mut self.canvas, bar.y);
+        let top = self.windows.last().map(|w| w.app);
+        for (app, r) in self.task_buttons() {
+            let color = if top == Some(app) { 0x90A8D0 } else { 0xE0E0E0 };
+            let title = self.title(app);
+            self.canvas.button(r, &title, color);
+        }
+        let pointer = (self.x, self.y);
+        let layout = Tray::layout_button(bar);
+        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), self.left);
+        if self.running {
+            let busy = "working...";
+            self.canvas.label(width - tray::WIDTH - 8 - busy.len() as i32 * 8, bar.y + 7, busy, 10, BLACK);
+        }
+        self.start.draw(&mut self.canvas, bar.y, pointer, self.left);
+        if let Some(notice) = &self.notice {
+            notice.draw(&mut self.canvas, pointer, self.left);
+        }
+        self.canvas.cursor(self.x, self.y);
+        self.canvas.present();
+    }
+}

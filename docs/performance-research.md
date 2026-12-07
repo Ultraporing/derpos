@@ -99,11 +99,11 @@ A 64-bit bit buffer, branch-free refill and small tables should give about 2-3x 
 
 ## Top 10 by gain per effort
 
-1. **LZ4 decode with word/16-byte copies and a safe tail** (b): lz4_flex reaches 4.5-6 GiB/s [A] vs our 228 MB/s. Small, no SIMD, no hardware.
+1. **LZ4 decode with word/16-byte copies and a safe tail** (b): lz4_flex reaches 4.5-6 GiB/s [A] vs our 228 MB/s. Small, no SIMD, no hardware. **Done** (also LZO, same technique): `crypto/output.rs` keeps zero slack after the output so literals and matches are copied in 16/8-byte words without a room check per copy, short periods in 16-byte pieces; on the host (same code, release, overflow checks on) 2.2x for LZ4 and 3.4x for LZO, in QEMU/TCG 1.2x and 2.6x (TCG charges per instruction, so copy-bound code gains less there). The byte-wise decoders stay as `lz4::reference` and `lzo::reference`; self test and `bench algos decode` compare both.
 2. **CRC32C with the 3-way `crc32` instruction** (d): small, no guard, factor 5-10 plausible [U].
 3. **SHA-256 with SHA-NI** (c): about 1 cycle/byte [V]; factor 6-12. Small to medium; guard, so a minimum size.
 4. **Bignum from 32-bit to 64-bit limbs with CIOS** (f): ECDSA and RSA together, factor 2-4 [U]. Medium, safe Rust.
-5. **Inflate after the libdeflate pattern** (a): 64-bit bit buffer, two-level small tables, few branches. Medium; no hardware.
+5. **Inflate after the libdeflate pattern** (a): 64-bit bit buffer, two-level small tables, few branches. Medium; no hardware. **Done**: 64-bit buffer refilled by one 8-byte load, combined literal/length and distance tables (10 and 8 bits, longer codes bit by bit), two literals per refill, word copies; 2.9x on the host, 2.3x in QEMU (`bench algos decode`). The old decoder stays as `inflate::reference`; `inflate::encode` (a small deflate encoder with stored, fixed and dynamic blocks) feeds the comparison and the benchmark. Still missing from the libdeflate pattern: the second table level for long codes, BMI2 `bzhi`/`shrx` (needs the hardware path), multi-literal entries.
 6. **zstd Huffman decoder with 4 interleaved streams** (b): 20-40 % [A]. Medium, portable.
 7. **ChaCha20 with AVX2 (8 blocks)** (e) plus Poly1305 on 64-bit limbs. Medium, guard.
 8. **CRC32 (gzip) by PCLMULQDQ folding** (d), then VPCLMULQDQ for CRC32C from 512 bytes on. Medium.

@@ -2,16 +2,18 @@
 
 use super::jobs::JOBS;
 use super::*;
+use crate::input::{self, Target};
 
-/// Runs a program and waits for it, serving its file requests. Characters from
-/// `keys` become its standard input, line by line; Ctrl+D ends the input, Esc or
-/// Ctrl+C kills the program. Without `keys` the input is empty. Files still
-/// open for writing at the end are not stored. Returns the exit code.
+/// Runs a program and waits for it, serving its file requests. The keys of `keys` become its standard
+/// input through the line discipline of `tty.rs`: line by line (Ctrl+D ends the input) or, once the
+/// program asks for it, byte by byte. Ctrl+C interrupts the program (exit code 130 unless it handles
+/// SIGINT); Esc is an ordinary key. Without `keys` the input is empty. Files still open for writing at
+/// the end are not stored. Returns the exit code.
 pub fn run(
     file: &[u8],
     arguments: &[&str],
     serve: impl FnMut(Request) -> Response,
-    keys: Option<impl FnMut() -> Option<char>>,
+    keys: Option<Target>,
 ) -> Result<i32, String> {
     run_with(None, console::NO_TERMINAL, file, arguments, serve, keys)
 }
@@ -22,7 +24,7 @@ pub(super) fn run_with(
     file: &[u8],
     arguments: &[&str],
     mut serve: impl FnMut(Request) -> Response,
-    mut keys: Option<impl FnMut() -> Option<char>>,
+    keys: Option<Target>,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
@@ -39,6 +41,10 @@ pub(super) fn run_with(
     let pointer = &mut *process as *mut Process;
     own.live.store(1, Ordering::Release);
     shared.table.lock().push((process.id, own.clone()));
+    if let Some(target) = keys {
+        input::open(target);
+        tty::set_foreground(target, output_terminal, &shared);
+    }
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base);
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
@@ -53,37 +59,12 @@ pub(super) fn run_with(
     };
     while !over() {
         let mut typed = false;
-        while let Some(c) = keys.as_mut().and_then(|k| k()) {
+        while let Some(c) = keys.and_then(input::next_char) {
             typed = true;
-            match c {
-                '\x1b' | '\x03' => shared.kill.store(true, Ordering::Release),
-                '\x04' => {
-                    shared.input.lock().extend_from_slice(line.as_bytes());
-                    line.clear();
-                    shared.input_end.store(true, Ordering::Release);
-                }
-                '\r' | '\n' => {
-                    console::print_for(output_terminal, "\n");
-                    line.push('\n');
-                    let mut input = shared.input.lock();
-                    if input.len() + line.len() <= 1 << 16 {
-                        input.extend_from_slice(line.as_bytes());
-                    }
-                    line.clear();
-                }
-                '\x08' | '\x7F' => {
-                    let cells = text::erase_char(&mut line);
-                    console::print_for(output_terminal, &"\x08".repeat(cells));
-                }
-                c => {
-                    if line.len() < 4096 && text::type_char(&mut line, c) {
-                        console::print_for(output_terminal, c.encode_utf8(&mut [0; 4]));
-                    }
-                }
-            }
+            tty::feed(&shared, output_terminal, &mut line, c);
         }
         if typed {
-            task::wake(key(&shared.input)); // also for kill and the end of input
+            task::wake(key(&shared.input)); // also for the end of input
         }
         let request = shared.request.lock().take();
         if let Some(request) = request {
@@ -94,6 +75,7 @@ pub(super) fn run_with(
         }
         task::wait(key(&shared.request), 1);
     }
+    tty::clear_foreground(&shared);
     shared.table.lock().clear();
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);

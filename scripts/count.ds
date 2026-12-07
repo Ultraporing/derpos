@@ -1,0 +1,6 @@
+# count.ds: repeat with a counter variable and sleep. Run: ds count.ds
+repeat 3 n
+  echo round $n of 3
+  sleep 200ms
+end
+echo liftoff
