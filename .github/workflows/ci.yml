@@ -402,11 +402,11 @@ jobs:
           -rm n$i
           end
           write again1 y
+          write -o 3000000 hl_a tail
           repeat 60 i
           -cp big b$i
           end
           -cp big bnomore
-          write -o 3000000 hl_a tail
           -write -o 9000000 b1 Z
           rm b1
           rm b2
@@ -435,9 +435,13 @@ jobs:
           rm -rf boot disk.img
           truncate -s 64M bigalloc.img
           mkfs.ext4 -F -q -b 1024 -O bigalloc -C 4096 bigalloc.img
+          sudo mount -o loop bigalloc.img mnt
+          sudo sh -c 'head -c 3000000 /dev/urandom > mnt/large.bin'
+          sum=$(sha256sum mnt/large.bin | cut -d' ' -f1)
+          sudo umount mnt
           "$DT" mbrwrap bigalloc.img disk.img
           "$DT" drive --work "$d/boot" --disk disk.img 'cmd:mount d0p1 -w' 'expect:cannot maintain' \
-            'cmd:mount d0p1' 'expect:(ext4) read-only' 'cmd:ls /' 'expect:lost+found'
+            'cmd:mount d0p1' 'expect:(ext4) read-only' 'cmd:sha256 large.bin' "expect:$sum"
           cd "$RUNNER_TEMP" && rm -rf "$d"
       - name: Read files and directories from HFS+
         run: |
