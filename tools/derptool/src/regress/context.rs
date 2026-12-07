@@ -110,7 +110,8 @@ impl R {
         }
         BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let port = free_port();
-        let mut args = sv![
+        let mut args = crate::driver::accel_args();
+        args.extend(sv![
             "-machine",
             "q35",
             "-m",
@@ -131,7 +132,7 @@ impl R {
             "format=raw,file=fat:esp,if=none,id=boot,readonly=on",
             "-device",
             "virtio-blk-pci,drive=boot,bootindex=1"
-        ];
+        ]);
         args.extend(extra.iter().cloned());
         let mut q = Qemu(
             self.cmd(self.qemu_exe())

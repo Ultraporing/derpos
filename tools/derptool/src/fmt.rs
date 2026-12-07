@@ -80,13 +80,27 @@ fn restage(root: &Path, files: &[PathBuf], unstaged: &[PathBuf]) -> i32 {
     0
 }
 
+/// PATH with the bin directory of the rust toolchain in front: rustfmt.exe loads rustc_driver.dll from there, which
+/// fails when rustfmt was installed in a place of its own.
+fn path_with_sysroot() -> Option<std::ffi::OsString> {
+    let output = Command::new("rustc").args(["--print", "sysroot"]).output().ok()?;
+    let sysroot = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let mut paths = vec![PathBuf::from(sysroot).join("bin")];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH")?));
+    std::env::join_paths(paths).ok()
+}
+
 fn install_hook(root: &Path) -> i32 {
     let hook = root.join(".git").join("hooks").join("pre-commit");
     let exe = root.join("tools/derptool/target/release/derptool");
+    // a rustfmt that is not on the PATH (RUSTFMT at install time) is remembered in the hook
+    let rustfmt =
+        std::env::var("RUSTFMT").map_or(String::new(), |r| format!("export RUSTFMT=\"{}\"\n", r.replace('\\', "/")));
     let script = format!(
-        "#!/bin/sh\n# written by `derptool fmt --install-hook`: formats the staged Rust files on every commit\n\
+        "#!/bin/sh\n# written by `derptool fmt --install-hook`: formats the staged Rust files on every commit\n{1}\
          [ -x \"{0}.exe\" ] || [ -x \"{0}\" ] || exit 0\nexec \"{0}\" fmt --staged\n",
-        exe.display().to_string().replace('\\', "/")
+        exe.display().to_string().replace('\\', "/"),
+        rustfmt
     );
     match std::fs::write(&hook, script) {
         Ok(()) => {
@@ -131,6 +145,9 @@ pub fn run(args: &[String]) -> i32 {
     let mut failed = false;
     for batch in files.chunks(BATCH) {
         let mut command = Command::new(&rustfmt);
+        if let Some(path) = path_with_sysroot() {
+            command.env("PATH", path);
+        }
         command.arg("--config-path").arg(root.join("rustfmt.toml"));
         if check {
             command.arg("--check");

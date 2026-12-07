@@ -168,6 +168,15 @@ pub struct Vm {
     pointer: Option<(i64, i64)>,
 }
 
+/// `-accel kvm` when this machine allows it (Linux with a writable /dev/kvm, as on GitHub runners after
+/// `chmod`), otherwise nothing: QEMU then emulates in software (TCG), which is many times slower. DERP_ACCEL=tcg
+/// forces software emulation (for example to compare). Hardware virtualization is never switched on here.
+pub fn accel_args() -> Vec<String> {
+    let allowed = std::env::var("DERP_ACCEL").map_or(true, |v| v != "tcg");
+    let usable = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok();
+    if allowed && usable { vec!["-accel".into(), "kvm".into()] } else { Vec::new() }
+}
+
 impl Vm {
     /// Prepares the work dir, launches QEMU, connects and waits for the first shell prompt.
     pub fn start(cfg: &VmConfig) -> Res<Vm> {
@@ -203,6 +212,7 @@ impl Vm {
 
         let mut a: Vec<String> =
             vec!["-machine".into(), "q35".into(), "-m".into(), cfg.mem.clone(), "-smp".into(), cfg.smp.clone()];
+        a.extend(accel_args());
         if let Some(c) = &cfg.cpu {
             a.extend(["-cpu".into(), c.clone()]);
         }

@@ -88,6 +88,11 @@ jobs:
           path: ${{ github.workspace }}
       - name: Make the downloaded programs executable (artifacts lose the mode)
         run: chmod +x "$DT" user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std
+      - name: Let QEMU use KVM (hardware acceleration on the runner; derptool uses it when /dev/kvm is writable)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo "no /dev/kvm: QEMU emulates in software"
       - name: Install QEMU, UEFI firmware and FAT tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf dosfstools mtools
       - name: Boot DerpOS
@@ -147,6 +152,11 @@ jobs:
           path: ${{ github.workspace }}
       - name: Make derptool executable (artifacts lose the mode)
         run: chmod +x "$DT"
+      - name: Let QEMU use KVM (hardware acceleration on the runner; derptool uses it when /dev/kvm is writable)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo "no /dev/kvm: QEMU emulates in software"
       - name: Install QEMU, firmware, NTFS and XFS tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf ntfs-3g xfsprogs
       - name: Overwrite a file on NTFS
@@ -276,6 +286,11 @@ jobs:
           path: ${{ github.workspace }}
       - name: Make derptool executable (artifacts lose the mode)
         run: chmod +x "$DT"
+      - name: Let QEMU use KVM (hardware acceleration on the runner; derptool uses it when /dev/kvm is writable)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo "no /dev/kvm: QEMU emulates in software"
       - name: Install QEMU, firmware, btrfs and HFS+ tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf btrfs-progs hfsprogs
       - name: Read files and directories from btrfs
@@ -353,6 +368,11 @@ jobs:
           path: ${{ github.workspace }}
       - name: Make derptool executable (artifacts lose the mode)
         run: chmod +x "$DT"
+      - name: Let QEMU use KVM (hardware acceleration on the runner; derptool uses it when /dev/kvm is writable)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo "no /dev/kvm: QEMU emulates in software"
       - name: Install QEMU and firmware
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
       - name: Run busybox applets

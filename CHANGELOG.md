@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- CI: the runners' KVM is used for QEMU (`derptool` adds `-accel kvm` when /dev/kvm is writable, `DERP_ACCEL=tcg` forces software emulation); on a PC without it nothing changes.
 - CI: seven jobs (build, linux-core, ntfs-xfs, btrfs-hfs, busybox, windows-build, ntfs-chkdsk, macos-reference); `build` compiles derptool, the kernel and the guest programs once, checks formatting and the Linux runs of the test programs, and hands them to the other Linux jobs as one artifact (kept one day) so they no longer compile; each check keeps its own step; linux-core also waits for windows-build (the Windows test programs), ntfs-chkdsk only for ntfs-xfs (the NTFS image).
 - `bench`: times shell commands (`bench [-n N] <command>`) and runs micro benchmarks of the algorithms (`bench list`, `bench algos [filter]`; CRC, hashes, AEAD, curves, compression, memory) in modular cases that are skipped when the CPU lacks a feature; one-off runs on a GitHub runner with KVM through `bench.yml` (manual only).
 - Hardware first: new `hw/` module with CPUID dispatch. CRC32C uses the `crc32` instruction with three parallel streams (11.5 times the table code on a KVM runner); the software code stays as fallback and as the reference of the self test. `docs/performance-research.md` ranks the next candidates.
