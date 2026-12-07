@@ -138,6 +138,12 @@ pub fn find(query: &str) -> Option<usize> {
     }
 }
 
+/// The label as Windows shows it in the time zone list: `(UTC+01:00) Berlin` (standard offset, the city).
+pub fn label(zone: &Zone) -> alloc::string::String {
+    let city = zone.name.rsplit('/').next().unwrap_or(zone.name).replace('_', " ");
+    alloc::format!("(UTC{}) {city}", super::format::offset_text(zone.minutes as i64 * 60, true))
+}
+
 /// The zone table entry, UTC for an index that does not exist.
 pub fn get(index: usize) -> &'static Zone {
     ZONES.get(index).unwrap_or(&ZONES[UTC])

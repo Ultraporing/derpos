@@ -6,6 +6,7 @@ use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 static ZONE: AtomicUsize = AtomicUsize::new(zones::UTC);
 static RTC_IS_LOCAL: AtomicBool = AtomicBool::new(false);
+static DST_AUTO: AtomicBool = AtomicBool::new(true);
 
 /// The offset of a zone at one instant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,8 +29,16 @@ fn transitions(rule: Rule, year: i64, std: i64) -> (i64, i64) {
     }
 }
 
-/// Is daylight saving time in force in `zone` at the instant `utc`?
+/// Is daylight saving time in force in `zone` at the instant `utc`? (Not at all if `dst_auto()` is off.)
 pub fn is_dst(zone: &Zone, utc: i64) -> bool {
+    is_dst_with(zone, utc, dst_auto())
+}
+
+/// The same with an explicit switch (pure, for tests).
+pub fn is_dst_with(zone: &Zone, utc: i64, dst_auto: bool) -> bool {
+    if !dst_auto {
+        return false;
+    }
     let std = zone.minutes as i64 * 60;
     if zone.rule == Rule::None {
         return false;
@@ -71,6 +80,15 @@ pub fn set_zone(index: usize) -> bool {
     }
     ZONE.store(index, Ordering::Relaxed);
     true
+}
+
+/// Does the zone follow its daylight saving rule? Off: the standard offset is used all year.
+pub fn dst_auto() -> bool {
+    DST_AUTO.load(Ordering::Relaxed)
+}
+
+pub fn set_dst_auto(on: bool) {
+    DST_AUTO.store(on, Ordering::Relaxed);
 }
 
 /// Does the hardware clock keep local time (as Windows does) instead of UTC (as Linux does)?

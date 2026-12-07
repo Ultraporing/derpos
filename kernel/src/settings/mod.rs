@@ -2,19 +2,25 @@
 //! time display and automatic time. `get()` returns all of it as one plain value, `set()` applies a changed
 //! one (keyboard and clock state live in `keymap` and `clock`). Persistence is in `store`.
 
+mod boot;
 mod display;
+pub mod keys;
 mod regions;
 mod selftest;
 pub mod store;
 
+pub use boot::{load_boot_volume, location, save_boot_volume};
 #[allow(unused_imports)] // the interface for the taskbar and the settings dialog
 pub use display::{clock_text, clock_text_at, date_text, format_currency, format_number, time_text};
 #[allow(unused_imports)]
 pub use regions::{DateOrder, LANGUAGES, REGIONS, Region, find_language, find_region};
 pub use selftest::selftest;
-pub use store::{load_boot_volume, load_text, parse, save_boot_volume, set_key, to_text};
+#[allow(unused_imports)] // set_key: the interface for the settings dialog
+pub use store::{load_text, parse, set_key, to_text, try_set};
 
 use crate::{clock, keymap};
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// The categories of formats that can follow a region other than the language's own (as in the LXQt dialog).
@@ -59,8 +65,14 @@ pub struct Settings {
     pub show_weekday: bool,
     pub show_date: bool,
     pub show_seconds: bool,
-    /// Set the clock from the network (`ntp sync`). Stored; nothing runs it by itself yet.
+    /// Set the clock from the network by itself (`clock::sync`, runs when a network card has a link).
     pub auto_time: bool,
+    /// The time servers, at most `sntp::MAX_SERVERS`, asked in this order (`name` or `name:port`).
+    pub time_servers: Vec<String>,
+    /// Choose the time zone by location. Stored only: DerpOS has no location service, nothing acts on it.
+    pub auto_zone: bool,
+    /// Follow the zone's daylight saving rule; off: the standard offset all year.
+    pub dst_auto: bool,
 }
 
 impl Default for Settings {
@@ -78,7 +90,10 @@ impl Default for Settings {
             show_weekday: true,
             show_date: true,
             show_seconds: false,
-            auto_time: false,
+            auto_time: true,
+            time_servers: clock::sntp::DEFAULT_SERVERS.iter().map(|s| String::from(*s)).collect(),
+            auto_zone: false,
+            dst_auto: true,
         }
     }
 }
@@ -109,6 +124,7 @@ impl Settings {
         keymap::set_shortcut(self.shortcut);
         clock::local::set_zone(self.zone);
         clock::local::set_rtc_local(self.rtc_local);
+        clock::local::set_dst_auto(self.dst_auto);
     }
 }
 
@@ -121,6 +137,7 @@ pub fn get() -> Settings {
         shortcut: keymap::shortcut(),
         zone: clock::local::zone_index(),
         rtc_local: clock::local::rtc_is_local(),
+        dst_auto: clock::local::dst_auto(),
         ..stored
     }
 }
@@ -134,9 +151,72 @@ pub fn set(mut new: Settings) {
     }
     new.layout = new.layout.min(keymap::layouts().len() - 1);
     new.zone = new.zone.min(clock::zones::ZONES.len() - 1);
+    new.time_servers.retain(|s| clock::sntp::split_server(s).is_some());
+    new.time_servers.truncate(clock::sntp::MAX_SERVERS);
     new.apply();
     *CURRENT.lock() = Some(new);
     GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The settings as of the last load from or save to a file, and the keys that file held.
+static SAVED: crate::sync::Lock<Option<(Settings, Vec<&'static str>)>> = crate::sync::Lock::new(None);
+
+/// Remembers that a file now holds the current settings for these key names (after a load).
+pub fn mark_saved(key_names: &[&'static str]) {
+    let now = get();
+    *SAVED.lock() = Some((now, key_names.to_vec()));
+}
+
+/// Remembers that a file now holds all current settings (after a save).
+pub fn mark_saved_all() {
+    let names: Vec<&'static str> = keys::KEYS.iter().map(|k| k.name).collect();
+    mark_saved(&names);
+}
+
+/// One row of `settings get`: the key, its value and where the value comes from: `file` (as in the last loaded
+/// or saved file), `default` (not in a file, still the default) or `changed-not-saved`.
+pub struct Row {
+    pub key: &'static keys::Key,
+    pub value: String,
+    pub source: &'static str,
+}
+
+pub fn table() -> Vec<Row> {
+    let (now, defaults) = (get(), Settings::default());
+    let saved = SAVED.lock().clone();
+    keys::KEYS
+        .iter()
+        .map(|key| {
+            let value = keys::value_of(&now, key);
+            let source = match &saved {
+                Some((old, names)) if names.contains(&key.name) => {
+                    if keys::value_of(old, key) == value {
+                        "file"
+                    } else {
+                        "changed-not-saved"
+                    }
+                }
+                _ if keys::value_of(&defaults, key) == value => "default",
+                _ => "changed-not-saved",
+            };
+            Row { key, value, source }
+        })
+        .collect()
+}
+
+/// Is automatic time on? (Cheap: for the sync thread.)
+pub fn auto_time() -> bool {
+    CURRENT.lock().as_ref().map_or(Settings::default().auto_time, |s| s.auto_time)
+}
+
+/// The time servers in order.
+pub fn time_servers() -> Vec<String> {
+    CURRENT.lock().as_ref().map_or_else(|| Settings::default().time_servers, |s| s.time_servers.clone())
+}
+
+/// Back to the defaults (not saved until `save_boot_volume`).
+pub fn reset() {
+    set(Settings::default());
 }
 
 /// Changes one thing: `change` gets the current settings and edits them.

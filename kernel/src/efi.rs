@@ -43,7 +43,9 @@ pub struct BootServices {
     header: TableHeader,
     unused0: [Unused; 4], // RaiseTPL .. FreePages
     pub get_memory_map: extern "efiapi" fn(*mut usize, *mut u8, *mut usize, *mut usize, *mut u32) -> Status,
-    unused1: [Unused; 21], // AllocatePool .. UnloadImage
+    unused1: [Unused; 11], // AllocatePool .. ReinstallProtocolInterface, UninstallProtocolInterface
+    pub handle_protocol: extern "efiapi" fn(Handle, *const Guid, *mut *mut core::ffi::c_void) -> Status,
+    unused1b: [Unused; 9], // Reserved .. UnloadImage
     pub exit_boot_services: extern "efiapi" fn(Handle, usize) -> Status,
     unused2: Unused, // GetNextMonotonicCount
     pub stall: extern "efiapi" fn(usize) -> Status,
@@ -111,4 +113,65 @@ pub struct GopMode {
 pub struct Gop {
     unused: [Unused; 3],
     pub mode: *const GopMode,
+}
+
+pub const LOADED_IMAGE_GUID: Guid = Guid(0x5b1b31a1, 0x9562, 0x11d2, [0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b]);
+pub const DEVICE_PATH_GUID: Guid = Guid(0x09576e91, 0x6d3f, 0x11d2, [0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b]);
+
+#[repr(C)]
+struct LoadedImage {
+    revision: u32,
+    parent: Handle,
+    system_table: *const core::ffi::c_void,
+    device: Handle,
+}
+
+/// The partition the firmware loaded the kernel from (the hard drive node of its device path).
+#[derive(Clone, Copy, Debug)]
+pub struct BootPart {
+    pub number: u32,
+    /// First sector and size, in sectors of the disk as the firmware counts them.
+    pub start: u64,
+    pub sectors: u64,
+    /// GUID (type 2) or 4 byte disk signature (type 1) of the partition's entry or disk; type 0: none.
+    pub signature: [u8; 16],
+    pub signature_type: u8,
+}
+
+/// Where the kernel was loaded from; known after `find_boot_partition`.
+pub static BOOT_PART: crate::sync::Lock<Option<BootPart>> = crate::sync::Lock::new(None);
+
+/// Asks the firmware, before `exit_boot_services`, which partition `image` was loaded from and remembers it:
+/// the settings file belongs on that EFI system partition. The device path is walked with a bound.
+pub fn find_boot_partition(boot: &BootServices, image: Handle) {
+    let mut loaded: *mut core::ffi::c_void = core::ptr::null_mut();
+    if is_error((boot.handle_protocol)(image, &LOADED_IMAGE_GUID, &mut loaded)) || loaded.is_null() {
+        return;
+    }
+    let device = unsafe { (*(loaded as *const LoadedImage)).device };
+    let mut path: *mut core::ffi::c_void = core::ptr::null_mut();
+    if device.is_null() || is_error((boot.handle_protocol)(device, &DEVICE_PATH_GUID, &mut path)) || path.is_null() {
+        return;
+    }
+    let mut node = path as *const u8;
+    for _ in 0..32 {
+        // every node: type, subtype, length (2 bytes, little endian); type 0x7F ends the path
+        let head = unsafe { core::slice::from_raw_parts(node, 4) };
+        let length = u16::from_le_bytes([head[2], head[3]]) as usize;
+        if head[0] == 0x7F || length < 4 {
+            return;
+        }
+        if head[0] == 4 && head[1] == 1 && length >= 42 {
+            let b = unsafe { core::slice::from_raw_parts(node, length) };
+            let le64 = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap_or([0; 8]));
+            *BOOT_PART.lock() = Some(BootPart {
+                number: u32::from_le_bytes(b[4..8].try_into().unwrap_or([0; 4])),
+                start: le64(8),
+                sectors: le64(16),
+                signature: b[24..40].try_into().unwrap_or([0; 16]),
+                signature_type: b[41],
+            });
+        }
+        node = unsafe { node.add(length) };
+    }
 }

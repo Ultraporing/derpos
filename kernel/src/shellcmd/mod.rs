@@ -4,6 +4,7 @@
 mod date;
 mod kbd;
 mod locale;
+mod ntp;
 mod settings;
 mod tz;
 
@@ -80,7 +81,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
     match command {
         "date" => date::date(args),
         "uptime" => date::uptime(),
-        "ntp" => date::ntp(args),
+        "ntp" => ntp::ntp(args),
         "tz" => tz::tz(args),
         "timedatectl" => tz::timedatectl(args),
         "locale" => locale::locale(args),
@@ -94,9 +95,19 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
     true
 }
 
-/// At startup: reads `derpos.conf` from the boot volume if there is one.
+/// At startup: reads `derpos.conf` from the boot volume if there is one (without one, or with a damaged or too
+/// large one, the defaults stay and nothing is asked of the user), then starts the clock synchronisation.
 pub fn load_boot_settings() {
-    if let Ok(Some(r)) = crate::settings::load_boot_volume() {
-        println!("settings: derpos.conf loaded ({} lines used, {} ignored)", r.applied, r.ignored);
+    match crate::settings::load_boot_volume() {
+        Ok(Some(r)) => {
+            println!("settings: derpos.conf loaded ({} lines used, {} ignored)", r.applied, r.ignored);
+            for problem in &r.problems {
+                println!("  {problem}");
+            }
+        }
+        _ => println!(
+            "Tip: no saved settings yet. Set your time zone and keyboard with `tz set`, `kbd set` (or in Settings on the desktop), then `settings save`."
+        ),
     }
+    crate::clock::sync::start();
 }
