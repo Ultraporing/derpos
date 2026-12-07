@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Windows programs: with `ucrtbase.dll` from a Windows installation beside the program, the whole C runtime (also the `api-ms-win-crt-*` names) comes from it; DerpOS provides the system functions it needs to start (critical sections, code page and environment questions).
+
 - `run.bat` and `run-doom.bat` build quickly (no LTO; `set FULL=1` for the optimized kernel). Doom draws three times its size.
 - PS/2 keyboard and mouse and COM1 raise interrupts through the IOAPIC (MADT overrides honoured) and wake the input thread at once instead of waiting for the next timer tick.
 - A program that held the pointer (ClipCursor) and let it go gets it again only after a click into its window.
