@@ -132,6 +132,7 @@ pub const GROUPS: &[Group] = &[
         checks: &[
             "date: set and read back",
             "date: the set time counts on",
+            "tz: Europe/Berlin is the zone right after boot",
             "tz: Berlin is CET (+0100) before the change",
             "tz: Berlin switches to CEST (+0200) at 01:00 UTC",
             "tz: Kolkata is +0530",
