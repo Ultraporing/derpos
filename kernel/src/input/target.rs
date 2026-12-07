@@ -21,6 +21,10 @@ impl Target {
         Target(id.saturating_add(2))
     }
 
+    fn is_job(self) -> bool {
+        self.0 >= 2
+    }
+
     pub fn name(self) -> alloc::string::String {
         match self.0 {
             0 => "console".into(),
@@ -44,12 +48,22 @@ pub fn set_focus(target: Target) {
     FOCUS.store(target.0, Ordering::Release);
 }
 
-/// Puts an event in the queue of `target`. Returns true if an event was lost for it.
+/// Makes a queue for a program's target. Only `open` makes these, so that keys typed for a program that has just
+/// ended (the focus still points at it for a moment) cannot bring its queue back and leave it behind.
+pub fn open(target: Target) {
+    let mut queues = QUEUES.lock();
+    if queues.len() < MAX_TARGETS && !queues.iter().any(|(t, _)| *t == target) {
+        queues.push((target, Queue::new()));
+    }
+}
+
+/// Puts an event in the queue of `target` (the console and the desktop get theirs when the first event comes).
+/// Returns true if an event was lost for it.
 pub(super) fn deliver(target: Target, event: Event) -> bool {
     let mut queues = QUEUES.lock();
     let at = match queues.iter().position(|(t, _)| *t == target) {
         Some(at) => at,
-        None if queues.len() < MAX_TARGETS => {
+        None if !target.is_job() && queues.len() < MAX_TARGETS => {
             queues.push((target, Queue::new()));
             queues.len() - 1
         }

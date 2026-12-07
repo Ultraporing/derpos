@@ -31,7 +31,7 @@ pub use jobs::{
 pub use run::run;
 use signals::killed_for;
 pub use syscalls::syscall;
-pub use tty::interrupt;
+pub use tty::{interrupt, kill};
 
 use crate::cpu::Frame;
 use crate::mem::LOW_START;

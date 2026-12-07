@@ -207,9 +207,7 @@ impl Desktop<'_> {
     fn type_in_terminal(&mut self, n: usize, c: char) {
         if let Some(id) = self.terms[n].job {
             // normally the keys of a window with a program go to the program directly (`sync_focus`)
-            if c == '\x03' {
-                process::interrupt(Target::job(id));
-            } else {
+            if c != '\x03' || !process::interrupt(Target::job(id)) {
                 input::send_char(Target::job(id), c);
             }
             return;

@@ -420,7 +420,7 @@ trust [file]  add a root certificate (DER or PEM); without a file: count the roo
 sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
-run <file> [args]  start a program (Ctrl+C stops it, Ctrl+D ends input); with & at the end it runs in the background
+run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
 ps, kill <number>  programs in the background (their files are served at the prompt)
 ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
 write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH

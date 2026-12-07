@@ -42,6 +42,7 @@ pub(super) fn run_with(
     own.live.store(1, Ordering::Release);
     shared.table.lock().push((process.id, own.clone()));
     if let Some(target) = keys {
+        input::open(target);
         tty::set_foreground(target, output_terminal, &shared);
     }
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base);

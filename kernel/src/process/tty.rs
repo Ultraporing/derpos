@@ -70,6 +70,16 @@ pub fn interrupt(target: Target) -> bool {
     true
 }
 
+/// The emergency stop (Ctrl+Alt+Del): ends the program that reads the keys of `target` with exit code 130, even
+/// if it handles, blocks or ignores SIGINT or has turned the signal keys off. False if there is none.
+pub fn kill(target: Target) -> bool {
+    let found = FOREGROUND.lock().iter().find(|(t, _, _)| *t == target).map(|(_, _, s)| s.clone());
+    let Some(shared) = found else { return false };
+    shared.kill.store(true, Ordering::Release);
+    task::wake(key(&shared.input));
+    true
+}
+
 /// Backspace on the line: the columns to erase on the screen.
 fn erase(line: &mut String) -> usize {
     if line.ends_with(char::is_control) {
@@ -146,11 +156,15 @@ impl Process {
         match request {
             TCGETS if self.accessible(argument, TERMIOS as u64, true) => {
                 let termios = (*self.shared.termios.lock()).unwrap_or(DEFAULT_TERMIOS);
+                // SAFETY: `accessible` checked that the program's memory at `argument` is mapped and writable
+                // for these bytes; the source is a local array.
                 unsafe { core::ptr::copy_nonoverlapping(termios.as_ptr(), argument as *mut u8, TERMIOS) }
                 0
             }
             TCSETS..=TCSETSF if self.accessible(argument, TERMIOS as u64, false) => {
                 let mut termios = [0u8; TERMIOS];
+                // SAFETY: `accessible` checked that the program's memory at `argument` is mapped for these
+                // bytes; the destination is a local array.
                 unsafe { core::ptr::copy_nonoverlapping(argument as *const u8, termios.as_mut_ptr(), TERMIOS) }
                 let lflag = u32::from_le_bytes([termios[12], termios[13], termios[14], termios[15]]);
                 // without ICANON, VMIN 0 means that a read does not wait
@@ -165,6 +179,8 @@ impl Process {
             }
             FIONREAD if self.accessible(argument, 4, true) => {
                 let waiting = self.shared.input.lock().len() as u32;
+                // SAFETY: `accessible` checked that the 4 bytes at `argument` are mapped and writable; the write
+                // is unaligned-safe.
                 unsafe { (argument as *mut u32).write_unaligned(waiting) }
                 0
             }

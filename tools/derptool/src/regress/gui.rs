@@ -25,7 +25,7 @@ pub fn g_gui_keys(r: &mut R) {
     // Esc does not leave the desktop: it goes to the program in the terminal window (keys come through the
     // PS/2 keyboard here). Ctrl+C stops a program there, Ctrl+Alt+Q leaves the desktop.
     let udisk = r.udisk.clone();
-    let (ok, _) = r.gui(
+    let (ok, out) = r.gui(
         "gui",
         Some(&udisk),
         &[
@@ -53,7 +53,30 @@ pub fn g_gui_keys(r: &mut R) {
             "expect:back-in-text-mode",
         ],
     );
-    r.check("desktop: Esc goes to the program, Ctrl+Alt+Q leaves, Ctrl+C stops it", ok);
+    // the desktop was left once, by the chord and after the program had been stopped: not by Esc earlier
+    let left = out.matches("back in text mode").count() == 1
+        && out.rfind("back in text mode") > out.rfind("exit code 130")
+        && out.rfind("exit code 130").is_some();
+    r.check("desktop: Esc goes to the program, Ctrl+Alt+Q leaves, Ctrl+C stops it", ok && left);
+
+    // the emergency stop in text mode: a program that has turned the signal keys off cannot be stopped by
+    // Ctrl+C (it reads byte 3), but Ctrl+Alt+Del ends it
+    let (ok, out) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:run demo.elf keys nosig",
+            "expect:raw mode",
+            "key:ctrl-c",
+            "expect:key 03",
+            "key:ctrl-alt-delete",
+            "expect:exit code 130",
+            "cmd:echo shell-is-back",
+            "expect:shell-is-back",
+        ],
+    );
+    r.check("Ctrl+Alt+Del ends a program that has turned Ctrl+C off", ok && !out.contains("bye"));
 }
 
 pub fn g_gui_second(r: &mut R) {

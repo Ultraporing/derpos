@@ -275,7 +275,10 @@ pub const GROUPS: &[Group] = &[
         needs: PROGS,
         heavy: false,
         weight: 30,
-        checks: &["desktop: Esc goes to the program, Ctrl+Alt+Q leaves, Ctrl+C stops it"],
+        checks: &[
+            "desktop: Esc goes to the program, Ctrl+Alt+Q leaves, Ctrl+C stops it",
+            "Ctrl+Alt+Del ends a program that has turned Ctrl+C off",
+        ],
         run: g_gui_keys,
     },
     Group {

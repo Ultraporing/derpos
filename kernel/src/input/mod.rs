@@ -16,7 +16,7 @@ mod queue;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
-pub use target::{Target, close, focus, queues, set_focus};
+pub use target::{Target, close, focus, open, queues, set_focus};
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
