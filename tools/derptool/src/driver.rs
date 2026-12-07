@@ -611,14 +611,17 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    let started = std::time::Instant::now();
     let mut failed: Option<String> = None;
     if !vm.until(b"derp> ", 120.0) {
         failed = Some("no shell prompt".into());
     }
+    eprintln!("drive: shell prompt after {:.1} s", started.elapsed().as_secs_f64());
     for step in &steps {
         if failed.is_some() {
             break;
         }
+        let step_start = std::time::Instant::now();
         let (kind, value) = match step.split_once(':') {
             Some((k, v)) => (k, v),
             None => (step.as_str(), ""),
@@ -631,7 +634,10 @@ pub fn run(args: &[String]) -> i32 {
             }
             "type" => vm.type_line(value),
             "expect" => {
-                vm.until(value.as_bytes(), 20.0);
+                // the text is often there already (it came with the last command): wait only when it is not
+                if !vm.log_contains(value) {
+                    vm.until(value.as_bytes(), 20.0);
+                }
                 if !vm.log_contains(value) {
                     failed = Some(format!("missing output: {value}"));
                 }
@@ -661,6 +667,11 @@ pub fn run(args: &[String]) -> i32 {
                 Err(_) => failed = Some(format!("bad step {step}")),
             },
             _ => failed = Some(format!("unknown step {step}")),
+        }
+        let took = step_start.elapsed().as_secs_f64();
+        if took > 2.0 && kind != "wait" {
+            let shown: String = step.chars().take(60).collect();
+            eprintln!("drive: {took:.1} s for {shown}");
         }
     }
     vm.drain();
