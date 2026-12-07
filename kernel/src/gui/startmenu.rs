@@ -7,7 +7,7 @@ use super::trace;
 use crate::text;
 use alloc::format;
 
-pub const APPS: [&str; 3] = ["Terminal", "New terminal", "File Explorer"];
+pub const APPS: [&str; 4] = ["Terminal", "New terminal", "File Explorer", "Settings"];
 pub const POWER: [&str; 3] = ["Shell", "Restart", "Shut down"];
 
 const WIDTH: i32 = 230;
@@ -22,12 +22,13 @@ pub enum Action {
     Terminal,
     NewTerminal,
     Explorer,
+    Settings,
     Shell,
     Restart,
     Shutdown,
 }
 
-const APP_ACTIONS: [Action; 3] = [Action::Terminal, Action::NewTerminal, Action::Explorer];
+const APP_ACTIONS: [Action; 4] = [Action::Terminal, Action::NewTerminal, Action::Explorer, Action::Settings];
 const POWER_ACTIONS: [Action; 3] = [Action::Shell, Action::Restart, Action::Shutdown];
 
 #[derive(Default)]
@@ -218,6 +219,13 @@ impl Start {
                 0 | 1 => {
                     canvas.fill(icon, 0x101010);
                     canvas.label(icon.x + 2, icon.y + 2, ">_", 2, 0x40E040);
+                }
+                3 => {
+                    // sliders: three bars with a knob each
+                    for (row, knob) in [(2, 12), (9, 5), (16, 14)] {
+                        canvas.fill(Rect::new(icon.x, icon.y + row + 1, 20, 2), 0x606060);
+                        canvas.fill(Rect::new(icon.x + knob - 2, icon.y + row - 1, 5, 6), 0x1C3F94);
+                    }
                 }
                 _ => {
                     canvas.fill(Rect::new(icon.x, icon.y + 4, 20, 14), 0xE8C040);

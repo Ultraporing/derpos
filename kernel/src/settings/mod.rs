@@ -8,7 +8,7 @@ mod selftest;
 pub mod store;
 
 #[allow(unused_imports)] // the interface for the taskbar and the settings dialog
-pub use display::{clock_text, clock_text_at, date_text, format_currency, format_number, time_text};
+pub use display::{clock_text, clock_text_at, date_line, date_text, format_currency, format_number, time_text};
 #[allow(unused_imports)]
 pub use regions::{DateOrder, LANGUAGES, REGIONS, Region, find_language, find_region};
 pub use selftest::selftest;
@@ -59,6 +59,8 @@ pub struct Settings {
     pub show_weekday: bool,
     pub show_date: bool,
     pub show_seconds: bool,
+    /// The ISO week number (`W49`) after the date in the taskbar clock.
+    pub show_week: bool,
     /// Set the clock from the network (`ntp sync`). Stored; nothing runs it by itself yet.
     pub auto_time: bool,
 }
@@ -78,6 +80,7 @@ impl Default for Settings {
             show_weekday: true,
             show_date: true,
             show_seconds: false,
+            show_week: false,
             auto_time: false,
         }
     }

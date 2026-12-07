@@ -10,6 +10,7 @@ mod fixtures;
 mod fmt;
 mod fuzz;
 mod linuxvm;
+mod mapgen;
 mod mbrwrap;
 mod regress;
 mod serve;
@@ -23,6 +24,7 @@ fn main() {
         }
         Some("ntfs-check") | Some("sign-efi") | Some("sbtest") | Some("varstore") => check::run(&args[0], &args[1..]),
         Some("fmt") => fmt::run(&args[1..]),
+        Some("mapgen") => mapgen::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
         Some("regress") => regress::run(&args[1..]),
@@ -31,7 +33,7 @@ fn main() {
         Some("serve") => serve::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]"
+                "usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|mapgen|fixture|verify|serve> [args]"
             );
             2
         }

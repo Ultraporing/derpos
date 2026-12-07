@@ -11,12 +11,14 @@ mod msgbox;
 pub mod native;
 mod pointer;
 mod render;
+mod settings;
 mod startmenu;
 mod terminal;
 mod termio;
 mod trace;
 mod tray;
 mod viewer;
+mod widgets;
 
 use crate::files::Files;
 use crate::input::{self, Target};
@@ -44,6 +46,7 @@ enum App {
     Terminal(usize),
     Files,
     Viewer,
+    Settings,
     Native(u32), // a program's window
 }
 
@@ -63,7 +66,7 @@ impl Window {
 
     /// The corner that resizes the window.
     fn grip(&self) -> Option<Rect> {
-        if matches!(self.app, App::Native(_)) {
+        if matches!(self.app, App::Native(_) | App::Settings) {
             return None;
         }
         Some(Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
@@ -85,6 +88,7 @@ struct Desktop<'a> {
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
     viewer: Option<Viewer>,
+    settings: Option<alloc::boxed::Box<settings::SettingsApp>>,
     natives: Vec<(u32, String, i32, i32)>, // windows of programs
     native_version: u64,
     x: i32,
@@ -118,6 +122,7 @@ impl Desktop<'_> {
             App::Terminal(n) => (8 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
             App::Files => (width - 616, 90, 608, 360),
             App::Viewer => (220, 180, 560, 360),
+            App::Settings => (160, 40, 760, 540),
             App::Native(id) => {
                 let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
@@ -137,6 +142,7 @@ impl Desktop<'_> {
             App::Terminal(0) => "Terminal",
             App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
             App::Files => "Files",
+            App::Settings => "Settings",
             App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
             App::Native(id) => {
                 return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone());
@@ -163,32 +169,9 @@ impl Desktop<'_> {
                 }
             }
             App::Native(id) => {
-                if native::key(id, c) {
-                    return;
-                }
-                let vk = match c {
-                    '\r' | '\n' => 0x0D,
-                    '\x08' => 0x08,
-                    '\t' => 0x09,
-                    '\x1b' => 0x1B,
-                    ' ' => 0x20,
-                    text::UP => 0x26,
-                    text::DOWN => 0x28,
-                    text::LEFT => 0x25,
-                    text::RIGHT => 0x27,
-                    text::DELETE => 0x2E,
-                    text::HOME => 0x24,
-                    text::END => 0x23,
-                    c if c.is_ascii_alphanumeric() => c.to_ascii_uppercase() as u32,
-                    _ => 0,
-                };
-                if vk != 0 {
-                    native::post(id, native::WM_KEYDOWN, vk as u64, 1);
-                }
-                if !c.is_control() || matches!(c, '\r' | '\x08' | '\t') {
-                    native::post(id, native::WM_CHAR, if c == '\n' { 13 } else { c as u64 }, 1);
-                }
+                native::key_input(id, c);
             }
+            App::Settings => self.settings_key(c),
         }
     }
 
@@ -226,6 +209,7 @@ impl Desktop<'_> {
             App::Terminal(n) => (0, *n),
             App::Files => (1, 0),
             App::Viewer => (2, 0),
+            App::Settings => (2, 1),
             App::Native(id) => (3, *id as usize),
         });
         // from the start button to the tray; the buttons shrink when there are many
@@ -321,6 +305,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 out: 0,
                 browser: Browser::new(),
                 viewer: None,
+                settings: None,
                 natives: Vec::new(),
                 native_version: 0,
                 x: width as i32 / 2,

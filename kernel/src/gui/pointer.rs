@@ -25,9 +25,13 @@ impl Desktop<'_> {
             return;
         }
         if y >= bar_y {
-            if tray::Tray::layout_button(Rect::new(0, bar_y, self.canvas.width, TASKBAR)).contains(x, y) {
+            let bar = Rect::new(0, bar_y, self.canvas.width, TASKBAR);
+            if tray::Tray::layout_button(bar).contains(x, y) {
                 trace::line("gui: layout button clicked");
-                crate::keymap::next();
+                self.open_settings(settings::Pg::Keyboard);
+            } else if tray::Tray::clock_button(bar).contains(x, y) {
+                trace::line("gui: clock clicked");
+                self.open_settings(settings::Pg::DateTime);
             } else if let Some((app, _)) = self.task_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
                 self.open(app);
             }
@@ -44,6 +48,9 @@ impl Desktop<'_> {
             }
             if window.app == App::Viewer {
                 self.viewer = None;
+            }
+            if window.app == App::Settings {
+                self.close_settings();
             }
             return;
         }
@@ -62,6 +69,11 @@ impl Desktop<'_> {
         }
         match app {
             App::Terminal(_) => {}
+            App::Settings => {
+                if let Some(app) = self.settings.as_mut() {
+                    app.press(content, x, y);
+                }
+            }
             App::Native(id) => {
                 if let Some(point) = self.native_point(self.windows.last().unwrap()) {
                     native::mouse(id, native::WM_LBUTTONDOWN, 1, (point & 0xFFFF) as i32, (point >> 16) as i32);
