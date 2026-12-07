@@ -10,11 +10,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # Few jobs, so that they do not queue: the setup (apt, rustup targets, derptool, kernel) is done once per job and the
-  # checks run as steps one after another. Data flows only where it must: ntfs-xfs -> windows -> linux-core.
-  # Linux: the kernel, the Linux test programs, the boot test and the Windows programs on DerpOS.
-  linux-core:
-    needs: windows-build
+  # Few jobs, so that they do not queue. The shared steps (derptool, formatting, kernel, guest programs) run once in
+  # `build`; the other Linux jobs download its artifact instead of compiling again and install only their own tools.
+  # Data flows: build -> linux-core, ntfs-xfs, btrfs-hfs-busybox; ntfs-xfs -> ntfs-chkdsk; windows-build -> linux-core.
+  # The artifact `build` holds exactly what the jobs read, under the same relative paths as in the tree (derptool finds
+  # the kernel at kernel/target/... relative to the repository root).
+  build:
     runs-on: ubuntu-latest
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
@@ -26,8 +27,6 @@ jobs:
         run: |
           rustup component add rustfmt
           "$DT" fmt --check
-      - name: Install QEMU, UEFI firmware and FAT tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf dosfstools mtools
       - name: Build the Rust kernel
         working-directory: kernel
         run: |
@@ -56,13 +55,45 @@ jobs:
           ./target/x86_64-unknown-linux-musl/release/hello-std x | grep "sum 55"
           ./target/x86_64-unknown-linux-musl/release/hello-std ls . | grep "Cargo.toml"
           ./target/x86_64-unknown-linux-musl/release/hello-std size Cargo.toml | grep "bytes"
-      - name: Build and boot DerpOS
+      - name: Build the Windows test program for the boot test
+        working-directory: user-win
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release
+      - name: Collect what the other jobs need (same relative paths)
+        run: |
+          mkdir stage
+          cp --parents tools/derptool/target/release/derptool kernel/target/x86_64-unknown-uefi/release/derpos.efi \
+            user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std \
+            user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe stage/
+          find stage -type f
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build
+          path: stage
+          if-no-files-found: error
+          retention-days: 1
+
+  # Linux: the boot test and the Windows programs on DerpOS.
+  linux-core:
+    needs: [build, windows-build]
+    runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: build
+          path: ${{ github.workspace }}
+      - name: Make the downloaded programs executable (artifacts lose the mode)
+        run: chmod +x "$DT" user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std
+      - name: Install QEMU, UEFI firmware and FAT tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf dosfstools mtools
+      - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
           "$DT" serve "$RUNNER_TEMP/www" 8099 > /dev/null 2>&1 &
-          (cd user && rustup target add x86_64-unknown-none && cargo build --release)
-          (cd user-std && rustup target add x86_64-unknown-linux-musl && cargo build --release)
-          (cd user-win && rustup target add x86_64-pc-windows-msvc && cargo build --release)
           "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe
           "$DT" drive --work "$RUNNER_TEMP/boot-test" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:56 of 56 passed' \
@@ -104,20 +135,20 @@ jobs:
   # DerpOS writes to NTFS (the ntfs-3g tools check the result, Windows checks it later in the windows job) and
   # reads and overwrites files on XFS made by mkfs.xfs: small and fragmented files, big directories.
   ntfs-xfs:
+    needs: build
     runs-on: ubuntu-latest
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          name: build
+          path: ${{ github.workspace }}
+      - name: Make derptool executable (artifacts lose the mode)
+        run: chmod +x "$DT"
       - name: Install QEMU, firmware, NTFS and XFS tools
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf ntfs-3g xfsprogs
-      - name: Build the Rust kernel
-        working-directory: kernel
-        run: |
-          rustup target add x86_64-unknown-uefi
-          cargo build --release
       - name: Overwrite a file on NTFS
         run: |
           mkdir -p "$RUNNER_TEMP/ntfs-write" && cd "$RUNNER_TEMP/ntfs-write"
@@ -233,20 +264,20 @@ jobs:
   # DerpOS reads btrfs made by mkfs.btrfs (compressed files, big directories, a subvolume) and HFS+ made by
   # mkfs.hfsplus, and runs a real Linux program, Alpine's static busybox.
   btrfs-hfs-busybox:
+    needs: build
     runs-on: ubuntu-latest
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          name: build
+          path: ${{ github.workspace }}
+      - name: Make derptool executable (artifacts lose the mode)
+        run: chmod +x "$DT"
       - name: Install QEMU, firmware, btrfs and HFS+ tools
         run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf btrfs-progs hfsprogs
-      - name: Build the Rust kernel
-        working-directory: kernel
-        run: |
-          rustup target add x86_64-unknown-uefi
-          cargo build --release
       - name: Read files and directories from btrfs
         run: |
           mkdir -p "$RUNNER_TEMP/btrfs-read" && cd "$RUNNER_TEMP/btrfs-read"
