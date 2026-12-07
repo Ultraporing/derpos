@@ -125,11 +125,12 @@ pub fn login(args: &str, files: &mut Files) {
     }
 }
 
-/// Ends the session and lets go of the mounted volume (it was opened for that session).
+/// Ends the session: its programs and their windows end, and the volume opened for it is let go.
 pub fn logout(files: &mut Files) {
     if session::gate() == session::Gate::Open {
         return fail("logout: there is no login");
     }
+    crate::process::end_all_jobs();
     if let Err(e) = files.unmount() {
         println!("logout: could not write back the volume: {e}");
     }

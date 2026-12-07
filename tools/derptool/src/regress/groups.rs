@@ -197,6 +197,7 @@ pub const GROUPS: &[Group] = &[
             "login: a second login is refused until logout",
             "login: user list needs the session",
             "login: logout ends the session",
+            "login: logout ends the session's programs",
             "login: after logout everything is refused again, scripts included",
             "login: more accounts; passwd asks for the old password and changes it",
             "login: the old password no longer works, the new one does",
