@@ -102,7 +102,7 @@ jobs:
           # the beep was recorded by QEMU: 0.3 s of sound at 44.1 kHz stereo is about 53 KB
           test "$(stat -c %s "$RUNNER_TEMP/out.wav")" -gt 40000
           # what DerpOS wrote to FAT32 is checked by other implementations
-          img="$RUNNER_TEMP/boot/disk.img"
+          img="$RUNNER_TEMP/boot-test/disk.img"
           loop=$(sudo losetup -f --show -o 1048576 --sizelimit 67108864 "$img")
           # the volume label and the free cluster count were never set by the test image or are left unknown
           # on purpose (legal): those two remarks are fine, any other problem is not
@@ -132,7 +132,7 @@ jobs:
             'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 101 102, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42' 'cmd:run winstd.exe dllrt' 'expect:dllrt: counter 101 102' 'cmd:reg NTUSER.HIV' 'expect:Answer = REG_DWORD    42 (0x2a)' 'cmd:run winstd.exe reg "Sub One" ""' 'expect:reg: status 0 kind 0 Greeting="Hello Registry" missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]' 'expect:reg: subkeys ["Sub One", "Sub Two"]' \
             'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:200,194' 'click' 'wait:1' 'move:150,246' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:160,270' 'click' 'wait:1' 'move:400,130' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi" checked 1'
 
-  # DerpOS writes to NTFS (the ntfs-3g tools check the result, Windows checks it later in the windows job) and
+  # DerpOS writes to NTFS (the ntfs-3g tools check the result, Windows checks it later in the ntfs-chkdsk job) and
   # reads and overwrites files on XFS made by mkfs.xfs: small and fragmented files, big directories.
   ntfs-xfs:
     needs: build
