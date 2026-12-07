@@ -113,7 +113,7 @@ fn base64(text: &str) -> R<Vec<u8>> {
     Ok(out)
 }
 
-fn pem(path: &str, kinds: &[&str]) -> R<(String, Vec<u8>)> {
+pub fn pem(path: &str, kinds: &[&str]) -> R<(String, Vec<u8>)> {
     let raw = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let text = String::from_utf8_lossy(&raw);
     for kind in kinds {

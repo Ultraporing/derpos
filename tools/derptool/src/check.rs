@@ -4,6 +4,7 @@ mod rsa;
 mod sbtest;
 mod sha256;
 mod sign;
+mod varstore;
 
 pub fn run(tool: &str, args: &[String]) -> i32 {
     match tool {
