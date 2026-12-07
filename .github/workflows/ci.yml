@@ -14,7 +14,7 @@ jobs:
   # checks run as steps one after another. Data flows only where it must: ntfs-xfs -> windows -> linux-core.
   # Linux: the kernel, the Linux test programs, the boot test and the Windows programs on DerpOS.
   linux-core:
-    needs: windows
+    needs: windows-build
     runs-on: ubuntu-latest
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
@@ -380,8 +380,7 @@ jobs:
             "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'expect:list.txt' 'expect:3 /list-link'
 
   # Windows builds and runs the test programs itself (the reference) and judges the volume DerpOS has written to.
-  windows:
-    needs: ntfs-xfs
+  windows-build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -421,6 +420,11 @@ jobs:
           name: windows-programs
           path: out
           retention-days: 3
+
+  ntfs-chkdsk:
+    needs: ntfs-xfs
+    runs-on: windows-latest
+    steps:
       - uses: actions/download-artifact@v8
         with:
           name: ntfs-written
