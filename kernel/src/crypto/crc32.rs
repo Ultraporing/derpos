@@ -58,6 +58,11 @@ pub fn crc32_update(crc: u32, data: &[u8]) -> u32 {
     !run(&IEEE, !crc, data)
 }
 
+/// Advances a raw CRC-32C register (start with `!0`, invert at the end): what the file system drivers keep between calls.
+pub fn crc32c_raw(crc: u32, data: &[u8]) -> u32 {
+    run(&CASTAGNOLI, crc, data)
+}
+
 /// CRC-32C of `data`.
 pub fn crc32c(data: &[u8]) -> u32 {
     crc32c_update(0, data)
