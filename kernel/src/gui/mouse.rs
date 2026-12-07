@@ -52,7 +52,7 @@ fn packet(byte: u8) -> Option<Event> {
     }
     let dx = x as i32 - ((flags as i32) << 4 & 0x100);
     let dy = y as i32 - ((flags as i32) << 3 & 0x100);
-    Some(Event { dx, dy: -dy, left: flags & 1 != 0 })
+    Some(Event { dx, dy: -dy, left: flags & 1 != 0, absolute: None })
 }
 
 fn wait_status(mask: u8, want: u8, ms: u64) -> bool {

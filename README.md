@@ -36,7 +36,7 @@ To attach a test disk (FAT32 and an empty Linux partition):
     tools/derptool/target/release/derptool mkdisk disk.img
     kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
-Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
+Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk).
 
 ## Features
 - Boots with Secure Boot enabled once your key is trusted; signing tool included

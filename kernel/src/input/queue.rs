@@ -23,6 +23,7 @@ impl Queue {
         if let (Event::Mouse(new), Some(Event::Mouse(last))) = (&event, self.events.back_mut())
             && last.left == new.left
         {
+            last.absolute = new.absolute.or(last.absolute);
             last.dx = last.dx.saturating_add(new.dx);
             last.dy = last.dy.saturating_add(new.dy);
             return false;

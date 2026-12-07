@@ -1,0 +1,65 @@
+//! `derptool bootstick <img> <BOOTX64.EFI>`: a disk image that DerpOS boots from and can write to, for `run.bat`.
+//! A new image is `mkdisk`'s plus `/EFI/BOOT/BOOTX64.EFI`, which gets a fixed place and size (padded with zeros).
+//! An existing image only has that place overwritten, so `derpos.conf` and other files stay.
+
+use super::common::*;
+use super::mkdisk::{self, FAT_START_LBA, SECTOR};
+use std::io::{Seek, SeekFrom, Write};
+
+const KERNEL_BYTES: usize = 16 << 20;
+/// Clusters (one sector each) that `mkdisk` leaves free: EFI, EFI/BOOT, then the kernel.
+const EFI_DIR: usize = 100;
+const BOOT_DIR: usize = 101;
+const KERNEL: usize = 102;
+
+fn offset(cluster: usize) -> usize {
+    (FAT_START_LBA + mkdisk::DATA + cluster - 2) * SECTOR
+}
+
+/// Adds the two folders and the empty kernel file to a fresh `mkdisk` image.
+fn add_kernel_file(img: &mut [u8]) -> R<()> {
+    let clusters = KERNEL_BYTES / SECTOR;
+    for fat in 0..mkdisk::FATS {
+        let table = (FAT_START_LBA + mkdisk::RESERVED + fat * mkdisk::FATSZ) * SECTOR;
+        for cluster in [EFI_DIR, BOOT_DIR].into_iter().chain(KERNEL..KERNEL + clusters) {
+            let last = cluster < KERNEL || cluster == KERNEL + clusters - 1;
+            p32(img, table + cluster * 4, if last { 0x0FFF_FFFF } else { cluster as u32 + 1 });
+        }
+    }
+    let root = offset(2);
+    let free = (0..SECTOR / 32).map(|i| root + i * 32).find(|&at| img[at] == 0).ok_or("the root directory is full")?;
+    put(img, free, &mkdisk::dirent(b"EFI        ", 0x10, EFI_DIR as u32, 0));
+    let folder = |img: &mut [u8], own: usize, parent: usize, child: [u8; 32]| {
+        let at = offset(own);
+        put(img, at, &mkdisk::dirent(b".          ", 0x10, own as u32, 0));
+        put(img, at + 32, &mkdisk::dirent(b"..         ", 0x10, parent as u32, 0));
+        put(img, at + 64, &child);
+    };
+    folder(img, EFI_DIR, 0, mkdisk::dirent(b"BOOT       ", 0x10, BOOT_DIR as u32, 0));
+    let kernel = mkdisk::dirent(b"BOOTX64 EFI", 0x20, KERNEL as u32, KERNEL_BYTES as u32);
+    folder(img, BOOT_DIR, EFI_DIR, kernel);
+    Ok(())
+}
+
+pub fn run(args: &[String]) -> R<i32> {
+    let [path, efi] = args else { return Err("usage: bootstick <img> <BOOTX64.EFI>".into()) };
+    let mut kernel = read_file(efi)?;
+    if kernel.len() > KERNEL_BYTES {
+        return Err(format!("{efi}: larger than the {KERNEL_BYTES} bytes the stick has for it"));
+    }
+    kernel.resize(KERNEL_BYTES, 0);
+    if !std::path::Path::new(path).exists() {
+        mkdisk::create(path, &[])?;
+        let mut img = read_file(path)?;
+        add_kernel_file(&mut img)?;
+        io(std::fs::write(path, img))?;
+    }
+    let mut file = io(std::fs::OpenOptions::new().read(true).write(true).open(path))?;
+    let entry = read_file(path)?.get(offset(BOOT_DIR) + 64..offset(BOOT_DIR) + 75).map(<[u8]>::to_vec);
+    if entry.as_deref() != Some(b"BOOTX64 EFI") {
+        return Err(format!("{path}: not made by bootstick; delete it to get a new one"));
+    }
+    io(file.seek(SeekFrom::Start(offset(KERNEL) as u64)))?;
+    io(file.write_all(&kernel))?;
+    Ok(0)
+}

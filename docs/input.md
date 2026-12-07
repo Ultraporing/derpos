@@ -8,7 +8,7 @@ this layer, and the kernel itself can look at every event first (hooks).
 
 ```
 PS/2 controller ─┐  keyboard.rs, gui/mouse.rs   (scancode set 1, packets)
-USB HID boot     ├─> input::submit(Event) ─> hooks (may consume) ─> queue of the target ─> consumer
+USB HID, tablet  ├─> input::submit(Event) ─> hooks (may consume) ─> queue of the target ─> consumer
 COM1 terminal    ┘  usb/, serial.rs                                  (keys: focused target, pointer: desktop)
 ```
 
@@ -16,7 +16,7 @@ COM1 terminal    ┘  usb/, serial.rs                                  (keys: fo
   for the 0xE0 keys; the HID usage for USB), `key` (what it means with layout and modifiers: a character, a control
   code such as 0x03 for Ctrl+C or 0x1B for Esc, or a `text::` constant for cursor and function keys), `pressed`
   (releases are events too), `repeat` (auto repeat) and `mods` (shift, ctrl, alt, altgr).
-- `Event::Mouse(MouseEvent)`: movement and the left button. Pointer reports are only kept while the desktop runs
+- `Event::Mouse(MouseEvent)`: movement (or, from a tablet, the absolute position) and the left button. Pointer reports are only kept while the desktop runs
   (`wanted_mouse`), and a report that follows another with the same button is added to it.
 - Queues are bounded (256 events). When one is full the oldest event is dropped and counted, so a program that never
   reads or a hostile device cannot use up memory. There are at most 16 queues. The shell command `input` shows the
