@@ -47,7 +47,7 @@ impl Region {
     }
 
     fn left_width(&self) -> i32 {
-        ((self.area.w - 20) * 11 / 20).max(200)
+        ((self.area.w - 20) * 3 / 5).max(200)
     }
 
     /// The Examples as lines of text: what the formats of the settings make of fixed samples and of now.
@@ -168,6 +168,17 @@ impl Page for Region {
         self.report(&s);
     }
 
+    fn reset(&mut self, env: &mut Env) {
+        let d = Settings::default();
+        settings::update(|s| {
+            s.region = d.region;
+            s.formats = d.formats;
+            s.language = d.language;
+        });
+        self.detailed.checked = false;
+        env.changed();
+    }
+
     fn paint(&self, c: &mut Canvas, _ui: &Ui) {
         let a = self.area;
         let lw = self.left_width();
@@ -179,16 +190,24 @@ impl Page for Region {
         }
         let rx = a.x + lw + 20;
         c.label(rx, a.y + 4, "Language", 14, BLACK);
-        let note = [
-            "The language of this desktop stays English",
-            "until translations exist; the list only",
-            "records your choice.",
-        ];
-        for (n, line) in note.iter().enumerate() {
-            c.label(rx, a.y + 22 + 8 * 20 + 8 + n as i32 * 16, line, ((a.w - lw - 20) / 8).max(0), 0x404040);
+        let note =
+            "The language of this desktop stays English until translations exist; the list only records your choice.";
+        let cols = ((a.w - lw - 20) / 8).max(8) as usize;
+        let mut line = String::new();
+        let mut y = a.y + 22 + 8 * 20 + 8;
+        for word in note.split(' ') {
+            if !line.is_empty() && line.len() + 1 + word.len() > cols {
+                c.label(rx, y, &line, cols as i32, 0x404040);
+                (line, y) = (String::new(), y + 16);
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
         }
+        c.label(rx, y, &line, cols as i32, 0x404040);
         // the Examples box
-        let top = a.y + 22 + 8 * 20 + 8 + 3 * 16 + 14;
+        let top = a.y + 22 + 8 * 20 + 8 + 4 * 16 + 14;
         let box_ = Rect::new(a.x, top, a.w, (a.y + a.h - top).clamp(0, 8 * 18 + 14));
         c.frame(box_, 0x606060);
         c.fill(Rect::new(box_.x + 8, box_.y - 8, 80, 16), 0xC0C0C0);
@@ -197,6 +216,9 @@ impl Page for Region {
         let language = LANGUAGES.get(s.language).map_or("", |l| l.1);
         for (n, (name, text)) in Self::examples(&s).iter().enumerate() {
             let y = box_.y + 12 + n as i32 * 18;
+            if y + 16 > box_.y + box_.h {
+                break;
+            }
             c.label(box_.x + 12, y, name, 14, 0x404040);
             c.label(box_.x + 12 + 15 * 8, y, text, ((box_.w - 15 * 8 - 24) / 8).max(0), BLACK);
         }

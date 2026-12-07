@@ -49,6 +49,9 @@ pub struct Settings {
     pub layout: usize,
     /// Bit mask over the layouts the shortcut switches between.
     pub layouts: u32,
+    /// The order the shortcut goes through the enabled layouts (layouts that are not enabled are ignored,
+    /// enabled ones that are missing follow in the order of the table).
+    pub layout_order: alloc::vec::Vec<usize>,
     pub shortcut: keymap::Shortcut,
     /// Index into `clock::zones::ZONES`.
     pub zone: usize,
@@ -73,6 +76,7 @@ impl Default for Settings {
             formats: [None; 6],
             layout: keymap::find(keymap::DEFAULT).unwrap_or(0),
             layouts: 1 << keymap::find(keymap::DEFAULT).unwrap_or(0),
+            layout_order: alloc::vec::Vec::new(),
             shortcut: keymap::Shortcut::Both,
             zone: clock::zones::find("Europe/Berlin").unwrap_or(clock::zones::UTC),
             rtc_local: false,
@@ -109,6 +113,7 @@ impl Settings {
     pub fn apply(&self) {
         keymap::set_current(self.layout);
         keymap::set_enabled_mask(self.layouts); // after the layout: the old active one drops out of the list
+        keymap::set_order(&self.layout_order);
         keymap::set_shortcut(self.shortcut);
         clock::local::set_zone(self.zone);
         clock::local::set_rtc_local(self.rtc_local);
@@ -121,6 +126,7 @@ pub fn get() -> Settings {
     Settings {
         layout: keymap::current(),
         layouts: keymap::enabled_mask(),
+        layout_order: keymap::order(),
         shortcut: keymap::shortcut(),
         zone: clock::local::zone_index(),
         rtc_local: clock::local::rtc_is_local(),

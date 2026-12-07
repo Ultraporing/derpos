@@ -36,7 +36,20 @@ pub fn to_text(s: &Settings) -> String {
             out += &format!("format.{name}={}\n", REGIONS[region].id);
         }
     }
-    let list: Vec<&str> = (0..layouts.len()).filter(|&i| s.layouts >> i & 1 != 0).map(|i| layouts[i].code).collect();
+    // the chosen order first, then the enabled layouts that have no place in it
+    let ordered: Vec<usize> = s
+        .layout_order
+        .iter()
+        .copied()
+        .chain(0..layouts.len())
+        .filter(|&i| i < layouts.len() && s.layouts >> i & 1 != 0)
+        .fold(Vec::new(), |mut list, i| {
+            if !list.contains(&i) {
+                list.push(i);
+            }
+            list
+        });
+    let list: Vec<&str> = ordered.iter().map(|&i| layouts[i].code).collect();
     out += &format!("keyboard.layout={}\nkeyboard.layouts={}\n", layouts[s.layout].code, list.join(","));
     out += &format!("keyboard.shortcut={}\n", s.shortcut.name());
     out += &format!("timezone={}\nrtc={}\n", clock::zones::get(s.zone).name, if s.rtc_local { "local" } else { "utc" });
@@ -71,6 +84,7 @@ pub fn set_key(s: &mut Settings, key: &str, value: &str) -> bool {
                 .filter(|list| !list.is_empty() && list.len() <= layouts.len())
                 .map(|list| {
                     s.layouts = list.iter().fold(0, |mask, &i| mask | 1 << i);
+                    s.layout_order = list;
                 })
                 .is_some()
         }
@@ -148,8 +162,26 @@ fn boot_volume(writable: bool) -> Result<alloc::boxed::Box<dyn crate::fs::FileSy
 pub fn load_boot_volume() -> Result<Option<Report>, &'static str> {
     let mut fs = boot_volume(false)?;
     match fs.read_file(&format!("/{FILE_NAME}")) {
-        Ok(data) => load_text(&data).map(Some),
+        Ok(data) => {
+            LOADED.store(true, core::sync::atomic::Ordering::Relaxed);
+            load_text(&data).map(Some)
+        }
         Err(_) => Ok(None),
+    }
+}
+
+/// Was a settings file found on the boot volume at startup?
+static LOADED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// True on the very first start: no settings file was loaded, and the boot volume can be written (so that what the
+/// user chooses can be kept). A read-only or non-FAT32 boot volume never asks.
+pub fn needs_first_setup() -> bool {
+    if LOADED.load(core::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    match boot_volume(true) {
+        Ok(mut fs) => fs.read_file(&format!("/{FILE_NAME}")).is_err(),
+        Err(_) => false,
     }
 }
 

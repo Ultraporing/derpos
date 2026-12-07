@@ -350,6 +350,7 @@ pub fn g_gui_start(r: &mut R) {
         "gui",
         None,
         &[
+            "type:settings set clock.seconds yes",
             "type:gui trace",
             "wait:3",
             "expect:gui: clock",
@@ -362,6 +363,7 @@ pub fn g_gui_start(r: &mut R) {
             "expect:desktop still here",
             "key:meta_l",
             "expect:gui: start menu open",
+            "key:down",
             "key:down",
             "key:down",
             "key:down",

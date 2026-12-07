@@ -44,6 +44,10 @@ impl Page for About {
 
     fn event(&mut self, _index: usize, _ev: Ev, _env: &mut Env) {}
 
+    fn resettable(&self) -> bool {
+        false
+    }
+
     fn sync(&mut self) {
         self.last_second = u64::MAX;
     }

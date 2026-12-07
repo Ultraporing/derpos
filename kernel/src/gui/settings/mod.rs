@@ -11,12 +11,15 @@ mod host;
 mod keyboard;
 mod map;
 mod region;
+mod timeapi;
 mod timezone;
 mod zonedata;
 
 use super::draw::{Canvas, Rect};
 use super::trace;
 use super::widgets::{Button, Ev, Item, Label, ListBox, Ui, Widget};
+pub use host::{force_setup, setup_wanted};
+
 use about::About;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -51,19 +54,19 @@ pub struct Env {
     pub status: String,
     /// Uptime ticks, set once per frame.
     pub ticks: u64,
-    /// When something was last changed and is not saved yet.
-    pub changed_at: Option<u64>,
-    /// Save at once (the Apply or Save button).
+    /// A change was made and the file has not been written since (or the write failed).
+    pub dirty: bool,
+    /// Write `derpos.conf` in this frame.
     pub save_now: bool,
     /// The page asks for the focus on this widget of the Tab order (the page's own start at 1).
     pub focus: Option<usize>,
 }
 
 impl Env {
-    /// A setting changed: it is applied already, and saved after a short quiet time.
+    /// A setting changed: it is applied already, and written to `derpos.conf` in this frame.
     pub fn changed(&mut self) {
-        self.changed_at = Some(self.ticks);
-        self.status = String::from("Changes are applied; they are saved to derpos.conf in a moment");
+        self.dirty = true;
+        self.save_now = true;
     }
 }
 
@@ -83,6 +86,12 @@ trait Page {
     fn paint(&self, c: &mut Canvas, ui: &Ui);
     /// Over everything (a tooltip).
     fn overlay(&self, _c: &mut Canvas, _ui: &Ui, _bounds: Rect) {}
+    /// "Reset to defaults": puts the settings of this page back.
+    fn reset(&mut self, _env: &mut Env) {}
+    /// Does the page have settings to reset?
+    fn resettable(&self) -> bool {
+        true
+    }
 }
 
 struct Pages {
@@ -107,9 +116,13 @@ pub struct SettingsApp {
     page: Pg,
     pages: Pages,
     sidebar: ListBox,
-    save: Button,
+    reset: Button,
+    /// The first setup (no settings file yet): the Done button closes the window.
+    done: Button,
+    setup: bool,
+    finished: bool,
     status: Label,
-    /// Index into the Tab order: 0 the sidebar, then the page's widgets, then the Save button.
+    /// Index into the Tab order: 0 the sidebar, then the page's widgets, then "Reset to defaults" (and Done).
     focus: usize,
     env: Env,
     seen: (u32, u32),
@@ -120,7 +133,7 @@ fn page_name(page: Pg) -> &'static str {
 }
 
 impl SettingsApp {
-    pub fn new(page: Pg) -> SettingsApp {
+    pub fn new(page: Pg, setup: bool) -> SettingsApp {
         let mut sidebar = ListBox::new();
         sidebar.items = PAGES.iter().map(|p| Item::new(p.1)).collect();
         let mut app = SettingsApp {
@@ -132,13 +145,23 @@ impl SettingsApp {
                 about: About::new(),
             },
             sidebar,
-            save: Button::new("Save now"),
+            reset: Button::new("Reset to defaults"),
+            done: Button::new("Done"),
+            setup,
+            finished: false,
             status: Label::new(""),
             focus: 0,
-            env: Env { status: String::new(), ticks: 0, changed_at: None, save_now: false, focus: None },
+            env: Env { status: String::new(), ticks: 0, dirty: false, save_now: false, focus: None },
             seen: (u32::MAX, u32::MAX),
         };
-        trace::line(&alloc::format!("gui: settings opened: {}", page_name(page)));
+        if setup {
+            app.env.status = String::from("Welcome: choose region, keyboard and time zone, then press Done");
+        }
+        trace::line(&alloc::format!(
+            "gui: settings opened: {}{}",
+            page_name(page),
+            if setup { " (setup)" } else { "" }
+        ));
         trace::line(&zonedata::report());
         app.show(page);
         app
@@ -158,7 +181,10 @@ impl SettingsApp {
         let mut all: Vec<&mut dyn Widget> = Vec::new();
         all.push(&mut self.sidebar);
         all.extend(self.pages.get(self.page).widgets());
-        all.push(&mut self.save);
+        all.push(&mut self.reset);
+        if self.setup {
+            all.push(&mut self.done);
+        }
         all
     }
 
@@ -168,8 +194,11 @@ impl SettingsApp {
         let page = Rect::new(body.x + SIDE + GAP, body.y, (body.w - SIDE - GAP).max(0), body.h);
         self.pages.get(self.page).layout(page);
         let foot = body.y + body.h + GAP;
-        self.save.rect = Rect::new(content.x + content.w - GAP - 100, foot, 100, 26);
-        self.status.rect = Rect::new(body.x, foot + 5, (self.save.rect.x - body.x - GAP).max(0), 16);
+        let right = content.x + content.w - GAP;
+        self.done.rect = Rect::new(right - 80, foot, 80, 26);
+        let reset_end = if self.setup { self.done.rect.x - GAP } else { right };
+        self.reset.rect = Rect::new(reset_end - 150, foot, 150, 26);
+        self.status.rect = Rect::new(body.x, foot + 5, (self.reset.rect.x - body.x - GAP).max(0), 16);
     }
 
     /// Reads the settings again when something else changed them.
@@ -187,6 +216,7 @@ impl SettingsApp {
         self.layout(content);
         self.follow();
         self.pages.get(self.page).tick(&mut self.env);
+        self.reset.enabled = self.pages.get(self.page).resettable();
         self.status.set(&self.env.status);
         let page = self.pages.get(self.page);
         page.paint(c, ui);
@@ -272,15 +302,21 @@ impl SettingsApp {
         if ev == Ev::None {
             return;
         }
-        let last = self.all().len().saturating_sub(1);
+        let footer = 1 + self.setup as usize; // Reset to defaults, and Done during the setup
+        let first_footer = self.all().len().saturating_sub(footer);
         if index == 0 {
             let chosen = self.sidebar.selected.and_then(|n| PAGES.get(n)).map(|p| p.0);
             if let Some(page) = chosen.filter(|&p| p != self.page) {
                 self.show(page);
                 self.focus = 0;
             }
-        } else if index == last {
-            self.env.save_now = true;
+        } else if index == first_footer {
+            self.pages.get(self.page).reset(&mut self.env);
+            self.pages.get(self.page).sync();
+            trace::line(&alloc::format!("gui: settings reset: {}", page_name(self.page)));
+        } else if index > first_footer {
+            self.finished = true;
+            trace::line("gui: settings setup done");
         } else {
             self.pages.get(self.page).event(index - 1, ev, &mut self.env);
             if let Some(focus) = self.env.focus.take() {

@@ -21,7 +21,7 @@ mod tooltip;
 pub use button::Button;
 pub use checkbox::Checkbox;
 pub use dropdown::Dropdown;
-pub use label::Label;
+pub use label::{Label, big_text};
 pub use listbox::{Item, ListBox};
 pub use radio::RadioGroup;
 pub use segmented::Segmented;

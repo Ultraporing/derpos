@@ -278,6 +278,11 @@ pub fn set_trace(on: bool) {
     trace::set(on);
 }
 
+/// `gui setup`: open the first setup window even if a settings file exists (for the tests).
+pub fn force_setup(on: bool) {
+    settings::force_setup(on);
+}
+
 /// Is the desktop running? Only then can a program open windows.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -293,6 +298,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
         Some((fb, width, height, stride, bgr)) if width >= 640 && height >= 480 => {
             let ps2 = mouse::enable();
             let keys = focus::Input::take();
+            let setup = settings::setup_wanted(files);
             console::start_capture();
             let mut desktop = Desktop {
                 canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
@@ -325,6 +331,9 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             print!("derp> ");
             desktop.open(App::Files);
             desktop.open(App::Terminal(0));
+            if setup {
+                desktop.open_setup();
+            }
             desktop.run();
             drop(keys);
             mouse::disable();
