@@ -11,6 +11,7 @@ mod fat;
 mod file;
 mod fs_impl;
 mod name;
+mod rename;
 
 use name::*;
 

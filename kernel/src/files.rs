@@ -228,9 +228,14 @@ impl Files {
         }
     }
 
-    /// Moves a file or folder to a name that is not taken: copied, checked, then removed.
+    /// Moves a file or folder to a name that is not taken: renamed where the file system can, else copied,
+    /// checked, then removed.
     pub fn move_any(&mut self, from: &str, to: &str) -> Result<()> {
         let (from, to) = (self.absolute(from), self.absolute(to));
+        let inside = to.starts_with(&format!("{}/", from.trim_end_matches('/')));
+        if from != "/" && !inside && self.fs()?.rename(&from, &to)? {
+            return Ok(());
+        }
         let file = !self.is_dir(&from);
         self.copy_any(&from, &to)?;
         if file && self.read_abs(&to)? != self.read_abs(&from)? {
