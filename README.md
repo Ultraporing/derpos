@@ -6,7 +6,7 @@
 operating systems and runs their programs.
 
 An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
-UEFI. Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
+UEFI. Documentation: [wiki](https://github.com/Ultraporing/derpos/wiki). Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 It started as an experiment with https://littleosbook.github.io; that 32-bit
@@ -136,6 +136,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
+| `user add|list|del`, `passwd`, `login <name>`, `logout`, `whoami` | optional DerpOS login, off until the first account exists |
 | `reboot`, `shutdown` | power |
 
 ## Limitations
