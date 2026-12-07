@@ -194,6 +194,7 @@ pub const GROUPS: &[Group] = &[
             "login: selftest covers the store parser, the command table and the backoff",
             "login: no typed password appears in any output (not echoed, not printed)",
             "login: derpos.users has names and salted hashes and no password",
+            "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works",
             "login: at the next start the login is on and the accounts were read from the boot volume",
             "login: user del removes accounts; without any account the system is open again",
         ],

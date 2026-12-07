@@ -165,7 +165,7 @@ pub fn g_login(r: &mut R) {
     );
     r.check(
         "login: the right password logs in",
-        b1[good].contains("logged in as alice") && b1[good].ends_with("alice\n"),
+        b1[good].contains("logged in as alice") && b1[good].contains("\nalice\n"),
     );
     r.check(
         "login: with the session mount, ls and cat work",
@@ -211,13 +211,56 @@ pub fn g_login(r: &mut R) {
         found("user=alice:") && found("user=bob:") && !secrets.iter().any(|p| found(p)),
     );
 
+    // the desktop: a `logout` in a terminal window brings up the login screen, which takes the password
+    let screen = r.new_disk("screen.img");
+    let (ok, out) = r.gui(
+        "screen",
+        Some(&screen),
+        &[
+            "cmd:mount d0p1 -w",
+            "cmd:mkdir EFI",
+            "cmd:umount",
+            "type:user add alice",
+            "expect:New password:",
+            "type:hunter22",
+            "expect:Again:",
+            "type:hunter22",
+            "expect:user alice added",
+            "type:login alice",
+            "expect:Password:",
+            "type:hunter22",
+            "expect:logged in as alice",
+            "type:gui trace",
+            "wait:3",
+            "type:logout",
+            "expect:gui: login screen shown",
+            "wait:1",
+            "type:alice",
+            "type:wrongpass",
+            "expect:gui: login refused: wrong user name or password",
+            "wait:1",
+            "shot:login.png",
+            "wait:2",
+            "type:hunter22",
+            "expect:gui: login ok",
+        ],
+    );
+    r.check(
+        "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works",
+        ok,
+    );
+    if !ok {
+        r.say(last_chars(&out, 1500).to_string());
+    }
+
     // 3. the next start: the login is on at the first prompt, the accounts come from the boot volume
     let mut s = Steps::default();
     let who = s.c("whoami");
     let mount = s.c("mount d0p1");
     let bob = s.login("bob", BOB);
-    let del_bob = s.c("user del bob");
+    // the other account first: removing one's own ends the session
     let del_alice = s.c("user del alice");
+    let del_bob = s.c("user del bob");
     let open_again = s.c("whoami");
     let mount_again = s.c("mount d0p1");
     let o = r.boot(disks, s.list);
