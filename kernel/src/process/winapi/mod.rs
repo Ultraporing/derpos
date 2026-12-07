@@ -11,9 +11,10 @@ use super::*;
 
 /// Where the import stubs lie, from the program's image base.
 pub(super) const STUBS: u64 = 0x900_0000;
-/// Stubs that are machine code (memcpy, _initterm, ...) lie after the one page of 16 byte system call stubs.
-const NATIVE: u64 = STUBS + 0x1000;
-const SLOTS: u64 = 256;
+/// Stubs that are machine code (memcpy, _initterm, ...) lie after the 16 byte system call stubs.
+const NATIVE: u64 = STUBS + SLOTS * 16;
+/// Different imported functions a program and its DLLs may have; only a bound against hostile files.
+const SLOTS: u64 = 16384;
 /// A handle is the file descriptor plus this, so that no handle is 0.
 const HANDLE_BASE: u64 = 0x100;
 const INVALID_HANDLE: i64 = -1;
