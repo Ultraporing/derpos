@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A DOS program is now called that (it was "damaged PE file").
 - Doom: id's released source builds as a program for DerpOS (`user-doom`, `derptool doom`); bring your own game data.
 - Windows programs: `StretchDIBits` (32 bit), `SetFilePointer`, `WM_KEYUP` and key down for Shift, Ctrl and Alt.
 - Auto localisation, only on demand: `location update [zone,region,language,keyboard]` and the Settings page "Auto Localisation" take these from ip-info.com over HTTPS (no redirects, 4 KiB limit, only values known to DerpOS); it says that the public IP goes to that service.
