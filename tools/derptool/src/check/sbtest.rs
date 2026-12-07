@@ -3,8 +3,8 @@
 //!     derptool sbtest <unsigned BOOTX64.EFI> <empty work dir>
 //!
 //! Generates throwaway keys in the work dir (keep it outside the repository) and enrolls them into a QEMU variable
-//! store file only. Needs openssl and virt-fw-vars (Python package virt-firmware). Environment: QEMU_DIR, PORT,
-//! OPENSSL, VIRT_FW_VARS. Everything runs headless.
+//! store file only. Needs openssl (key generation); the variable store is edited by check/varstore.rs.
+//! Environment: QEMU_DIR, PORT, OPENSSL. Everything runs headless.
 
 use super::sign;
 use std::io::{Read, Write};
@@ -163,7 +163,7 @@ fn go(efi: &str, work: &str) -> R<bool> {
     let work = std::path::absolute(work).map_err(|e| e.to_string())?;
     let qemu = PathBuf::from(env("QEMU_DIR", r"F:\qemu"));
     let port: u16 = env("PORT", "45881").parse().map_err(|_| "bad PORT")?;
-    let (openssl, virt_fw_vars) = (env("OPENSSL", "openssl"), env("VIRT_FW_VARS", "virt-fw-vars"));
+    let openssl = env("OPENSSL", "openssl");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     if std::fs::read_dir(&work).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} is not empty", work.display()));
@@ -178,10 +178,9 @@ fn go(efi: &str, work: &str) -> R<bool> {
     }
     let empty = c.qemu.join("share").join("edk2-i386-vars.fd");
     let enrolled = c.path("enrolled.vars.fd");
-    run_cmd(&virt_fw_vars, &[
-        "-i", &empty.to_string_lossy(), "-o", &enrolled.to_string_lossy(),
-        "--set-pk", GUID, &p(&c, "PK.pem"), "--add-kek", GUID, &p(&c, "KEK.pem"), "--add-db", GUID, &p(&c, "db.pem"), "--secure-boot",
-    ])?;
+    super::varstore::enroll(
+        &empty.to_string_lossy(), &enrolled.to_string_lossy(), GUID, &p(&c, "PK.pem"), &p(&c, "KEK.pem"), &p(&c, "db.pem"),
+    )?;
 
     let efi_s = efi.to_string_lossy().into_owned();
     for (key, target) in [("db", "signed.efi"), ("other", "otherkey.efi")] {

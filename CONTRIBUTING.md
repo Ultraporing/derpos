@@ -8,11 +8,11 @@
 Workflow:
 1. `git switch -c feature/<name> development`
 2. Small commits that build; only files that belong to the topic.
-3. Test: `kernel\build.bat`, then `python -I tools/regress.py - - [image]` (build-rs of this checkout, work dir `.regress/<branch>`, free ports: runs of different
+3. Test: `kernel\build.bat`, then `cargo run --release --manifest-path tools/derptool/Cargo.toml -- regress - - [image]` (build-rs of this checkout, work dir `.regress/<branch>`, free ports: runs of different
    branches or worktrees do not disturb each other)
    plus the feature's own tests.
 4. `git push -u origin feature/<name>` (GitHub Actions does not run for topic branches: the local
-   `tools/regress.py` run in step 3 is the test, so it must pass before anyone pushes, agents included)
+   `derptool regress` run in step 3 is the test, so it must pass before anyone pushes, agents included)
 5. `git switch development`, `git merge --no-ff feature/<name>`, test again, push. The CI runs on
    `development` and `master` only, so a merge is the one moment the runners start.
 6. Delete the merged branch.
@@ -20,10 +20,36 @@ Workflow:
 Published history is never rewritten (no force push).
 
 Files stay inside the project folder: scratch files, logs, test images and work directories go to `.scratch/` and
-`.regress/` (both in `.gitignore`), never to the user's profile, `C:` or a system temp directory. `tools/regress.py`
+`.regress/` (both in `.gitignore`), never to the user's profile, `C:` or a system temp directory. `derptool regress`
 points TEMP there itself.
 
 Parallel work (people or agents): each works in a separate copy or `git worktree`.
 Shared files (`main.rs`, `files.rs`, `shell.rs`, `ROADMAP.md`) are wired up at merge time.
 
 - README.md, ROADMAP.md and docs/ are updated on every feature branch, before it is merged.
+
+# Code style
+
+People have to maintain and read this code, so it follows ordinary clean-code rules:
+
+- **Formatting:** `rustfmt` with the `rustfmt.toml` in the repository root (edition 2024, 120 columns). Run it before every
+  commit (`rustfmt --check <file>` to look, no argument changes beyond formatting). Format only the files you change in
+  a feature commit; a pure formatting change gets its own commit so that diffs stay readable.
+- **Small files:** a file has one job. Aim for under 500 lines; above 800 lines a file is split before more is added
+  (move code into a module directory with `mod.rs` or a sibling file per topic; a pure move changes no behaviour and is
+  its own commit). No file of thousands of lines.
+- **Small functions:** a function does one thing and fits on a screen; long `match` arms call named functions.
+- **Names say what things are**; comments say why (the reason, the on-disk format, the threat), not what the next line does.
+- **No dead code, no commented-out code, no unused imports or warnings** left in a commit.
+- **Tools are Rust only** (std, no external crates): `tools/derptool`. No new Python, JavaScript or shell scripts for tooling.
+- **Tests with the code:** a new driver or algorithm comes with a self test or a regress check, and a hardware-accelerated
+  version with a check against its software twin (see `docs/performance-research.md`).
+
+# Test tools (derptool)
+
+All host tooling is one Rust program, `tools/derptool` (std only). Build it once with
+`cargo build --release --manifest-path tools/derptool/Cargo.toml`; the CI jobs call
+`tools/derptool/target/release/derptool` the same way. Besides `regress`, `drive`, `mkdisk` and `ntfs-check` it has
+`mbrwrap <fs.img> <disk.img>` (filesystem image to MBR disk image), `fixture <name> <dir>` and `verify <name> <dir>`
+(the test files the CI writes into mounted images, e.g. `fixture xfs-read mnt`, `verify xfs-verify mnt`) and
+`serve <dir> <port>` (small HTTP server for the `http` command tests).

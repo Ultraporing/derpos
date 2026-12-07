@@ -9,7 +9,7 @@ with their own installations, kernels and drivers, as close to native as possibl
 
 ## Status
 The port from C to Rust is complete; the C kernel is kept under the tag `c-reference`.
-Test with `python -I tools/regress.py <build dir> <work dir> [image]`.
+Test with `derptool regress <build dir> <work dir> [image]`.
 
 | Part | State (tested in QEMU) |
 |---|---|

@@ -8,6 +8,10 @@ mod disk;
 mod check;
 mod fuzz;
 mod linuxvm;
+mod regress;
+mod mbrwrap;
+mod fixtures;
+mod serve;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,8 +23,12 @@ fn main() {
         Some("ntfs-check") | Some("sign-efi") | Some("sbtest") => check::run(&args[0], &args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
+        Some("regress") => regress::run(&args[1..]),
+        Some("mbrwrap") => mbrwrap::run(&args[1..]),
+        Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
+        Some("serve") => serve::run(&args[1..]),
         _ => {
-            eprintln!("usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|fuzz|linuxvm> [args]");
+            eprintln!("usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]");
             2
         }
     };
