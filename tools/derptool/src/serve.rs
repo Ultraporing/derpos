@@ -67,14 +67,7 @@ fn handle(mut s: TcpStream, root: &Path) -> std::io::Result<()> {
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let head = method == "HEAD";
     if method != "GET" && !head {
-        return reply(
-            &mut s,
-            501,
-            "Not Implemented",
-            b"unsupported method\n",
-            false,
-            "text/plain",
-        );
+        return reply(&mut s, 501, "Not Implemented", b"unsupported method\n", false, "text/plain");
     }
     let path_part = target.split(['?', '#']).next().unwrap_or("");
     let decoded = String::from_utf8_lossy(&percent_decode(path_part)).to_string();

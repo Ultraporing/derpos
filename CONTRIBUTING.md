@@ -32,9 +32,11 @@ Shared files (`main.rs`, `files.rs`, `shell.rs`, `ROADMAP.md`) are wired up at m
 
 People have to maintain and read this code, so it follows ordinary clean-code rules:
 
-- **Formatting:** `rustfmt` with the `rustfmt.toml` in the repository root (edition 2024, 120 columns). Run it before every
-  commit (`rustfmt --check <file>` to look, no argument changes beyond formatting). Format only the files you change in
-  a feature commit; a pure formatting change gets its own commit so that diffs stay readable.
+- **Formatting:** `rustfmt` with the `rustfmt.toml` in the repository root (edition 2024, 120 columns). Run
+  `derptool fmt` (formats everything, `derptool fmt <files>` only those) before every commit; `derptool fmt --check`
+  only looks, and `derptool fmt --install-hook` installs a pre-commit hook that refuses unformatted staged files.
+  rustfmt comes from `rustup component add rustfmt` (or the environment variable RUSTFMT). A pure formatting change gets
+  its own commit so that diffs stay readable.
 - **Small files:** a file has one job. Aim for under 500 lines; above 800 lines a file is split before more is added
   (move code into a module directory with `mod.rs` or a sibling file per topic; a pure move changes no behaviour and is
   its own commit). No file of thousands of lines.
