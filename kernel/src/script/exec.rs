@@ -241,3 +241,8 @@ pub fn run_file(
     };
     run_text(path, &String::from_utf8_lossy(&data), args, options, runtime, files)
 }
+
+/// Is a script running right now?
+pub fn running() -> bool {
+    DEPTH.load(Ordering::Relaxed) > 0
+}

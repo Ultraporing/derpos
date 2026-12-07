@@ -62,7 +62,10 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
 - FAT32 and exFAT: files get the time of the battery clock (UTC)
 - FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
-- GUI file browser: select, open, New folder, Copy, Paste, Delete (asks twice); needs a volume mounted with -w
+- GUI start menu: the Start button (or the Win key, or Ctrl+Esc) lists Terminal, New terminal and File Explorer; the power button opens Shell (back to the text console), Restart and Shut down (the mounted volume is written back first). Up, Down, Enter and Esc work in the menu, Esc closes only the menu
+- GUI taskbar tray: date and time (the battery clock, UTC for now, updated every second; only the changed pixels are written to video memory) and a keyboard layout slot ("EN", fixed for now)
+- GUI file explorer: a places sidebar lists every volume with its file system (FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, DerpFS), a click mounts it read-only and shows its files (name, type, size), Eject writes back and unmounts. Mounting read-write needs the tick box "Mount read-write", which counts for one mount only (same code as `mount -w`); New folder, Rename, Paste and Delete are greyed on a read-only volume. BitLocker, LUKS, APFS, ReFS, LVM and swap volumes are greyed out and refused with a message box, never mounted
+- GUI file browser: select, open, New folder, Rename, Copy, Paste, Delete (asks twice); needs a volume mounted read-write
 - GUI terminal: command history with Up and Down, shared with text mode
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
@@ -114,6 +117,7 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `ntp sync [server]`, `ntp on|off` | set the clock over the network (SNTP) |
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
+| `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
@@ -121,9 +125,9 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
-| `gui` | start the desktop (Esc returns to text mode) |
+| `gui` | start the desktop (Ctrl+Alt+Q returns to text mode; Esc belongs to the program in the window; the start menu's power button, entry Shell, does too). `gui trace` also reports menus, mounts, messages and the clock on the serial port, for the tests |
 | `cpus`, `threadtest` | CPU cores; run threads on all of them |
-| `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Esc kills it) |
+| `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |

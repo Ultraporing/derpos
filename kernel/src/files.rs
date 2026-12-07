@@ -1,5 +1,7 @@
 //! Shell commands for disks and files.
 
+mod places;
+pub use places::Place;
 mod range;
 mod write;
 
@@ -28,6 +30,7 @@ const DRIVERS: [(&str, Mounter); 8] = [
 pub struct Files {
     volumes: Vec<Volume>,
     mounted: Option<Box<dyn FileSystem>>,
+    mounted_volume: Option<(String, bool)>, // name and writable of the mounted volume
     cwd: String,
 }
 
@@ -46,7 +49,7 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
 
 impl Files {
     pub fn new() -> Files {
-        Files { volumes: part::scan(), mounted: None, cwd: String::from("/") }
+        Files { volumes: part::scan(), mounted: None, mounted_volume: None, cwd: String::from("/") }
     }
 
     pub fn mounted_name(&self) -> Option<&'static str> {
@@ -331,8 +334,9 @@ impl Files {
         self.fs()?.remove(path)
     }
 
-    fn unmount(&mut self) -> Result<()> {
+    pub fn unmount(&mut self) -> Result<()> {
         self.cwd = String::from("/");
+        self.mounted_volume = None;
         match self.mounted.take() {
             Some(mut fs) => fs.sync(),
             None => Ok(()),
@@ -341,36 +345,27 @@ impl Files {
 
     fn mount(&mut self, mut args: &str) -> Result<()> {
         let (name, flag) = (word(&mut args), word(&mut args));
-        let volume = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned();
-        let (Some(volume), "" | "-w") = (volume, flag) else {
+        let known = self.volumes.iter().any(|v| format!("d{}p{}", v.disk, v.number) == name);
+        let (true, "" | "-w") = (known, flag) else {
             println!("usage: mount <volume from lsblk> [-w]");
             crate::script::fail();
             return Ok(());
         };
         let writable = flag == "-w";
-        self.unmount()?;
-        let mut error = "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+)";
-        for (driver, mount) in DRIVERS {
-            match mount(&volume, writable) {
-                Ok(Some(fs)) => {
-                    println!("mounted {name} ({}) {}", fs.name(), if writable { "read-write" } else { "read-only" });
-                    self.mounted = Some(fs);
-                    return Ok(());
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    // recognized, but could not mount
+        match self.mount_volume(name, writable) {
+            Ok(fs) => {
+                println!("mounted {name} ({fs}) {}", if writable { "read-write" } else { "read-only" });
+                Ok(())
+            }
+            Err(e) => {
+                if let Some(driver) = e.driver {
                     print!("{driver}: ");
-                    error = e;
+                } else if let Some(what) = e.identified {
+                    println!("{what}");
                 }
+                Err(e.reason)
             }
         }
-        if error.starts_with("no supported") {
-            if let Some(name) = volume.identify() {
-                println!("{name}");
-            }
-        }
-        Err(error)
     }
 
     fn mkfs(&mut self, mut args: &str) -> Result<()> {

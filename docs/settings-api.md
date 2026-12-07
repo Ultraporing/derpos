@@ -72,7 +72,7 @@ volume. There is no UEFI variable storage; unsaved settings are lost at reboot.
 | `keymap::control(&Layout, scancode) -> Option<char>` | the control code of Ctrl plus a key (Ctrl+C is 0x03) |
 | `keymap::compose(dead, base)`, `usage_to_scancode(hid_usage)`, `Switcher::feed(extended, code, down, shortcut)` | for the input layer: dead key table, USB usage to scancode, the switch shortcut logic |
 
-The PS/2 keyboard (`keyboard.rs`) uses `translate`. The USB keyboard still has its own German table; wiring it
+The PS/2 keyboard (`keyboard.rs`) calls `translate` and submits the result as the `key` of the input layer's event; the switch shortcut is the hook `layout_switch` in `input/builtin.rs`. The tray (`gui/tray.rs`) shows `settings` time and `current_code()`, a click on the layout slot calls `next()`. The USB keyboard still has its own German table; wiring it
 means `usage_to_scancode` then `translate`.
 
 ## Shell commands on top of it

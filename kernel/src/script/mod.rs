@@ -9,7 +9,7 @@ mod parse;
 
 pub use builtins::run as run_builtin;
 #[allow(unused_imports)] // the public interface of the engine, not all of it has a caller yet
-pub use exec::{Options, run_file, run_text};
+pub use exec::{Options, run_file, run_text, running};
 #[allow(unused_imports)] // called by the input layer for Ctrl+C
 pub use interrupt::{interrupted, request_interrupt};
 

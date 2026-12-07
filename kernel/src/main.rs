@@ -29,6 +29,7 @@ mod gui;
 mod hda;
 mod hfsplus;
 mod hw;
+mod input;
 mod irq;
 mod keyboard;
 mod keymap;
@@ -174,6 +175,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     net::init();
     hda::init();
     usb::init();
+    input::init();
 
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.14 (x86-64, UEFI, Rust) ");

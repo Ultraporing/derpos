@@ -102,6 +102,21 @@ pub const RIGHT: char = '\u{E003}';
 pub const DELETE: char = '\u{E004}';
 pub const HOME: char = '\u{E005}';
 pub const END: char = '\u{E006}';
+/// The Win key or Ctrl+Esc: opens the desktop's start menu.
+pub const MENU: char = '\u{E007}';
+pub const INSERT: char = '\u{E008}';
+pub const PAGE_UP: char = '\u{E009}';
+pub const PAGE_DOWN: char = '\u{E00A}';
+
+/// The function key F`n` (1 to 12).
+pub fn function(n: usize) -> char {
+    char::from_u32(0xE010 + n.clamp(1, 12) as u32 - 1).unwrap_or('\0')
+}
+
+/// Which function key `c` is, if it is one.
+pub fn function_number(c: char) -> Option<usize> {
+    (0xE010..0xE01C).contains(&(c as u32)).then(|| c as usize - 0xE010 + 1)
+}
 
 /// Appends a typed character to a command line. False if it is not accepted:
 /// controls, a full line, or a combining mark with nothing to combine with.

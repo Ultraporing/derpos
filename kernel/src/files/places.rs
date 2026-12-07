@@ -1,0 +1,125 @@
+//! Mounting for the shell and the desktop's file explorer: one code path (`mount_volume`), plus a look at what
+//! each volume holds without keeping it mounted. A foreign disk is hostile input: the default is read-only.
+
+use super::{DRIVERS, Files};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// Why a volume could not be mounted.
+pub struct MountError {
+    /// The driver that recognized the volume but refused it.
+    pub driver: Option<&'static str>,
+    /// What the volume is, if it is a known container or file system that DerpOS cannot read.
+    pub identified: Option<&'static str>,
+    pub reason: &'static str,
+}
+
+impl MountError {
+    /// One line for a message box.
+    pub fn message(&self) -> String {
+        match (self.driver, self.identified) {
+            (Some(driver), _) => format!("{driver}: {}", self.reason),
+            (None, Some(what)) => String::from(what),
+            (None, None) => String::from(self.reason),
+        }
+    }
+}
+
+/// What a volume looks like to the file explorer.
+pub struct Place {
+    pub name: String,
+    pub mib: u64,
+    pub kind: &'static str,
+    /// The file system (or container) found, "unknown" if nothing.
+    pub fs: &'static str,
+    /// Set when the volume cannot be mounted: the reason.
+    pub refusal: Option<&'static str>,
+}
+
+impl Files {
+    /// The volume that is mounted and whether it is writable.
+    pub fn mounted_volume(&self) -> Option<(&str, bool)> {
+        self.mounted_volume.as_ref().map(|(name, writable)| (name.as_str(), *writable))
+    }
+
+    /// Mounts a volume of `lsblk` (replacing the mounted one) and returns the file system's name. Shell `mount`
+    /// and the explorer both go through here.
+    pub fn mount_volume(&mut self, name: &str, writable: bool) -> Result<&'static str, MountError> {
+        let known = |reason| MountError { driver: None, identified: None, reason };
+        let Some(volume) = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned() else {
+            return Err(known("no such volume"));
+        };
+        // an encrypted or foreign container is never handed to a driver, even if its first sectors look like one
+        if let Some(what) = volume.identify() {
+            return Err(MountError {
+                driver: None,
+                identified: Some(what),
+                reason: "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+)",
+            });
+        }
+        self.unmount().map_err(|reason| MountError { driver: None, identified: None, reason })?;
+        let mut error = MountError {
+            driver: None,
+            identified: None,
+            reason: "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+)",
+        };
+        for (driver, mount) in DRIVERS {
+            match mount(&volume, writable) {
+                Ok(Some(fs)) => {
+                    let fs_name = fs.name();
+                    self.mounted = Some(fs);
+                    self.mounted_volume = Some((String::from(name), writable));
+                    return Ok(fs_name);
+                }
+                Ok(None) => {}
+                // recognized, but could not mount
+                Err(reason) => error = MountError { driver: Some(driver), identified: None, reason },
+            }
+        }
+        if error.driver.is_none() {
+            error.identified = volume.identify();
+        }
+        Err(error)
+    }
+
+    /// Every volume with its file system, found by trying the drivers read-only (nothing stays mounted).
+    pub fn places(&self) -> Vec<Place> {
+        self.volumes
+            .iter()
+            .map(|v| {
+                let mut found: (&'static str, Option<&'static str>) = ("unknown", None);
+                let identified = v.identify();
+                let mut seen = identified.is_some();
+                for (driver, mount) in DRIVERS.into_iter().filter(|_| identified.is_none()) {
+                    match mount(v, false) {
+                        Ok(Some(fs)) => {
+                            found = (fs.name(), None);
+                            seen = true;
+                        }
+                        Ok(None) => {}
+                        Err(reason) => {
+                            found = (driver, Some(reason));
+                            seen = true;
+                        }
+                    }
+                    if seen {
+                        break;
+                    }
+                }
+                if let Some(what) = identified {
+                    found = (what.split(" (").next().unwrap_or(what), Some(what));
+                } else if !seen {
+                    found = ("unknown", Some("no supported file system"));
+                }
+                Place {
+                    name: format!("d{}p{}", v.disk, v.number),
+                    mib: v.sectors / 2048,
+                    kind: v.kind,
+                    fs: found.0,
+                    refusal: found.1,
+                }
+            })
+            .collect()
+    }
+}

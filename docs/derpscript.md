@@ -46,8 +46,7 @@ reported with its line number and nothing has happened yet. A file may have 10,0
 
 - At most 1,000,000 steps per run (a command, a condition and every round of a `repeat` is one step), shared by
   nested scripts. The step limit message is `file: stopped after N steps (limit)`.
-- Ctrl+C: the engine checks `script::interrupted()` before every step and while it sleeps. The input layer calls
-  `script::request_interrupt()` (one place: `kernel/src/script/interrupt.rs`); a script then ends with status 130.
+- Ctrl+C: a hook in `input/builtin.rs` calls `script::request_interrupt()` while a script runs; the engine checks `script::interrupted()` before every step and while it sleeps (that call also polls the keyboard every 64th time). A script then ends with status 130.
 - Scripts run through `shell::execute_expanded`, the one dispatcher of the shell. A login gate or permission check
   put there covers typed lines and scripts alike.
 - Status: the commands that print an error mark themselves failed (`script::fail()`): everything that goes through
