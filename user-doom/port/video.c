@@ -1,4 +1,4 @@
-// Doom's picture and keys (i_video.h): a window, the 8 bit screen through the palette, scaled by two.
+// Doom's picture and keys (i_video.h): a window, the 8 bit screen through the palette, scaled by three.
 #include <stdlib.h>
 #include <string.h>
 #include "win.h"
@@ -10,7 +10,7 @@
 #include "i_video.h"
 #include "v_video.h"
 
-#define SCALE 2
+#define SCALE 3
 
 static HANDLE window, dc;
 static uint32_t colors[256];

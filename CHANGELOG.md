@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `run.bat` and `run-doom.bat` build quickly (no LTO; `set FULL=1` for the optimized kernel). Doom draws three times its size.
 - PS/2 keyboard and mouse and COM1 raise interrupts through the IOAPIC (MADT overrides honoured) and wake the input thread at once instead of waiting for the next timer tick.
 - A program that held the pointer (ClipCursor) and let it go gets it again only after a click into its window.
 - Alt+Tab switches windows; with the Windows key it lets the pointer out of a program. 1.9 demos play in Doom.
