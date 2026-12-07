@@ -2,66 +2,108 @@
 
 use super::*;
 
-pub fn g_process(r: &mut R) {
-    let o = r.boot(
-        r.u(),
-        steps![
-            "mount d0p1",
-            "run demo.elf",
-            "run demo.elf fault",
-            "run demo.elf priv",
-            "run demo.elf badptr",
-            "run demo.elf memory",
-            "run demo.elf count",
-            "echo alive",
-            "mount d0p1 -w",
-            "run demo.elf copy hello.txt copy.txt",
-            "cat copy.txt",
-            "run demo.elf cat copy.txt",
-            "run demo.elf cat missing.txt",
-            "run demo.elf copy demo.elf two.elf",
-            "run two.elf memory",
-            "mount d0p1",
-            "run demo.elf copy hello.txt no.txt",
-            "mount d0p1 -w",
-            "run demo.elf seek seek.txt",
-            "run demo.elf libc",
-            "run musl.elf a b",
-            "run musl.elf ls /",
-            "run musl.elf size hello.txt",
-            "run musl.elf size nothing",
-            "run musl.elf threads",
-            "run musl.elf fork",
-            "run musl.elf pipe",
-            "run musl.elf bench",
-            "run musl.elf signal",
-            "mount d0p1 -w",
-            "run demo.elf bigseek big.bin",
-            "stat big.bin"
-        ],
-    );
-    let mut extra = sv!["-cpu", "max"];
-    extra.extend(r.u());
-    let ov = r.boot(extra, steps!["mount d0p1", "run musl.elf avx"]);
+/// One boot with the demo stick (user.img, the group's own copy) and the default CPU for everything that runs
+/// programs from it. Every part starts with its own `mount`, which also sets read-only or writable again.
+/// The stick of the filesystem detection test is the second disk (d1).
+pub fn g_stick(r: &mut R) {
+    let det = detect_disk(r);
+    let mut p = Plan::default();
+    let pipes = p.add(shell_pipes_steps());
+    let main = p.add(process_steps());
+    let noavx = p.add(steps!["mount d0p1", "run musl.elf avx"]);
+    let nopie = p.add(nopie_steps());
+    let bg = p.add(bg_steps());
+    let win = p.add(win_steps());
+    let detect = p.add(steps!["lsblk", "mount d1p1", "mount d1p2"]);
+    let mut extra = r.u();
+    extra.extend(r.ide_n(&det, "d1", 2, false));
+    let all = r.boot(extra, p.steps);
+    shell_pipes_checks(r, &all.seg(pipes));
+    process_checks(r, &all.seg(main), &all.seg(noavx), &all.seg(nopie));
+    process_bg_checks(r, &all.seg(bg));
+    win_checks(r, &all.seg(win));
+    let od = all.seg(detect);
+    r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
+    r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("not supported yet"));
+}
+
+/// signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2
+fn detect_disk(r: &R) -> String {
+    let det = r.work.join("detect.img");
+    let _ = fs::copy(&r.udisk, &det);
+    let mut img =
+        fs::OpenOptions::new().read(true).write(true).open(&det).unwrap_or_else(|e| fatal(&format!("detect.img: {e}")));
+    let mut entries = vec![0u8; 512];
+    let _ = img.seek(SeekFrom::Start(2 * 512));
+    let _ = img.read_exact(&mut entries);
+    let starts: Vec<u64> = (0..2).map(|i| u64_at(&entries, 128 * i + 32)).collect();
+    let _ = img.seek(SeekFrom::Start(starts[0] * 512 + 3));
+    let _ = img.write_all(b"-FVE-FS-");
+    let _ = img.seek(SeekFrom::Start(starts[1] * 512 + 32));
+    let _ = img.write_all(b"NXSB");
+    "detect.img".to_string()
+}
+
+fn process_steps() -> Vec<Step> {
+    steps![
+        "mount d0p1",
+        "run demo.elf",
+        "run demo.elf fault",
+        "run demo.elf priv",
+        "run demo.elf badptr",
+        "run demo.elf memory",
+        "run demo.elf count",
+        "echo alive",
+        "mount d0p1 -w",
+        "run demo.elf copy hello.txt copy.txt",
+        "cat copy.txt",
+        "run demo.elf cat copy.txt",
+        "run demo.elf cat missing.txt",
+        "run demo.elf copy demo.elf two.elf",
+        "run two.elf memory",
+        "mount d0p1",
+        "run demo.elf copy hello.txt no.txt",
+        "mount d0p1 -w",
+        "run demo.elf seek seek.txt",
+        "run demo.elf libc",
+        "run musl.elf a b",
+        "run musl.elf ls /",
+        "run musl.elf size hello.txt",
+        "run musl.elf size nothing",
+        "run musl.elf threads",
+        "run musl.elf fork",
+        "run musl.elf pipe",
+        "run musl.elf bench",
+        "run musl.elf signal",
+        "mount d0p1 -w",
+        "run demo.elf bigseek big.bin",
+        "stat big.bin"
+    ]
+}
+
+fn nopie_steps() -> Vec<Step> {
+    steps![
+        "mount d0p1",
+        "run nopie.elf a b",
+        "run nopie.elf fork",
+        "run nopie.elf threads",
+        "run nopie.elf signal",
+        "run nopie.elf ls /",
+        "memmap",
+        "memtest"
+    ]
+}
+
+/// The AVX check with `-cpu max` (the program is on the disk of the net group's boot).
+pub fn avx_check(r: &mut R, ov: &Outs) {
     r.check(
         "AVX registers survive task switches",
         ov[1].contains("avx: sums [2400000.0, 4800000.0, 7200000.0, 9600000.0]"),
     );
-    let ov = r.boot(r.u(), steps!["mount d0p1", "run musl.elf avx"]);
+}
+
+fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
     r.check("without AVX the program notices", ov[1].contains("avx: not available"));
-    let on = r.boot(
-        r.u(),
-        steps![
-            "mount d0p1",
-            "run nopie.elf a b",
-            "run nopie.elf fork",
-            "run nopie.elf threads",
-            "run nopie.elf signal",
-            "run nopie.elf ls /",
-            "memmap",
-            "memtest"
-        ],
-    );
     if !on[1].contains("sum 55") {
         let t = format!("nopie output: {:?}", &on.0[..8]);
         r.say(t);
@@ -135,25 +177,25 @@ pub fn g_process(r: &mut R) {
     r.check("system survives", o[7].contains("alive"));
 }
 
-pub fn g_process_bg(r: &mut R) {
-    // a short sleep keeps the program alive for ps and kill; the notices are waited for, not slept for
-    let ob = r.boot(
-        r.u(),
-        steps![
-            "mount d0p1",
-            "ps",
-            "run musl.elf sleep 4 &",
-            "ps",
-            "kill 1",
-            Step::U("[1] musl.elf finished", 30.0),
-            "ps",
-            "run musl.elf ls / &",
-            Step::U("[2] musl.elf finished", 30.0),
-            "ps",
-            "kill 99",
-            "echo alive"
-        ],
-    );
+/// A short sleep keeps the program alive for ps and kill; the notices are waited for, not slept for.
+fn bg_steps() -> Vec<Step> {
+    steps![
+        "mount d0p1",
+        "ps",
+        "run musl.elf sleep 4 &",
+        "ps",
+        "kill 1",
+        Step::U("[1] musl.elf finished", 30.0),
+        "ps",
+        "run musl.elf ls / &",
+        Step::U("[2] musl.elf finished", 30.0),
+        "ps",
+        "kill 99",
+        "echo alive"
+    ]
+}
+
+fn process_bg_checks(r: &mut R, ob: &Outs) {
     let bgall: String = ob.all().cloned().collect();
     if !bgall.contains("exit code 130") {
         let t = format!("background output: {:?}", &ob.0[..12]);
@@ -184,27 +226,27 @@ pub fn g_process_bg(r: &mut R) {
     );
 }
 
-pub fn g_win(r: &mut R) {
-    let owin = r.boot(
-        r.u(),
-        steps![
-            "mount d0p1 -w",
-            "run win.exe one \"two three\"",
-            "cat WINOUT.TXT",
-            "rm WINOUT.TXT",
-            "run winstd.exe a b",
-            "run winstd.exe size HELLO.TXT",
-            "run winstd.exe copy HELLO.TXT W.TXT",
-            "cat W.TXT",
-            "rm W.TXT",
-            "run winstd.exe threads 12",
-            "run winstd.exe dll",
-            "run winstd.exe dllimport",
-            "run winstd.exe dllrt",
-            "reg NTUSER.HIV",
-            "run winstd.exe reg \"Sub One\" \"\""
-        ],
-    );
+fn win_steps() -> Vec<Step> {
+    steps![
+        "mount d0p1 -w",
+        "run win.exe one \"two three\"",
+        "cat WINOUT.TXT",
+        "rm WINOUT.TXT",
+        "run winstd.exe a b",
+        "run winstd.exe size HELLO.TXT",
+        "run winstd.exe copy HELLO.TXT W.TXT",
+        "cat W.TXT",
+        "rm W.TXT",
+        "run winstd.exe threads 12",
+        "run winstd.exe dll",
+        "run winstd.exe dllimport",
+        "run winstd.exe dllrt",
+        "reg NTUSER.HIV",
+        "run winstd.exe reg \"Sub One\" \"\""
+    ]
+}
+
+fn win_checks(r: &mut R, owin: &Outs) {
     r.check(
         "Windows program with Rust std and the MSVC runtime",
         owin[4].contains("sum 55, args [\"A\", \"B\"]")

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How many QEMUs were started (a boot that is started again counts again).
+pub static BOOTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub struct R {
     pub name: &'static str,
     pub build: PathBuf,
@@ -105,6 +108,7 @@ impl R {
             }
             self.esp_ready.set(true);
         }
+        BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let port = free_port();
         let mut args = sv![
             "-machine",
@@ -208,6 +212,7 @@ impl R {
         c.arg("--port").arg(free_port().to_string());
         c.args(steps);
         c.stdout(f).stderr(Stdio::null());
+        BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut child = c.spawn().unwrap_or_else(|e| fatal(&format!("cannot start the desktop driver: {e}")));
         let end = Instant::now() + Duration::from_secs(240);
         let ok = loop {
@@ -233,19 +238,19 @@ impl R {
         ]
     }
 
+    /// A disk on port `port` of the q35 AHCI controller (the n-th disk of the system is d{n}), with the drive id `id`.
+    pub fn ide_n(&self, file: &str, id: &str, port: usize, snapshot: bool) -> Vec<String> {
+        sv![
+            "-drive",
+            format!("format=raw,file={file},if=none,id={id}{}", if snapshot { ",snapshot=on" } else { "" }),
+            "-device",
+            format!("ide-hd,drive={id},bus=ide.{port}")
+        ]
+    }
+
     /// The group's own copy of the demo stick.
     pub fn u(&self) -> Vec<String> {
         self.ide("user.img", false)
-    }
-
-    /// Like `ide`, with the drive id d1 (used by the tests of the Linux made image).
-    pub fn ide_d1(&self, file: &str, snapshot: bool) -> Vec<String> {
-        sv![
-            "-drive",
-            format!("format=raw,file={file},if=none,id=d1{}", if snapshot { ",snapshot=on" } else { "" }),
-            "-device",
-            "ide-hd,drive=d1,bus=ide.1"
-        ]
     }
 
     pub fn attach(&self, kind: &str, d: &str) -> Vec<String> {

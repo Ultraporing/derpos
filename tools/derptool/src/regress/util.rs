@@ -161,6 +161,34 @@ impl Outs {
     pub fn all(&self) -> std::slice::Iter<'_, String> {
         self.0.iter()
     }
+
+    /// The outputs of one part of a plan (indexes from 0 again; past its end "").
+    pub fn seg(&self, s: Seg) -> Outs {
+        let mut v: Vec<String> = self.0.get(s.0..s.1).map(|x| x.to_vec()).unwrap_or_default();
+        v.extend(std::iter::repeat_n(String::new(), 64));
+        Outs(v)
+    }
+}
+
+/// A part of a plan: the range of its outputs in the outputs of the whole boot.
+#[derive(Clone, Copy)]
+pub struct Seg(pub usize, pub usize);
+
+/// The steps of several tests that share one boot, one after the other. `add` returns where the outputs of the
+/// part end up (`Outs::seg`).
+#[derive(Default)]
+pub struct Plan {
+    pub steps: Vec<Step>,
+    count: usize,
+}
+
+impl Plan {
+    pub fn add(&mut self, steps: Vec<Step>) -> Seg {
+        let start = self.count;
+        self.count += steps.iter().filter(|s| matches!(s, Step::C(_) | Step::B(_))).count();
+        self.steps.extend(steps);
+        Seg(start, self.count)
+    }
 }
 
 pub fn has_all(t: &str, parts: &[&str]) -> bool {

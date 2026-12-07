@@ -8,7 +8,10 @@
 //!
 //! "-" stands for the default of a position. The build dir defaults to build-rs of this checkout (built with
 //! kernel\build.bat when it is missing), the work dir to .regress/<branch> (cleared at the start, so every branch or
-//! git worktree has its own). The optional image is a disk made by real Linux tools (NTFS p1, ext4 p2).
+//! git worktree has its own). Tests with the same QEMU configuration share one boot (`Plan` in util.rs: the steps of
+//! the tests one after the other in one VM, every part starting with its own `mount`); a different device, CPU
+//! setup, CPU count or the desktop gets a boot of its own. The end of the run says how many QEMUs were started.
+//! The optional image is a disk made by real Linux tools (NTFS p1, ext4 p2).
 //! project (TEMP/TMP of all children are .scratch/tmp). std only.
 //! QEMU_DIR can be overridden. Everything runs headless; nothing is written outside the project (TEMP/TMP of all
 //! children are .scratch/tmp). std only.
@@ -320,7 +323,8 @@ pub fn run(args: &[String]) -> i32 {
     let workers = o.jobs.min(chosen.len()).max(1);
     let done = run_groups(&sh, &chosen, workers);
     let failures = report(&done);
-    eprintln!("regress: {:.0} s with {workers} concurrent groups", t_all.elapsed().as_secs_f64());
+    let boots = BOOTS.load(std::sync::atomic::Ordering::Relaxed);
+    eprintln!("regress: {:.0} s with {workers} concurrent groups, {boots} QEMU boots", t_all.elapsed().as_secs_f64());
     println!("{} {}", if failures.is_empty() { "all passed" } else { "FAILURES:" }, failures.join(", "));
     if failures.is_empty() { 0 } else { 1 }
 }
