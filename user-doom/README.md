@@ -12,7 +12,9 @@ shareware `doom1.wad`. Put it beside `DOOM.EXE`. Ultimate Doom's `DOOM.WAD` must
 
     derptool mkdisk doom.img DOOM.EXE=user-doom/target/DOOM.EXE DOOMU.WAD=<your DOOM.WAD>
 
-In DerpOS: `gui`, then `mount <volume>` and `run doom.exe`. Keys: arrows, Ctrl fires, Space opens, Shift runs,
+Quickest in QEMU: `run-doom.bat <your DOOM.WAD>` builds everything and starts straight into the game.
+
+By hand, in DerpOS: `gui`, then `mount <volume>` and `run doom.exe`. Keys: arrows, Ctrl fires, Space opens, Shift runs,
 `,` and `.` strafe, Esc menu. The mouse turns and fires; the pointer stays in the window until the Windows key opens
 the start menu. For turning, start with `run.bat --mouse` (the default tablet stops at the edge). Not yet: sound, saved games (the save code assumes 32 bit pointers).
 

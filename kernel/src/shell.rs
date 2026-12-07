@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 fn read_char(files: &mut Files) -> char {
     loop {
-        if let Some(c) = input::next_char(input::Target::CONSOLE) {
+        if let Some(c) = input::script::next().or_else(|| input::next_char(input::Target::CONSOLE)) {
             return c;
         }
         serve_background(files);
@@ -739,6 +739,9 @@ pub fn run(runtime: &efi::RuntimeServices) -> ! {
     let mut files = Files::new();
     shellcmd::load_boot_settings();
     files.mount_at_start();
+    if let Some(text) = crate::settings::read_boot_file("autorun.txt") {
+        input::script::load(&text);
+    }
     loop {
         console::set_color(LIGHT_GREEN, BLACK);
         print!("derp> ");

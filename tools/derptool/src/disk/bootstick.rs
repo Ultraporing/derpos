@@ -1,6 +1,7 @@
 //! `derptool bootstick <img> <BOOTX64.EFI>`: a disk image that DerpOS boots from and can write to, for `run.bat`.
 //! A new image is `mkdisk`'s plus `/EFI/BOOT/BOOTX64.EFI`, which gets a fixed place and size (padded with zeros).
 //! An existing image only has that place overwritten, so `derpos.conf` and other files stay.
+//! A third argument is a one sector file that a new image gets as `/autorun.txt`.
 
 use super::common::*;
 use super::mkdisk::{self, FAT_START_LBA, SECTOR};
@@ -42,14 +43,22 @@ fn add_kernel_file(img: &mut [u8]) -> R<()> {
 }
 
 pub fn run(args: &[String]) -> R<i32> {
-    let [path, efi] = args else { return Err("usage: bootstick <img> <BOOTX64.EFI>".into()) };
+    let [path, efi, rest @ ..] = args else { return Err("usage: bootstick <img> <BOOTX64.EFI> [autorun]".into()) };
+    let mut extra = Vec::new();
+    if let Some(file) = rest.first() {
+        let text = read_file(file)?;
+        if text.len() > SECTOR {
+            return Err(format!("{file}: more than {SECTOR} bytes"));
+        }
+        extra.push(("autorun.txt".to_string(), text));
+    }
     let mut kernel = read_file(efi)?;
     if kernel.len() > KERNEL_BYTES {
         return Err(format!("{efi}: larger than the {KERNEL_BYTES} bytes the stick has for it"));
     }
     kernel.resize(KERNEL_BYTES, 0);
     if !std::path::Path::new(path).exists() {
-        mkdisk::create(path, &[])?;
+        mkdisk::create(path, &extra)?;
         let mut img = read_file(path)?;
         add_kernel_file(&mut img)?;
         io(std::fs::write(path, img))?;
