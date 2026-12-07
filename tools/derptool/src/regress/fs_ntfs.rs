@@ -240,7 +240,7 @@ pub fn ntfs_range_prepare(r: &mut R, image: &Path) -> NtfsRange {
                 Some(e) => e.1 = d,
                 None => self.model.push((name.to_string(), d)),
             }
-            self.ops.push(format!("write {name} {text}"));
+            self.ops.push(format!("write {name} {text}\\n"));
             self.marks.push(None);
         }
         fn poke(&mut self, name: &str, off: usize, text: &str) {

@@ -347,10 +347,10 @@ jobs:
               'cmd:cp new.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' \
               'cmd:truncate grow2.bin 70000' 'cmd:truncate big_cut.bin 1000001' \
               'cmd:poke big.bin 100 ABCDEF' 'cmd:poke big.bin 4194300 BOUNDARY' \
-              'cmd:write created.txt hello-ext4' 'cmd:mkdir newdir' 'cmd:cp small.txt newdir/copy.txt' \
+              'cmd:write created.txt hello-' 'cmd:write -a created.txt ext4\n' 'cmd:mkdir newdir' 'cmd:cp small.txt newdir/copy.txt' \
               'cmd:mv small/s000.txt htree/moved_in.txt' 'cmd:mv small/s001.txt small/s001_renamed.txt' \
               'cmd:mv small.txt renamed.txt' 'cmd:rm gone.txt' 'cmd:rm -r gonedir' 'cmd:rm small/s199.txt' \
-              'cmd:rm htree/entry_with_a_long_name_for_hashing_0300' 'cmd:write htree/added_entry fresh' \
+              'cmd:rm htree/entry_with_a_long_name_for_hashing_0300' 'cmd:write -x htree/added_entry 66 72 65 73 68 0a' \
               'cmd:stat target.bin' 'expect:52008 bytes' 'cmd:stat shrink.bin' 'expect:4800 bytes' \
               'cmd:stat grow.bin' 'expect:100000 bytes' 'cmd:stat grow2.bin' 'expect:70000 bytes' \
               'cmd:stat big_cut.bin' 'expect:1000001 bytes' \
