@@ -415,7 +415,9 @@ dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Esc kills it, Ctrl+D ends input); with & at the end it runs in the background
 ps, kill <number>  programs in the background (their files are served at the prompt)
-ls cd pwd cat sum mkdir write <file> <text> touch wc head tail [-n] <file>
+ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
+write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH
+cut <file> <offset> <length>  remove a range and close the gap (insert and cut are not atomic)
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
 find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>, reg <hive> [key]

@@ -25,7 +25,7 @@ impl Scenario {
             Some(e) => e.1 = data,
             None => self.files.push((f.to_string(), data)),
         }
-        self.steps.push(format!("write {f} {t}"));
+        self.steps.push(format!("write {f} {t}\\n"));
         self.checked(f);
     }
     pub fn poke(&mut self, f: &str, off: usize, t: &str) {

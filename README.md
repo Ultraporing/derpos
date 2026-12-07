@@ -109,7 +109,8 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
-| `write <file> <text>`, `cp`, `mkdir`, `rm` | change files |
+| `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |
+| `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
 | `gui` | start the desktop (Esc returns to text mode) |

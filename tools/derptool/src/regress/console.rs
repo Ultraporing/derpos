@@ -105,7 +105,61 @@ pub fn shell_pipes_steps() -> Vec<Step> {
         "stat hello.txt",
         "hexdump hello.txt 16",
         "cmp hello.txt hello.txt",
-        "cmp hello.txt demo.elf"
+        "cmp hello.txt demo.elf",
+        "write w1 abc",
+        "stat w1",
+        "write -a w2 ab",
+        "write -a w2 cd",
+        "write -a w2 ef",
+        "cat w2",
+        "stat w2",
+        "write -x w3 00 ff 7a4142",
+        "hexdump w3",
+        "write -a -x w3 0a",
+        "stat w3",
+        "write w4 a\\tb\\n\\x41\\\\z\\q\\x4",
+        "hexdump w4",
+        "write -x w5 abc",
+        "write -x w5 12 zz",
+        "stat w5",
+        "write -x r1 00 11 22 33",
+        "write -x -o 2 -i r1 aa bb",
+        "hexdump r1",
+        "write -x -o 0 -i r1 ee",
+        "write -x -o 7 -i r1 ff",
+        "hexdump r1",
+        "write -x -o 1 r1 99",
+        "hexdump r1",
+        "cut r1 1 2",
+        "hexdump r1",
+        "cut r1 4 100",
+        "hexdump r1",
+        "cut r1 9 1",
+        "write -a -o 1 r1 x",
+        "write -o 9 -i r1 x",
+        "write -i r1 x",
+        "stat r1",
+        "write -x big2.bin 00",
+        "write -x -o 199999 big2.bin ff",
+        "write -x -o 100000 -i big2.bin 41 42 43",
+        "stat big2.bin",
+        "sum big2.bin",
+        "peek big2.bin 200000 3",
+        "cut big2.bin 100000 3",
+        "sum big2.bin",
+        "peek big2.bin 199997 3",
+        "write -x -o -5 r1 aa",
+        "write -x -o abc r1 aa",
+        "write -x -o 99999999999999999999999 r1 aa",
+        "cut r1 -1 2",
+        "cut r1 1 -2",
+        "cut r1 1 0",
+        "cut r1 9 1",
+        "cut r1",
+        "poke r1 -3 x",
+        "hexdump r1",
+        "write -x -o 6 r1 ff",
+        "stat r1"
     ]
 }
 
@@ -148,6 +202,72 @@ pub fn shell_pipes_checks(r: &mut R, op: &Outs) {
             && op[11].contains("ananab elppa")
             && op[12].contains("hello")
             && op[13].contains("file name is missing"),
+    );
+    write_command_checks(r, op);
+    insert_cut_checks(r, op);
+}
+
+/// `write`: no newline, `-a`, `-x`, escapes, bad hex (steps 28 and up of `shell_pipes_steps`).
+pub fn write_command_checks(r: &mut R, op: &Outs) {
+    r.check("write adds no newline", op[29].contains("w1: file, 3 bytes"));
+    r.check("write -a appends (and creates)", op[33].contains("abcdef") && op[34].contains("w2: file, 6 bytes"));
+    r.check(
+        "write -x writes bytes including 00 and ff",
+        op[36].contains("00 ff 7a 41 42 ") && op[38].contains("w3: file, 6 bytes"),
+    );
+    r.check(
+        "write escapes: \\n \\t \\\\ \\xHH, unknown ones stay",
+        op[40].contains("61 09 62 0a 41 5c 7a 5c 71 5c 78 34 "),
+    );
+    r.check(
+        "write -x: bad hex is an error and writes nothing",
+        op[41].contains("odd number")
+            && op[42].contains("not a hex digit")
+            && (op[43].contains("no such file") || op[43].contains("not found")),
+    );
+}
+
+/// `write -o`, `-i` and `cut` (steps 44 and up of `shell_pipes_steps`).
+pub fn insert_cut_checks(r: &mut R, op: &Outs) {
+    r.check(
+        "write -o -i inserts in the middle, at the start and at the end",
+        op[46].contains("00 11 aa bb 22 33 ") && op[49].contains("ee 00 11 aa bb 22 33 ff "),
+    );
+    r.check("write -o overwrites at an offset", op[51].contains("ee 99 11 aa bb 22 33 ff "));
+    r.check(
+        "cut: middle, past the end",
+        op[53].contains("ee aa bb 22 33 ff ") && op[55].contains("ee aa bb 22 ") && !op[55].contains("33"),
+    );
+    r.check(
+        "write -o and cut: bad offsets and flags are errors",
+        op[56].contains("offset 9 is past the end of the file (size 4)")
+            && op[57].contains("cannot be used together")
+            && op[58].contains("offset 9 is past the end of the file (size 4)")
+            && op[59].contains("needs -o")
+            && op[60].contains("r1: file, 4 bytes"),
+    );
+    r.check(
+        "offsets: negative, not a number, too large, past the end; the file stays",
+        op[70].contains("offset must not be negative: -5")
+            && op[71].contains("offset is not a number: abc")
+            && op[72].contains("offset too large: 99999999999999999999999")
+            && op[73].contains("offset must not be negative: -1")
+            && op[74].contains("length must not be negative: -2")
+            && op[75].contains("nothing to remove")
+            && op[76].contains("offset 9 is past the end of the file (size 4)")
+            && op[77].contains("usage: cut <file> <offset> <length>")
+            && op[78].contains("offset must not be negative: -3")
+            && op[79].contains("ee aa bb 22 ")
+            && !op[79].contains("ee aa bb 22 aa"),
+    );
+    r.check("write -o behind the end fills the gap with zeros", op[81].contains("r1: file, 7 bytes"));
+    r.check(
+        "insert and cut over many blocks",
+        op[64].contains("big2.bin: file, 200003 bytes")
+            && op[65].contains("200003 bytes, sum 453")
+            && op[66].contains("00 00 ff ")
+            && op[68].contains("200000 bytes, sum 255")
+            && op[69].contains("00 00 ff "),
     );
 }
 

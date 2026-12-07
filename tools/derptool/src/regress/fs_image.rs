@@ -71,7 +71,7 @@ fn ext4_name_steps(part: &str) -> Vec<Step> {
 fn ext4_poke_steps(part: &str) -> Vec<Step> {
     steps![
         format!("mount {part} -w"),
-        "write rt.bin 0123456789",
+        "write rt.bin 0123456789\\n",
         "poke rt.bin 4090 ABCDEFGHIJKL",
         "peek rt.bin 4088 14",
         "poke rt.bin 20000 XY",
@@ -94,7 +94,7 @@ fn ext4_poke_steps(part: &str) -> Vec<Step> {
 fn ext4_extent_steps(part: &str) -> Vec<Step> {
     steps![
         format!("mount {part} -w"),
-        "write ms.bin a",
+        "write ms.bin a\\n",
         "poke ms.bin 4096 B",
         "poke ms.bin 12288 C",
         "poke ms.bin 20480 D",

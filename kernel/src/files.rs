@@ -1,5 +1,8 @@
 //! Shell commands for disks and files.
 
+mod range;
+mod write;
+
 use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
@@ -509,9 +512,10 @@ impl Files {
             // poke <file> <offset> <text>: writes text at a position inside the file
             "poke" => {
                 let path = word(&mut args).to_string();
-                let offset: u64 = word(&mut args).parse().map_err(|_| "usage: poke <file> <offset> <text>")?;
-                self.write_at(&path, offset, args.as_bytes())?;
-                println!("wrote {} bytes at {offset}", args.len());
+                if let Some(offset) = range::number_arg(&mut args, "offset", "usage: poke <file> <offset> <text>") {
+                    self.write_at(&path, offset, args.as_bytes())?;
+                    println!("wrote {} bytes at {offset}", args.len());
+                }
             }
             "truncate" => {
                 let path = word(&mut args).to_string();
@@ -566,15 +570,8 @@ impl Files {
                 }
                 println!("  {path}");
             }
-            "write" => {
-                let name = word(&mut args);
-                if name.is_empty() {
-                    println!("usage: write <file> <text>");
-                } else {
-                    let path = self.absolute(name);
-                    self.fs()?.write_file(&path, format!("{args}\n").as_bytes())?;
-                }
-            }
+            "write" => self.write_command(args)?,
+            "cut" => self.cut_command(args),
             "cp" | "mv" => {
                 let mut first = word(&mut args);
                 let recursive = command == "cp" && first == "-r";

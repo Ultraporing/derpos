@@ -123,7 +123,7 @@ fn fat_files_plan(p: &mut Plan, disk: usize) -> Vec<Seg> {
     let a = p.add(steps![
         format!("{m} -w"),
         "mkdir a",
-        "write a/x.txt one",
+        "write a/x.txt one\\n",
         "mkdir a/b",
         "write a/b/y.txt two",
         "cp -r a c",
