@@ -1,0 +1,197 @@
+//! The `FileSystem` trait implementation.
+
+use super::*;
+
+impl FileSystem for Fat32 {
+    fn name(&self) -> &'static str {
+        "FAT32"
+    }
+
+    fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
+        let e = self.resolve(path)?;
+        if e.attr & DIRECTORY == 0 {
+            return Err("not a directory");
+        }
+        let dir = if e.cluster == 0 { self.root } else { e.cluster };
+        Ok(self
+            .entries(dir)?
+            .into_iter()
+            .map(|e| DirEntry {
+                kind: if e.attr & DIRECTORY != 0 { Kind::Directory } else { Kind::File },
+                size: e.size as u64,
+                name: e.name,
+            })
+            .collect())
+    }
+
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
+        let e = self.resolve(path)?;
+        if e.attr & DIRECTORY != 0 {
+            return Err("is a directory");
+        }
+        if e.size as u64 > max_file() {
+            return Err("file too large");
+        }
+        let bytes = self.spc as usize * 512;
+        let count = (e.size as usize).div_ceil(bytes);
+        let chain = self.chain(e.cluster, count)?;
+        if chain.len() != count {
+            return Err("damaged cluster chain");
+        }
+        let mut data = alloc::vec![0u8; count * bytes];
+        for (c, out) in chain.into_iter().zip(data.chunks_mut(bytes)) {
+            self.volume.read(self.cluster_sector(c), out)?;
+        }
+        data.truncate(e.size as usize);
+        Ok(data)
+    }
+
+    fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        self.writable_check()?;
+        let (dir, leaf) = self.parent(path)?;
+        let size = u32::try_from(data.len()).map_err(|_| "file too large")?;
+        let existing = self.find(dir, leaf)?;
+        if existing.as_ref().is_some_and(|e| e.attr & (DIRECTORY | READ_ONLY) != 0) {
+            return Err("is a directory or write protected");
+        }
+        if existing.is_none() && plain_short(leaf).is_none() {
+            check_long_name(leaf)?;
+        }
+        let cluster = self.write_chain(data)?;
+        match existing {
+            // New data first, then the entry, then release the old chain.
+            Some(e) => {
+                let mut raw = self.dir_get(dir, e.index)?;
+                wr16(&mut raw, 20, cluster >> 16);
+                wr16(&mut raw, 26, cluster);
+                wr32(&mut raw, 28, size);
+                raw[11] |= ARCHIVE;
+                let stamp = crate::clock::dos_stamp();
+                wr16(&mut raw, 22, stamp & 0xFFFF);
+                for at in [18, 24] {
+                    wr16(&mut raw, at, stamp >> 16);
+                }
+                self.dir_put(dir, e.index, &raw)?;
+                self.invalidate_info()?;
+                self.free_chain(e.cluster);
+            }
+            None => {
+                if let Err(e) = self.add_entry(dir, leaf, ARCHIVE, cluster, size) {
+                    self.free_chain(cluster);
+                    return Err(e);
+                }
+            }
+        }
+        self.volume.flush()
+    }
+
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let e = self.resolve(path)?;
+        Ok(DirEntry {
+            kind: if e.attr & DIRECTORY != 0 { Kind::Directory } else { Kind::File },
+            size: e.size as u64,
+            name: if e.dir == 0 { String::from("/") } else { e.name },
+        })
+    }
+
+    fn ranges(&self) -> bool {
+        true
+    }
+
+    fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let e = self.resolve(path)?;
+        if e.attr & DIRECTORY != 0 {
+            return Err("is a directory");
+        }
+        let size = e.size as u64;
+        if offset >= size || out.is_empty() {
+            return Ok(0);
+        }
+        let n = out.len().min((size - offset) as usize);
+        let cb = self.cluster_bytes();
+        let mut c = self.walk(e.cluster, offset / cb)?;
+        let (mut a, mut done) = ((offset % cb) as usize, 0);
+        while done < n {
+            // Clusters that follow each other are read in one go.
+            let (mut last, mut avail, mut next) = (c, cb as usize - a, 0);
+            while done + avail < n {
+                next = self.step(last)?;
+                if next != last + 1 {
+                    break;
+                }
+                (last, avail) = (next, avail + cb as usize);
+            }
+            let len = avail.min(n - done);
+            self.read_seg(c, a, &mut out[done..done + len])?;
+            done += len;
+            (c, a) = (next, 0);
+        }
+        Ok(n)
+    }
+
+    fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        self.writable_check()?;
+        let e = self.file_entry(path)?;
+        self.write_core(&e, offset, data)?;
+        self.volume.flush()
+    }
+
+    fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.writable_check()?;
+        let e = self.file_entry(path)?;
+        if len > u32::MAX as u64 {
+            return Err("file too large");
+        }
+        match len.cmp(&(e.size as u64)) {
+            core::cmp::Ordering::Equal => return Ok(()),
+            core::cmp::Ordering::Greater => self.write_core(&e, len, &[])?,
+            core::cmp::Ordering::Less => self.shrink(&e, len)?,
+        }
+        self.volume.flush()
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<()> {
+        self.writable_check()?;
+        let (dir, leaf) = self.parent(path)?;
+        if self.find(dir, leaf)?.is_some() {
+            return Err("already exists");
+        }
+        if plain_short(leaf).is_none() {
+            check_long_name(leaf)?;
+        }
+        let c = self.allocate(None)?;
+        let up = if dir == self.root { 0 } else { dir };
+        let result = (|| {
+            self.zero(c)?;
+            self.dir_put(c, 0, &make_entry(b".          ", 0, DIRECTORY, c, 0))?;
+            self.dir_put(c, 1, &make_entry(b"..         ", 0, DIRECTORY, up, 0))?;
+            self.add_entry(dir, leaf, DIRECTORY, c, 0)
+        })();
+        if result.is_err() {
+            self.free_chain(c);
+        }
+        result.and_then(|()| self.volume.flush())
+    }
+
+    fn remove(&mut self, path: &str) -> Result<()> {
+        self.writable_check()?;
+        let e = self.resolve(path)?;
+        if e.dir == 0 {
+            return Err("cannot remove the root directory");
+        }
+        if e.attr & READ_ONLY != 0 {
+            return Err("write protected");
+        }
+        if e.attr & DIRECTORY != 0 && self.entries(e.cluster)?.iter().any(|i| i.name != "." && i.name != "..") {
+            return Err("directory not empty");
+        }
+        for i in e.first_index..=e.index {
+            let mut raw = self.dir_get(e.dir, i)?;
+            raw[0] = 0xE5;
+            self.dir_put(e.dir, i, &raw)?;
+        }
+        self.invalidate_info()?;
+        self.free_chain(e.cluster);
+        self.volume.flush()
+    }
+}

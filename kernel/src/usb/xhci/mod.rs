@@ -1,0 +1,213 @@
+//! xHCI host controller: rings, commands, transfers, enumeration of root ports.
+
+use super::delay_ms;
+use crate::dma::Dma;
+use crate::{cpu, pci, println};
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::sync::atomic::{Ordering, fence};
+
+mod descriptors;
+mod device;
+mod events;
+mod start;
+mod transfer;
+
+pub use descriptors::interfaces;
+pub use start::start;
+
+const RING_TRBS: usize = 256; // one page; the last TRB links back
+const MAX_DEVICES: usize = 16;
+
+const NORMAL: u32 = 1;
+const SETUP: u32 = 2;
+const DATA: u32 = 3;
+const STATUS: u32 = 4;
+const LINK: u32 = 6;
+const ENABLE_SLOT: u32 = 9;
+const ADDRESS_DEVICE: u32 = 11;
+const CONFIGURE_ENDPOINT: u32 = 12;
+const EVALUATE_CONTEXT: u32 = 13;
+const RESET_ENDPOINT: u32 = 14;
+const SET_DEQUEUE: u32 = 16;
+const TRANSFER_EVENT: u32 = 32;
+const COMMAND_EVENT: u32 = 33;
+
+const ISP: u32 = 1 << 2;
+const IOC: u32 = 1 << 5;
+const IDT: u32 = 1 << 6;
+
+const CC_SUCCESS: u8 = 1;
+const CC_STALL: u8 = 6;
+const CC_SHORT: u8 = 13;
+
+// operational registers
+const USBCMD: usize = 0x00;
+const USBSTS: usize = 0x04;
+const PAGESIZE: usize = 0x08;
+const CRCR: usize = 0x18;
+const DCBAAP: usize = 0x30;
+const CONFIG: usize = 0x38;
+
+// PORTSC
+const CCS: u32 = 1;
+const PED: u32 = 1 << 1;
+const PR: u32 = 1 << 4;
+const PP: u32 = 1 << 9;
+const WRC: u32 = 1 << 19;
+const PRC: u32 = 1 << 21;
+const WPR: u32 = 1 << 31;
+const CHANGES: u32 = 0x00FE_0000;
+const KEEP: u32 = 0x0E00_C3E0;
+
+#[derive(Debug, PartialEq)]
+pub enum Error {
+    Failed,
+    Stalled,
+}
+
+pub type Result<T> = core::result::Result<T, Error>;
+
+fn read32(at: usize) -> u32 {
+    unsafe { (at as *const u32).read_volatile() }
+}
+
+fn write32(at: usize, value: u32) {
+    unsafe { (at as *mut u32).write_volatile(value) }
+}
+
+fn write64(at: usize, value: u64) {
+    write32(at, value as u32);
+    write32(at + 4, (value >> 32) as u32);
+}
+
+fn wait(at: usize, mask: u32, want: u32, ms: u64) -> bool {
+    let end = cpu::Deadline::after_ms(ms);
+    while read32(at) & mask != want {
+        if end.expired() {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+    true
+}
+
+fn wait_any(at: usize, mask: u32, ms: u64) -> bool {
+    let end = cpu::Deadline::after_ms(ms);
+    while read32(at) & mask == 0 {
+        if end.expired() {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+    true
+}
+
+struct Ring {
+    page: Dma,
+    index: usize,
+    cycle: u32,
+}
+
+impl Ring {
+    fn new() -> Option<Ring> {
+        let mut page = Dma::new(4096)?;
+        let link = (RING_TRBS - 1) * 16;
+        let base = page.addr();
+        page.write32(link, base as u32);
+        page.write32(link + 4, (base >> 32) as u32);
+        page.write32(link + 12, LINK << 10 | 2);
+        Some(Ring { page, index: 0, cycle: 1 })
+    }
+
+    /// Dequeue pointer value for the next TRB, including the cycle state.
+    fn head(&self) -> u64 {
+        (self.page.addr() + self.index as u64 * 16) | self.cycle as u64
+    }
+
+    /// Writes one TRB and returns its address. The cycle bit is written last.
+    fn push(&mut self, parameter: u64, status: u32, control: u32) -> u64 {
+        let at = self.index * 16;
+        let address = self.page.addr() + at as u64;
+        self.page.write32(at, parameter as u32);
+        self.page.write32(at + 4, (parameter >> 32) as u32);
+        self.page.write32(at + 8, status);
+        fence(Ordering::SeqCst);
+        self.page.write32(at + 12, control | self.cycle);
+        self.index += 1;
+        if self.index == RING_TRBS - 1 {
+            self.page.write32(self.index * 16 + 12, LINK << 10 | 2 | self.cycle);
+            self.index = 0;
+            self.cycle ^= 1;
+        }
+        fence(Ordering::SeqCst);
+        address
+    }
+}
+
+#[derive(Default)]
+struct Endpoint {
+    ring: Option<Ring>,
+    data_trb: u64,
+    last_trb: u64,
+    length: u32,
+    residual: u32,
+    busy: bool,
+    submitted: bool,
+    code: u8,
+}
+
+pub struct Device {
+    slot: u8,
+    port: usize,
+    speed: u32,
+    pub dead: bool,
+    input: Dma,
+    output: Dma,
+    buffer: Dma,
+    endpoints: [Endpoint; 32], // by device context index, 1 = EP0
+    descriptor: [u8; 18],
+    pub config: Vec<u8>,
+    product: String,
+    pub drivers: Vec<&'static str>,
+}
+
+/// An interface (alternate setting 0) with its endpoint descriptors.
+pub struct Interface {
+    pub number: u8,
+    pub class: [u8; 3],
+    pub endpoints: Vec<EndpointInfo>,
+}
+
+pub struct EndpointInfo {
+    address: u8,
+    attributes: u8,
+    packet: u16,
+    interval: u8,
+    burst: u8,
+}
+
+pub struct Controller {
+    function: pci::Function,
+    op: usize,
+    runtime: usize,
+    doorbells: usize,
+    context_size: usize,
+    max_slots: u32,
+    ports: usize,
+    port_major: [u8; 256],
+    dcbaa: Dma,
+    command_ring: Ring,
+    events: Dma,
+    event_index: usize,
+    event_cycle: u32,
+    command_trb: u64,
+    command_result: Option<(u8, u8)>,
+    dead: bool,
+    pub devices: Vec<Device>,
+    _tables: Vec<Dma>, // event ring segment table and scratchpad pages
+}
+
+fn dci(address: u8) -> usize {
+    (address & 15) as usize * 2 + (address >> 7) as usize
+}
