@@ -13,6 +13,7 @@ mod event;
 pub mod hook;
 pub mod ps2;
 mod queue;
+pub mod script;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};

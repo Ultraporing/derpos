@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `/autorun.txt` on the boot volume: its lines are typed at start, in the shell and after `gui` in the desktop terminal. `run-doom.bat` uses it to start straight into Doom with a relative mouse.
 - Desktop: a render thread copies finished frames to the screen, changed stretches with one string move instead of pixel by pixel.
 - Scheduler: multilevel feedback queue (threads that wait stay on top, threads that compute sink, everybody is lifted once a second); a woken thread preempts an idle or less important CPU at once. Mutexes, window messages and the desktop sleep until woken instead of polling or halting, and an input thread, parked until a device interrupt, reads keyboard and mouse.
 - USB: the xHCI controller raises message interrupts; transfers sleep on them and a report from a keyboard or mouse wakes a halted CPU at once. All disk drivers look for a few microseconds before they sleep (QEMU, 4 KiB reads: NVMe 31000, AHCI 36000, USB 28000 per second).

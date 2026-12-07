@@ -98,6 +98,16 @@ impl Desktop<'_> {
             self.sync_focus(); // the event may have raised another window
             any = true;
         }
+        // one line of autorun.txt at a time, once the terminal is free for it
+        if self.login.is_none() && input::focus() == Target::DESKTOP {
+            while let Some(c) = input::script::next() {
+                self.key(c);
+                any = true;
+                if c == '\n' {
+                    break;
+                }
+            }
+        }
         if LEAVE.swap(false, Ordering::AcqRel) {
             self.quit = true;
             any = true;

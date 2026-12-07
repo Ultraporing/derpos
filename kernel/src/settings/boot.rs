@@ -63,6 +63,12 @@ pub fn load_boot_volume() -> Result<Option<Report>, &'static str> {
     }
 }
 
+/// A small file of the boot volume, if there is one.
+pub fn read_boot_file(name: &str) -> Option<alloc::vec::Vec<u8>> {
+    let (mut fs, _) = boot_volume(false).ok()?;
+    fs.read_file(&format!("/{name}")).ok()
+}
+
 /// Writes the settings to `/derpos.conf` on the boot volume, keeping the comments and unknown lines of the file
 /// that is there. Needs a writable volume and none mounted by the shell (two mounts of one volume would corrupt
 /// it): the caller checks that. Returns where it was written.
