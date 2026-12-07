@@ -1,0 +1,406 @@
+//! Opening, stat, seek and close, and the file server requests.
+
+use super::*;
+
+impl Process {
+    /// Hands a request to the thread in `run` and waits for the answer.
+    pub(super) fn ask(&mut self, request: Request) -> Response {
+        while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            task::wait(key(&self.shared.asking), 1);
+        }
+        *self.shared.request.lock() = Some(request);
+        task::wake(key(&self.shared.request));
+        let response = loop {
+            if let Some(response) = self.shared.response.lock().take() {
+                break response;
+            }
+            task::wait(key(&self.shared.response), 1);
+        };
+        self.shared.asking.store(false, Ordering::Release);
+        task::wake(key(&self.shared.asking));
+        response
+    }
+
+    /// A NUL terminated UTF-8 path from user memory.
+    pub(super) fn path(&mut self, address: u64) -> Option<String> {
+        let mut bytes = Vec::new();
+        for i in 0..1024 {
+            let physical = self.translate(address.checked_add(i)?, false)?;
+            match unsafe { *(physical as *const u8) } {
+                0 => return String::from_utf8(bytes).ok(),
+                b => bytes.push(b),
+            }
+        }
+        None
+    }
+
+    pub(super) fn open(&mut self, path: u64, flags: u64) -> i64 {
+        let Some(path) = self.path(path) else { return EFAULT };
+        self.open_named(path, flags)
+    }
+
+    pub(super) fn open_named(&mut self, path: String, flags: u64) -> i64 {
+        let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        if free >= OPEN_LIMIT {
+            return EMFILE;
+        }
+        if flags & 0o200000 != 0 {
+            // O_DIRECTORY: the listing, with . and .. first
+            if flags & 3 != 0 {
+                return EINVAL;
+            }
+            let Ok(listing) = procfs::list(&path).map_or_else(|| self.list(&path), Ok) else { return ENOENT };
+            let mut data = Vec::new();
+            for dot in ["..", "."] {
+                data.extend_from_slice(&[b'd', 0, 0, 0, 0, 0, 0, 0, 0, dot.len() as u8, 0]);
+                data.extend_from_slice(dot.as_bytes());
+            }
+            for (name, kind, size) in &listing {
+                data.push(*kind);
+                data.extend_from_slice(&size.to_le_bytes());
+                data.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                data.extend_from_slice(name.as_bytes());
+            }
+            let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true, ranged: None });
+            return self.add_file(file, free);
+        }
+        // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
+        let writing = match flags & 3 {
+            0 => false,
+            1 | 2 => true,
+            _ => return EINVAL,
+        };
+        // a file bigger than FILE_LIMIT that is not cut to zero stays on the volume
+        if flags & 0x200 == 0 && procfs::file(&path).is_none() {
+            if let Ok(size) =
+                self.ask(Request::Stat(path.clone())).map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
+            {
+                if size > FILE_LIMIT as u64 {
+                    let at = if writing && flags & 0x400 != 0 { size as usize } else { 0 };
+                    if writing && flags & 0xC0 == 0xC0 {
+                        return EEXIST;
+                    }
+                    return self.add_file(
+                        Some(OpenFile {
+                            pipe: None,
+                            path,
+                            data: Vec::new(),
+                            at,
+                            writing,
+                            dir: false,
+                            ranged: Some(size),
+                        }),
+                        free,
+                    );
+                }
+            }
+        }
+        let data = if writing {
+            let existing = if flags & 0x200 != 0 && flags & 0x80 == 0 {
+                Some(Vec::new())
+            } else {
+                self.ask(Request::Load(path.clone())).ok()
+            };
+            match existing {
+                Some(_) if flags & 0xC0 == 0xC0 => return EEXIST,
+                Some(data) if data.len() <= FILE_LIMIT => {
+                    if flags & 0x200 != 0 {
+                        Vec::new()
+                    } else {
+                        data
+                    }
+                }
+                Some(_) => return EFBIG,
+                None if flags & 0x40 != 0 => Vec::new(),
+                None => return ENOENT,
+            }
+        } else if let Some(data) = procfs::file(&path) {
+            data
+        } else {
+            match self.ask(Request::Load(path.clone())) {
+                Ok(data) if data.len() <= FILE_LIMIT => data,
+                Ok(_) => return EFBIG,
+                Err("not found") => return ENOENT,
+                Err(_) => return EIO,
+            }
+        };
+        let at = if writing && flags & 0x400 != 0 { data.len() } else { 0 };
+        self.add_file(Some(OpenFile { pipe: None, path, data, at, writing, dir: false, ranged: None }), free)
+    }
+
+    pub(super) fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
+        if free == self.files.len() {
+            self.files.push(file);
+        } else {
+            self.files[free] = file;
+        }
+        free as i64 + 3
+    }
+
+    /// A directory's entries: (name, kind, size). Err is a system call error number.
+    fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
+        let data = match self.ask(Request::List(path.into())) {
+            Ok(data) => data,
+            Err("not found") => return Err(ENOENT),
+            Err(_) => return Err(EIO),
+        };
+        let (mut entries, mut at) = (Vec::new(), 0);
+        while at + 11 <= data.len() {
+            let length = u16::from_le_bytes([data[at + 9], data[at + 10]]) as usize;
+            let name = data.get(at + 11..at + 11 + length).ok_or(EIO)?;
+            entries.push((
+                String::from_utf8_lossy(name).into_owned(),
+                data[at],
+                u64::from_le_bytes(data[at + 1..at + 9].try_into().unwrap()),
+            ));
+            at += 11 + length;
+        }
+        Ok(entries)
+    }
+
+    /// What `path` is, by looking in its directory: (kind, size).
+    pub(super) fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
+        if path.trim_end_matches('/') == "/proc" {
+            return Ok((b'd', 0));
+        }
+        if let Some(data) = procfs::file(path) {
+            return Ok((b'f', data.len() as u64));
+        }
+        let trimmed = path.trim_end_matches('/');
+        let (parent, name) = match trimmed.rsplit_once('/') {
+            Some(("", name)) => ("/", name),
+            Some(split) => split,
+            None => (".", trimmed),
+        };
+        if name.is_empty() || name == "." || name == ".." {
+            return self.list(if name == ".." { path } else { parent }).map(|_| (b'd', 0));
+        }
+        let entries = self.list(parent)?;
+        // exact match first; the Windows filesystems ignore case, so DerpOS does too if nothing else fits
+        let found = entries
+            .iter()
+            .position(|e| e.0 == name)
+            .or_else(|| entries.iter().position(|e| e.0.eq_ignore_ascii_case(name)));
+        found.map(|i| (entries[i].1, entries[i].2)).ok_or(ENOENT)
+    }
+
+    /// `getdents64`: whole entries that fit, as Linux lays them out.
+    pub(super) fn getdents(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        let length = length.min(1 << 16) as usize;
+        if !self.accessible(address, length as u64, true) {
+            return EFAULT;
+        }
+        let Some(file) = self.file(descriptor).filter(|f| f.dir) else { return EBADF };
+        let mut out: Vec<u8> = Vec::new();
+        while file.at + 11 <= file.data.len() {
+            let name_length = u16::from_le_bytes([file.data[file.at + 9], file.data[file.at + 10]]) as usize;
+            let name = &file.data[file.at + 11..file.at + 11 + name_length];
+            let record = (19 + name_length + 1).div_ceil(8) * 8;
+            if out.len() + record > length {
+                if out.is_empty() {
+                    return EINVAL;
+                }
+                break;
+            }
+            let start = out.len();
+            out.resize(start + record, 0);
+            out[start..start + 8].copy_from_slice(&(file.at as u64 + 2).to_le_bytes()); // inode: any number
+            out[start + 8..start + 16].copy_from_slice(&((file.at + 11 + name_length) as u64).to_le_bytes());
+            out[start + 16..start + 18].copy_from_slice(&(record as u16).to_le_bytes());
+            out[start + 18] = match file.data[file.at] {
+                b'd' => 4,
+                b'l' => 10,
+                _ => 8,
+            };
+            out[start + 19..start + 19 + name_length].copy_from_slice(name);
+            file.at += 11 + name_length;
+        }
+        unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), address as *mut u8, out.len()) }
+        out.len() as i64
+    }
+
+    /// stat, lstat and newfstatat with a path.
+    /// `follow`: stat, not lstat: a symbolic link shows what it points to.
+    pub(super) fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
+        let Some(path) = self.path(path) else { return EFAULT };
+        let mut found = self.lookup(&path);
+        if follow && matches!(found, Ok((b'l', _))) {
+            // a folder if it can be listed, else a file of the size it has when read
+            found = if self.list(&path).is_ok() {
+                Ok((b'd', 0))
+            } else {
+                match self.ask(Request::Load(path.clone())) {
+                    Ok(data) => Ok((b'f', data.len() as u64)),
+                    Err("not found") => Err(ENOENT),
+                    Err(_) => Err(EIO),
+                }
+            };
+        }
+        match found {
+            Ok((kind, size)) => self.fill_stat(
+                address,
+                if kind == b'd' {
+                    0o040755
+                } else if kind == b'l' {
+                    0o120777
+                } else {
+                    0o100755
+                },
+                size,
+            ),
+            Err(e) => e,
+        }
+    }
+
+    pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
+        if descriptor < 3 {
+            return self.stdio.get_mut(descriptor as usize)?.as_mut();
+        }
+        self.files.get_mut(usize::try_from(descriptor.checked_sub(3)?).ok()?)?.as_mut()
+    }
+
+    /// An error answer from the file server as a system call result.
+    pub(super) fn errno(error: &str) -> i64 {
+        match error {
+            "not found" => ENOENT,
+            "file exists" => EEXIST,
+            "read-only filesystem" => -30,
+            e if e.contains("not empty") => -39,
+            _ => EIO,
+        }
+    }
+
+    /// unlink, rmdir, mkdir: one request with a path.
+    pub(super) fn change(&mut self, path: u64, make: fn(String) -> Request) -> i64 {
+        let Some(path) = self.path(path) else { return EFAULT };
+        match self.ask(make(path)) {
+            Ok(_) => 0,
+            Err(e) => Self::errno(e),
+        }
+    }
+
+    pub(super) fn rename(&mut self, from: u64, to: u64) -> i64 {
+        let (Some(from), Some(to)) = (self.path(from), self.path(to)) else { return EFAULT };
+        match self.ask(Request::Rename(from, to)) {
+            Ok(_) => 0,
+            Err(e) => Self::errno(e),
+        }
+    }
+
+    /// 0 if the path exists, else the error.
+    pub(super) fn exists(&mut self, path: u64) -> i64 {
+        match self.path(path).map(|p| self.lookup(&p)) {
+            Some(Ok(_)) => 0,
+            Some(Err(e)) => e,
+            None => EFAULT,
+        }
+    }
+
+    /// ftruncate and fsync: the data of a file open for writing.
+    pub(super) fn truncate(&mut self, descriptor: u64, length: u64) -> i64 {
+        let Some(file) = self.file(descriptor).filter(|f| f.writing) else { return EBADF };
+        if file.ranged.is_some() {
+            let path = file.path.clone();
+            if self.ask(Request::SetLen(path, length)).is_err() {
+                return EIO;
+            }
+            if let Some(file) = self.file(descriptor) {
+                file.ranged = Some(length);
+            }
+            return 0;
+        }
+        if length as usize > FILE_LIMIT {
+            return EFBIG;
+        }
+        file.data.resize(length as usize, 0);
+        0
+    }
+
+    pub(super) fn sync_file(&mut self, descriptor: u64) -> i64 {
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        if !file.writing {
+            return 0;
+        }
+        let (path, data) = (file.path.clone(), file.data.clone());
+        match self.ask(Request::Store(path, data)) {
+            Ok(_) => 0,
+            Err(_) => EIO,
+        }
+    }
+
+    /// pread64: reads at an offset, the position stays.
+    pub(super) fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
+        let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else {
+            return EBADF;
+        };
+        let from = (offset as usize).min(file.data.len());
+        let n = (length as usize).min(file.data.len() - from);
+        if !self.accessible(address, n as u64, true) {
+            return EFAULT;
+        }
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        unsafe { core::ptr::copy_nonoverlapping(file.data[from..from + n].as_ptr(), address as *mut u8, n) }
+        n as i64
+    }
+
+    /// lseek. Seeking past the end of a written file fills it with zeros on the
+    /// next write.
+    pub(super) fn seek(&mut self, descriptor: u64, offset: u64, whence: u64) -> i64 {
+        let Some(file) = self.file(descriptor) else { return EBADF };
+        let base = match whence {
+            0 => 0,
+            1 => file.at,
+            2 => file.len() as usize,
+            _ => return EINVAL,
+        };
+        let limit = if file.ranged.is_some() { i64::MAX } else { FILE_LIMIT as i64 };
+        match (base as i64).checked_add(offset as i64) {
+            Some(at) if (0..=limit).contains(&at) => {
+                file.at = at as usize;
+                at
+            }
+            _ => EINVAL,
+        }
+    }
+
+    /// `struct stat` for a descriptor: type, size and block size.
+    pub(super) fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
+        let (mode, size) = if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
+            (0o020620u32, 0u64) // a terminal
+        } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
+            (0o010600, 0) // a pipe
+        } else if let Some(file) = self.file(descriptor) {
+            if file.dir { (0o040755, 0) } else { (0o100755, file.data.len() as u64) }
+        } else {
+            return EBADF;
+        };
+        self.fill_stat(address, mode, size)
+    }
+
+    fn fill_stat(&mut self, address: u64, mode: u32, size: u64) -> i64 {
+        if !self.accessible(address, 144, true) {
+            return EFAULT;
+        }
+        let mut stat = [0u8; 144];
+        stat[16..24].copy_from_slice(&1u64.to_le_bytes()); // one link
+        stat[24..28].copy_from_slice(&mode.to_le_bytes());
+        stat[48..56].copy_from_slice(&size.to_le_bytes());
+        stat[56..64].copy_from_slice(&4096u64.to_le_bytes());
+        stat[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
+        unsafe { core::ptr::copy_nonoverlapping(stat.as_ptr(), address as *mut u8, 144) }
+        0
+    }
+
+    pub(super) fn close(&mut self, descriptor: u64) -> i64 {
+        if descriptor < 3 {
+            self.stdio[descriptor as usize] = None;
+            return 0;
+        }
+        let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
+        let Some(file) = slot.and_then(Option::take) else { return EBADF };
+        if file.writing && file.ranged.is_none() && self.ask(Request::Store(file.path, file.data)).is_err() {
+            return EIO;
+        }
+        0
+    }
+}

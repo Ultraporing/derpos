@@ -1,0 +1,279 @@
+//! Page tables, the program's memory, mmap, mprotect and brk.
+
+use super::*;
+
+impl Process {
+    pub(super) fn page(&mut self) -> Result<u64, &'static str> {
+        if self.pages.len() >= PAGE_LIMIT {
+            return Err("program uses too much memory");
+        }
+        let page = unsafe { alloc_zeroed(page_layout()) } as u64;
+        if page == 0 {
+            return Err("out of memory");
+        }
+        self.pages.push(page);
+        Ok(page)
+    }
+
+    /// The page table entry for `address`; `None` if there is no table and
+    /// `create` is off.
+    fn entry(&mut self, address: u64, create: bool) -> Result<Option<*mut u64>, &'static str> {
+        let mut table = self.root;
+        for shift in [39, 30, 21] {
+            let entry = unsafe { (table as *mut u64).add((address >> shift & 511) as usize) };
+            unsafe {
+                if *entry & PRESENT == 0 {
+                    if !create {
+                        return Ok(None);
+                    }
+                    *entry = self.page()? | PRESENT | WRITABLE | USER;
+                }
+                if shift < 39 && *entry & HUGE != 0 {
+                    // the kernel's 2 MiB identity pages: only the first GiB of a program that
+                    // is not position independent gets its own page tables instead
+                    if !create || !self.low || !(LOW_START..mem::low_end()).contains(&address) || shift != 21 {
+                        return Ok(None);
+                    }
+                    *entry = self.page()? | PRESENT | WRITABLE | USER;
+                }
+                table = *entry & ADDRESS;
+            }
+        }
+        Ok(Some(unsafe { (table as *mut u64).add((address >> 12 & 511) as usize) }))
+    }
+
+    /// Makes the page at `address` usable and returns its physical address.
+    /// Permissions of an already mapped page are widened.
+    fn user_address(&self, address: u64) -> bool {
+        (BASE..END).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+    }
+
+    /// Private page tables for the first GiB, where programs that are not position independent live.
+    pub(super) fn prepare_low(&mut self) -> Result<(), &'static str> {
+        if self.low {
+            return Ok(());
+        }
+        if !mem::low_reserved() {
+            return Err("the memory for programs that are not position independent is in use by the firmware");
+        }
+        unsafe {
+            let pml4 = self.root as *mut u64;
+            let old_pdpt = *pml4 & ADDRESS;
+            if *pml4 & PRESENT == 0 || *(old_pdpt as *const u64) & HUGE != 0 {
+                return Err("unexpected kernel page tables");
+            }
+            let pdpt = self.page()?;
+            core::ptr::copy_nonoverlapping(old_pdpt as *const u64, pdpt as *mut u64, 512);
+            let old_pd = *(pdpt as *const u64) & ADDRESS;
+            let pd = self.page()?;
+            core::ptr::copy_nonoverlapping(old_pd as *const u64, pd as *mut u64, 512);
+            *(pdpt as *mut u64) = pd | PRESENT | WRITABLE | USER;
+            *pml4 = pdpt | PRESENT | WRITABLE | USER;
+        }
+        self.low = true;
+        Ok(())
+    }
+
+    pub(super) fn map(&mut self, address: u64, writable: bool, executable: bool) -> Result<u64, &'static str> {
+        if !self.user_address(address) {
+            return Err("address outside the user window");
+        }
+        let entry = self.entry(address, true)?.ok_or("no page table")?;
+        unsafe {
+            if *entry & PRESENT == 0 {
+                *entry = self.page()? | PRESENT | USER | NO_EXECUTE;
+            }
+            if writable {
+                *entry |= WRITABLE;
+            }
+            if executable {
+                *entry &= !NO_EXECUTE;
+            }
+            Ok(*entry & ADDRESS)
+        }
+    }
+
+    /// The physical address of a byte the program may read (and write).
+    pub(super) fn translate(&mut self, address: u64, write: bool) -> Option<u64> {
+        if !self.user_address(address) {
+            return None;
+        }
+        let entry = unsafe { *self.entry(address, false).ok()?? };
+        let needed = PRESENT | USER | if write { WRITABLE } else { 0 };
+        (entry & needed == needed).then_some((entry & ADDRESS) + address % PAGE)
+    }
+
+    /// Is every byte of the range accessible to the program?
+    pub(super) fn accessible(&mut self, address: u64, length: u64, write: bool) -> bool {
+        let Some(end) = address.checked_add(length) else { return false };
+        if !(address >= BASE && end <= END || self.low && address >= LOW_START && end <= mem::low_end()) {
+            return false;
+        }
+        let mut page = address & !(PAGE - 1);
+        while page < end {
+            if self.translate(page, write).is_none() {
+                return false;
+            }
+            page += PAGE;
+        }
+        true
+    }
+
+    /// Copies into the (not necessarily active) address space, mapping pages.
+    pub(super) fn copy_in(
+        &mut self,
+        mut address: u64,
+        mut data: &[u8],
+        write: bool,
+        execute: bool,
+    ) -> Result<(), &'static str> {
+        while !data.is_empty() {
+            let offset = address % PAGE;
+            let length = data.len().min((PAGE - offset) as usize);
+            let physical = self.map(address - offset, write, execute)?;
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), (physical + offset) as *mut u8, length) }
+            address += length as u64;
+            data = &data[length..];
+        }
+        Ok(())
+    }
+
+    /// An aligned word of the loaded image.
+    pub(super) fn read_word(&mut self, address: u64) -> Result<u64, &'static str> {
+        let physical = self.translate(address, false).filter(|_| address % 8 == 0).ok_or("damaged ELF file")?;
+        Ok(unsafe { *(physical as *const u64) })
+    }
+
+    /// Copies every page of the user window into `child`.
+    pub(super) fn copy_memory(&mut self, child: &mut Process) -> Result<(), &'static str> {
+        let pdpt = unsafe { *(self.root as *const u64).add((BASE >> 39 & 511) as usize) };
+        if pdpt & PRESENT == 0 {
+            return Ok(());
+        }
+        let level = |table: u64, i: usize| unsafe { *(table as *const u64).add(i) };
+        if self.low {
+            // the private first GiB: only the 2 MiB slots of the fixed range hold program pages
+            child.prepare_low()?;
+            let pd = level(level(self.root, 0) & ADDRESS, 0) & ADDRESS;
+            for j in (LOW_START >> 21) as usize..(mem::low_end() >> 21) as usize {
+                let entry = level(pd, j);
+                if entry & PRESENT == 0 || entry & HUGE != 0 {
+                    continue;
+                }
+                for k in 0..512 {
+                    let pte = level(entry & ADDRESS, k);
+                    if pte & PRESENT != 0 {
+                        let address = (j as u64) << 21 | (k as u64) << 12;
+                        let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
+                        unsafe {
+                            core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize)
+                        }
+                    }
+                }
+            }
+        }
+        for i in 0..512 {
+            let pd = level(pdpt & ADDRESS, i);
+            for j in (0..512).filter(|_| pd & PRESENT != 0) {
+                let pt = level(pd & ADDRESS, j);
+                for k in (0..512).filter(|_| pt & PRESENT != 0) {
+                    let pte = level(pt & ADDRESS, k);
+                    let address = BASE + ((i as u64) << 30 | (j as u64) << 21 | (k as u64) << 12);
+                    if pte & PRESENT != 0 && (BASE..END).contains(&address) {
+                        let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
+                        unsafe {
+                            core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize)
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// mmap: private memory, anonymous or a copy of part of an open file (nothing is shared or
+    /// written back). `MAP_FIXED` places it at `address`, else the kernel chooses.
+    pub(super) fn mmap(
+        &mut self,
+        address: u64,
+        length: u64,
+        protection: u64,
+        flags: u64,
+        descriptor: u64,
+        offset: u64,
+    ) -> i64 {
+        let pages = length.div_ceil(PAGE);
+        let (anonymous, fixed) = (flags & 0x20 != 0, flags & 0x10 != 0);
+        if pages == 0 || pages > PAGE_LIMIT as u64 || offset % PAGE != 0 || (fixed && address % PAGE != 0) {
+            return EINVAL;
+        }
+        let content = if anonymous {
+            Vec::new()
+        } else {
+            let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none()) else { return EBADF };
+            if file.ranged.is_some() {
+                let path = file.path.clone();
+                match self.ask(Request::ReadAt(path, offset, length.min(PAGE_LIMIT as u64 * PAGE) as usize)) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return EIO,
+                }
+            } else {
+                let from = (offset as usize).min(file.data.len());
+                file.data[from..file.data.len().min(from + length as usize)].to_vec()
+            }
+        };
+        let start = if fixed { address } else { self.next_mapping };
+        let (write, execute) = (protection & 2 != 0, protection & 4 != 0);
+        for i in 0..pages {
+            let page = start + i * PAGE;
+            if self.map(page, write, execute).is_err() {
+                return ENOMEM;
+            }
+            if fixed {
+                // a fixed mapping replaces what was there
+                let Some(physical) = self.translate(page, false) else { return ENOMEM };
+                unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
+            }
+        }
+        if !content.is_empty() && self.copy_in(start, &content, write, execute).is_err() {
+            return ENOMEM;
+        }
+        if !fixed {
+            self.next_mapping += (pages + 1) * PAGE;
+        }
+        start as i64
+    }
+
+    /// mprotect: pages only become writable or executable here, never less.
+    pub(super) fn protect(&mut self, address: u64, length: u64, protection: u64) -> i64 {
+        if address % PAGE != 0 || length > 1 << 32 {
+            return EINVAL;
+        }
+        let mut page = address;
+        while page < address + length.div_ceil(PAGE) * PAGE {
+            if !self.user_address(page) {
+                return ENOMEM;
+            }
+            if protection & 6 != 0 && self.map(page, protection & 2 != 0, protection & 4 != 0).is_err() {
+                return ENOMEM;
+            }
+            page += PAGE;
+        }
+        0
+    }
+
+    /// brk: the heap grows in pages and never shrinks.
+    pub(super) fn set_brk(&mut self, address: u64) -> i64 {
+        if address > self.brk && address <= BRK_BASE + BRK_LIMIT {
+            let mut page = self.brk.div_ceil(PAGE) * PAGE;
+            while page < address {
+                if self.map(page, true, false).is_err() {
+                    return self.brk as i64;
+                }
+                page += PAGE;
+            }
+            self.brk = address;
+        }
+        self.brk as i64
+    }
+}
