@@ -105,10 +105,11 @@ impl Page for Region {
     }
 
     fn widgets(&mut self) -> Vec<&mut dyn Widget> {
+        let detailed = self.detailed.checked;
         let mut all: Vec<&mut dyn Widget> = Vec::new();
         all.push(&mut self.region);
         all.push(&mut self.detailed);
-        if self.detailed.checked {
+        if detailed {
             all.extend(self.categories.iter_mut().map(|d| d as &mut dyn Widget));
         }
         all.push(&mut self.languages);

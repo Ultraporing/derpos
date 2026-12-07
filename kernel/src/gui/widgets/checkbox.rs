@@ -1,6 +1,6 @@
 //! A check box with its text to the right.
 
-use super::{BLACK, Canvas, Ev, FIELD, OFF_TEXT, Rect, Ui, Widget, focus_ring, is_activate, rect_access, sunken};
+use super::{BLACK, Canvas, Ev, FIELD, OFF_TEXT, Rect, Ui, Widget, focus_ring, rect_access, sunken};
 use alloc::string::String;
 
 pub struct Checkbox {

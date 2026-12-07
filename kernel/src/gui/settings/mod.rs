@@ -191,7 +191,7 @@ impl SettingsApp {
         let page = self.pages.get(self.page);
         page.paint(c, ui);
         let focus = self.focus;
-        let mut all = self.all();
+        let all = self.all();
         for (n, w) in all.iter().enumerate() {
             w.draw(c, ui, n == focus);
         }
@@ -255,9 +255,10 @@ impl SettingsApp {
     }
 
     fn next_focus(&mut self) {
+        let focus = self.focus;
         let mut all = self.all();
         let count = all.len();
-        let old = self.focus.min(count.saturating_sub(1));
+        let old = focus.min(count.saturating_sub(1));
         if let Some(w) = all.get_mut(old) {
             w.blur();
         }

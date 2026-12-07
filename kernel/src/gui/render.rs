@@ -93,7 +93,8 @@ impl Desktop<'_> {
         }
         let pointer = (self.x, self.y);
         let layout = Tray::layout_button(bar);
-        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), self.left);
+        let clock = Tray::clock_button(bar).contains(pointer.0, pointer.1);
+        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.left);
         if self.running {
             let busy = "working...";
             self.canvas.label(width - tray::WIDTH - 8 - busy.len() as i32 * 8, bar.y + 7, busy, 10, BLACK);
