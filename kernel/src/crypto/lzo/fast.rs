@@ -37,6 +37,7 @@ fn extend(data: &[u8], at: &mut usize, base: usize) -> Result<usize> {
     }
 }
 
+#[inline(always)]
 fn literals(data: &[u8], at: &mut usize, o: &mut Output, n: usize) -> Result<()> {
     let end = at.checked_add(n).filter(|&e| e <= data.len()).ok_or(BAD)?;
     if n > o.max().saturating_sub(o.pos) {
@@ -53,6 +54,7 @@ fn literals(data: &[u8], at: &mut usize, o: &mut Output, n: usize) -> Result<()>
     Ok(())
 }
 
+#[inline(always)]
 fn copy(o: &mut Output, distance: usize, length: usize) -> Result<()> {
     if distance == 0 || distance > o.pos {
         return Err(BAD);
@@ -68,7 +70,7 @@ fn copy(o: &mut Output, distance: usize, length: usize) -> Result<()> {
 
 /// Decompresses one LZO1X stream of at most `max_out` bytes.
 pub fn decompress(data: &[u8], max_out: usize) -> Result<Vec<u8>> {
-    let mut o = Output::new(Vec::new(), max_out, SLACK);
+    let mut o = Output::new(Vec::new(), max_out, SLACK, data.len().saturating_mul(4));
     decode(data, &mut o)?;
     Ok(o.finish())
 }

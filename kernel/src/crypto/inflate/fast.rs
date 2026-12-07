@@ -272,7 +272,7 @@ fn blocks(data: &[u8], o: &mut Output, start: usize) -> Result<usize> {
 /// Returns the number of input bytes the stream occupied.
 pub fn inflate_into(data: &[u8], out: &mut Vec<u8>, max: usize) -> Result<usize> {
     let start = out.len();
-    let mut o = Output::new(core::mem::take(out), max, SLACK);
+    let mut o = Output::new(core::mem::take(out), max, SLACK, data.len().saturating_mul(5));
     let result = blocks(data, &mut o, start);
     *out = o.finish();
     result

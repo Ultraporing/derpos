@@ -24,7 +24,7 @@ fn extend(data: &[u8], ip: &mut usize, mut length: usize) -> Result<usize> {
 /// Appends a decoded block to `out`. Matches may reach back to `out[window..]`; `out` may not grow beyond `max`
 /// bytes.
 pub fn block_into(data: &[u8], out: &mut Vec<u8>, window: usize, max: usize) -> Result<()> {
-    let mut o = Output::new(core::mem::take(out), max, SLACK);
+    let mut o = Output::new(core::mem::take(out), max, SLACK, data.len().saturating_mul(4));
     let result = decode(data, &mut o, window);
     *out = o.finish();
     result
@@ -35,6 +35,24 @@ fn decode(data: &[u8], o: &mut Output, window: usize) -> Result<()> {
     loop {
         let token = *data.get(ip).ok_or(TRUNCATED)?;
         ip += 1;
+        // The common sequence: short literals and match, 18 bytes of input to look at, room in the output.
+        if token < 0xF0 && token & 15 != 15 && pos + 48 <= o.buf.len() {
+            let (literals, matched) = ((token >> 4) as usize, (token & 15) as usize + 4);
+            if let Some(input) = data.get(ip..).and_then(|s| s.first_chunk::<18>())
+                && let distance = u16::from_le_bytes([input[literals], input[literals + 1]]) as usize
+                && distance != 0
+                && distance <= pos + literals - window
+                && literals + matched <= max.saturating_sub(pos)
+            {
+                let buf = &mut o.buf[..];
+                buf[pos..pos + 16].copy_from_slice(&input[..16]);
+                pos += literals;
+                copy_back(buf, pos, distance, matched);
+                pos += matched;
+                ip += literals + 2;
+                continue;
+            }
+        }
         let mut length = (token >> 4) as usize;
         if length == 15 {
             length = extend(data, &mut ip, 15)?;
