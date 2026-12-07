@@ -34,6 +34,7 @@ fn extended_capabilities(cap: usize, hcc1: u32, port_major: &mut [u8; 256]) {
 fn event_interrupt(runtime: u64) -> bool {
     write32(runtime as usize + 0x20, 3);
     crate::task::wake(runtime as usize);
+    crate::task::wake(crate::task::DESKTOP_KEY);
     true
 }
 

@@ -1,10 +1,10 @@
 //! `Lock`: a spin lock that also disables interrupts, for short sections.
 //! `Mutex`: for long operations (drivers); the holder stays preemptible and
-//! waiters give up their time slice.
+//! waiters sleep until it is released.
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 pub struct Lock<T> {
     taken: AtomicBool,
@@ -68,6 +68,7 @@ impl<T> Drop for Guard<'_, T> {
 
 pub struct Mutex<T> {
     taken: AtomicBool,
+    waiters: AtomicU32,
     value: UnsafeCell<T>,
 }
 
@@ -77,15 +78,42 @@ pub struct MutexGuard<'a, T>(&'a Mutex<T>);
 
 impl<T> Mutex<T> {
     pub const fn new(value: T) -> Self {
-        Mutex { taken: AtomicBool::new(false), value: UnsafeCell::new(value) }
+        Mutex { taken: AtomicBool::new(false), waiters: AtomicU32::new(0), value: UnsafeCell::new(value) }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, T> {
-        while self.taken.swap(true, Ordering::Acquire) {
-            crate::task::yield_now();
-            core::hint::spin_loop();
+        if self.taken.swap(true, Ordering::Acquire) {
+            self.wait_for_it();
         }
         MutexGuard(self)
+    }
+
+    #[cold]
+    fn wait_for_it(&self) {
+        self.waiters.fetch_add(1, Ordering::SeqCst);
+        loop {
+            let sleep = crate::cpu::interrupts_enabled() && crate::task::running();
+            if sleep {
+                // announced before the next try, so that a release in between wakes this thread
+                crate::task::prepare_wait(self.key(), 1);
+            }
+            if !self.taken.swap(true, Ordering::SeqCst) {
+                if sleep {
+                    crate::task::cancel_wait();
+                }
+                break;
+            }
+            if sleep {
+                crate::task::yield_now();
+            } else {
+                core::hint::spin_loop();
+            }
+        }
+        self.waiters.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    fn key(&self) -> usize {
+        &self.taken as *const AtomicBool as usize
     }
 }
 
@@ -104,6 +132,9 @@ impl<T> DerefMut for MutexGuard<'_, T> {
 
 impl<T> Drop for MutexGuard<'_, T> {
     fn drop(&mut self) {
-        self.0.taken.store(false, Ordering::Release);
+        self.0.taken.store(false, Ordering::SeqCst);
+        if self.0.waiters.load(Ordering::SeqCst) != 0 {
+            crate::task::wake(self.0.key());
+        }
     }
 }

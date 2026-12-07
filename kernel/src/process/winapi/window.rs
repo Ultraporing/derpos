@@ -133,7 +133,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                             if p.interrupted() {
                                 return Done::Return(u64::MAX);
                             }
-                            task::sleep(1);
+                            // woken by a new message; the tick is for timers and for a message that just came
+                            task::wait(task::message_key(p.id as u32), 1);
                             continue;
                         }
                         code => (0, 0x12, code - 1, 0),

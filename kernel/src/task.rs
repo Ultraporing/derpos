@@ -134,6 +134,15 @@ static SCHEDULER: Lock<Scheduler> = Lock::new(Scheduler {
     cpus: 0,
 });
 
+/// Set once the scheduler runs; read often, so not behind its lock.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Wait keys that are not addresses: the desktop waiting for input, and a program waiting for window messages.
+pub const DESKTOP_KEY: usize = usize::MAX;
+pub fn message_key(process: u32) -> usize {
+    usize::MAX - 1 - process as usize
+}
+
 static SLEEP_CLOCK: AtomicU64 = AtomicU64::new(0);
 
 /// A stack above an unmapped guard page; returns its top. Never freed.
@@ -173,6 +182,7 @@ pub fn init() {
     s.idle[0] = 1;
     s.apic_ids[0] = cpu::apic_id();
     s.cpus = 1;
+    RUNNING.store(true, Ordering::Release);
 }
 
 extern "win64" fn boot_idle() -> ! {
@@ -269,7 +279,7 @@ pub fn yield_now() {
 
 /// Does the scheduler run? Before that, nothing can sleep.
 pub fn running() -> bool {
-    SCHEDULER.lock().cpus > 0
+    RUNNING.load(Ordering::Acquire)
 }
 
 /// Blocks the calling thread for at least `ticks` timer ticks.
