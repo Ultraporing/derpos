@@ -47,6 +47,16 @@ pub fn init() {
     }
 }
 
+/// Is there a network card?
+pub fn present() -> bool {
+    NET.lock().is_some()
+}
+
+/// Is there a network card with a link?
+pub fn link_up() -> bool {
+    NET.lock().as_mut().is_some_and(|net| net.nic.link_up())
+}
+
 pub fn ip_text(ip: Ip) -> String {
     let mut s = String::new();
     let _ = write!(s, "{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]);
@@ -130,13 +140,14 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
     if !valid {
         return Err("not an address or a valid name");
     }
-    let mut guard = NET.lock();
-    let net = guard.as_mut().ok_or("no network card")?;
-    let server = net.dns;
-    let mac = net.resolve(server).ok_or("no answer from the network (DNS server not reachable)")?;
-    static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(49152);
+    let (server, mac) = {
+        let mut guard = NET.lock();
+        let net = guard.as_mut().ok_or("no network card")?;
+        let server = net.dns;
+        (server, net.resolve(server).ok_or("no answer from the network (DNS server not reachable)")?)
+    };
     for attempt in 0..2 {
-        let port = PORT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) | 0xC000;
+        let port = super::udp::source_port();
         let id = (cpu::ticks() as u16).wrapping_add(attempt);
         let mut query = Vec::new();
         query.extend_from_slice(&id.to_be_bytes());
@@ -146,10 +157,12 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
             query.extend_from_slice(label.as_bytes());
         }
         query.extend_from_slice(&[0, 0, 1, 0, 1]); // type A, class IN
-        net.udp_send(mac, server, port, 53, &query);
-        let Some((_, answer)) =
-            net.udp_wait(port, 2000, |from, d| *from == server && d.len() >= 12 && d[0..2] == id.to_be_bytes())
-        else {
+        if let Some(net) = NET.lock().as_mut() {
+            net.udp_send(mac, server, port, 53, &query);
+        }
+        let Some((_, answer)) = super::udp::wait_for(port, 2000, |from, from_port, d| {
+            *from == server && from_port == 53 && d.len() >= 12 && d[0..2] == id.to_be_bytes()
+        }) else {
             continue;
         };
         if answer[2] & 0x80 == 0 || answer[3] & 15 != 0 {

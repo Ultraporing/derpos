@@ -9,6 +9,7 @@ pub mod format;
 pub mod local;
 pub mod rtc;
 pub mod sntp;
+pub mod sync;
 pub mod zones;
 
 pub use civil::civil;

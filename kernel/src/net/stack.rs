@@ -83,7 +83,10 @@ impl Net {
                     self.tcp_input(source, payload);
                     return;
                 }
-                if body[9] == 17 && payload.len() >= 8 && self.udp.len() < 16 {
+                if body[9] == 17 && payload.len() >= 8 {
+                    if self.udp.len() >= 16 {
+                        self.udp.remove(0); // flooded: the oldest goes, so answers we wait for still arrive
+                    }
                     let length = (u16::from_be_bytes([payload[4], payload[5]]) as usize).clamp(8, payload.len());
                     self.udp.push((
                         u16::from_be_bytes([payload[2], payload[3]]),

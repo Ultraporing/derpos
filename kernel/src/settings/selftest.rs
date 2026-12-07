@@ -16,7 +16,10 @@ fn round_trip() -> bool {
     s.hour24 = Some(false);
     s.show_seconds = true;
     s.show_weekday = false;
-    s.auto_time = true;
+    s.auto_time = false;
+    s.auto_zone = true;
+    s.dst_auto = false;
+    s.time_servers = alloc::vec![String::from("10.0.2.2:12345"), String::from("pool.ntp.org")];
     s.rtc_local = true;
     let mut back = Settings::default();
     let report = parse(to_text(&s).as_bytes(), &mut back);
@@ -44,8 +47,36 @@ fn hostile() -> bool {
     refused
         && survives
         && kept
-        && report == Ok(store::Report { applied: 3, ignored: 10 })
+        && report.as_ref().is_ok_and(|r| r.applied == 3 && r.ignored == 10 && r.problems.len() == 8)
+        && report.as_ref().is_ok_and(|r| r.problems[0] == "line 2: no key = value (region)")
         && parse(&many, &mut s).is_ok()
+}
+
+/// Saving keeps comments and unknown lines, replaces values (also under an alias), drops repeats.
+fn merge() -> bool {
+    let mut s = Settings::default();
+    s.region = find_region("fr_FR").unwrap_or(0);
+    // an old flat file becomes the new format, its comments stay
+    let flat = store::merge_text("# mine\nfoo = 1\nregion = it_IT\nzone=UTC\nregion=us\n", &s);
+    let lines: Vec<&str> = flat.lines().collect();
+    let migrated = lines[..2] == ["# mine", "foo = 1"]
+        && flat.contains("\n[Region]\nLanguage = en\nRegion = fr_FR\n")
+        && flat.matches("Region = ").count() == 1
+        && !flat.contains("zone=")
+        && flat.contains("TimeServers = time.cloudflare.com,");
+    // a file in the new format: values replaced in place under the spelling the user chose, missing keys added
+    let new = store::merge_text("[region]\n# note\nREGION = it_IT\n[DateTime]\ntimezone = UTC\n", &s);
+    let lines: Vec<&str> = new.lines().collect();
+    let kept = lines[..2] == ["[region]", "Language = en"]
+        && new.contains("\n# note\nREGION = fr_FR\n")
+        && new.contains("\ntimezone = Europe/Berlin\n")
+        && new.contains("[Keyboard]\nLayout = ");
+    let found = keys::find("ntp.servers", None).map(|k| k.name) == Some("TimeServers")
+        && keys::find("DATETIME.dstauto", None).map(|k| k.name) == Some("DstAuto")
+        && keys::find("zone", None).map(|k| k.name) == Some("Timezone")
+        && keys::find("Layouts", Some("Keyboard")).is_some()
+        && keys::find("Nope", None).is_none();
+    migrated && kept && found
 }
 
 const MAX_LINES_BYTES: usize = store::MAX_BYTES;
@@ -72,5 +103,5 @@ fn formats() -> bool {
 }
 
 pub fn selftest() -> Vec<(&'static str, bool)> {
-    alloc::vec![("settings file and formats", round_trip() && hostile() && formats())]
+    alloc::vec![("settings file and formats", round_trip() && hostile() && formats() && merge())]
 }

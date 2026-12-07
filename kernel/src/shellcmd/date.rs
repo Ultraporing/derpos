@@ -1,4 +1,4 @@
-//! `date`, `uptime` and `ntp`.
+//! `date` and `uptime`.
 
 use crate::clock::civil::{self, Civil};
 use crate::clock::{self, format, local};
@@ -83,40 +83,4 @@ pub fn uptime() {
     let s = ticks / cpu::TIMER_HZ;
     let now = clock::now().map(|t| format::format("%T", &local::local(t).0, &local::local(t).1, t)).unwrap_or_default();
     println!("{now} up {}:{:02}:{:02} ({ticks} ticks)", s / 3600, s / 60 % 60, s % 60);
-}
-
-/// `ntp [sync [server]] | ntp on|off`: sets the clock over the network (SNTP) and stores the automatic flag.
-pub fn ntp(args: &str) {
-    let words = crate::pipe::words(args);
-    let words: alloc::vec::Vec<&str> = words.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        [] => println!("automatic time: {}", if crate::settings::get().auto_time { "on" } else { "off" }),
-        ["on"] | ["off"] => {
-            let on = words[0] == "on";
-            crate::settings::update(|s| s.auto_time = on);
-            println!("automatic time: {} (it is not run by itself yet: use `ntp sync`)", words[0]);
-        }
-        ["sync", rest @ ..] if rest.len() <= 1 => {
-            let server = rest.first().copied().unwrap_or(clock::sntp::DEFAULT_SERVER);
-            match clock::sntp::query(server).and_then(|utc| {
-                let before = clock::now();
-                clock::set_time(utc).map(|()| (utc, before)).map_err(String::from)
-            }) {
-                Ok((utc, before)) => {
-                    show(DEFAULT_FORMAT, utc, false);
-                    if let Some(old) = before {
-                        println!("ntp: {server}, the clock was {} s off", utc - old);
-                    }
-                }
-                Err(e) => {
-                    println!("ntp: {e}");
-                    script::fail();
-                }
-            }
-        }
-        _ => {
-            println!("usage: ntp [sync [server] | on | off]");
-            script::fail();
-        }
-    }
 }

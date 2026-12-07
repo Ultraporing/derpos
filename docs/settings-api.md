@@ -3,6 +3,14 @@
 For the Settings dialog and the taskbar. Everything is plain Rust inside the kernel crate; no function blocks or
 needs the heap lock for long. Nothing here writes to the screen.
 
+The keyboard layout list is a set (bit mask): add and remove work (`kbd enable|disable`, `Settings::layouts`);
+there is no user-defined order, `next` follows the table order.
+
+Principle: nobody has to edit a file by hand. Every setting can be changed with a command (`settings set/get/
+list/reset`, `tz`, `kbd`, `locale`, `ntp`) and, later, in the Settings dialog; the Settings dialog calls the same
+functions. Editing `derpos.conf` by hand stays allowed (as on Linux). Without a file, or with a damaged or too
+large one, the system starts with sensible defaults; bad lines are reported and ignored.
+
 ## `settings` (`kernel/src/settings/`)
 
 One value holds it all:
@@ -15,8 +23,11 @@ One value holds it all:
         shortcut: keymap::Shortcut, // None | AltShift | SuperSpace | Both
         zone: usize, rtc_local: bool,
         hour24: Option<bool>,       // Some(true) 24 h, Some(false) AM/PM, None = by the time format's region
-        show_weekday: bool, show_date: bool, show_seconds: bool,
-        auto_time: bool,            // stored only: nothing runs ntp by itself yet
+        show_weekday: bool, show_date: bool, show_seconds: bool, show_week: bool,
+        auto_time: bool,            // `clock::sync` sets the clock from the time servers (default on)
+        time_servers: Vec<String>,  // at most 4, `name` or `name:port`, asked in this order
+        auto_zone: bool,            // stored only (no location service): show the switch greyed
+        dst_auto: bool,             // "Adjust for daylight saving time automatically" (default on)
     }
 
 | Function | Meaning |
@@ -33,12 +44,82 @@ One value holds it all:
 | `settings::clock_text_at(&Settings, utc) -> String` | the same for an instant |
 | `time_text(&Settings, &Civil)`, `date_text(&Settings, &Civil)` | `14:05[:09]` or `2:05 PM`; `07.12.2026`, `12/07/2026`, `2026-12-07` |
 | `format_number(&Settings, scaled, decimals)`, `format_currency(&Settings, cents)` | `12.345,67`, `1.234,50 €` |
-| `to_text(&Settings) -> String`, `parse(bytes, &mut Settings) -> Result<Report, &str>`, `load_text(bytes)` | the `derpos.conf` format (`key=value`; 4 KiB limit, unknown keys ignored) |
-| `set_key(&mut Settings, key, value) -> bool` | one key by its file name (`clock.seconds`, `timezone`, `keyboard.layouts`, ...) |
-| `load_boot_volume() -> Result<Option<Report>, &str>`, `save_boot_volume() -> Result<(), &str>` | `/derpos.conf` on the first FAT32 volume with an `/EFI` folder; saving needs it writable and nothing mounted by the shell. Loading runs at shell start. The regress ESP is read-only (and FAT16), so there saving says why it failed |
+| `to_text(&Settings) -> String`, `parse(bytes, &mut Settings) -> Result<Report, &str>`, `load_text(bytes)` | the file format below; `Report` has `applied`, `ignored`, `problems` (line number and reason), `keys` |
+| `try_set(&mut Settings, key, value) -> Result<(), &str>`, `set_key(..) -> bool` | one key; `Err("unknown key")` or the allowed values |
+| `settings::table() -> Vec<Row>` | every key with `value` and `source` (`file`, `default`, `changed-not-saved`) |
+| `settings::keys::{KEYS, CATEGORY_NAMES, find, value_of}` | names, categories, help texts |
+| `settings::reset()` | back to the defaults (not saved) |
+| `settings::auto_time()`, `time_servers()` | cheap reads |
+| `settings::location() -> String` | where the file lives |
+| `load_boot_volume() -> Result<Option<Report>, &str>`, `save_boot_volume() -> Result<&str, &str>` | `/derpos.conf` on the partition the kernel was started from; saving needs it writable and nothing mounted by the shell. Loading runs at shell start |
 
-Persistence: the file on the ESP (when writable) or `settings save <file>` / `settings load <file>` on the mounted
-volume. There is no UEFI variable storage; unsaved settings are lost at reboot.
+The partition is the one the firmware loaded the kernel from (device path of the loaded image: partition number,
+start, signature); only if the firmware does not say, the first FAT32 volume with an `/EFI` folder is used. It must
+be FAT32. There is no UEFI variable storage; unsaved settings are lost at reboot (show the user the error of
+`save_boot_volume`).
+
+## Editing derpos.conf by hand
+
+One file with categories (not one file per area: FAT has no journal or atomic rename, and one small write cannot
+leave the settings half saved). Names are not case sensitive; `#` or `;` starts a comment line. Saving keeps
+comments and unknown lines. After editing run `settings load` (with nothing mounted): bad lines are listed with
+their number and ignored, the rest applies. Limits: 8 KiB, 200 lines. Files of the older flat format
+(`timezone=Europe/Berlin`) are still read and are rewritten in this format when saved (their `time.auto=no`,
+which 0.14 wrote by default, is not taken over: automatic time is on).
+
+    # DerpOS settings
+    [Region]
+    Language = en
+    Region = de_DE
+    Numbers = default
+    [Keyboard]
+    Layout = de
+    Layouts = de,us
+    SwitchShortcut = both
+    [DateTime]
+    Timezone = Europe/Berlin
+    AutoTime = yes
+    TimeServers = time.cloudflare.com,pool.ntp.org
+    DstAuto = yes
+    Hour24 = auto
+    [Clock]
+    ShowSeconds = no
+    ShowWeek = no
+
+| Category.Key | Values (default) |
+|---|---|
+| Region.Language | language code (en) |
+| Region.Region | `de_DE` ... (de_DE) |
+| Region.Numbers, Dates, Time, Currency, Units, FirstWeekday | a region or `default` (default) |
+| Keyboard.Layout | layout code (de) |
+| Keyboard.Layouts | comma list of layouts the shortcut switches between (de) |
+| Keyboard.SwitchShortcut | altshift, supspace, both, none (both) |
+| DateTime.Timezone | zone name (Europe/Berlin) |
+| DateTime.AutoZone | yes/no, stored only (no) |
+| DateTime.DstAuto | yes/no (yes) |
+| DateTime.RtcLocal | yes: RTC keeps local time, no: UTC (no) |
+| DateTime.AutoTime | yes/no (yes) |
+| DateTime.TimeServers | up to 4 `name[:port]`, or `default` (time.cloudflare.com, pool.ntp.org, time.windows.com, time.google.com) |
+| DateTime.Hour24 | yes, no, auto (auto) |
+| Clock.ShowWeekday, ShowDate, ShowSeconds, ShowWeek | yes/no (yes, yes, no, no) |
+
+## Time synchronisation (`clock::sync`, for the Date & time page)
+
+| Function | Meaning |
+|---|---|
+| `clock::sync::status() -> Status` | `running`, `last_success_utc`, `server`, `offset_ms`, `stepped`, `last_error`, `last_attempt_utc`, `attempts`, `failures_in_a_row`, `next_in_s` |
+| `clock::sync::sync_now() -> Result<(), &str>` | "Sync now": returns at once, the background thread does the work; poll `status().running` |
+| `clock::sync::sync_blocking(Option<&str>)` | in the calling thread (the `ntp sync` command); do not call it from the GUI thread |
+| "Set the time automatically" | `settings::update(\|s\| s.auto_time = on)` |
+| "Change" (manual date and time) | `clock::set_time(utc)`, with `clock::local::local_to_utc` for wall clock input |
+| Time zone list | `clock::zones::ZONES` with `zones::label(&zone)` (`(UTC+01:00) Berlin`); set `Settings::zone` |
+
+Behaviour: with `auto_time` and a network link the clock is synchronised about 2 s after boot, then hourly; after a
+failure after 64 s, doubling to 30 minutes; one server is asked at most once per 64 s (manual too); `DENY`/`RSTR`
+drops a server until reboot. Answers are checked (mode, version, originate = our random nonce, stratum 1..15, leap,
+date 2024..2099, round trip under 5 s). The RTC is written only when it is off by more than 0.5 s (it counts whole
+seconds, so about 1 s). The synchronisation is unauthenticated (no NTS): an on-path attacker can set a wrong time
+within the plausible range. DNS resolution of the names uses the DHCP DNS server. Nothing is printed.
 
 ## `clock` (`kernel/src/clock/`)
 
@@ -54,8 +135,12 @@ volume. There is no UEFI variable storage; unsaved settings are lost at reboot.
 | `clock::zones::ZONES: [Zone; 80]`, `zones::find("Berlin")`, `zones::get(i)` | the compact zone table: name, standard offset in minutes, rule (None, Eu, Us, AuSouth, Nz), abbreviations. Not the full tz database: no history, irregular zones (Egypt, Morocco, Israel, Chile ...) are left out |
 | `clock::civil::{Civil, to_unix, from_unix, days_from_civil, civil_from_days, weekday_of_days, is_leap, days_in_month}` | calendar arithmetic, checked, years 1970..9999 |
 | `clock::format::format(pattern, &Civil, &Offset, utc) -> String` | `%Y %y %m %d %e %H %I %M %S %p %a %A %b %B %h %j %u %w %Z %z %s %F %T %R %D %c %n %t %%` (English names) |
-| `clock::sntp::query(server) -> Result<i64, String>` | one SNTP request, the time as Unix seconds (no use of it by itself: `ntp sync` sets the clock) |
+| `clock::sntp::query(server, timeout_ms) -> Result<Sample, Refused>` | one checked SNTP request (use `clock::sync` instead) |
+| `local::dst_auto()`, `set_dst_auto(b)`, `is_dst_with(&Zone, utc, flag)` | daylight saving switch (change it through `settings`) |
 | `cpu::ticks()`, `cpu::TIMER_HZ` | the monotonic tick counter (100 Hz) |
+
+For tests `derptool ntpd <mode> <unix-time>` is a fake time server (modes `good`, `badorigin`, `kiss`, `past`,
+`future`, `unsync`, `stratum16`, `short`); the regress group `ntp` uses it through QEMU's user network.
 
 ## `keymap` (`kernel/src/keymap/`)
 
@@ -80,7 +165,7 @@ means `usage_to_scancode` then `translate`.
 
 The desktop's Settings window (start menu, a click on the tray clock opens Date & Time, a click on the layout slot opens Keyboard) only uses this API: `settings::get/update`, `keymap`, `clock`. Pages: Region & Language, Keyboard (languages and layouts, enabled layouts with order, shortcut, test field), Date & Time (Windows 10 style: large clock, automatic time, manual change, time zone picker with a map, synchronisation, clock display tab, hardware clock mode) and About. Every change is applied and written to `derpos.conf` at once; the status line shows "Saved to derpos.conf" or "Cannot save: <reason>; applies until restart" (a mounted volume, a running command or a read-only boot volume stop the write). Every page has "Reset to defaults". On the first start without a settings file on a writable boot volume the window opens by itself with a Done button (the shell variable `GUI_SETUP` forces it).
 
-The time backend the page needs (time servers, last synchronisation, `auto_zone`, `dst_auto`) sits behind small functions in `gui/settings/timeapi.rs` (SNTP on its own task); replace their bodies when the settings API grows those keys. The widgets (`gui/widgets/`: label, button, checkbox, radio, toggle, segmented, dropdown, listbox, textfield, spin, tooltip) are reusable.
+The page reaches the time backend (`clock::sync`, server list, `dst_auto`) through `gui/settings/timeapi.rs`. The server chosen there is asked first and the others stay as fallbacks. The widgets (`gui/widgets/`: label, button, checkbox, radio, toggle, segmented, dropdown, listbox, textfield, spin, tooltip) are reusable.
 
 ## Shell commands on top of it
 

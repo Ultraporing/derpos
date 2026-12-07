@@ -75,7 +75,11 @@ fn daylight_saving() -> bool {
         let wall = t + offset_at(berlin, t).seconds;
         super::local::local_to_utc(berlin, wall) == t || (t > 1_729_990_000 && t < 1_729_994_000) // the hour that happens twice
     });
-    edges_ok && seasons_ok && offsets_ok && back_ok
+    let off_ok = !super::local::is_dst_with(berlin, 1_719_792_000, false)
+        && super::local::is_dst_with(berlin, 1_719_792_000, true)
+        && zones::label(berlin) == "(UTC+01:00) Berlin"
+        && zones::label(new_york) == "(UTC-05:00) New York";
+    edges_ok && seasons_ok && offsets_ok && back_ok && off_ok
 }
 
 fn tables_and_format() -> bool {
@@ -83,22 +87,7 @@ fn tables_and_format() -> bool {
     let find_ok = zones::find("berlin") == zones::find("Europe/Berlin") && zones::find("Nowhere").is_none();
     let (c, offset) = (civil::from_unix(1_000_000_000), offset_at(zone("UTC"), 1_000_000_000));
     let text = super::format::format("%F %T %a %b %j %p %I %Z %z %s %% %q", &c, &offset, 1_000_000_000);
-    // an answer for nonce 7 at 2023-11-14 22:13:20 UTC; wrong nonce, client mode, stratum 0 and a short packet fail
-    let mut answer = [0u8; 48];
-    answer[0] = 0x24;
-    answer[1] = 2;
-    answer[24..32].copy_from_slice(&7u64.to_be_bytes());
-    answer[40..44].copy_from_slice(&3_908_988_800u32.to_be_bytes());
-    let mut kiss = answer;
-    kiss[1] = 0;
-    let mut client = answer;
-    client[0] = 0x23;
-    let sntp_ok = super::sntp::parse(&answer, 7) == Some(1_700_000_000)
-        && super::sntp::parse(&answer, 8).is_none()
-        && super::sntp::parse(&kiss, 7).is_none()
-        && super::sntp::parse(&client, 7).is_none()
-        && super::sntp::parse(&answer[..47], 7).is_none();
-    unique && find_ok && sntp_ok && text == "2001-09-09 01:46:40 Sun Sep 252 AM 01 UTC +0000 1000000000 % %q"
+    unique && find_ok && text == "2001-09-09 01:46:40 Sun Sep 252 AM 01 UTC +0000 1000000000 % %q"
 }
 
 pub fn selftest() -> Vec<(&'static str, bool)> {
@@ -106,5 +95,6 @@ pub fn selftest() -> Vec<(&'static str, bool)> {
         ("clock calendar", conversions()),
         ("clock daylight saving", daylight_saving()),
         ("clock zones and format", tables_and_format()),
+        ("clock SNTP answers and server names", super::sntp::selftest()),
     ]
 }

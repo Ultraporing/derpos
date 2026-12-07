@@ -40,11 +40,14 @@ fn g_gui_settings(r: &mut R) {
             "shot:settings-datetime",
             "move:352,194",
             "click",
-            "expect:gui: settings automatic time: on",
+            "expect:gui: settings automatic time: off",
             "move:352,194",
             "click",
-            "expect:gui: settings automatic time: off",
+            "expect:gui: settings automatic time: on",
             // the manual change opens the fields
+            // off again: the manual change is disabled while automatic time is on
+            "move:352,194",
+            "click",
             "move:636,256",
             "click",
             "expect:gui: settings manual time opened",
@@ -75,7 +78,7 @@ fn g_gui_settings(r: &mut R) {
     );
     r.check(
         "settings: pages, toggles, manual time and reset to defaults work",
-        out.contains("automatic time: on")
+        out.contains("automatic time: off")
             && out.contains("manual time opened")
             && out.contains("seconds=1")
             && out.contains("gui: settings reset:"),

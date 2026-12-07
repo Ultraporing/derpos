@@ -111,11 +111,11 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
 | `help`, `clear`, `echo` | basics |
 | `mem`, `memtest`, `uptime` | memory and time since boot |
 | `date [-u] [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | local date and time with zone (`Mon 07 Dec 2026 04:12:09 CET`), UTC, `%`-formats, set the clock |
-| `tz`, `tz list [filter]`, `tz set <zone>`, `tz rtc utc|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
+| `tz`, `tz list [filter]`, `tz set <zone|number>`, `tz dst on|off`, `tz auto on|off`, `tz rtc utc|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
 | `locale`, `locale list`, `locale set <region>`, `locale format <category> <region>`, `locale hours 24|12` | language, region and a region per format category |
 | `kbd`, `kbd list`, `kbd set <name>`, `kbd next`, `kbd enable|disable <name>`, `kbd shortcut <name>` | keyboard layouts (19, dead keys, AltGr), switch with Alt+Shift or Super+Space |
-| `settings`, `settings set <key> <value>`, `settings save|load [file]` | all settings, stored as `derpos.conf` |
-| `ntp sync [server]`, `ntp on|off` | set the clock over the network (SNTP) |
+| `settings`, `settings get [Category] [Key]`, `settings list`, `settings set <Category.Key> <value>`, `settings save|load [file]`, `settings reset`, `settings path` | all settings, stored in `derpos.conf` (INI style) on the boot partition; no hand editing needed, but allowed |
+| `ntp`, `ntp sync [server]`, `ntp auto on|off`, `ntp server list|add|del|set|reset` | time from NTP servers; automatic after boot and hourly (default on) |
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |

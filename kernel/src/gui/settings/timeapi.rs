@@ -1,22 +1,18 @@
-//! What the Date & Time page needs from the time backend (time servers, synchronisation, automatic time zone and
-//! daylight saving time). These are small stand-ins on top of `clock::sntp` and `settings`; when the backend of
-//! the settings API grows (server list, status of the background synchronisation, `dst_auto`, `auto_zone`), only
-//! this file changes. Nothing here draws.
+//! What the Date & Time page needs from the time backend (`clock::sync`, `settings`). Nothing here draws.
 
-use crate::clock::{self, civil, local};
+use crate::clock::{self, civil, local, sync};
 use crate::settings;
 use crate::sync::Lock;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
-/// The answer of the SNTP task, taken by `poll`.
-static ANSWER: Lock<Option<Result<i64, String>>> = Lock::new(None);
-static BUSY: AtomicBool = AtomicBool::new(false);
-static SERVER: AtomicUsize = AtomicUsize::new(0);
-static LAST_OK: Lock<Option<String>> = Lock::new(None);
-static LAST_ERROR: Lock<Option<String>> = Lock::new(None);
+/// Attempts of the synchronisation that `poll` has already reported; `NONE`: nothing was asked for.
+static ASKED_AT: AtomicU32 = AtomicU32::new(NONE);
+const NONE: u32 = u32::MAX;
+/// Why a synchronisation could not even be started.
+static REFUSED: Lock<Option<&'static str>> = Lock::new(None);
 
 /// What the synchronisation did last.
 pub struct SyncStatus {
@@ -26,59 +22,68 @@ pub struct SyncStatus {
     pub error: Option<String>,
 }
 
-/// The time servers to choose from.
+/// The time servers to choose from: the configured ones, then some well known ones.
 pub fn servers() -> Vec<String> {
-    [clock::sntp::DEFAULT_SERVER, "time.cloudflare.com", "time.google.com"].iter().map(|s| String::from(*s)).collect()
+    let mut list = settings::time_servers();
+    for known in clock::sntp::DEFAULT_SERVERS.iter().copied().chain(["time.cloudflare.com", "time.google.com"]) {
+        if !list.iter().any(|s| s == known) {
+            list.push(String::from(known));
+        }
+    }
+    list
 }
 
-pub fn selected_server() -> usize {
-    SERVER.load(Ordering::Relaxed).min(servers().len() - 1)
+/// The place of the first configured server in `list`.
+pub fn selected_server(list: &[String]) -> usize {
+    let first = settings::time_servers().into_iter().next();
+    first.and_then(|f| list.iter().position(|s| *s == f)).unwrap_or(0)
 }
 
-pub fn set_server(n: usize) {
-    SERVER.store(n, Ordering::Relaxed);
+/// Makes `server` the one asked first; the others stay as fallbacks.
+pub fn set_server(server: &str) {
+    settings::update(|s| {
+        s.time_servers.retain(|other| other != server);
+        s.time_servers.insert(0, String::from(server));
+        s.time_servers.truncate(clock::sntp::MAX_SERVERS);
+    });
 }
 
 pub fn sync_status() -> SyncStatus {
-    SyncStatus { busy: BUSY.load(Ordering::Acquire), last_ok: LAST_OK.lock().clone(), error: LAST_ERROR.lock().clone() }
-}
-
-/// Starts one SNTP request on its own task (it waits for the network: never on the desktop's thread).
-pub fn sync_now(server: &str) {
-    if BUSY.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    *ANSWER.lock() = None;
-    let server = String::from(server);
-    crate::task::spawn(move || {
-        let answer = clock::sntp::query(&server);
-        *ANSWER.lock() = Some(answer);
+    let status = sync::status();
+    let last_ok = status.last_success_utc.map(|utc| {
+        let (c, _) = local::local(utc);
+        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", c.year, c.month, c.day, c.hour, c.minute, c.second)
     });
+    let refused = REFUSED.lock().map(String::from);
+    let error = refused.or_else(|| Some(status.last_error).filter(|e| !e.is_empty()));
+    SyncStatus { busy: status.running, last_ok, error }
 }
 
-/// Takes the answer of a synchronisation if it came, sets the clock and says what happened (one line).
+/// Asks the synchronisation thread for a round now (it never waits on the desktop's thread).
+pub fn sync_now() {
+    let attempts = sync::status().attempts;
+    let refused = sync::sync_now().err();
+    *REFUSED.lock() = refused;
+    ASKED_AT.store(attempts, Ordering::Relaxed);
+}
+
+/// Says in one line what became of `sync_now`, once.
 pub fn poll() -> Option<String> {
-    let answer = ANSWER.lock().take()?;
-    BUSY.store(false, Ordering::Release);
-    let result = answer.and_then(|utc| {
-        let before = clock::now();
-        clock::set_time(utc).map(|()| (utc, before.map_or(0, |b| utc - b))).map_err(String::from)
-    });
-    match result {
-        Ok((utc, off)) => {
-            let (c, _) = local::local(utc);
-            *LAST_OK.lock() = Some(format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-                c.year, c.month, c.day, c.hour, c.minute, c.second
-            ));
-            *LAST_ERROR.lock() = None;
-            Some(format!("ok, the clock was {off} s off"))
-        }
-        Err(e) => {
-            *LAST_ERROR.lock() = Some(e.clone());
-            Some(format!("failed: {e}"))
-        }
+    let asked = ASKED_AT.load(Ordering::Relaxed);
+    if asked == NONE {
+        return None;
     }
+    let refused = *REFUSED.lock();
+    let status = sync::status();
+    if refused.is_none() && (status.running || status.attempts == asked) {
+        return None;
+    }
+    ASKED_AT.store(NONE, Ordering::Relaxed);
+    Some(match refused {
+        Some(why) => format!("failed: {why}"),
+        None if status.last_error.is_empty() => format!("ok, the clock was {} s off", status.offset_ms / 1000),
+        None => format!("failed: {}", status.last_error),
+    })
 }
 
 /// "Set the time zone automatically": there is no location service, so no value.
@@ -86,10 +91,9 @@ pub fn auto_zone() -> Option<bool> {
     None
 }
 
-/// "Adjust for daylight saving time automatically": the zone table always follows its rules, so there is no
-/// switch yet.
-pub fn dst_auto() -> Option<bool> {
-    None
+/// "Adjust for daylight saving time automatically" (changed with `tz dst`).
+pub fn dst_auto() -> bool {
+    settings::get().dst_auto
 }
 
 /// Switches the time zone. With the hardware clock in local time the clock is written again, so that the instant

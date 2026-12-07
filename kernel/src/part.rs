@@ -15,9 +15,16 @@ pub struct Volume {
     pub disk: usize,
     pub number: usize,
     pub kind: &'static str,
+    /// GPT: the partition's unique GUID as stored; MBR: the 4 bytes of the disk signature, then zeros.
+    pub unique: [u8; 16],
 }
 
 impl Volume {
+    /// The first sector on the disk (in 512-byte sectors).
+    pub fn start(&self) -> u64 {
+        self.start
+    }
+
     /// Names a filesystem or container that DerpOS cannot mount, from its signature.
     pub fn identify(&self) -> Option<&'static str> {
         let sector = |n: u64| {
@@ -143,11 +150,12 @@ fn add(
     start: u64,
     sectors: u64,
     kind: &'static str,
+    unique: [u8; 16],
 ) {
     let (Some(start), Some(sectors)) = (start.checked_mul(ratio), sectors.checked_mul(ratio)) else { return };
     let total = view.sector_count();
     if start != 0 && sectors != 0 && start < total && sectors <= total - start {
-        out.push(Volume { device: view.clone(), start, sectors, disk, number, kind });
+        out.push(Volume { device: view.clone(), start, sectors, disk, number, kind, unique });
     }
 }
 
@@ -180,7 +188,8 @@ fn scan_gpt(
         let kind = GPT_TYPES.iter().find(|t| t.0 == guid(e)).map_or("unknown", |t| t.1);
         let (first, last) = (le64(e, 32), le64(e, 40));
         if last >= first && last < u64::MAX {
-            add(out, view, ratio, disk, i + 1, first, last - first + 1, kind);
+            let unique: [u8; 16] = e[16..32].try_into().unwrap_or([0; 16]);
+            add(out, view, ratio, disk, i + 1, first, last - first + 1, kind, unique);
         }
     }
     Ok(())
@@ -219,7 +228,9 @@ pub fn scan() -> Vec<Volume> {
                 _ => "unknown",
             };
             if e[4] != 0 && (e[0] == 0 || e[0] == 0x80) {
-                add(&mut out, &view, ratio, disk, i + 1, le32(e, 8), le32(e, 12), kind);
+                let mut unique = [0u8; 16];
+                unique[..4].copy_from_slice(&mbr[440..444]);
+                add(&mut out, &view, ratio, disk, i + 1, le32(e, 8), le32(e, 12), kind, unique);
             }
         }
     }

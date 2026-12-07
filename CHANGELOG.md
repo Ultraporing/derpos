@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Date and time synchronisation: automatic time (default on) runs in a background thread after boot, hourly, with back-off; up to 4 time servers; hardened SNTP parser; `ntp` shows status; new `clock::sync` API; `tz dst`, `tz auto`, Windows style zone labels. The network lock is no longer held while waiting for DNS or NTP answers.
+- Settings: `derpos.conf` is INI style with categories (old flat files are still read), comments survive saving, `settings get/list/reset/path`, a tip on first start; the file is found on the partition the kernel was booted from.
 - ext4 writer under stress, checked with `e2fsck -fn` after DerpOS wrote (Alpine VM, `derptool linuxvm`): images with up to 64 block groups (1 KiB and 4 KiB blocks, with and without flex_bg, 64bit, metadata_csum, journal, resize_inode) where creation moves to later groups when the first is full; inode exhaustion (`mkfs -N`) gives "no free inodes", a full disk (`-m 0`, until the last block) gives "disk full"; a failed write leaves nothing behind (e2fsck clean, no leaked blocks or inodes), space returns after `rm`/`truncate`; hard link counts, big and growing directories in 1 KiB blocks, `mv` across directories, `rm -r`, holes. No writer bug turned up; new edge cases in the CI step "Write to ext4"
 - Fixed: an ext4 with 1 KiB blocks and bigalloc could not be mounted at all ("damaged ext4: block out of range"): its first data block is 0, so the group descriptors were read from the superblock's block. It now mounts read-only; a writable mount is refused as unsupported
 - The default time zone Europe/Berlin now also applies right after boot (the clock started in UTC until settings were loaded).

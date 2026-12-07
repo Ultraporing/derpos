@@ -200,11 +200,12 @@ impl DateTime {
                 trace::line("gui: settings time zone picker opened");
             }
             (6, Ev::Changed) => {
-                timeapi::set_server(self.server.selected);
+                timeapi::set_server(self.server.text());
+                env.changed();
                 trace::line(&format!("gui: settings time server: {}", self.server.text()));
             }
             (7, Ev::Activated) => {
-                timeapi::sync_now(self.server.text());
+                timeapi::sync_now();
                 trace::line(&format!("gui: settings sync started: {}", self.server.text()));
             }
             _ => {}
@@ -374,8 +375,8 @@ impl Page for DateTime {
         self.week.on = s.show_week;
         self.rtc.on = s.rtc_local;
         self.auto_zone.on = timeapi::auto_zone().unwrap_or(false);
-        self.dst.on = timeapi::dst_auto().unwrap_or(true);
-        self.server.selected = timeapi::selected_server();
+        self.dst.on = timeapi::dst_auto();
+        self.server.selected = timeapi::selected_server(&timeapi::servers());
         self.zone.text = Self::zone_label();
         self.tabs.selected = (self.view == View::Format) as usize;
         self.refresh_clock();

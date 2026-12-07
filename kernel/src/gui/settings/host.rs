@@ -80,7 +80,7 @@ impl SettingsApp {
             return;
         }
         match settings::save_boot_volume() {
-            Ok(()) => {
+            Ok(_) => {
                 self.env.dirty = false;
                 self.env.status = format!("Saved to {}", settings::store::FILE_NAME);
                 trace::line("gui: settings saved");
@@ -97,5 +97,5 @@ impl SettingsApp {
 /// can be kept) and with nothing mounted. The shell variable `GUI_SETUP` forces it (for the tests).
 pub fn setup_wanted(files: &crate::files::Files) -> bool {
     crate::vars::variable_get("GUI_SETUP").is_some()
-        || (files.mounted_name().is_none() && settings::store::needs_first_setup())
+        || (files.mounted_name().is_none() && settings::needs_first_setup())
 }
