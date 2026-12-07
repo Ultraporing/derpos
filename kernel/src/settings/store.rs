@@ -139,6 +139,10 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
                 .filter(|list| !list.is_empty() && list.len() <= layouts.len())
                 .map(|list| {
                     s.layouts = list.iter().fold(0, |mask, &i| mask | 1 << i);
+                    // a list in the order of the table is no choice of an order: layouts enabled later then
+                    // take their place in the table
+                    let sorted = list.windows(2).all(|w| w.first() <= w.last());
+                    s.layout_order = if sorted { Default::default() } else { list };
                 })
                 .is_some()
         }
@@ -166,6 +170,7 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
         "clock.weekday" => flag(value).map(|v| s.show_weekday = v).is_some(),
         "clock.date" => flag(value).map(|v| s.show_date = v).is_some(),
         "clock.seconds" => flag(value).map(|v| s.show_seconds = v).is_some(),
+        "clock.week" => flag(value).map(|v| s.show_week = v).is_some(),
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");
             let Some((category, _)) = CATEGORIES.iter().find(|(_, n)| *n == name) else { return false };

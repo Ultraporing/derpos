@@ -67,6 +67,7 @@ pub const KEYS: &[Key] = &[
     k("Clock", "ShowWeekday", "clock.weekday", "weekday", "yes or no: the weekday in the taskbar clock"),
     k("Clock", "ShowDate", "clock.date", "date", "yes or no: the date in the taskbar clock"),
     k("Clock", "ShowSeconds", "clock.seconds", "seconds", "yes or no: seconds in the taskbar clock"),
+    k("Clock", "ShowWeek", "clock.week", "week", "yes or no: the ISO week number in the taskbar clock"),
 ];
 
 /// The category with this name (any case).
@@ -103,8 +104,14 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "region" => String::from(REGIONS[s.region.min(REGIONS.len() - 1)].id),
         "keyboard.layout" => String::from(layouts[s.layout.min(layouts.len() - 1)].code),
         "keyboard.layouts" => {
-            let list: Vec<&str> =
-                (0..layouts.len()).filter(|&i| s.layouts >> i & 1 != 0).map(|i| layouts[i].code).collect();
+            // the chosen order first, then the enabled layouts that have no place in it
+            let mut order: Vec<usize> = Vec::new();
+            for i in s.layout_order.iter().copied().chain(0..layouts.len()) {
+                if i < layouts.len() && s.layouts >> i & 1 != 0 && !order.contains(&i) {
+                    order.push(i);
+                }
+            }
+            let list: Vec<&str> = order.iter().map(|&i| layouts[i].code).collect();
             list.join(",")
         }
         "keyboard.shortcut" => String::from(s.shortcut.name()),
@@ -122,6 +129,7 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "clock.weekday" => yes_no(s.show_weekday),
         "clock.date" => yes_no(s.show_date),
         "clock.seconds" => yes_no(s.show_seconds),
+        "clock.week" => yes_no(s.show_week),
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");
             match CATEGORIES.iter().find(|(_, n)| *n == name) {

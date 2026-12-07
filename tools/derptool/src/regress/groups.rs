@@ -140,6 +140,7 @@ pub const GROUPS: &[Group] = &[
             "ntp: status without a network",
             "settings: saving to a boot partition that cannot be written is explained",
             "date: the set time counts on",
+            "tz: Europe/Berlin is the zone right after boot",
             "tz: Berlin is CET (+0100) before the change",
             "tz: Berlin switches to CEST (+0200) at 01:00 UTC",
             "tz: Kolkata is +0530",
@@ -434,6 +435,19 @@ pub const GROUPS: &[Group] = &[
         weight: 50,
         checks: &["desktop file browser renames a file"],
         run: g_gui_rename,
+    },
+    Group {
+        name: "gui-settings",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "settings: opens from the start menu with the map data and applies a change at once",
+            "settings: a change that cannot be saved says so and keeps applying",
+            "settings: pages, toggles, manual time and reset to defaults work",
+            "settings: the first setup opens by itself, the keyboard indicator and the clock open their pages",
+        ],
+        run: g_gui_settings_all,
     },
     Group {
         name: "gui-start",

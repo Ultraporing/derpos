@@ -10,6 +10,8 @@ fn round_trip() -> bool {
     s.formats[Category::Time as usize] = find_region("en_US");
     s.layout = keymap::find("fr").unwrap_or(0);
     s.layouts = 1 << s.layout | 1 << keymap::find("us").unwrap_or(0);
+    s.layout_order = alloc::vec![s.layout, keymap::find("us").unwrap_or(0)]; // fr before us, against the table
+    s.show_week = true;
     s.zone = clock::zones::find("Asia/Kolkata").unwrap_or(0);
     s.hour24 = Some(false);
     s.show_seconds = true;

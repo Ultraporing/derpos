@@ -2,7 +2,7 @@
 
 use super::regions::DateOrder;
 use super::{Category, Settings, get};
-use crate::clock::civil::Civil;
+use crate::clock::civil::{self, Civil};
 use crate::clock::format::WEEKDAYS;
 use alloc::format;
 use alloc::string::String;
@@ -29,19 +29,37 @@ pub fn date_text(settings: &Settings, c: &Civil) -> String {
     }
 }
 
+/// The ISO 8601 week number (1 to 53): weeks start on Monday, week 1 holds the first Thursday of the year.
+pub fn iso_week(c: &Civil) -> u32 {
+    let Some(days) = civil::days_from_civil(c.year, c.month, c.day) else { return 0 };
+    let monday_based = (civil::weekday_of_days(days) as i64 + 6) % 7; // Monday 0 .. Sunday 6
+    let thursday = days - monday_based + 3;
+    let (year, _, _) = civil::civil_from_days(thursday);
+    let first = civil::days_from_civil(year, 1, 1).unwrap_or(thursday);
+    ((thursday - first) / 7 + 1) as u32
+}
+
+/// The date part of the taskbar clock with what the settings ask for: `Mon 07.12.2026 W50` (weekday, date, week).
+pub fn date_line(settings: &Settings, c: &Civil) -> String {
+    let mut parts = alloc::vec::Vec::new();
+    if settings.show_weekday {
+        let wd = crate::clock::format::weekday(c) as usize;
+        parts.push(String::from(WEEKDAYS.get(wd).map_or("", |d| d.get(..3).unwrap_or(""))));
+    }
+    if settings.show_date {
+        parts.push(date_text(settings, c));
+    }
+    if settings.show_week {
+        parts.push(format!("W{}", iso_week(c)));
+    }
+    parts.join(" ")
+}
+
 /// The clock of the taskbar for an instant, with the parts the settings ask for: `Mon 07.12.2026 14:05`.
 pub fn clock_text_at(settings: &Settings, utc: i64) -> String {
     let (c, _) = crate::clock::local::local(utc);
-    let mut parts = alloc::vec::Vec::new();
-    if settings.show_weekday {
-        let wd = crate::clock::format::weekday(&c) as usize;
-        parts.push(String::from(&WEEKDAYS[wd][..3]));
-    }
-    if settings.show_date {
-        parts.push(date_text(settings, &c));
-    }
-    parts.push(time_text(settings, &c));
-    parts.join(" ")
+    let (date, time) = (date_line(settings, &c), time_text(settings, &c));
+    if date.is_empty() { time } else { format!("{date} {time}") }
 }
 
 /// The current local time as the taskbar shows it; empty if the clock does not work.

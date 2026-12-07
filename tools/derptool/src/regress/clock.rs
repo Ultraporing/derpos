@@ -42,7 +42,7 @@ pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
 
 pub fn clock_steps() -> Vec<Step> {
     steps![
-        "mount d0p1 -w",
+        "tz", // right after boot, with no settings file: the default zone
         "tz set UTC",
         "date -s \"2026-03-29 00:59:30\"",
         "date +%F_%T_%Z_%z",

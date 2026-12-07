@@ -80,3 +80,9 @@ pub fn save_boot_volume() -> Result<&'static str, &'static str> {
     super::mark_saved_all();
     Ok(how)
 }
+
+/// True on the very first start: the boot volume can be written (so that what the user chooses can be kept) and has
+/// no settings file yet. A read-only or non-FAT32 boot volume never asks.
+pub fn needs_first_setup() -> bool {
+    boot_volume(true).is_ok_and(|(mut fs, _)| fs.read_file(&format!("/{FILE_NAME}")).is_err())
+}

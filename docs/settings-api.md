@@ -23,7 +23,7 @@ One value holds it all:
         shortcut: keymap::Shortcut, // None | AltShift | SuperSpace | Both
         zone: usize, rtc_local: bool,
         hour24: Option<bool>,       // Some(true) 24 h, Some(false) AM/PM, None = by the time format's region
-        show_weekday: bool, show_date: bool, show_seconds: bool,
+        show_weekday: bool, show_date: bool, show_seconds: bool, show_week: bool,
         auto_time: bool,            // `clock::sync` sets the clock from the time servers (default on)
         time_servers: Vec<String>,  // at most 4, `name` or `name:port`, asked in this order
         auto_zone: bool,            // stored only (no location service): show the switch greyed
@@ -84,6 +84,7 @@ which 0.14 wrote by default, is not taken over: automatic time is on).
     Hour24 = auto
     [Clock]
     ShowSeconds = no
+    ShowWeek = no
 
 | Category.Key | Values (default) |
 |---|---|
@@ -100,7 +101,7 @@ which 0.14 wrote by default, is not taken over: automatic time is on).
 | DateTime.AutoTime | yes/no (yes) |
 | DateTime.TimeServers | up to 4 `name[:port]`, or `default` (time.cloudflare.com, pool.ntp.org, time.windows.com, time.google.com) |
 | DateTime.Hour24 | yes, no, auto (auto) |
-| Clock.ShowWeekday, ShowDate, ShowSeconds | yes/no (yes, yes, no) |
+| Clock.ShowWeekday, ShowDate, ShowSeconds, ShowWeek | yes/no (yes, yes, no, no) |
 
 ## Time synchronisation (`clock::sync`, for the Date & time page)
 
@@ -149,6 +150,7 @@ For tests `derptool ntpd <mode> <unix-time>` is a fake time server (modes `good`
 | `keymap::current() -> usize`, `current_layout()`, `current_code() -> &str` | the active layout and its two letters for the taskbar |
 | `keymap::set_current(i) -> bool`, `next() -> usize`, `find(code) -> Option<usize>` | change layout; `next` goes through the enabled ones |
 | `keymap::enabled_mask()`, `set_enabled_mask(mask)` | layouts the shortcut switches between (the active one stays in) |
+| `keymap::order() -> Vec<usize>`, `set_order(&[usize])` | the switching order of the enabled layouts (`Settings::layout_order`, stored in `keyboard.layouts` as the list order) |
 | `keymap::shortcut()`, `set_shortcut(Shortcut)`; `Shortcut::parse/name` | Alt+Shift, Super+Space, both or none |
 | `keymap::drawable(&Layout) -> bool` | can the kernel font draw all its characters? (`kbd` refuses layouts that fail) |
 | `keymap::generation() -> u32` | changes with every layout change |
@@ -158,6 +160,12 @@ For tests `derptool ntpd <mode> <unix-time>` is a fake time server (modes `good`
 
 The PS/2 keyboard (`keyboard.rs`) calls `translate` and submits the result as the `key` of the input layer's event; the switch shortcut is the hook `layout_switch` in `input/builtin.rs`. The tray (`gui/tray.rs`) shows `settings` time and `current_code()`, a click on the layout slot calls `next()`. The USB keyboard still has its own German table; wiring it
 means `usage_to_scancode` then `translate`.
+
+## The Settings app (`kernel/src/gui/settings/`)
+
+The desktop's Settings window (start menu, a click on the tray clock opens Date & Time, a click on the layout slot opens Keyboard) only uses this API: `settings::get/update`, `keymap`, `clock`. Pages: Region & Language, Keyboard (languages and layouts, enabled layouts with order, shortcut, test field), Date & Time (Windows 10 style: large clock, automatic time, manual change, time zone picker with a map, synchronisation, clock display tab, hardware clock mode) and About. Every change is applied and written to `derpos.conf` at once; the status line shows "Saved to derpos.conf" or "Cannot save: <reason>; applies until restart" (a mounted volume, a running command or a read-only boot volume stop the write). Every page has "Reset to defaults". On the first start without a settings file on a writable boot volume the window opens by itself with a Done button (the shell variable `GUI_SETUP` forces it).
+
+The page reaches the time backend (`clock::sync`, server list, `dst_auto`) through `gui/settings/timeapi.rs`. The server chosen there is asked first and the others stay as fallbacks. The widgets (`gui/widgets/`: label, button, checkbox, radio, toggle, segmented, dropdown, listbox, textfield, spin, tooltip) are reusable.
 
 ## Shell commands on top of it
 

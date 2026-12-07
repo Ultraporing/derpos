@@ -9,9 +9,9 @@ mod regions;
 mod selftest;
 pub mod store;
 
-pub use boot::{load_boot_volume, location, save_boot_volume};
+pub use boot::{load_boot_volume, location, needs_first_setup, save_boot_volume};
 #[allow(unused_imports)] // the interface for the taskbar and the settings dialog
-pub use display::{clock_text, clock_text_at, date_text, format_currency, format_number, time_text};
+pub use display::{clock_text, clock_text_at, date_line, date_text, format_currency, format_number, time_text};
 #[allow(unused_imports)]
 pub use regions::{DateOrder, LANGUAGES, REGIONS, Region, find_language, find_region};
 pub use selftest::selftest;
@@ -55,6 +55,9 @@ pub struct Settings {
     pub layout: usize,
     /// Bit mask over the layouts the shortcut switches between.
     pub layouts: u32,
+    /// The order the shortcut goes through the enabled layouts (layouts that are not enabled are ignored,
+    /// enabled ones that are missing follow in the order of the table).
+    pub layout_order: alloc::vec::Vec<usize>,
     pub shortcut: keymap::Shortcut,
     /// Index into `clock::zones::ZONES`.
     pub zone: usize,
@@ -65,6 +68,8 @@ pub struct Settings {
     pub show_weekday: bool,
     pub show_date: bool,
     pub show_seconds: bool,
+    /// The ISO week number (`W49`) after the date in the taskbar clock.
+    pub show_week: bool,
     /// Set the clock from the network by itself (`clock::sync`, runs when a network card has a link).
     pub auto_time: bool,
     /// The time servers, at most `sntp::MAX_SERVERS`, asked in this order (`name` or `name:port`).
@@ -83,6 +88,7 @@ impl Default for Settings {
             formats: [None; 6],
             layout: keymap::find(keymap::DEFAULT).unwrap_or(0),
             layouts: 1 << keymap::find(keymap::DEFAULT).unwrap_or(0),
+            layout_order: alloc::vec::Vec::new(),
             shortcut: keymap::Shortcut::Both,
             zone: clock::zones::find("Europe/Berlin").unwrap_or(clock::zones::UTC),
             rtc_local: false,
@@ -90,6 +96,7 @@ impl Default for Settings {
             show_weekday: true,
             show_date: true,
             show_seconds: false,
+            show_week: false,
             auto_time: true,
             time_servers: clock::sntp::DEFAULT_SERVERS.iter().map(|s| String::from(*s)).collect(),
             auto_zone: false,
@@ -121,6 +128,7 @@ impl Settings {
     pub fn apply(&self) {
         keymap::set_current(self.layout);
         keymap::set_enabled_mask(self.layouts); // after the layout: the old active one drops out of the list
+        keymap::set_order(&self.layout_order);
         keymap::set_shortcut(self.shortcut);
         clock::local::set_zone(self.zone);
         clock::local::set_rtc_local(self.rtc_local);
@@ -134,6 +142,7 @@ pub fn get() -> Settings {
     Settings {
         layout: keymap::current(),
         layouts: keymap::enabled_mask(),
+        layout_order: keymap::chosen_order(),
         shortcut: keymap::shortcut(),
         zone: clock::local::zone_index(),
         rtc_local: clock::local::rtc_is_local(),

@@ -104,7 +104,8 @@ impl Ext4 {
             let first = group / per_block * per_block;
             self.first_data_block + first as u64 * self.blocks_per_group as u64 + self.group_has_super(first) as u64
         } else {
-            self.first_data_block + 1 + (group / per_block) as u64
+            // After the superblock's block (1 for 1 KiB blocks, also when bigalloc says first_data_block 0).
+            self.first_data_block.max((self.block_size == 1024) as u64) + 1 + (group / per_block) as u64
         };
         let data = self.block(descriptor_block)?;
         let d = &data[(group % per_block) as usize * self.descriptor_size..][..self.descriptor_size];

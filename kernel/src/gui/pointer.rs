@@ -1,0 +1,174 @@
+//! The pointer of the desktop: clicks, drags and window moving.
+
+use super::*;
+
+impl Desktop<'_> {
+    /// The left button went down at the pointer.
+    pub(super) fn press(&mut self) {
+        let (x, y) = (self.x, self.y);
+        if self.notice.is_some() {
+            let screen = (self.canvas.width, self.canvas.height);
+            if self.notice.as_ref().is_some_and(|n| n.press(screen, x, y)) {
+                self.notice = None;
+            }
+            return;
+        }
+        let bar_y = self.canvas.height - TASKBAR;
+        if y >= bar_y && startmenu::button(bar_y).contains(x, y) {
+            self.start.toggle();
+            return;
+        }
+        if self.start.open {
+            if let Some(action) = self.start.press(bar_y, x, y) {
+                self.start_action(action);
+            }
+            return;
+        }
+        if y >= bar_y {
+            let bar = Rect::new(0, bar_y, self.canvas.width, TASKBAR);
+            if tray::Tray::layout_button(bar).contains(x, y) {
+                trace::line("gui: layout button clicked");
+                self.open_settings(settings::Pg::Keyboard);
+            } else if tray::Tray::clock_button(bar).contains(x, y) {
+                trace::line("gui: clock clicked");
+                self.open_settings(settings::Pg::DateTime);
+            } else if let Some((app, _)) = self.task_buttons().into_iter().find(|(_, r)| r.contains(x, y)) {
+                self.open(app);
+            }
+            return;
+        }
+        let Some(i) = self.windows.iter().rposition(|w| w.frame.contains(x, y)) else { return };
+        let window = self.windows.remove(i);
+        if window.close_button().contains(x, y) {
+            if let App::Native(id) = window.app {
+                // the program decides (WM_CLOSE), the window stays until it destroys it
+                native::post(id, native::WM_CLOSE, 0, 0);
+                self.windows.push(window);
+                return;
+            }
+            if window.app == App::Viewer {
+                self.viewer = None;
+            }
+            if window.app == App::Settings {
+                self.close_settings();
+            }
+            return;
+        }
+        let (app, content) = (window.app, window.content());
+        if window.grip().is_some_and(|g| g.contains(x, y)) {
+            self.sizing = true;
+            self.windows.push(window);
+            return;
+        }
+        if window.title_bar().contains(x, y) {
+            self.drag = Some((x - window.frame.x, y - window.frame.y));
+        }
+        self.windows.push(window);
+        if !content.contains(x, y) {
+            return;
+        }
+        match app {
+            App::Terminal(_) => {}
+            App::Settings => {
+                if let Some(app) = self.settings.as_mut() {
+                    app.press(content, x, y);
+                }
+            }
+            App::Native(id) => {
+                if let Some(point) = self.native_point(self.windows.last().unwrap()) {
+                    native::mouse(id, native::WM_LBUTTONDOWN, 1, (point & 0xFFFF) as i32, (point >> 16) as i32);
+                }
+            }
+            App::Files if self.running => {}
+            App::Files => {
+                self.collect_output();
+                let viewer = self.browser.click(unsafe { &mut *self.files }, content, x, y);
+                self.take_notice();
+                // mounting from the browser prints: keep it off the prompt line
+                // and show the prompt and the typed text again
+                let output = console::take_capture();
+                if !output.is_empty() {
+                    let n = self.out;
+                    self.terms[n].terminal.feed('\n');
+                    self.feed(&output);
+                    // not via the console: serial has had its prompt already
+                    let line = self.terms[n].line.clone();
+                    for c in "derp> ".chars().chain(line.chars()) {
+                        self.terms[n].terminal.feed(c);
+                    }
+                }
+                if let Some(viewer) = viewer {
+                    // a new file replaces the one shown
+                    self.viewer = Some(viewer);
+                    self.open(App::Viewer);
+                }
+                self.launch_program();
+            }
+            App::Viewer => {
+                if let Some(v) = &mut self.viewer {
+                    v.click(unsafe { &mut *self.files }, content, x, y);
+                }
+            }
+        }
+    }
+
+    /// The button went up after it had grabbed a row of the file browser.
+    pub(super) fn drop(&mut self) {
+        let content = self.windows.iter().find(|w| w.app == App::Files).map(|w| w.content());
+        let Some(content) = content.filter(|_| !self.running) else {
+            self.browser.release_nowhere();
+            return;
+        };
+        self.collect_output();
+        let viewer = self.browser.release(unsafe { &mut *self.files }, content, self.x, self.y);
+        self.take_notice();
+        if let Some(viewer) = viewer {
+            self.viewer = Some(viewer);
+            self.open(App::Viewer);
+        }
+        self.launch_program();
+    }
+
+    pub(super) fn pointer(&mut self, event: mouse::Event) {
+        self.x = (self.x + event.dx).clamp(0, self.canvas.width - 1);
+        self.y = (self.y + event.dy).clamp(0, self.canvas.height - 1);
+        let was_down = core::mem::replace(&mut self.left, event.left);
+        let bar_y = self.canvas.height - TASKBAR;
+        self.start.hover(bar_y, self.x, self.y);
+        if event.left && !was_down {
+            self.press();
+        }
+        if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+            let point = self.native_point(self.windows.last().unwrap());
+            if let Some(point) = point {
+                let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
+                if !event.left && was_down {
+                    native::mouse(id, native::WM_LBUTTONUP, 0, x, y);
+                } else if event.dx != 0 || event.dy != 0 {
+                    native::mouse(id, native::WM_MOUSEMOVE, event.left as u64, x, y);
+                }
+            }
+        }
+        if !event.left {
+            self.drag = None;
+            self.sizing = false;
+            if was_down && self.browser.holding() {
+                self.drop();
+            }
+        }
+        if self.sizing {
+            let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);
+            if let Some(window) = self.windows.last_mut() {
+                window.frame.w = (self.x - window.frame.x + 8)
+                    .clamp(300.min(screen_w), (screen_w - window.frame.x).max(300.min(screen_w)));
+                window.frame.h = (self.y - window.frame.y + 8)
+                    .clamp(180.min(screen_h), (screen_h - window.frame.y).max(180.min(screen_h)));
+            }
+        }
+        if let (Some((ox, oy)), Some(window)) = (self.drag, self.windows.last_mut()) {
+            // part of the title bar must stay reachable
+            window.frame.x = (self.x - ox).clamp(60 - window.frame.w, self.canvas.width - 60);
+            window.frame.y = (self.y - oy).clamp(0, self.canvas.height - TASKBAR - TITLE);
+        }
+    }
+}

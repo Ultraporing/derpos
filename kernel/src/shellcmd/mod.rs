@@ -98,6 +98,8 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
 /// At startup: reads `derpos.conf` from the boot volume if there is one (without one, or with a damaged or too
 /// large one, the defaults stay and nothing is asked of the user), then starts the clock synchronisation.
 pub fn load_boot_settings() {
+    // the clock and the keyboard start from their own static values: make them follow the defaults first
+    crate::settings::Settings::default().apply();
     match crate::settings::load_boot_volume() {
         Ok(Some(r)) => {
             println!("settings: derpos.conf loaded ({} lines used, {} ignored)", r.applied, r.ignored);
