@@ -181,7 +181,8 @@ pub struct EndpointInfo {
 impl Interface {
     /// (address, max packet) of the first endpoint of a type (2 bulk, 3 interrupt).
     pub fn endpoint(&self, kind: u8, input: bool) -> Option<(u8, u16)> {
-        self.endpoints.iter()
+        self.endpoints
+            .iter()
             .find(|e| e.attributes & 3 == kind && (e.address >> 7 != 0) == input)
             .map(|e| (e.address, e.packet))
     }
@@ -206,7 +207,13 @@ pub fn interfaces(config: &[u8]) -> Vec<Interface> {
             5 if len >= 7 && active => {
                 if let Some(i) = out.last_mut() {
                     let packet = u16::from_le_bytes([d[4], d[5]]);
-                    i.endpoints.push(EndpointInfo { address: d[2], attributes: d[3], packet, interval: d[6], burst: 0 });
+                    i.endpoints.push(EndpointInfo {
+                        address: d[2],
+                        attributes: d[3],
+                        packet,
+                        interval: d[6],
+                        burst: 0,
+                    });
                 }
             }
             0x30 if len >= 3 && active => {
@@ -346,7 +353,15 @@ impl Controller {
     }
 
     /// Control transfer on EP0, at most one page. Returns bytes transferred.
-    pub fn control(&mut self, device: usize, kind: u8, request: u8, value: u16, index: u16, data: &mut [u8]) -> Result<usize> {
+    pub fn control(
+        &mut self,
+        device: usize,
+        kind: u8,
+        request: u8,
+        value: u16,
+        index: u16,
+        data: &mut [u8],
+    ) -> Result<usize> {
         let d = &mut self.devices[device];
         let length = data.len();
         let input = kind & 0x80 != 0;
@@ -356,11 +371,18 @@ impl Controller {
         if !input {
             d.buffer.bytes()[..length].copy_from_slice(data);
         }
-        let setup = kind as u64 | (request as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (length as u64) << 48;
+        let setup =
+            kind as u64 | (request as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (length as u64) << 48;
         let (buffer, slot) = (d.buffer.addr(), d.slot);
         let e = &mut d.endpoints[1];
         let ring = e.ring.as_mut().ok_or(Error::Failed)?;
-        let transfer_type = if length == 0 { 0 } else if input { 3 } else { 2 };
+        let transfer_type = if length == 0 {
+            0
+        } else if input {
+            3
+        } else {
+            2
+        };
         ring.push(setup, 8, SETUP << 10 | IDT | transfer_type << 16);
         e.data_trb = 0;
         if length > 0 {
@@ -516,7 +538,9 @@ impl Controller {
         if slot == 0 || slot as u32 > self.max_slots {
             return;
         }
-        let (Some(input), Some(output), Some(buffer), Some(ring)) = (Dma::new(4096), Dma::new(4096), Dma::new(4096), Ring::new()) else {
+        let (Some(input), Some(output), Some(buffer), Some(ring)) =
+            (Dma::new(4096), Dma::new(4096), Dma::new(4096), Ring::new())
+        else {
             return;
         };
         let mut endpoints: [Endpoint; 32] = Default::default();
@@ -526,8 +550,18 @@ impl Controller {
         self.dcbaa.write32(slot as usize * 8 + 4, (output.addr() >> 32) as u32);
         let n = self.devices.len();
         self.devices.push(Device {
-            slot, port, speed, dead: false, input, output, buffer, endpoints,
-            descriptor: [0; 18], config: Vec::new(), product: String::new(), drivers: Vec::new(),
+            slot,
+            port,
+            speed,
+            dead: false,
+            input,
+            output,
+            buffer,
+            endpoints,
+            descriptor: [0; 18],
+            config: Vec::new(),
+            product: String::new(),
+            drivers: Vec::new(),
         });
         if self.enumerate(n, head).is_err() {
             println!("usb: port {port}: enumeration failed");
@@ -587,7 +621,8 @@ impl Controller {
                 let n = n.min(s[0] as usize);
                 if n >= 4 && s[1] == 3 {
                     let units = s[2..n].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
-                    self.devices[device].product = char::decode_utf16(units).take(47)
+                    self.devices[device].product = char::decode_utf16(units)
+                        .take(47)
                         .map(|c| c.ok().filter(|c| !c.is_control()).unwrap_or('\u{FFFD}'))
                         .collect();
                 }
@@ -608,19 +643,31 @@ impl Controller {
             println!("usb: port {}: hub found, hubs are not supported", d.port);
             return;
         }
-        println!("usb: port {}: {:x}:{:x} {}{}{}", d.port, self.id(device, 8), self.id(device, 10), d.product,
-                 if d.drivers.is_empty() { "" } else { " -> " }, d.drivers.first().unwrap_or(&""));
+        println!(
+            "usb: port {}: {:x}:{:x} {}{}{}",
+            d.port,
+            self.id(device, 8),
+            self.id(device, 10),
+            d.product,
+            if d.drivers.is_empty() { "" } else { " -> " },
+            d.drivers.first().unwrap_or(&"")
+        );
     }
 
     pub fn list(&self) {
         let (bus, slot, function) = self.function.location();
-        println!("xHCI at PCI {bus}:{slot}.{function}, {} ports{}", self.ports, if self.dead { " (failed)" } else { "" });
+        println!(
+            "xHCI at PCI {bus}:{slot}.{function}, {} ports{}",
+            self.ports,
+            if self.dead { " (failed)" } else { "" }
+        );
         for (n, d) in self.devices.iter().enumerate() {
             let mut class = d.descriptor[4];
             if class == 0 {
                 class = interfaces(&d.config).first().map_or(0, |i| i.class[0]);
             }
-            let speed = ["?   ", "12M ", "1.5M", "480M", "5G  ", "10G "].get(d.speed as usize).copied().unwrap_or("?   ");
+            let speed =
+                ["?   ", "12M ", "1.5M", "480M", "5G  ", "10G "].get(d.speed as usize).copied().unwrap_or("?   ");
             let state = if d.dead {
                 "error"
             } else if class == 9 {
@@ -629,7 +676,12 @@ impl Controller {
                 d.drivers.first().copied().unwrap_or("no driver")
             };
             let product = if d.product.is_empty() { "-" } else { &d.product };
-            println!("  port {}  {speed}  {:x}:{:x}  class {class:x}  {product}  [{state}]", d.port, self.id(n, 8), self.id(n, 10));
+            println!(
+                "  port {}  {speed}  {:x}:{:x}  class {class:x}  {product}  [{state}]",
+                d.port,
+                self.id(n, 8),
+                self.id(n, 10)
+            );
         }
     }
 

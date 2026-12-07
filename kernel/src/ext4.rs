@@ -19,7 +19,8 @@ const MAX_DIR: u64 = 8 * 1024 * 1024;
 const RECOVER: u32 = 0x4;
 const META_BG: u32 = 0x10;
 const IS_64BIT: u32 = 0x80;
-const SUPPORTED: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x2000 | 0x4000 | 0x8000 | 0x10000 | 0x20000;
+const SUPPORTED: u32 =
+    0x2 | 0x4 | 0x10 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x2000 | 0x4000 | 0x8000 | 0x10000 | 0x20000;
 
 // inode flags
 const ENCRYPTED: u32 = 0x800;
@@ -480,8 +481,12 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         sparse_super: rd32(&sb, 0x64) & 1 != 0,
         incompat,
     };
-    if ext.blocks_per_group == 0 || ext.inodes_per_group == 0 || !ext.inode_size.is_power_of_two()
-        || ext.inode_size < 128 || ext.inode_size > block_size || !ext.descriptor_size.is_power_of_two()
+    if ext.blocks_per_group == 0
+        || ext.inodes_per_group == 0
+        || !ext.inode_size.is_power_of_two()
+        || ext.inode_size < 128
+        || ext.inode_size > block_size
+        || !ext.descriptor_size.is_power_of_two()
         || !(32..=64).contains(&ext.descriptor_size)
     {
         return Err("damaged ext4 superblock");

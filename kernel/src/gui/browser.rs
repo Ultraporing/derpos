@@ -61,12 +61,12 @@ pub struct Browser {
     scroll: usize,
     status: String,
     selected: Option<usize>,
-    armed: bool,                 // Delete was pressed once
-    clipboard: Option<String>,   // the path that Copy took
+    armed: bool,                        // Delete was pressed once
+    clipboard: Option<String>,          // the path that Copy took
     renaming: Option<(String, String)>, // path being renamed, the new name typed so far
-    grabbed: Option<usize>,      // the row the mouse button went down on
-    pub launch: Option<String>, // a program the user opened: the desktop runs it in a terminal
-    open_on_release: bool,       // it was already selected: a click without dragging opens it
+    grabbed: Option<usize>,             // the row the mouse button went down on
+    pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
+    open_on_release: bool,              // it was already selected: a click without dragging opens it
 }
 
 impl Browser {
@@ -175,16 +175,23 @@ impl Browser {
         let [new, delete, copy, paste, rename] = actions(area);
         self.renaming = None; // any click ends the typing
         if self.mounted && rename.contains(x, y) {
-            let selected = self.selected.and_then(|n| self.entries.get(n)).map(|e| (format!("{}/{}", self.path.trim_end_matches('/'), e.name), e.name.clone()));
+            let selected = self
+                .selected
+                .and_then(|n| self.entries.get(n))
+                .map(|e| (format!("{}/{}", self.path.trim_end_matches('/'), e.name), e.name.clone()));
             match selected {
                 Some(entry) => self.renaming = Some(entry),
                 None => self.status = String::from("select something first"),
             }
             return None;
         }
-        if self.mounted && (new.contains(x, y) || delete.contains(x, y) || copy.contains(x, y) || paste.contains(x, y)) {
+        if self.mounted && (new.contains(x, y) || delete.contains(x, y) || copy.contains(x, y) || paste.contains(x, y))
+        {
             let was_armed = core::mem::take(&mut self.armed);
-            let selected = self.selected.and_then(|n| self.entries.get(n)).map(|e| format!("{}/{}", self.path.trim_end_matches('/'), e.name));
+            let selected = self
+                .selected
+                .and_then(|n| self.entries.get(n))
+                .map(|e| format!("{}/{}", self.path.trim_end_matches('/'), e.name));
             let outcome: Result<String, &str> = if new.contains(x, y) {
                 let mut name = String::from("NewDir");
                 let mut n = 1;
@@ -192,7 +199,9 @@ impl Browser {
                     n += 1;
                     name = format!("NewDir{n}");
                 }
-                files.make_dir(&format!("{}/{name}", self.path.trim_end_matches('/'))).map(|()| format!("created {name}"))
+                files
+                    .make_dir(&format!("{}/{name}", self.path.trim_end_matches('/')))
+                    .map(|()| format!("created {name}"))
             } else if delete.contains(x, y) {
                 match selected.clone() {
                     None => Err("select something first"),
@@ -291,9 +300,14 @@ impl Browser {
         let dir = self.path.trim_end_matches('/').to_string();
         let row = (list.contains(x, y)).then(|| self.scroll + ((y - list.y) / ROW) as usize);
         let target = if up.contains(x, y) {
-            dir.rsplit_once('/').map(|(parent, _)| if parent.is_empty() { String::from("/") } else { parent.to_string() }).filter(|_| !dir.is_empty())
+            dir.rsplit_once('/')
+                .map(|(parent, _)| if parent.is_empty() { String::from("/") } else { parent.to_string() })
+                .filter(|_| !dir.is_empty())
         } else {
-            row.filter(|&m| m != from_row).and_then(|m| self.entries.get(m)).filter(|e| matches!(e.kind, Kind::Directory)).map(|e| format!("{dir}/{}", e.name))
+            row.filter(|&m| m != from_row)
+                .and_then(|m| self.entries.get(m))
+                .filter(|e| matches!(e.kind, Kind::Directory))
+                .map(|e| format!("{dir}/{}", e.name))
         };
         if let Some(target) = target {
             let name = self.entries.get(from_row)?.name.clone();
@@ -332,7 +346,12 @@ impl Browser {
                 self.refresh(files);
             }
             Kind::Symlink(_) => self.status = String::from("symbolic links are not followed"),
-            Kind::File if { let n = entry.name.to_ascii_lowercase(); n.ends_with(".exe") || n.ends_with(".elf") } => {
+            Kind::File
+                if {
+                    let n = entry.name.to_ascii_lowercase();
+                    n.ends_with(".exe") || n.ends_with(".elf")
+                } =>
+            {
                 self.status = format!("running {}", entry.name);
                 self.launch = Some(path);
             }
@@ -361,7 +380,11 @@ impl Browser {
             let [new, delete, copy, paste, rename] = actions(area);
             canvas.button(rename, "Rename", if self.renaming.is_some() { 0xB8D0F0 } else { 0xF0F0F0 });
             canvas.button(new, "New", 0xF0F0F0);
-            canvas.button(delete, if self.armed { "Sure?" } else { "Delete" }, if self.armed { 0xF0B0B0 } else { 0xF0F0F0 });
+            canvas.button(
+                delete,
+                if self.armed { "Sure?" } else { "Delete" },
+                if self.armed { 0xF0B0B0 } else { 0xF0F0F0 },
+            );
             canvas.button(copy, "Copy", 0xF0F0F0);
             canvas.button(paste, "Paste", 0xF0F0F0);
         }
@@ -381,7 +404,13 @@ impl Browser {
         let columns = (list.w - 8) / 8;
         for (row, n) in (self.scroll..self.rows()).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
-            let background = if self.selected == Some(n) { 0xB8D0F0 } else if row % 2 == 0 { WHITE } else { 0xEEF2F8 };
+            let background = if self.selected == Some(n) {
+                0xB8D0F0
+            } else if row % 2 == 0 {
+                WHITE
+            } else {
+                0xEEF2F8
+            };
             canvas.fill(Rect::new(list.x, y, list.w, ROW), background);
             if !self.mounted {
                 canvas.label(list.x + 4, y + 1, &self.volumes[n].1, columns, BLACK);
@@ -434,7 +463,19 @@ impl Viewer {
         if lines.is_empty() {
             lines.push(Vec::new());
         }
-        Viewer { name, path, lines, scroll: 0, row: 0, column: 0, editable, modified: false, crlf, final_newline: final_newline || data.is_empty(), status: String::new() }
+        Viewer {
+            name,
+            path,
+            lines,
+            scroll: 0,
+            row: 0,
+            column: 0,
+            editable,
+            modified: false,
+            crlf,
+            final_newline: final_newline || data.is_empty(),
+            status: String::new(),
+        }
     }
 
     pub fn scroll(&mut self, area: Rect, down: bool) {
@@ -585,7 +626,13 @@ impl Viewer {
         let list = list_area(area);
         for (row, line) in self.lines.iter().skip(self.scroll).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
-            canvas.text(list.x + 4, y + 1, line.iter().map(|&c| if c == '\t' { ' ' } else { c }), (list.w - 8) / 8, BLACK);
+            canvas.text(
+                list.x + 4,
+                y + 1,
+                line.iter().map(|&c| if c == '\t' { ' ' } else { c }),
+                (list.w - 8) / 8,
+                BLACK,
+            );
         }
         if self.editable && focus && (self.scroll..self.scroll + (list.h / ROW) as usize).contains(&self.row) {
             let y = list.y + (self.row - self.scroll) as i32 * ROW;

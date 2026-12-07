@@ -78,7 +78,8 @@ fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
     put(&mut img, 0, &mbr);
 
     let mut entries = vec![0u8; 128 * 128];
-    let kinds = [(Uuid::parse(GPT_BASIC), FAT_START_LBA, FAT_SECTORS_TOTAL), (Uuid::parse(GPT_LINUX), LINUX_START, 16 * 2048)];
+    let kinds =
+        [(Uuid::parse(GPT_BASIC), FAT_START_LBA, FAT_SECTORS_TOTAL), (Uuid::parse(GPT_LINUX), LINUX_START, 16 * 2048)];
     for (i, (kind, first, count)) in kinds.iter().enumerate() {
         let e = &mut entries[i * 128..i * 128 + 56];
         e[..16].copy_from_slice(&kind.bytes_le());
@@ -191,8 +192,8 @@ fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
         return Err("too many files for the one-cluster root directory".into());
     }
     put(&mut img, (base + DATA) * SECTOR, &root);
-    let mut f = io(std::fs::OpenOptions::new().write(true).create_new(true).open(path))
-        .map_err(|e| format!("{path}: {e}"))?;
+    let mut f =
+        io(std::fs::OpenOptions::new().write(true).create_new(true).open(path)).map_err(|e| format!("{path}: {e}"))?;
     io(f.write_all(&img))?;
     println!("created {path}");
     Ok(())
@@ -203,7 +204,8 @@ fn check(path: &str) -> R<i32> {
     io(f.seek(SeekFrom::Start((FAT_START_LBA * SECTOR) as u64)))?;
     let mut vol = vec![0u8; FAT_SECTORS_TOTAL * SECTOR];
     io(f.read_exact(&mut vol))?;
-    let fats: Vec<&[u8]> = (0..2).map(|i| &vol[(RESERVED + i * FATSZ) * SECTOR..(RESERVED + (i + 1) * FATSZ) * SECTOR]).collect();
+    let fats: Vec<&[u8]> =
+        (0..2).map(|i| &vol[(RESERVED + i * FATSZ) * SECTOR..(RESERVED + (i + 1) * FATSZ) * SECTOR]).collect();
     let fat: Vec<u32> = (0..FATSZ * 128).map(|i| g32(fats[0], i * 4) & 0x0FFF_FFFF).collect();
     let mut c = Checker { vol: &vol, fat: &fat, errors: Vec::new(), used: HashSet::new() };
     if fats[0] != fats[1] {

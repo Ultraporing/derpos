@@ -69,7 +69,13 @@ pub fn glyph(c: char) -> Glyph {
     let at = bitmaps + (e & 0xF_FFFF) as usize * 16;
     let rows = FONT.get(at..at + if wide { 32 } else { 16 }).unwrap_or(&[]);
     let rows = if cells == Some(0) { &[] } else { rows };
-    let cells = cells.unwrap_or(if zero { 0 } else if wide { 2 } else { 1 });
+    let cells = cells.unwrap_or(if zero {
+        0
+    } else if wide {
+        2
+    } else {
+        1
+    });
     Glyph { rows, wide, shift: (e >> 20 & 0x1F) as usize, cells }
 }
 
@@ -95,7 +101,10 @@ pub const END: char = '\u{E006}';
 /// Appends a typed character to a command line. False if it is not accepted:
 /// controls, a full line, or a combining mark with nothing to combine with.
 pub fn type_char(line: &mut String, c: char) -> bool {
-    let ok = !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && line.chars().count() < LINE_LIMIT && !(line.is_empty() && cells(c) == 0);
+    let ok = !c.is_control()
+        && !('\u{E000}'..='\u{F8FF}').contains(&c)
+        && line.chars().count() < LINE_LIMIT
+        && !(line.is_empty() && cells(c) == 0);
     if ok {
         line.push(c);
     }

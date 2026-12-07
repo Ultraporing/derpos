@@ -1,22 +1,19 @@
 //! Known-answer tests for the TLS building blocks, run by `selftest`.
 
 use super::chacha20poly1305::{chacha_block, open, poly1305, seal};
+use super::ecdsa::{self, Curve};
+use super::hash::Hash;
 use super::hkdf::{hkdf_expand, hkdf_extract};
 use super::hmac::hmac_sha256;
 use super::sha256::{Sha256, sha256};
 use super::sha512::sha384;
-use super::ecdsa::{self, Curve};
-use super::hash::Hash;
-use super::{rsa, vectors, x509};
 use super::x25519::{x25519, x25519_public};
+use super::{rsa, vectors, x509};
 use alloc::vec::Vec;
 
 fn hex(text: &str) -> Vec<u8> {
     let digits: Vec<u8> = text.bytes().filter(u8::is_ascii_hexdigit).collect();
-    digits
-        .chunks(2)
-        .map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap())
-        .collect()
+    digits.chunks(2).map(|p| u8::from_str_radix(core::str::from_utf8(p).unwrap(), 16).unwrap()).collect()
 }
 
 fn hex32(text: &str) -> [u8; 32] {
@@ -26,7 +23,10 @@ fn hex32(text: &str) -> [u8; 32] {
 /// Known answers from the standards (RFC 4231, 5869, 7748, 8439).
 pub fn run() -> Vec<(&'static str, bool)> {
     let mut results = Vec::new();
-    results.push(("SHA-256 of abc", sha256(b"abc").to_vec() == hex("ba7816bf 8f01cfea 414140de 5dae2223 b00361a3 96177a9c b410ff61 f20015ad")));
+    results.push((
+        "SHA-256 of abc",
+        sha256(b"abc").to_vec() == hex("ba7816bf 8f01cfea 414140de 5dae2223 b00361a3 96177a9c b410ff61 f20015ad"),
+    ));
     let long = [b'a'; 1000];
     let mut pieces = Sha256::new();
     for chunk in long.chunks(37) {
@@ -35,7 +35,8 @@ pub fn run() -> Vec<(&'static str, bool)> {
     results.push(("SHA-256 in pieces equals in one go", pieces.finish() == sha256(&long)));
     results.push((
         "HMAC-SHA256 (RFC 4231 case 1)",
-        hmac_sha256(&[0x0b; 20], b"Hi There").to_vec() == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
+        hmac_sha256(&[0x0b; 20], b"Hi There").to_vec()
+            == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
     ));
     let prk = hkdf_extract(&hex("000102030405060708090a0b0c"), &[0x0b; 22]);
     results.push((
@@ -91,20 +92,27 @@ pub fn run() -> Vec<(&'static str, bool)> {
     ));
     results.push((
         "ECDSA rejects a changed message, a changed signature and another key",
-        !ecdsa::verify(Curve::P256, &point, &sha256(&bad), &sig256) && {
-            let mut broken = sig256.clone();
-            broken[10] ^= 1;
-            !ecdsa::verify(Curve::P256, &point, &digest, &broken)
-        } && {
-            let mut other = point.clone();
-            other[40] ^= 1;
-            !ecdsa::verify(Curve::P256, &other, &digest, &sig256)
-        },
+        !ecdsa::verify(Curve::P256, &point, &sha256(&bad), &sig256)
+            && {
+                let mut broken = sig256.clone();
+                broken[10] ^= 1;
+                !ecdsa::verify(Curve::P256, &point, &digest, &broken)
+            }
+            && {
+                let mut other = point.clone();
+                other[40] ^= 1;
+                !ecdsa::verify(Curve::P256, &other, &digest, &sig256)
+            },
     ));
-    let (modulus, pkcs1, pss) = (hex(vectors::RSA_MODULUS), hex(vectors::RSA_PKCS1_SHA256), hex(vectors::RSA_PSS_SHA256));
+    let (modulus, pkcs1, pss) =
+        (hex(vectors::RSA_MODULUS), hex(vectors::RSA_PKCS1_SHA256), hex(vectors::RSA_PSS_SHA256));
     let e = [1, 0, 1];
-    results.push(("RSA PKCS#1 v1.5 with SHA-256 (OpenSSL signature)", rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &digest, &pkcs1)));
-    results.push(("RSA-PSS with SHA-256 (OpenSSL signature)", rsa::verify_pss(Hash::Sha256, &modulus, &e, &digest, &pss)));
+    results.push((
+        "RSA PKCS#1 v1.5 with SHA-256 (OpenSSL signature)",
+        rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &digest, &pkcs1),
+    ));
+    results
+        .push(("RSA-PSS with SHA-256 (OpenSSL signature)", rsa::verify_pss(Hash::Sha256, &modulus, &e, &digest, &pss)));
     results.push((
         "RSA rejects a changed message and mixed up schemes",
         !rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &sha256(&bad), &pkcs1)
@@ -123,7 +131,8 @@ pub fn run() -> Vec<(&'static str, bool)> {
     ));
     let der = |name: &str| hex(name);
     let (root1, inter1, leaf1) = (der(vectors::ROOT1_DER), der(vectors::INTER1_DER), der(vectors::LEAF1_DER));
-    let (root2, leaf2, root3, leaf3) = (der(vectors::ROOT2_DER), der(vectors::LEAF2_DER), der(vectors::ROOT3_DER), der(vectors::LEAF3_DER));
+    let (root2, leaf2, root3, leaf3) =
+        (der(vectors::ROOT2_DER), der(vectors::LEAF2_DER), der(vectors::ROOT3_DER), der(vectors::LEAF3_DER));
     let short = der(vectors::LEAF1_SHORT_DER);
     let now = vectors::CERT_TIME;
     let check = |chain: &[&[u8]], host: &str, now: u64, roots: &[&[u8]]| x509::verify_chain(chain, host, now, roots);
@@ -157,7 +166,9 @@ pub fn run() -> Vec<(&'static str, bool)> {
     results.push((
         "certificates: a changed byte and truncations are rejected",
         check(&[&damaged, &inter1], "test.derpos", now, &[&root1]).is_err()
-            && (0..leaf1.len()).step_by(7).all(|n| check(&[&leaf1[..n], &inter1], "test.derpos", now, &[&root1]).is_err()),
+            && (0..leaf1.len())
+                .step_by(7)
+                .all(|n| check(&[&leaf1[..n], &inter1], "test.derpos", now, &[&root1]).is_err()),
     ));
     results
 }

@@ -61,10 +61,7 @@ pub fn g_fs_fat(r: &mut R) {
             "cat copy.txt"
         ],
     );
-    r.check(
-        "4K sectors: partitions found",
-        o[0].contains("d0p1") && o[0].contains("d0p2"),
-    );
+    r.check("4K sectors: partitions found", o[0].contains("d0p1") && o[0].contains("d0p2"));
     r.check(
         "4K sectors: FAT32 write and re-read",
         o[5].contains("written on 4K") && o[6].contains("Hello from FAT32!"),
@@ -97,10 +94,7 @@ pub fn g_fs_fat_files(r: &mut R) {
         ],
     );
     r.check("cp -r copies a folder tree", o[6].contains("two"));
-    r.check(
-        "mv moves a file into a folder",
-        o[8].contains("hello.txt") && !o[14].to_lowercase().contains("hello.txt"),
-    );
+    r.check("mv moves a file into a folder", o[8].contains("hello.txt") && !o[14].to_lowercase().contains("hello.txt"));
     r.check(
         "touch, wc and head",
         o[14].contains("t.txt") && o[10].contains("1 lines, 1 words, 4 bytes") && o[11].contains("two"),
@@ -202,10 +196,7 @@ pub fn g_fs_fat_files(r: &mut R) {
 /// after a remount; then a structure check of the image.
 pub fn range_check(r: &mut R, fs_name: &str, disk: PathBuf, wide: bool) {
     let (st, expected) = range_scenario("d0p1", wide || fs_name == "exFAT"); // exFAT clusters are 4 KiB too
-    let o = r.boot(
-        r.attach("ahci", &base(&disk)),
-        st.iter().map(|s| Step::C(s.clone())).collect(),
-    );
+    let o = r.boot(r.attach("ahci", &base(&disk)), st.iter().map(|s| Step::C(s.clone())).collect());
     let texts: Vec<&String> = o.0.iter().take(st.len()).collect();
     let shas: Vec<String> = texts.iter().flat_map(|t| find_shas(t)).collect();
     let sizes: Vec<usize> = texts.iter().flat_map(|t| find_sizes(t)).collect();
@@ -215,11 +206,7 @@ pub fn range_check(r: &mut R, fs_name: &str, disk: PathBuf, wide: bool) {
         &format!("{fs_name}: range I/O (peek, poke, truncate) matches the model"),
         ok && o[st.len() - 1].contains("0 bytes"),
     );
-    let structure = if fs_name == "exFAT" {
-        exfat_disk_problem(&disk).is_none()
-    } else {
-        r.disk_ok(&disk)
-    };
+    let structure = if fs_name == "exFAT" { exfat_disk_problem(&disk).is_none() } else { r.disk_ok(&disk) };
     r.check(&format!("{fs_name}: structure after range I/O"), structure);
 }
 
@@ -259,10 +246,7 @@ pub fn g_fs_derpfs(r: &mut R) {
             "ls"
         ],
     );
-    r.check(
-        "DerpFS: write and re-read",
-        o[7].contains("kept") && !o[8].contains("a.txt"),
-    );
+    r.check("DerpFS: write and re-read", o[7].contains("kept") && !o[8].contains("a.txt"));
     r.check(
         "DerpFS: non-ASCII names round-trip",
         o[13].contains("  中文 é.txt\n") && o[14].contains("Inhalt ßЖ\n") && o[15].contains("Ordner €"),
@@ -291,12 +275,6 @@ pub fn g_fs_detect(r: &mut R) {
         let _ = img.write_all(b"NXSB");
     }
     let od = r.boot(r.ide("detect.img", false), steps!["lsblk", "mount d0p1", "mount d0p2"]);
-    r.check(
-        "lsblk names BitLocker and APFS",
-        od[0].contains("BitLocker") && od[0].contains("APFS"),
-    );
-    r.check(
-        "mount explains an unsupported volume",
-        od[2].contains("APFS") && od[2].contains("not supported yet"),
-    );
+    r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
+    r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("not supported yet"));
 }

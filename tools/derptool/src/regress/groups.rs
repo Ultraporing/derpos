@@ -141,10 +141,7 @@ pub const GROUPS: &[Group] = &[
         needs: 0,
         heavy: false,
         weight: 8,
-        checks: &[
-            "exFAT: range I/O (peek, poke, truncate) matches the model",
-            "exFAT: structure after range I/O",
-        ],
+        checks: &["exFAT: range I/O (peek, poke, truncate) matches the model", "exFAT: structure after range I/O"],
         run: g_fs_exfat,
     },
     Group {
@@ -152,11 +149,7 @@ pub const GROUPS: &[Group] = &[
         needs: 0,
         heavy: false,
         weight: 4,
-        checks: &[
-            "DerpFS: write and re-read",
-            "DerpFS: non-ASCII names round-trip",
-            "DerpFS: structure",
-        ],
+        checks: &["DerpFS: write and re-read", "DerpFS: non-ASCII names round-trip", "DerpFS: structure"],
         run: g_fs_derpfs,
     },
     Group {
@@ -301,11 +294,7 @@ pub const GROUPS: &[Group] = &[
         needs: PROGS | COPY | WEB,
         heavy: false,
         weight: 6,
-        checks: &[
-            "fetch: downloads a file",
-            "fetch: follows a redirect",
-            "fetch: errors are reported",
-        ],
+        checks: &["fetch: downloads a file", "fetch: follows a redirect", "fetch: errors are reported"],
         run: g_net_fetch,
     },
     Group {
@@ -313,10 +302,7 @@ pub const GROUPS: &[Group] = &[
         needs: WEB,
         heavy: false,
         weight: 14,
-        checks: &[
-            "virtio-net: found, address by DHCP",
-            "virtio-net: ping and a 60 KB page over TCP",
-        ],
+        checks: &["virtio-net: found, address by DHCP", "virtio-net: ping and a 60 KB page over TCP"],
         run: g_net_virtio,
     },
     Group {

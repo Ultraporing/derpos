@@ -236,12 +236,20 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             let seek = |file: i64, at: i64, whence: u64| syscall(LSEEK, file as u64, at as u64, whence, 0, 0, 0);
             let file = open(path, 0o1101);
             let put = |data: &[u8]| syscall(WRITE, file as u64, data.as_ptr() as u64, data.len() as u64, 0, 0, 0);
-            let written = file >= 0 && put(b"0123456789") == 10 && seek(file, 2, 0) == 2 && put(b"ab") == 2
-                && seek(file, 0, 2) == 10 && put(b"!") == 1 && close(file) == 0;
+            let written = file >= 0
+                && put(b"0123456789") == 10
+                && seek(file, 2, 0) == 2
+                && put(b"ab") == 2
+                && seek(file, 0, 2) == 10
+                && put(b"!") == 1
+                && close(file) == 0;
             let file = open(path, 0);
             let mut data = [0u8; 32];
-            let ok = written && file >= 0 && seek(file, -9, 2) == 2
-                && syscall(READ, file as u64, data.as_mut_ptr() as u64, 32, 0, 0, 0) == 9 && &data[..9] == b"ab456789!";
+            let ok = written
+                && file >= 0
+                && seek(file, -9, 2) == 2
+                && syscall(READ, file as u64, data.as_mut_ptr() as u64, 32, 0, 0, 0) == 9
+                && &data[..9] == b"ab456789!";
             print(if ok { "seek OK\n" } else { "seek BROKEN\n" });
             exit(0)
         }
@@ -253,18 +261,34 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             let file = open(path, 0o1101);
             let mut ok = file >= 0;
             for _ in 0..48 {
-                ok = ok && syscall(WRITE, file as u64, block.as_ptr() as u64, block.len() as u64, 0, 0, 0) == block.len() as i64;
+                ok = ok
+                    && syscall(WRITE, file as u64, block.as_ptr() as u64, block.len() as u64, 0, 0, 0)
+                        == block.len() as i64;
             }
-            ok = ok && seek(file, 2_000_000, 0) == 2_000_000 && syscall(WRITE, file as u64, b"PATCH".as_ptr() as u64, 5, 0, 0, 0) == 5
-                && seek(file, 0, 2) == 3_145_728 && syscall(WRITE, file as u64, b"END".as_ptr() as u64, 3, 0, 0, 0) == 3 && close(file) == 0;
+            ok = ok
+                && seek(file, 2_000_000, 0) == 2_000_000
+                && syscall(WRITE, file as u64, b"PATCH".as_ptr() as u64, 5, 0, 0, 0) == 5
+                && seek(file, 0, 2) == 3_145_728
+                && syscall(WRITE, file as u64, b"END".as_ptr() as u64, 3, 0, 0, 0) == 3
+                && close(file) == 0;
             let file = open(path, 0);
             let mut data = [0u8; 16];
-            ok = ok && file >= 0 && seek(file, 0, 2) == 3_145_731 && seek(file, 1_999_998, 0) == 1_999_998
-                && syscall(READ, file as u64, data.as_mut_ptr() as u64, 9, 0, 0, 0) == 9 && &data[..9] == b"xxPATCHxx"
-                && seek(file, -3, 2) == 3_145_728 && syscall(READ, file as u64, data.as_mut_ptr() as u64, 8, 0, 0, 0) == 3 && &data[..3] == b"END";
-            print(if ok { "bigseek OK
-" } else { "bigseek BROKEN
-" });
+            ok = ok
+                && file >= 0
+                && seek(file, 0, 2) == 3_145_731
+                && seek(file, 1_999_998, 0) == 1_999_998
+                && syscall(READ, file as u64, data.as_mut_ptr() as u64, 9, 0, 0, 0) == 9
+                && &data[..9] == b"xxPATCHxx"
+                && seek(file, -3, 2) == 3_145_728
+                && syscall(READ, file as u64, data.as_mut_ptr() as u64, 8, 0, 0, 0) == 3
+                && &data[..3] == b"END";
+            print(if ok {
+                "bigseek OK
+"
+            } else {
+                "bigseek BROKEN
+"
+            });
             exit(0)
         }
         b"libc" => {
@@ -293,11 +317,20 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             let mut stat = [0u8; 144];
             check("fstat", syscall(FSTAT, 1, stat.as_mut_ptr() as u64, 0, 0, 0, 0) == 0 && stat[24..28] != [0; 4]);
             let mut name = [0u8; 390];
-            check("uname", syscall(UNAME, name.as_mut_ptr() as u64, 0, 0, 0, 0, 0) == 0 && name[0] != 0 && name[65 * 4] == b'x');
+            check(
+                "uname",
+                syscall(UNAME, name.as_mut_ptr() as u64, 0, 0, 0, 0, 0) == 0 && name[0] != 0 && name[65 * 4] == b'x',
+            );
             let mut time = [0u64; 2];
-            check("clock_gettime", syscall(CLOCK_GETTIME, 0, time.as_mut_ptr() as u64, 0, 0, 0, 0) == 0 && time[0] > 1_600_000_000);
+            check(
+                "clock_gettime",
+                syscall(CLOCK_GETTIME, 0, time.as_mut_ptr() as u64, 0, 0, 0, 0) == 0 && time[0] > 1_600_000_000,
+            );
             let mut random = [0u8; 32];
-            check("getrandom", syscall(GETRANDOM, random.as_mut_ptr() as u64, 32, 0, 0, 0, 0) == 32 && random != [0; 32]);
+            check(
+                "getrandom",
+                syscall(GETRANDOM, random.as_mut_ptr() as u64, 32, 0, 0, 0, 0) == 32 && random != [0; 32],
+            );
             check("ioctl on a pipe or terminal", syscall(IOCTL, 1, 0x5401, 0, 0, 0, 0) != 0 - 14);
             check("mprotect", syscall(MPROTECT, first, 4096, 3, 0, 0, 0) == 0);
             let mut poll = [1u64 << 32 | 1, 0]; // descriptor 1, POLLOUT is 4: events in the upper half below

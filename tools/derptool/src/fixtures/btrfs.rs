@@ -25,12 +25,9 @@ pub fn btrfs_plain(dir: &Path) -> R<()> {
     symlink("small.txt", &dir.join("link"))
 }
 
-pub const ZSTD_WORDS: [&str; 10] = [
-    "derp", "kernel", "block", "extent", "zstd", "btrfs", "file", "tree", "node", "leaf",
-];
-pub const LZO_WORDS: [&str; 10] = [
-    "lzo", "derp", "sector", "page", "extent", "tree", "inode", "leaf", "name", "key",
-];
+pub const ZSTD_WORDS: [&str; 10] =
+    ["derp", "kernel", "block", "extent", "zstd", "btrfs", "file", "tree", "node", "leaf"];
+pub const LZO_WORDS: [&str; 10] = ["lzo", "derp", "sector", "page", "extent", "tree", "inode", "leaf", "name", "key"];
 
 /// " ".join(random.choice(words) + str(random.randrange(30)) for _ in range(count)) after random.seed(seed)
 fn words(dir: &Path, name: &str, seed: u32, list: &[&str; 10], count: usize) -> R<()> {

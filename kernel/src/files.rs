@@ -4,7 +4,7 @@ use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{btrfs, console, hfsplus, derpfs, exfat, ext4, fat32, ntfs, pci, print, println, xfs};
+use crate::{btrfs, console, derpfs, exfat, ext4, fat32, hfsplus, ntfs, pci, print, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -52,7 +52,8 @@ impl Files {
 
     /// (name for `mount`, description) of every volume.
     pub fn volume_list(&self) -> Vec<(String, String)> {
-        self.volumes.iter()
+        self.volumes
+            .iter()
             .map(|v| {
                 let name = format!("d{}p{}", v.disk, v.number);
                 let text = format!("{name}  {} MiB  {}", v.sectors / 2048, v.kind);
@@ -234,7 +235,9 @@ impl Files {
 
     pub fn exists(&mut self, path: &str) -> bool {
         let path = self.absolute(path);
-        self.fs().is_ok_and(|fs| fs.stat(&path).is_ok()) || self.is_dir(&path) || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
+        self.fs().is_ok_and(|fs| fs.stat(&path).is_ok())
+            || self.is_dir(&path)
+            || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
     }
 
     fn is_dir(&mut self, path: &str) -> bool {
@@ -267,7 +270,13 @@ impl Files {
             match entry.kind {
                 Kind::Directory => {
                     *folders += 1;
-                    self.measure(&format!("{}/{}", path.trim_end_matches('/'), entry.name), bytes, files, folders, depth + 1)?;
+                    self.measure(
+                        &format!("{}/{}", path.trim_end_matches('/'), entry.name),
+                        bytes,
+                        files,
+                        folders,
+                        depth + 1,
+                    )?;
                 }
                 Kind::File => {
                     *files += 1;
@@ -285,7 +294,10 @@ impl Files {
             self.fs()?.mkdir(to)?;
         }
         for entry in self.list_dir(from)?.into_iter().filter(|e| e.name != "." && e.name != "..") {
-            let (source, target) = (format!("{}/{}", from.trim_end_matches('/'), entry.name), format!("{}/{}", to.trim_end_matches('/'), entry.name));
+            let (source, target) = (
+                format!("{}/{}", from.trim_end_matches('/'), entry.name),
+                format!("{}/{}", to.trim_end_matches('/'), entry.name),
+            );
             match entry.kind {
                 Kind::Directory => self.copy_tree(&source, &target)?,
                 Kind::File => {
@@ -399,11 +411,12 @@ impl Files {
             "pwd" => println!("{}", self.cwd),
             "find" => {
                 let first = word(&mut args);
-                let (start, pattern) = if first.starts_with('/') || first == "." || first == ".." || self.is_dir(&self.absolute(first)) {
-                    (self.absolute(first), word(&mut args).to_lowercase())
-                } else {
-                    (self.cwd.clone(), first.to_lowercase())
-                };
+                let (start, pattern) =
+                    if first.starts_with('/') || first == "." || first == ".." || self.is_dir(&self.absolute(first)) {
+                        (self.absolute(first), word(&mut args).to_lowercase())
+                    } else {
+                        (self.cwd.clone(), first.to_lowercase())
+                    };
                 let mut found = 0;
                 self.find(&start, &pattern, &mut found, 0)?;
                 println!("{found} found");
@@ -419,8 +432,10 @@ impl Files {
                 let count = word(&mut args).parse::<usize>().unwrap_or(256).min(4096);
                 let data = self.read_abs(&path)?;
                 for (n, row) in data.iter().take(count).copied().collect::<Vec<u8>>().chunks(16).enumerate() {
-                    let hex: String = (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
-                    let text: String = row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
+                    let hex: String =
+                        (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
+                    let text: String =
+                        row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
                     println!("{:08x}  {hex} {text}", n * 16);
                 }
                 if data.len() > count {
@@ -434,7 +449,14 @@ impl Files {
                 let data = self.read_abs(&path)?;
                 let hive = crate::registry::Hive::new(&data).ok_or("not a registry hive")?;
                 let key = hive.find(&key_path).ok_or("no such key")?;
-                println!("[{}]", if key_path.is_empty() { hive.key_name(key).unwrap_or_default() } else { String::from(key_path.trim_matches(['\\', '/'])) });
+                println!(
+                    "[{}]",
+                    if key_path.is_empty() {
+                        hive.key_name(key).unwrap_or_default()
+                    } else {
+                        String::from(key_path.trim_matches(['\\', '/']))
+                    }
+                );
                 for value in hive.values(key) {
                     let name = if value.name.is_empty() { "(Default)" } else { &value.name };
                     println!("  {name} = {}", crate::registry::describe(value.kind, &value.data));
@@ -448,7 +470,11 @@ impl Files {
                 let (da, db) = (self.read_abs(&a)?, self.read_abs(&b)?);
                 match da.iter().zip(&db).position(|(x, y)| x != y) {
                     Some(at) => println!("differ at byte {at}: {:02x} and {:02x}", da[at], db[at]),
-                    None if da.len() != db.len() => println!("one file ends after {} bytes, the other has {}", da.len().min(db.len()), da.len().max(db.len())),
+                    None if da.len() != db.len() => println!(
+                        "one file ends after {} bytes, the other has {}",
+                        da.len().min(db.len()),
+                        da.len().max(db.len())
+                    ),
                     None => println!("identical, {} bytes", da.len()),
                 }
             }
@@ -474,7 +500,8 @@ impl Files {
                 let n = self.read_at(&path, offset, &mut buffer)?;
                 for (i, row) in buffer[..n].chunks(16).enumerate() {
                     let hex: String = row.iter().map(|b| format!("{b:02x} ")).collect();
-                    let text: String = row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
+                    let text: String =
+                        row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
                     println!("{:08x}  {hex:<48} {text}", offset + (i * 16) as u64);
                 }
                 println!("{n} bytes");
@@ -616,7 +643,11 @@ impl Files {
                 let data = self.read_abs(&path)?;
                 let text = String::from_utf8_lossy(&data);
                 let lines: Vec<&str> = text.lines().collect();
-                let shown = if command == "head" { &lines[..count.min(lines.len())] } else { &lines[lines.len().saturating_sub(count)..] };
+                let shown = if command == "head" {
+                    &lines[..count.min(lines.len())]
+                } else {
+                    &lines[lines.len().saturating_sub(count)..]
+                };
                 for line in shown {
                     println!("{}", line.chars().filter(|c| !c.is_control()).collect::<String>());
                 }

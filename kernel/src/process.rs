@@ -15,8 +15,8 @@
 mod winapi;
 
 use crate::cpu::Frame;
-use crate::sync::Lock;
 use crate::mem::LOW_START;
+use crate::sync::Lock;
 use crate::{console, cpu, mem, println, procfs, task, text};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
@@ -128,7 +128,7 @@ struct OpenFile {
     data: Vec<u8>,
     at: usize,
     writing: bool,
-    dir: bool, // `data` is a listing, read with getdents
+    dir: bool,           // `data` is a listing, read with getdents
     ranged: Option<u64>, // a big file, not held in memory: its size; reads and writes go to the volume
 }
 
@@ -147,19 +147,19 @@ const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool, // the first GiB of its page tables is private (see mem::LOW_START)
+    low: bool,       // the first GiB of its page tables is private (see mem::LOW_START)
     pages: Vec<u64>, // everything allocated for it
     next_mapping: u64,
     brk: u64,
-    gs_base: u64,        // a Windows program's TEB
-    windows: bool,       // a Windows program: its system calls are Win32 stubs (winapi.rs)
-    win_error: u32,      // GetLastError
-    cmdline: u64,        // GetCommandLineA
+    gs_base: u64,           // a Windows program's TEB
+    windows: bool,          // a Windows program: its system calls are Win32 stubs (winapi.rs)
+    win_error: u32,         // GetLastError
+    cmdline: u64,           // GetCommandLineA
     win_names: Vec<String>, // imports that are not implemented
     winx: winapi::State,
     aux: [u64; 5], // for the start-up code: program headers, their size, count, entry point, interpreter base
     id: u32,
-    output_terminal: u8, // the desktop terminal that gets what it prints
+    output_terminal: u8,          // the desktop terminal that gets what it prints
     files: Vec<Option<OpenFile>>, // descriptor 3 is the first
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
@@ -176,8 +176,8 @@ struct Shared {
     response: Lock<Option<Response>>,
     input: Lock<Vec<u8>>, // finished lines the program has not read yet
     input_end: AtomicBool,
-    asking: AtomicBool,         // one request at a time, from any process
-    family: Lock<Vec<Child>>,   // everything started with fork
+    asking: AtomicBool,                // one request at a time, from any process
+    family: Lock<Vec<Child>>,          // everything started with fork
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
 }
 
@@ -185,10 +185,10 @@ struct Shared {
 #[derive(Default)]
 struct Own {
     exit_code: AtomicI32,
-    busy: AtomicBool,           // the process is inside a system call: one thread at a time
-    exiting: AtomicBool,        // the whole process is ending
-    live: AtomicU32,            // threads that have not ended
-    pending: AtomicU64,         // signals sent, not yet delivered (bit n-1 is signal n)
+    busy: AtomicBool,    // the process is inside a system call: one thread at a time
+    exiting: AtomicBool, // the whole process is ending
+    live: AtomicU32,     // threads that have not ended
+    pending: AtomicU64,  // signals sent, not yet delivered (bit n-1 is signal n)
     blocked: AtomicU64,
     threads: Lock<Vec<task::Handle>>, // all but the first
 }
@@ -473,7 +473,10 @@ impl Process {
                     if in_file > in_memory || in_memory > 1 << 26 || (!fixed && address > 1 << 27) {
                         return Err(BAD);
                     }
-                    if fixed && !(address >= LOW_START && address.checked_add(in_memory).is_some_and(|e| e <= mem::low_end())) {
+                    if fixed
+                        && !(address >= LOW_START
+                            && address.checked_add(in_memory).is_some_and(|e| e <= mem::low_end()))
+                    {
                         return Err("the program is linked outside the addresses the range kept free (see memmap)");
                     }
                     let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
@@ -525,13 +528,18 @@ impl Process {
                 }
             }
         }
-        let entry = image.checked_add(number(24, 8)?).filter(|&e| e < MAPPINGS && (!fixed || (LOW_START..mem::low_end()).contains(&e))).ok_or(BAD)?;
+        let entry = image
+            .checked_add(number(24, 8)?)
+            .filter(|&e| e < MAPPINGS && (!fixed || (LOW_START..mem::low_end()).contains(&e)))
+            .ok_or(BAD)?;
         self.aux[1..4].copy_from_slice(&[size, count, entry]);
         let Some(name) = interpreter else { return Ok(entry) };
         // a dynamically linked program: the interpreter (ld.so) relocates it and loads its libraries
         let base = image + INTERPRETER;
         let name_only = name.rsplit('/').next().unwrap_or(&name);
-        let file = fetch(&name).or_else(|| fetch(name_only)).ok_or("the program's interpreter (dynamic linker) was not found")?;
+        let file = fetch(&name)
+            .or_else(|| fetch(name_only))
+            .ok_or("the program's interpreter (dynamic linker) was not found")?;
         self.aux[4] = base;
         self.map_interpreter(&file, base)
     }
@@ -642,21 +650,44 @@ impl Process {
         };
         // a file bigger than FILE_LIMIT that is not cut to zero stays on the volume
         if flags & 0x200 == 0 && procfs::file(&path).is_none() {
-            if let Ok(size) = self.ask(Request::Stat(path.clone())).map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]))) {
+            if let Ok(size) =
+                self.ask(Request::Stat(path.clone())).map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
+            {
                 if size > FILE_LIMIT as u64 {
                     let at = if writing && flags & 0x400 != 0 { size as usize } else { 0 };
                     if writing && flags & 0xC0 == 0xC0 {
                         return EEXIST;
                     }
-                    return self.add_file(Some(OpenFile { pipe: None, path, data: Vec::new(), at, writing, dir: false, ranged: Some(size) }), free);
+                    return self.add_file(
+                        Some(OpenFile {
+                            pipe: None,
+                            path,
+                            data: Vec::new(),
+                            at,
+                            writing,
+                            dir: false,
+                            ranged: Some(size),
+                        }),
+                        free,
+                    );
                 }
             }
         }
         let data = if writing {
-            let existing = if flags & 0x200 != 0 && flags & 0x80 == 0 { Some(Vec::new()) } else { self.ask(Request::Load(path.clone())).ok() };
+            let existing = if flags & 0x200 != 0 && flags & 0x80 == 0 {
+                Some(Vec::new())
+            } else {
+                self.ask(Request::Load(path.clone())).ok()
+            };
             match existing {
                 Some(_) if flags & 0xC0 == 0xC0 => return EEXIST,
-                Some(data) if data.len() <= FILE_LIMIT => if flags & 0x200 != 0 { Vec::new() } else { data },
+                Some(data) if data.len() <= FILE_LIMIT => {
+                    if flags & 0x200 != 0 {
+                        Vec::new()
+                    } else {
+                        data
+                    }
+                }
                 Some(_) => return EFBIG,
                 None if flags & 0x40 != 0 => Vec::new(),
                 None => return ENOENT,
@@ -695,7 +726,11 @@ impl Process {
         while at + 11 <= data.len() {
             let length = u16::from_le_bytes([data[at + 9], data[at + 10]]) as usize;
             let name = data.get(at + 11..at + 11 + length).ok_or(EIO)?;
-            entries.push((String::from_utf8_lossy(name).into_owned(), data[at], u64::from_le_bytes(data[at + 1..at + 9].try_into().unwrap())));
+            entries.push((
+                String::from_utf8_lossy(name).into_owned(),
+                data[at],
+                u64::from_le_bytes(data[at + 1..at + 9].try_into().unwrap()),
+            ));
             at += 11 + length;
         }
         Ok(entries)
@@ -720,7 +755,10 @@ impl Process {
         }
         let entries = self.list(parent)?;
         // exact match first; the Windows filesystems ignore case, so DerpOS does too if nothing else fits
-        let found = entries.iter().position(|e| e.0 == name).or_else(|| entries.iter().position(|e| e.0.eq_ignore_ascii_case(name)));
+        let found = entries
+            .iter()
+            .position(|e| e.0 == name)
+            .or_else(|| entries.iter().position(|e| e.0.eq_ignore_ascii_case(name)));
         found.map(|i| (entries[i].1, entries[i].2)).ok_or(ENOENT)
     }
 
@@ -777,7 +815,17 @@ impl Process {
             };
         }
         match found {
-            Ok((kind, size)) => self.fill_stat(address, if kind == b'd' { 0o040755 } else if kind == b'l' { 0o120777 } else { 0o100755 }, size),
+            Ok((kind, size)) => self.fill_stat(
+                address,
+                if kind == b'd' {
+                    0o040755
+                } else if kind == b'l' {
+                    0o120777
+                } else {
+                    0o100755
+                },
+                size,
+            ),
             Err(e) => e,
         }
     }
@@ -871,7 +919,8 @@ impl Process {
             end(139);
             return 0;
         }
-        let words: [u64; CONTEXT_WORDS as usize] = unsafe { (at as *const [u64; CONTEXT_WORDS as usize]).read_unaligned() };
+        let words: [u64; CONTEXT_WORDS as usize] =
+            unsafe { (at as *const [u64; CONTEXT_WORDS as usize]).read_unaligned() };
         frame.saved.copy_from_slice(&words[..15]);
         frame.rip = words[15];
         frame.rsp = words[16];
@@ -918,7 +967,8 @@ impl Process {
                 return EFAULT;
             }
             let [seconds, nanoseconds] = unsafe { (timeout as *const [u64; 2]).read_unaligned() };
-            let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ) + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+            let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ)
+                + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
             deadline = Some(if !absolute {
                 cpu::ticks() + ticks
             } else if realtime {
@@ -990,7 +1040,15 @@ impl Process {
     }
 
     /// clone for a new thread of this program.
-    fn spawn_thread(&mut self, frame: &Frame, flags: u64, stack: u64, parent_tid: u64, child_tid: u64, tls: u64) -> i64 {
+    fn spawn_thread(
+        &mut self,
+        frame: &Frame,
+        flags: u64,
+        stack: u64,
+        parent_tid: u64,
+        child_tid: u64,
+        tls: u64,
+    ) -> i64 {
         const NEEDED: u64 = 0x100 | 0x10000; // CLONE_VM | CLONE_THREAD: no fork yet
         if flags & NEEDED != NEEDED {
             return ENOSYS;
@@ -1036,7 +1094,9 @@ impl Process {
                     if pte & PRESENT != 0 {
                         let address = (j as u64) << 21 | (k as u64) << 12;
                         let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
-                        unsafe { core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) }
+                        unsafe {
+                            core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize)
+                        }
                     }
                 }
             }
@@ -1050,7 +1110,9 @@ impl Process {
                     let address = BASE + ((i as u64) << 30 | (j as u64) << 21 | (k as u64) << 12);
                     if pte & PRESENT != 0 && (BASE..END).contains(&address) {
                         let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
-                        unsafe { core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize) }
+                        unsafe {
+                            core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize)
+                        }
                     }
                 }
             }
@@ -1080,8 +1142,13 @@ impl Process {
         child.own.live.store(1, Ordering::Release);
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;
-        let (handle, _) = task::spawn_thread(frame.thread_copy(if stack != 0 { stack } else { frame.rsp }),
-                                              child.root, pointer, task::fs_base(), 0);
+        let (handle, _) = task::spawn_thread(
+            frame.thread_copy(if stack != 0 { stack } else { frame.rsp }),
+            child.root,
+            pointer,
+            task::fs_base(),
+            0,
+        );
         self.shared.table.lock().push((id, own.clone()));
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
         id as i64
@@ -1142,7 +1209,9 @@ impl Process {
                 let mut family = self.shared.family.lock();
                 let mut any = false;
                 let mut found = None;
-                for c in family.iter_mut().filter(|c| !c.reaped && c.parent == self.id && (pid <= 0 || c.id == pid as u32)) {
+                for c in
+                    family.iter_mut().filter(|c| !c.reaped && c.parent == self.id && (pid <= 0 || c.id == pid as u32))
+                {
                     any = true;
                     if c.own.live.load(Ordering::Acquire) == 0 {
                         c.reaped = true;
@@ -1291,7 +1360,9 @@ impl Process {
 
     /// pread64: reads at an offset, the position stays.
     fn pread(&mut self, descriptor: u64, address: u64, length: u64, offset: u64) -> i64 {
-        let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else { return EBADF };
+        let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else {
+            return EBADF;
+        };
         let from = (offset as usize).min(file.data.len());
         let n = (length as usize).min(file.data.len() - from);
         if !self.accessible(address, n as u64, true) {
@@ -1464,7 +1535,15 @@ impl Process {
             return EFAULT;
         }
         let pipe = Arc::new(Pipe::default());
-        let open = |end: PipeEnd| OpenFile { pipe: Some(end), path: String::new(), data: Vec::new(), at: 0, writing: false, dir: false, ranged: None };
+        let open = |end: PipeEnd| OpenFile {
+            pipe: Some(end),
+            path: String::new(),
+            data: Vec::new(),
+            at: 0,
+            writing: false,
+            dir: false,
+            ranged: None,
+        };
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         if first + 1 >= OPEN_LIMIT {
             return EMFILE;
@@ -1605,7 +1684,8 @@ impl Process {
             if length == 0 {
                 continue;
             }
-            let done = if write { self.write(descriptor, address, length) } else { self.read(descriptor, address, length) };
+            let done =
+                if write { self.write(descriptor, address, length) } else { self.read(descriptor, address, length) };
             if done < 0 {
                 return if total > 0 { total } else { done };
             }
@@ -1755,7 +1835,11 @@ fn run_with(
     let over = || {
         handle.finished()
             && own.threads.lock().iter().all(|h| h.finished())
-            && shared.family.lock().iter().all(|c| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished()))
+            && shared
+                .family
+                .lock()
+                .iter()
+                .all(|c| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished()))
     };
     while !over() {
         let mut typed = false;
@@ -1860,13 +1944,23 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
         let code = match run_with(Some(id), owner, &file, &words, serve, None::<fn() -> Option<char>>) {
             Ok(code) => code,
             Err(e) => {
-                console::print_for(owner, &alloc::format!("[{id}] {label}: {e}
-"));
+                console::print_for(
+                    owner,
+                    &alloc::format!(
+                        "[{id}] {label}: {e}
+"
+                    ),
+                );
                 -1
             }
         };
-        console::print_for(owner, &alloc::format!("[{id}] {label} finished, exit code {code}
-"));
+        console::print_for(
+            owner,
+            &alloc::format!(
+                "[{id}] {label} finished, exit code {code}
+"
+            ),
+        );
         if let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id) {
             j.exit = Some(code);
         }
@@ -1960,10 +2054,13 @@ pub fn answer_background(id: u32, response: Response) {
 
 /// One line per background program, for `ps`.
 pub fn job_list() -> Vec<String> {
-    JOBS.lock().iter().map(|j| match j.exit {
-        None => alloc::format!("{:>3}  running   {}", j.id, j.name),
-        Some(code) => alloc::format!("{:>3}  done ({code})  {}", j.id, j.name),
-    }).collect()
+    JOBS.lock()
+        .iter()
+        .map(|j| match j.exit {
+            None => alloc::format!("{:>3}  running   {}", j.id, j.name),
+            Some(code) => alloc::format!("{:>3}  done ({code})  {}", j.id, j.name),
+        })
+        .collect()
 }
 
 /// Asks a background program to end (like Ctrl+C).
@@ -1995,8 +2092,10 @@ fn end(code: i32) {
 
 /// A CPU exception in user mode ends the program, not the system.
 pub fn fault(frame: &Frame, address: u64) {
-    println!("program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
-             frame.vector, frame.error, frame.rip);
+    println!(
+        "program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
+        frame.vector, frame.error, frame.rip
+    );
     end(139);
 }
 
@@ -2151,7 +2250,9 @@ pub fn syscall(frame: &mut Frame) -> bool {
         },
         5 => process.fstat(a, b),
         // newfstatat on an open descriptor (empty path); other paths are not supported
-        262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => process.fstat(a, c),
+        262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => {
+            process.fstat(a, c)
+        }
         // stat, lstat, newfstatat with a path, access
         4 => process.stat_path(a, b, true),
         6 => process.stat_path(a, b, false),
@@ -2170,8 +2271,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
             let mut ready = 0;
             for i in 0..b {
                 let entry = (a + i * 8) as *mut u8;
-                let (descriptor, events) = unsafe { ((entry as *const i32).read_unaligned(), (entry.add(4) as *const i16).read_unaligned()) };
-                let valid = (0..=2).contains(&descriptor) || (descriptor >= 3 && process.file(descriptor as u64).is_some());
+                let (descriptor, events) =
+                    unsafe { ((entry as *const i32).read_unaligned(), (entry.add(4) as *const i16).read_unaligned()) };
+                let valid =
+                    (0..=2).contains(&descriptor) || (descriptor >= 3 && process.file(descriptor as u64).is_some());
                 let revents: i16 = if valid { events & 5 } else { 0x20 };
                 unsafe { (entry.add(6) as *mut i16).write_unaligned(revents) }
                 ready += (revents != 0) as i64;
@@ -2267,7 +2370,9 @@ pub fn syscall(frame: &mut Frame) -> bool {
         280 | 261 | 268 => 0,
         8 => process.seek(a, b, c),
         17 => process.pread(a, b, c, d),
-        87 | 263 if number == 87 || a as i32 == -100 => process.change(if number == 87 { a } else { b }, Request::Remove),
+        87 | 263 if number == 87 || a as i32 == -100 => {
+            process.change(if number == 87 { a } else { b }, Request::Remove)
+        }
         84 => process.change(a, Request::Remove),
         83 => process.change(a, Request::Mkdir),
         258 if a as i32 == -100 => process.change(b, Request::Mkdir),
@@ -2285,7 +2390,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
             let at = if number == 35 { a } else { c };
             if process.accessible(at, 16, false) {
                 let [seconds, nanoseconds] = unsafe { (at as *const [u64; 2]).read_unaligned() };
-                let ticks = seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+                let ticks =
+                    seconds.min(3600) * cpu::TIMER_HZ + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
                 let until = cpu::ticks() + ticks;
                 while cpu::ticks() < until && !process.interrupted() {
                     task::sleep(1);

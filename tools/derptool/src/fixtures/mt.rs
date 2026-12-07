@@ -11,9 +11,7 @@ impl Mt {
         let mut s = [0u32; 624];
         s[0] = 19650218;
         for i in 1..624 {
-            s[i] = 1812433253u32
-                .wrapping_mul(s[i - 1] ^ (s[i - 1] >> 30))
-                .wrapping_add(i as u32);
+            s[i] = 1812433253u32.wrapping_mul(s[i - 1] ^ (s[i - 1] >> 30)).wrapping_add(i as u32);
         }
         let key = [seed];
         let (mut i, mut j) = (1usize, 0usize);

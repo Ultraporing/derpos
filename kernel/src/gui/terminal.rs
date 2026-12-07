@@ -60,7 +60,10 @@ impl Terminal {
                 }
                 let Some(line) = self.lines.back_mut() else { return };
                 if width == 0 {
-                    if let Some(mark) = line.iter_mut().rev().find(|cell| cell.c != CONTINUED)
+                    if let Some(mark) = line
+                        .iter_mut()
+                        .rev()
+                        .find(|cell| cell.c != CONTINUED)
                         .and_then(|cell| cell.marks.iter_mut().find(|m| **m == '\0'))
                     {
                         *mark = c;
@@ -95,7 +98,8 @@ impl Terminal {
         }
         shown.truncate(rows);
         for (n, row) in shown.iter().rev().enumerate() {
-            let characters = row.iter()
+            let characters = row
+                .iter()
                 .filter(|cell| cell.c != CONTINUED)
                 .flat_map(|cell| core::iter::once(cell.c).chain(cell.marks.into_iter().take_while(|&m| m != '\0')));
             canvas.text(area.x + 4, area.y + 2 + n as i32 * 16, characters, columns as i32, 0xD0D0D0);

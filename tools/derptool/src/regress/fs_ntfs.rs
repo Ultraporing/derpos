@@ -32,32 +32,18 @@ pub fn u64_at(b: &[u8], o: usize) -> u64 {
 impl Ntfs {
     pub fn open(path: &Path, start_sector: u64) -> Option<Ntfs> {
         let f = fs::File::open(path).ok()?;
-        let mut v = Ntfs {
-            f,
-            start: start_sector * 512,
-            cluster: 0,
-            record: 0,
-            mft: Vec::new(),
-            mft_size: 0,
-        };
+        let mut v = Ntfs { f, start: start_sector * 512, cluster: 0, record: 0, mft: Vec::new(), mft_size: 0 };
         let boot = v.read(0, 512)?;
         let sector = u16_at(&boot, 11) as u64;
         v.cluster = sector * boot[13] as u64;
         let mft_lcn = u64_at(&boot, 48);
         let size = boot[64] as i8 as i64;
-        v.record = if size > 0 {
-            size as u64 * v.cluster
-        } else {
-            1u64 << (-size)
-        };
+        v.record = if size > 0 { size as u64 * v.cluster } else { 1u64 << (-size) };
         let first = v.read(mft_lcn * v.cluster, v.record as usize)?;
         let rec = Self::fix(&first)?;
         for a in Self::attrs(&rec) {
             if a.kind == 0x80 && a.name.is_empty() && a.data[8] != 0 {
-                v.mft = Self::decode_runs(&a.data)?
-                    .into_iter()
-                    .map(|(_, c, l)| (c, l))
-                    .collect();
+                v.mft = Self::decode_runs(&a.data)?.into_iter().map(|(_, c, l)| (c, l)).collect();
                 v.mft_size = u64_at(&a.data, 0x30);
             }
         }
@@ -105,11 +91,7 @@ impl Ntfs {
             let nlen = rec[at + 9] as usize;
             let noff = u16_at(rec, at + 10) as usize;
             let name = (0..nlen).map(|i| u16_at(rec, at + noff + 2 * i)).collect();
-            out.push(Attr {
-                kind,
-                name,
-                data: rec[at..at + length].to_vec(),
-            });
+            out.push(Attr { kind, name, data: rec[at..at + length].to_vec() });
             at += length;
         }
         out
@@ -230,15 +212,9 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
         let _ = f.read_exact(&mut b);
         u64_at(&b, 32)
     };
-    let Some(mut vol) = Ntfs::open(image, ntfs_start) else {
-        fatal("cannot read the NTFS volume of the image")
-    };
-    let hello = vol
-        .root_file("hello.txt")
-        .unwrap_or_else(|| fatal("hello.txt not found in the NTFS image"));
-    let big = vol
-        .root_file("big.bin")
-        .unwrap_or_else(|| fatal("big.bin not found in the NTFS image"));
+    let Some(mut vol) = Ntfs::open(image, ntfs_start) else { fatal("cannot read the NTFS volume of the image") };
+    let hello = vol.root_file("hello.txt").unwrap_or_else(|| fatal("hello.txt not found in the NTFS image"));
+    let big = vol.root_file("big.bin").unwrap_or_else(|| fatal("big.bin not found in the NTFS image"));
     let nimg = r.work.join("ntfsrange.img");
     let _ = fs::copy(image, &nimg);
     let mut model: Vec<(String, Vec<u8>)> = vec![("hello.txt".into(), hello), ("big.bin".into(), big)];
@@ -282,11 +258,7 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
             self.marks.push(Some("is now".to_string()));
         }
     }
-    let mut rec = Rec {
-        model: &mut model,
-        ops: &mut ops,
-        marks: &mut marks,
-    };
+    let mut rec = Rec { model: &mut model, ops: &mut ops, marks: &mut marks };
     // resident: in the record, with a gap, shorter, longer
     rec.mk("r1.txt", "hello");
     rec.poke("r1.txt", 2, "XY");
@@ -337,16 +309,10 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
     rec.poke("big.bin", blen + 5000, "past-the-end");
     let names: Vec<String> = model.iter().map(|(n, _)| n.clone()).collect();
     ops.push("umount".into());
-    let o = r.boot(
-        r.ide_d1(&base(&nimg), false),
-        ops.iter().map(|s| Step::C(s.clone())).collect(),
-    );
+    let o = r.boot(r.ide_d1(&base(&nimg), false), ops.iter().map(|s| Step::C(s.clone())).collect());
     r.check(
         "NTFS positional writes ran",
-        marks
-            .iter()
-            .enumerate()
-            .all(|(i, m)| m.as_ref().map(|m| o[i].contains(m.as_str())).unwrap_or(true)),
+        marks.iter().enumerate().all(|(i, m)| m.as_ref().map(|m| o[i].contains(m.as_str())).unwrap_or(true)),
     );
     let mut targs = vec![s_(&nimg), ntfs_start.to_string(), String::new()];
     for n in &names {
@@ -365,9 +331,8 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
     let mut reads: Vec<(String, i64, usize)> = Vec::new();
     for n in &names {
         let size = model.iter().find(|(x, _)| x == n).unwrap().1.len() as i64;
-        let mut offsets: BTreeSet<i64> = [0, (size - 70).max(0), 4090, 4096 * 3 - 5, size - 1, size]
-            .into_iter()
-            .collect();
+        let mut offsets: BTreeSet<i64> =
+            [0, (size - 70).max(0), 4090, 4096 * 3 - 5, size - 1, size].into_iter().collect();
         if size <= 70000 {
             let mut k = 0;
             while k < size {
@@ -383,27 +348,17 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
     let mut st: Vec<String> = vec!["mount d0p1".into()];
     st.extend(reads.iter().map(|(n, off, ln)| format!("peek {n} {off} {ln}")));
     st.extend(names.iter().map(|n| format!("stat {n}")));
-    let o = r.boot(
-        r.ide_d1(&base(&nimg), true),
-        st.iter().map(|s| Step::C(s.clone())).collect(),
-    );
+    let o = r.boot(r.ide_d1(&base(&nimg), true), st.iter().map(|s| Step::C(s.clone())).collect());
     let mut good = true;
     for (i, (n, off, ln)) in reads.iter().enumerate() {
         let m = &model.iter().find(|(x, _)| x == n).unwrap().1;
         let from = (*off).max(0) as usize;
-        let want: &[u8] = if from >= m.len() {
-            &[]
-        } else {
-            &m[from..(from + ln).min(m.len())]
-        };
+        let want: &[u8] = if from >= m.len() { &[] } else { &m[from..(from + ln).min(m.len())] };
         let got = hexbytes(&o[1 + i]);
         if got != want {
             good = false;
-            let t = format!(
-                "peek mismatch {n} {off} {:?} {:?}",
-                &got[..got.len().min(40)],
-                &want[..want.len().min(40)]
-            );
+            let t =
+                format!("peek mismatch {n} {off} {:?} {:?}", &got[..got.len().min(40)], &want[..want.len().min(40)]);
             r.say(t);
         }
     }
@@ -411,10 +366,8 @@ pub fn ntfs_range_tests(r: &mut R, image: &Path) {
     r.check(
         "NTFS stat sizes",
         names.iter().enumerate().all(|(i, n)| {
-            o[1 + reads.len() + i].contains(&format!(
-                "file, {} bytes",
-                model.iter().find(|(x, _)| x == n).unwrap().1.len()
-            ))
+            o[1 + reads.len() + i]
+                .contains(&format!("file, {} bytes", model.iter().find(|(x, _)| x == n).unwrap().1.len()))
         }),
     );
 }

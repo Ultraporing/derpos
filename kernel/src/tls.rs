@@ -230,7 +230,12 @@ fn client_hello(host: &str, public: &[u8; 32]) -> Vec<u8> {
 }
 
 /// The message of a handshake that arrives in pieces, one at a time.
-fn next_message(socket: net::Socket, inbuf: &mut Vec<u8>, pending: &mut Vec<u8>, keys: &mut Option<&mut Keys>) -> Result<Vec<u8>> {
+fn next_message(
+    socket: net::Socket,
+    inbuf: &mut Vec<u8>,
+    pending: &mut Vec<u8>,
+    keys: &mut Option<&mut Keys>,
+) -> Result<Vec<u8>> {
     loop {
         if pending.len() >= 4 {
             let length = (pending[1] as usize) << 16 | (pending[2] as usize) << 8 | pending[3] as usize;
@@ -265,10 +270,18 @@ fn check_certificate_verify(chain_leaf: &[u8], scheme: u16, signature: &[u8], tr
     let leaf = Certificate::parse(chain_leaf).ok_or("damaged certificate")?;
     let content = signed_content(transcript);
     let ok = match (scheme, leaf.key) {
-        (0x0403, Key::Ec { curve: Curve::P256, point }) => ecdsa::verify(Curve::P256, point, &Hash::Sha256.digest(&content), signature),
-        (0x0503, Key::Ec { curve: Curve::P384, point }) => ecdsa::verify(Curve::P384, point, &Hash::Sha384.digest(&content), signature),
-        (0x0804, Key::Rsa { modulus, exponent }) => rsa::verify_pss(Hash::Sha256, modulus, exponent, &Hash::Sha256.digest(&content), signature),
-        (0x0805, Key::Rsa { modulus, exponent }) => rsa::verify_pss(Hash::Sha384, modulus, exponent, &Hash::Sha384.digest(&content), signature),
+        (0x0403, Key::Ec { curve: Curve::P256, point }) => {
+            ecdsa::verify(Curve::P256, point, &Hash::Sha256.digest(&content), signature)
+        }
+        (0x0503, Key::Ec { curve: Curve::P384, point }) => {
+            ecdsa::verify(Curve::P384, point, &Hash::Sha384.digest(&content), signature)
+        }
+        (0x0804, Key::Rsa { modulus, exponent }) => {
+            rsa::verify_pss(Hash::Sha256, modulus, exponent, &Hash::Sha256.digest(&content), signature)
+        }
+        (0x0805, Key::Rsa { modulus, exponent }) => {
+            rsa::verify_pss(Hash::Sha384, modulus, exponent, &Hash::Sha384.digest(&content), signature)
+        }
         _ => return Err(format!("unsupported signature type {scheme:04x}")),
     };
     if ok { Ok(()) } else { Err("the server's proof of its key is wrong".into()) }
@@ -312,7 +325,12 @@ fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Session> {
     let mut r = Reader(&server_hello[4..]);
     r.take(2)?; // version 1.2 on the wire
     let random = r.take(32)?;
-    if random == [0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91, 0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C] {
+    if random
+        == [
+            0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91, 0xC2, 0xA2,
+            0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
+        ]
+    {
         return Err("the server asked for another key exchange group (HelloRetryRequest), not supported".into());
     }
     r.part(1)?; // session id
@@ -326,7 +344,10 @@ fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Session> {
         let kind = extensions.number(2)?;
         let data = extensions.part(2)?;
         match kind {
-            43 => version = (data.first().copied().unwrap_or(0) as usize) << 8 | data.get(1).copied().unwrap_or(0) as usize,
+            43 => {
+                version =
+                    (data.first().copied().unwrap_or(0) as usize) << 8 | data.get(1).copied().unwrap_or(0) as usize
+            }
             51 => {
                 let mut share = Reader(data);
                 if share.number(2)? == 0x1D {
@@ -394,7 +415,8 @@ fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Session> {
                 if !verified {
                     return Err("the server did not prove that it owns the certificate".into());
                 }
-                let expected = hmac_sha256(&expand_label(&server_hs, "finished", &[], 32), &transcript.clone().finish());
+                let expected =
+                    hmac_sha256(&expand_label(&server_hs, "finished", &[], 32), &transcript.clone().finish());
                 let given = &message[4..];
                 let difference = expected.iter().zip(given).fold(0u8, |d, (a, b)| d | (a ^ b));
                 if given.len() != 32 || difference != 0 {

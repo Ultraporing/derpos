@@ -109,7 +109,10 @@ impl Port {
         irq::wait_for(key, 10_000, self.irq.is_some(), || {
             regs.read(CI) & 1 == 0 || (regs.read(IS) | status()) & 0x4000_0000 != 0
         });
-        if self.regs.read(CI) & 1 != 0 || self.regs.read(TFD) & 0x21 != 0 || (self.regs.read(IS) | status()) & 0x7800_0000 != 0 {
+        if self.regs.read(CI) & 1 != 0
+            || self.regs.read(TFD) & 0x21 != 0
+            || (self.regs.read(IS) | status()) & 0x7800_0000 != 0
+        {
             self.dead = true;
             println!("ahci: command {cmd:x} failed at LBA {lba}, drive disabled");
             return Err("I/O error");
@@ -242,7 +245,10 @@ pub fn init() {
         }
         let (implemented, wide) = (hba.read(0x0C), hba.read(0) >> 31 != 0);
         // one MSI message for the whole controller; the structure stays for good (the controller keeps its pointers)
-        let shared: &'static Hba = alloc::boxed::Box::leak(alloc::boxed::Box::new(Hba { regs: hba, pending: [const { AtomicU32::new(0) }; 32] }));
+        let shared: &'static Hba = alloc::boxed::Box::leak(alloc::boxed::Box::new(Hba {
+            regs: hba,
+            pending: [const { AtomicU32::new(0) }; 32],
+        }));
         let message = f.message_interrupt(interrupt, shared as *const Hba as u64).is_some();
         for i in 0..32 {
             if implemented & (1 << i) != 0 {

@@ -30,10 +30,7 @@ pub fn image_tests(r: &mut R, image: &Path, only: &str) {
                 "ls many"
             ],
         );
-        r.check(
-            &format!("{fs_name}: mount"),
-            o[0].contains(&format!("({fs_name}) read-only")),
-        );
+        r.check(&format!("{fs_name}: mount"), o[0].contains(&format!("({fs_name}) read-only")));
         r.check(
             &format!("{fs_name}: sums"),
             o[1].contains(&format!("sum {hello_sum}"))
@@ -42,10 +39,7 @@ pub fn image_tests(r: &mut R, image: &Path, only: &str) {
                 && o[4].contains(&format!("sum {umlaut_sum}"))
                 && o[6].contains("sum 622"),
         );
-        r.check(
-            &format!("{fs_name}: 300 files listed"),
-            o[7].matches(".txt").count() == 300,
-        );
+        r.check(&format!("{fs_name}: 300 files listed"), o[7].matches(".txt").count() == 300);
         let o = r.boot(args.clone(), steps![format!("mount {part}"), "ls"]);
         r.check(&format!("{fs_name}: non-ASCII name listed"), o[1].contains("Grüße.txt"));
         if fs_name == "ext4" {
@@ -87,10 +81,7 @@ pub fn image_tests(r: &mut R, image: &Path, only: &str) {
                     "peek big.bin 8188 12"
                 ],
             );
-            r.check(
-                "ext4: poke across a block boundary",
-                rt[3].contains("41 42 43 44 45 46 47 48 49 4a 4b 4c"),
-            );
+            r.check("ext4: poke across a block boundary", rt[3].contains("41 42 43 44 45 46 47 48 49 4a 4b 4c"));
             r.check(
                 "ext4: poke past the end leaves a gap of zeros",
                 rt[5].contains("file, 20002 bytes") && rt[6].contains("00 00 58 59"),
@@ -129,10 +120,7 @@ pub fn image_tests(r: &mut R, image: &Path, only: &str) {
                 "ext4: truncating a file with several extents",
                 o[10].contains("20000 bytes, sum 240") && o[12].contains("100 bytes, sum 107"),
             );
-            r.check(
-                "ext4: several-extent changes survive a remount",
-                o[14].contains("100 bytes, sum 107"),
-            );
+            r.check("ext4: several-extent changes survive a remount", o[14].contains("100 bytes, sum 107"));
             r.check(
                 "ext4: positional changes survive a remount",
                 rt[15].contains("9000 bytes, sum 733") && rt[16].contains("41 42 43 44 45 46 47 48"),

@@ -192,8 +192,12 @@ pub fn describe(kind: u32, data: &[u8]) -> String {
     match kind {
         1 => alloc::format!("REG_SZ    {}", wide(data)),
         2 => alloc::format!("REG_EXPAND_SZ    {}", wide(data)),
-        4 if data.len() >= 4 => alloc::format!("REG_DWORD    {} (0x{:x})", u32_at(data, 0).unwrap_or(0), u32_at(data, 0).unwrap_or(0)),
-        11 if data.len() >= 8 => alloc::format!("REG_QWORD    {}", u64::from_le_bytes(data[..8].try_into().unwrap_or([0; 8]))),
+        4 if data.len() >= 4 => {
+            alloc::format!("REG_DWORD    {} (0x{:x})", u32_at(data, 0).unwrap_or(0), u32_at(data, 0).unwrap_or(0))
+        }
+        11 if data.len() >= 8 => {
+            alloc::format!("REG_QWORD    {}", u64::from_le_bytes(data[..8].try_into().unwrap_or([0; 8])))
+        }
         7 => {
             let units: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             let text = String::from_utf16_lossy(&units);

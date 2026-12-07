@@ -45,11 +45,7 @@ impl Scenario {
 }
 
 pub fn range_scenario(mount: &str, wide: bool) -> (Vec<String>, Vec<(String, String, usize)>) {
-    let mut sc = Scenario {
-        files: Vec::new(),
-        steps: vec![format!("mount {mount} -w")],
-        expected: Vec::new(),
-    };
+    let mut sc = Scenario { files: Vec::new(), steps: vec![format!("mount {mount} -w")], expected: Vec::new() };
     if wide {
         // 4 KiB clusters, two files side by side so that growing one has to give up its contiguity
         sc.write("a.bin", &"A".repeat(100));
@@ -75,11 +71,7 @@ pub fn range_scenario(mount: &str, wide: bool) -> (Vec<String>, Vec<(String, Str
         sc.trunc("t.txt", 4);
         sc.write("big.txt", &"x".repeat(100));
         for k in 1..13u8 {
-            sc.poke(
-                "big.txt",
-                100 * k as usize + 1,
-                &((65 + k) as char).to_string().repeat(100),
-            );
+            sc.poke("big.txt", 100 * k as usize + 1, &((65 + k) as char).to_string().repeat(100));
         }
         sc.poke("big.txt", 510, "XYZW");
         sc.poke("big.txt", 1020, "0123456789");

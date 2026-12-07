@@ -26,17 +26,13 @@ pub fn cargo_build(root: &Path, tmp: &Path, dir: &str, env: &[(&str, String)]) {
     }
     let out = c.output().unwrap_or_else(|e| fatal(&format!("cannot run cargo: {e}")));
     if !out.status.success() {
-        fatal(&format!(
-            "cargo build in {dir} failed:\n{}",
-            last_chars(&String::from_utf8_lossy(&out.stderr), 2000)
-        ));
+        fatal(&format!("cargo build in {dir} failed:\n{}", last_chars(&String::from_utf8_lossy(&out.stderr), 2000)));
     }
 }
 
 impl R {
     pub fn check(&mut self, name: &str, ok: bool) {
-        self.lines
-            .push(format!("{}{}", if ok { "PASS " } else { "FAIL " }, name));
+        self.lines.push(format!("{}{}", if ok { "PASS " } else { "FAIL " }, name));
         self.names.push(name.to_string());
         if !ok {
             self.failures.push(name.to_string());
@@ -55,24 +51,13 @@ impl R {
     /// Runs `derptool <name> args`. Returns (exit code, stdout, stderr).
     pub fn tool(&self, name: &str, args: &[String]) -> (i32, String, String) {
         let exe = std::env::current_exe().unwrap_or_else(|_| fatal("cannot find derptool itself"));
-        let out = self
-            .cmd(&exe)
-            .arg(name)
-            .args(args)
-            .output()
-            .unwrap_or_else(|e| fatal(&format!("cannot run {name}: {e}")));
+        let out =
+            self.cmd(&exe).arg(name).args(args).output().unwrap_or_else(|e| fatal(&format!("cannot run {name}: {e}")));
         let code = out.status.code().unwrap_or(-1);
         if code == 2 {
-            fatal(&format!(
-                "derptool {name} is not available (exit 2): {}",
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            fatal(&format!("derptool {name} is not available (exit 2): {}", String::from_utf8_lossy(&out.stderr)));
         }
-        (
-            code,
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        )
+        (code, String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }
 
     pub fn tool_ok(&self, name: &str, args: &[String]) {
@@ -94,11 +79,7 @@ impl R {
     }
 
     pub fn qemu_exe(&self) -> PathBuf {
-        self.qemu_dir.join(if cfg!(windows) {
-            "qemu-system-x86_64.exe"
-        } else {
-            "qemu-system-x86_64"
-        })
+        self.qemu_dir.join(if cfg!(windows) { "qemu-system-x86_64.exe" } else { "qemu-system-x86_64" })
     }
 
     /// Boots one QEMU with the extra arguments and runs the steps; returns the output per command. A QEMU that does
@@ -139,10 +120,7 @@ impl R {
             "-serial",
             format!("tcp:127.0.0.1:{port},server=on,wait=off"),
             "-drive",
-            format!(
-                "if=pflash,format=raw,readonly=on,file={}",
-                share.join("edk2-x86_64-code.fd").display()
-            ),
+            format!("if=pflash,format=raw,readonly=on,file={}", share.join("edk2-x86_64-code.fd").display()),
             "-drive",
             "if=pflash,format=raw,file=vars.fd",
             "-drive",
@@ -167,12 +145,7 @@ impl R {
             }
             if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
                 let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
-                conn = Some(Conn {
-                    stream: s,
-                    log: Vec::new(),
-                    closed: false,
-                    after: 0,
-                });
+                conn = Some(Conn { stream: s, log: Vec::new(), closed: false, after: 0 });
                 break;
             }
             sleep(Duration::from_millis(50));
@@ -200,14 +173,7 @@ impl R {
                 Step::C(s) => {
                     // a plain ASCII line is echoed back as typed: the prompt only counts after that
                     let plain = s.bytes().all(|b| (0x20..0x7f).contains(&b));
-                    (
-                        s.clone().into_bytes(),
-                        if plain && !s.is_empty() {
-                            Some(s.clone().into_bytes())
-                        } else {
-                            None
-                        },
-                    )
+                    (s.clone().into_bytes(), if plain && !s.is_empty() { Some(s.clone().into_bytes()) } else { None })
                 }
                 Step::B(b) => (b.clone(), None),
             };
@@ -238,14 +204,11 @@ impl R {
         if let Some(d) = disk {
             c.arg("--disk").arg(d);
         }
-        c.arg("--efi")
-            .arg(self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI"));
+        c.arg("--efi").arg(self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI"));
         c.arg("--port").arg(free_port().to_string());
         c.args(steps);
         c.stdout(f).stderr(Stdio::null());
-        let mut child = c
-            .spawn()
-            .unwrap_or_else(|e| fatal(&format!("cannot start the desktop driver: {e}")));
+        let mut child = c.spawn().unwrap_or_else(|e| fatal(&format!("cannot start the desktop driver: {e}")));
         let end = Instant::now() + Duration::from_secs(240);
         let ok = loop {
             match child.try_wait() {
@@ -258,21 +221,13 @@ impl R {
                 }
             }
         };
-        (
-            ok,
-            fs::read(&outfile)
-                .map(|b| String::from_utf8_lossy(&b).replace('\r', ""))
-                .unwrap_or_default(),
-        )
+        (ok, fs::read(&outfile).map(|b| String::from_utf8_lossy(&b).replace('\r', "")).unwrap_or_default())
     }
 
     pub fn ide(&self, file: &str, snapshot: bool) -> Vec<String> {
         sv![
             "-drive",
-            format!(
-                "format=raw,file={file},if=none,id=u{}",
-                if snapshot { ",snapshot=on" } else { "" }
-            ),
+            format!("format=raw,file={file},if=none,id=u{}", if snapshot { ",snapshot=on" } else { "" }),
             "-device",
             "ide-hd,drive=u,bus=ide.1"
         ]
@@ -287,10 +242,7 @@ impl R {
     pub fn ide_d1(&self, file: &str, snapshot: bool) -> Vec<String> {
         sv![
             "-drive",
-            format!(
-                "format=raw,file={file},if=none,id=d1{}",
-                if snapshot { ",snapshot=on" } else { "" }
-            ),
+            format!("format=raw,file={file},if=none,id=d1{}", if snapshot { ",snapshot=on" } else { "" }),
             "-device",
             "ide-hd,drive=d1,bus=ide.1"
         ]
@@ -298,18 +250,12 @@ impl R {
 
     pub fn attach(&self, kind: &str, d: &str) -> Vec<String> {
         match kind {
-            "ahci" => sv![
-                "-drive",
-                format!("format=raw,file={d},if=none,id=d1"),
-                "-device",
-                "ide-hd,drive=d1,bus=ide.1"
-            ],
-            "nvme" => sv![
-                "-drive",
-                format!("format=raw,file={d},if=none,id=d1"),
-                "-device",
-                "nvme,drive=d1,serial=derp1"
-            ],
+            "ahci" => {
+                sv!["-drive", format!("format=raw,file={d},if=none,id=d1"), "-device", "ide-hd,drive=d1,bus=ide.1"]
+            }
+            "nvme" => {
+                sv!["-drive", format!("format=raw,file={d},if=none,id=d1"), "-device", "nvme,drive=d1,serial=derp1"]
+            }
             _ => sv![
                 "-device",
                 "qemu-xhci,id=x",

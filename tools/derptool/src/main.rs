@@ -3,15 +3,15 @@
 //!
 //!     cargo run --release --manifest-path tools/derptool/Cargo.toml -- <tool> [args...]
 
-mod driver;
-mod disk;
 mod check;
+mod disk;
+mod driver;
+mod fixtures;
 mod fmt;
 mod fuzz;
 mod linuxvm;
-mod regress;
 mod mbrwrap;
-mod fixtures;
+mod regress;
 mod serve;
 
 fn main() {
@@ -30,7 +30,9 @@ fn main() {
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
         Some("serve") => serve::run(&args[1..]),
         _ => {
-            eprintln!("usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]");
+            eprintln!(
+                "usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]"
+            );
             2
         }
     };

@@ -45,11 +45,21 @@ impl Curve {
                 size: 32,
             },
             Curve::P384 => Params {
-                p: hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff"),
-                n: hex("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"),
-                b: hex("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"),
-                gx: hex("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"),
-                gy: hex("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f"),
+                p: hex(
+                    "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+                ),
+                n: hex(
+                    "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+                ),
+                b: hex(
+                    "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
+                ),
+                gx: hex(
+                    "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
+                ),
+                gy: hex(
+                    "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f",
+                ),
                 size: 48,
             },
         }
@@ -120,7 +130,8 @@ fn check(curve: Curve, public_key: &[u8], hash: &[u8], signature: &[u8]) -> Opti
     }
     let p = Field::new(&params.p)?;
     let math = Arithmetic { b: p.from_bytes(&params.b)?, p };
-    let (qx, qy) = (math.p.from_bytes_exact(&public_key[1..1 + size])?, math.p.from_bytes_exact(&public_key[1 + size..])?);
+    let (qx, qy) =
+        (math.p.from_bytes_exact(&public_key[1..1 + size])?, math.p.from_bytes_exact(&public_key[1 + size..])?);
     if !math.on_curve(&qx, &qy) {
         return Some(false);
     }

@@ -5,11 +5,7 @@ use super::*;
 pub fn fatal(msg: &str) -> ! {
     eprintln!("regress: {msg}");
     // in a group thread: unwind (the QEMU guards kill their children), the runner reports the group as aborted
-    if std::thread::current()
-        .name()
-        .map(|n| n.starts_with("group-"))
-        .unwrap_or(false)
-    {
+    if std::thread::current().name().map(|n| n.starts_with("group-")).unwrap_or(false) {
         std::panic::resume_unwind(Box::new("regress fatal"));
     }
     std::process::exit(1);
@@ -35,10 +31,7 @@ pub fn project_root() -> PathBuf {
 }
 
 pub fn now_secs() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
 pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -77,9 +70,7 @@ pub fn s_(p: &Path) -> String {
 }
 
 pub fn base(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 pub static PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());

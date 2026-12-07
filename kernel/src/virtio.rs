@@ -248,7 +248,12 @@ impl Net {
     pub fn receive(&mut self) -> Option<Vec<u8>> {
         let (slot, length) = self.receive.pop()?;
         let frame = if length > HEADER {
-            let data = unsafe { core::slice::from_raw_parts(self.receive.buffer(slot).add(HEADER), (length - HEADER).min(BUFFER - HEADER)) };
+            let data = unsafe {
+                core::slice::from_raw_parts(
+                    self.receive.buffer(slot).add(HEADER),
+                    (length - HEADER).min(BUFFER - HEADER),
+                )
+            };
             Some(data.to_vec())
         } else {
             None

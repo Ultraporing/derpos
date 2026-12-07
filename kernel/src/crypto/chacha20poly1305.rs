@@ -67,7 +67,12 @@ pub fn poly1305(key: &[u8; 32], message: &[u8]) -> [u8; 16] {
     for chunk in message.chunks(16) {
         let mut block = [0u8; 17];
         block[..chunk.len()].copy_from_slice(chunk);
-        let hibit = if chunk.len() == 16 { 1 << 24 } else { block[chunk.len()] = 1; 0 };
+        let hibit = if chunk.len() == 16 {
+            1 << 24
+        } else {
+            block[chunk.len()] = 1;
+            0
+        };
         h[0] += le(&block, 0) & MASK;
         h[1] += (le(&block, 3) >> 2) & MASK;
         h[2] += (le(&block, 6) >> 4) & MASK;
@@ -175,4 +180,3 @@ pub fn open(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], data: &mut [u8], tag: 
     chacha_xor(key, nonce, 1, data);
     true
 }
-

@@ -90,7 +90,11 @@ fn short_name(name: &str) -> Result<([u8; 11], u8)> {
 fn plain_short(leaf: &str) -> Option<([u8; 11], u8)> {
     let (name, flags) = short_name(leaf).ok()?;
     let part = |bytes: &[u8], lower: bool| -> String {
-        bytes.iter().take_while(|&&b| b != b' ').map(|&b| if lower { b.to_ascii_lowercase() } else { b } as char).collect()
+        bytes
+            .iter()
+            .take_while(|&&b| b != b' ')
+            .map(|&b| if lower { b.to_ascii_lowercase() } else { b } as char)
+            .collect()
     };
     let mut shown = part(&name[..8], flags & 0x08 != 0);
     let ext = part(&name[8..], flags & 0x10 != 0);
@@ -106,7 +110,11 @@ fn check_long_name(leaf: &str) -> Result<()> {
     if leaf.is_empty() || leaf.encode_utf16().count() > 255 {
         return Err("name too long (255 characters at most)");
     }
-    if leaf.chars().any(|c| c.is_control() || "\"*/:<>?\\|".contains(c)) || leaf.ends_with('.') || leaf.ends_with(' ') || leaf.starts_with(' ') {
+    if leaf.chars().any(|c| c.is_control() || "\"*/:<>?\\|".contains(c))
+        || leaf.ends_with('.')
+        || leaf.ends_with(' ')
+        || leaf.starts_with(' ')
+    {
         return Err("this name is not allowed on FAT");
     }
     Ok(())
@@ -365,7 +373,9 @@ impl Fat32 {
                         }
                         None => {
                             let part = |bytes: &[u8], lower: bool| -> String {
-                                bytes.iter().take_while(|&&b| b != b' ')
+                                bytes
+                                    .iter()
+                                    .take_while(|&&b| b != b' ')
                                     .map(|&b| if lower { b.to_ascii_lowercase() } else { b } as char)
                                     .collect()
                             };
@@ -398,7 +408,15 @@ impl Fat32 {
     }
 
     fn resolve(&self, path: &str) -> Result<Entry> {
-        let mut e = Entry { name: String::new(), attr: DIRECTORY, cluster: self.root, size: 0, dir: 0, index: 0, first_index: 0 };
+        let mut e = Entry {
+            name: String::new(),
+            attr: DIRECTORY,
+            cluster: self.root,
+            size: 0,
+            dir: 0,
+            index: 0,
+            first_index: 0,
+        };
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if e.attr & DIRECTORY == 0 {
                 return Err("not a directory");
@@ -486,7 +504,10 @@ impl Fat32 {
             }
             None => {
                 check_long_name(leaf)?;
-                let short = (1..1_000_000).map(|n| alias(leaf, n)).find(|a| !self.short_exists(dir, a)).ok_or("no free short name")?;
+                let short = (1..1_000_000)
+                    .map(|n| alias(leaf, n))
+                    .find(|a| !self.short_exists(dir, a))
+                    .ok_or("no free short name")?;
                 (long_entries(leaf, &short), short, 0)
             }
         };
@@ -580,7 +601,8 @@ impl Fat32 {
         dst.fill(0);
         let (lo, hi) = (pos.max(offset), (pos + l as u64).min(offset + data.len() as u64));
         if lo < hi {
-            dst[(lo - pos) as usize..(hi - pos) as usize].copy_from_slice(&data[(lo - offset) as usize..(hi - offset) as usize]);
+            dst[(lo - pos) as usize..(hi - pos) as usize]
+                .copy_from_slice(&data[(lo - offset) as usize..(hi - offset) as usize]);
         }
         self.put(lba, &buf)
     }
@@ -699,11 +721,15 @@ impl FileSystem for Fat32 {
             return Err("not a directory");
         }
         let dir = if e.cluster == 0 { self.root } else { e.cluster };
-        Ok(self.entries(dir)?.into_iter().map(|e| DirEntry {
-            kind: if e.attr & DIRECTORY != 0 { Kind::Directory } else { Kind::File },
-            size: e.size as u64,
-            name: e.name,
-        }).collect())
+        Ok(self
+            .entries(dir)?
+            .into_iter()
+            .map(|e| DirEntry {
+                kind: if e.attr & DIRECTORY != 0 { Kind::Directory } else { Kind::File },
+                size: e.size as u64,
+                name: e.name,
+            })
+            .collect())
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
@@ -884,8 +910,16 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     volume.read(0, &mut s)?;
     let (spc, reserved, fats) = (s[13] as u32, rd16(&s, 14) as u64, s[16] as u64);
     let (total, fat_sectors) = (rd32(&s, 32) as u64, rd32(&s, 36) as u64);
-    if s[510..] != [0x55, 0xAA] || rd16(&s, 11) != 512 || !spc.is_power_of_two() || reserved == 0
-        || fats == 0 || fats > 2 || rd16(&s, 17) != 0 || rd16(&s, 22) != 0 || fat_sectors == 0 || total > volume.sectors
+    if s[510..] != [0x55, 0xAA]
+        || rd16(&s, 11) != 512
+        || !spc.is_power_of_two()
+        || reserved == 0
+        || fats == 0
+        || fats > 2
+        || rd16(&s, 17) != 0
+        || rd16(&s, 22) != 0
+        || fat_sectors == 0
+        || total > volume.sectors
     {
         return Ok(None);
     }

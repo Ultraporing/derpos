@@ -34,7 +34,6 @@ const NO_FAT_CHAIN: u8 = 0x02;
 const VOLUME_DIRTY: u16 = 0x02;
 const CLEAR_TO_ZERO: u16 = 0x08;
 
-
 fn rd16(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])
 }
@@ -61,7 +60,9 @@ fn wr64(b: &mut [u8], at: usize, v: u64) {
 
 /// Checksum of a directory entry set; bytes 2 and 3 hold the result.
 fn set_checksum(set: &[u8]) -> u16 {
-    set.iter().enumerate().filter(|&(i, _)| i != 2 && i != 3)
+    set.iter()
+        .enumerate()
+        .filter(|&(i, _)| i != 2 && i != 3)
         .fold(0u16, |sum, (_, &b)| sum.rotate_right(1).wrapping_add(b as u16))
 }
 
@@ -345,9 +346,9 @@ impl ExFat {
 
     fn find(&self, dir: &Dir, name: &str) -> Option<Entry> {
         let wanted: Vec<u16> = name.encode_utf16().map(|u| self.up(u)).collect();
-        Self::entries(dir).into_iter().find(|e| {
-            e.name.len() == wanted.len() && e.name.iter().zip(&wanted).all(|(&a, &b)| self.up(a) == b)
-        })
+        Self::entries(dir)
+            .into_iter()
+            .find(|e| e.name.len() == wanted.len() && e.name.iter().zip(&wanted).all(|(&a, &b)| self.up(a) == b))
     }
 
     fn open_dir(&mut self, parent: &Dir, e: &Entry) -> Result<Dir> {
@@ -612,7 +613,9 @@ impl ExFat {
         }
         set[32] = STREAM;
         set[35] = name.len() as u8;
-        let hash = name.iter().flat_map(|&u| self.up(u).to_le_bytes())
+        let hash = name
+            .iter()
+            .flat_map(|&u| self.up(u).to_le_bytes())
             .fold(0u16, |h, b| h.rotate_right(1).wrapping_add(b as u16));
         wr16(&mut set, 36, hash);
         for (i, chunk) in name.chunks(15).enumerate() {
@@ -747,7 +750,8 @@ impl ExFat {
         dst.fill(0);
         let (lo, hi) = (pos.max(offset), (pos + l as u64).min(offset + data.len() as u64));
         if lo < hi {
-            dst[(lo - pos) as usize..(hi - pos) as usize].copy_from_slice(&data[(lo - offset) as usize..(hi - offset) as usize]);
+            dst[(lo - pos) as usize..(hi - pos) as usize]
+                .copy_from_slice(&data[(lo - offset) as usize..(hi - offset) as usize]);
         }
         self.put(lba, &buf)
     }
@@ -766,7 +770,15 @@ impl ExFat {
     }
 
     /// Stores the new length (and the valid length, at most `valid`) of an entry set after a change.
-    fn commit_set(&mut self, dir: &Dir, e: &Entry, first: u32, length: u64, valid: u64, contiguous: bool) -> Result<()> {
+    fn commit_set(
+        &mut self,
+        dir: &Dir,
+        e: &Entry,
+        first: u32,
+        length: u64,
+        valid: u64,
+        contiguous: bool,
+    ) -> Result<()> {
         let mut set = dir.data[e.slot * 32..(e.slot + e.count) * 32].to_vec();
         wr16(&mut set, 4, e.attributes | ARCHIVE);
         wr32(&mut set, 12, crate::clock::dos_stamp());
@@ -811,7 +823,8 @@ impl ExFat {
             } else {
                 last = self.nth(&s, old_n - 1)?;
                 let behind: Vec<u32> = (last.saturating_add(1)..last.saturating_add(1 + grow as u32))
-                    .take_while(|&c| self.valid(c) && !self.used(c)).collect();
+                    .take_while(|&c| self.valid(c) && !self.used(c))
+                    .collect();
                 if behind.len() == grow {
                     new = behind;
                 } else {
@@ -914,14 +927,17 @@ impl FileSystem for ExFat {
 
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         let dir = self.directory(path)?;
-        Ok(Self::entries(&dir).into_iter().map(|e| {
-            let directory = e.attributes & DIRECTORY != 0;
-            DirEntry {
-                name: String::from_utf16_lossy(&e.name),
-                kind: if directory { Kind::Directory } else { Kind::File },
-                size: if directory { 0 } else { e.stream.length },
-            }
-        }).collect())
+        Ok(Self::entries(&dir)
+            .into_iter()
+            .map(|e| {
+                let directory = e.attributes & DIRECTORY != 0;
+                DirEntry {
+                    name: String::from_utf16_lossy(&e.name),
+                    kind: if directory { Kind::Directory } else { Kind::File },
+                    size: if directory { 0 } else { e.stream.length },
+                }
+            })
+            .collect())
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
@@ -1115,8 +1131,12 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     let (fat_offset, fat_length) = (rd32(&s, 80) as u64, rd32(&s, 84) as u64);
     let (heap_offset, clusters, root) = (rd32(&s, 88) as u64, rd32(&s, 92), rd32(&s, 96));
     let (flags, sector_shift, cluster_shift, fats) = (rd16(&s, 106), s[108] as u32, s[109] as u32, s[110] as u64);
-    if s[510..] != [0x55, 0xAA] || s[11..64].iter().any(|&b| b != 0) || s[105] != 1
-        || !(9..=12).contains(&sector_shift) || cluster_shift > 25 - sector_shift || !(1..=2).contains(&fats)
+    if s[510..] != [0x55, 0xAA]
+        || s[11..64].iter().any(|&b| b != 0)
+        || s[105] != 1
+        || !(9..=12).contains(&sector_shift)
+        || cluster_shift > 25 - sector_shift
+        || !(1..=2).contains(&fats)
     {
         return Err("damaged or unsupported exFAT volume");
     }
@@ -1125,7 +1145,8 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if length.checked_mul(scale).is_none_or(|n| n > volume.sectors)
         || fat_offset < 24
         || heap_offset < fat_offset + fats * fat_length
-        || clusters == 0 || clusters > 0xFFFF_FFF5
+        || clusters == 0
+        || clusters > 0xFFFF_FFF5
         || heap_offset + clusters as u64 * per_cluster > length
         || fat_length * (128 * scale) < clusters as u64 + 2
     {

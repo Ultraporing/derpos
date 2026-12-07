@@ -82,10 +82,15 @@ impl Controller {
         let at = q.tail * 64;
         q.submit.bytes()[at..at + 64].fill(0);
         let words = [
-            (0, c.opcode as u32 | (q.tail as u32) << 16), (1, c.nsid),
-            (6, c.prp1 as u32), (7, (c.prp1 >> 32) as u32),
-            (8, c.prp2 as u32), (9, (c.prp2 >> 32) as u32),
-            (10, c.cdw10), (11, c.cdw11), (12, c.cdw12),
+            (0, c.opcode as u32 | (q.tail as u32) << 16),
+            (1, c.nsid),
+            (6, c.prp1 as u32),
+            (7, (c.prp1 >> 32) as u32),
+            (8, c.prp2 as u32),
+            (9, (c.prp2 >> 32) as u32),
+            (10, c.cdw10),
+            (11, c.cdw11),
+            (12, c.cdw12),
         ];
         for (i, w) in words {
             q.submit.write32(at + i * 4, w);
@@ -152,15 +157,18 @@ struct Namespace {
 impl Namespace {
     fn transfer(&self, c: &mut Controller, opcode: u8, lba: u64, len: usize) -> Result<()> {
         let (prp1, prp2) = c.prps(len);
-        c.submit(false, Command {
-            opcode,
-            nsid: self.nsid,
-            prp1,
-            prp2,
-            cdw10: lba as u32,
-            cdw11: (lba >> 32) as u32,
-            cdw12: (len / self.sector - 1) as u32,
-        })
+        c.submit(
+            false,
+            Command {
+                opcode,
+                nsid: self.nsid,
+                prp1,
+                prp2,
+                cdw10: lba as u32,
+                cdw11: (lba >> 32) as u32,
+                cdw12: (len / self.sector - 1) as u32,
+            },
+        )
     }
 
     fn check(&self, lba: u64, len: usize) -> Result<()> {
@@ -207,7 +215,17 @@ impl BlockDevice for Namespace {
 
 fn start(function: pci::Function, base: usize) -> Option<()> {
     let (admin, io) = (Queue::new(0)?, Queue::new(1)?);
-    let mut c = Controller { base, stride: 4, admin, io, bounce: Dma::new(BOUNCE)?, prp_list: Dma::new(4096)?, max_bytes: BOUNCE, dead: false, msi: false };
+    let mut c = Controller {
+        base,
+        stride: 4,
+        admin,
+        io,
+        bounce: Dma::new(BOUNCE)?,
+        prp_list: Dma::new(4096)?,
+        max_bytes: BOUNCE,
+        dead: false,
+        msi: false,
+    };
     let (cap_low, cap_high) = (c.read32(0), c.read32(4));
     c.stride = 4 << (cap_high & 0xF);
     let timeout = ((cap_low >> 24) as u64 + 1) * 500;
@@ -238,8 +256,14 @@ fn start(function: pci::Function, base: usize) -> Option<()> {
         c.max_bytes = BOUNCE.min(4096 << mdts);
     }
     let (cq, sq, size) = (c.io.complete.addr(), c.io.submit.addr(), ((DEPTH - 1) << 16 | 1) as u32);
-    let created = c.submit(true, Command { opcode: 5, prp1: cq, cdw10: size, cdw11: 1 | (c.msi as u32) << 1, ..Default::default() })
-        .and_then(|()| c.submit(true, Command { opcode: 1, prp1: sq, cdw10: size, cdw11: 1 << 16 | 1, ..Default::default() }));
+    let created = c
+        .submit(
+            true,
+            Command { opcode: 5, prp1: cq, cdw10: size, cdw11: 1 | (c.msi as u32) << 1, ..Default::default() },
+        )
+        .and_then(|()| {
+            c.submit(true, Command { opcode: 1, prp1: sq, cdw10: size, cdw11: 1 << 16 | 1, ..Default::default() })
+        });
     if created.is_err() {
         core::mem::forget(c); // the controller still knows the admin queues
         return None;

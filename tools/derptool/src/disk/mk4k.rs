@@ -6,8 +6,25 @@
 
 use super::common::*;
 
-fn header(disk_guid: &[u8; 16], tab_crc: u32, current: u64, other: u64, first_usable: u64, last_usable: u64, table_lba: u64) -> [u8; 92] {
-    GptHeader { current, backup: other, first_usable, last_usable, disk_guid: *disk_guid, table_lba, entries_crc: tab_crc }.bytes()
+fn header(
+    disk_guid: &[u8; 16],
+    tab_crc: u32,
+    current: u64,
+    other: u64,
+    first_usable: u64,
+    last_usable: u64,
+    table_lba: u64,
+) -> [u8; 92] {
+    GptHeader {
+        current,
+        backup: other,
+        first_usable,
+        last_usable,
+        disk_guid: *disk_guid,
+        table_lba,
+        entries_crc: tab_crc,
+    }
+    .bytes()
 }
 
 pub fn run(args: &[String]) -> R<i32> {

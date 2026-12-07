@@ -1,5 +1,5 @@
 //! Authenticated encryption (TLS records). AVX2 ChaCha and AES-GCM get their own lines when they exist.
-use super::{noise, Case, Prepared, Unit};
+use super::{Case, Prepared, Unit, noise};
 use crate::crypto::chacha20poly1305;
 
 const SIZE: usize = 16 * 1024; // one TLS record
@@ -14,4 +14,11 @@ fn seal(data: &[u8]) -> u64 {
     tag[0] as u64 ^ buffer[0] as u64
 }
 
-pub const CASES: &[Case] = &[Case { group: "chacha20poly1305", name: "seal 16 KiB", requires: super::always, unit: Unit::Bytes, prepare, run: seal }];
+pub const CASES: &[Case] = &[Case {
+    group: "chacha20poly1305",
+    name: "seal 16 KiB",
+    requires: super::always,
+    unit: Unit::Bytes,
+    prepare,
+    run: seal,
+}];

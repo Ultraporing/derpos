@@ -74,8 +74,22 @@ pub fn noise(len: usize) -> Vec<u8> {
 /// `len` bytes of text-like data (words from a small list), which compresses the way real text does.
 pub fn text(len: usize) -> Vec<u8> {
     const WORDS: [&str; 16] = [
-        "the ", "kernel ", "reads ", "files ", "from ", "disk ", "and ", "runs ", "programs ", "of ", "other ", "systems ",
-        "without ", "trust ", "in ", "them. ",
+        "the ",
+        "kernel ",
+        "reads ",
+        "files ",
+        "from ",
+        "disk ",
+        "and ",
+        "runs ",
+        "programs ",
+        "of ",
+        "other ",
+        "systems ",
+        "without ",
+        "trust ",
+        "in ",
+        "them. ",
     ];
     let mut state = 0x2545_F491_4F6C_DD1Du64;
     let mut out = Vec::with_capacity(len + 16);

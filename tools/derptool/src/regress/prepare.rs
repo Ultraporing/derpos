@@ -46,35 +46,18 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let nopie_dir = work.join("nopie");
     build_guests(root, tmp, &nopie_dir);
     let linux = |dir: &Path| dir.join("x86_64-unknown-linux-musl").join("release").join("hello-std");
-    let windows = |dir: &str, exe: &str| {
-        root.join(dir)
-            .join("target")
-            .join("x86_64-pc-windows-msvc")
-            .join("release")
-            .join(exe)
-    };
-    let demo = root
-        .join("user")
-        .join("target")
-        .join("x86_64-unknown-none")
-        .join("release")
-        .join("demo");
+    let windows =
+        |dir: &str, exe: &str| root.join(dir).join("target").join("x86_64-pc-windows-msvc").join("release").join(exe);
+    let demo = root.join("user").join("target").join("x86_64-unknown-none").join("release").join("demo");
     let musl = linux(&root.join("user-std").join("target"));
     let nopie = linux(&nopie_dir);
     let winexe = windows("user-win", "hello-win.exe");
-    let winstd = root
-        .join("user-winstd")
-        .join("target")
-        .join("release")
-        .join("hello-winstd.exe");
+    let winstd = root.join("user-winstd").join("target").join("release").join("hello-winstd.exe");
     let testdll = windows("user-windll", "testdll.dll");
     let tone = work.join("tone.wav");
     fs::write(&tone, tone_wav()).unwrap_or_else(|e| fatal(&format!("cannot write tone.wav: {e}")));
     let _ = fs::remove_file(udisk);
-    let _ = fs::write(
-        work.join("s.sh"),
-        "# a test script\nset WHO=world\n\necho hello $WHO\necho ${WHO}wide | rev\n",
-    );
+    let _ = fs::write(work.join("s.sh"), "# a test script\nset WHO=world\n\necho hello $WHO\necho ${WHO}wide | rev\n");
     let _ = fs::write(work.join("r.sh"), "source R.SH\n");
     let exe = std::env::current_exe().unwrap_or_else(|_| fatal("cannot find derptool itself"));
     let out = command(&exe, tmp)
@@ -89,10 +72,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("WINSTD.EXE={}", winstd.display()),
             format!("TESTDLL.DLL={}", testdll.display()),
             format!("OTHER.DLL={}", testdll.display()),
-            format!(
-                "NTUSER.HIV={}",
-                root.join("tools").join("fixtures").join("derptest.hiv").display()
-            ),
+            format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),
             format!("S.SH={}", work.join("s.sh").display()),
             format!("R.SH={}", work.join("r.sh").display()),
         ])

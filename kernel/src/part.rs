@@ -134,7 +134,16 @@ fn le64(b: &[u8], at: usize) -> u64 {
 }
 
 /// `start` and `sectors` are in sectors of the disk itself; `view` has 512-byte sectors.
-fn add(out: &mut Vec<Volume>, view: &Arc<dyn BlockDevice>, ratio: u64, disk: usize, number: usize, start: u64, sectors: u64, kind: &'static str) {
+fn add(
+    out: &mut Vec<Volume>,
+    view: &Arc<dyn BlockDevice>,
+    ratio: u64,
+    disk: usize,
+    number: usize,
+    start: u64,
+    sectors: u64,
+    kind: &'static str,
+) {
     let (Some(start), Some(sectors)) = (start.checked_mul(ratio), sectors.checked_mul(ratio)) else { return };
     let total = view.sector_count();
     if start != 0 && sectors != 0 && start < total && sectors <= total - start {
@@ -142,7 +151,12 @@ fn add(out: &mut Vec<Volume>, view: &Arc<dyn BlockDevice>, ratio: u64, disk: usi
     }
 }
 
-fn scan_gpt(out: &mut Vec<Volume>, device: &Arc<dyn BlockDevice>, view: &Arc<dyn BlockDevice>, disk: usize) -> Result<()> {
+fn scan_gpt(
+    out: &mut Vec<Volume>,
+    device: &Arc<dyn BlockDevice>,
+    view: &Arc<dyn BlockDevice>,
+    disk: usize,
+) -> Result<()> {
     let native = device.sector_size();
     let ratio = (native / 512) as u64;
     let mut sector = alloc::vec![0u8; native];

@@ -610,7 +610,9 @@ impl Writer {
                 continue;
             }
             let mut map = self.inode_bitmap(tx, &d)?;
-            let found = (0..per).find(|&i| !bit(&map, i as usize) && group as u64 * per as u64 + i as u64 + 1 >= self.first_inode as u64);
+            let found = (0..per).find(|&i| {
+                !bit(&map, i as usize) && group as u64 * per as u64 + i as u64 + 1 >= self.first_inode as u64
+            });
             let Some(index) = found else { continue };
             let number = group * per + index + 1;
             let flags = self.flags_of(&d);
@@ -690,7 +692,15 @@ impl Writer {
 
     // ---- extent trees ----
 
-    fn walk(&self, tx: &Tx, seed: u32, node: &[u8], depth: Option<u16>, out: &mut Vec<Extent>, index: &mut Vec<u64>) -> Result<()> {
+    fn walk(
+        &self,
+        tx: &Tx,
+        seed: u32,
+        node: &[u8],
+        depth: Option<u16>,
+        out: &mut Vec<Extent>,
+        index: &mut Vec<u64>,
+    ) -> Result<()> {
         if node.len() < 12 || rd16(node, 0) != 0xF30A {
             return Err(DAMAGED);
         }
@@ -859,7 +869,12 @@ impl Writer {
             if at + 8 > block.len() {
                 return Err(DAMAGED);
             }
-            let r = Record { at, length: rd16(block, at + 4) as usize, inode: rd32(block, at), name_length: block[at + 6] as usize };
+            let r = Record {
+                at,
+                length: rd16(block, at + 4) as usize,
+                inode: rd32(block, at),
+                name_length: block[at + 6] as usize,
+            };
             if r.length < 8 || r.length % 4 != 0 || at + r.length > block.len() || 8 + r.name_length > r.length {
                 return Err(DAMAGED);
             }
@@ -1017,12 +1032,21 @@ impl Writer {
             return Err("directory too large");
         }
         let goal = self.goal_of(dir);
-        let new: Vec<u64> = self.allocate(tx, count as u64, goal)?.into_iter().flat_map(|(start, length)| start..start + length).collect();
+        let new: Vec<u64> = self
+            .allocate(tx, count as u64, goal)?
+            .into_iter()
+            .flat_map(|(start, length)| start..start + length)
+            .collect();
         let (mut extents, index) = self.extents(tx, dir)?;
         for (i, &block) in new.iter().enumerate() {
             match extents.last_mut() {
                 Some(x) if x.physical + x.length == block && x.length < 32768 => x.length += 1,
-                _ => extents.push(Extent { logical: (blocks.len() + i) as u64, physical: block, length: 1, unwritten: false }),
+                _ => extents.push(Extent {
+                    logical: (blocks.len() + i) as u64,
+                    physical: block,
+                    length: 1,
+                    unwritten: false,
+                }),
             }
         }
         let leaves = self.build_tree(tx, dir, &extents, goal)?;
@@ -1319,7 +1343,14 @@ impl Writer {
     }
 
     /// Installs a changed extent list: new tree, old tree blocks freed, block count updated.
-    fn replace_tree(&self, tx: &mut Tx, node: &mut Node, extents: &[Extent], old_index: Vec<u64>, goal: u32) -> Result<()> {
+    fn replace_tree(
+        &self,
+        tx: &mut Tx,
+        node: &mut Node,
+        extents: &[Extent],
+        old_index: Vec<u64>,
+        goal: u32,
+    ) -> Result<()> {
         let leaves = self.build_tree(tx, node, extents, goal)?;
         for block in old_index {
             self.release(tx, block, 1)?;
@@ -1398,7 +1429,9 @@ impl Writer {
             }
         }
         for &(logical, physical, length, written) in &resolved {
-            if physical.saturating_add(length) > self.ext.blocks || (physical..physical + length).any(|b| self.is_reserved(b)) {
+            if physical.saturating_add(length) > self.ext.blocks
+                || (physical..physical + length).any(|b| self.is_reserved(b))
+            {
                 return Err(DAMAGED);
             }
             if !written {
@@ -1424,11 +1457,13 @@ impl Writer {
             partial.push(last);
         }
         for b in partial {
-            let &(logical, physical, _, written) = resolved.iter().find(|p| p.0 <= b && b < p.0 + p.2).ok_or(DAMAGED)?;
+            let &(logical, physical, _, written) =
+                resolved.iter().find(|p| p.0 <= b && b < p.0 + p.2).ok_or(DAMAGED)?;
             let block = physical + (b - logical);
             let mut buf = if written { self.ext.block(block)? } else { alloc::vec![0u8; self.bs()] };
             let (from, to) = (offset.max(b * bs), end.min((b + 1) * bs));
-            buf[(from - b * bs) as usize..(to - b * bs) as usize].copy_from_slice(&data[(from - offset) as usize..(to - offset) as usize]);
+            buf[(from - b * bs) as usize..(to - b * bs) as usize]
+                .copy_from_slice(&data[(from - offset) as usize..(to - offset) as usize]);
             tx.owned.push((block, buf));
         }
 
@@ -1468,7 +1503,9 @@ impl Writer {
         if len % bs != 0 {
             // Stale bytes behind the new end must not come back when the file grows again.
             let b = keep - 1;
-            if let Some(x) = extents.iter().find(|x| x.logical <= b && b < x.logical + x.length).filter(|x| !x.unwritten) {
+            if let Some(x) =
+                extents.iter().find(|x| x.logical <= b && b < x.logical + x.length).filter(|x| !x.unwritten)
+            {
                 let block = x.physical + (b - x.logical);
                 let mut buf = self.ext.block(block)?;
                 buf[(len % bs) as usize..].fill(0);
@@ -1535,7 +1572,10 @@ impl Writer {
         self.write_superblock(false)?;
         for directories in [tx.unlink, !tx.unlink] {
             for (&block, data) in &tx.blocks {
-                if tx.directories.contains(&block) == directories && !tx.fresh.contains(&block) && !tx.ordered.contains(&block) {
+                if tx.directories.contains(&block) == directories
+                    && !tx.fresh.contains(&block)
+                    && !tx.ordered.contains(&block)
+                {
                     self.write_block_run(block, data)?;
                 }
             }
@@ -1732,7 +1772,8 @@ pub(super) fn mount(ext: Ext4, superblock: [u8; 1024]) -> Result<Box<dyn FileSys
         let (first, journal_areas) = if journal.flags() & EXTENTS != 0 {
             let (extents, index) = w.extents(&tx, &journal)?;
             let first = extents.first().filter(|x| x.logical == 0).ok_or(DAMAGED)?.physical;
-            let mut list: Vec<(u64, u64)> = extents.iter().map(|x| (x.physical, x.physical.saturating_add(x.length))).collect();
+            let mut list: Vec<(u64, u64)> =
+                extents.iter().map(|x| (x.physical, x.physical.saturating_add(x.length))).collect();
             list.extend(index.iter().map(|&b| (b, b.saturating_add(1))));
             (first, list)
         } else {

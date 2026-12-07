@@ -8,10 +8,12 @@ fn main() {
             Ok(m) => println!("{} is {} bytes", args[2], m.len()),
             Err(e) => println!("{}: {e}", args[2]),
         },
-        Some("copy") => match std::fs::read(&args[2]).and_then(|data| std::fs::write(&args[3], &data).map(|()| data.len())) {
-            Ok(n) => println!("copied {n} bytes"),
-            Err(e) => println!("copy failed: {e}"),
-        },
+        Some("copy") => {
+            match std::fs::read(&args[2]).and_then(|data| std::fs::write(&args[3], &data).map(|()| data.len())) {
+                Ok(n) => println!("copied {n} bytes"),
+                Err(e) => println!("copy failed: {e}"),
+            }
+        }
         // loads TESTDLL.DLL from disk and calls its functions
         Some("dll") => {
             use std::ffi::{CStr, c_char, c_void};
@@ -25,11 +27,21 @@ fn main() {
                     println!("dll: not found");
                     return;
                 }
-                let add: extern "system" fn(i32, i32) -> i32 = std::mem::transmute(GetProcAddress(module, c"add".as_ptr()));
-                let counter: extern "system" fn() -> i32 = std::mem::transmute(GetProcAddress(module, c"counter".as_ptr()));
-                let greeting: extern "system" fn() -> *const c_char = std::mem::transmute(GetProcAddress(module, c"greeting".as_ptr()));
+                let add: extern "system" fn(i32, i32) -> i32 =
+                    std::mem::transmute(GetProcAddress(module, c"add".as_ptr()));
+                let counter: extern "system" fn() -> i32 =
+                    std::mem::transmute(GetProcAddress(module, c"counter".as_ptr()));
+                let greeting: extern "system" fn() -> *const c_char =
+                    std::mem::transmute(GetProcAddress(module, c"greeting".as_ptr()));
                 let missing = GetProcAddress(module, c"nothing".as_ptr());
-                println!("dll: add {}, counter {} {}, greeting {:?}, missing null {}", add(40, 2), counter(), counter(), CStr::from_ptr(greeting()), missing.is_null());
+                println!(
+                    "dll: add {}, counter {} {}, greeting {:?}, missing null {}",
+                    add(40, 2),
+                    counter(),
+                    counter(),
+                    CStr::from_ptr(greeting()),
+                    missing.is_null()
+                );
             }
         }
         // a window with the Win32 API: paints text, counts clicks and typed characters, ends with the key q
@@ -40,32 +52,96 @@ fn main() {
             #[link(name = "advapi32", kind = "raw-dylib")]
             unsafe extern "system" {
                 fn RegOpenKeyExW(key: isize, sub: *const u16, options: u32, access: u32, result: *mut isize) -> i32;
-                fn RegQueryValueExW(key: isize, name: *const u16, reserved: *mut u32, kind: *mut u32, data: *mut u8, size: *mut u32) -> i32;
-                fn RegEnumKeyExW(key: isize, index: u32, name: *mut u16, len: *mut u32, reserved: *mut u32, class: *mut u16, class_len: *mut u32, time: *mut c_void) -> i32;
+                fn RegQueryValueExW(
+                    key: isize,
+                    name: *const u16,
+                    reserved: *mut u32,
+                    kind: *mut u32,
+                    data: *mut u8,
+                    size: *mut u32,
+                ) -> i32;
+                fn RegEnumKeyExW(
+                    key: isize,
+                    index: u32,
+                    name: *mut u16,
+                    len: *mut u32,
+                    reserved: *mut u32,
+                    class: *mut u16,
+                    class_len: *mut u32,
+                    time: *mut c_void,
+                ) -> i32;
                 fn RegCloseKey(key: isize) -> i32;
             }
             let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
             unsafe {
                 let mut key = 0isize;
-                let status = RegOpenKeyExW(0x8000_0001u32 as i32 as isize, wide(&args[2]).as_ptr(), 0, 0x20019, &mut key);
+                let status =
+                    RegOpenKeyExW(0x8000_0001u32 as i32 as isize, wide(&args[2]).as_ptr(), 0, 0x20019, &mut key);
                 if status != 0 {
                     println!("reg: open failed {status}");
                     return;
                 }
                 let (mut kind, mut buffer, mut size) = (0u32, [0u8; 256], 256u32);
-                let status = RegQueryValueExW(key, wide("Greeting").as_ptr(), std::ptr::null_mut(), &mut kind, buffer.as_mut_ptr(), &mut size);
-                let text = String::from_utf16_lossy(&buffer[..size as usize].chunks(2).map(|c| u16::from_le_bytes([c[0], c.get(1).copied().unwrap_or(0)])).take_while(|&u| u != 0).collect::<Vec<u16>>());
-                let missing = RegQueryValueExW(key, wide("Nothing").as_ptr(), std::ptr::null_mut(), &mut kind, buffer.as_mut_ptr(), &mut size);
+                let status = RegQueryValueExW(
+                    key,
+                    wide("Greeting").as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut kind,
+                    buffer.as_mut_ptr(),
+                    &mut size,
+                );
+                let text = String::from_utf16_lossy(
+                    &buffer[..size as usize]
+                        .chunks(2)
+                        .map(|c| u16::from_le_bytes([c[0], c.get(1).copied().unwrap_or(0)]))
+                        .take_while(|&u| u != 0)
+                        .collect::<Vec<u16>>(),
+                );
+                let missing = RegQueryValueExW(
+                    key,
+                    wide("Nothing").as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut kind,
+                    buffer.as_mut_ptr(),
+                    &mut size,
+                );
                 let (mut kind2, mut size2) = (0u32, 256u32);
-                let blob = RegQueryValueExW(key, wide("Blob").as_ptr(), std::ptr::null_mut(), &mut kind2, buffer.as_mut_ptr(), &mut size2);
-                println!("reg: status {status} kind {kind} Greeting={text:?} missing {missing} blob {blob} kind {kind2} {:?}", &buffer[..size2 as usize]);
+                let blob = RegQueryValueExW(
+                    key,
+                    wide("Blob").as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut kind2,
+                    buffer.as_mut_ptr(),
+                    &mut size2,
+                );
+                println!(
+                    "reg: status {status} kind {kind} Greeting={text:?} missing {missing} blob {blob} kind {kind2} {:?}",
+                    &buffer[..size2 as usize]
+                );
                 RegCloseKey(key);
                 let mut parent = 0isize;
-                if RegOpenKeyExW(0x8000_0001u32 as i32 as isize, wide(args.get(3).map_or("", |s| s.as_str())).as_ptr(), 0, 0x20019, &mut parent) == 0 {
+                if RegOpenKeyExW(
+                    0x8000_0001u32 as i32 as isize,
+                    wide(args.get(3).map_or("", |s| s.as_str())).as_ptr(),
+                    0,
+                    0x20019,
+                    &mut parent,
+                ) == 0
+                {
                     let mut names = Vec::new();
                     for i in 0.. {
                         let (mut name, mut len) = ([0u16; 64], 64u32);
-                        if RegEnumKeyExW(parent, i, name.as_mut_ptr(), &mut len, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
+                        if RegEnumKeyExW(
+                            parent,
+                            i,
+                            name.as_mut_ptr(),
+                            &mut len,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                        ) != 0
+                        {
                             break;
                         }
                         names.push(String::from_utf16_lossy(&name[..len as usize]));
@@ -84,7 +160,8 @@ fn main() {
             }
             unsafe {
                 let module = LoadLibraryA(c"other.dll".as_ptr());
-                let counter: extern "system" fn() -> i32 = std::mem::transmute(GetProcAddress(module, c"counter".as_ptr()));
+                let counter: extern "system" fn() -> i32 =
+                    std::mem::transmute(GetProcAddress(module, c"counter".as_ptr()));
                 println!("dllrt: counter {} {}", counter(), counter());
             }
         }
@@ -170,7 +247,20 @@ mod gui {
     #[link(name = "user32", kind = "raw-dylib")]
     unsafe extern "system" {
         fn RegisterClassExW(class: *const WndClass) -> u16;
-        fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: isize, menu: isize, instance: isize, param: *const u8) -> isize;
+        fn CreateWindowExW(
+            ex: u32,
+            class: *const u16,
+            title: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            parent: isize,
+            menu: isize,
+            instance: isize,
+            param: *const u8,
+        ) -> isize;
         fn ShowWindow(hwnd: isize, show: i32) -> i32;
         fn GetMessageW(msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
         fn TranslateMessage(msg: *const Msg) -> i32;
@@ -219,7 +309,8 @@ mod gui {
                     let title = wide("Hello from a Windows GUI program");
                     TextOutW(hdc, 10, 12, title.as_ptr(), title.len() as i32 - 1);
                     SetTextColor(hdc, 0);
-                    let line = wide(&format!("clicks {} typed {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap()));
+                    let line =
+                        wide(&format!("clicks {} typed {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap()));
                     TextOutW(hdc, 10, 60, line.as_ptr(), line.len() as i32 - 1);
                     EndPaint(hwnd, &paint);
                     0
@@ -285,27 +376,99 @@ mod gui {
             };
             RegisterClassExW(&description);
             let title = wide("Windows program on DerpOS");
-            let hwnd = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0x10CF0000, 100, 100, 416, 239, 0, 0, 0, std::ptr::null());
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                0x10CF0000,
+                100,
+                100,
+                416,
+                239,
+                0,
+                0,
+                0,
+                std::ptr::null(),
+            );
             if hwnd == 0 {
                 println!("gui: no window");
                 return;
             }
             let (button, stat) = (wide("button"), wide("static"));
             let ok = wide("Press me");
-            CreateWindowExW(0, button.as_ptr(), ok.as_ptr(), 0x5000_0000, 20, 100, 120, 30, hwnd, 7, 0, std::ptr::null());
+            CreateWindowExW(
+                0,
+                button.as_ptr(),
+                ok.as_ptr(),
+                0x5000_0000,
+                20,
+                100,
+                120,
+                30,
+                hwnd,
+                7,
+                0,
+                std::ptr::null(),
+            );
             let none = wide("not pressed");
-            CreateWindowExW(0, stat.as_ptr(), none.as_ptr(), 0x5000_0000, 160, 105, 200, 20, hwnd, 8, 0, std::ptr::null());
+            CreateWindowExW(
+                0,
+                stat.as_ptr(),
+                none.as_ptr(),
+                0x5000_0000,
+                160,
+                105,
+                200,
+                20,
+                hwnd,
+                8,
+                0,
+                std::ptr::null(),
+            );
             let (edit, text) = (wide("edit"), wide(""));
-            CreateWindowExW(0, edit.as_ptr(), text.as_ptr(), 0x5000_0000, 20, 150, 200, 24, hwnd, 9, 0, std::ptr::null());
+            CreateWindowExW(
+                0,
+                edit.as_ptr(),
+                text.as_ptr(),
+                0x5000_0000,
+                20,
+                150,
+                200,
+                24,
+                hwnd,
+                9,
+                0,
+                std::ptr::null(),
+            );
             let (check, label) = (wide("button"), wide("Tick me"));
-            CreateWindowExW(0, check.as_ptr(), label.as_ptr(), 0x5000_0003, 20, 176, 140, 20, hwnd, 10, 0, std::ptr::null());
+            CreateWindowExW(
+                0,
+                check.as_ptr(),
+                label.as_ptr(),
+                0x5000_0003,
+                20,
+                176,
+                140,
+                20,
+                hwnd,
+                10,
+                0,
+                std::ptr::null(),
+            );
             ShowWindow(hwnd, 1);
             let mut msg: Msg = std::mem::zeroed();
             while GetMessageW(&mut msg, 0, 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            println!("gui: clicks {} typed {:?} buttons {} edit {:?} checked {}", CLICKS.load(Ordering::Relaxed), TYPED.lock().unwrap(), BUTTONS.load(Ordering::Relaxed), EDITED.lock().unwrap(), CHECKED.load(Ordering::Relaxed));
+            println!(
+                "gui: clicks {} typed {:?} buttons {} edit {:?} checked {}",
+                CLICKS.load(Ordering::Relaxed),
+                TYPED.lock().unwrap(),
+                BUTTONS.load(Ordering::Relaxed),
+                EDITED.lock().unwrap(),
+                CHECKED.load(Ordering::Relaxed)
+            );
         }
     }
 }

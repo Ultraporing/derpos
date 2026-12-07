@@ -38,15 +38,15 @@ pub(super) struct State {
     dlls: Vec<Dll>,
     next_dll: u64,
     classes: Vec<(String, u64, Option<u32>)>, // window classes: lower case name, window procedure, background
-    objects: Vec<(u8, Option<u32>)>, // GDI brushes (1) and pens (2) with their color; None is the null object
-    quit: AtomicU64, // PostQuitMessage: 0 not asked, else the code plus 1
-    hives: Vec<(String, Vec<u8>)>, // registry hive files read so far
+    objects: Vec<(u8, Option<u32>)>,          // GDI brushes (1) and pens (2) with their color; None is the null object
+    quit: AtomicU64,                          // PostQuitMessage: 0 not asked, else the code plus 1
+    hives: Vec<(String, Vec<u8>)>,            // registry hive files read so far
     hives_missing: Vec<String>,
     keys: Vec<(usize, u32)>, // open registry keys: hive and key cell
-    init: Vec<(u64, u64)>, // DllMain and module of the DLLs loaded with the program, in the order they start
-    dll_main: u64, // the DllMain of the DLL that was just loaded (0: none)
-    absent: Vec<String>, // modules that are not files (system DLLs), so that they are asked for once
-    tls_data: Vec<u8>, // what a new thread's thread local storage starts with
+    init: Vec<(u64, u64)>,   // DllMain and module of the DLLs loaded with the program, in the order they start
+    dll_main: u64,           // the DllMain of the DLL that was just loaded (0: none)
+    absent: Vec<String>,     // modules that are not files (system DLLs), so that they are asked for once
+    tls_data: Vec<u8>,       // what a new thread's thread local storage starts with
     tls_size: u64,
     tls_slots: u64,
 }
@@ -66,8 +66,25 @@ pub(super) struct Dll {
 const REG_BASE: u64 = 0x5000_0000;
 
 const SYSTEM_DLLS: &[&str] = &[
-    "kernel32", "ntdll", "kernelbase", "ucrtbase", "msvcrt", "user32", "advapi32", "bcrypt", "bcryptprimitives", "ws2_32",
-    "shell32", "ole32", "oleaut32", "gdi32", "vcruntime140", "vcruntime140_1", "msvcp140", "userenv", "synchronization",
+    "kernel32",
+    "ntdll",
+    "kernelbase",
+    "ucrtbase",
+    "msvcrt",
+    "user32",
+    "advapi32",
+    "bcrypt",
+    "bcryptprimitives",
+    "ws2_32",
+    "shell32",
+    "ole32",
+    "oleaut32",
+    "gdi32",
+    "vcruntime140",
+    "vcruntime140_1",
+    "msvcp140",
+    "userenv",
+    "synchronization",
 ];
 /// Where DLLs are placed: after the program's image, before the import stubs.
 const DLL_AREA: u64 = IMAGE + 0x400_0000;
@@ -77,48 +94,351 @@ const DLL_TABLE: u64 = WIN_AREA + 0x1800;
 /// Win32 functions that wait or that touch only the caller's own data: they run without the process lock,
 /// so that a thread that waits does not hold up the others.
 const FREE: &[&str] = &[
-    "Sleep", "SwitchToThread", "WaitForSingleObject", "WaitForSingleObjectEx", "WaitOnAddress", "WakeByAddressAll",
-    "WakeByAddressSingle", "AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive",
-    "AcquireSRWLockShared", "ReleaseSRWLockShared", "TryAcquireSRWLockShared", "SleepConditionVariableSRW",
-    "WakeConditionVariable", "WakeAllConditionVariable", "GetCurrentThreadId", "GetCurrentProcessId", "TlsGetValue",
-    "TlsSetValue", "GetLastError", "SetLastError", "GetTickCount", "QueryPerformanceCounter",
+    "Sleep",
+    "SwitchToThread",
+    "WaitForSingleObject",
+    "WaitForSingleObjectEx",
+    "WaitOnAddress",
+    "WakeByAddressAll",
+    "WakeByAddressSingle",
+    "AcquireSRWLockExclusive",
+    "ReleaseSRWLockExclusive",
+    "TryAcquireSRWLockExclusive",
+    "AcquireSRWLockShared",
+    "ReleaseSRWLockShared",
+    "TryAcquireSRWLockShared",
+    "SleepConditionVariableSRW",
+    "WakeConditionVariable",
+    "WakeAllConditionVariable",
+    "GetCurrentThreadId",
+    "GetCurrentProcessId",
+    "TlsGetValue",
+    "TlsSetValue",
+    "GetLastError",
+    "SetLastError",
+    "GetTickCount",
+    "QueryPerformanceCounter",
     "GetDlgItem",
-    "ChainNext", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem", "GetWindowTextW", "GetWindowTextLengthW", "IsDlgButtonChecked", "CheckDlgButton",
+    "ChainNext",
+    "ShowWindow",
+    "UpdateWindow",
+    "DestroyWindow",
+    "PostQuitMessage",
+    "GetMessageW",
+    "PeekMessageW",
+    "TranslateMessage",
+    "DispatchMessageW",
+    "SendMessageW",
+    "PostMessageW",
+    "DefWindowProcW",
+    "SetWindowTextW",
+    "SetWindowLongPtrW",
+    "GetWindowLongPtrW",
+    "SetWindowLongW",
+    "GetWindowLongW",
+    "GetClientRect",
+    "GetWindowRect",
+    "InvalidateRect",
+    "ValidateRect",
+    "BeginPaint",
+    "EndPaint",
+    "GetDC",
+    "ReleaseDC",
+    "TextOutW",
+    "TextOutA",
+    "SetTextColor",
+    "SetBkColor",
+    "SetBkMode",
+    "FillRect",
+    "Rectangle",
+    "MoveToEx",
+    "LineTo",
+    "SetPixel",
+    "DrawTextW",
+    "GetTextExtentPoint32W",
+    "GetStockObject",
+    "SelectObject",
+    "DeleteObject",
+    "GetSysColor",
+    "GetSysColorBrush",
+    "SetTimer",
+    "KillTimer",
+    "LoadCursorW",
+    "LoadIconW",
+    "LoadImageW",
+    "GetSystemMetrics",
+    "MessageBoxW",
+    "GetKeyState",
+    "GetAsyncKeyState",
+    "SetCursor",
+    "SetFocus",
+    "GetFocus",
+    "SetForegroundWindow",
+    "BringWindowToTop",
+    "SetWindowPos",
+    "MoveWindow",
+    "IsWindow",
+    "IsWindowVisible",
+    "ClientToScreen",
+    "ScreenToClient",
+    "GetCursorPos",
+    "CreateFontW",
+    "GetDeviceCaps",
+    "EnableWindow",
+    "GetParent",
+    "GetDesktopWindow",
+    "AdjustWindowRect",
+    "AdjustWindowRectEx",
+    "RegisterClassExA",
+    "SetCapture",
+    "ReleaseCapture",
+    "GetActiveWindow",
+    "SetActiveWindow",
+    "GetDlgItem",
+    "GetWindowTextW",
+    "GetWindowTextLengthW",
+    "IsDlgButtonChecked",
+    "CheckDlgButton",
 ];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
 const API: &[&str] = &[
-    "", "ExitProcess", "GetStdHandle", "WriteFile", "WriteConsoleA", "ReadFile", "CreateFileA", "CloseHandle",
-    "GetFileSize", "GetCommandLineA", "GetLastError", "SetLastError", "VirtualAlloc", "VirtualFree",
-    "GetProcessHeap", "HeapAlloc", "HeapFree", "HeapReAlloc", "GetModuleHandleA", "GetModuleHandleW", "GetModuleHandleExW",
-    "GetTickCount", "Sleep", "GetCurrentProcessId", "GetCurrentThreadId", "GetCurrentProcess", "GetCurrentThread",
-    "DeleteFileA", "CreateDirectoryA", "RemoveDirectoryA", "SetUnhandledExceptionFilter", "AddVectoredExceptionHandler",
-    "SetThreadStackGuarantee", "RtlCaptureContext", "RtlLookupFunctionEntry", "RtlVirtualUnwind", "WaitForSingleObject",
-    "WaitForSingleObjectEx", "GetFullPathNameW", "SetFileInformationByHandle", "SetFileTime", "QueryPerformanceCounter",
-    "QueryPerformanceFrequency", "CreateFileW", "GetFileInformationByHandle", "GetFileInformationByHandleEx",
-    "GetCurrentDirectoryW", "GetCommandLineW", "lstrlenW", "GetProcAddress", "LoadLibraryA", "WideCharToMultiByte",
-    "MultiByteToWideChar", "CreateMutexA", "ReleaseMutex", "GetEnvironmentVariableW", "GetModuleFileNameW", "WriteConsoleW",
-    "GetConsoleMode", "GetConsoleOutputCP", "FlsAlloc", "FlsFree", "FlsSetValue", "FlsGetValue", "IsThreadAFiber",
-    "FormatMessageW", "InitializeSListHead", "GetSystemTimeAsFileTime", "NtWriteFile", "NtReadFile",
-    "RtlNtStatusToDosError", "WaitOnAddress", "WakeByAddressAll", "WakeByAddressSingle", "memcmp", "wcslen",
-    "__current_exception", "__current_exception_context", "__C_specific_handler", "__CxxFrameHandler3", "_seh_filter_exe",
-    "_set_app_type", "terminate", "_configure_narrow_argv", "_initialize_narrow_environment", "_get_initial_narrow_environment",
-    "exit", "_exit", "__p___argc", "__p___argv", "_cexit", "_c_exit", "_register_thread_local_exe_atexit_callback",
-    "_register_onexit_function", "_initialize_onexit_table", "_crt_atexit", "__setusermatherr", "_set_fmode", "__p__commode",
-    "_configthreadlocale", "_set_new_mode", "free", "SetConsoleCtrlHandler", "GetACP", "IsDebuggerPresent",
-    "GetSystemInfo", "GetProcessAffinityMask", "SwitchToThread", "GetCurrentDirectoryA",
-    "IsProcessorFeaturePresent", "GetStartupInfoW", "GetSystemTimePreciseAsFileTime", "TerminateProcess", "UnhandledExceptionFilter",
-    "EncodePointer", "DecodePointer", "RtlUnwindEx", "RtlPcToFileHeader", "RaiseException",
-    "CreateThread", "ExitThread", "TlsAlloc", "TlsGetValue", "TlsSetValue", "TlsFree", "AcquireSRWLockExclusive",
-    "ReleaseSRWLockExclusive", "TryAcquireSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockShared",
-    "TryAcquireSRWLockShared", "SleepConditionVariableSRW", "WakeConditionVariable", "WakeAllConditionVariable",
-    "SetThreadDescription", "LoadLibraryW", "LoadLibraryExW", "FreeLibrary",
-    "ChainNext", "RegisterClassExW", "RegisterClassW", "CreateWindowExW", "ShowWindow", "UpdateWindow", "DestroyWindow", "PostQuitMessage", "GetMessageW", "PeekMessageW", "TranslateMessage", "DispatchMessageW", "SendMessageW", "PostMessageW", "DefWindowProcW", "SetWindowTextW", "SetWindowLongPtrW", "GetWindowLongPtrW", "SetWindowLongW", "GetWindowLongW", "GetClientRect", "GetWindowRect", "InvalidateRect", "ValidateRect", "BeginPaint", "EndPaint", "GetDC", "ReleaseDC", "TextOutW", "TextOutA", "SetTextColor", "SetBkColor", "SetBkMode", "FillRect", "Rectangle", "MoveToEx", "LineTo", "SetPixel", "DrawTextW", "GetTextExtentPoint32W", "GetStockObject", "CreateSolidBrush", "CreatePen", "SelectObject", "DeleteObject", "GetSysColor", "GetSysColorBrush", "SetTimer", "KillTimer", "LoadCursorW", "LoadIconW", "LoadImageW", "GetSystemMetrics", "MessageBoxW", "GetKeyState", "GetAsyncKeyState", "SetCursor", "SetFocus", "GetFocus", "SetForegroundWindow", "BringWindowToTop", "SetWindowPos", "MoveWindow", "IsWindow", "IsWindowVisible", "ClientToScreen", "ScreenToClient", "GetCursorPos", "CreateFontW", "GetDeviceCaps", "EnableWindow", "GetParent", "GetDesktopWindow", "AdjustWindowRect", "AdjustWindowRectEx", "RegisterClassExA", "SetCapture", "ReleaseCapture", "GetActiveWindow", "SetActiveWindow", "GetDlgItem", "GetWindowTextW", "GetWindowTextLengthW", "IsDlgButtonChecked", "CheckDlgButton",
-    "RegOpenKeyExW", "RegOpenKeyExA", "RegCloseKey", "RegQueryValueExW", "RegQueryValueExA", "RegEnumKeyExW", "RegEnumValueW", "RegGetValueW",
+    "",
+    "ExitProcess",
+    "GetStdHandle",
+    "WriteFile",
+    "WriteConsoleA",
+    "ReadFile",
+    "CreateFileA",
+    "CloseHandle",
+    "GetFileSize",
+    "GetCommandLineA",
+    "GetLastError",
+    "SetLastError",
+    "VirtualAlloc",
+    "VirtualFree",
+    "GetProcessHeap",
+    "HeapAlloc",
+    "HeapFree",
+    "HeapReAlloc",
+    "GetModuleHandleA",
+    "GetModuleHandleW",
+    "GetModuleHandleExW",
+    "GetTickCount",
+    "Sleep",
+    "GetCurrentProcessId",
+    "GetCurrentThreadId",
+    "GetCurrentProcess",
+    "GetCurrentThread",
+    "DeleteFileA",
+    "CreateDirectoryA",
+    "RemoveDirectoryA",
+    "SetUnhandledExceptionFilter",
+    "AddVectoredExceptionHandler",
+    "SetThreadStackGuarantee",
+    "RtlCaptureContext",
+    "RtlLookupFunctionEntry",
+    "RtlVirtualUnwind",
+    "WaitForSingleObject",
+    "WaitForSingleObjectEx",
+    "GetFullPathNameW",
+    "SetFileInformationByHandle",
+    "SetFileTime",
+    "QueryPerformanceCounter",
+    "QueryPerformanceFrequency",
+    "CreateFileW",
+    "GetFileInformationByHandle",
+    "GetFileInformationByHandleEx",
+    "GetCurrentDirectoryW",
+    "GetCommandLineW",
+    "lstrlenW",
+    "GetProcAddress",
+    "LoadLibraryA",
+    "WideCharToMultiByte",
+    "MultiByteToWideChar",
+    "CreateMutexA",
+    "ReleaseMutex",
+    "GetEnvironmentVariableW",
+    "GetModuleFileNameW",
+    "WriteConsoleW",
+    "GetConsoleMode",
+    "GetConsoleOutputCP",
+    "FlsAlloc",
+    "FlsFree",
+    "FlsSetValue",
+    "FlsGetValue",
+    "IsThreadAFiber",
+    "FormatMessageW",
+    "InitializeSListHead",
+    "GetSystemTimeAsFileTime",
+    "NtWriteFile",
+    "NtReadFile",
+    "RtlNtStatusToDosError",
+    "WaitOnAddress",
+    "WakeByAddressAll",
+    "WakeByAddressSingle",
+    "memcmp",
+    "wcslen",
+    "__current_exception",
+    "__current_exception_context",
+    "__C_specific_handler",
+    "__CxxFrameHandler3",
+    "_seh_filter_exe",
+    "_set_app_type",
+    "terminate",
+    "_configure_narrow_argv",
+    "_initialize_narrow_environment",
+    "_get_initial_narrow_environment",
+    "exit",
+    "_exit",
+    "__p___argc",
+    "__p___argv",
+    "_cexit",
+    "_c_exit",
+    "_register_thread_local_exe_atexit_callback",
+    "_register_onexit_function",
+    "_initialize_onexit_table",
+    "_crt_atexit",
+    "__setusermatherr",
+    "_set_fmode",
+    "__p__commode",
+    "_configthreadlocale",
+    "_set_new_mode",
+    "free",
+    "SetConsoleCtrlHandler",
+    "GetACP",
+    "IsDebuggerPresent",
+    "GetSystemInfo",
+    "GetProcessAffinityMask",
+    "SwitchToThread",
+    "GetCurrentDirectoryA",
+    "IsProcessorFeaturePresent",
+    "GetStartupInfoW",
+    "GetSystemTimePreciseAsFileTime",
+    "TerminateProcess",
+    "UnhandledExceptionFilter",
+    "EncodePointer",
+    "DecodePointer",
+    "RtlUnwindEx",
+    "RtlPcToFileHeader",
+    "RaiseException",
+    "CreateThread",
+    "ExitThread",
+    "TlsAlloc",
+    "TlsGetValue",
+    "TlsSetValue",
+    "TlsFree",
+    "AcquireSRWLockExclusive",
+    "ReleaseSRWLockExclusive",
+    "TryAcquireSRWLockExclusive",
+    "AcquireSRWLockShared",
+    "ReleaseSRWLockShared",
+    "TryAcquireSRWLockShared",
+    "SleepConditionVariableSRW",
+    "WakeConditionVariable",
+    "WakeAllConditionVariable",
+    "SetThreadDescription",
+    "LoadLibraryW",
+    "LoadLibraryExW",
+    "FreeLibrary",
+    "ChainNext",
+    "RegisterClassExW",
+    "RegisterClassW",
+    "CreateWindowExW",
+    "ShowWindow",
+    "UpdateWindow",
+    "DestroyWindow",
+    "PostQuitMessage",
+    "GetMessageW",
+    "PeekMessageW",
+    "TranslateMessage",
+    "DispatchMessageW",
+    "SendMessageW",
+    "PostMessageW",
+    "DefWindowProcW",
+    "SetWindowTextW",
+    "SetWindowLongPtrW",
+    "GetWindowLongPtrW",
+    "SetWindowLongW",
+    "GetWindowLongW",
+    "GetClientRect",
+    "GetWindowRect",
+    "InvalidateRect",
+    "ValidateRect",
+    "BeginPaint",
+    "EndPaint",
+    "GetDC",
+    "ReleaseDC",
+    "TextOutW",
+    "TextOutA",
+    "SetTextColor",
+    "SetBkColor",
+    "SetBkMode",
+    "FillRect",
+    "Rectangle",
+    "MoveToEx",
+    "LineTo",
+    "SetPixel",
+    "DrawTextW",
+    "GetTextExtentPoint32W",
+    "GetStockObject",
+    "CreateSolidBrush",
+    "CreatePen",
+    "SelectObject",
+    "DeleteObject",
+    "GetSysColor",
+    "GetSysColorBrush",
+    "SetTimer",
+    "KillTimer",
+    "LoadCursorW",
+    "LoadIconW",
+    "LoadImageW",
+    "GetSystemMetrics",
+    "MessageBoxW",
+    "GetKeyState",
+    "GetAsyncKeyState",
+    "SetCursor",
+    "SetFocus",
+    "GetFocus",
+    "SetForegroundWindow",
+    "BringWindowToTop",
+    "SetWindowPos",
+    "MoveWindow",
+    "IsWindow",
+    "IsWindowVisible",
+    "ClientToScreen",
+    "ScreenToClient",
+    "GetCursorPos",
+    "CreateFontW",
+    "GetDeviceCaps",
+    "EnableWindow",
+    "GetParent",
+    "GetDesktopWindow",
+    "AdjustWindowRect",
+    "AdjustWindowRectEx",
+    "RegisterClassExA",
+    "SetCapture",
+    "ReleaseCapture",
+    "GetActiveWindow",
+    "SetActiveWindow",
+    "GetDlgItem",
+    "GetWindowTextW",
+    "GetWindowTextLengthW",
+    "IsDlgButtonChecked",
+    "CheckDlgButton",
+    "RegOpenKeyExW",
+    "RegOpenKeyExA",
+    "RegCloseKey",
+    "RegQueryValueExW",
+    "RegQueryValueExA",
+    "RegEnumKeyExW",
+    "RegEnumValueW",
+    "RegGetValueW",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 const UNKNOWN: u64 = 1000;
-const NATIVE_NAMES: [&str; 9] = ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr", "$dll_return"];
+const NATIVE_NAMES: [&str; 9] =
+    ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr", "$dll_return"];
 
 // Functions a Windows program calls like C: no system call, machine code in the program's window.
 // rdi and rsi are saved: they are not volatile in the Windows calling convention.
@@ -128,46 +448,154 @@ core::arch::global_asm!(
     // memcpy(dst rcx, src rdx, count r8)
     ".global win_memcpy",
     "win_memcpy:",
-    "push rdi", "push rsi", "mov rax, rcx", "mov rdi, rcx", "mov rsi, rdx", "mov rcx, r8", "rep movsb", "pop rsi", "pop rdi", "ret",
+    "push rdi",
+    "push rsi",
+    "mov rax, rcx",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rcx, r8",
+    "rep movsb",
+    "pop rsi",
+    "pop rdi",
+    "ret",
     ".global win_memmove",
     "win_memmove:",
-    "push rdi", "push rsi", "mov rax, rcx", "mov rdi, rcx", "mov rsi, rdx", "mov rcx, r8",
-    "cmp rdi, rsi", "jbe 2f", "lea rdx, [rsi+rcx]", "cmp rdi, rdx", "jae 2f",
-    "std", "lea rdi, [rdi+rcx-1]", "lea rsi, [rsi+rcx-1]", "rep movsb", "cld", "pop rsi", "pop rdi", "ret",
-    "2:", "rep movsb", "pop rsi", "pop rdi", "ret",
+    "push rdi",
+    "push rsi",
+    "mov rax, rcx",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rcx, r8",
+    "cmp rdi, rsi",
+    "jbe 2f",
+    "lea rdx, [rsi+rcx]",
+    "cmp rdi, rdx",
+    "jae 2f",
+    "std",
+    "lea rdi, [rdi+rcx-1]",
+    "lea rsi, [rsi+rcx-1]",
+    "rep movsb",
+    "cld",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    "2:",
+    "rep movsb",
+    "pop rsi",
+    "pop rdi",
+    "ret",
     ".global win_memset",
     "win_memset:",
-    "push rdi", "mov r9, rcx", "mov rdi, rcx", "mov eax, edx", "mov rcx, r8", "rep stosb", "mov rax, r9", "pop rdi", "ret",
+    "push rdi",
+    "mov r9, rcx",
+    "mov rdi, rcx",
+    "mov eax, edx",
+    "mov rcx, r8",
+    "rep stosb",
+    "mov rax, r9",
+    "pop rdi",
+    "ret",
     // _initterm(first, end): calls every non-null function pointer in the table
     ".global win_initterm",
     "win_initterm:",
-    "push rbx", "push rsi", "sub rsp, 40", "mov rbx, rcx", "mov rsi, rdx",
-    "2:", "cmp rbx, rsi", "jae 3f", "mov rax, [rbx]", "test rax, rax", "jz 4f", "call rax",
-    "4:", "add rbx, 8", "jmp 2b",
-    "3:", "xor eax, eax", "add rsp, 40", "pop rsi", "pop rbx", "ret",
+    "push rbx",
+    "push rsi",
+    "sub rsp, 40",
+    "mov rbx, rcx",
+    "mov rsi, rdx",
+    "2:",
+    "cmp rbx, rsi",
+    "jae 3f",
+    "mov rax, [rbx]",
+    "test rax, rax",
+    "jz 4f",
+    "call rax",
+    "4:",
+    "add rbx, 8",
+    "jmp 2b",
+    "3:",
+    "xor eax, eax",
+    "add rsp, 40",
+    "pop rsi",
+    "pop rbx",
+    "ret",
     // _initterm_e: stops at the first function that returns non-zero and returns that
     ".global win_initterm_e",
     "win_initterm_e:",
-    "push rbx", "push rsi", "sub rsp, 40", "mov rbx, rcx", "mov rsi, rdx",
-    "2:", "cmp rbx, rsi", "jae 3f", "mov rax, [rbx]", "test rax, rax", "jz 4f", "call rax", "test eax, eax", "jnz 5f",
-    "4:", "add rbx, 8", "jmp 2b",
-    "3:", "xor eax, eax",
-    "5:", "add rsp, 40", "pop rsi", "pop rbx", "ret",
+    "push rbx",
+    "push rsi",
+    "sub rsp, 40",
+    "mov rbx, rcx",
+    "mov rsi, rdx",
+    "2:",
+    "cmp rbx, rsi",
+    "jae 3f",
+    "mov rax, [rbx]",
+    "test rax, rax",
+    "jz 4f",
+    "call rax",
+    "test eax, eax",
+    "jnz 5f",
+    "4:",
+    "add rbx, 8",
+    "jmp 2b",
+    "3:",
+    "xor eax, eax",
+    "5:",
+    "add rsp, 40",
+    "pop rsi",
+    "pop rbx",
+    "ret",
     ".global win_strlen",
     "win_strlen:",
-    "xor eax, eax", "2:", "cmp byte ptr [rcx+rax], 0", "je 3f", "inc rax", "jmp 2b", "3:", "ret",
+    "xor eax, eax",
+    "2:",
+    "cmp byte ptr [rcx+rax], 0",
+    "je 3f",
+    "inc rax",
+    "jmp 2b",
+    "3:",
+    "ret",
     ".global win_strcmp",
     "win_strcmp:",
-    "2:", "movzx eax, byte ptr [rcx]", "movzx r8d, byte ptr [rdx]", "cmp eax, r8d", "jne 3f", "test eax, eax", "jz 4f",
-    "inc rcx", "inc rdx", "jmp 2b", "3:", "sub eax, r8d", "ret", "4:", "xor eax, eax", "ret",
+    "2:",
+    "movzx eax, byte ptr [rcx]",
+    "movzx r8d, byte ptr [rdx]",
+    "cmp eax, r8d",
+    "jne 3f",
+    "test eax, eax",
+    "jz 4f",
+    "inc rcx",
+    "inc rdx",
+    "jmp 2b",
+    "3:",
+    "sub eax, r8d",
+    "ret",
+    "4:",
+    "xor eax, eax",
+    "ret",
     ".global win_memchr",
     "win_memchr:",
-    "test r8, r8", "jz 3f", "2:", "cmp byte ptr [rcx], dl", "je 4f", "inc rcx", "dec r8", "jnz 2b",
-    "3:", "xor eax, eax", "ret", "4:", "mov rax, rcx", "ret",
+    "test r8, r8",
+    "jz 3f",
+    "2:",
+    "cmp byte ptr [rcx], dl",
+    "je 4f",
+    "inc rcx",
+    "dec r8",
+    "jnz 2b",
+    "3:",
+    "xor eax, eax",
+    "ret",
+    "4:",
+    "mov rax, rcx",
+    "ret",
     // where DllMain returns to: rax = the module (kept on the stack), then back to the caller of LoadLibrary
     ".global win_dllret",
     "win_dllret:",
-    "mov rax, [rsp+0x20]", "add rsp, 0x28", "ret",
+    "mov rax, [rsp+0x20]",
+    "add rsp, 0x28",
+    "ret",
     ".global win_native_end",
     "win_native_end:",
 );
@@ -187,7 +615,18 @@ unsafe extern "C" {
 
 /// The machine code of a native function: from its label to the next one.
 fn native_code(name: &str) -> &'static [u8] {
-    let order = [&raw const win_memcpy, &raw const win_memmove, &raw const win_memset, &raw const win_initterm, &raw const win_initterm_e, &raw const win_strlen, &raw const win_strcmp, &raw const win_memchr, &raw const win_dllret, &raw const win_native_end];
+    let order = [
+        &raw const win_memcpy,
+        &raw const win_memmove,
+        &raw const win_memset,
+        &raw const win_initterm,
+        &raw const win_initterm_e,
+        &raw const win_strlen,
+        &raw const win_strcmp,
+        &raw const win_memchr,
+        &raw const win_dllret,
+        &raw const win_native_end,
+    ];
     let n = NATIVE_NAMES.iter().position(|x| *x == name).unwrap_or(0);
     unsafe { core::slice::from_raw_parts(order[n], order[n + 1] as usize - order[n] as usize) }
 }
@@ -200,7 +639,14 @@ impl Process {
 
     /// Maps a PE32+ image at `image` (the program, or a DLL), relocates it and fills its imports.
     /// Returns the entry point and the size.
-    fn map_image(&mut self, file: &[u8], image: u64, main: bool, depth: u32, fetch: &mut Fetch<'_>) -> Result<(u64, u64), &'static str> {
+    fn map_image(
+        &mut self,
+        file: &[u8],
+        image: u64,
+        main: bool,
+        depth: u32,
+        fetch: &mut Fetch<'_>,
+    ) -> Result<(u64, u64), &'static str> {
         const BAD: &str = "damaged PE file";
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
@@ -220,7 +666,8 @@ impl Process {
         let entry = number(optional + 16, 4)?;
         let image_base = number(optional + 24, 8)?;
         let (size, headers) = (number(optional + 56, 4)?, number(optional + 60, 4)?);
-        let (imports, relocations, relocation_size) = (number(optional + 120, 4)?, number(optional + 152, 4)?, number(optional + 156, 4)?);
+        let (imports, relocations, relocation_size) =
+            (number(optional + 120, 4)?, number(optional + 152, 4)?, number(optional + 156, 4)?);
         let tls = number(optional + 184, 4)?;
         if size == 0 || size > 1 << 26 || headers > size || entry >= size || sections > 96 {
             return Err(BAD);
@@ -229,7 +676,8 @@ impl Process {
         self.copy_in(image, bytes(0, headers.min(file.len() as u64))?, false, false)?;
         for i in 0..sections {
             let s = optional + optional_size + i * 40;
-            let (virtual_size, rva, raw_size, raw) = (number(s + 8, 4)?, number(s + 12, 4)?, number(s + 16, 4)?, number(s + 20, 4)?);
+            let (virtual_size, rva, raw_size, raw) =
+                (number(s + 8, 4)?, number(s + 12, 4)?, number(s + 16, 4)?, number(s + 20, 4)?);
             let flags = number(s + 36, 4)?;
             let length = virtual_size.max(raw_size);
             if rva.checked_add(length).is_none_or(|e| e > size) {
@@ -249,7 +697,10 @@ impl Process {
         let delta = image.wrapping_sub(image_base);
         let mut at = 0;
         while relocations != 0 && at + 8 <= relocation_size {
-            let (page, block) = (self.read_dword(image + relocations + at)? as u64, self.read_dword(image + relocations + at + 4)? as u64);
+            let (page, block) = (
+                self.read_dword(image + relocations + at)? as u64,
+                self.read_dword(image + relocations + at + 4)? as u64,
+            );
             if block < 8 || at + block > relocation_size {
                 return Err(BAD);
             }
@@ -325,8 +776,13 @@ impl Process {
         self.write_qword(WIN_AREA + 0x1000 + 0x10, image)?; // the PEB: where the image lies
         if tls != 0 {
             // IMAGE_TLS_DIRECTORY64 (its addresses are relocated already): raw data start and end, index, callbacks, zero fill
-            let (start, end, zero) = (self.read_qword(image + tls)?, self.read_qword(image + tls + 8)?, self.read_dword(image + tls + 32)? as u64);
-            let length = end.checked_sub(start).and_then(|n| n.checked_add(zero)).filter(|&n| n <= TLS_LIMIT).ok_or(BAD)?;
+            let (start, end, zero) = (
+                self.read_qword(image + tls)?,
+                self.read_qword(image + tls + 8)?,
+                self.read_dword(image + tls + 32)? as u64,
+            );
+            let length =
+                end.checked_sub(start).and_then(|n| n.checked_add(zero)).filter(|&n| n <= TLS_LIMIT).ok_or(BAD)?;
             let mut at = TLS_BLOCK;
             while at < TLS_BLOCK + length {
                 self.map(at, true, false)?;
@@ -412,7 +868,11 @@ impl Process {
         if let Some(dll) = self.winx.dlls.iter().find(|d| d.stem == stem) {
             return Some(dll.base);
         }
-        if depth > 8 || stem.starts_with("api-ms-") || SYSTEM_DLLS.contains(&stem.as_str()) || self.winx.absent.contains(&stem) {
+        if depth > 8
+            || stem.starts_with("api-ms-")
+            || SYSTEM_DLLS.contains(&stem.as_str())
+            || self.winx.absent.contains(&stem)
+        {
             return None;
         }
         let mut path = Self::convert_path(name);
@@ -492,7 +952,9 @@ impl Process {
             let mut code = Vec::new();
             code.extend_from_slice(&[0x53, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x48, 0xBB]);
             code.extend_from_slice(&DLL_TABLE.to_le_bytes());
-            code.extend_from_slice(&[0x48, 0x8B, 0x03, 0x48, 0x85, 0xC0, 0x74, 0x14, 0x48, 0x8B, 0x4B, 0x08, 0xBA, 1, 0, 0, 0]);
+            code.extend_from_slice(&[
+                0x48, 0x8B, 0x03, 0x48, 0x85, 0xC0, 0x74, 0x14, 0x48, 0x8B, 0x4B, 0x08, 0xBA, 1, 0, 0, 0,
+            ]);
             code.extend_from_slice(&[0x45, 0x31, 0xC0, 0xFF, 0xD0, 0x48, 0x83, 0xC3, 0x10, 0xEB, 0xE4]);
             code.extend_from_slice(&[0x48, 0x83, 0xC4, 0x28, 0x5E, 0x5B, 0x48, 0xB8]);
             code.extend_from_slice(&(DLL_TABLE - 8).to_le_bytes());
@@ -674,16 +1136,30 @@ impl Process {
             (hive, Some(key), String::from(sub))
         } else {
             match handle as u32 {
-                0x8000_0001 => (self.hive_index(&[String::from("/NTUSER.DAT"), String::from("/NTUSER.HIV")])?, None, String::from(sub)),
+                0x8000_0001 => (
+                    self.hive_index(&[String::from("/NTUSER.DAT"), String::from("/NTUSER.HIV")])?,
+                    None,
+                    String::from(sub),
+                ),
                 0x8000_0002 => {
                     let (name, rest) = sub.split_once(['\\', '/']).unwrap_or((sub, ""));
                     if name.is_empty() {
                         return None;
                     }
-                    (self.hive_index(&[alloc::format!("/Windows/System32/config/{name}"), alloc::format!("/{name}.HIV")])?, None, String::from(rest))
+                    (
+                        self.hive_index(&[
+                            alloc::format!("/Windows/System32/config/{name}"),
+                            alloc::format!("/{name}.HIV"),
+                        ])?,
+                        None,
+                        String::from(rest),
+                    )
                 }
                 0x8000_0000 => (
-                    self.hive_index(&[String::from("/Windows/System32/config/SOFTWARE"), String::from("/SOFTWARE.HIV")])?,
+                    self.hive_index(&[
+                        String::from("/Windows/System32/config/SOFTWARE"),
+                        String::from("/SOFTWARE.HIV"),
+                    ])?,
                     None,
                     alloc::format!("Classes\\{sub}"),
                 ),
@@ -697,7 +1173,15 @@ impl Process {
     }
 
     /// Gives a value's data to the program the way RegQueryValueEx does; returns the Windows error code.
-    fn registry_answer(&mut self, kind: u32, mut data: Vec<u8>, ansi: bool, type_at: u64, data_at: u64, size_at: u64) -> u64 {
+    fn registry_answer(
+        &mut self,
+        kind: u32,
+        mut data: Vec<u8>,
+        ansi: bool,
+        type_at: u64,
+        data_at: u64,
+        size_at: u64,
+    ) -> u64 {
         if ansi && matches!(kind, 1 | 2 | 7) {
             let units: Vec<u16> = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             data = String::from_utf16_lossy(&units).into_bytes();
@@ -729,11 +1213,19 @@ impl Process {
     }
 
     fn peek32(&mut self, address: u64) -> u32 {
-        if address != 0 && self.accessible(address, 4, false) { unsafe { (address as *const u32).read_unaligned() } } else { 0 }
+        if address != 0 && self.accessible(address, 4, false) {
+            unsafe { (address as *const u32).read_unaligned() }
+        } else {
+            0
+        }
     }
 
     fn peek64(&mut self, address: u64) -> u64 {
-        if address != 0 && self.accessible(address, 8, false) { unsafe { (address as *const u64).read_unaligned() } } else { 0 }
+        if address != 0 && self.accessible(address, 8, false) {
+            unsafe { (address as *const u64).read_unaligned() }
+        } else {
+            0
+        }
     }
 
     /// Wide or narrow text of the given length (in units; -1: up to the NUL).
@@ -749,7 +1241,8 @@ impl Process {
         Some(if wide {
             String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(address as *const u16, length as usize) })
         } else {
-            String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }).into_owned()
+            String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) })
+                .into_owned()
         })
     }
 
@@ -822,7 +1315,8 @@ impl Process {
         if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
             return fail(self, 8);
         }
-        let stack_size = if stack_size == 0 { 1 << 20 } else { stack_size.clamp(1 << 16, 64 << 20) }.div_ceil(PAGE) * PAGE;
+        let stack_size =
+            if stack_size == 0 { 1 << 20 } else { stack_size.clamp(1 << 16, 64 << 20) }.div_ceil(PAGE) * PAGE;
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
         let block_size = 0x2000 + self.winx.tls_size.div_ceil(PAGE) * PAGE;
         let block = self.mmap(0, block_size, 3, 0x22, u64::MAX, 0);
@@ -884,7 +1378,13 @@ impl Process {
         };
         let result = self.open_named(Self::convert_path(&path), flags);
         if result < 0 {
-            self.win_error = if result == ENOENT { 2 } else if result == EEXIST { 80 } else { 5 };
+            self.win_error = if result == ENOENT {
+                2
+            } else if result == EEXIST {
+                80
+            } else {
+                5
+            };
             INVALID_HANDLE as u64
         } else {
             result as u64 + HANDLE_BASE
@@ -912,7 +1412,11 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
         own.lock();
     }
     let done = call(process, frame.rsp, id, args);
-    let unlock = || if !free { own.unlock() };
+    let unlock = || {
+        if !free {
+            own.unlock()
+        }
+    };
     match done {
         Done::Exit(code) | Done::ThreadExit(code) => {
             process.thread_exit(matches!(done, Done::Exit(_)), code & 0xFF);
@@ -1034,7 +1538,8 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             if !p.accessible(a[1], units * 2, false) {
                 return ok(false, p);
             }
-            let text = String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[1] as *const u16, units as usize) });
+            let text =
+                String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[1] as *const u16, units as usize) });
             let bytes = text.into_bytes();
             let buffer = p.heap_alloc(bytes.len() as u64);
             if buffer == 0 || p.copy_in(buffer, &bytes, true, false).is_err() {
@@ -1055,7 +1560,12 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // NtWriteFile and NtReadFile(handle, event, apc, context, &status block, buffer, length, &offset, key)
         "NtWriteFile" | "NtReadFile" => {
-            let (block, buffer, length, offset) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1), p.stack_argument(rsp, 2) & 0xFFFF_FFFF, p.stack_argument(rsp, 3));
+            let (block, buffer, length, offset) = (
+                p.stack_argument(rsp, 0),
+                p.stack_argument(rsp, 1),
+                p.stack_argument(rsp, 2) & 0xFFFF_FFFF,
+                p.stack_argument(rsp, 3),
+            );
             let handle = fd(a[0]);
             let restore = p.file(handle).map(|f| f.at);
             if offset != 0 && p.accessible(offset, 8, false) {
@@ -1066,13 +1576,20 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                     }
                 }
             }
-            let n = if name == "NtWriteFile" { p.write(handle, buffer, length) } else { p.read(handle, buffer, length) };
+            let n =
+                if name == "NtWriteFile" { p.write(handle, buffer, length) } else { p.read(handle, buffer, length) };
             if offset != 0 {
                 if let (Some(at), Some(f)) = (restore, p.file(handle)) {
                     f.at = at;
                 }
             }
-            let status: u64 = if n < 0 { 0xC000_0001 } else if n == 0 && name == "NtReadFile" && length > 0 { 0xC000_0011 } else { 0 };
+            let status: u64 = if n < 0 {
+                0xC000_0001
+            } else if n == 0 && name == "NtReadFile" && length > 0 {
+                0xC000_0011
+            } else {
+                0
+            };
             p.store_qword(block, status);
             p.store_qword(block + 8, if n > 0 { n as u64 } else { 0 });
             Done::Return(status)
@@ -1105,7 +1622,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // GetFileInformationByHandle(handle, &info): a BY_HANDLE_FILE_INFORMATION of 52 bytes
         "GetFileInformationByHandle" => {
-            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else { return ok(false, p) };
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else {
+                return ok(false, p);
+            };
             if !p.accessible(a[1], 52, true) {
                 return ok(false, p);
             }
@@ -1119,7 +1638,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // GetFileInformationByHandleEx(handle, class, buffer, size): basic (0), standard (1), attribute tag (9)
         "GetFileInformationByHandleEx" => {
-            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else { return ok(false, p) };
+            let Some((dir, size)) = p.file(fd(a[0])).filter(|f| f.pipe.is_none()).map(|f| (f.dir, f.len())) else {
+                return ok(false, p);
+            };
             let attributes: u32 = if dir { 0x10 } else { 0x20 };
             let mut out = [0u8; 40];
             let length = match a[1] {
@@ -1176,7 +1697,11 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "HeapAlloc" => Done::Return(p.heap_alloc(a[2])),
         // HeapReAlloc(heap, flags, memory, size)
         "HeapReAlloc" => {
-            let old = if a[2] >= 16 && p.accessible(a[2] - 16, 8, false) { unsafe { ((a[2] - 16) as *const u64).read_unaligned() } } else { 0 };
+            let old = if a[2] >= 16 && p.accessible(a[2] - 16, 8, false) {
+                unsafe { ((a[2] - 16) as *const u64).read_unaligned() }
+            } else {
+                0
+            };
             let new = p.heap_alloc(a[3]);
             if new != 0 && a[2] != 0 {
                 let n = old.min(a[3]);
@@ -1266,7 +1791,10 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         "lstrlenW" | "wcslen" => {
             let mut n = 0;
-            while n < 1 << 20 && p.accessible(a[0] + n * 2, 2, false) && unsafe { ((a[0] + n * 2) as *const u16).read_unaligned() } != 0 {
+            while n < 1 << 20
+                && p.accessible(a[0] + n * 2, 2, false)
+                && unsafe { ((a[0] + n * 2) as *const u16).read_unaligned() } != 0
+            {
                 n += 1;
             }
             Done::Return(n)
@@ -1275,8 +1803,15 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             if !p.accessible(a[0], a[2], false) || !p.accessible(a[1], a[2], false) {
                 return none;
             }
-            let (x, y) = unsafe { (core::slice::from_raw_parts(a[0] as *const u8, a[2] as usize), core::slice::from_raw_parts(a[1] as *const u8, a[2] as usize)) };
-            Done::Return(x.iter().zip(y).find(|(x, y)| x != y).map_or(0, |(x, y)| (*x as i32 - *y as i32) as u32 as u64))
+            let (x, y) = unsafe {
+                (
+                    core::slice::from_raw_parts(a[0] as *const u8, a[2] as usize),
+                    core::slice::from_raw_parts(a[1] as *const u8, a[2] as usize),
+                )
+            };
+            Done::Return(
+                x.iter().zip(y).find(|(x, y)| x != y).map_or(0, |(x, y)| (*x as i32 - *y as i32) as u32 as u64),
+            )
         }
         // LoadLibraryA and GetProcAddress: a module is only a name, a function is a stub
         "LoadLibraryA" | "LoadLibraryW" | "LoadLibraryExW" => {
@@ -1311,16 +1846,22 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             let color = match background {
                 0 => None,
                 1..=31 => Some(system_color(background as u32 - 1)),
-                handle => handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1),
+                handle => {
+                    handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1)
+                }
             };
             p.winx.classes.push((class_name.to_ascii_lowercase(), wndproc, color));
             Done::Return(0xC000 + p.winx.classes.len() as u64 - 1)
         }
         // CreateWindowExW(exstyle, class, title, style, x, y, width, height, parent, menu, instance, parameter)
         "CreateWindowExW" => {
-            let (width, height, parameter) = (p.stack_argument(rsp, 2) as i32, p.stack_argument(rsp, 3) as i32, p.stack_argument(rsp, 7));
+            let (width, height, parameter) =
+                (p.stack_argument(rsp, 2) as i32, p.stack_argument(rsp, 3) as i32, p.stack_argument(rsp, 7));
             if !crate::gui::active() {
-                console::print_for(p.output_terminal, "\nthis Windows program needs the desktop: start it after 'gui'\n");
+                console::print_for(
+                    p.output_terminal,
+                    "\nthis Windows program needs the desktop: start it after 'gui'\n",
+                );
                 p.win_error = 1400;
                 return none;
             }
@@ -1331,7 +1872,18 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                     let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
                     let text = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
                     let control = p.stack_argument(rsp, 5);
-                    let handle = crate::gui::native::add_child(parent, control, match c { "button" if a[3] & 0xF == 2 || a[3] & 0xF == 3 => 3, "button" => 1, "edit" => 2, _ => 0 }, (x, y, width.max(1), height.max(1)), text);
+                    let handle = crate::gui::native::add_child(
+                        parent,
+                        control,
+                        match c {
+                            "button" if a[3] & 0xF == 2 || a[3] & 0xF == 3 => 3,
+                            "button" => 1,
+                            "edit" => 2,
+                            _ => 0,
+                        },
+                        (x, y, width.max(1), height.max(1)),
+                        text,
+                    );
                     if handle == 0 {
                         p.win_error = 1400;
                     }
@@ -1348,7 +1900,11 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             };
             let title = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
             // the size given is the outer one on Windows: a frame and a title bar of about this much
-            let (width, height) = if width == i32::MIN || height == i32::MIN { (640, 480) } else { (width.max(60) - 16, height.max(60) - 39) };
+            let (width, height) = if width == i32::MIN || height == i32::MIN {
+                (640, 480)
+            } else {
+                (width.max(60) - 16, height.max(60) - 39)
+            };
             let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
             let hwnd = WND_BASE + id as u64;
             // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
@@ -1366,9 +1922,20 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
             p.call_chain(rsp, &[(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])], Some(hwnd))
         }
-        "ShowWindow" | "EnableWindow" | "SetWindowPos" | "MoveWindow" | "SetForegroundWindow" | "BringWindowToTop" | "UpdateWindow" | "SetFocus" | "SetActiveWindow"
-        | "SetCapture" | "ReleaseCapture" => Done::Return((name != "ShowWindow" && name != "EnableWindow") as u64),
-        "IsWindow" | "IsWindowVisible" => Done::Return(window_of(a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64),
+        "ShowWindow"
+        | "EnableWindow"
+        | "SetWindowPos"
+        | "MoveWindow"
+        | "SetForegroundWindow"
+        | "BringWindowToTop"
+        | "UpdateWindow"
+        | "SetFocus"
+        | "SetActiveWindow"
+        | "SetCapture"
+        | "ReleaseCapture" => Done::Return((name != "ShowWindow" && name != "EnableWindow") as u64),
+        "IsWindow" | "IsWindowVisible" => {
+            Done::Return(window_of(a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64)
+        }
         "GetFocus" | "GetActiveWindow" | "GetParent" => none,
         "GetDesktopWindow" => Done::Return(1),
         "DestroyWindow" => {
@@ -1420,7 +1987,8 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         "TranslateMessage" => none,
         "DispatchMessageW" => {
-            let (hwnd, message, wparam, lparam) = (p.peek64(a[0]), p.peek32(a[0] + 8), p.peek64(a[0] + 16), p.peek64(a[0] + 24));
+            let (hwnd, message, wparam, lparam) =
+                (p.peek64(a[0]), p.peek32(a[0] + 8), p.peek64(a[0] + 16), p.peek64(a[0] + 24));
             let Some(id) = window_of(hwnd) else { return none };
             let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
             // a timer with a function calls that: function(window, WM_TIMER, id, time)
@@ -1429,7 +1997,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             }
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
         }
-        "SendMessageW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => Done::Return(crate::gui::native::child_message(a[0], a[1] as u32, a[2])),
+        "SendMessageW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => {
+            Done::Return(crate::gui::native::child_message(a[0], a[1] as u32, a[2]))
+        }
         "IsDlgButtonChecked" | "CheckDlgButton" => {
             let handle = window_of(a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]));
             if handle == 0 {
@@ -1442,7 +2012,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             Done::Return(crate::gui::native::child_message(handle, 0xF0, 0))
         }
         "SendMessageW" => {
-            let Some(wndproc) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else { return none };
+            let Some(wndproc) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else {
+                return none;
+            };
             p.call_chain(rsp, &[(wndproc, a)], None)
         }
         "PostMessageW" => {
@@ -1453,11 +2025,15 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "ChainNext" => {
             // the list is on the stack: the stub that called us was entered by `ret` from the function, so the frame is just below
             let at = rsp - 8;
-            let (index, count, fixed, result) = (p.peek64(at + 0x28) + 1, p.peek64(at + 0x30), p.peek64(at + 0x40), p.peek64(at + 0x38));
+            let (index, count, fixed, result) =
+                (p.peek64(at + 0x28) + 1, p.peek64(at + 0x30), p.peek64(at + 0x40), p.peek64(at + 0x38));
             let size = (0x48 + 40 * count).div_ceil(16) * 16;
             if index < count {
                 let entry = at + 0x48 + index * 40;
-                let (function, args) = (p.peek64(entry), [p.peek64(entry + 8), p.peek64(entry + 16), p.peek64(entry + 24), p.peek64(entry + 32)]);
+                let (function, args) = (
+                    p.peek64(entry),
+                    [p.peek64(entry + 8), p.peek64(entry + 16), p.peek64(entry + 24), p.peek64(entry + 32)],
+                );
                 p.store_qword(at + 0x28, index);
                 return Done::Enter(function, at, args);
             }
@@ -1537,7 +2113,11 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             )
         }
         "GetClientRect" | "GetWindowRect" => {
-            let Some((width, height)) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.width, w.height))) else { return none };
+            let Some((width, height)) =
+                window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.width, w.height)))
+            else {
+                return none;
+            };
             if !p.accessible(a[1], 16, true) {
                 return none;
             }
@@ -1547,7 +2127,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             }
             Done::Return(1)
         }
-        "AdjustWindowRect" | "AdjustWindowRectEx" | "ClientToScreen" | "ScreenToClient" | "SetCursor" => Done::Return(1),
+        "AdjustWindowRect" | "AdjustWindowRectEx" | "ClientToScreen" | "ScreenToClient" | "SetCursor" => {
+            Done::Return(1)
+        }
         "GetCursorPos" => {
             if p.accessible(a[0], 8, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 8) }
@@ -1594,14 +2176,21 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "TextOutW" | "TextOutA" => {
             // TextOut(context, x, y, text, length)
             let length = p.stack_argument(rsp, 0) as i32;
-            let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[3], length, name == "TextOutW")) else { return none };
+            let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[3], length, name == "TextOutW")) else {
+                return none;
+            };
             crate::gui::native::with(id, |w| w.text(a[1] as i32, a[2] as i32, text.chars()));
             Done::Return(1)
         }
         "SetTextColor" | "SetBkColor" => {
             let Some(id) = context_of(a[0]) else { return none };
             let new = rgb(a[1] as u32);
-            let old = crate::gui::native::with(id, |w| core::mem::replace(if name == "SetTextColor" { &mut w.context.text } else { &mut w.context.background }, new));
+            let old = crate::gui::native::with(id, |w| {
+                core::mem::replace(
+                    if name == "SetTextColor" { &mut w.context.text } else { &mut w.context.background },
+                    new,
+                )
+            });
             Done::Return(old.map_or(0, rgb) as u64)
         }
         "SetBkMode" => {
@@ -1612,10 +2201,17 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         // FillRect(context, &rect, brush): the brush is a handle, or a system color index plus 1
         "FillRect" => {
             let Some(id) = context_of(a[0]) else { return none };
-            let rect = [p.peek32(a[1]) as i32, p.peek32(a[1] + 4) as i32, p.peek32(a[1] + 8) as i32, p.peek32(a[1] + 12) as i32];
+            let rect = [
+                p.peek32(a[1]) as i32,
+                p.peek32(a[1] + 4) as i32,
+                p.peek32(a[1] + 8) as i32,
+                p.peek32(a[1] + 12) as i32,
+            ];
             let color = match a[2] {
                 1..=31 => Some(system_color(a[2] as u32 - 1)),
-                handle => handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1),
+                handle => {
+                    handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1)
+                }
             };
             if let Some(color) = color {
                 crate::gui::native::with(id, |w| w.fill(rect[0], rect[1], rect[2], rect[3], color));
@@ -1642,7 +2238,8 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         "MoveToEx" => {
             let Some(id) = context_of(a[0]) else { return none };
-            let old = crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.at, (a[1] as i32, a[2] as i32)));
+            let old =
+                crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.at, (a[1] as i32, a[2] as i32)));
             if let (Some(old), true) = (old, p.accessible(a[3], 8, true)) {
                 unsafe {
                     (a[3] as *mut i32).write_unaligned(old.0);
@@ -1671,10 +2268,21 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "DrawTextW" => {
             let format = p.stack_argument(rsp, 0) as u32;
             let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[1], a[2] as i32, true)) else { return none };
-            let rect = [p.peek32(a[3]) as i32, p.peek32(a[3] + 4) as i32, p.peek32(a[3] + 8) as i32, p.peek32(a[3] + 12) as i32];
+            let rect = [
+                p.peek32(a[3]) as i32,
+                p.peek32(a[3] + 4) as i32,
+                p.peek32(a[3] + 8) as i32,
+                p.peek32(a[3] + 12) as i32,
+            ];
             let line: String = text.chars().take_while(|&c| c != '\n' && c != '\r').collect();
             let columns = crate::gui::native::columns(line.chars());
-            let x = if format & 1 != 0 { rect[0] + (rect[2] - rect[0] - columns * 8) / 2 } else if format & 2 != 0 { rect[2] - columns * 8 } else { rect[0] };
+            let x = if format & 1 != 0 {
+                rect[0] + (rect[2] - rect[0] - columns * 8) / 2
+            } else if format & 2 != 0 {
+                rect[2] - columns * 8
+            } else {
+                rect[0]
+            };
             let y = if format & 4 != 0 { rect[1] + (rect[3] - rect[1] - 16) / 2 } else { rect[1] };
             crate::gui::native::with(id, |w| w.text(x, y, line.chars()));
             Done::Return(16)
@@ -1771,7 +2379,13 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "FreeLibrary" => Done::Return(1),
         // RegOpenKeyEx(key, subkey, options, access, &result)
         "RegOpenKeyExW" | "RegOpenKeyExA" => {
-            let sub = if a[1] == 0 { Some(String::new()) } else if name == "RegOpenKeyExA" { p.path(a[1]) } else { p.wide(a[1], 512) };
+            let sub = if a[1] == 0 {
+                Some(String::new())
+            } else if name == "RegOpenKeyExA" {
+                p.path(a[1])
+            } else {
+                p.wide(a[1], 512)
+            };
             let result = p.stack_argument(rsp, 0);
             let Some(sub) = sub else { return Done::Return(87) };
             match p.registry_key(a[0], &sub) {
@@ -1786,13 +2400,24 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "RegCloseKey" => Done::Return(0),
         // RegQueryValueEx(key, name, reserved, &type, data, &size)
         "RegQueryValueExW" | "RegQueryValueExA" => {
-            let value_name = if a[1] == 0 { Some(String::new()) } else if name == "RegQueryValueExA" { p.path(a[1]) } else { p.wide(a[1], 512) };
+            let value_name = if a[1] == 0 {
+                Some(String::new())
+            } else if name == "RegQueryValueExA" {
+                p.path(a[1])
+            } else {
+                p.wide(a[1], 512)
+            };
             let (data_at, size_at) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1));
             let Some(value_name) = value_name else { return Done::Return(87) };
-            let Some(&(hive, key)) = a[0].checked_sub(REG_BASE).and_then(|n| p.winx.keys.get(n as usize)) else { return Done::Return(6) };
-            let found = crate::registry::Hive::new(&p.winx.hives[hive].1).and_then(|h| h.values(key).into_iter().find(|v| v.name.eq_ignore_ascii_case(&value_name)));
+            let Some(&(hive, key)) = a[0].checked_sub(REG_BASE).and_then(|n| p.winx.keys.get(n as usize)) else {
+                return Done::Return(6);
+            };
+            let found = crate::registry::Hive::new(&p.winx.hives[hive].1)
+                .and_then(|h| h.values(key).into_iter().find(|v| v.name.eq_ignore_ascii_case(&value_name)));
             match found {
-                Some(v) => Done::Return(p.registry_answer(v.kind, v.data, name == "RegQueryValueExA", a[3], data_at, size_at)),
+                Some(v) => {
+                    Done::Return(p.registry_answer(v.kind, v.data, name == "RegQueryValueExA", a[3], data_at, size_at))
+                }
                 None => {
                     p.store_dword(a[3], 0);
                     Done::Return(2)
@@ -1803,10 +2428,12 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "RegGetValueW" => {
             let sub = if a[1] == 0 { Some(String::new()) } else { p.wide(a[1], 512) };
             let value_name = if a[2] == 0 { Some(String::new()) } else { p.wide(a[2], 512) };
-            let (type_at, data_at, size_at) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1), p.stack_argument(rsp, 2));
+            let (type_at, data_at, size_at) =
+                (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1), p.stack_argument(rsp, 2));
             let (Some(sub), Some(value_name)) = (sub, value_name) else { return Done::Return(87) };
             let Some((hive, key)) = p.registry_key(a[0], &sub) else { return Done::Return(2) };
-            let found = crate::registry::Hive::new(&p.winx.hives[hive].1).and_then(|h| h.values(key).into_iter().find(|v| v.name.eq_ignore_ascii_case(&value_name)));
+            let found = crate::registry::Hive::new(&p.winx.hives[hive].1)
+                .and_then(|h| h.values(key).into_iter().find(|v| v.name.eq_ignore_ascii_case(&value_name)));
             match found {
                 Some(v) => Done::Return(p.registry_answer(v.kind, v.data, false, type_at, data_at, size_at)),
                 None => Done::Return(2),
@@ -1814,8 +2441,11 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // RegEnumKeyExW(key, index, &name, &name length, reserved, class, class length, time)
         "RegEnumKeyExW" => {
-            let Some(&(hive, key)) = a[0].checked_sub(REG_BASE).and_then(|n| p.winx.keys.get(n as usize)) else { return Done::Return(6) };
-            let subkey = crate::registry::Hive::new(&p.winx.hives[hive].1).and_then(|h| h.subkeys(key).into_iter().nth(a[1] as usize));
+            let Some(&(hive, key)) = a[0].checked_sub(REG_BASE).and_then(|n| p.winx.keys.get(n as usize)) else {
+                return Done::Return(6);
+            };
+            let subkey = crate::registry::Hive::new(&p.winx.hives[hive].1)
+                .and_then(|h| h.subkeys(key).into_iter().nth(a[1] as usize));
             let Some((entry, _)) = subkey else { return Done::Return(259) };
             if !p.accessible(a[3], 4, true) {
                 return Done::Return(87);
@@ -1831,9 +2461,13 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         // RegEnumValueW(key, index, &name, &name length, reserved, &type, data, &data length)
         "RegEnumValueW" => {
-            let (type_at, data_at, size_at) = (p.stack_argument(rsp, 1), p.stack_argument(rsp, 2), p.stack_argument(rsp, 3));
-            let Some(&(hive, key)) = a[0].checked_sub(REG_BASE).and_then(|n| p.winx.keys.get(n as usize)) else { return Done::Return(6) };
-            let value = crate::registry::Hive::new(&p.winx.hives[hive].1).and_then(|h| h.values(key).into_iter().nth(a[1] as usize));
+            let (type_at, data_at, size_at) =
+                (p.stack_argument(rsp, 1), p.stack_argument(rsp, 2), p.stack_argument(rsp, 3));
+            let Some(&(hive, key)) = a[0].checked_sub(REG_BASE).and_then(|n| p.winx.keys.get(n as usize)) else {
+                return Done::Return(6);
+            };
+            let value = crate::registry::Hive::new(&p.winx.hives[hive].1)
+                .and_then(|h| h.values(key).into_iter().nth(a[1] as usize));
             let Some(v) = value else { return Done::Return(259) };
             if !p.accessible(a[3], 4, true) {
                 return Done::Return(87);
@@ -1877,7 +2511,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             let text = if units < 0 {
                 p.wide(a[2], 1 << 16)
             } else if p.accessible(a[2], units as u64 * 2, false) {
-                Some(String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[2] as *const u16, units as usize) }))
+                Some(String::from_utf16_lossy(unsafe {
+                    core::slice::from_raw_parts(a[2] as *const u16, units as usize)
+                }))
             } else {
                 None
             };
@@ -1911,7 +2547,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             if !p.accessible(a[2], length, false) {
                 return none;
             }
-            let text = String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(a[2] as *const u8, length as usize) }).into_owned();
+            let text =
+                String::from_utf8_lossy(unsafe { core::slice::from_raw_parts(a[2] as *const u8, length as usize) })
+                    .into_owned();
             let units: Vec<u16> = text.encode_utf16().collect();
             if capacity == 0 {
                 return Done::Return(units.len() as u64);
@@ -1932,9 +2570,23 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             p.winx.fls += 1;
             Done::Return(p.winx.fls)
         }
-        "FlsFree" | "FlsSetValue" | "CreateMutexA" | "ReleaseMutex" | "SetFileInformationByHandle" | "SetFileTime" | "SetConsoleCtrlHandler" => Done::Return(1),
-        "FlsGetValue" | "IsThreadAFiber" | "IsDebuggerPresent" | "SetUnhandledExceptionFilter" | "RtlCaptureContext" | "RtlLookupFunctionEntry" | "RtlVirtualUnwind" | "FormatMessageW"
-        | "GetEnvironmentVariableW" | "GetProcessAffinityMask" => none,
+        "FlsFree"
+        | "FlsSetValue"
+        | "CreateMutexA"
+        | "ReleaseMutex"
+        | "SetFileInformationByHandle"
+        | "SetFileTime"
+        | "SetConsoleCtrlHandler" => Done::Return(1),
+        "FlsGetValue"
+        | "IsThreadAFiber"
+        | "IsDebuggerPresent"
+        | "SetUnhandledExceptionFilter"
+        | "RtlCaptureContext"
+        | "RtlLookupFunctionEntry"
+        | "RtlVirtualUnwind"
+        | "FormatMessageW"
+        | "GetEnvironmentVariableW"
+        | "GetProcessAffinityMask" => none,
         "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
         // a thread handle is the address of the word that becomes 0 when the thread ends; other objects are always signalled
         "WaitForSingleObject" | "WaitForSingleObjectEx" => {
@@ -1963,7 +2615,13 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
                 return none;
             }
             let deadline = if a[3] & 0xFFFF_FFFF == 0xFFFF_FFFF { None } else { deadline_in(a[3] & 0xFFFF_FFFF) };
-            let equal = |p: &mut Process| p.accessible(a[0], size, false) && unsafe { core::slice::from_raw_parts(a[0] as *const u8, size as usize) == core::slice::from_raw_parts(a[1] as *const u8, size as usize) };
+            let equal = |p: &mut Process| {
+                p.accessible(a[0], size, false)
+                    && unsafe {
+                        core::slice::from_raw_parts(a[0] as *const u8, size as usize)
+                            == core::slice::from_raw_parts(a[1] as *const u8, size as usize)
+                    }
+            };
             if size == 4 && a[0] % 4 == 0 {
                 let expected = unsafe { (a[1] as *const u32).read_unaligned() } as u64;
                 if p.futex_wait_until(a[0], expected, deadline) == ETIMEDOUT {
@@ -2000,7 +2658,12 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
             p.srw_release(a[0]);
             none
         }
-        "TryAcquireSRWLockExclusive" | "TryAcquireSRWLockShared" => Done::Return((p.accessible(a[0], 8, true) && unsafe { (&*(a[0] as *const AtomicU64)).compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok() }) as u64),
+        "TryAcquireSRWLockExclusive" | "TryAcquireSRWLockShared" => Done::Return(
+            (p.accessible(a[0], 8, true)
+                && unsafe {
+                    (&*(a[0] as *const AtomicU64)).compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok()
+                }) as u64,
+        ),
         // SleepConditionVariableSRW(condition, lock, milliseconds, flags)
         "SleepConditionVariableSRW" => {
             if !p.accessible(a[0], 4, true) {
@@ -2050,7 +2713,10 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         }
         "ExitThread" => Done::ThreadExit(a[0] as i32),
         // CreateThread(attributes, stack size, function, parameter, flags, &id)
-        "CreateThread" => { let id_address = p.stack_argument(rsp, 1); Done::Return(p.create_thread(a[1], a[2], a[3], id_address)) },
+        "CreateThread" => {
+            let id_address = p.stack_argument(rsp, 1);
+            Done::Return(p.create_thread(a[1], a[2], a[3], id_address))
+        }
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 16) }
@@ -2079,8 +2745,20 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         "__p___argv" => Done::Return(SCRATCH + 8),
         "_get_initial_narrow_environment" => Done::Return(SCRATCH + 0x10),
         "__C_specific_handler" | "__CxxFrameHandler3" => Done::Return(1),
-        "_set_app_type" | "_seh_filter_exe" | "_configure_narrow_argv" | "_initialize_narrow_environment" | "_cexit" | "_c_exit" | "_register_thread_local_exe_atexit_callback"
-        | "_register_onexit_function" | "_initialize_onexit_table" | "_crt_atexit" | "__setusermatherr" | "_set_fmode" | "_configthreadlocale" | "_set_new_mode" => none,
+        "_set_app_type"
+        | "_seh_filter_exe"
+        | "_configure_narrow_argv"
+        | "_initialize_narrow_environment"
+        | "_cexit"
+        | "_c_exit"
+        | "_register_thread_local_exe_atexit_callback"
+        | "_register_onexit_function"
+        | "_initialize_onexit_table"
+        | "_crt_atexit"
+        | "__setusermatherr"
+        | "_set_fmode"
+        | "_configthreadlocale"
+        | "_set_new_mode" => none,
         _ => {
             console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} has no code\n"));
             Done::Exit(127)
