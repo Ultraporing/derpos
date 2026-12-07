@@ -1,0 +1,97 @@
+//! parse
+
+use super::*;
+
+/// The numbers N of every "vector 0x..: N interrupts".
+pub fn vector_counts(text: &str) -> Vec<u64> {
+    let mut out = Vec::new();
+    for (i, _) in text.match_indices("vector 0x") {
+        let rest = &text[i + 9..];
+        let hex = rest
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            .count();
+        if hex == 0 || !rest[hex..].starts_with(": ") {
+            continue;
+        }
+        let r2 = &rest[hex + 2..];
+        let digits: String = r2.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() && r2[digits.len()..].starts_with(" interrupts") {
+            if let Ok(n) = digits.parse() {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+/// "YYYY-MM-DD HH:MM:SS UTC" -> seconds since the epoch.
+pub fn find_utc(text: &str) -> Option<f64> {
+    for (i, _) in text.match_indices(" UTC") {
+        if i < 19 || !text.is_char_boundary(i - 19) {
+            continue;
+        }
+        let t = &text[i - 19..i];
+        let b = t.as_bytes();
+        let shape = b"dddd-dd-dd dd:dd:dd";
+        if b.len() == 19
+            && b.iter()
+                .zip(shape)
+                .all(|(c, s)| if *s == b'd' { c.is_ascii_digit() } else { c == s })
+        {
+            let n = |a: usize, z: usize| t[a..z].parse::<i64>().unwrap();
+            return Some(timegm(n(0, 4), n(5, 7), n(8, 10), n(11, 13), n(14, 16), n(17, 19)));
+        }
+    }
+    None
+}
+
+/// The bytes of the hexdump lines of `peek`.
+pub fn hexbytes(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in text.split('\n') {
+        let b = line.as_bytes();
+        if b.len() >= 10 && b[..8].iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) && &b[8..10] == b"  " {
+            let part: String = line.chars().skip(10).take(48).filter(|c| *c != ' ').collect();
+            let hb = part.as_bytes();
+            let mut i = 0;
+            while i + 1 < hb.len() {
+                if let Ok(v) = u8::from_str_radix(&part[i..i + 2], 16) {
+                    out.push(v);
+                }
+                i += 2;
+            }
+        }
+    }
+    out
+}
+
+/// (frequency, seconds, peak) of what was recorded, or None.
+pub fn measure(path: &Path) -> Option<(f64, f64, i32)> {
+    let d = fs::read(path).ok()?;
+    if d.len() < 44 {
+        return None;
+    }
+    let rate = u32_at(&d, 24) as f64;
+    let n = (d.len() - 44) / 4;
+    let left: Vec<i32> = (0..n)
+        .map(|i| i16::from_le_bytes([d[44 + i * 4], d[45 + i * 4]]) as i32)
+        .collect();
+    let loud: Vec<usize> = left
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.abs() > 200)
+        .map(|(i, _)| i)
+        .collect();
+    if loud.len() < 100 {
+        return None;
+    }
+    let seg = &left[loud[0]..=loud[loud.len() - 1]];
+    let crossings = seg.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count() as f64;
+    let secs = seg.len() as f64 / rate;
+    Some((
+        crossings / 2.0 / secs,
+        secs,
+        left.iter().map(|v| v.abs()).max().unwrap_or(0),
+    ))
+}
