@@ -172,7 +172,7 @@ impl Desktop<'_> {
         if self.login.is_some() {
             return; // the login screen takes the keyboard only
         }
-        self.confine();
+        self.confine(left && !was_down);
         let bar_y = self.canvas.height - TASKBAR;
         self.start.hover(bar_y, self.x, self.y);
         if left && !was_down {

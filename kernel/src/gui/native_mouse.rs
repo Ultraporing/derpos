@@ -58,14 +58,22 @@ impl Desktop<'_> {
     }
 
     /// Keeps the pointer inside a window that asked for it. The start menu key, closing the window and the end of
-    /// the program release it.
-    pub(super) fn confine(&mut self) {
-        let Some(id) = self.mouse_window() else { return };
-        if native::with(id, |w| w.clip) != Some(true) {
+    /// the program release it; once released, it is held again only after a click into the window, so that the
+    /// title bar and the rest of the desktop stay within reach.
+    pub(super) fn confine(&mut self, click: bool) {
+        let wanted = self.mouse_window().filter(|&id| native::with(id, |w| w.clip) == Some(true));
+        let Some(id) = wanted else {
+            if let Some((_, holding)) = &mut self.grip {
+                *holding = false;
+            }
+            return;
+        };
+        let Some(area) = self.windows.last().map(|w| w.content()) else { return };
+        let inside = area.contains(self.x, self.y);
+        if self.grip == Some((id, false)) && !(click && inside) {
             return;
         }
-        let Some(window) = self.windows.last() else { return };
-        let area = window.content();
+        self.grip = Some((id, true));
         self.x = self.x.clamp(area.x, area.x + area.w.max(1) - 1);
         self.y = self.y.clamp(area.y, area.y + area.h.max(1) - 1);
     }

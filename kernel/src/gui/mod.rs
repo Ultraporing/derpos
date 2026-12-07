@@ -63,9 +63,10 @@ struct Desktop<'a> {
     runtime: &'a efi::RuntimeServices,
     job: Option<task::Handle>, // the running command
     running: bool,
-    windows: Vec<Window>, // back to front; the last one has the keyboard
-    hidden: Vec<Window>,  // minimised
-    scrolling: bool,      // a terminal's scroll bar is being dragged
+    windows: Vec<Window>,      // back to front; the last one has the keyboard
+    hidden: Vec<Window>,       // minimised
+    scrolling: bool,           // a terminal's scroll bar is being dragged
+    grip: Option<(u32, bool)>, // the program window that asked to hold the pointer, and whether it does
     terms: Vec<Term>,
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
@@ -314,6 +315,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 windows: Vec::new(),
                 hidden: Vec::new(),
                 scrolling: false,
+                grip: None,
                 terms: alloc::vec![Term::new()],
                 out: 0,
                 browser: Browser::new(),
