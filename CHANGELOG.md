@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- FAT32: reading inside big files is about 100 times faster (each seek re-read the table sector for every link); Doom loads in about 2 s instead of 30 s in QEMU.
 - Renaming on FAT32 only changes the directory entry (it copied the whole file; a 12 MB file took very long).
 - Windows programs may import up to 16384 functions (was 256) and DLLs may export 65536 (was 4096).
 - Security: `fetch` no longer follows a redirect from HTTPS to unencrypted HTTP.
