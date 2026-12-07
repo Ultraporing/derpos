@@ -78,7 +78,11 @@ pub fn wait_for(key: usize, timeout_ms: u64, interrupt: bool, mut done: impl FnM
 pub fn report() -> alloc::vec::Vec<alloc::string::String> {
     let mut lines = alloc::vec::Vec::new();
     for n in 0..COUNT.min(NEXT.load(Ordering::Relaxed)) {
-        lines.push(alloc::format!("vector {:#04x}: {} interrupts", FIRST as usize + n, COUNTS[n].load(Ordering::Relaxed)));
+        lines.push(alloc::format!(
+            "vector {:#04x}: {} interrupts",
+            FIRST as usize + n,
+            COUNTS[n].load(Ordering::Relaxed)
+        ));
     }
     lines.push(alloc::format!("spurious: {}", SPURIOUS.load(Ordering::Relaxed)));
     lines

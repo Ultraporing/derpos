@@ -175,7 +175,9 @@ impl Desktop<'_> {
             App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
             App::Files => "Files",
             App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
-            App::Native(id) => return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone()),
+            App::Native(id) => {
+                return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone());
+            }
         })
     }
 
@@ -271,7 +273,9 @@ impl Desktop<'_> {
         let content = window.content();
         match window.app {
             App::Terminal(n) => self.type_in_terminal(n, c),
-            App::Files if self.browser.is_renaming() && !self.running => self.browser.key(unsafe { &mut *self.files }, c),
+            App::Files if self.browser.is_renaming() && !self.running => {
+                self.browser.key(unsafe { &mut *self.files }, c)
+            }
             App::Files if c == '\x08' && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
             App::Viewer => {
@@ -311,10 +315,15 @@ impl Desktop<'_> {
     /// A program opened in the file browser runs in the topmost terminal, as if its path was typed after `run`.
     fn launch_program(&mut self) {
         let Some(path) = self.browser.launch.take() else { return };
-        let terminal = self.windows.iter().rev().find_map(|w| if let App::Terminal(n) = w.app { Some(n) } else { None });
+        let terminal =
+            self.windows.iter().rev().find_map(|w| if let App::Terminal(n) = w.app { Some(n) } else { None });
         if let Some(n) = terminal {
-            for c in alloc::format!("run \"{path}\"
-").chars() {
+            for c in alloc::format!(
+                "run \"{path}\"
+"
+            )
+            .chars()
+            {
                 self.type_in_terminal(n, c);
             }
         }
@@ -328,7 +337,12 @@ impl Desktop<'_> {
             App::Native(id) => natives.iter().any(|n| n.0 == id),
             _ => true,
         });
-        let new: Vec<u32> = self.natives.iter().map(|n| n.0).filter(|&id| !self.windows.iter().any(|w| w.app == App::Native(id))).collect();
+        let new: Vec<u32> = self
+            .natives
+            .iter()
+            .map(|n| n.0)
+            .filter(|&id| !self.windows.iter().any(|w| w.app == App::Native(id)))
+            .collect();
         for id in new {
             self.open(App::Native(id));
         }
@@ -337,7 +351,9 @@ impl Desktop<'_> {
     /// The pointer in a program's window: client coordinates for its messages.
     fn native_point(&self, window: &Window) -> Option<u64> {
         let content = window.content();
-        content.contains(self.x, self.y).then(|| ((self.y - content.y) as u64 & 0xFFFF) << 16 | (self.x - content.x) as u64 & 0xFFFF)
+        content
+            .contains(self.x, self.y)
+            .then(|| ((self.y - content.y) as u64 & 0xFFFF) << 16 | (self.x - content.x) as u64 & 0xFFFF)
     }
 
     fn menu_button(&self) -> Rect {
@@ -503,8 +519,10 @@ impl Desktop<'_> {
         if self.sizing {
             let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);
             if let Some(window) = self.windows.last_mut() {
-                window.frame.w = (self.x - window.frame.x + 8).clamp(300.min(screen_w), (screen_w - window.frame.x).max(300.min(screen_w)));
-                window.frame.h = (self.y - window.frame.y + 8).clamp(180.min(screen_h), (screen_h - window.frame.y).max(180.min(screen_h)));
+                window.frame.w = (self.x - window.frame.x + 8)
+                    .clamp(300.min(screen_w), (screen_w - window.frame.x).max(300.min(screen_w)));
+                window.frame.h = (self.y - window.frame.y + 8)
+                    .clamp(180.min(screen_h), (screen_h - window.frame.y).max(180.min(screen_h)));
             }
         }
         if let (Some((ox, oy)), Some(window)) = (self.drag, self.windows.last_mut()) {
@@ -641,7 +659,10 @@ impl Desktop<'_> {
                 last_input = now;
             }
             // output of a running command redraws at most 20 times a second
-            let redraw = input || finished || native_changed || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
+            let redraw = input
+                || finished
+                || native_changed
+                || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
             if redraw || now / cpu::TIMER_HZ != second {
                 second = now / cpu::TIMER_HZ;
                 last_render = now;

@@ -137,7 +137,14 @@ pub fn for_each(mut visit: impl FnMut(Function)) {
 pub fn list() {
     for_each(|f| {
         let id = f.read(0);
-        println!("{}:{}.{}  {:x}:{:x}  class {:x}", f.0 >> 16 & 0xFF, f.0 >> 11 & 31, f.0 >> 8 & 7,
-                 id & 0xFFFF, id >> 16, f.class());
+        println!(
+            "{}:{}.{}  {:x}:{:x}  class {:x}",
+            f.0 >> 16 & 0xFF,
+            f.0 >> 11 & 31,
+            f.0 >> 8 & 7,
+            id & 0xFFFF,
+            id >> 16,
+            f.class()
+        );
     });
 }

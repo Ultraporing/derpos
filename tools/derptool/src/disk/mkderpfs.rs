@@ -98,7 +98,8 @@ struct Image {
 
 impl Image {
     fn open(path: &str, part: u64, write: bool) -> R<Image> {
-        let mut f = io(std::fs::OpenOptions::new().read(true).write(write).open(path)).map_err(|e| format!("{path}: {e}"))?;
+        let mut f =
+            io(std::fs::OpenOptions::new().read(true).write(write).open(path)).map_err(|e| format!("{path}: {e}"))?;
         io(f.seek(SeekFrom::Start(512)))?;
         let mut hdr = [0u8; 92];
         let n = io(f.read(&mut hdr))?;
@@ -492,7 +493,17 @@ impl Fs {
         Ok((raw, r.2))
     }
 
-    fn walk(&mut self, blk: u64, gen_: u64, level: u8, lo: Bound, hi: Bound, depth: u32, out: &mut Vec<Item>, visit: &mut dyn FnMut(u64, u8)) -> R<()> {
+    fn walk(
+        &mut self,
+        blk: u64,
+        gen_: u64,
+        level: u8,
+        lo: Bound,
+        hi: Bound,
+        depth: u32,
+        out: &mut Vec<Item>,
+        visit: &mut dyn FnMut(u64, u8),
+    ) -> R<()> {
         let (raw, n) = self.node(blk, gen_, level)?;
         let n = n as usize;
         if gen_ > self.sb.gen_ {
@@ -530,8 +541,9 @@ impl Fs {
         if !(1..=MAX_PTRS).contains(&n) {
             return Err(format!("node {blk}: {n} entries"));
         }
-        let ents: Vec<(u64, u64, u64, u64)> =
-            (0..n).map(|i| (g64(&raw, 32 + i * 32), g64(&raw, 40 + i * 32), g64(&raw, 48 + i * 32), g64(&raw, 56 + i * 32))).collect();
+        let ents: Vec<(u64, u64, u64, u64)> = (0..n)
+            .map(|i| (g64(&raw, 32 + i * 32), g64(&raw, 40 + i * 32), g64(&raw, 48 + i * 32), g64(&raw, 56 + i * 32)))
+            .collect();
         for (i, &(o, x, child, cgen)) in ents.iter().enumerate() {
             let k = (o, x);
             if i > 0 && k <= (ents[i - 1].0, ents[i - 1].1) {
@@ -571,7 +583,13 @@ impl Fs {
                     }
                     let n = v[9] as usize;
                     let name = v[10..(10 + n).min(v.len())].to_vec();
-                    t.dirents.entry(o).or_default().push(Dent { name, child: g64(&v, 0), kind: v[8], off, exact: v.len() == 10 + n });
+                    t.dirents.entry(o).or_default().push(Dent {
+                        name,
+                        child: g64(&v, 0),
+                        kind: v[8],
+                        off,
+                        exact: v.len() == 10 + n,
+                    });
                 }
                 INLINE | EXTENT => t.data.entry(o).or_default().push((ty, off, v)),
                 _ => {}
@@ -580,7 +598,12 @@ impl Fs {
         Ok(t)
     }
 
-    fn content(&mut self, oid: u64, size: u64, data: &BTreeMap<u64, Vec<(u64, u64, Vec<u8>)>>) -> R<(Vec<u8>, Vec<u64>)> {
+    fn content(
+        &mut self,
+        oid: u64,
+        size: u64,
+        data: &BTreeMap<u64, Vec<(u64, u64, Vec<u8>)>>,
+    ) -> R<(Vec<u8>, Vec<u64>)> {
         let size = size as usize;
         let mut buf = vec![0u8; size.div_ceil(BS) * BS];
         let mut blocks = Vec::new();
@@ -638,7 +661,9 @@ fn cmd_ls(fs: &mut Fs, path: &str) -> R<()> {
     let (oid, t) = fs.lookup(path)?;
     fn rec(t: &Tables, o: u64, prefix: &str) {
         let mut ents: Vec<&Dent> = t.dirents.get(&o).map(|v| v.iter().collect()).unwrap_or_default();
-        ents.sort_by(|a, b| (&a.name, a.child, a.kind, a.off, a.exact).cmp(&(&b.name, b.child, b.kind, b.off, b.exact)));
+        ents.sort_by(|a, b| {
+            (&a.name, a.child, a.kind, a.off, a.exact).cmp(&(&b.name, b.child, b.kind, b.off, b.exact))
+        });
         for d in ents {
             let nm = format!("{prefix}/{}", String::from_utf8_lossy(&d.name));
             if d.kind == 2 {
@@ -802,7 +827,8 @@ fn check_state(fs: &mut Fs, sb: &Sb) -> R<(Vec<String>, Stats)> {
         errors.push("bitmap summary checksum mismatch".into());
     }
     used.extend(owner.keys());
-    let marked: BTreeSet<u64> = (0..bits.len() as u64 * 8).filter(|&i| bits[i as usize / 8] >> (i % 8) & 1 != 0).collect();
+    let marked: BTreeSet<u64> =
+        (0..bits.len() as u64 * 8).filter(|&i| bits[i as usize / 8] >> (i % 8) & 1 != 0).collect();
     if marked != used {
         let extra: Vec<u64> = marked.difference(&used).copied().collect();
         let missing: Vec<u64> = used.difference(&marked).copied().collect();

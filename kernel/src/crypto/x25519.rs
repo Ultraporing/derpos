@@ -63,7 +63,13 @@ fn fe_mul(a: &Fe, b: &Fe) -> Fe {
 fn fe_from_bytes(bytes: &[u8; 32]) -> Fe {
     let word = |i: usize| u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap());
     let (w0, w1, w2, w3) = (word(0), word(1), word(2), word(3) & 0x7FFF_FFFF_FFFF_FFFF);
-    [w0 & MASK51, (w0 >> 51 | w1 << 13) & MASK51, (w1 >> 38 | w2 << 26) & MASK51, (w2 >> 25 | w3 << 39) & MASK51, (w3 >> 12) & MASK51]
+    [
+        w0 & MASK51,
+        (w0 >> 51 | w1 << 13) & MASK51,
+        (w1 >> 38 | w2 << 26) & MASK51,
+        (w2 >> 25 | w3 << 39) & MASK51,
+        (w3 >> 12) & MASK51,
+    ]
 }
 
 fn fe_to_bytes(a: &Fe) -> [u8; 32] {
@@ -152,4 +158,3 @@ pub fn x25519_public(secret: &[u8; 32]) -> [u8; 32] {
     base[0] = 9;
     x25519(secret, &base)
 }
-

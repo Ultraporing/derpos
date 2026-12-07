@@ -188,7 +188,8 @@ impl Fs {
 
 pub fn run(args: &[String]) -> R<i32> {
     let path = args.first().ok_or("usage: mkext4 <img>")?;
-    let mut f = io(std::fs::OpenOptions::new().read(true).write(true).open(path)).map_err(|e| format!("{path}: {e}"))?;
+    let mut f =
+        io(std::fs::OpenOptions::new().read(true).write(true).open(path)).map_err(|e| format!("{path}: {e}"))?;
     io(f.seek(SeekFrom::Start((PART_START * SECTOR) as u64)))?;
     let mut probe = [0u8; 4];
     let got = io(f.read(&mut probe))?;

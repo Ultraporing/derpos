@@ -208,10 +208,7 @@ pub fn g_gui_dnd(r: &mut R) {
         ],
     );
     let after = out.rsplit("derp> ls /").next().unwrap_or("");
-    r.check(
-        "desktop file browser: drag and drop moves a file",
-        ok && !after.contains("note.txt"),
-    );
+    r.check("desktop file browser: drag and drop moves a file", ok && !after.contains("note.txt"));
 }
 
 pub fn g_gui_editor(r: &mut R) {

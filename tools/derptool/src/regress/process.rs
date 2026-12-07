@@ -85,10 +85,7 @@ pub fn g_process(r: &mut R) {
         o.all().any(|x| x.contains("bigseek OK")) && o.all().any(|x| x.contains("big.bin: file, 3145731 bytes")),
     );
     r.check("C library style system calls", o[19].contains("libc OK"));
-    r.check(
-        "std program lists a directory",
-        o[21].contains("file 18 HELLO.TXT") && o[21].contains("entries"),
-    );
+    r.check("std program lists a directory", o[21].contains("file 18 HELLO.TXT") && o[21].contains("entries"));
     r.check(
         "std program asks for file sizes",
         o[22].contains("hello.txt is 18 bytes") && o[23].contains("No such file"),
@@ -115,55 +112,26 @@ pub fn g_process(r: &mut R) {
     );
     r.check(
         "signals: handler, default action, handler in a child",
-        has_all(
-            &o[28],
-            &[
-                "signal: handler ran 2 times",
-                "child ended by signal 15",
-                "handler in the child, status 5",
-            ],
-        ),
+        has_all(&o[28], &["signal: handler ran 2 times", "child ended by signal 15", "handler in the child, status 5"]),
     );
-    let bench = o[27]
-        .lines()
-        .filter(|l| l.starts_with("bench:"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let bench = o[27].lines().filter(|l| l.starts_with("bench:")).collect::<Vec<_>>().join("\n");
     r.say(bench);
     r.check("syscall benchmark runs", o[27].contains("bench: open+read"));
-    r.check(
-        "Rust std program with musl",
-        o[20].contains("sum 55") && o[20].contains("[\"musl.elf\", \"a\", \"b\"]"),
-    );
-    r.check(
-        "program copies a file",
-        o[9].contains("copied") && o[10].contains("Hello from FAT32"),
-    );
+    r.check("Rust std program with musl", o[20].contains("sum 55") && o[20].contains("[\"musl.elf\", \"a\", \"b\"]"));
+    r.check("program copies a file", o[9].contains("copied") && o[10].contains("Hello from FAT32"));
     r.check("program reads a file", o[11].contains("Hello from FAT32"));
     r.check("program sees a missing file", o[12].contains("cat failed"));
-    r.check(
-        "program copies in several pieces",
-        o[13].contains("copied") && o[14].contains("memory OK"),
-    );
+    r.check("program copies in several pieces", o[13].contains("copied") && o[14].contains("memory OK"));
     r.check("program cannot write a read-only volume", o[16].contains("copy failed"));
     r.check("user program", o[1].contains("Hello from user mode"));
-    r.check(
-        "user cannot read kernel memory",
-        o[2].contains("exception 14") && !o[2].contains("NOT STOPPED"),
-    );
-    r.check(
-        "user cannot use cli",
-        o[3].contains("exception 13") && !o[3].contains("NOT STOPPED"),
-    );
+    r.check("user cannot read kernel memory", o[2].contains("exception 14") && !o[2].contains("NOT STOPPED"));
+    r.check("user cannot use cli", o[3].contains("exception 13") && !o[3].contains("NOT STOPPED"));
     r.check(
         "system calls refuse bad input",
         o[4].contains("bad pointer refused") && o[4].contains("unknown call refused"),
     );
     r.check("user memory", o[5].contains("memory OK"));
-    r.check(
-        "sleep and exit code",
-        o[6].contains("5 done") && o[6].contains("exit code 7"),
-    );
+    r.check("sleep and exit code", o[6].contains("5 done") && o[6].contains("exit code 7"));
     r.check("system survives", o[7].contains("alive"));
 }
 
@@ -191,10 +159,7 @@ pub fn g_process_bg(r: &mut R) {
         let t = format!("background output: {:?}", &ob.0[..12]);
         r.say(t);
     }
-    r.check(
-        "background: nothing running at first",
-        ob[1].contains("no programs in the background"),
-    );
+    r.check("background: nothing running at first", ob[1].contains("no programs in the background"));
     r.check(
         "background: started, listed, killed",
         has_all(
@@ -210,10 +175,7 @@ pub fn g_process_bg(r: &mut R) {
     );
     r.check(
         "background: its files are served at the prompt",
-        has_all(
-            &bgall,
-            &["[2] started musl.elf", "file 18 HELLO.TXT", "[2] musl.elf finished"],
-        ),
+        has_all(&bgall, &["[2] started musl.elf", "file 18 HELLO.TXT", "[2] musl.elf finished"]),
     );
     let last_nonempty = ob.all().rev().find(|x| !x.is_empty()).cloned().unwrap_or_default();
     r.check(

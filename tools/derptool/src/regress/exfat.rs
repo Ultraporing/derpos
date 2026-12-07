@@ -146,11 +146,7 @@ pub fn exfat_disk_problem(path: &Path) -> Option<String> {
     let bitmap = cluster(2);
     let mut marked = BTreeSet::new();
     for c in 2..clusters + 2 {
-        if bitmap
-            .get((c - 2) / 8)
-            .map(|b| b >> ((c - 2) % 8) & 1 == 1)
-            .unwrap_or(false)
-        {
+        if bitmap.get((c - 2) / 8).map(|b| b >> ((c - 2) % 8) & 1 == 1).unwrap_or(false) {
             marked.insert(c);
         }
     }

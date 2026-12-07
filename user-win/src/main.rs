@@ -16,7 +16,15 @@ unsafe extern "system" {
     fn GetStdHandle(which: u32) -> isize;
     fn WriteFile(handle: isize, buffer: *const u8, count: u32, written: *mut u32, overlapped: *mut u8) -> i32;
     fn ReadFile(handle: isize, buffer: *mut u8, count: u32, read: *mut u32, overlapped: *mut u8) -> i32;
-    fn CreateFileA(name: *const u8, access: u32, share: u32, security: *mut u8, disposition: u32, flags: u32, template: isize) -> isize;
+    fn CreateFileA(
+        name: *const u8,
+        access: u32,
+        share: u32,
+        security: *mut u8,
+        disposition: u32,
+        flags: u32,
+        template: isize,
+    ) -> isize;
     fn CloseHandle(handle: isize) -> i32;
     fn GetFileSize(handle: isize, high: *mut u32) -> u32;
     fn GetCommandLineA() -> *const u8;
@@ -34,13 +42,17 @@ pub extern "C" fn __CxxFrameHandler3() -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memcpy(to: *mut c_void, from: *const c_void, n: usize) -> *mut c_void {
-    unsafe { core::arch::asm!("rep movsb", inout("rcx") n => _, inout("rdi") to => _, inout("rsi") from => _, options(nostack)) };
+    unsafe {
+        core::arch::asm!("rep movsb", inout("rcx") n => _, inout("rdi") to => _, inout("rsi") from => _, options(nostack))
+    };
     to
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn memset(to: *mut c_void, value: i32, n: usize) -> *mut c_void {
-    unsafe { core::arch::asm!("rep stosb", inout("rcx") n => _, inout("rdi") to => _, in("al") value as u8, options(nostack)) };
+    unsafe {
+        core::arch::asm!("rep stosb", inout("rcx") n => _, inout("rdi") to => _, in("al") value as u8, options(nostack))
+    };
     to
 }
 
@@ -70,7 +82,9 @@ pub unsafe extern "C" fn strlen(s: *const core::ffi::c_char) -> usize {
 
 fn out(text: &[u8]) {
     let mut written = 0;
-    unsafe { WriteFile(GetStdHandle(0xFFFF_FFF5), text.as_ptr(), text.len() as u32, &mut written, core::ptr::null_mut()) };
+    unsafe {
+        WriteFile(GetStdHandle(0xFFFF_FFF5), text.as_ptr(), text.len() as u32, &mut written, core::ptr::null_mut())
+    };
 }
 
 fn number(mut n: u32, into: &mut [u8; 12]) -> &[u8] {

@@ -179,21 +179,28 @@ impl Fse {
     }
 }
 
-const LL_DEFAULT: [i16; 36] = [4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1];
-const ML_DEFAULT: [i16; 53] = [1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1];
-const OF_DEFAULT: [i16; 29] = [1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1];
+const LL_DEFAULT: [i16; 36] =
+    [4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1, 1, 1, 1, -1, -1, -1, -1];
+const ML_DEFAULT: [i16; 53] = [
+    1, 4, 3, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1,
+];
+const OF_DEFAULT: [i16; 29] =
+    [1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1];
 
 const LL_BASE: [u32; 36] = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 40, 48, 64, 128, 256, 512, 1024,
+    2048, 4096, 8192, 16384, 32768, 65536,
 ];
-const LL_BITS: [u8; 36] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+const LL_BITS: [u8; 36] =
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 const ML_BASE: [u32; 53] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67,
-    83, 99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539,
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+    33, 34, 35, 37, 39, 41, 43, 47, 51, 59, 67, 83, 99, 131, 259, 515, 1027, 2051, 4099, 8195, 16387, 32771, 65539,
 ];
 const ML_BITS: [u8; 53] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14,
-    15, 16,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2,
+    3, 3, 4, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
 ];
 
 #[derive(Clone, Default)]
@@ -307,7 +314,12 @@ impl Decoder {
             let (size, header) = match format {
                 0 | 2 => ((b0 >> 3) as usize, 1),
                 1 => (((b0 >> 4) as usize) | (*block.get(1).ok_or(BAD)? as usize) << 4, 2),
-                _ => (((b0 >> 4) as usize) | (*block.get(1).ok_or(BAD)? as usize) << 4 | (*block.get(2).ok_or(BAD)? as usize) << 12, 3),
+                _ => (
+                    ((b0 >> 4) as usize)
+                        | (*block.get(1).ok_or(BAD)? as usize) << 4
+                        | (*block.get(2).ok_or(BAD)? as usize) << 12,
+                    3,
+                ),
             };
             if size > MAX_BLOCK {
                 return Err(BAD);
@@ -348,7 +360,11 @@ impl Decoder {
             tree.decode(body, size, &mut out)?;
         } else {
             let jump = body.get(..6).ok_or(BAD)?;
-            let lengths = [u16::from_le_bytes([jump[0], jump[1]]) as usize, u16::from_le_bytes([jump[2], jump[3]]) as usize, u16::from_le_bytes([jump[4], jump[5]]) as usize];
+            let lengths = [
+                u16::from_le_bytes([jump[0], jump[1]]) as usize,
+                u16::from_le_bytes([jump[2], jump[3]]) as usize,
+                u16::from_le_bytes([jump[4], jump[5]]) as usize,
+            ];
             let data = &body[6..];
             let last = data.len().checked_sub(lengths.iter().sum()).ok_or(BAD)?;
             let each = size.div_ceil(4);
@@ -362,7 +378,16 @@ impl Decoder {
         Ok((out, rest))
     }
 
-    fn table(&mut self, which: usize, mode: u8, data: &mut &[u8], max_symbol: usize, max_log: u32, default: &[i16], default_log: u32) -> Result<()> {
+    fn table(
+        &mut self,
+        which: usize,
+        mode: u8,
+        data: &mut &[u8],
+        max_symbol: usize,
+        max_log: u32,
+        default: &[i16],
+        default_log: u32,
+    ) -> Result<()> {
         match mode {
             0 => self.tables[which] = Some(Fse::predefined(default, default_log)?),
             1 => {
@@ -409,7 +434,11 @@ impl Decoder {
         self.table(0, modes >> 6, &mut rest, 35, 9, &LL_DEFAULT, 6)?;
         self.table(1, (modes >> 4) & 3, &mut rest, 31, 8, &OF_DEFAULT, 5)?;
         self.table(2, (modes >> 2) & 3, &mut rest, 52, 9, &ML_DEFAULT, 6)?;
-        let (ll, of, ml) = (self.tables[0].clone().ok_or(BAD)?, self.tables[1].clone().ok_or(BAD)?, self.tables[2].clone().ok_or(BAD)?);
+        let (ll, of, ml) = (
+            self.tables[0].clone().ok_or(BAD)?,
+            self.tables[1].clone().ok_or(BAD)?,
+            self.tables[2].clone().ok_or(BAD)?,
+        );
         let mut stream = Backward::new(rest)?;
         let mut state = [stream.read(ll.log) as usize, stream.read(of.log) as usize, stream.read(ml.log) as usize];
         for i in 0..count {
@@ -501,7 +530,8 @@ pub fn decompress(mut data: &[u8], max_out: usize) -> Result<Vec<u8>> {
             return Err("not zstd data");
         }
         let descriptor = *data.get(4).ok_or(BAD)?;
-        let (single, checksum, dictionary) = (descriptor & 0x20 != 0, descriptor & 4 != 0, [0, 1, 2, 4][(descriptor & 3) as usize]);
+        let (single, checksum, dictionary) =
+            (descriptor & 0x20 != 0, descriptor & 4 != 0, [0, 1, 2, 4][(descriptor & 3) as usize]);
         let content = [if single { 1 } else { 0 }, 2, 4, 8][(descriptor >> 6) as usize];
         if dictionary != 0 {
             return Err("zstd dictionaries are not supported");

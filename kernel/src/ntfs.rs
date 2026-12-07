@@ -102,7 +102,8 @@ fn attr_name(a: &[u8]) -> Result<&[u8]> {
 fn find_in_record<'a>(record: &'a [u8], kind: u32, name: &str, id: Option<u64>) -> Option<&'a [u8]> {
     let mut at = le(record, 0x14, 2).ok()? as usize;
     while let Some(a) = attr_at(record, at) {
-        if le(a, 0, 4) == Ok(kind as u64) && attr_name(a).is_ok_and(|n| utf16_is(n, name))
+        if le(a, 0, 4) == Ok(kind as u64)
+            && attr_name(a).is_ok_and(|n| utf16_is(n, name))
             && id.is_none_or(|id| le(a, 0x0E, 2) == Ok(id))
         {
             return Some(a);
@@ -219,7 +220,10 @@ impl Ntfs {
         const NAME: &str = "NTFS: this file name cannot be created";
         let (parent, name) = path.rsplit_once('/').ok_or(NAME)?;
         let wide = units(name);
-        if name.is_empty() || wide.len() > 255 || name.starts_with('$') || name.ends_with(['.', ' '])
+        if name.is_empty()
+            || wide.len() > 255
+            || name.starts_with('$')
+            || name.ends_with(['.', ' '])
             || name.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c))
         {
             return Err(NAME);
@@ -349,13 +353,19 @@ impl Ntfs {
         } else {
             nonresident_attr(2, &encode_runs(&runs), clusters, allocated, size)
         };
-        let attrs = [resident_attr(AT_STANDARD_INFO, 0, &info, false), resident_attr(AT_FILE_NAME, 1, &key, true), content];
+        let attrs =
+            [resident_attr(AT_STANDARD_INFO, 0, &info, false), resident_attr(AT_FILE_NAME, 1, &key, true), content];
         let mut record = self.new_record(number, sequence, &attrs)?;
         if directory {
             record[0x16] |= 2;
         }
         protect(&mut record)?;
-        updates.push(Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data: record, protect: false });
+        updates.push(Update {
+            runs: self.mft.clone(),
+            offset: number * self.record_size as u64,
+            data: record,
+            protect: false,
+        });
 
         // the directory entry
         let mut entry = alloc::vec![0; align8(16 + key.len())];
@@ -449,18 +459,28 @@ impl Ntfs {
                 d[at..at + width].copy_from_slice(&v.to_le_bytes()[..width]);
                 Ok(())
             };
-            for (at, width) in [(root_at + 4, 4), (root_at + 0x10, 4), (value_at + 20, 4), (value_at + 24, 4), (0x18, 4)] {
+            for (at, width) in
+                [(root_at + 4, 4), (root_at + 0x10, 4), (value_at + 20, 4), (value_at + 24, 4), (0x18, 4)]
+            {
                 drop(&mut drecord, at, width)?;
             }
             protect(&mut drecord)?;
-            updates.push(Update { runs: self.mft.clone(), offset: directory * self.record_size as u64, data: drecord, protect: false });
+            updates.push(Update {
+                runs: self.mft.clone(),
+                offset: directory * self.record_size as u64,
+                data: drecord,
+                protect: false,
+            });
         }
         if let Some(alloc) = self.attr(directory, AT_INDEX_ALLOC, "$I30")? {
             let root = self.attr(directory, AT_INDEX_ROOT, "$I30")?.ok_or(DAMAGED)?;
             let block_size = le(&root.value, 8, 4)?;
             let used = self.attr(directory, AT_BITMAP, "$I30")?.ok_or(DAMAGED)?;
-            if !(512..=65536).contains(&block_size) || !block_size.is_power_of_two() || alloc.resident
-                || alloc.size > 64 << 20 || used.size > 1 << 16
+            if !(512..=65536).contains(&block_size)
+                || !block_size.is_power_of_two()
+                || alloc.resident
+                || alloc.size > 64 << 20
+                || used.size > 1 << 16
             {
                 return Err(DAMAGED);
             }
@@ -505,7 +525,12 @@ impl Ntfs {
         freed[0x16] &= !1; // not in use
         freed[0x12] = 0; // no links
         protect(&mut freed)?;
-        updates.push(Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data: freed, protect: false });
+        updates.push(Update {
+            runs: self.mft.clone(),
+            offset: number * self.record_size as u64,
+            data: freed,
+            protect: false,
+        });
 
         // 3. the record number and the clusters are free again
         let mft_bits = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;
@@ -653,16 +678,15 @@ impl Ntfs {
         let parent = parent.ok_or(DAMAGED)?;
         let directory = parent & REF_MASK;
         let mut directory_record = self.entry_record(parent)?;
-        if directory < mirrored
-            || find_in_record(&directory_record, AT_ATTRIBUTE_LIST, "", None).is_some()
-        {
+        if directory < mirrored || find_in_record(&directory_record, AT_ATTRIBUTE_LIST, "", None).is_some() {
             return Err(HARD);
         }
 
         let mut updates = Vec::new();
         let mut found = 0;
         // entries in the directory's own record
-        let root = find_in_record(&directory_record, AT_INDEX_ROOT, "$I30", None).filter(|a| a[8] == 0).ok_or(DAMAGED)?;
+        let root =
+            find_in_record(&directory_record, AT_INDEX_ROOT, "$I30", None).filter(|a| a[8] == 0).ok_or(DAMAGED)?;
         let node_at = root.as_ptr() as usize - directory_record.as_ptr() as usize + le(root, 0x14, 2)? as usize + 16;
         let mut at = Vec::new();
         Self::matches(directory_record.get(node_at..).ok_or(DAMAGED)?, node_at, number, &mut at)?;
@@ -683,8 +707,11 @@ impl Ntfs {
             let root = self.attr(directory, AT_INDEX_ROOT, "$I30")?.ok_or(DAMAGED)?;
             let block_size = le(&root.value, 8, 4)?;
             let bitmap = self.attr(directory, AT_BITMAP, "$I30")?.ok_or(DAMAGED)?;
-            if !(512..=65536).contains(&block_size) || !block_size.is_power_of_two() || alloc.resident
-                || alloc.size > 64 << 20 || bitmap.size > 1 << 16
+            if !(512..=65536).contains(&block_size)
+                || !block_size.is_power_of_two()
+                || alloc.resident
+                || alloc.size > 64 << 20
+                || bitmap.size > 1 << 16
             {
                 return Err(DAMAGED);
             }
@@ -751,7 +778,12 @@ impl Ntfs {
         }
         put(&mut record, data_at + 0x30, size)?;
         put(&mut record, data_at + 0x38, size)?;
-        updates.push(Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data: record, protect: true });
+        updates.push(Update {
+            runs: self.mft.clone(),
+            offset: number * self.record_size as u64,
+            data: record,
+            protect: true,
+        });
         for update in updates.iter_mut().filter(|u| u.protect) {
             protect(&mut update.data)?;
         }
@@ -761,7 +793,14 @@ impl Ntfs {
 
     /// Writes the new content of a file's unnamed $DATA attribute in place of the old one: the attribute, the record
     /// and the copies of the size in the directory index. Nothing is written yet.
-    fn replace_data(&self, number: u64, record: &[u8], new: Vec<u8>, size: u64, alloc_size: u64) -> Result<Vec<Update>> {
+    fn replace_data(
+        &self,
+        number: u64,
+        record: &[u8],
+        new: Vec<u8>,
+        size: u64,
+        alloc_size: u64,
+    ) -> Result<Vec<Update>> {
         const HARD: &str = "NTFS: this file's size cannot be changed yet";
         let mut updates = self.index_sizes(number, record, size, alloc_size)?;
         let mut record = record.to_vec();
@@ -787,7 +826,12 @@ impl Ntfs {
         for update in updates.iter_mut().filter(|u| u.protect) {
             protect(&mut update.data)?;
         }
-        updates.push(Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data: record, protect: false });
+        updates.push(Update {
+            runs: self.mft.clone(),
+            offset: number * self.record_size as u64,
+            data: record,
+            protect: false,
+        });
         Ok(updates)
     }
 
@@ -805,7 +849,8 @@ impl Ntfs {
             }
             let (s, e) = (at.max(offset), to.min(end));
             if s < e {
-                buf[(s - at) as usize..(e - at) as usize].copy_from_slice(&data[(s - offset) as usize..(e - offset) as usize]);
+                buf[(s - at) as usize..(e - at) as usize]
+                    .copy_from_slice(&data[(s - offset) as usize..(e - offset) as usize]);
             }
             self.write_runs(runs, at, &buf)?;
             at = to;
@@ -858,7 +903,8 @@ impl Ntfs {
                 value.resize(target as usize, 0);
                 let (s, e) = (offset.min(target) as usize, end.min(target) as usize);
                 value[s..e].copy_from_slice(&data[..e - s]);
-                let updates = self.replace_data(number, &record, resident_attr(AT_DATA, 2, &value, false), target, 0)?;
+                let updates =
+                    self.replace_data(number, &record, resident_attr(AT_DATA, 2, &value, false), target, 0)?;
                 for update in updates {
                     self.write_runs(&update.runs, update.offset, &update.data)?;
                 }
@@ -896,7 +942,11 @@ impl Ntfs {
         } else {
             Plan { runs: a.runs.clone(), alloc: allocated, mapping: None, bitmap: None }
         };
-        let updates = if target != a.size || plan.mapping.is_some() { self.resize(number, &record, target, &mut plan)? } else { Vec::new() };
+        let updates = if target != a.size || plan.mapping.is_some() {
+            self.resize(number, &record, target, &mut plan)?
+        } else {
+            Vec::new()
+        };
         if lo < hi {
             if plan.mapping.is_some() {
                 hi = hi.next_multiple_of(self.cluster); // new clusters are filled up with zeros
@@ -920,7 +970,9 @@ impl Ntfs {
     fn allocate_avoiding(&self, mut need: u64, near: u64, avoid: &[(u64, u64)]) -> Result<(Vec<(u64, u64)>, Update)> {
         const ROOM: &str = "NTFS: not enough free space, or too fragmented";
         let bitmap = self.attr(REC_BITMAP, AT_DATA, "")?.ok_or(DAMAGED)?;
-        if bitmap.resident || bitmap.size > 16 << 20 || bitmap.size * 8 < self.clusters
+        if bitmap.resident
+            || bitmap.size > 16 << 20
+            || bitmap.size * 8 < self.clusters
             || bitmap.flags & (COMPRESSED_OR_ENCRYPTED | SPARSE_FLAG) != 0
         {
             return Err("NTFS: cannot use this volume's cluster bitmap");
@@ -1062,7 +1114,10 @@ impl Ntfs {
         if le(&b, 0x16, 2)? & REC_IN_USE == 0 {
             return Err("deleted MFT record");
         }
-        if first < 0x18 || first % 8 != 0 || used > self.record_size || first + 8 > used
+        if first < 0x18
+            || first % 8 != 0
+            || used > self.record_size
+            || first + 8 > used
             || (le(&b, 4, 2)? >= 0x30 && le(&b, 0x2C, 4)? != number & 0xFFFF_FFFF)
         {
             return Err("damaged MFT record");
@@ -1198,7 +1253,9 @@ impl Ntfs {
         let units = if size >= self.cluster { [self.cluster, self.cluster] } else { [512, self.sector_bytes as u64] };
         let mut block = alloc::vec![0; size as usize];
         for unit in units {
-            let Some(offset) = vcn.checked_mul(unit).filter(|o| o.checked_add(size).is_some_and(|end| end <= alloc.size)) else {
+            let Some(offset) =
+                vcn.checked_mul(unit).filter(|o| o.checked_add(size).is_some_and(|end| end <= alloc.size))
+            else {
                 continue;
             };
             self.read_attr(alloc, offset, &mut block)?;
@@ -1218,7 +1275,8 @@ impl Ntfs {
         }
         let alloc = self.attr(directory, AT_INDEX_ALLOC, "$I30")?;
         let block_size = le(&root.value, 8, 4)?;
-        if !(512..=65536).contains(&block_size) || !block_size.is_power_of_two()
+        if !(512..=65536).contains(&block_size)
+            || !block_size.is_power_of_two()
             || alloc.as_ref().is_some_and(|a| a.resident || a.flags & COMPRESSED_OR_ENCRYPTED != 0 || a.size > 64 << 20)
         {
             return Err(BAD);
@@ -1239,8 +1297,8 @@ impl Ntfs {
             }
             let folded = |s: &str| s.chars().flat_map(char::to_uppercase).collect::<String>();
             let wanted = folded(part);
-            reference = self.entries(reference & REF_MASK)?.into_iter()
-                .find(|e| folded(&e.0) == wanted).ok_or("not found")?.1;
+            reference =
+                self.entries(reference & REF_MASK)?.into_iter().find(|e| folded(&e.0) == wanted).ok_or("not found")?.1;
             record = self.entry_record(reference)?;
         }
         Ok((reference & REF_MASK, record))
@@ -1283,16 +1341,22 @@ impl Ntfs {
             if a.resident && a.size >= 12 && self.read_attr(&a, 0, &mut info).is_ok() {
                 clean = info[10] & 1 == 0;
                 if !clean {
-                    println!("NTFS warning: volume is marked dirty (not shut down cleanly or chkdsk pending), contents may be inconsistent");
+                    println!(
+                        "NTFS warning: volume is marked dirty (not shut down cleanly or chkdsk pending), contents may be inconsistent"
+                    );
                 }
             }
         }
         let mut signature = [0u8; 4];
         if let Ok(Some(a)) = self.lookup("/hiberfil.sys").and_then(|(n, _)| self.attr(n, AT_DATA, "")) {
-            if a.size >= 4 && a.flags & COMPRESSED_OR_ENCRYPTED == 0 && self.read_attr(&a, 0, &mut signature).is_ok()
+            if a.size >= 4
+                && a.flags & COMPRESSED_OR_ENCRYPTED == 0
+                && self.read_attr(&a, 0, &mut signature).is_ok()
                 && [b"hibr", b"HIBR", b"wake", b"WAKE"].contains(&&signature)
             {
-                println!("NTFS warning: Windows is hibernated or uses Fast Startup, contents may be stale (shut Windows down fully before relying on them)");
+                println!(
+                    "NTFS warning: Windows is hibernated or uses Fast Startup, contents may be stale (shut Windows down fully before relying on them)"
+                );
                 clean = false;
             }
         }
@@ -1366,7 +1430,7 @@ struct Update {
 /// Where the data of a file goes, and what its change needs besides.
 struct Plan {
     runs: Vec<Run>,
-    alloc: u64, // allocated size in bytes
+    alloc: u64,               // allocated size in bytes
     mapping: Option<Vec<u8>>, // the new mapping pairs array, if the runs changed
     bitmap: Option<Update>,
 }
@@ -1447,7 +1511,8 @@ impl FileSystem for Ntfs {
             if name == "." || (number == REC_ROOT && name.starts_with('$')) {
                 continue;
             }
-            let directory = self.entry_record(reference).and_then(|r| le(&r, 0x16, 2)).is_ok_and(|f| f & REC_IS_DIR != 0);
+            let directory =
+                self.entry_record(reference).and_then(|r| le(&r, 0x16, 2)).is_ok_and(|f| f & REC_IS_DIR != 0);
             let (kind, size) = if directory {
                 (Kind::Directory, 0)
             } else {
@@ -1606,8 +1671,12 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         _ => 0,
     };
     let (total, mft_lcn) = (le(&bs, 0x28, 8)?, le(&bs, 0x30, 8)?);
-    if bs[510..] != [0x55, 0xAA] || ![512, 1024, 2048, 4096].contains(&sector_bytes) || !per_cluster.is_power_of_two()
-        || sector_bytes * per_cluster > 2 << 20 || total == 0 || total >> 48 != 0
+    if bs[510..] != [0x55, 0xAA]
+        || ![512, 1024, 2048, 4096].contains(&sector_bytes)
+        || !per_cluster.is_power_of_two()
+        || sector_bytes * per_cluster > 2 << 20
+        || total == 0
+        || total >> 48 != 0
     {
         return Err(BOOT);
     }

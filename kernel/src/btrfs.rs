@@ -113,7 +113,11 @@ impl Btrfs {
     /// Reads `out.len()` bytes at a logical address, which may span chunks.
     fn read_logical(&self, mut logical: u64, mut out: &mut [u8]) -> Result<()> {
         while !out.is_empty() {
-            let chunk = self.chunks.iter().find(|c| logical >= c.start && logical - c.start < c.length).ok_or("damaged btrfs: unmapped block")?;
+            let chunk = self
+                .chunks
+                .iter()
+                .find(|c| logical >= c.start && logical - c.start < c.length)
+                .ok_or("damaged btrfs: unmapped block")?;
             let here = ((chunk.length - (logical - chunk.start)) as usize).min(out.len());
             let (head, rest) = out.split_at_mut(here);
             self.read_at(chunk.physical + (logical - chunk.start), head)?;
@@ -343,7 +347,9 @@ impl FileSystem for Btrfs {
             let inode = self.inode(node)?;
             let kind = match inode.mode & 0xF000 {
                 0x4000 => Kind::Directory,
-                0xA000 => Kind::Symlink(self.content(node, 4096).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default()),
+                0xA000 => Kind::Symlink(
+                    self.content(node, 4096).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default(),
+                ),
                 _ => Kind::File,
             };
             out.push(DirEntry { name, kind, size: inode.size });

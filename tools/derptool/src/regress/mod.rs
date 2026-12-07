@@ -105,8 +105,7 @@ fn usage() -> i32 {
 
 /// A group is selected by its name or by the beginning of it up to a dash (`fs` selects fs-fat, fs-ntfs, ...).
 fn selected(g: &Group, only: &[String]) -> bool {
-    only.iter()
-        .any(|o| g.name == o || (g.name.starts_with(o.as_str()) && g.name[o.len()..].starts_with('-')))
+    only.iter().any(|o| g.name == o || (g.name.starts_with(o.as_str()) && g.name[o.len()..].starts_with('-')))
 }
 
 /// The value of `--name value` or `--name=value` at args[*i] (moves `i` past a separate value).
@@ -119,13 +118,7 @@ fn flag_value(args: &[String], i: &mut usize, name: &str) -> Option<String> {
 }
 
 fn parse_args(args: &[String]) -> Option<Options> {
-    let mut o = Options {
-        jobs: 4,
-        only: Vec::new(),
-        list: false,
-        skip_heavy: false,
-        pos: Vec::new(),
-    };
+    let mut o = Options { jobs: 4, only: Vec::new(), list: false, skip_heavy: false, pos: Vec::new() };
     let mut i = 0;
     while i < args.len() {
         let a = args[i].clone();
@@ -135,8 +128,7 @@ fn parse_args(args: &[String]) -> Option<Options> {
             "--jobs" => o.jobs = flag_value(args, &mut i, "--jobs")?.parse().ok().filter(|&n| n > 0)?,
             "--only" => {
                 let v = flag_value(args, &mut i, "--only")?;
-                o.only
-                    .extend(v.split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()));
+                o.only.extend(v.split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()));
             }
             f if f.starts_with("--") => return None,
             _ => o.pos.push(a),
@@ -157,26 +149,14 @@ fn print_list() {
 
 /// The default work dir: .regress/<branch>, cleared, so every branch or git worktree has its own.
 fn default_work(root: &Path) -> PathBuf {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["branch", "--show-current"])
-        .output();
+    let out = Command::new("git").arg("-C").arg(root).args(["branch", "--show-current"]).output();
     let name: String = out
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default()
         .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
         .collect();
-    let w = root
-        .join(".regress")
-        .join(if name.is_empty() { "detached".to_string() } else { name });
+    let w = root.join(".regress").join(if name.is_empty() { "detached".to_string() } else { name });
     rmtree(&w);
     let _ = fs::create_dir_all(&w);
     w
@@ -189,14 +169,8 @@ fn ensure_kernel(root: &Path, tmp: &Path, build: &Path) {
         return;
     }
     println!("building the kernel into {}", build.display());
-    let script = root
-        .join("kernel")
-        .join(if cfg!(windows) { "build.bat" } else { "build.sh" });
-    let st = command(&script, tmp)
-        .env("OUT", build)
-        .current_dir(root.join("kernel"))
-        .stdout(Stdio::null())
-        .status();
+    let script = root.join("kernel").join(if cfg!(windows) { "build.bat" } else { "build.sh" });
+    let st = command(&script, tmp).env("OUT", build).current_dir(root.join("kernel")).stdout(Stdio::null()).status();
     if !matches!(st, Ok(s) if s.success()) || !efi.exists() {
         fatal("the kernel build failed");
     }
@@ -243,13 +217,7 @@ fn run_group(sh: &Shared, g: &Group, idx: usize) -> Done {
         r.lines.push(format!("FAIL group {} aborted", g.name));
         r.failures.push(format!("group {} aborted", g.name));
     }
-    Done {
-        lines: r.lines,
-        names: r.names,
-        failures: r.failures,
-        secs: t0.elapsed().as_secs_f64(),
-        aborted,
-    }
+    Done { lines: r.lines, names: r.names, failures: r.failures, secs: t0.elapsed().as_secs_f64(), aborted }
 }
 
 /// The next group of the queue; the lock is held for this call only, not while the group runs.
@@ -266,16 +234,14 @@ fn run_groups(sh: &Shared, chosen: &[usize], workers: usize) -> Vec<Option<Done>
     std::thread::scope(|s| {
         for w in 0..workers {
             let (queue, done) = (&queue, &done);
-            let _ = std::thread::Builder::new()
-                .name(format!("group-w{w}"))
-                .spawn_scoped(s, move || {
-                    while let Some(k) = next_group(queue) {
-                        let d = run_group(sh, &GROUPS[k], k);
-                        let failed = if d.failures.is_empty() { "" } else { ", FAILED" };
-                        eprintln!("[{}] {} checks, {:.1} s{failed}", GROUPS[k].name, d.names.len(), d.secs);
-                        done.lock().unwrap_or_else(|e| e.into_inner())[k] = Some(d);
-                    }
-                });
+            let _ = std::thread::Builder::new().name(format!("group-w{w}")).spawn_scoped(s, move || {
+                while let Some(k) = next_group(queue) {
+                    let d = run_group(sh, &GROUPS[k], k);
+                    let failed = if d.failures.is_empty() { "" } else { ", FAILED" };
+                    eprintln!("[{}] {} checks, {:.1} s{failed}", GROUPS[k].name, d.names.len(), d.secs);
+                    done.lock().unwrap_or_else(|e| e.into_inner())[k] = Some(d);
+                }
+            });
         }
     });
     done.into_inner().unwrap_or_else(|e| e.into_inner())
@@ -294,15 +260,10 @@ fn report(done: &[Option<Done>]) -> Vec<String> {
             continue;
         }
         for n in &d.names {
-            let known = GROUPS[k]
-                .checks
-                .iter()
-                .any(|c| *c == n || norm_name(c) == norm_name(n) || c.starts_with(n.as_str()));
+            let known =
+                GROUPS[k].checks.iter().any(|c| *c == n || norm_name(c) == norm_name(n) || c.starts_with(n.as_str()));
             if !known {
-                eprintln!(
-                    "regress: check \"{n}\" of group {} is missing in its list (--list)",
-                    GROUPS[k].name
-                );
+                eprintln!("regress: check \"{n}\" of group {} is missing in its list (--list)", GROUPS[k].name);
             }
         }
     }
@@ -331,11 +292,7 @@ pub fn run(args: &[String]) -> i32 {
         print_list();
         return 0;
     }
-    if let Some(bad) = o
-        .only
-        .iter()
-        .find(|n| !GROUPS.iter().any(|g| selected(g, std::slice::from_ref(n))))
-    {
+    if let Some(bad) = o.only.iter().find(|n| !GROUPS.iter().any(|g| selected(g, std::slice::from_ref(n)))) {
         eprintln!("regress: unknown group {bad} (see --list)");
         return 2;
     }
@@ -343,12 +300,8 @@ pub fn run(args: &[String]) -> i32 {
     let tmp = root.join(".scratch").join("tmp");
     let _ = fs::create_dir_all(&tmp);
     let arg = |i: usize| o.pos.get(i).filter(|a| a.as_str() != "-").cloned();
-    let build = arg(0)
-        .map(|b| clean(Path::new(&b)))
-        .unwrap_or_else(|| root.join("build-rs"));
-    let work = arg(1)
-        .map(|w| clean(Path::new(&w)))
-        .unwrap_or_else(|| default_work(&root));
+    let build = arg(0).map(|b| clean(Path::new(&b))).unwrap_or_else(|| root.join("build-rs"));
+    let work = arg(1).map(|w| clean(Path::new(&w))).unwrap_or_else(|| default_work(&root));
     let _ = fs::create_dir_all(&work);
     let image = arg(2).map(|i| clean(Path::new(&i)));
     let qemu_dir = PathBuf::from(std::env::var("QEMU_DIR").unwrap_or_else(|_| r"F:\qemu".to_string()));
@@ -362,27 +315,12 @@ pub fn run(args: &[String]) -> i32 {
         prepare_programs(&root, &tmp, &work, &udisk);
     }
     let web_port = if needs & WEB != 0 { start_web(&work) } else { 0 };
-    let sh = Shared {
-        build,
-        base_work: work,
-        image,
-        qemu_dir,
-        tmp,
-        web_port,
-        udisk,
-    };
+    let sh = Shared { build, base_work: work, image, qemu_dir, tmp, web_port, udisk };
 
     let workers = o.jobs.min(chosen.len()).max(1);
     let done = run_groups(&sh, &chosen, workers);
     let failures = report(&done);
-    eprintln!(
-        "regress: {:.0} s with {workers} concurrent groups",
-        t_all.elapsed().as_secs_f64()
-    );
-    println!(
-        "{} {}",
-        if failures.is_empty() { "all passed" } else { "FAILURES:" },
-        failures.join(", ")
-    );
+    eprintln!("regress: {:.0} s with {workers} concurrent groups", t_all.elapsed().as_secs_f64());
+    println!("{} {}", if failures.is_empty() { "all passed" } else { "FAILURES:" }, failures.join(", "));
     if failures.is_empty() { 0 } else { 1 }
 }

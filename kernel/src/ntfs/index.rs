@@ -74,7 +74,10 @@ fn parse_entries(node: &[u8]) -> Result<Vec<Vec<u8>>> {
 
 fn entry_name(e: &[u8]) -> Result<Vec<u16>> {
     let key = get(e, 16, le(e, 10, 2)? as usize)?;
-    Ok(get(key, 0x42, le(key, 0x40, 1)? as usize * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+    Ok(get(key, 0x42, le(key, 0x40, 1)? as usize * 2)?
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect())
 }
 
 /// One node on the way from the root down to the leaf.
@@ -206,7 +209,14 @@ impl Ntfs {
     }
 
     /// An INDX block with these entries; `old` is the block as it was, if there is one.
-    fn build_block(&self, old: Option<&[u8]>, size: usize, vcn: u64, entries: &[Vec<u8>], children: bool) -> Result<Vec<u8>> {
+    fn build_block(
+        &self,
+        old: Option<&[u8]>,
+        size: usize,
+        vcn: u64,
+        entries: &[Vec<u8>],
+        children: bool,
+    ) -> Result<Vec<u8>> {
         let first = first_entry(size);
         let mut b = match old {
             Some(o) => {
@@ -243,7 +253,13 @@ impl Ntfs {
     }
 
     /// The directory's file record with the new index attributes.
-    fn rebuild_record(&self, record: &[u8], root: Vec<u8>, alloc: Option<Vec<u8>>, bitmap: Option<Vec<u8>>) -> Result<Vec<u8>> {
+    fn rebuild_record(
+        &self,
+        record: &[u8],
+        root: Vec<u8>,
+        alloc: Option<Vec<u8>>,
+        bitmap: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
         let first = le(record, 0x14, 2)? as usize;
         let mut attrs: Vec<(u32, Vec<u8>)> = Vec::new();
         let (mut has_alloc, mut has_bitmap) = (false, false);
@@ -299,7 +315,13 @@ impl Ntfs {
     /// Plans the insertion of `entry` (a leaf entry for the file called `name`) into the index of `directory`. The
     /// returned writes are in the order they have to be made; `avoid` lists clusters that are taken already.
     pub(super) fn index_insert(
-        &self, directory: u64, record: &[u8], name: &[u16], upcase: &[u16], entry: Vec<u8>, avoid: &[(u64, u64)],
+        &self,
+        directory: u64,
+        record: &[u8],
+        name: &[u16],
+        upcase: &[u16],
+        entry: Vec<u8>,
+        avoid: &[(u64, u64)],
     ) -> Result<Vec<Update>> {
         let root = find_in_record(record, AT_INDEX_ROOT, "$I30", None).filter(|a| a[8] == 0).ok_or(BAD)?;
         let value = get(root, le(root, 0x14, 2)? as usize, le(root, 0x10, 4)? as usize)?;
@@ -457,7 +479,12 @@ impl Ntfs {
             let new_alloc = space.extended.then(|| alloc_attr(&space.runs, space.blocks, block_size, self.cluster));
             let new_bitmap = space.dirty.then(|| bitmap_attr(&space.used));
             let data = self.rebuild_record(record, new_root, new_alloc, new_bitmap)?;
-            updates.push(Update { runs: self.mft.clone(), offset: directory * self.record_size as u64, data, protect: false });
+            updates.push(Update {
+                runs: self.mft.clone(),
+                offset: directory * self.record_size as u64,
+                data,
+                protect: false,
+            });
         }
         changed.sort_unstable();
         changed.dedup();
@@ -465,7 +492,13 @@ impl Ntfs {
             let level = &levels[k];
             let number = level.block.ok_or(BAD)?;
             let children = level.entries.iter().any(|e| child_of(e).is_some());
-            let data = self.build_block(Some(&level.buffer), block_size as usize, space.vcn(number), &level.entries, children)?;
+            let data = self.build_block(
+                Some(&level.buffer),
+                block_size as usize,
+                space.vcn(number),
+                &level.entries,
+                children,
+            )?;
             updates.push(Update { runs: runs.clone(), offset: number * block_size, data, protect: false });
         }
         Ok(updates)

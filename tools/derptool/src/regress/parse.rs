@@ -7,10 +7,7 @@ pub fn vector_counts(text: &str) -> Vec<u64> {
     let mut out = Vec::new();
     for (i, _) in text.match_indices("vector 0x") {
         let rest = &text[i + 9..];
-        let hex = rest
-            .chars()
-            .take_while(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-            .count();
+        let hex = rest.chars().take_while(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()).count();
         if hex == 0 || !rest[hex..].starts_with(": ") {
             continue;
         }
@@ -34,11 +31,7 @@ pub fn find_utc(text: &str) -> Option<f64> {
         let t = &text[i - 19..i];
         let b = t.as_bytes();
         let shape = b"dddd-dd-dd dd:dd:dd";
-        if b.len() == 19
-            && b.iter()
-                .zip(shape)
-                .all(|(c, s)| if *s == b'd' { c.is_ascii_digit() } else { c == s })
-        {
+        if b.len() == 19 && b.iter().zip(shape).all(|(c, s)| if *s == b'd' { c.is_ascii_digit() } else { c == s }) {
             let n = |a: usize, z: usize| t[a..z].parse::<i64>().unwrap();
             return Some(timegm(n(0, 4), n(5, 7), n(8, 10), n(11, 13), n(14, 16), n(17, 19)));
         }
@@ -74,24 +67,13 @@ pub fn measure(path: &Path) -> Option<(f64, f64, i32)> {
     }
     let rate = u32_at(&d, 24) as f64;
     let n = (d.len() - 44) / 4;
-    let left: Vec<i32> = (0..n)
-        .map(|i| i16::from_le_bytes([d[44 + i * 4], d[45 + i * 4]]) as i32)
-        .collect();
-    let loud: Vec<usize> = left
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.abs() > 200)
-        .map(|(i, _)| i)
-        .collect();
+    let left: Vec<i32> = (0..n).map(|i| i16::from_le_bytes([d[44 + i * 4], d[45 + i * 4]]) as i32).collect();
+    let loud: Vec<usize> = left.iter().enumerate().filter(|(_, v)| v.abs() > 200).map(|(i, _)| i).collect();
     if loud.len() < 100 {
         return None;
     }
     let seg = &left[loud[0]..=loud[loud.len() - 1]];
     let crossings = seg.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count() as f64;
     let secs = seg.len() as f64 / rate;
-    Some((
-        crossings / 2.0 / secs,
-        secs,
-        left.iter().map(|v| v.abs()).max().unwrap_or(0),
-    ))
+    Some((crossings / 2.0 / secs, secs, left.iter().map(|v| v.abs()).max().unwrap_or(0)))
 }

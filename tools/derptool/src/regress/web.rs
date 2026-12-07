@@ -52,19 +52,11 @@ pub fn handle(mut s: TcpStream, www: &Path) {
             }
         }
         match moved {
-            Some(loc) => reply(
-                "301 Moved Permanently",
-                "text/html",
-                &format!("Location: {loc}\r\n"),
-                b"",
-            ),
+            Some(loc) => reply("301 Moved Permanently", "text/html", &format!("Location: {loc}\r\n"), b""),
             None => match fs::read(&path) {
                 Ok(body) => {
-                    let ctype = if path.extension().map(|e| e == "html").unwrap_or(false) {
-                        "text/html"
-                    } else {
-                        "text/plain"
-                    };
+                    let ctype =
+                        if path.extension().map(|e| e == "html").unwrap_or(false) { "text/html" } else { "text/plain" };
                     reply("200 OK", ctype, "", &body)
                 }
                 Err(_) => reply("404 Not Found", "text/plain", "", b"not found\n"),
@@ -72,11 +64,7 @@ pub fn handle(mut s: TcpStream, www: &Path) {
         }
     };
     // headers and body in two sends, like http.server does
-    let split = out
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|i| i + 4)
-        .unwrap_or(out.len());
+    let split = out.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4).unwrap_or(out.len());
     let _ = s.write_all(&out[..split]);
     let _ = s.flush();
     let _ = s.write_all(&out[split..]);

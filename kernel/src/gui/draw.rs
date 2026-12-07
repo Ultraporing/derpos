@@ -37,9 +37,25 @@ pub struct Canvas {
 
 // '#' outline, '.' fill
 const CURSOR: [&[u8]; 19] = [
-    b"#", b"##", b"#.#", b"#..#", b"#...#", b"#....#", b"#.....#", b"#......#", b"#.......#", b"#........#",
-    b"#.....#####", b"#..#..#", b"#.# #..#", b"##  #..#", b"#    #..#", b"     #..#", b"      #..#",
-    b"      #..#", b"       ##",
+    b"#",
+    b"##",
+    b"#.#",
+    b"#..#",
+    b"#...#",
+    b"#....#",
+    b"#.....#",
+    b"#......#",
+    b"#.......#",
+    b"#........#",
+    b"#.....#####",
+    b"#..#..#",
+    b"#.# #..#",
+    b"##  #..#",
+    b"#    #..#",
+    b"     #..#",
+    b"      #..#",
+    b"      #..#",
+    b"       ##",
 ];
 
 impl Canvas {
@@ -157,7 +173,8 @@ impl Canvas {
                 let color = self.back[y * width + x];
                 if color != self.front[y * width + x] {
                     self.front[y * width + x] = color;
-                    let value = if self.bgr { color } else { (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF) };
+                    let value =
+                        if self.bgr { color } else { (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF) };
                     unsafe { self.fb.add(y * self.stride + x).write_volatile(value) }
                 }
             }

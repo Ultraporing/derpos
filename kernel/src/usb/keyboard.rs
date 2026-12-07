@@ -62,7 +62,13 @@ impl Keyboard {
             0x51 => crate::text::DOWN,
             0x52 => crate::text::UP,
             0x54..=0x63 => b"/*-+\n1234567890,"[usage as usize - 0x54] as char,
-            0x64 => if shift { '>' } else { '<' },
+            0x64 => {
+                if shift {
+                    '>'
+                } else {
+                    '<'
+                }
+            }
             _ => '\0',
         }
     }
@@ -121,5 +127,15 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Key
     let length = ((packet & 0x7FF) as u32).clamp(8, 64);
     c.submit(device, endpoint, report.addr(), length).ok()?;
     c.devices[device].drivers.push("keyboard");
-    Some(Keyboard { controller, device, endpoint, length, errors: 0, report, last: [0; 8], caps_lock: false, reports: 0 })
+    Some(Keyboard {
+        controller,
+        device,
+        endpoint,
+        length,
+        errors: 0,
+        report,
+        last: [0; 8],
+        caps_lock: false,
+        reports: 0,
+    })
 }

@@ -153,7 +153,16 @@ impl Frame {
 
     /// A thread that starts in user mode.
     pub fn user(entry: u64, stack: u64) -> Frame {
-        Frame { saved: [0; 15], vector: 0, error: 0, rip: entry, cs: USER_CODE, rflags: 0x202, rsp: stack, ss: USER_DATA }
+        Frame {
+            saved: [0; 15],
+            vector: 0,
+            error: 0,
+            rip: entry,
+            cs: USER_CODE,
+            rflags: 0x202,
+            rsp: stack,
+            ss: USER_DATA,
+        }
     }
 }
 
@@ -273,7 +282,10 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
         let cr2: u64;
         unsafe { asm!("mov {}, cr2", out(reg) cr2) }
         crate::console::CONSOLE.force_unlock();
-        crate::console::set_color(crate::console::WHITE, if vector == 3 { crate::console::BLUE } else { crate::console::RED });
+        crate::console::set_color(
+            crate::console::WHITE,
+            if vector == 3 { crate::console::BLUE } else { crate::console::RED },
+        );
         crate::println!("\nCPU exception {vector}, error {:x}, RIP {:016x}, CR2 {cr2:016x}", frame.error, frame.rip);
         if vector != 3 {
             crate::println!("System halted.");
@@ -345,7 +357,8 @@ struct IdtEntry {
 // null, kernel code and data, TSS (two slots), user data and code
 const GDT_INITIAL: [u64; 7] = [0, 0x00AF9A000000FFFF, 0x00CF92000000FFFF, 0, 0, 0x00CFF2000000FFFF, 0x00AFFA000000FFFF];
 static mut GDT: [u64; 7] = GDT_INITIAL;
-static mut TSS: Tss = Tss { reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104 };
+static mut TSS: Tss =
+    Tss { reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104 };
 static mut FAULT_STACK: Stack = Stack([0; 8192]);
 static mut IDT: [IdtEntry; 256] =
     [IdtEntry { offset_low: 0, selector: 0, ist: 0, flags: 0, offset_mid: 0, offset_high: 0, zero: 0 }; 256];
@@ -514,7 +527,13 @@ fn timer_start() {
 pub fn init_ap(cpu: usize) {
     // each CPU needs its own TSS, and so its own GDT and fault stack
     let tss = alloc::boxed::Box::leak(alloc::boxed::Box::new(Tss {
-        reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104,
+        reserved0: 0,
+        rsp: [0; 3],
+        reserved1: 0,
+        ist: [0; 7],
+        reserved2: 0,
+        reserved3: 0,
+        iomap_base: 104,
     }));
     let stack = alloc::boxed::Box::leak(alloc::boxed::Box::new(Stack([0; 8192])));
     tss.ist[0] = stack as *mut Stack as u64 + 8192;

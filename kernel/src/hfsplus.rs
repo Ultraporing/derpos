@@ -197,10 +197,26 @@ impl Hfs {
             let name: String = char::decode_utf16(units).map(|c| c.unwrap_or('\u{FFFD}')).collect();
             let mode = be16(data, 42)?;
             if kind == 1 {
-                out.push(Entry { name, folder: true, id: be32(data, 8)?, size: 0, mode, compressed: false, fork: Fork::default() });
+                out.push(Entry {
+                    name,
+                    folder: true,
+                    id: be32(data, 8)?,
+                    size: 0,
+                    mode,
+                    compressed: false,
+                    fork: Fork::default(),
+                });
             } else {
                 let fork = Fork::read(data, 88)?;
-                out.push(Entry { name, folder: false, id: be32(data, 8)?, size: fork.size, mode, compressed: *data.get(41).ok_or(BAD)? & 0x20 != 0, fork });
+                out.push(Entry {
+                    name,
+                    folder: false,
+                    id: be32(data, 8)?,
+                    size: fork.size,
+                    mode,
+                    compressed: *data.get(41).ok_or(BAD)? & 0x20 != 0,
+                    fork,
+                });
             }
             Ok(true)
         })?;
@@ -208,7 +224,11 @@ impl Hfs {
     }
 
     fn same(&self, a: &str, b: &str) -> bool {
-        if self.case_sensitive { a == b } else { a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase)) }
+        if self.case_sensitive {
+            a == b
+        } else {
+            a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
+        }
     }
 
     /// The entry at a path; None for the root folder.

@@ -50,7 +50,11 @@ fn main() {
             println!("fork: parent value {value}, waited {}, status {}", done == child, status >> 8);
             let second = unsafe { fork() };
             if second == 0 {
-                let (program, one, two) = (CString::new("musl.elf").unwrap(), CString::new("size").unwrap(), CString::new("hello.txt").unwrap());
+                let (program, one, two) = (
+                    CString::new("musl.elf").unwrap(),
+                    CString::new("size").unwrap(),
+                    CString::new("hello.txt").unwrap(),
+                );
                 let argv = [program.as_ptr(), one.as_ptr(), two.as_ptr(), std::ptr::null()];
                 unsafe { execv(program.as_ptr(), argv.as_ptr()) };
                 unsafe { _exit(111) }
@@ -78,9 +82,8 @@ fn main() {
                 return;
             }
             // each thread keeps its own vector registers over many task switches
-            let workers: Vec<_> = (1..=4u32)
-                .map(|n| std::thread::spawn(move || unsafe { lanes(n as f32, 300_000) } as f64))
-                .collect();
+            let workers: Vec<_> =
+                (1..=4u32).map(|n| std::thread::spawn(move || unsafe { lanes(n as f32, 300_000) } as f64)).collect();
             let sums: Vec<f64> = workers.into_iter().map(|w| w.join().unwrap()).collect();
             println!("avx: sums {:?}", sums);
         }
@@ -107,7 +110,11 @@ fn main() {
                     close(fds[0]);
                     close(fds[1]);
                 }
-                let (program, one, two) = (CString::new("musl.elf").unwrap(), CString::new("size").unwrap(), CString::new("hello.txt").unwrap());
+                let (program, one, two) = (
+                    CString::new("musl.elf").unwrap(),
+                    CString::new("size").unwrap(),
+                    CString::new("hello.txt").unwrap(),
+                );
                 let argv = [program.as_ptr(), one.as_ptr(), two.as_ptr(), std::ptr::null()];
                 unsafe { execv(program.as_ptr(), argv.as_ptr()) };
                 unsafe { _exit(111) }
@@ -149,9 +156,24 @@ fn main() {
                 let each = start.elapsed().as_nanos() / rounds as u128;
                 println!("bench: {name} {each} ns");
             };
-            time("getpid (no lock)", Box::new(|| { unsafe { getpid() }; }));
-            time("sched_yield (no lock)", Box::new(|| { unsafe { sched_yield() }; }));
-            time("fstat (process lock)", Box::new(move || { unsafe { fstat(1, stat.as_mut_ptr().cast()) }; }));
+            time(
+                "getpid (no lock)",
+                Box::new(|| {
+                    unsafe { getpid() };
+                }),
+            );
+            time(
+                "sched_yield (no lock)",
+                Box::new(|| {
+                    unsafe { sched_yield() };
+                }),
+            );
+            time(
+                "fstat (process lock)",
+                Box::new(move || {
+                    unsafe { fstat(1, stat.as_mut_ptr().cast()) };
+                }),
+            );
             let reads = 100u32;
             let start = std::time::Instant::now();
             for _ in 0..reads {

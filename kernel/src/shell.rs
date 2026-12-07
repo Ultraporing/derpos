@@ -1,13 +1,16 @@
 //! The interactive shell. Input comes from a keyboard or COM1.
 
 use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
-use crate::{acpi, cache, clock, hda, net, process, cpu, crypto, efi, gui, keyboard, mem, print, println, serial, task, text, usb};
-use crate::sync::Mutex;
-use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU64, Ordering};
 use crate::files::Files;
+use crate::sync::Mutex;
+use crate::{
+    acpi, cache, clock, cpu, crypto, efi, gui, hda, keyboard, mem, net, print, println, process, serial, task, text,
+    usb,
+};
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 fn read_char(files: &mut Files) -> char {
     loop {
@@ -171,7 +174,8 @@ fn http(args: &str, secure: bool) {
     let name = name.unwrap_or(host);
     let result = net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
         let mut link = Link::open(secure, name, ip, port)?;
-        let request = alloc::format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
+        let request =
+            alloc::format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
         let mut outcome = link.send(request.as_bytes());
         let mut answer = Vec::new();
         while outcome.is_ok() && answer.len() < 256 * 1024 {
@@ -215,25 +219,28 @@ fn two_connections(args: &str) {
         Some((h, p)) => (h, p.parse().unwrap_or(80)),
         None => (target, 80),
     };
-    let result: Result<(usize, usize), String> = net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
-        let a = net::tcp_connect(ip, port)?;
-        let b = net::tcp_connect(ip, port)?;
-        let request = alloc::format!("GET {path} HTTP/1.0
+    let result: Result<(usize, usize), String> =
+        net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
+            let a = net::tcp_connect(ip, port)?;
+            let b = net::tcp_connect(ip, port)?;
+            let request = alloc::format!(
+                "GET {path} HTTP/1.0
 Host: {host}
 Connection: close
 
-");
-        net::tcp_send(a, request.as_bytes())?;
-        net::tcp_send(b, request.as_bytes())?;
-        let (mut na, mut nb) = (0, 0);
-        for (socket, total) in [(b, &mut nb), (a, &mut na)] {
-            while let Some(data) = net::tcp_receive(socket, 5000)? {
-                *total += data.len();
+"
+            );
+            net::tcp_send(a, request.as_bytes())?;
+            net::tcp_send(b, request.as_bytes())?;
+            let (mut na, mut nb) = (0, 0);
+            for (socket, total) in [(b, &mut nb), (a, &mut na)] {
+                while let Some(data) = net::tcp_receive(socket, 5000)? {
+                    *total += data.len();
+                }
+                net::tcp_close(socket);
             }
-            net::tcp_close(socket);
-        }
-        Ok((na, nb))
-    });
+            Ok((na, nb))
+        });
     match result {
         Ok((a, b)) => println!("two connections: {a} and {b} bytes"),
         Err(e) => println!("twoconn: {e}"),
@@ -250,7 +257,16 @@ fn fetch(args: &str, files: &mut Files) {
     let name = match words.next() {
         Some(n) => String::from(n),
         None => {
-            let last = address.split('#').next().unwrap_or("").split('?').next().unwrap_or("").rsplit('/').next().unwrap_or("");
+            let last = address
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split('?')
+                .next()
+                .unwrap_or("")
+                .rsplit('/')
+                .next()
+                .unwrap_or("");
             if last.is_empty() || last.contains(':') { String::from("index.html") } else { String::from(last) }
         }
     };
@@ -513,7 +529,8 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     }
     let mut input = String::new();
     for (n, segment) in segments.iter().enumerate() {
-        let (command_line, redirect) = if n + 1 == segments.len() { crate::pipe::split_redirect(segment) } else { (*segment, None) };
+        let (command_line, redirect) =
+            if n + 1 == segments.len() { crate::pipe::split_redirect(segment) } else { (*segment, None) };
         let command_line = command_line.trim();
         let (command, args) = command_line.split_once(' ').unwrap_or((command_line, ""));
         let (collect, mut tee) = (n + 1 < segments.len() || redirect.is_some() || command == "tee", None);
@@ -600,8 +617,12 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 println!("{line}");
             }
             match mem::low_end() {
-                0 => println!("programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"),
-                end => println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free"),
+                0 => println!(
+                    "programs that are not position independent: not possible (the firmware uses memory from 2 MiB up)"
+                ),
+                end => {
+                    println!("programs that are not position independent: possible, 0x200000 to {end:#x} is kept free")
+                }
             }
         }
         "bench" => crate::bench::run(args, runtime, files),
@@ -611,9 +632,22 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("kernel write protect (CR0.WP): {}", word(wp));
             println!("no-execute pages (EFER.NXE):   {}", word(nx));
             println!("SMEP (no kernel code from user pages): {}", if smep { "on" } else { "not offered by this CPU" });
-            println!("UMIP: {}", if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" });
-            println!("SMAP: {}", if smap { "offered by the CPU, not used yet (the kernel reads user memory directly)" } else { "not offered by this CPU" });
-            println!("random numbers from hardware: {}", if crate::rng::hardware() { "yes" } else { "NO (timing jitter, not secure)" });
+            println!(
+                "UMIP: {}",
+                if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" }
+            );
+            println!(
+                "SMAP: {}",
+                if smap {
+                    "offered by the CPU, not used yet (the kernel reads user memory directly)"
+                } else {
+                    "not offered by this CPU"
+                }
+            );
+            println!(
+                "random numbers from hardware: {}",
+                if crate::rng::hardware() { "yes" } else { "NO (timing jitter, not secure)" }
+            );
         }
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
@@ -635,10 +669,13 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "twoconn" => two_connections(args),
         "trust" => match args.trim() {
             "" => println!("{} trusted root certificates (built in and added)", crate::tls::root_count()),
-            path => match files.read(path.trim_matches('"')).map_err(String::from).and_then(|data| crate::tls::trust(&data)) {
-                Ok(()) => println!("trusted: {} roots now", crate::tls::root_count()),
-                Err(e) => println!("trust: {e}"),
-            },
+            path => {
+                match files.read(path.trim_matches('"')).map_err(String::from).and_then(|data| crate::tls::trust(&data))
+                {
+                    Ok(()) => println!("trusted: {} roots now", crate::tls::root_count()),
+                    Err(e) => println!("trust: {e}"),
+                }
+            }
         },
         "sound" => match hda::status() {
             Some(line) => println!("{line}"),

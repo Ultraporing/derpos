@@ -201,7 +201,8 @@ impl Vm {
         let _ = fs::create_dir_all(&tmp);
         let port = if cfg.port == 0 { free_port_pair() } else { cfg.port };
 
-        let mut a: Vec<String> = vec!["-machine".into(), "q35".into(), "-m".into(), cfg.mem.clone(), "-smp".into(), cfg.smp.clone()];
+        let mut a: Vec<String> =
+            vec!["-machine".into(), "q35".into(), "-m".into(), cfg.mem.clone(), "-smp".into(), cfg.smp.clone()];
         if let Some(c) = &cfg.cpu {
             a.extend(["-cpu".into(), c.clone()]);
         }
@@ -256,7 +257,9 @@ impl Vm {
         let serial = connect(port);
         let mon = if serial.is_ok() { connect(port + 1) } else { Err(String::new()) };
         match (serial, mon) {
-            (Ok(serial), Ok(mon)) => Ok(Vm { child: Some(child), serial, mon, log: Vec::new(), work, shots, pointer: None }),
+            (Ok(serial), Ok(mon)) => {
+                Ok(Vm { child: Some(child), serial, mon, log: Vec::new(), work, shots, pointer: None })
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -525,7 +528,9 @@ pub fn write_png(path: &Path, w: usize, h: usize, rgb: &[u8]) -> std::io::Result
 
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
-    eprintln!("usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--nic M] [--port P] step...");
+    eprintln!(
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--nic M] [--port P] step..."
+    );
     2
 }
 

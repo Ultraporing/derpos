@@ -52,7 +52,10 @@ const fn shift_tables() -> [[u32; 256]; 4] {
 static SHIFT: [[u32; 256]; 4] = shift_tables();
 
 fn shift(x: u32) -> u32 {
-    SHIFT[0][(x & 0xFF) as usize] ^ SHIFT[1][(x >> 8 & 0xFF) as usize] ^ SHIFT[2][(x >> 16 & 0xFF) as usize] ^ SHIFT[3][(x >> 24) as usize]
+    SHIFT[0][(x & 0xFF) as usize]
+        ^ SHIFT[1][(x >> 8 & 0xFF) as usize]
+        ^ SHIFT[2][(x >> 16 & 0xFF) as usize]
+        ^ SHIFT[3][(x >> 24) as usize]
 }
 
 #[inline(always)]

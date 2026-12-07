@@ -27,7 +27,8 @@ const INCOMPAT_SPINODES: u32 = 0x2;
 const INCOMPAT_META_UUID: u32 = 0x4;
 const INCOMPAT_BIGTIME: u32 = 0x8;
 const INCOMPAT_NREXT64: u32 = 0x20;
-const SUPPORTED_INCOMPAT: u32 = INCOMPAT_FTYPE | INCOMPAT_SPINODES | INCOMPAT_META_UUID | INCOMPAT_BIGTIME | INCOMPAT_NREXT64;
+const SUPPORTED_INCOMPAT: u32 =
+    INCOMPAT_FTYPE | INCOMPAT_SPINODES | INCOMPAT_META_UUID | INCOMPAT_BIGTIME | INCOMPAT_NREXT64;
 
 fn be16(b: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_be_bytes(b.get(at..at + 2).ok_or(BAD)?.try_into().unwrap()))
@@ -350,14 +351,21 @@ impl Xfs {
         if directory_size > MAX_DIR_BYTES {
             return Err("XFS directory too big");
         }
-        let probe = Inode { number: directory.number, mode: directory.mode, size: directory_size, format: directory.format, extents: directory.extents, fork: directory.fork.clone() };
+        let probe = Inode {
+            number: directory.number,
+            mode: directory.mode,
+            size: directory_size,
+            format: directory.format,
+            extents: directory.extents,
+            fork: directory.fork.clone(),
+        };
         let data = self.content(&probe, MAX_DIR_BYTES, limit)?;
         let unit = (self.block_size << self.dir_blk_log) as usize;
         for block in data.chunks(unit) {
             let magic = be32(block, 0).unwrap_or(0);
             let (header, end) = match magic {
-                0x58443242 => (16, None),            // XD2B: block directory (v4)
-                0x58444233 => (64, None),            // XDB3 (v5)
+                0x58443242 => (16, None), // XD2B: block directory (v4)
+                0x58444233 => (64, None), // XDB3 (v5)
                 0x58443244 | 0x58444433 => (if magic == 0x58443244 { 16 } else { 64 }, Some(block.len())), // XD2D, XDD3: data block
                 _ => continue,
             };
@@ -436,7 +444,9 @@ impl FileSystem for Xfs {
         if !self.writable {
             return Err("read-only filesystem");
         }
-        let inode = self.lookup(path).map_err(|e| if e == "not found" { "XFS: creating files is not supported yet" } else { e })?;
+        let inode = self
+            .lookup(path)
+            .map_err(|e| if e == "not found" { "XFS: creating files is not supported yet" } else { e })?;
         if inode.mode & TYPE_MASK != TYPE_FILE {
             return Err("not a regular file");
         }
@@ -576,8 +586,15 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     } else if be16(&sb, 0x64)? & 0x8000 != 0 {
         ftype = be32(&sb, 0xC8)? & 0x200 != 0;
     }
-    if !(512..=65536).contains(&block_size) || !block_size.is_power_of_two() || ag_blocks == 0 || ag_count == 0 || ag_count > 1 << 20
-        || !(256..=2048).contains(&inode_size) || ag_blk_log > 32 || inop_blk_log > 16 || (1u64 << ag_blk_log) < ag_blocks
+    if !(512..=65536).contains(&block_size)
+        || !block_size.is_power_of_two()
+        || ag_blocks == 0
+        || ag_count == 0
+        || ag_count > 1 << 20
+        || !(256..=2048).contains(&inode_size)
+        || ag_blk_log > 32
+        || inop_blk_log > 16
+        || (1u64 << ag_blk_log) < ag_blocks
         || sb[0x78] as u64 != block_size.trailing_zeros() as u64
     {
         return Err("damaged XFS superblock");

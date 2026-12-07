@@ -9,7 +9,7 @@ use alloc::alloc::{Layout, alloc_zeroed};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 const STACK_SIZE: usize = 512 * 1024;
 const GUARD: usize = 4096;
@@ -90,7 +90,7 @@ impl Drop for VectorState {
 
 struct User {
     fpu: VectorState,
-    root: u64,      // page tables
+    root: u64, // page tables
     fs_base: u64,
     gs_base: u64, // a Windows program's TEB
     process: usize,
@@ -369,7 +369,14 @@ pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear
     spawn_frame(frame, root, process, fs_base, clear_tid, cpu::gs_base_now())
 }
 
-pub fn spawn_frame(first: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64, gs_base: u64) -> (Handle, u32) {
+pub fn spawn_frame(
+    first: Frame,
+    root: u64,
+    process: usize,
+    fs_base: u64,
+    clear_tid: u64,
+    gs_base: u64,
+) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
     let fpu = VectorState::new();

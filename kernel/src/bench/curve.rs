@@ -11,4 +11,5 @@ fn run(data: &[u8]) -> u64 {
     x25519::x25519(&scalar, &point)[0] as u64
 }
 
-pub const CASES: &[Case] = &[Case { group: "x25519", name: "5x51 limbs", requires: super::always, unit: Unit::Ops, prepare, run }];
+pub const CASES: &[Case] =
+    &[Case { group: "x25519", name: "5x51 limbs", requires: super::always, unit: Unit::Ops, prepare, run }];

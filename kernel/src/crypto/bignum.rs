@@ -7,9 +7,9 @@ use alloc::vec::Vec;
 
 pub struct Field {
     n: Vec<u32>,
-    n0: u32,        // -n^-1 mod 2^32
-    r2: Vec<u32>,   // R^2 mod n, R = 2^(32 limbs)
-    one: Vec<u32>,  // R mod n: the number 1 in Montgomery form
+    n0: u32,       // -n^-1 mod 2^32
+    r2: Vec<u32>,  // R^2 mod n, R = 2^(32 limbs)
+    one: Vec<u32>, // R mod n: the number 1 in Montgomery form
 }
 
 fn greater_or_equal(a: &[u32], b: &[u32]) -> bool {

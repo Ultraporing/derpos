@@ -282,7 +282,8 @@ impl Net {
             0x0806 if body.len() >= 28 => {
                 let (operation, sender_mac, sender_ip, target_ip) =
                     (u16::from_be_bytes([body[6], body[7]]), &body[8..14], &body[14..18], &body[24..28]);
-                let (sender_mac, sender_ip): (Mac, Ip) = (sender_mac.try_into().unwrap(), sender_ip.try_into().unwrap());
+                let (sender_mac, sender_ip): (Mac, Ip) =
+                    (sender_mac.try_into().unwrap(), sender_ip.try_into().unwrap());
                 if sender_ip != [0; 4] {
                     if let Some(entry) = self.arp.iter_mut().find(|e| e.0 == sender_ip) {
                         entry.1 = sender_mac;
@@ -300,7 +301,8 @@ impl Net {
                 if header < 20 || total > body.len() || total < header || checksum(&body[..header]) != 0 {
                     return;
                 }
-                let (source, destination): (Ip, Ip) = (body[12..16].try_into().unwrap(), body[16..20].try_into().unwrap());
+                let (source, destination): (Ip, Ip) =
+                    (body[12..16].try_into().unwrap(), body[16..20].try_into().unwrap());
                 if self.ip != [0; 4] && destination != self.ip && destination != [255; 4] {
                     return;
                 }
@@ -311,7 +313,12 @@ impl Net {
                 }
                 if body[9] == 17 && payload.len() >= 8 && self.udp.len() < 16 {
                     let length = (u16::from_be_bytes([payload[4], payload[5]]) as usize).clamp(8, payload.len());
-                    self.udp.push((u16::from_be_bytes([payload[2], payload[3]]), source, u16::from_be_bytes([payload[0], payload[1]]), payload[8..length].to_vec()));
+                    self.udp.push((
+                        u16::from_be_bytes([payload[2], payload[3]]),
+                        source,
+                        u16::from_be_bytes([payload[0], payload[1]]),
+                        payload[8..length].to_vec(),
+                    ));
                     return;
                 }
                 if body[9] == 1 && payload.len() >= 8 && checksum(payload) == 0 {
@@ -328,7 +335,11 @@ impl Net {
                             }
                         }
                         0 if self.replies.len() < 16 => {
-                            self.replies.push((u16::from_be_bytes([payload[4], payload[5]]), u16::from_be_bytes([payload[6], payload[7]]), source));
+                            self.replies.push((
+                                u16::from_be_bytes([payload[4], payload[5]]),
+                                u16::from_be_bytes([payload[6], payload[7]]),
+                                source,
+                            ));
                         }
                         _ => {}
                     }
@@ -362,10 +373,18 @@ impl Net {
         if segment.len() < 20 || tcp_checksum(source, local, segment) != 0 {
             return;
         }
-        let (sport, dport) = (u16::from_be_bytes([segment[0], segment[1]]), u16::from_be_bytes([segment[2], segment[3]]));
-        let Some(at) = self.conns.iter().position(|c| c.remote == source && c.remote_port == sport && c.local_port == dport) else { return };
+        let (sport, dport) =
+            (u16::from_be_bytes([segment[0], segment[1]]), u16::from_be_bytes([segment[2], segment[3]]));
+        let Some(at) =
+            self.conns.iter().position(|c| c.remote == source && c.remote_port == sport && c.local_port == dport)
+        else {
+            return;
+        };
         let c = &mut self.conns[at];
-        let (seq, ack) = (u32::from_be_bytes(segment[4..8].try_into().unwrap()), u32::from_be_bytes(segment[8..12].try_into().unwrap()));
+        let (seq, ack) = (
+            u32::from_be_bytes(segment[4..8].try_into().unwrap()),
+            u32::from_be_bytes(segment[8..12].try_into().unwrap()),
+        );
         let (offset, flags) = ((segment[12] >> 4) as usize * 4, segment[13]);
         if offset < 20 || offset > segment.len() {
             return;
@@ -444,7 +463,8 @@ impl Net {
         for _ in 0..2 {
             let discover = dhcp_message(self.nic.mac(), xid, 1, None);
             self.udp_send(BROADCAST, [255; 4], 68, 67, &discover);
-            let Some((_, offer)) = self.udp_wait(68, 1000, |_, d| dhcp_parse(d, xid).is_some_and(|o| o.kind == 2)) else {
+            let Some((_, offer)) = self.udp_wait(68, 1000, |_, d| dhcp_parse(d, xid).is_some_and(|o| o.kind == 2))
+            else {
                 continue;
             };
             let offer = dhcp_parse(&offer, xid).unwrap();
@@ -541,7 +561,14 @@ fn dhcp_parse(m: &[u8], xid: u32) -> Option<Lease> {
     if m.len() < 241 || m[0] != 2 || m[4..8] != xid.to_be_bytes() || m[236..240] != [99, 130, 83, 99] {
         return None;
     }
-    let mut lease = Lease { kind: 0, address: m[16..20].try_into().ok()?, server: m[20..24].try_into().ok()?, mask: None, router: None, dns: None };
+    let mut lease = Lease {
+        kind: 0,
+        address: m[16..20].try_into().ok()?,
+        server: m[20..24].try_into().ok()?,
+        mask: None,
+        router: None,
+        dns: None,
+    };
     let mut at = 240;
     while at + 1 < m.len() && m[at] != 255 {
         if m[at] == 0 {
@@ -645,8 +672,18 @@ pub fn status() -> Option<String> {
     let m = net.nic.mac();
     Some(alloc::format!(
         "{} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {} ({}), gateway {}, DNS {}",
-        net.nic.name(), m[0], m[1], m[2], m[3], m[4], m[5], if net.nic.link_up() { "up" } else { "down" }, ip_text(net.ip),
-        if net.dhcp { "DHCP" } else { "static" }, ip_text(net.gateway), ip_text(net.dns)
+        net.nic.name(),
+        m[0],
+        m[1],
+        m[2],
+        m[3],
+        m[4],
+        m[5],
+        if net.nic.link_up() { "up" } else { "down" },
+        ip_text(net.ip),
+        if net.dhcp { "DHCP" } else { "static" },
+        ip_text(net.gateway),
+        ip_text(net.dns)
     ))
 }
 
@@ -688,9 +725,11 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
     if let Some(ip) = parse_ip(name) {
         return Ok(ip);
     }
-    let valid = !name.is_empty() && name.len() <= 253 && name.split('.').all(|l| {
-        (1..=63).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    });
+    let valid = !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|l| {
+            (1..=63).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        });
     if !valid {
         return Err("not an address or a valid name");
     }
@@ -711,13 +750,16 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
         }
         query.extend_from_slice(&[0, 0, 1, 0, 1]); // type A, class IN
         net.udp_send(mac, server, port, 53, &query);
-        let Some((_, answer)) = net.udp_wait(port, 2000, |from, d| *from == server && d.len() >= 12 && d[0..2] == id.to_be_bytes()) else {
+        let Some((_, answer)) =
+            net.udp_wait(port, 2000, |from, d| *from == server && d.len() >= 12 && d[0..2] == id.to_be_bytes())
+        else {
             continue;
         };
         if answer[2] & 0x80 == 0 || answer[3] & 15 != 0 {
             return Err("the name does not exist");
         }
-        let (questions, answers) = (u16::from_be_bytes([answer[4], answer[5]]), u16::from_be_bytes([answer[6], answer[7]]));
+        let (questions, answers) =
+            (u16::from_be_bytes([answer[4], answer[5]]), u16::from_be_bytes([answer[6], answer[7]]));
         let mut at = 12;
         for _ in 0..questions {
             at = skip_name(&answer, at).ok_or("damaged DNS answer")? + 4;
@@ -725,7 +767,11 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
         for _ in 0..answers {
             at = skip_name(&answer, at).ok_or("damaged DNS answer")?;
             let record = answer.get(at..at + 10).ok_or("damaged DNS answer")?;
-            let (kind, class, length) = (u16::from_be_bytes([record[0], record[1]]), u16::from_be_bytes([record[2], record[3]]), u16::from_be_bytes([record[8], record[9]]) as usize);
+            let (kind, class, length) = (
+                u16::from_be_bytes([record[0], record[1]]),
+                u16::from_be_bytes([record[2], record[3]]),
+                u16::from_be_bytes([record[8], record[9]]) as usize,
+            );
             let data = answer.get(at + 10..at + 10 + length).ok_or("damaged DNS answer")?;
             if kind == 1 && class == 1 && length == 4 {
                 return Ok(data.try_into().unwrap());
@@ -764,7 +810,19 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
         let start = (cpu::ticks() as u32).wrapping_mul(2654435761);
         let id = net.next_socket;
         net.next_socket += 1;
-        net.conns.push(Conn { id, mac, remote: destination, local_port, remote_port: port, state: 1, seq: start, ack: 0, una: start, buffer: Vec::new(), fin: false });
+        net.conns.push(Conn {
+            id,
+            mac,
+            remote: destination,
+            local_port,
+            remote_port: port,
+            state: 1,
+            seq: start,
+            ack: 0,
+            una: start,
+            buffer: Vec::new(),
+            fin: false,
+        });
         id
     };
     let socket = Socket(id);

@@ -73,7 +73,11 @@ fn volumes_of(text: &str) -> Vec<String> {
             continue;
         }
         if let Some((a, p)) = w[1..].split_once('p') {
-            if !a.is_empty() && !p.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && p.bytes().all(|c| c.is_ascii_digit()) {
+            if !a.is_empty()
+                && !p.is_empty()
+                && a.bytes().all(|c| c.is_ascii_digit())
+                && p.bytes().all(|c| c.is_ascii_digit())
+            {
                 v.push(w.to_string());
             }
         }
@@ -136,7 +140,10 @@ pub fn run(args: &[String]) -> i32 {
     let mut sectors: Vec<u64> = Vec::new();
     let mut buf = [0u8; 512];
     for n in 0..size / 512 {
-        if file.seek(SeekFrom::Start(n * 512)).is_ok() && file.read_exact(&mut buf).is_ok() && buf.iter().any(|&b| b != 0) {
+        if file.seek(SeekFrom::Start(n * 512)).is_ok()
+            && file.read_exact(&mut buf).is_ok()
+            && buf.iter().any(|&b| b != 0)
+        {
             sectors.push(n);
         }
     }

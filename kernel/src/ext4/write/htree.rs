@@ -190,13 +190,23 @@ impl Writer {
 
     /// Verifies limit, count, checksum, order and child numbers.
     /// `low`..`high`: the hashes the parent assigns to this block.
-    fn read_index(&self, dir: &Node, block: usize, data: Vec<u8>, offset: usize, blocks: usize, low: u32, high: Option<u32>) -> Result<Index> {
+    fn read_index(
+        &self,
+        dir: &Node,
+        block: usize,
+        data: Vec<u8>,
+        offset: usize,
+        blocks: usize,
+        low: u32,
+        high: Option<u32>,
+    ) -> Result<Index> {
         let limit = self.index_limit(offset);
         let count = rd16(&data, offset + 2) as usize;
         if rd16(&data, offset) as usize != limit || count == 0 || count > limit {
             return Err(BAD);
         }
-        if self.metadata_csum() && rd32(&data, offset + limit * 8 + 4) != self.index_checksum(dir, &data, offset, count) {
+        if self.metadata_csum() && rd32(&data, offset + limit * 8 + 4) != self.index_checksum(dir, &data, offset, count)
+        {
             return Err(CHECKSUM);
         }
         let mut entries: Vec<(u32, usize)> = Vec::with_capacity(count);

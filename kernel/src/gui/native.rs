@@ -26,7 +26,7 @@ pub const WM_LBUTTONUP: u32 = 0x0202;
 pub struct Child {
     pub handle: u64,
     pub control: u64, // the id the program gave it (the menu argument of CreateWindowEx)
-    pub kind: u8, // 0 static text, 1 button, 2 edit, 3 check box
+    pub kind: u8,     // 0 static text, 1 button, 2 edit, 3 check box
     pub checked: bool,
     pub rect: (i32, i32, i32, i32), // x, y, width, height
     pub text: String,
@@ -79,7 +79,8 @@ static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(
 pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, background: Option<u32>) -> u32 {
     let (width, height) = (width.clamp(16, 4096), height.clamp(16, 4096));
     let id = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    let context = Context { text: 0, background: 0xFFFFFF, transparent: false, brush: Some(0xFFFFFF), pen: Some(0), at: (0, 0) };
+    let context =
+        Context { text: 0, background: 0xFFFFFF, transparent: false, brush: Some(0xFFFFFF), pen: Some(0), at: (0, 0) };
     let window = Native {
         id,
         owner,
@@ -201,7 +202,13 @@ pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, u8, bool, bool)> 
     table
         .iter()
         .find(|w| w.id == id)
-        .map(|w| w.children.iter().enumerate().map(|(i, c)| (c.rect, c.text.clone(), c.kind, w.pressed == Some(i) || w.focus == Some(i), c.checked)).collect())
+        .map(|w| {
+            w.children
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (c.rect, c.text.clone(), c.kind, w.pressed == Some(i) || w.focus == Some(i), c.checked))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -210,7 +217,9 @@ pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, u8, bool, bool)> 
 pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
     let point = ((y as u64 & 0xFFFF) << 16) | (x as u64 & 0xFFFF);
     let hit = with(id, |w| {
-        let over = w.children.iter().position(|c| c.kind != 0 && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3);
+        let over = w.children.iter().position(|c| {
+            c.kind != 0 && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3
+        });
         match message {
             WM_LBUTTONDOWN if over.is_some() => {
                 if w.children[over.unwrap()].kind == 2 {
