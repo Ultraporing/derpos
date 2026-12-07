@@ -74,7 +74,7 @@ impl Default for Settings {
             layout: keymap::find(keymap::DEFAULT).unwrap_or(0),
             layouts: 1 << keymap::find(keymap::DEFAULT).unwrap_or(0),
             shortcut: keymap::Shortcut::Both,
-            zone: clock::zones::UTC,
+            zone: clock::zones::find("Europe/Berlin").unwrap_or(clock::zones::UTC),
             rtc_local: false,
             hour24: None,
             show_weekday: true,
