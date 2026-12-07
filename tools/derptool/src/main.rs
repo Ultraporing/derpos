@@ -6,6 +6,7 @@
 mod driver;
 mod disk;
 mod check;
+mod regress;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -15,8 +16,9 @@ fn main() {
             disk::run(&args[0], &args[1..])
         }
         Some("ntfs-check") | Some("sign-efi") | Some("sbtest") => check::run(&args[0], &args[1..]),
+        Some("regress") => regress::run(&args[1..]),
         _ => {
-            eprintln!("usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest> [args]");
+            eprintln!("usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|regress> [args]");
             2
         }
     };
