@@ -37,4 +37,5 @@ if exist build-rs\doom-data.img del build-rs\doom-data.img || exit /b 1
   -drive if=pflash,format=raw,file=build-rs\vars.fd ^
   -drive format=raw,file=build-rs\doom-boot.img,if=none,id=boot -device ide-hd,drive=boot,bus=ide.0,bootindex=0 ^
   -drive format=raw,file=build-rs\doom-data.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1 ^
-  -device qemu-xhci %2 %3 %4 %5
+  -display gtk,window-close=on,grab-on-hover=on,zoom-to-fit=on ^
+  -device qemu-xhci,id=xhci -device usb-tablet ^
