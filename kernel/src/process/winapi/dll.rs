@@ -3,6 +3,12 @@
 use super::*;
 
 impl Process {
+    /// Which DLL an address of a Windows program lies in, as `name+offset`.
+    pub(in crate::process) fn dll_at(&self, address: u64) -> Option<String> {
+        let below = self.winx.dlls.iter().filter(|d| d.base <= address && address < STUBS + IMAGE);
+        below.max_by_key(|d| d.base).map(|d| alloc::format!("{}+{:#x}", d.stem, address - d.base))
+    }
+
     /// The functions a loaded DLL exports by name.
     fn exports(&mut self, image: u64) -> Vec<(String, u64)> {
         let mut list = Vec::new();

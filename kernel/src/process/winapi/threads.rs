@@ -221,7 +221,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "SetThreadDescription" => none,
-        "TlsAlloc" => {
+        // without fibers, their storage is the thread's
+        "TlsAlloc" | "FlsAlloc" => {
             if p.winx.tls_slots >= 64 {
                 p.win_error = 1168;
                 return Done::Return(0xFFFF_FFFF);
@@ -229,15 +230,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             p.winx.tls_slots += 1;
             Done::Return(p.winx.tls_slots - 1)
         }
-        "TlsFree" => Done::Return(1),
-        "TlsGetValue" | "TlsSetValue" => {
+        "TlsFree" | "FlsFree" => Done::Return(1),
+        "TlsGetValue" | "TlsSetValue" | "FlsGetValue" | "FlsSetValue" => {
             let slot = task::gs_base() + 0x200 + (a[0] & 63) * 8;
             if a[0] >= 64 || !p.accessible(slot, 8, true) {
                 p.win_error = 87;
                 return none;
             }
             p.win_error = 0;
-            if name == "TlsSetValue" {
+            if name.ends_with("SetValue") {
                 unsafe { (slot as *mut u64).write_unaligned(a[1]) };
                 Done::Return(1)
             } else {

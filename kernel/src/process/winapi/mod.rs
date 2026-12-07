@@ -34,7 +34,6 @@ pub(super) struct State {
     natives: u64,
     heap_cur: u64,
     heap_end: u64,
-    fls: u64,
     modules: Vec<String>,
     dlls: Vec<Dll>,
     next_dll: u64,
