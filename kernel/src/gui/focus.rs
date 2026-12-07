@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::input::hook::{self, Action, HookId};
-use crate::input::{Event, Mods, Target};
+use crate::input::{Event, Mods, Source, Target};
 
 /// Ctrl+Alt+Q: back to the text mode. Esc is not used for this: it belongs to the program in the window.
 const LEAVE_MODS: u8 = Mods::CTRL | Mods::ALT;
@@ -12,10 +12,25 @@ const Q_USB: u16 = 0x14;
 
 static LEAVE: AtomicBool = AtomicBool::new(false);
 
-fn leave_chord(event: &Event) -> Action {
+/// The Win key (PS/2: 0xE0 0x5B and 0x5C) and Ctrl+Esc open the start menu; the menu belongs to the desktop even
+/// when a program in a window has the keys, so the hook hands it a `MENU` key.
+const WIN_KEYS: [u16; 2] = [0x15B, 0x15C];
+const ESC_PS2: u16 = 0x01;
+const ESC_USB: u16 = 0x29;
+
+fn desktop_keys(event: &Event) -> Action {
     match event {
         Event::Key(key) if key.chord(LEAVE_MODS, Q_PS2, Q_USB) => {
             LEAVE.store(true, Ordering::Release);
+            Action::Consume
+        }
+        Event::Key(key)
+            if key.pressed
+                && !key.repeat
+                && (key.source == Source::Ps2 && WIN_KEYS.contains(&key.code)
+                    || key.chord(Mods::CTRL, ESC_PS2, ESC_USB)) =>
+        {
+            input::send_char(Target::DESKTOP, text::MENU);
             Action::Consume
         }
         _ => Action::Pass,
@@ -32,7 +47,7 @@ impl Input {
         LEAVE.store(false, Ordering::Release);
         input::wanted_mouse(true);
         input::set_focus(Target::DESKTOP);
-        Input { hook: hook::register(leave_chord) }
+        Input { hook: hook::register(desktop_keys) }
     }
 }
 
@@ -50,7 +65,7 @@ impl Drop for Input {
 impl Desktop<'_> {
     /// Keys go to the program of the terminal window on top, else to the desktop itself.
     pub(super) fn sync_focus(&self) {
-        let target = match self.windows.last().map(|w| w.app) {
+        let target = match self.windows.last().map(|w| w.app).filter(|_| !self.start.open && self.notice.is_none()) {
             Some(App::Terminal(n)) => self.terms.get(n).and_then(|t| t.job).map_or(Target::DESKTOP, Target::job),
             _ => Target::DESKTOP,
         };

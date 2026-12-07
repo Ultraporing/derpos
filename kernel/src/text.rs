@@ -97,9 +97,11 @@ pub const RIGHT: char = '\u{E003}';
 pub const DELETE: char = '\u{E004}';
 pub const HOME: char = '\u{E005}';
 pub const END: char = '\u{E006}';
-pub const INSERT: char = '\u{E007}';
-pub const PAGE_UP: char = '\u{E008}';
-pub const PAGE_DOWN: char = '\u{E009}';
+/// The Win key or Ctrl+Esc: opens the desktop's start menu.
+pub const MENU: char = '\u{E007}';
+pub const INSERT: char = '\u{E008}';
+pub const PAGE_UP: char = '\u{E009}';
+pub const PAGE_DOWN: char = '\u{E00A}';
 
 /// The function key F`n` (1 to 12).
 pub fn function(n: usize) -> char {

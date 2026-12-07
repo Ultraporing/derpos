@@ -91,7 +91,7 @@ pub fn g_gui_second(r: &mut R) {
             "move:40,785",
             "click",
             "wait:1",
-            "move:40,705",
+            "move:60,671",
             "click",
             "wait:1",
             "type:echo second",
@@ -174,7 +174,7 @@ pub fn g_gui_bgout(r: &mut R) {
             "move:40,785",
             "click",
             "wait:1",
-            "move:40,705",
+            "move:60,671",
             "click",
             "wait:1",
             "type:echo second",
@@ -200,7 +200,7 @@ pub fn g_gui_block(r: &mut R) {
             "move:40,785",
             "click",
             "wait:1",
-            "move:40,705",
+            "move:60,671",
             "click",
             "wait:1",
             "type:echo second",
@@ -226,7 +226,7 @@ pub fn g_gui_resize(r: &mut R) {
             "wait:2",
             "type:help",
             "wait:1",
-            "move:683,443",
+            "move:651,443",
             "down",
             "move:900,650",
             "move:1000,720",
@@ -313,7 +313,7 @@ pub fn g_gui_rename(r: &mut R) {
             "move:850,210",
             "click",
             "wait:1",
-            "move:1032,153",
+            "move:1110,153",
             "click",
             "wait:1",
             "key:x",
@@ -328,4 +328,123 @@ pub fn g_gui_rename(r: &mut R) {
         ],
     );
     r.check("desktop file browser renames a file", ok);
+}
+
+/// The clock lines the desktop reports with `gui trace`: "gui: clock HH:MM:SS YYYY-MM-DD".
+fn clock_times(out: &str) -> Vec<String> {
+    let mut times: Vec<String> = Vec::new();
+    for line in out.lines() {
+        if let Some(rest) = line.split("gui: clock ").nth(1) {
+            let time = rest.split(' ').next().unwrap_or("").to_string();
+            if times.last() != Some(&time) {
+                times.push(time);
+            }
+        }
+    }
+    times
+}
+
+pub fn g_gui_start(r: &mut R) {
+    // start menu: mouse, Win key, keyboard navigation, Esc closes only the menu; power menu; clock; Shell leaves
+    let (ok, out) = r.gui(
+        "gui",
+        None,
+        &[
+            "type:gui trace",
+            "wait:3",
+            "expect:gui: clock",
+            "move:40,785",
+            "click",
+            "expect:gui: start menu open: Terminal, New terminal, File Explorer",
+            "key:esc",
+            "expect:gui: start menu closed",
+            "type:echo desktop still here",
+            "expect:desktop still here",
+            "key:meta_l",
+            "expect:gui: start menu open",
+            "key:down",
+            "key:down",
+            "key:down",
+            "key:ret",
+            "expect:gui: power menu open: Shell, Restart, Shut down",
+            "key:esc",
+            "key:esc",
+            "expect:gui: start menu closed",
+            "key:ctrl-esc",
+            "expect:gui: start menu open",
+            "key:esc",
+            "expect:gui: start menu closed",
+            "move:40,785",
+            "click",
+            "expect:gui: start menu open",
+            "move:60,746",
+            "click",
+            "expect:gui: power menu open: Shell, Restart, Shut down",
+            "wait:2",
+            "move:300,693",
+            "click",
+            "expect:back in text mode",
+        ],
+    );
+    let times = clock_times(&out);
+    let digits = times.iter().all(|t| t.len() == 8 && t.chars().filter(char::is_ascii_digit).count() == 6);
+    r.check("desktop: start menu, power menu and Shell entry", ok && out.contains("power menu open"));
+    r.check("desktop: the taskbar clock shows digits that change every second", digits && times.len() >= 3);
+}
+
+pub fn g_gui_explorer(r: &mut R) {
+    // places sidebar: mount read-only by a click, list the files, read-only refuses writes, eject, mount read-write
+    let udisk = r.udisk.clone();
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "type:gui trace",
+            "wait:2",
+            "move:740,150",
+            "click",
+            "expect:gui: explorer mounted d0p1 FAT32 ro",
+            "expect:gui: explorer dir /:",
+            "expect:HELLO.TXT",
+            "move:1110,153",
+            "click",
+            "expect:gui: message Read-only",
+            "key:ret",
+            "move:815,147",
+            "click",
+            "expect:gui: explorer unmounted",
+            "move:678,434",
+            "click",
+            "move:740,150",
+            "click",
+            "expect:gui: explorer mounted d0p1 FAT32 rw",
+            "move:815,147",
+            "click",
+            "expect:gui: explorer unmounted",
+        ],
+    );
+    r.check("desktop explorer: mount from the places, files shown, read-only refuses writes, eject", ok);
+}
+
+pub fn g_gui_locked(r: &mut R) {
+    // BitLocker and APFS volumes are greyed out and refused with a message box (the first two places)
+    let det = detect_disk(r);
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&r.work.join(det)),
+        &[
+            "type:gui trace",
+            "wait:2",
+            "move:740,150",
+            "click",
+            "expect:gui: message Cannot open d0p1: BitLocker (encrypted",
+            "key:ret",
+            "move:740,190",
+            "click",
+            "expect:gui: message Cannot open d0p2: APFS (macOS",
+            "key:ret",
+            "expect:gui: clock", // still running
+        ],
+    );
+    r.check("desktop explorer: encrypted and unsupported volumes are refused with a message", ok);
 }
