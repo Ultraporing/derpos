@@ -2,6 +2,7 @@
 //! drivers.
 //! Everything is polled. Root ports only: no hubs, no hot plug, no key repeat.
 
+pub mod hid;
 mod keyboard;
 mod mouse;
 mod storage;

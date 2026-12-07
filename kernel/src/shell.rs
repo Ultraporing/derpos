@@ -113,6 +113,7 @@ fn selftest() {
     results.extend(clock::check::selftest());
     results.extend(keymap::selftest());
     results.extend(settings::selftest());
+    results.push(("usb: report descriptor of a tablet", crate::usb::hid::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }

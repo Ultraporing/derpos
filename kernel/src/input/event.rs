@@ -78,6 +78,8 @@ pub struct MouseEvent {
     pub dx: i32,
     pub dy: i32,
     pub left: bool,
+    /// Where a tablet says the pointer is, as parts of `0xFFFF` of the screen; `dx` and `dy` are 0 then.
+    pub absolute: Option<(u16, u16)>,
 }
 
 #[derive(Clone, Copy)]
