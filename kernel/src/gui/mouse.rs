@@ -20,6 +20,9 @@ static MOUSE: Lock<Ps2Mouse> = Lock::new(Ps2Mouse { enabled: false, packet: [0; 
 
 /// A byte from the mouse; a complete report goes to the input layer.
 pub fn ps2_byte(byte: u8) {
+    if input::vmmouse::present() {
+        return;
+    }
     let Some(event) = packet(byte) else { return };
     input::submit(input::Event::Mouse(event));
 }

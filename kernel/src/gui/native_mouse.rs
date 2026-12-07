@@ -57,6 +57,31 @@ impl Desktop<'_> {
         }
     }
 
+    /// Alt+Tab: the window at the bottom comes to the top, and a program that held the pointer loses it.
+    pub(super) fn switch_window(&mut self) {
+        if let Some((_, holding)) = &mut self.grip {
+            *holding = false;
+        }
+        if self.windows.len() > 1 {
+            self.windows.rotate_right(1);
+            self.sync_focus();
+        }
+    }
+
+    /// The start menu or a notice over the program takes the pointer away from it.
+    pub(super) fn release_pointer_if_covered(&mut self) {
+        let covered = self.start.open || self.notice.is_some();
+        if let Some((_, holding)) = &mut self.grip {
+            *holding &= !covered;
+        }
+    }
+
+    /// Whether the top window is holding the pointer right now.
+    pub(super) fn holds_pointer(&self) -> bool {
+        let wanted = self.mouse_window().filter(|&id| native::with(id, |w| w.clip) == Some(true));
+        wanted.is_some_and(|id| self.grip == Some((id, true)))
+    }
+
     /// Keeps the pointer inside a window that asked for it. The start menu key, closing the window and the end of
     /// the program release it; once released, it is held again only after a click into the window, so that the
     /// title bar and the rest of the desktop stay within reach.

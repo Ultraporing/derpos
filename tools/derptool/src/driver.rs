@@ -218,8 +218,14 @@ impl Vm {
         let _ = fs::create_dir_all(&tmp);
         let port = if cfg.port == 0 { free_port_pair() } else { cfg.port };
 
-        let mut a: Vec<String> =
-            vec!["-machine".into(), "q35".into(), "-m".into(), cfg.mem.clone(), "-smp".into(), cfg.smp.clone()];
+        let mut a: Vec<String> = vec![
+            "-machine".into(),
+            "q35,vmport=off".into(),
+            "-m".into(),
+            cfg.mem.clone(),
+            "-smp".into(),
+            cfg.smp.clone(),
+        ];
         a.extend(accel_args());
         if let Some(c) = &cfg.cpu {
             a.extend(["-cpu".into(), c.clone()]);

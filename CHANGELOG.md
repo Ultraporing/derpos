@@ -2,13 +2,14 @@
 
 ## Unreleased
 - A program that held the pointer (ClipCursor) and let it go gets it again only after a click into its window.
-- Doom: the menu (Esc) lets the pointer out of the window.
-- `/autorun.txt` on the boot volume: its lines are typed at start, in the shell and after `gui` in the desktop terminal. `run-doom.bat` uses it to start straight into Doom with a relative mouse.
+- Alt+Tab switches windows; with the Windows key it lets the pointer out of a program. 1.9 demos play in Doom.
+- Pointer in QEMU: DerpOS uses the VMware mouse interface, so the pointer is exactly the host's, and only relative while a program holds it.
+- `/autorun.txt` on the boot volume: its lines are typed at start, in the shell and after `gui` in the desktop terminal. `run-doom.bat` uses it to start straight into Doom with Doom 2 if its data is there.
 - Desktop: a render thread copies finished frames to the screen, changed stretches with one string move instead of pixel by pixel.
 - Scheduler: multilevel feedback queue (threads that wait stay on top, threads that compute sink, everybody is lifted once a second); a woken thread preempts an idle or less important CPU at once. Mutexes, window messages and the desktop sleep until woken instead of polling or halting, and an input thread, parked until a device interrupt, reads keyboard and mouse.
 - USB: the xHCI controller raises message interrupts; transfers sleep on them and a report from a keyboard or mouse wakes a halted CPU at once. All disk drivers look for a few microseconds before they sleep (QEMU, 4 KiB reads: NVMe 31000, AHCI 36000, USB 28000 per second).
 - Disk interrupts: a completion that arrived just before the waiting thread fell asleep was lost and cost up to 10 ms. Small reads in QEMU: NVMe about 25 times faster, AHCI about twice.
-- Mouse in programs: right and middle button, wheel, raw movement (`RegisterRawInputDevices`, `WM_INPUT`) and `ClipCursor` for Windows programs; Doom is played with the mouse. `run.bat` uses a tablet (the pointer follows the host's), `run.bat --mouse` a relative mouse for games; memory, CPUs and pointer are set at the top of `kernel/run.bat`.
+- Mouse in programs: right and middle button, wheel, raw movement (`RegisterRawInputDevices`, `WM_INPUT`) and `ClipCursor` for Windows programs; Doom is played with the mouse. `run.bat` needs no pointer options; memory and CPUs are set at the top of `kernel/run.bat`.
 - `bench disk <dX>` measures disk reads (sequential and random, driver and cache); `bench disk write` writes a temporary file on the mounted volume. Needs a login like `mount` when the login is on.
 
 ## 0.15.0
