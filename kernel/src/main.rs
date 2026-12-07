@@ -193,6 +193,9 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
         task::cpus().len()
     );
     println!("Secure Boot: {}\n", secureboot::state());
+    if cfg!(feature = "readonly") {
+        println!("Test build: disks and the hardware clock are not written.\n");
+    }
 
     shell::run(boot.runtime)
 }
