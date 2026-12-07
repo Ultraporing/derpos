@@ -4,6 +4,7 @@
 mod date;
 mod kbd;
 mod locale;
+mod location;
 mod ntp;
 mod settings;
 mod tz;
@@ -83,6 +84,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "date" => date::date(args),
         "uptime" => date::uptime(),
         "ntp" => ntp::ntp(args),
+        "location" => location::location(args, files),
         "tz" => tz::tz(args),
         "timedatectl" => tz::timedatectl(args),
         "locale" => locale::locale(args),

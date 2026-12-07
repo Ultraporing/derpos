@@ -71,7 +71,9 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "ds" | "source" => Right::Script,
         _ if script::is_script(command) => Right::Script,
         "gui" => Right::Desktop,
-        "ntp" | "net" | "ping" | "dns" | "http" | "https" | "fetch" | "twoconn" | "trust" | "dhcp" => Right::Network,
+        "ntp" | "location" | "net" | "ping" | "dns" | "http" | "https" | "fetch" | "twoconn" | "trust" | "dhcp" => {
+            Right::Network
+        }
         "user" | "passwd" => Right::Account,
         // everything else is a file command (or unknown)
         _ => Right::Files,

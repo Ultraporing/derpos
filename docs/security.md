@@ -158,6 +158,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
 8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,
    they are code from the disk. They run in user mode only, never in the kernel.
 
+- **Auto localisation** asks a third party (ip-info.com) only when the user starts it, which shows that service the
+  public IP address. HTTPS with a checked certificate, no redirects, 4 KiB limit; the answer is parsed strictly and only
+  values from our own tables are used. `LOCATION_URL` can point it elsewhere, never away from HTTPS.
+
 ## Guests keep working
 
 Protection sits between the guest and the kernel; it must not change what a correctly configured guest system or
@@ -172,6 +176,10 @@ volume that was mounted with `-w`) and its writers keep the guest's permission d
 descriptor) when they change a file. Gap: honoring the guest's own rules the other way round (a program that had
 no right in its system should not gain one here) needs a mapping of the guest's users and groups (uid/gid, SID)
 to the program; that is planned, and it must default to what the guest configured.
+
+- **Auto localisation** asks a third party (ip-info.com) only when the user starts it, which shows that service the
+  public IP address. HTTPS with a checked certificate, no redirects, 4 KiB limit; the answer is parsed strictly and only
+  values from our own tables are used. `LOCATION_URL` can point it elsewhere, never away from HTTPS.
 
 ## Rules for new code
 

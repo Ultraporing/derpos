@@ -9,6 +9,7 @@ mod about;
 mod datetime;
 mod host;
 mod keyboard;
+mod location;
 mod map;
 mod region;
 mod timeapi;
@@ -25,6 +26,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use datetime::DateTime;
 use keyboard::Keyboard;
+use location::Location;
 use region::Region;
 
 /// A page of the sidebar.
@@ -34,14 +36,16 @@ pub enum Pg {
     Keyboard,
     DateTime,
     About,
+    Location,
 }
 
 /// The pages: sidebar text and the short name the trace uses.
-const PAGES: [(Pg, &str, &str); 4] = [
+const PAGES: [(Pg, &str, &str); 5] = [
     (Pg::Region, "Region & Language", "region"),
     (Pg::Keyboard, "Keyboard", "keyboard"),
     (Pg::DateTime, "Date & Time", "datetime"),
     (Pg::About, "About", "about"),
+    (Pg::Location, "Auto Localisation", "location"),
 ];
 
 /// Width of the sidebar and the margins.
@@ -99,6 +103,7 @@ struct Pages {
     keyboard: Keyboard,
     datetime: DateTime,
     about: About,
+    location: Location,
 }
 
 impl Pages {
@@ -108,6 +113,7 @@ impl Pages {
             Pg::Keyboard => &mut self.keyboard,
             Pg::DateTime => &mut self.datetime,
             Pg::About => &mut self.about,
+            Pg::Location => &mut self.location,
         }
     }
 }
@@ -143,6 +149,7 @@ impl SettingsApp {
                 keyboard: Keyboard::new(),
                 datetime: DateTime::new(),
                 about: About::new(),
+                location: Location::new(),
             },
             sidebar,
             reset: Button::new("Reset to defaults"),
