@@ -18,7 +18,7 @@ driver on Ubuntu with the `qemu-system-x86` and `ovmf` packages.
 ## Run and drive
     cargo build --release --manifest-path tools/derptool/Cargo.toml
     tools/derptool/target/release/derptool drive --work <empty dir> \
-      'cmd:cpus' 'cmd:mount d0p1' 'cmd:ls' 'shot:terminal' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo done'
+      'cmd:cpus' 'cmd:mount d0p1' 'cmd:ls' 'shot:terminal' 'type:gui' 'shot:desktop' 'key:ctrl-alt-q' 'cmd:echo done'
 
 Screenshots land in `<dir>` (or `--shots`). `--disk <raw image>` attaches a copy of
 your own disk; the default one has a FAT32 and an empty Linux partition. All

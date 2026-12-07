@@ -4,33 +4,30 @@
 
 use crate::cpu::{Deadline, inb, outb};
 use crate::sync::Lock;
-use crate::{cpu, keyboard};
-use alloc::collections::VecDeque;
+use crate::{cpu, input, keyboard};
 
 /// Movement in screen coordinates (y grows downwards) and the left button.
-#[derive(Clone, Copy)]
-pub struct Event {
-    pub dx: i32,
-    pub dy: i32,
-    pub left: bool,
-}
+pub use crate::input::MouseEvent as Event;
 
 struct Ps2Mouse {
     enabled: bool,
     packet: [u8; 3],
     length: usize,
     last_byte: u64, // ticks
-    events: VecDeque<Event>,
 }
 
-static MOUSE: Lock<Ps2Mouse> =
-    Lock::new(Ps2Mouse { enabled: false, packet: [0; 3], length: 0, last_byte: 0, events: VecDeque::new() });
+static MOUSE: Lock<Ps2Mouse> = Lock::new(Ps2Mouse { enabled: false, packet: [0; 3], length: 0, last_byte: 0 });
 
-/// A byte from the mouse.
+/// A byte from the mouse; a complete report goes to the input layer.
 pub fn ps2_byte(byte: u8) {
+    let Some(event) = packet(byte) else { return };
+    input::submit(input::Event::Mouse(event));
+}
+
+fn packet(byte: u8) -> Option<Event> {
     let mut m = MOUSE.lock();
     if !m.enabled {
-        return;
+        return None;
     }
     // a packet that stalls for 100 ms lost a byte: start over
     let now = cpu::ticks();
@@ -40,26 +37,22 @@ pub fn ps2_byte(byte: u8) {
     m.last_byte = now;
     // bit 3 of the first byte is always set: resynchronizes after a loss
     if m.length == 0 && byte & 0x08 == 0 {
-        return;
+        return None;
     }
     let at = m.length;
     m.packet[at] = byte;
     m.length += 1;
     if m.length < 3 {
-        return;
+        return None;
     }
     m.length = 0;
     let [flags, x, y] = m.packet;
-    if flags & 0xC0 != 0 || m.events.len() >= 256 {
-        return; // overflow
+    if flags & 0xC0 != 0 {
+        return None; // overflow
     }
     let dx = x as i32 - ((flags as i32) << 4 & 0x100);
     let dy = y as i32 - ((flags as i32) << 3 & 0x100);
-    m.events.push_back(Event { dx, dy: -dy, left: flags & 1 != 0 });
-}
-
-pub fn get() -> Option<Event> {
-    MOUSE.lock().events.pop_front()
+    Some(Event { dx, dy: -dy, left: flags & 1 != 0 })
 }
 
 fn wait_status(mask: u8, want: u8, ms: u64) -> bool {
@@ -118,7 +111,6 @@ pub fn enable() -> bool {
         let mut m = MOUSE.lock();
         m.enabled = false;
         m.length = 0;
-        m.events.clear();
     }
     if inb(0x64) == 0xFF || !command(0xA8) {
         return false;
@@ -145,5 +137,4 @@ pub fn disable() {
         send(0xF5);
         keyboard::poll();
     }
-    MOUSE.lock().events.clear();
 }

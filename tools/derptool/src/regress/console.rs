@@ -10,7 +10,7 @@ pub fn g_shell(r: &mut R) {
     // command history with the arrow keys (ESC [ A is Up, ESC [ B is Down)
     let hist = p.add(steps!["echo first", "echo second", b"\x1b[A", b"\x1b[A\x1b[A", b"\x1b[A\x1b[A\x1b[B\x1b[B"]);
     let basic = p.add(steps!["help", "mem", "uptime", Step::W(5.0), "uptime"]);
-    let date = p.add(steps!["date"]);
+    let date = p.add(steps!["date -u \"+%F %T UTC\""]);
     // UTF-8 on the serial line: echo of the typed line and the output of echo
     let text = "€ éà ΔЖ 中文 é \u{1F600}";
     let utf = p.add(steps![
@@ -73,7 +73,7 @@ pub fn g_shell(r: &mut R) {
     r.check("threads on all CPUs", o[1].contains("threadtest: OK") && o[1].contains("4 CPU(s) used"));
 
     let o = all.seg(crypto);
-    r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 56 of 56 passed"));
+    r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 64 of 64 passed"));
 }
 
 pub fn shell_pipes_steps() -> Vec<Step> {

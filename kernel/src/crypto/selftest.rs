@@ -132,5 +132,8 @@ fn run_checksums() -> Vec<(&'static str, bool)> {
             damaged(LZ4_FRAME, lz4::decompress_frame)
         }),
         ("lz4 round trip", round_trip(b"") && round_trip(&text) && round_trip(&mixed)),
+        ("lz4 fast = reference", super::compare::lz4()),
+        ("lzo fast = reference", super::compare::lzo()),
+        ("inflate fast = reference", super::compare::inflate()),
     ]
 }
