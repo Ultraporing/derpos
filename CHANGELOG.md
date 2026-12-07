@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+
+## 0.15.0
+- Storage: the setting `Storage.Mount` (`d1p1`, `"d1p1 -w"` or `none`) mounts one volume when the shell starts, with a login after logging in.
 - Encrypted volumes: `unlock <volume>` opens LUKS1 containers (aes-xts-plain64, sha256) read-only; `lock` and logout forget the keys.
 - Ciphers: AES-128/256 and AES-XTS, with the CPU's AES instructions or a software fallback without secret-indexed tables. First step towards unlocking encrypted volumes.
 - `run.bat` uses hardware acceleration (WHPX) when Windows has it, with 4 CPUs and 512 MiB; the desktop is about 6 times faster than emulated. `DERP_ACCEL=whpx` does the same for `derptool drive`.
