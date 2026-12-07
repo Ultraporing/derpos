@@ -77,6 +77,21 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             ok(written >= 0, p)
         }
+        // SetConsoleMode(handle, mode): only the input handle has modes (see Process::set_console_mode)
+        "SetConsoleMode" => {
+            if fd(a[0]) == 0 {
+                p.set_console_mode(a[1] as u32);
+            }
+            ok(fd(a[0]) <= 2, p)
+        }
+        // SetConsoleCtrlHandler(handler, add): NULL with TRUE makes the program ignore Ctrl+C. A handler
+        // function is accepted but not called: Ctrl+C ends the program (exit code 130).
+        "SetConsoleCtrlHandler" => {
+            if a[0] == 0 {
+                p.ignore_interrupt(a[1] & 0xFFFF_FFFF != 0);
+            }
+            Done::Return(1)
+        }
         "ReadFile" => {
             let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {

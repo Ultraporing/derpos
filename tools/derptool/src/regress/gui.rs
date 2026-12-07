@@ -21,6 +21,41 @@ pub fn g_gui_bgterm(r: &mut R) {
     r.check("background program from the desktop terminal", ok);
 }
 
+pub fn g_gui_keys(r: &mut R) {
+    // Esc does not leave the desktop: it goes to the program in the terminal window (keys come through the
+    // PS/2 keyboard here). Ctrl+C stops a program there, Ctrl+Alt+Q leaves the desktop.
+    let udisk = r.udisk.clone();
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "key:esc",
+            "type:echo still-in-the-desktop",
+            "expect:still-in-the-desktop",
+            "type:run demo.elf keys",
+            "expect:raw mode",
+            "key:esc",
+            "expect:key 1b",
+            "key:a",
+            "expect:key 61",
+            "key:q",
+            "expect:bye",
+            "type:run demo.elf spin",
+            "expect:spinning",
+            "key:ctrl-c",
+            "expect:exit code 130",
+            "key:ctrl-alt-q",
+            "wait:1",
+            "cmd:echo back-in-text-mode",
+            "expect:back-in-text-mode",
+        ],
+    );
+    r.check("desktop: Esc goes to the program, Ctrl+Alt+Q leaves, Ctrl+C stops it", ok);
+}
+
 pub fn g_gui_second(r: &mut R) {
     let (ok, _) = r.gui(
         "gui",
@@ -199,7 +234,7 @@ pub fn g_gui_dnd(r: &mut R) {
             "move:850,174",
             "up",
             "wait:1",
-            "key:esc",
+            "key:ctrl-alt-q",
             "wait:1",
             "cmd:cat /box/note.txt",
             "expect:hello",
@@ -233,7 +268,7 @@ pub fn g_gui_editor(r: &mut R) {
             "key:b",
             "key:ctrl-s",
             "wait:1",
-            "key:esc",
+            "key:ctrl-alt-q",
             "wait:1",
             "cmd:cat note.txt",
             "expect:abhello!",
@@ -261,7 +296,7 @@ pub fn g_gui_rename(r: &mut R) {
             "key:x",
             "key:ret",
             "wait:1",
-            "key:esc",
+            "key:ctrl-alt-q",
             "wait:1",
             "cmd:cat note.txtx",
             "expect:hello",

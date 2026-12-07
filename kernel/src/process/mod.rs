@@ -21,15 +21,17 @@ mod run;
 mod signals;
 mod syscalls;
 mod threads;
+mod tty;
 mod winapi;
 
 pub use jobs::{
-    answer_background, background_key, job_key, job_list, kill_job, next_background_request, start_background,
+    answer_background, background_key, job_list, kill_job, next_background_request, start_background,
     start_interactive, take_finished,
 };
 pub use run::run;
 use signals::killed_for;
 pub use syscalls::syscall;
+pub use tty::interrupt;
 
 use crate::cpu::Frame;
 use crate::mem::LOW_START;
@@ -193,6 +195,9 @@ struct Shared {
     response: Lock<Option<Response>>,
     input: Lock<Vec<u8>>, // finished lines the program has not read yet
     input_end: AtomicBool,
+    tty_off: AtomicU32,                // ISIG, ICANON, ECHO that the program turned off (tty.rs)
+    tty_nowait: AtomicBool,            // raw mode with VMIN 0: a read does not wait
+    termios: Lock<Option<[u8; 36]>>,   // what the program set with TCSETS, to give it back with TCGETS
     asking: AtomicBool,                // one request at a time, from any process
     family: Lock<Vec<Child>>,          // everything started with fork
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill

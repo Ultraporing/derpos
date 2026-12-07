@@ -1,0 +1,73 @@
+//! Targets: who receives keys. Every target has its own bounded queue; keys go to the focused one,
+//! pointer events to the desktop.
+
+use super::event::Event;
+use super::queue::Queue;
+use crate::sync::Lock;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+/// A consumer of events: the text console, the desktop, or a program in a terminal window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Target(u32);
+
+impl Target {
+    /// The text console: the shell and the program it runs in the foreground.
+    pub const CONSOLE: Target = Target(0);
+    pub const DESKTOP: Target = Target(1);
+
+    /// The program with this job number, running in a terminal window.
+    pub fn job(id: u32) -> Target {
+        Target(id.saturating_add(2))
+    }
+
+    pub fn name(self) -> alloc::string::String {
+        match self.0 {
+            0 => "console".into(),
+            1 => "desktop".into(),
+            n => alloc::format!("program {}", n - 2),
+        }
+    }
+}
+
+/// Targets with a queue at the same time; more would only be a way to use up memory.
+const MAX_TARGETS: usize = 16;
+
+static QUEUES: Lock<Vec<(Target, Queue)>> = Lock::new(Vec::new());
+static FOCUS: AtomicU32 = AtomicU32::new(0);
+
+pub fn focus() -> Target {
+    Target(FOCUS.load(Ordering::Acquire))
+}
+
+pub fn set_focus(target: Target) {
+    FOCUS.store(target.0, Ordering::Release);
+}
+
+/// Puts an event in the queue of `target`. Returns true if an event was lost for it.
+pub(super) fn deliver(target: Target, event: Event) -> bool {
+    let mut queues = QUEUES.lock();
+    let at = match queues.iter().position(|(t, _)| *t == target) {
+        Some(at) => at,
+        None if queues.len() < MAX_TARGETS => {
+            queues.push((target, Queue::new()));
+            queues.len() - 1
+        }
+        None => return true,
+    };
+    queues[at].1.push(event)
+}
+
+pub(super) fn pop(target: Target) -> Option<Event> {
+    QUEUES.lock().iter_mut().find(|(t, _)| *t == target).and_then(|(_, q)| q.pop())
+}
+
+/// Forgets a target and what was still queued for it (a program that ended).
+pub fn close(target: Target) {
+    QUEUES.lock().retain(|(t, _)| *t != target);
+}
+
+/// Target, events waiting and events dropped, for every queue.
+pub fn queues() -> Vec<(Target, usize, u64)> {
+    QUEUES.lock().iter().map(|(t, q)| (*t, q.len(), q.dropped())).collect()
+}

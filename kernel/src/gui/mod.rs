@@ -4,12 +4,14 @@
 
 mod browser;
 mod draw;
+mod focus;
 pub mod mouse;
 pub mod native;
 mod terminal;
 
 use crate::files::Files;
-use crate::{console, cpu, efi, keyboard, print, println, process, serial, shell, task, text, usb};
+use crate::input::{self, Target};
+use crate::{console, cpu, efi, print, println, process, shell, task, text, usb};
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
@@ -204,8 +206,11 @@ impl Desktop<'_> {
     /// A key for terminal `n`. While a command runs (in any terminal) it is kept for later.
     fn type_in_terminal(&mut self, n: usize, c: char) {
         if let Some(id) = self.terms[n].job {
-            if c != text::UP && c != text::DOWN {
-                process::job_key(id, c);
+            // normally the keys of a window with a program go to the program directly (`sync_focus`)
+            if c == '\x03' {
+                process::interrupt(Target::job(id));
+            } else {
+                input::send_char(Target::job(id), c);
             }
             return;
         }
@@ -255,6 +260,12 @@ impl Desktop<'_> {
                     self.start_command(line);
                 }
             }
+            // Ctrl+C gives up the line
+            '\x03' => {
+                self.terms[n].line.clear();
+                self.terms[n].back = 0;
+                print!("^C\nderp> ");
+            }
             '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.terms[n].line)),
             c => {
                 if text::type_char(&mut self.terms[n].line, c) {
@@ -265,10 +276,6 @@ impl Desktop<'_> {
     }
 
     fn key(&mut self, c: char) {
-        if c == '\x1b' {
-            self.quit = true;
-            return;
-        }
         let Some(window) = self.windows.last() else { return };
         let content = window.content();
         match window.app {
@@ -291,6 +298,7 @@ impl Desktop<'_> {
                     '\r' | '\n' => 0x0D,
                     '\x08' => 0x08,
                     '\t' => 0x09,
+                    '\x1b' => 0x1B,
                     ' ' => 0x20,
                     text::UP => 0x26,
                     text::DOWN => 0x28,
@@ -606,7 +614,7 @@ impl Desktop<'_> {
         }
         let seconds = cpu::ticks() / cpu::TIMER_HZ;
         let busy = if self.running { "working...   " } else { "" };
-        let status = format!("{busy}Esc: text mode   up {}:{:02}", seconds / 60, seconds % 60);
+        let status = format!("{busy}Ctrl+Alt+Q: text mode   up {}:{:02}", seconds / 60, seconds % 60);
         self.canvas.label(width - 8 - status.len() as i32 * 8, bar.y + 7, &status, 40, BLACK);
 
         if self.menu {
@@ -638,17 +646,7 @@ impl Desktop<'_> {
             }
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
-            while let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
-                self.key(c);
-                input = true;
-            }
-            // bounded, so that a mouse that never pauses cannot stop redraws
-            for _ in 0..64 {
-                keyboard::poll();
-                let Some(event) = mouse::get().or_else(usb::get_mouse) else { break };
-                self.pointer(event);
-                input = true;
-            }
+            input |= self.read_input();
             if !self.running {
                 // programs in the background ask for files; no command uses them now
                 shell::serve_background(unsafe { &mut *self.files });
@@ -685,16 +683,16 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Runs the desktop until Esc or the menu's "Text mode".
+/// Runs the desktop until Ctrl+Alt+Q or the menu's "Text mode".
 pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
     if ACTIVE.swap(true, Ordering::Relaxed) {
-        println!("the desktop is already running (Esc leaves it)");
+        println!("the desktop is already running (Ctrl+Alt+Q leaves it)");
         return;
     }
     match console::framebuffer() {
         Some((fb, width, height, stride, bgr)) if width >= 640 && height >= 480 => {
             let ps2 = mouse::enable();
-            while usb::get_mouse().is_some() {} // movement from before
+            let keys = focus::Input::take();
             console::start_capture();
             let mut desktop = Desktop {
                 canvas: unsafe { Canvas::new(fb, width, height, stride, bgr) },
@@ -717,7 +715,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 menu: false,
                 quit: false,
             };
-            println!("DerpOS terminal. Type 'help'. Esc returns to text mode.");
+            println!("DerpOS terminal. Type 'help'. Ctrl+Alt+Q returns to text mode.");
             if !ps2 && !usb::has_mouse() {
                 println!("no mouse found");
             }
@@ -725,6 +723,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             desktop.open(App::Files);
             desktop.open(App::Terminal(0));
             desktop.run();
+            drop(keys);
             mouse::disable();
             console::end_capture();
             println!("back in text mode");

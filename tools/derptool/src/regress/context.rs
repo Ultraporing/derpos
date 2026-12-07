@@ -169,10 +169,27 @@ impl R {
                     sleep(Duration::from_secs_f64(*secs));
                     continue;
                 }
+                Step::N(bytes) => {
+                    let _ = c.stream.write_all(bytes);
+                    continue;
+                }
+                Step::A(mark, secs) => {
+                    // like U, but only what came up to the text is kept, and added to what is carried
+                    let from = c.after;
+                    let all = c.wait_from(from, None, mark.as_bytes(), *secs);
+                    let kept = if c.after > from {
+                        String::from_utf8_lossy(&c.log[from..c.after]).replace('\r', "")
+                    } else {
+                        all
+                    };
+                    carry.push_str(&kept);
+                    continue;
+                }
                 Step::U(mark, secs) => {
                     // output that arrived since the last prompt counts too (it may have come while that was read)
                     let from = c.after;
-                    carry = c.wait_from(from, None, mark.as_bytes(), *secs);
+                    let text = c.wait_from(from, None, mark.as_bytes(), *secs);
+                    carry.push_str(&text);
                     continue;
                 }
                 Step::C(s) => {

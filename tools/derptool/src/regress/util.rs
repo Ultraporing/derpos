@@ -121,6 +121,10 @@ pub enum Step {
     W(f64),
     /// waits until the text shows up in the output (at most that many seconds)
     U(&'static str, f64),
+    /// bytes sent as they are (no Enter), without waiting for anything: Ctrl+C is `N(vec![3])`
+    N(Vec<u8>),
+    /// waits for the text like `U`, but keeps only the output up to it, so that several of them add up
+    A(&'static str, f64),
 }
 
 impl From<&str> for Step {
