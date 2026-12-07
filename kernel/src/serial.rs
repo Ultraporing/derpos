@@ -15,6 +15,12 @@ pub fn init() {
     }
 }
 
+/// Raise the port's interrupt when a byte arrives (OUT2 connects it to the line).
+pub fn enable_interrupt() {
+    outb(COM1 + 4, 0x0B);
+    outb(COM1 + 1, 0x01);
+}
+
 pub fn put(byte: u8) {
     for _ in 0..100_000 {
         if inb(COM1 + 5) & 0x20 != 0 {

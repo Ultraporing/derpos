@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- PS/2 keyboard and mouse and COM1 raise interrupts through the IOAPIC (MADT overrides honoured) and wake the input thread at once instead of waiting for the next timer tick.
 - A program that held the pointer (ClipCursor) and let it go gets it again only after a click into its window.
 - Alt+Tab switches windows; with the Windows key it lets the pointer out of a program. 1.9 demos play in Doom.
 - `/autorun.txt` on the boot volume: its lines are typed at start, in the shell and after `gui` in the desktop terminal. `run-doom.bat` uses it to start straight into Doom with Doom 2 if its data is there.

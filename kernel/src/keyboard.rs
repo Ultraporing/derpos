@@ -97,6 +97,11 @@ pub fn byte(byte: u8) {
     crate::input::ps2::feed(byte, c, mods);
 }
 
+/// Lets the controller raise its two interrupts (bit 0: keyboard, bit 1: mouse). False without a controller.
+pub fn enable_interrupts() -> bool {
+    crate::gui::mouse::configure(|config| config | 0x03)
+}
+
 /// Empties the controller's output buffer, dispatching to keyboard and mouse.
 pub fn poll() {
     for _ in 0..64 {
