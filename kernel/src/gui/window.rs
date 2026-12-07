@@ -1,0 +1,84 @@
+//! A window's frame: title bar, its three buttons, the corner that resizes, and minimise and maximise.
+//! Minimised windows are kept aside (`Desktop::hidden`): they are not drawn, hit or given keys.
+
+use super::draw::Rect;
+use super::{App, Desktop, TASKBAR, TITLE, native};
+
+pub(super) struct Window {
+    pub app: App,
+    pub frame: Rect,
+    /// The frame before the window was maximised.
+    pub restore: Option<Rect>,
+}
+
+impl Window {
+    pub fn title_bar(&self) -> Rect {
+        Rect::new(self.frame.x + 2, self.frame.y + 2, self.frame.w - 4, TITLE)
+    }
+
+    pub fn close_button(&self) -> Rect {
+        Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
+    }
+
+    /// Settings has a fixed layout; a program window with controls keeps the size its program gave it.
+    fn sizable(&self) -> bool {
+        match self.app {
+            App::Settings => false,
+            App::Native(id) => native::children(id).is_empty(),
+            _ => true,
+        }
+    }
+
+    pub fn maximise_button(&self) -> Option<Rect> {
+        let close = self.close_button();
+        self.sizable().then(|| Rect::new(close.x - 20, close.y, 18, 18))
+    }
+
+    pub fn minimise_button(&self) -> Rect {
+        let close = self.close_button();
+        let left = if self.sizable() { 40 } else { 20 };
+        Rect::new(close.x - left, close.y, 18, 18)
+    }
+
+    /// The corner that resizes the window.
+    pub fn grip(&self) -> Option<Rect> {
+        (self.sizable() && self.restore.is_none())
+            .then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
+    }
+
+    pub fn content(&self) -> Rect {
+        Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, self.frame.h - 4 - TITLE)
+    }
+}
+
+/// Where a program's picture of `size` is shown in `content`: as large as fits with its proportions.
+pub(super) fn fit(content: Rect, size: (i32, i32)) -> Rect {
+    let (w, h) = (size.0.max(1) as i64, size.1.max(1) as i64);
+    let (cw, ch) = (content.w.max(1) as i64, content.h.max(1) as i64);
+    let (fw, fh) = if cw * h <= ch * w { (cw, cw * h / w) } else { (ch * w / h, ch) };
+    Rect::new(content.x + ((cw - fw) / 2) as i32, content.y + ((ch - fh) / 2) as i32, fw as i32, fh as i32)
+}
+
+impl Desktop<'_> {
+    /// Maximises the top window, or gives it its old frame back.
+    pub(super) fn toggle_maximised(&mut self) {
+        let screen = Rect::new(0, 0, self.canvas.width, self.canvas.height - TASKBAR);
+        let Some(window) = self.windows.last_mut() else { return };
+        match window.restore.take() {
+            Some(frame) => window.frame = frame,
+            None => {
+                window.restore = Some(window.frame);
+                window.frame = screen;
+            }
+        }
+        self.drag = None;
+    }
+
+    /// Puts the top window away; its taskbar button brings it back.
+    pub(super) fn minimise(&mut self) {
+        if let Some(window) = self.windows.pop() {
+            self.hidden.push(window);
+        }
+        self.drag = None;
+    }
+}

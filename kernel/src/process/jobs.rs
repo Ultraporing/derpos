@@ -2,6 +2,7 @@
 
 use super::run::run_with;
 use super::*;
+use crate::input::{self, Target};
 
 /// A program started in the background with `run file &`.
 pub(super) struct Job {
@@ -12,12 +13,12 @@ pub(super) struct Job {
     exit: Option<i32>,
     /// A program a terminal window waits for: it reads that terminal's keys.
     terminal: Option<u8>,
+    /// To be ended as soon as it has started (asked before its program was loaded).
+    pub(super) doomed: bool,
 }
 
 pub(super) static JOBS: Lock<Vec<Job>> = Lock::new(Vec::new());
 static NEXT_JOB: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
-/// Keys typed for programs that run in a terminal window, by program.
-static JOB_KEYS: Lock<Vec<(u32, alloc::collections::VecDeque<char>)>> = Lock::new(Vec::new());
 /// Programs of terminal windows that ended: terminal, program, what to print.
 static FINISHED: Lock<Vec<(u8, u32, String)>> = Lock::new(Vec::new());
 static BG_REQUESTS: Lock<Vec<(u32, Request)>> = Lock::new(Vec::new());
@@ -36,7 +37,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
     {
         let mut jobs = JOBS.lock();
         jobs.retain(|j| j.exit.is_none()); // finished ones were reported when they ended
-        jobs.push(Job { id, name: String::from(name), shared: None, exit: None, terminal: None });
+        jobs.push(Job { id, name: String::from(name), shared: None, exit: None, terminal: None, doomed: false });
     }
     let label = String::from(name);
     let owner = console::origin();
@@ -54,7 +55,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
                 task::wait(key(&BG_RESPONSES), 1);
             }
         };
-        let code = match run_with(Some(id), owner, &file, &words, serve, None::<fn() -> Option<char>>) {
+        let code = match run_with(Some(id), owner, &file, &words, serve, None) {
             Ok(code) => code,
             Err(e) => {
                 console::print_for(
@@ -83,7 +84,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
 
 /// Starts a program that a terminal window runs in the foreground, on a thread of its own, so
 /// that several terminals can each run one at the same time. Its file requests are served like
-/// those of background programs; keys come from `job_key`; the end is reported by `take_finished`.
+/// those of background programs; keys come from the input target `Target::job(id)`; the end is reported by `take_finished`.
 pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, String> {
     let Some(path) = arguments.first().cloned() else { return Err(String::from("usage: run <file> [arguments]")) };
     {
@@ -96,9 +97,8 @@ pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, St
     {
         let mut jobs = JOBS.lock();
         jobs.retain(|j| j.exit.is_none());
-        jobs.push(Job { id, name: path.clone(), shared: None, exit: None, terminal: Some(terminal) });
+        jobs.push(Job { id, name: path.clone(), shared: None, exit: None, terminal: Some(terminal), doomed: false });
     }
-    JOB_KEYS.lock().push((id, alloc::collections::VecDeque::new()));
     task::spawn(move || {
         let serve = |request| {
             BG_REQUESTS.lock().push((id, request));
@@ -113,12 +113,8 @@ pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, St
             }
         };
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let keys = move || {
-            let mut all = JOB_KEYS.lock();
-            all.iter_mut().find(|(i, _)| *i == id).and_then(|(_, q)| q.pop_front())
-        };
         let outcome = match serve(Request::Load(path.clone())) {
-            Ok(file) => run_with(Some(id), terminal, &file, &words, serve, Some(keys)),
+            Ok(file) => run_with(Some(id), terminal, &file, &words, serve, Some(Target::job(id))),
             Err(e) => Err(String::from(e)),
         };
         let (code, text) = match outcome {
@@ -126,22 +122,13 @@ pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, St
             Ok(code) => (code, alloc::format!("exit code {code}\n")),
             Err(e) => (-1, alloc::format!("error: {e}\n")),
         };
-        JOB_KEYS.lock().retain(|(i, _)| *i != id);
+        input::close(Target::job(id));
         if let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id) {
             j.exit = Some(code);
         }
         FINISHED.lock().push((terminal, id, text));
     });
     Ok(id)
-}
-
-/// A key typed in the terminal of program `id`.
-pub fn job_key(id: u32, c: char) {
-    if let Some((_, queue)) = JOB_KEYS.lock().iter_mut().find(|(i, _)| *i == id)
-        && queue.len() < 256
-    {
-        queue.push_back(c);
-    }
 }
 
 /// Programs of terminal windows that have ended since the last call.
@@ -187,4 +174,15 @@ pub fn kill_job(id: u32) -> Result<(), &'static str> {
     shared.kill.store(true, Ordering::Release);
     task::wake(key(&shared.input));
     Ok(())
+}
+
+/// Ends every program that runs in the background or in a terminal window (on logout: they belong to the session).
+pub fn end_all_jobs() {
+    for job in JOBS.lock().iter_mut().filter(|j| j.exit.is_none()) {
+        job.doomed = true;
+        if let Some(shared) = &job.shared {
+            shared.kill.store(true, Ordering::Release);
+            task::wake(key(&shared.input));
+        }
+    }
 }

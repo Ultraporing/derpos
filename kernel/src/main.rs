@@ -29,8 +29,12 @@ mod gui;
 mod hda;
 mod hfsplus;
 mod hw;
+mod input;
 mod irq;
 mod keyboard;
+mod keymap;
+mod location;
+mod luks;
 mod mem;
 mod net;
 mod ntfs;
@@ -43,15 +47,20 @@ mod process;
 mod procfs;
 mod registry;
 mod rng;
+mod script;
 mod secureboot;
 mod serial;
+mod session;
+mod settings;
 mod shell;
+mod shellcmd;
 mod smp;
 mod sync;
 mod task;
 mod text;
 mod tls;
 mod usb;
+mod vars;
 mod virtio;
 mod web;
 mod xfs;
@@ -86,6 +95,8 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     if info.pixel_format > 1 {
         return 1 << 63 | 3; // unsupported
     }
+
+    efi::find_boot_partition(boot, image);
 
     // TSC frequency, while the firmware can still time for us.
     let start = cpu::rdtsc();
@@ -169,9 +180,10 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     net::init();
     hda::init();
     usb::init();
+    input::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.14 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.15 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!(
         "Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.",

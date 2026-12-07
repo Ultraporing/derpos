@@ -77,6 +77,34 @@ impl R {
         path
     }
 
+    /// A FAT32 stick that DerpOS can boot from and write to (the usual vvfat esp is FAT16 and read only), built with
+    /// DerpOS itself. `conf` becomes its `derpos.conf` (written as the `write` command takes it).
+    pub fn boot_stick(&mut self, name: &str, conf: &str) -> PathBuf {
+        let path = self.work.join(name);
+        let _ = fs::remove_file(&path);
+        let efi = self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
+        self.tool_ok("mkdisk", &[s_(&path), format!("K.EFI={}", efi.display())]);
+        let made = self.boot(
+            self.ide(name, false),
+            steps![
+                "mount d0p1 -w",
+                "mkdir EFI",
+                "mkdir EFI/BOOT",
+                "cp K.EFI EFI/BOOT/BOOTX64.EFI",
+                format!("write derpos.conf {conf}"),
+                "ls EFI/BOOT",
+                "umount"
+            ],
+        );
+        if !made[5].contains("BOOTX64.EFI") {
+            self.say(format!(
+                "making the boot stick failed: {:?}",
+                (0..7).map(|i| made[i].clone()).collect::<Vec<_>>()
+            ));
+        }
+        path
+    }
+
     pub fn disk_ok(&self, path: &Path) -> bool {
         self.tool("mkdisk", &["--check".to_string(), s_(path)]).0 == 0
     }
@@ -169,10 +197,27 @@ impl R {
                     sleep(Duration::from_secs_f64(*secs));
                     continue;
                 }
+                Step::N(bytes) => {
+                    let _ = c.stream.write_all(bytes);
+                    continue;
+                }
+                Step::A(mark, secs) => {
+                    // like U, but only what came up to the text is kept, and added to what is carried
+                    let from = c.after;
+                    let all = c.wait_from(from, None, mark.as_bytes(), *secs);
+                    let kept = if c.after > from {
+                        String::from_utf8_lossy(&c.log[from..c.after]).replace('\r', "")
+                    } else {
+                        all
+                    };
+                    carry.push_str(&kept);
+                    continue;
+                }
                 Step::U(mark, secs) => {
                     // output that arrived since the last prompt counts too (it may have come while that was read)
                     let from = c.after;
-                    carry = c.wait_from(from, None, mark.as_bytes(), *secs);
+                    let text = c.wait_from(from, None, mark.as_bytes(), *secs);
+                    carry.push_str(&text);
                     continue;
                 }
                 Step::C(s) => {

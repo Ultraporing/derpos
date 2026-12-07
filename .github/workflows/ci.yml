@@ -101,9 +101,9 @@ jobs:
           "$DT" serve "$RUNNER_TEMP/www" 8099 > /dev/null 2>&1 &
           "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe
           "$DT" drive --work "$RUNNER_TEMP/boot-test" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
-            'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:56 of 56 passed' \
+            'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:73 of 73 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
-            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' 'cmd:sound' 'expect:HDA codec' 'cmd:beep 1000 300' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'cmd:mount d0p1 -w' 'cmd:write MixedCase.txt one' 'cmd:mkdir Dokumente_und_Bilder' 'cmd:write Dokumente_und_Bilder/Datei_äöü_€.txt two' 'cmd:write a_really_long_file_name_number_two.document three' 'cmd:cp -r Dokumente_und_Bilder Copy_of_the_folder' 'cmd:write tmp_to_remove_with_a_long_name.txt x' 'cmd:rm tmp_to_remove_with_a_long_name.txt' 'cmd:umount' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
+            'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' 'cmd:sound' 'expect:HDA codec' 'cmd:beep 1000 300' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'cmd:mount d0p1 -w' 'cmd:write MixedCase.txt one' 'cmd:mkdir Dokumente_und_Bilder' 'cmd:write Dokumente_und_Bilder/Datei_äöü_€.txt two' 'cmd:write a_really_long_file_name_number_two.document three' 'cmd:cp -r Dokumente_und_Bilder Copy_of_the_folder' 'cmd:write tmp_to_remove_with_a_long_name.txt x' 'cmd:rm tmp_to_remove_with_a_long_name.txt' 'cmd:umount' 'type:gui' 'shot:desktop' 'key:ctrl-alt-q' 'cmd:echo back' 'expect:back'
           # the beep was recorded by QEMU: 0.3 s of sound at 44.1 kHz stereo is about 53 KB
           test "$(stat -c %s "$RUNNER_TEMP/out.wav")" -gt 40000
           # what DerpOS wrote to FAT32 is checked by other implementations
@@ -363,6 +363,86 @@ jobs:
             sudo umount mnt
             cd "$RUNNER_TEMP" && rm -rf "$d"
           done
+          # Edges: four block groups with few inodes each (creation moves to later groups until none are left),
+          # a full disk, a big directory removed, hard links, holes. The disk is mkfs -m 0: it really gets full.
+          d="$RUNNER_TEMP/ext4-edge"
+          mkdir -p "$d" && cd "$d"
+          truncate -s 32M fs.img
+          mkfs.ext4 -F -q -b 1024 -m 0 -N 256 fs.img
+          mkdir mnt
+          sudo mount -o loop fs.img mnt
+          sudo chown "$USER" mnt
+          head -c 1048576 /dev/urandom > mnt/big
+          echo data > mnt/hl_a
+          ln mnt/hl_a mnt/hl_b
+          ln mnt/hl_a mnt/hl_c
+          mkdir mnt/bigdir
+          for i in $(seq 1 120); do : > mnt/bigdir/entry_with_longer_name_padding_to_fill_blocks_$i; done
+          cat > mnt/edge.ds <<'EOF'
+          @trace off
+          rm hl_b
+          rm hl_c
+          mkdir lin
+          repeat 60 i
+          write lin/entry_with_a_long_name_for_a_linear_directory_$i x$i
+          end
+          repeat 10 i
+          mv lin/entry_with_a_long_name_for_a_linear_directory_$i bigdir/moved_$i
+          end
+          rm -r lin
+          rm -r bigdir
+          mkdir sub
+          repeat 300 i
+          -write n$i x$i
+          end
+          -mkdir nomore
+          rm n1
+          mv n3 sub/n3moved
+          repeat 60 i
+          -rm n$i
+          end
+          write again1 y
+          write -o 3000000 hl_a tail
+          repeat 60 i
+          -cp big b$i
+          end
+          -cp big bnomore
+          -write -o 9000000 b1 Z
+          rm b1
+          rm b2
+          cp big b1again
+          write -o 100000 b1again PATCH
+          truncate b3 1000
+          echo edge-done
+          EOF
+          sync
+          sudo umount mnt
+          e2fsck -fn fs.img
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$d/boot" --disk disk.img 'cmd:mount d0p1 -w' 'expect:(ext4) read-write' \
+            'cmd:ds edge.ds' 'expect:no free inodes' 'expect:disk full' 'expect:edge-done' \
+            'cmd:stat hl_a' 'expect:3000004 bytes' 'cmd:stat b3' 'expect:1000 bytes' 'cmd:umount' 'wait:1'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          e2fsck -fn after.img
+          sudo mount -o loop,ro after.img mnt
+          test "$(stat -c %h mnt/hl_a)" = 1
+          test "$(head -c 5 mnt/hl_a)" = data
+          test "$(cat mnt/sub/n3moved)" = x3
+          test ! -e mnt/bigdir -a ! -e mnt/lin -a ! -e mnt/n1 -a -f mnt/b1again -a -f mnt/again1
+          test "$(stat -c %s mnt/b1again)" = 1048576
+          sudo umount mnt
+          # bigalloc: readable, but not written.
+          rm -rf boot disk.img
+          truncate -s 64M bigalloc.img
+          mkfs.ext4 -F -q -b 1024 -O bigalloc -C 4096 bigalloc.img
+          sudo mount -o loop bigalloc.img mnt
+          sudo sh -c 'head -c 3000000 /dev/urandom > mnt/large.bin'
+          sum=$(sha256sum mnt/large.bin | cut -d' ' -f1)
+          sudo umount mnt
+          "$DT" mbrwrap bigalloc.img disk.img
+          "$DT" drive --work "$d/boot" --disk disk.img 'cmd:mount d0p1 -w' 'expect:cannot maintain' \
+            'cmd:mount d0p1' 'expect:(ext4) read-only' 'cmd:sha256 large.bin' "expect:$sum"
+          cd "$RUNNER_TEMP" && rm -rf "$d"
       - name: Read files and directories from HFS+
         run: |
           mkdir -p "$RUNNER_TEMP/hfsplus-read" && cd "$RUNNER_TEMP/hfsplus-read"

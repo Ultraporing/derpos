@@ -18,6 +18,7 @@ pub fn g_net(r: &mut R) {
     r.tool_ok("mkdisk", &files);
 
     let mut p = Plan::default();
+    p.add(steps!["ntp auto off"]); // no real time servers during the tests
     let web = p.add(steps![
         "net",
         "ping 10.0.2.2",
@@ -44,7 +45,12 @@ pub fn g_net(r: &mut R) {
             format!("https test.derpos@10.0.2.2:{tport} /index.html"),
             "trust CA.DER",
             format!("https test.derpos@10.0.2.2:{tport} /index.html"),
-            format!("https other.derpos@10.0.2.2:{tport} /index.html")
+            format!("https other.derpos@10.0.2.2:{tport} /index.html"),
+            format!("set LOCATION_URL=test.derpos@10.0.2.2:{tport}/loc.json"),
+            "location update zone,keyboard",
+            "tz",
+            format!("set LOCATION_URL=other.derpos@10.0.2.2:{tport}/loc.json"),
+            "location update"
         ])
     });
     let mut extra = sv!["-cpu", "max"];
@@ -95,6 +101,18 @@ pub fn g_net(r: &mut R) {
                 "https: wrong host name is refused",
                 ot[5].contains("not for this host") && !ot[5].contains("hello over TLS"),
             );
+            r.check(
+                "location: HTTPS answer applies only the chosen items and names the third party",
+                ot[7].contains("public IP")
+                    && ot[7].contains("zone: Asia/Tokyo")
+                    && ot[7].contains("keyboard: fr")
+                    && !ot[7].contains("region:")
+                    && ot[8].contains("Asia/Tokyo"),
+            );
+            r.check(
+                "location: a certificate for another name is refused",
+                ot[10].contains("not for this host") && !ot[10].contains("zone:"),
+            );
         }
     }
 }
@@ -103,15 +121,15 @@ pub fn g_net_virtio(r: &mut R) {
     let web_port = r.web_port;
     let ov2 = r.boot(
         sv!["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"],
-        steps!["net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
+        steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
     );
     r.check(
         "virtio-net: found, address by DHCP",
-        ov2[0].contains("virtio-net") && ov2[0].contains("link up") && ov2[0].contains("10.0.2.15"),
+        ov2[1].contains("virtio-net") && ov2[1].contains("link up") && ov2[1].contains("10.0.2.15"),
     );
     r.check(
         "virtio-net: ping and a 60 KB page over TCP",
-        ov2[1].contains("4 of 4 answered") && ov2[2].contains("bytes in all"),
+        ov2[2].contains("4 of 4 answered") && ov2[3].contains("bytes in all"),
     );
 }
 
@@ -195,6 +213,8 @@ fn tls_setup(r: &R) -> Option<Tls> {
         "leaf.pem",
     ]);
     let _ = fs::write(tls.join("index.html"), "hello over TLS\r\n");
+    let answer = r#"{"country_code":"FR","region":null,"city":null,"timezone":"Asia/Tokyo"}"#;
+    let _ = fs::write(tls.join("loc.json"), answer);
     let tport = free_port();
     let srv = Command::new("openssl")
         .args([

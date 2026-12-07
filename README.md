@@ -6,7 +6,7 @@
 operating systems and runs their programs.
 
 An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
-UEFI. Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
+UEFI. Documentation: [wiki](https://github.com/Ultraporing/derpos/wiki). Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 It started as an experiment with https://littleosbook.github.io; that 32-bit
@@ -17,7 +17,11 @@ data you care about.
 
 | Desktop | Text mode |
 |---|---|
-| ![Desktop: two terminals run a Linux sleep and a Windows program side by side, with the file browser](docs/screenshots/desktop-0.13.png) | ![Text mode: lsblk and Alpine's Linux busybox, dynamically linked](docs/screenshots/text-linux-0.13.png) |
+| ![Desktop with a terminal, a Windows program with its own window and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, a Linux and a Windows program, four CPUs](docs/screenshots/text-mode.png) |
+| **Start menu** | **Keyboard settings** |
+| ![Start menu with terminal, file explorer, settings and power](docs/screenshots/start-menu.png) | ![Settings: keyboard languages and layouts](docs/screenshots/settings-keyboard.png) |
+| **Date and time** | **Time zone** |
+| ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -36,7 +40,7 @@ To attach a test disk (FAT32 and an empty Linux partition):
     tools/derptool/target/release/derptool mkdisk disk.img
     kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
-Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
+Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk).
 
 ## Features
 - Boots with Secure Boot enabled once your key is trusted; signing tool included
@@ -62,11 +66,16 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
 - FAT32 and exFAT: files get the time of the battery clock (UTC)
 - FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
-- GUI file browser: select, open, New folder, Copy, Paste, Delete (asks twice); needs a volume mounted with -w
+- GUI start menu: the Start button (or the Win key, or Ctrl+Esc) lists Terminal, New terminal, File Explorer and Settings; the power button opens Shell (back to the text console), Restart and Shut down (the mounted volume is written back first). Up, Down, Enter and Esc work in the menu, Esc closes only the menu
+- GUI taskbar tray: date and time (the battery clock, UTC for now, updated every second; only the changed pixels are written to video memory) and a keyboard layout slot ("EN", fixed for now)
+- GUI file explorer: a places sidebar lists every volume with its file system (FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, DerpFS), a click mounts it read-only and shows its files (name, type, size), Eject writes back and unmounts. Mounting read-write needs the tick box "Mount read-write", which counts for one mount only (same code as `mount -w`); New folder, Rename, Paste and Delete are greyed on a read-only volume. BitLocker, LUKS, APFS, ReFS, LVM and swap volumes are greyed out and refused with a message box, never mounted
+- GUI file browser: select, open, New folder, Rename, Copy, Paste, Delete (asks twice); needs a volume mounted read-write
 - GUI terminal: command history with Up and Down, shared with text mode
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
-- Shell: variables (`set NAME=value`, `$NAME`) and scripts (`source file`)
+- Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`)
+- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display; every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
+- Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
@@ -98,28 +107,43 @@ Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
   identical contents and its drive scan finds no errors
 
 - Library: CRC32, CRC32C, SHA-256, SHA-512, HMAC-SHA256; DEFLATE/zlib/gzip
-  decompression, LZ4 compression and decompression (no encryption ciphers yet)
+  decompression, LZ4 compression and decompression AES and AES-XTS; LUKS1 volumes can be unlocked read-only (`unlock d0p1`)
 
 ### Shell commands
 | Command | Purpose |
 |---|---|
 | `help`, `clear`, `echo` | basics |
-| `mem`, `memtest`, `uptime` | memory and time |
+| `mem`, `memtest`, `uptime` | memory and time since boot |
+| `date [-u] [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | local date and time with zone (`Mon 07 Dec 2026 04:12:09 CET`), UTC, `%`-formats, set the clock |
+| `tz`, `tz list [filter]`, `tz set <zone|number>`, `tz dst on|off`, `tz auto on|off`, `tz rtc utc|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
+| `locale`, `locale list`, `locale set <region>`, `locale format <category> <region>`, `locale hours 24|12` | language, region and a region per format category |
+| `kbd`, `kbd list`, `kbd set <name>`, `kbd next`, `kbd enable|disable <name>`, `kbd shortcut <name>` | keyboard layouts (19, dead keys, AltGr), switch with Alt+Shift or Super+Space |
+| `settings`, `settings get [Category] [Key]`, `settings list`, `settings set <Category.Key> <value>`, `settings save|load [file]`, `settings reset`, `settings path` | all settings, stored in `derpos.conf` (INI style) on the boot partition; no hand editing needed, but allowed |
+| `ntp`, `ntp sync [server]`, `ntp auto on|off`, `ntp server list|add|del|set|reset` | time from NTP servers; automatic after boot and hourly (default on) |
+| `location update [zone,region,language,keyboard]` | take these from your public IP address (asks ip-info.com over HTTPS, only when you run it; also a Settings page) |
+| `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
-| `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`) |
+| `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
+| `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
 | `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |
 | `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
-| `gui` | start the desktop (Esc returns to text mode) |
+| `gui` | start the desktop (Ctrl+Alt+Q returns to text mode; Esc belongs to the program in the window; the start menu's power button, entry Shell, does too). `gui trace` also reports menus, mounts, messages and the clock on the serial port, for the tests |
 | `cpus`, `threadtest` | CPU cores; run threads on all of them |
-| `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Esc kills it) |
+| `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
+| `user add|list|del`, `passwd`, `login <name>`, `logout`, `whoami` | optional DerpOS login, off until the first account exists |
 | `reboot`, `shutdown` | power |
+
+## Doom
+
+id Software's released Doom runs on DerpOS as a program you build yourself; bring your own game data. See
+[user-doom/README.md](user-doom/README.md).
 
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or

@@ -4,8 +4,8 @@ use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
 use crate::files::Files;
 use crate::sync::Mutex;
 use crate::{
-    acpi, cache, clock, cpu, crypto, efi, gui, hda, keyboard, mem, net, print, println, process, serial, task, text,
-    usb,
+    acpi, cache, clock, cpu, crypto, efi, gui, hda, input, keymap, mem, net, print, println, process, script, settings,
+    shellcmd, task, text, usb, vars,
 };
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 fn read_char(files: &mut Files) -> char {
     loop {
-        if let Some(c) = keyboard::get().or_else(usb::get_char).or_else(serial::get) {
+        if let Some(c) = input::next_char(input::Target::CONSOLE) {
             return c;
         }
         serve_background(files);
@@ -75,6 +75,13 @@ fn read_line(files: &mut Files) -> String {
                 }
             }
             '\r' | '\n' => break,
+            // Ctrl+C gives up the line
+            '\x03' => {
+                console::put('^');
+                console::put('C');
+                line.clear();
+                break;
+            }
             '\x08' | '\x7F' => console::erase(text::erase_char(&mut line)),
             c => {
                 if text::type_char(&mut line, c) {
@@ -103,6 +110,15 @@ fn memtest() -> bool {
 fn selftest() {
     let mut results = crypto::selftest::run();
     results.extend(crate::hw::selftest());
+    results.extend(clock::check::selftest());
+    results.extend(keymap::selftest());
+    results.extend(settings::selftest());
+    results.push(("login: store, rights, backoff", crate::session::selftest()));
+    results.push(("usb: report descriptor of a tablet", crate::usb::hid::selftest()));
+    results.push(("location: answer and settings", crate::location::selftest()));
+    results.push(("web: redirects keep encryption", crate::web::selftest()));
+    results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
+    results.push(("luks: hostile headers", crate::luks::header::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -156,6 +172,7 @@ fn http(args: &str, secure: bool) {
     let mut words = args.split_whitespace();
     let Some(target) = words.next() else {
         println!("usage: {command} <[name@]host[:port]> [path]");
+        script::fail();
         return;
     };
     let path = words.next().unwrap_or("/");
@@ -169,6 +186,7 @@ fn http(args: &str, secure: bool) {
     };
     if port == 0 || !path.starts_with('/') || path.bytes().any(|b| b <= b' ' || b == 0x7F) {
         println!("{command}: bad port or path");
+        script::fail();
         return;
     }
     let name = name.unwrap_or(host);
@@ -203,7 +221,10 @@ fn http(args: &str, secure: bool) {
                 println!("[{} bytes in all, the rest is not shown]", answer.len());
             }
         }
-        Err(e) => println!("{command}: {e}"),
+        Err(e) => {
+            println!("{command}: {e}");
+            script::fail();
+        }
     }
 }
 
@@ -212,6 +233,7 @@ fn two_connections(args: &str) {
     let mut words = args.split_whitespace();
     let Some(target) = words.next() else {
         println!("usage: twoconn <host[:port]> [path]");
+        script::fail();
         return;
     };
     let path = words.next().unwrap_or("/");
@@ -243,7 +265,10 @@ Connection: close
         });
     match result {
         Ok((a, b)) => println!("two connections: {a} and {b} bytes"),
-        Err(e) => println!("twoconn: {e}"),
+        Err(e) => {
+            println!("twoconn: {e}");
+            script::fail();
+        }
     }
 }
 
@@ -252,6 +277,7 @@ fn fetch(args: &str, files: &mut Files) {
     let mut words = args.split_whitespace();
     let Some(address) = words.next() else {
         println!("usage: fetch <http(s)://host/path> [file]");
+        script::fail();
         return;
     };
     let name = match words.next() {
@@ -276,7 +302,10 @@ fn fetch(args: &str, files: &mut Files) {
             Ok(()) => println!("{} bytes saved to {name}", data.len()),
             Err(e) => println!("fetch: got {} bytes but cannot save them: {e}", data.len()),
         },
-        Err(e) => println!("fetch: {e}"),
+        Err(e) => {
+            println!("fetch: {e}");
+            script::fail();
+        }
     }
 }
 
@@ -285,12 +314,14 @@ fn ping(args: &str) {
     let name = args.trim();
     if name.is_empty() {
         println!("usage: ping <address or name>");
+        script::fail();
         return;
     }
     let ip = match net::resolve(name) {
         Ok(ip) => ip,
         Err(e) => {
             println!("ping: {e}");
+            script::fail();
             return;
         }
     };
@@ -340,39 +371,59 @@ pub fn serve_background(files: &mut Files) {
     }
 }
 
-fn run_program(args: &str, files: &mut Files) {
+fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let owned = crate::pipe::words(args); // "double" and 'single' quotes group words
     let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let Some(&path) = words.first() else {
         println!("usage: run <file> [arguments]");
+        script::fail();
         return;
     };
+    if script::is_script(path) {
+        // by extension: a DerpScript runs in the shell, anything else is a program
+        if words.last() == Some(&"&") {
+            println!("run: a script runs in the foreground");
+            script::fail();
+            return;
+        }
+        shellcmd::run_script_command(path, &owned[1..], runtime, files);
+        return;
+    }
     let foreground = !console::capturing();
     if words.last() == Some(&"&") {
         let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
         match files.read(path) {
             Ok(file) => match process::start_background(path, file, arguments) {
                 Ok(id) => println!("[{id}] started {path}"),
-                Err(e) => println!("error: {e}"),
+                Err(e) => {
+                    println!("error: {e}");
+                    script::fail();
+                }
             },
-            Err(e) => println!("error: {e}"),
+            Err(e) => {
+                println!("error: {e}");
+                script::fail();
+            }
         }
         return;
     }
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| serve_request(files, request);
-        let keys = foreground.then_some(|| keyboard::get().or_else(usb::get_char).or_else(serial::get));
+        let keys = foreground.then_some(input::Target::CONSOLE);
         process::run(&file, &words, serve, keys)
     });
     match result {
         Ok(0) => {}
         Ok(code) => println!("exit code {code}"),
-        Err(error) => println!("error: {error}"),
+        Err(error) => {
+            println!("error: {error}");
+            script::fail();
+        }
     }
 }
 
 const HELP: &str = "help      this text
-gui       graphical desktop (Esc returns)
+gui       graphical desktop (Ctrl+Alt+Q returns)
 clear     clear the screen
 echo ..   print text
 mem       memory usage
@@ -380,8 +431,14 @@ memtest   test the kernel heap
 cpus      running CPU cores
 memmap    the firmware's memory map
 threadtest  run threads on all cores
-date      the clock (UTC)
+date      local date and time; date -u, date +FORMAT, date -s \"YYYY-MM-DD HH:MM[:SS]\"
 uptime    time since boot
+tz        time zone: tz list [filter], tz set <zone>, tz rtc utc|local; also timedatectl
+locale    language, region, formats: locale list|set <region>|format <category> <region>|hours 24|12
+kbd       keyboard layouts: kbd list|set <name>|next|enable|disable|shortcut
+settings  all settings; settings set <key> <value>, save [file], load [file]
+ntp       ntp sync [server]: set the clock over the network (SNTP); ntp on|off
+ds <file.ds> [args]  run a DerpScript (also ./name.ds); test, true, false, sleep, exit, if/repeat blocks: docs/derpscript.md
 int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
 reboot    restart the machine
@@ -397,8 +454,10 @@ truncate  truncate <file> <length>: cut or extend a file
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
 lsusb     USB devices
+input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
+unlock <v>  open a LUKS1 volume (read-only), lock forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests
@@ -406,14 +465,14 @@ http <host[:port]> [path]  fetch a web page
 https <[name@]host[:port]> [path]  the same over TLS 1.3, the certificate is checked
 fetch <url> [file]  download over http or https into a file (follows redirects)
 set [NAME=value], unset NAME  shell variables, used as $NAME or ${NAME}
-source <file>  run the lines of a file as commands (# comments)
+source <file> [args]  run the lines of a file as commands (# comments)
 cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
 sound     the sound card; beep [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
-run <file> [args]  start a program (Esc kills it, Ctrl+D ends input); with & at the end it runs in the background
+run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
 ps, kill <number>  programs in the background (their files are served at the prompt)
 ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
 write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH
@@ -421,109 +480,27 @@ cut <file> <offset> <length>  remove a range and close the gap (insert and cut a
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
 find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>, reg <hive> [key]
-selftest  check checksum, compression and TLS crypto code";
-
-static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
-static SCRIPT_DEPTH: AtomicU64 = AtomicU64::new(0);
-
-/// Replaces `$NAME` and `${NAME}` by the variable's value (nothing if unset), except inside 'single quotes'.
-fn expand(line: &str) -> String {
-    let mut out = String::new();
-    let chars: Vec<char> = line.chars().collect();
-    let (mut i, mut single) = (0, false);
-    while i < chars.len() {
-        if chars[i] == '\'' {
-            single = !single; // inside 'single quotes' nothing is replaced
-        }
-        if chars[i] != '$' || single {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let braced = chars.get(i + 1) == Some(&'{');
-        let start = i + 1 + braced as usize;
-        let mut end = start;
-        while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
-            end += 1;
-        }
-        let name: String = chars[start..end].iter().collect();
-        if name.is_empty() || (braced && chars.get(end) != Some(&'}')) {
-            out.push('$');
-            i += 1;
-            continue;
-        }
-        if let Some((_, value)) = VARIABLES.lock().iter().find(|(n, _)| *n == name) {
-            out.push_str(value);
-        }
-        i = end + braced as usize;
-    }
-    out
-}
-
-/// `set`, `set NAME=value`, `unset NAME`.
-fn set_variable(args: &str) {
-    let args = args.trim();
-    if args.is_empty() {
-        for (name, value) in VARIABLES.lock().iter() {
-            println!("{name}={value}");
-        }
-        return;
-    }
-    let Some((name, value)) = args.split_once('=') else {
-        println!("usage: set NAME=value");
-        return;
-    };
-    let (name, value) = (name.trim(), value.trim().trim_matches('"'));
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        println!("set: a name has letters, digits and _");
-        return;
-    }
-    let mut variables = VARIABLES.lock();
-    if let Some(entry) = variables.iter_mut().find(|(n, _)| n == name) {
-        entry.1 = String::from(value);
-    } else if variables.len() < 128 {
-        variables.push((String::from(name), String::from(value)));
-    } else {
-        println!("set: too many variables");
-    }
-}
-
-/// `source <file>`: runs the lines of a file as commands; `#` starts a comment line.
-fn source(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
-    let path = args.trim().trim_matches('"');
-    if path.is_empty() {
-        println!("usage: source <file>");
-        return;
-    }
-    if SCRIPT_DEPTH.fetch_add(1, Ordering::Relaxed) >= 8 {
-        SCRIPT_DEPTH.fetch_sub(1, Ordering::Relaxed);
-        println!("source: scripts nested too deeply");
-        return;
-    }
-    match files.read(path) {
-        Ok(data) => {
-            let text = String::from_utf8_lossy(&data).into_owned();
-            for line in text.lines() {
-                let line = line.trim();
-                if !line.is_empty() && !line.starts_with('#') {
-                    execute(line, runtime, files);
-                }
-            }
-        }
-        Err(e) => println!("source: {e}"),
-    }
-    SCRIPT_DEPTH.fetch_sub(1, Ordering::Relaxed);
-}
+selftest  check checksum, compression and TLS crypto code
+user add|list|del <name>, passwd, login <name>, logout, whoami  the DerpOS login (off until the first account; docs/security.md)";
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let expanded;
     let line = if line.contains('$') {
-        expanded = expand(line);
+        expanded = vars::expand(line);
         expanded.as_str()
     } else {
         line
     };
+    execute_expanded(line, runtime, files)
+}
+
+/// The dispatcher for a line whose `$` variables are already replaced (scripts expand a line themselves).
+/// Every command, typed or from a script, goes through here.
+pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let segments = crate::pipe::split_pipeline(line);
+    if !crate::session::policy::allow_line(&segments) {
+        return; // the DerpOS login: nothing of the line runs without the right (docs/security.md)
+    }
     let last_has_redirect = crate::pipe::split_redirect(segments[segments.len() - 1]).1.is_some();
     let first = segments[0].trim_start().split(' ').next().unwrap_or("");
     if segments.len() == 1 && !last_has_redirect && !matches!(first, "grep" | "sort" | "uniq" | "rev") {
@@ -579,11 +556,18 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 
 fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (command, args) = line.trim_start().split_once(' ').unwrap_or((line.trim(), ""));
+    script::set_status(0); // a command that fails marks itself with script::fail()
+    if shellcmd::run(command, args, runtime, files) {
+        return;
+    }
     match command {
         "" => {}
-        "gui" => gui::run(runtime, files),
+        "gui" => {
+            gui::set_trace(args.trim() == "trace");
+            gui::run(runtime, files)
+        }
         "selftest" => selftest(),
-        "set" => set_variable(args),
+        "set" => vars::set_variable(args),
         "ps" | "jobs" => {
             let list = process::job_list();
             if list.is_empty() {
@@ -594,16 +578,22 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "kill" => match args.trim().trim_start_matches('%').parse::<u32>() {
             Ok(id) => match process::kill_job(id) {
                 Ok(()) => println!("[{id}] asked to end"),
-                Err(e) => println!("kill: {e}"),
+                Err(e) => {
+                    println!("kill: {e}");
+                    script::fail();
+                }
             },
-            Err(_) => println!("usage: kill <number from ps>"),
+            Err(_) => {
+                println!("usage: kill <number from ps>");
+                script::fail();
+            }
         },
         "unset" => {
             let name = args.trim();
-            VARIABLES.lock().retain(|(n, _)| n != name);
+            vars::variable_unset(name);
         }
-        "source" => source(args, runtime, files),
         "lsusb" => usb::list(),
+        "input" => input::report(),
         "help" => println!("{HELP}"),
         "clear" => console::CONSOLE.lock().clear(),
         "echo" => println!("{}", crate::pipe::words(args).join(" ")),
@@ -650,6 +640,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 "random numbers from hardware: {}",
                 if crate::rng::hardware() { "yes" } else { "NO (timing jitter, not secure)" }
             );
+            println!("{}", crate::session::status_line());
         }
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
@@ -663,7 +654,10 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "ping" => ping(args),
         "dns" => match net::resolve(args.trim()) {
             Ok(ip) => println!("{} = {}", args.trim(), net::ip_text(ip)),
-            Err(e) => println!("dns: {e}"),
+            Err(e) => {
+                println!("dns: {e}");
+                script::fail();
+            }
         },
         "http" => http(args, false),
         "https" => http(args, true),
@@ -675,7 +669,10 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 match files.read(path.trim_matches('"')).map_err(String::from).and_then(|data| crate::tls::trust(&data))
                 {
                     Ok(()) => println!("trusted: {} roots now", crate::tls::root_count()),
-                    Err(e) => println!("trust: {e}"),
+                    Err(e) => {
+                        println!("trust: {e}");
+                        script::fail();
+                    }
                 }
             }
         },
@@ -692,7 +689,10 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                         println!("beep: {e}");
                     }
                 }
-                _ => println!("usage: beep [hertz 20-20000] [milliseconds 1-5000]"),
+                _ => {
+                    println!("usage: beep [hertz 20-20000] [milliseconds 1-5000]");
+                    script::fail();
+                }
             }
         }
         "play" => match files.read(args.trim().trim_matches('"')).and_then(|data| hda::parse_wav(&data)) {
@@ -701,19 +701,14 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                     println!("play: {e}");
                 }
             }
-            Err(e) => println!("play: {e}"),
+            Err(e) => {
+                println!("play: {e}");
+                script::fail();
+            }
         },
         "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
-        "run" => run_program(args, files),
-        "date" => match clock::unix_time() {
-            0 => println!("the clock does not work"),
-            t => {
-                let (y, mo, d, h, mi, s) = clock::civil(t);
-                println!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC");
-            }
-        },
-        "uptime" => println!("{} s ({} ticks)", cpu::ticks() / cpu::TIMER_HZ, cpu::ticks()),
+        "run" => run_program(args, runtime, files),
         "int3" => {
             unsafe { core::arch::asm!("int3") }
             println!("returned from breakpoint");
@@ -742,6 +737,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 
 pub fn run(runtime: &efi::RuntimeServices) -> ! {
     let mut files = Files::new();
+    shellcmd::load_boot_settings();
+    files.mount_at_start();
     loop {
         console::set_color(LIGHT_GREEN, BLACK);
         print!("derp> ");

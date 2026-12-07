@@ -17,7 +17,7 @@ impl Process {
                 self.read_dword(image + directory + 28)? as u64,
                 self.read_dword(image + directory + 32)? as u64,
                 self.read_dword(image + directory + 36)? as u64,
-                (self.read_dword(image + directory + 24)? as u64).min(4096),
+                (self.read_dword(image + directory + 24)? as u64).min(65536),
             );
             for i in 0..count {
                 let name = self.read_dword(image + names + i * 4)? as u64;

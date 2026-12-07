@@ -19,10 +19,19 @@ impl Fat32 {
         if self.valid(next) { Ok(next) } else { Err("damaged cluster chain") }
     }
 
-    /// The cluster `n` links behind `c`.
+    /// The cluster `n` links behind `c`. One sector of the table holds 128 links: it is fetched once, not per
+    /// link (a seek far into a big file follows tens of thousands).
     pub(super) fn walk(&self, mut c: u32, n: u64) -> Result<u32> {
+        let mut held = (u64::MAX, [0u8; 512]);
         for _ in 0..n {
-            c = self.step(c)?;
+            if !self.valid(c) {
+                return Err("damaged cluster chain");
+            }
+            let lba = self.fat_start + c as u64 / 128;
+            if held.0 != lba {
+                held = (lba, self.sector(lba)?);
+            }
+            c = rd32(&held.1, (c % 128) as usize * 4) & 0x0FFF_FFFF;
         }
         if self.valid(c) { Ok(c) } else { Err("damaged cluster chain") }
     }

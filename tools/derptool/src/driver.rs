@@ -3,7 +3,7 @@
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
-//!            --gdb <port> --nvme4k --net --nic <model> --port <serial port; monitor = port+1; default free pair>
+//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click down up key:<name> wait:<seconds>
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
 //! defaults (F:\qemu on Windows). Exit code 0 only if all steps worked and the kernel did not panic.
@@ -83,6 +83,7 @@ pub struct VmConfig {
     pub sound: Option<PathBuf>,
     pub gdb: Option<u16>,
     pub nvme4k: bool,
+    pub boot_disk: bool,
     pub net: bool,
     pub nic: String,
     pub port: u16,
@@ -101,6 +102,7 @@ impl VmConfig {
             sound: None,
             gdb: None,
             nvme4k: false,
+            boot_disk: false,
             net: false,
             nic: "e1000".into(),
             port: 0,
@@ -174,6 +176,10 @@ pub struct Vm {
 /// The default CPU model qemu64 asks for `svm`, which a runner cannot give (QEMU warns), so it is switched off; a
 /// `-cpu` given later on the command line wins.
 pub fn accel_args() -> Vec<String> {
+    // DERP_ACCEL=whpx: the Windows Hypervisor Platform, only on request (an optional Windows feature)
+    if std::env::var("DERP_ACCEL").is_ok_and(|v| v == "whpx") {
+        return ["-accel", "whpx,kernel-irqchip=off"].map(String::from).to_vec();
+    }
     let allowed = std::env::var("DERP_ACCEL").map_or(true, |v| v != "tcg");
     let usable = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm").is_ok();
     if allowed && usable { ["-accel", "kvm", "-cpu", "qemu64,-svm"].map(String::from).to_vec() } else { Vec::new() }
@@ -246,19 +252,19 @@ impl Vm {
             format!("if=pflash,format=raw,readonly=on,file={code}"),
             "-drive".into(),
             "if=pflash,format=raw,file=vars.fd".into(),
-            "-drive".into(),
-            "format=raw,file=fat:esp,if=none,id=boot,readonly=on".into(),
-            "-device".into(),
-            "virtio-blk-pci,drive=boot,bootindex=1".into(),
-            "-drive".into(),
-            "format=raw,file=disk.img,if=none,id=d1".into(),
-            "-device".into(),
         ]);
-        a.push(if cfg.nvme4k {
-            "nvme,drive=d1,serial=derp4k,logical_block_size=4096,physical_block_size=4096".into()
+        if !cfg.boot_disk {
+            let esp = "format=raw,file=fat:esp,if=none,id=boot,readonly=on";
+            a.extend(["-drive", esp, "-device", "virtio-blk-pci,drive=boot,bootindex=1"].map(String::from));
+        }
+        a.extend(["-drive", "format=raw,file=disk.img,if=none,id=d1", "-device"].map(String::from));
+        let disk_device = if cfg.nvme4k {
+            "nvme,drive=d1,serial=derp4k,logical_block_size=4096,physical_block_size=4096"
         } else {
-            "ide-hd,drive=d1,bus=ide.1".into()
-        });
+            "ide-hd,drive=d1,bus=ide.1"
+        };
+        let first = if cfg.boot_disk { ",bootindex=0" } else { "" };
+        a.push(format!("{disk_device}{first}"));
         let mut child = Command::new(&qemu)
             .args(&a)
             .current_dir(&work)
@@ -541,7 +547,7 @@ pub fn write_png(path: &Path, w: usize, h: usize, rgb: &[u8]) -> std::io::Result
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
     eprintln!(
-        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--nic M] [--port P] step..."
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--port P] step..."
     );
     2
 }
@@ -559,10 +565,11 @@ pub fn run(args: &[String]) -> i32 {
                 Some((n, v)) => (n, Some(v.to_string())),
                 None => (rest, None),
             };
-            if matches!(name, "nvme4k" | "net") {
+            if matches!(name, "nvme4k" | "net" | "boot-disk") {
+                cfg.boot_disk |= name == "boot-disk";
                 if name == "nvme4k" {
                     cfg.nvme4k = true
-                } else {
+                } else if name == "net" {
                     cfg.net = true
                 }
                 continue;

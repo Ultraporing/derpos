@@ -77,6 +77,21 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             ok(written >= 0, p)
         }
+        // SetConsoleMode(handle, mode): only the input handle has modes (see Process::set_console_mode)
+        "SetConsoleMode" => {
+            if fd(a[0]) == 0 {
+                p.set_console_mode(a[1] as u32);
+            }
+            ok(fd(a[0]) <= 2, p)
+        }
+        // SetConsoleCtrlHandler(handler, add): NULL with TRUE makes the program ignore Ctrl+C. A handler
+        // function is accepted but not called: Ctrl+C ends the program (exit code 130).
+        "SetConsoleCtrlHandler" => {
+            if a[0] == 0 {
+                p.ignore_interrupt(a[1] & 0xFFFF_FFFF != 0);
+            }
+            Done::Return(1)
+        }
         "ReadFile" => {
             let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
@@ -134,6 +149,26 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "CloseHandle" => {
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
+        }
+        // SetFilePointer(handle, low, &high, from): from the start, the current place or the end
+        "SetFilePointer" => {
+            let high = if a[2] != 0 { p.peek32(a[2]) as i64 } else { (a[1] as i32 >> 31) as i64 };
+            let offset = high << 32 | (a[1] & 0xFFFF_FFFF) as i64;
+            let place = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).and_then(|f| {
+                let base = match a[3] as u32 {
+                    0 => 0,
+                    1 => f.at as i64,
+                    2 => f.len() as i64,
+                    _ => return None,
+                };
+                let at = base.checked_add(offset).filter(|&at| (0..=u32::MAX as i64).contains(&at))?;
+                f.at = at as usize;
+                Some(at as u64)
+            });
+            if let (Some(at), true) = (place, a[2] != 0) {
+                p.store_dword(a[2], (at >> 32) as u32);
+            }
+            Done::Return(place.map_or(0xFFFF_FFFF, |at| at & 0xFFFF_FFFF))
         }
         // GetFileSize(handle, &high)
         "GetFileSize" => {

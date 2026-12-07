@@ -25,7 +25,7 @@ the guest systems. The hardening therefore has two halves:
 - **Keep strangers out of DerpOS**: no network service listens by default; nothing runs automatically from a
   foreign disk (no autorun, no execution of programs found on a volume unless the user starts them); Secure
   Boot with a signed image where available; a session in DerpOS is protected by its own login, and mounting a
-  foreign volume, mounting it with `-w`, and running programs need that session (planned, see below).
+  foreign volume, mounting it with `-w`, and running programs need that session (the optional login, see below).
 - **Respect what the guest protects**: encrypted volumes (BitLocker, LUKS, FileVault) are not bypassed, they are
   opened only with the key from the user; when the guest's own rules are known, a session acts as one guest user
   (uid/gid or SID, mode bits and ACLs) after that user has proven themselves with the guest's own credentials.
@@ -99,6 +99,37 @@ Out of scope for now: physical attacks, side channels between processes on one C
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
 - **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start
   (`rng.rs`). Seeds from timing jitter are flagged as not secure.
+- **DerpOS login (step 1, first slice)**: optional and off while no account exists, so tests and the first start
+  work as before. `user add <name>` (password typed twice, not echoed) creates the first account; from then on,
+  also at the next boot, the gate is on. Details:
+  - *Store*: `derpos.users` in the root of the boot volume (next to `derpos.conf`): `user=<name>:<rounds>:<salt>:<hash>`
+    per line, hashes only. An account is created only if the file could be written and read back identical;
+    otherwise `user add` says the boot volume cannot be written and refuses. Changing accounts needs no volume
+    mounted by the shell (`umount` first). The file is parsed as hostile input: at most 8 KiB, 16 accounts, strict
+    syntax and name charset, round count limited to 10,000 .. 2,000,000, no panics; a file that is there but
+    unusable keeps the system locked (nobody can log in; delete the file from another system to recover).
+  - *Hash*: PBKDF2-HMAC-SHA256 (`crypto/pbkdf2.rs`, RFC 7914 vectors in the selftest), 16 random salt bytes from
+    `rng`, rounds measured once per boot for about 100 ms on this CPU (at least 10,000), stored per account.
+    Compared in constant time. Unknown names do the same work as wrong passwords and get the same message.
+  - *Passwords* are read without echo into a fixed buffer (`session/secret.rs`, wiped on drop by volatile
+    writes: the only `unsafe` of the module), never stored, printed or put in the history.
+  - *Backoff*: after a wrong try the next try is refused unchecked for 1, 2, 4 ... up to 30 s (one counter for
+    all names; reset by a success or a reboot).
+  - *Gate*: `session::policy::allow_line`, called by `shell::execute_expanded` for every command of a line
+    (typed, from scripts, from desktop terminals, from `bench`); redirects need file access. It is an allowlist in
+    ONE place (`session/policy.rs`): help, lsblk, login/logout/whoami, security, date/tz/locale/kbd/settings
+    (read-only forms), cpus, mem, selftest, input, echo/set, sleep, hardware lists, shutdown/reboot work without a
+    session; everything else (mount in all forms, mkfs, run, `ds` and `./x.ds`, gui, file commands, network, clock
+    and settings changes, `user`, `passwd`) needs one. Pipe filters count as file commands. `logout` unmounts.
+  - *Desktop*: `gui` needs a session. If the session ends inside the desktop (`logout` in a terminal window), a
+    login screen (`gui/login.rs`) covers it until a login works. Start menu windows, the explorer's mounting and
+    `run` in a terminal check the right again. Passwords cannot be typed into a desktop terminal: `user add`,
+    `passwd` and `login` there say so (use the text console or the login screen).
+  - *Limits, honestly*: it protects against someone at the prompt, not against physical access (a stick that boots
+    earlier, or one that comes with its own or no `derpos.users`, deletes the gate; the boot volume is the partition
+    the kernel was started from, or the first FAT32 with `/EFI` if the firmware does not say); the gate is DerpOS's own and does not unlock encrypted volumes (they still need their key);
+    Secure Boot protects the image, not the account file; background programs and program windows keep running
+    after `logout` (known gap); the backoff counter resets at reboot; there is no remote access and none was added.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
@@ -127,6 +158,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
 8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,
    they are code from the disk. They run in user mode only, never in the kernel.
 
+- **Auto localisation** asks a third party (ip-info.com) only when the user starts it, which shows that service the
+  public IP address. HTTPS with a checked certificate, no redirects, 4 KiB limit; the answer is parsed strictly and only
+  values from our own tables are used. `LOCATION_URL` can point it elsewhere, never away from HTTPS.
+
 ## Guests keep working
 
 Protection sits between the guest and the kernel; it must not change what a correctly configured guest system or
@@ -142,6 +177,10 @@ descriptor) when they change a file. Gap: honoring the guest's own rules the oth
 no right in its system should not gain one here) needs a mapping of the guest's users and groups (uid/gid, SID)
 to the program; that is planned, and it must default to what the guest configured.
 
+- **Auto localisation** asks a third party (ip-info.com) only when the user starts it, which shows that service the
+  public IP address. HTTPS with a checked certificate, no redirects, 4 KiB limit; the answer is parsed strictly and only
+  values from our own tables are used. `LOCATION_URL` can point it elsewhere, never away from HTTPS.
+
 ## Rules for new code
 
 - Every length, count and offset that comes from outside is checked (`checked_add`, `get(..)`) before it is used,
@@ -149,3 +188,11 @@ to the program; that is planned, and it must default to what the guest configure
 - No `unwrap` or unchecked indexing on data from disk, network or programs.
 - User pointers only through the checked copy functions.
 - A new feature is off or read-only until it has a test; a short threat note goes into the commit message.
+
+## Encrypted volumes (LUKS1)
+
+`unlock d0p1` asks for the passphrase on the text console (not echoed) and shows the volume decrypted; `mount` then
+works as usual. Read-only. Only LUKS1 with aes-xts-plain64 and sha256 (LUKS2, the default of today's `cryptsetup`,
+needs Argon2id and is not supported yet). The header is treated as hostile: sizes, offsets, stripe and iteration
+counts are checked before use. `lock` and `logout` forget the keys of that shell; passphrase and derived keys are
+overwritten after use. The keys of an unlocked volume stay in memory while it is unlocked.

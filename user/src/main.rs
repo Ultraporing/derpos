@@ -199,6 +199,34 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
                 core::hint::spin_loop();
             }
         }
+        b"keys" => {
+            // raw mode: every key arrives at once, 'q' ends the program; "nosig" also turns off the signal keys
+            // (Ctrl+C is then read as the byte 3 instead of interrupting the program)
+            let mut termios = [0u8; 36];
+            syscall(IOCTL, 0, 0x5401, termios.as_mut_ptr() as u64, 0, 0, 0);
+            let mut lflag = u32::from_le_bytes([termios[12], termios[13], termios[14], termios[15]]);
+            lflag &= !(2 | 8); // ICANON, ECHO
+            if unsafe { argument(stack, 2) } == b"nosig" {
+                lflag &= !1; // ISIG
+            }
+            termios[12..16].copy_from_slice(&lflag.to_le_bytes());
+            syscall(IOCTL, 0, 0x5402, termios.as_ptr() as u64, 0, 0, 0);
+            print("raw mode\n");
+            loop {
+                let mut byte = [0u8; 1];
+                if syscall(READ, 0, byte.as_mut_ptr() as u64, 1, 0, 0, 0) != 1 {
+                    print("input ended\n");
+                    exit(1)
+                }
+                print("key ");
+                write(&[b"0123456789abcdef"[(byte[0] >> 4) as usize], b"0123456789abcdef"[(byte[0] & 15) as usize]]);
+                print("\n");
+                if byte[0] == b'q' {
+                    print("bye\n");
+                    exit(0)
+                }
+            }
+        }
         b"cat" => {
             // arguments are NUL terminated in memory, as `open` needs them
             let file = open(unsafe { argument(stack, 2) }.as_ptr(), 0);

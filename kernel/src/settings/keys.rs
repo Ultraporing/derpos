@@ -1,0 +1,156 @@
+//! The names of all settings. A setting is `Category.Key` (`DateTime.Timezone`, written in `derpos.conf` under
+//! a `[DateTime]` heading); names are CamelCase and not case sensitive when read. Older files had flat keys
+//! (`timezone=...`, `keyboard.layouts=...`): those `legacy` names, and the short `alias` names of the shell,
+//! are still understood. This table also gives the allowed values and the current value of a key as text.
+
+use super::{CATEGORIES, LANGUAGES, REGIONS, Settings};
+use crate::{clock, keymap};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+pub struct Key {
+    pub category: &'static str,
+    pub name: &'static str,
+    /// The key of the old flat file format; the code below works with this name.
+    pub legacy: &'static str,
+    /// The short name that `settings get/set` also take.
+    pub alias: &'static str,
+    /// The allowed values, for people.
+    pub help: &'static str,
+}
+
+const fn k(
+    category: &'static str,
+    name: &'static str,
+    legacy: &'static str,
+    alias: &'static str,
+    help: &'static str,
+) -> Key {
+    Key { category, name, legacy, alias, help }
+}
+
+/// The categories in file order.
+pub const CATEGORY_NAMES: [&str; 5] = ["Region", "Keyboard", "DateTime", "Clock", "Storage"];
+
+pub const KEYS: &[Key] = &[
+    k("Region", "Language", "language", "language", "a language code (locale list)"),
+    k("Region", "Region", "region", "region", "a region like de_DE (locale list)"),
+    k("Region", "Numbers", "format.numbers", "numbers", "a region, or default"),
+    k("Region", "Dates", "format.dates", "dates", "a region, or default"),
+    k("Region", "Time", "format.time", "time", "a region, or default"),
+    k("Region", "Currency", "format.currency", "currency", "a region, or default"),
+    k("Region", "Units", "format.units", "units", "a region, or default"),
+    k("Region", "FirstWeekday", "format.weekday", "first_weekday", "a region, or default (first day of the week)"),
+    k("Keyboard", "Layout", "keyboard.layout", "layout", "the active layout code (kbd list)"),
+    k(
+        "Keyboard",
+        "Layouts",
+        "keyboard.layouts",
+        "layouts",
+        "layout codes separated by commas, those the shortcut switches between",
+    ),
+    k("Keyboard", "SwitchShortcut", "keyboard.shortcut", "shortcut", "altshift, supspace, both or none"),
+    k("DateTime", "Timezone", "timezone", "zone", "a zone name like Europe/Berlin (tz list)"),
+    k("DateTime", "AutoZone", "timezone.auto", "auto_zone", "yes or no (stored only: there is no location service)"),
+    k("DateTime", "DstAuto", "timezone.dst", "dst", "yes or no: follow the zone's daylight saving rule"),
+    k("DateTime", "RtcLocal", "rtc", "rtc", "yes: the hardware clock keeps local time (Windows), no: UTC (Linux)"),
+    k("DateTime", "AutoTime", "time.auto", "auto_time", "yes or no: set the clock from the time servers"),
+    k(
+        "DateTime",
+        "TimeServers",
+        "time.servers",
+        "ntp.servers",
+        "up to 4 names or addresses (name[:port]) separated by commas, or default",
+    ),
+    k("DateTime", "Hour24", "time.hours", "hour24", "yes (24 hour clock), no (AM/PM) or auto (as the region says)"),
+    k("Clock", "ShowWeekday", "clock.weekday", "weekday", "yes or no: the weekday in the taskbar clock"),
+    k("Clock", "ShowDate", "clock.date", "date", "yes or no: the date in the taskbar clock"),
+    k("Clock", "ShowSeconds", "clock.seconds", "seconds", "yes or no: seconds in the taskbar clock"),
+    k("Clock", "ShowWeek", "clock.week", "week", "yes or no: the ISO week number in the taskbar clock"),
+    k("Storage", "Mount", "storage.mount", "mount", "a volume as `mount` takes it (d1p1, or d1p1 -w), or none"),
+];
+
+/// The category with this name (any case).
+pub fn category(name: &str) -> Option<&'static str> {
+    CATEGORY_NAMES.iter().copied().find(|c| c.eq_ignore_ascii_case(name.trim()))
+}
+
+fn in_category(section: &str, name: &str) -> Option<&'static Key> {
+    KEYS.iter().find(|k| k.category.eq_ignore_ascii_case(section) && k.name.eq_ignore_ascii_case(name))
+}
+
+/// The key meant by `name`: `Category.Key`, a key name that is unique, an old flat name or a short alias. Inside
+/// a `[section]` of a file the key is looked for there first.
+pub fn find(name: &str, section: Option<&str>) -> Option<&'static Key> {
+    let name = name.trim();
+    if let Some(found) = section.and_then(|s| in_category(s, name)) {
+        return Some(found);
+    }
+    if let Some(found) = name.split_once('.').and_then(|(c, n)| in_category(c, n)) {
+        return Some(found);
+    }
+    KEYS.iter().find(|k| k.name.eq_ignore_ascii_case(name) || k.legacy.eq_ignore_ascii_case(name) || k.alias == name)
+}
+
+fn yes_no(value: bool) -> String {
+    String::from(if value { "yes" } else { "no" })
+}
+
+/// The current value of a key as it is written in the file.
+pub fn value_of(s: &Settings, key: &Key) -> String {
+    let layouts = keymap::layouts();
+    match key.legacy {
+        "language" => String::from(LANGUAGES[s.language.min(LANGUAGES.len() - 1)].0),
+        "region" => String::from(REGIONS[s.region.min(REGIONS.len() - 1)].id),
+        "keyboard.layout" => String::from(layouts[s.layout.min(layouts.len() - 1)].code),
+        "keyboard.layouts" => {
+            // the chosen order first, then the enabled layouts that have no place in it
+            let mut order: Vec<usize> = Vec::new();
+            for i in s.layout_order.iter().copied().chain(0..layouts.len()) {
+                if i < layouts.len() && s.layouts >> i & 1 != 0 && !order.contains(&i) {
+                    order.push(i);
+                }
+            }
+            let list: Vec<&str> = order.iter().map(|&i| layouts[i].code).collect();
+            list.join(",")
+        }
+        "keyboard.shortcut" => String::from(s.shortcut.name()),
+        "timezone" => String::from(clock::zones::get(s.zone).name),
+        "timezone.auto" => yes_no(s.auto_zone),
+        "timezone.dst" => yes_no(s.dst_auto),
+        "rtc" => yes_no(s.rtc_local),
+        "time.hours" => String::from(match s.hour24 {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "auto",
+        }),
+        "time.auto" => yes_no(s.auto_time),
+        "time.servers" => s.time_servers.join(","),
+        "clock.weekday" => yes_no(s.show_weekday),
+        "clock.date" => yes_no(s.show_date),
+        "clock.seconds" => yes_no(s.show_seconds),
+        "clock.week" => yes_no(s.show_week),
+        "storage.mount" => String::from(if s.mount.is_empty() { "none" } else { &s.mount }),
+        other => {
+            let name = other.strip_prefix("format.").unwrap_or("");
+            match CATEGORIES.iter().find(|(_, n)| *n == name) {
+                Some((c, _)) => match s.formats[*c as usize] {
+                    Some(r) => String::from(REGIONS[r.min(REGIONS.len() - 1)].id),
+                    None => String::from("default"),
+                },
+                None => String::new(),
+            }
+        }
+    }
+}
+
+/// All keys with their values.
+pub fn lines(s: &Settings) -> Vec<(&'static Key, String)> {
+    KEYS.iter().map(|k| (k, value_of(s, k))).collect()
+}
+
+/// `Category.Key = value` and the allowed values, for `settings list`.
+pub fn list_line(s: &Settings, key: &Key) -> String {
+    format!("{}.{} = {}\n    {}", key.category, key.name, value_of(s, key), key.help)
+}

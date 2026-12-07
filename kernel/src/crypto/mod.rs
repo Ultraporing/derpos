@@ -3,13 +3,14 @@
 //!
 //! Decompressors take untrusted input: they return an error instead of
 //! panicking and never produce more than the caller's `max_out` bytes.
-//! No hardware acceleration: it would need `unsafe`, and the SHA and carry-less
-//! multiply instructions also use XMM registers, which interrupts do not save.
+//! Hardware instructions live in `crate::hw`, which holds the `unsafe` code for them.
 
 #![forbid(unsafe_code)]
 
+pub mod aes;
 pub mod bignum;
 pub mod chacha20poly1305;
+mod compare;
 pub mod crc32;
 pub mod der;
 pub mod ecdsa;
@@ -19,7 +20,10 @@ pub mod hmac;
 pub mod inflate;
 pub mod lz4;
 pub mod lzo;
+mod output;
+pub mod pbkdf2;
 pub mod rsa;
+mod sample;
 pub mod selftest;
 pub mod sha256;
 pub mod sha512;
@@ -27,6 +31,7 @@ pub mod tlstest;
 pub mod vectors;
 pub mod x25519;
 pub mod x509;
+pub mod xts;
 pub mod zstd;
 mod zstdtest;
 

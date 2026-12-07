@@ -1,0 +1,316 @@
+//! The file explorer: a places sidebar (volumes, mount and eject) and the folder listing with the buttons.
+//! Mounting is read-only unless "Mount read-write" is ticked: foreign disks are hostile input.
+
+mod files;
+mod mounts;
+mod places;
+mod scroll;
+
+use super::draw::{BLACK, Canvas, Rect, WHITE};
+use super::trace;
+use super::viewer::Viewer;
+use crate::files::Files;
+use crate::fs::{DirEntry, Kind};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use places::{Places, SIDEBAR};
+
+pub(super) const ROW: i32 = 18;
+pub(super) const BAR: i32 = 26;
+const BROWSER_BAR: i32 = 50; // the file browser has a second row of buttons
+
+/// Buttons in the bar above the list: Up, Unmount, scroll up, scroll down.
+pub(super) fn buttons(area: Rect) -> [Rect; 4] {
+    let y = area.y + 3;
+    [
+        Rect::new(area.x + 4, y, 40, 20),
+        Rect::new(area.x + 48, y, 72, 20),
+        Rect::new(area.x + area.w - 52, y, 22, 20),
+        Rect::new(area.x + area.w - 26, y, 22, 20),
+    ]
+}
+
+pub(super) fn list_area(area: Rect) -> Rect {
+    Rect::new(area.x, area.y + BAR, area.w, area.h - BAR)
+}
+
+pub(super) fn visible_rows(area: Rect) -> usize {
+    (list_area(area).h / ROW).max(2) as usize
+}
+
+/// The browser's list lies lower: New, Delete, Copy and Paste are in a row of their own.
+fn browser_list(area: Rect) -> Rect {
+    Rect::new(area.x, area.y + BROWSER_BAR, area.w, area.h - BROWSER_BAR)
+}
+
+fn browser_rows(area: Rect) -> usize {
+    (browser_list(area).h / ROW).max(2) as usize
+}
+
+/// The folder listing and its buttons: what is right of the places.
+fn main_area(area: Rect) -> Rect {
+    Rect::new(area.x + SIDEBAR, area.y, area.w - SIDEBAR, area.h)
+}
+
+/// New, Delete, Copy, Paste, Rename.
+fn actions(area: Rect) -> [Rect; 5] {
+    let y = area.y + 27;
+    [
+        Rect::new(area.x + 4, y, 56, 20),
+        Rect::new(area.x + 64, y, 64, 20),
+        Rect::new(area.x + 132, y, 48, 20),
+        Rect::new(area.x + 184, y, 56, 20),
+        Rect::new(area.x + 244, y, 64, 20),
+    ]
+}
+
+pub struct Browser {
+    path: String,
+    mounted: bool,
+    writable: bool, // the mounted volume allows writes
+    mounted_name: Option<String>,
+    entries: Vec<DirEntry>,
+    places: Places,
+    pub notice: Option<(String, String)>, // a message box the desktop shows: title, text
+    scroll: usize,
+    status: String,
+    selected: Option<usize>,
+    armed: bool,                        // Delete was pressed once
+    clipboard: Option<String>,          // the path that Copy took
+    renaming: Option<(String, String)>, // path being renamed, the new name typed so far
+    grabbed: Option<usize>,             // the row the mouse button went down on
+    pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
+    open_on_release: bool,              // it was already selected: a click without dragging opens it
+}
+
+impl Browser {
+    /// Was a volume mounted at the last `refresh`?
+    pub fn is_mounted(&self) -> bool {
+        self.mounted
+    }
+
+    pub fn new() -> Browser {
+        Browser {
+            path: String::from("/"),
+            mounted: false,
+            writable: false,
+            mounted_name: None,
+            entries: Vec::new(),
+            places: Places::new(),
+            notice: None,
+            scroll: 0,
+            status: String::new(),
+            selected: None,
+            armed: false,
+            clipboard: None,
+            renaming: None,
+            grabbed: None,
+            launch: None,
+            open_on_release: false,
+        }
+    }
+
+    /// Reads the current directory again (the shell may have changed things).
+    pub fn refresh(&mut self, files: &mut Files) {
+        self.status.clear();
+        self.selected = None;
+        self.armed = false;
+        self.mounted = files.mounted_name().is_some();
+        self.places.probe(|| files.places());
+        let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
+        self.writable = volume.as_ref().is_some_and(|v| v.1);
+        self.mounted_name = volume.map(|v| v.0);
+        self.entries.clear();
+        if !self.mounted {
+            self.path = String::from("/");
+        } else {
+            let mut result = files.list_dir(&self.path);
+            if result.is_err() && self.path != "/" {
+                self.path = String::from("/"); // gone, or another volume
+                result = files.list_dir(&self.path);
+            }
+            match result {
+                Ok(mut entries) => {
+                    entries.retain(|e| e.name != "." && e.name != "..");
+                    entries.sort_by(|a, b| {
+                        let file = |e: &DirEntry| !matches!(e.kind, Kind::Directory);
+                        (file(a), &a.name).cmp(&(file(b), &b.name))
+                    });
+                    self.entries = entries;
+                    if trace::on() {
+                        let names: Vec<&str> = self.entries.iter().map(|e| e.name.as_str()).collect();
+                        trace::line(&format!("gui: explorer dir {}: {}", self.path, names.join(",")));
+                    }
+                }
+                Err(e) => self.status = format!("error: {e}"),
+            }
+        }
+        self.scroll = self.scroll.min(self.rows().saturating_sub(1));
+    }
+
+    fn rows(&self) -> usize {
+        if self.mounted { self.entries.len() } else { 0 }
+    }
+
+    pub fn up(&mut self, files: &mut Files) {
+        self.selected = None;
+        let at = self.path.rfind('/').unwrap_or(0).max(1);
+        self.path.truncate(at);
+        self.scroll = 0;
+        self.refresh(files);
+    }
+
+    pub fn is_renaming(&self) -> bool {
+        self.renaming.is_some()
+    }
+
+    /// A key while a name is typed: Enter renames, an empty name cancels.
+    pub fn key(&mut self, files: &mut Files, c: char) {
+        let Some((from, name)) = &mut self.renaming else { return };
+        match c {
+            '\r' | '\n' => {
+                let (from, name) = (from.clone(), name.trim().to_string());
+                self.renaming = None;
+                let old = from.rsplit('/').next().unwrap_or("").to_string();
+                if name.is_empty() || name == old {
+                    return;
+                }
+                let target = format!("{}/{name}", self.path.trim_end_matches('/'));
+                let result = if name.contains('/') || name == "." || name == ".." {
+                    Err("a name cannot contain / or be . or ..")
+                } else if files.exists(&target) {
+                    Err("that name is taken")
+                } else {
+                    files.move_any(&from, &target)
+                };
+                self.refresh(files);
+                self.status = match result {
+                    Ok(()) => format!("renamed to {name}"),
+                    Err(e) => format!("error: {e}"),
+                };
+            }
+            '\x08' | '\x7F' => {
+                name.pop();
+            }
+            c if !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && name.len() < 200 => name.push(c),
+            _ => {}
+        }
+    }
+
+    /// Returns a viewer when the click opened a file.
+    pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
+        let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
+        if side.contains(x, y) {
+            self.renaming = None;
+            self.click_side(files, side, x, y);
+            return None;
+        }
+        self.click_main(files, main_area(area), x, y)
+    }
+
+    pub fn draw(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
+        let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
+        let mounted = self.mounted_name.as_deref().map(|name| (name, self.writable));
+        self.places.draw(canvas, side, mounted, pointer);
+        let area = main_area(area);
+        canvas.fill(area, WHITE);
+        canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
+        let [up, unmount, previous, next] = buttons(area);
+        canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), 0xD8D8D8);
+        canvas.button(up, "Up", 0xF0F0F0);
+        canvas.button(unmount, "Unmount", 0xF0F0F0);
+        canvas.glyph_button(previous, '↑');
+        canvas.glyph_button(next, '↓');
+        if self.mounted {
+            let [new, delete, copy, paste, rename] = actions(area);
+            // greyed on a read-only volume
+            let ink = |on: u32| if self.writable { on } else { 0xD4D4D4 };
+            canvas.button(rename, "Rename", ink(if self.renaming.is_some() { 0xB8D0F0 } else { 0xF0F0F0 }));
+            canvas.button(new, "New", ink(0xF0F0F0));
+            canvas.button(
+                delete,
+                if self.armed { "Sure?" } else { "Delete" },
+                ink(if self.armed { 0xF0B0B0 } else { 0xF0F0F0 }),
+            );
+            canvas.button(copy, "Copy", 0xF0F0F0);
+            canvas.button(paste, "Paste", ink(0xF0F0F0));
+        }
+        let prompt = self.renaming.as_ref().map(|(_, name)| format!("New name: {name}_"));
+        let title = if let Some(prompt) = &prompt {
+            prompt
+        } else if !self.status.is_empty() {
+            &self.status
+        } else if self.mounted {
+            &self.path
+        } else {
+            "Pick a place on the left"
+        };
+        canvas.label(area.x + 128, area.y + 5, title, (area.w - 128 - 56) / 8, BLACK);
+
+        let list = browser_list(area);
+        let columns = (list.w - 8 - super::scrollback::BAR) / 8;
+        for (row, n) in (self.scroll..self.rows()).take((list.h / ROW) as usize).enumerate() {
+            let y = list.y + row as i32 * ROW;
+            let background = if self.selected == Some(n) {
+                0xB8D0F0
+            } else if row % 2 == 0 {
+                WHITE
+            } else {
+                0xEEF2F8
+            };
+            canvas.fill(Rect::new(list.x, y, list.w, ROW), background);
+            let e = &self.entries[n];
+            let (tag, size, color) = match e.kind {
+                Kind::Directory => ("[DIR]", String::new(), 0x1040A0),
+                Kind::Symlink(_) => ("[LNK]", String::new(), 0x806000),
+                Kind::File => ("", format!("{}", e.size), BLACK),
+            };
+            canvas.label(list.x + 4, y + 1, tag, 5, color);
+            canvas.label(list.x + 52, y + 1, &e.name, columns - 6 - 12 - 12, color);
+            canvas.label(list.x + list.w - 4 - 12 * 8 - 12 * 8, y + 1, type_name(e), 11, 0x606060);
+            canvas.label(list.x + list.w - 4 - size.len() as i32 * 8, y + 1, &size, 12, 0x606060);
+        }
+        if self.rows() == 0 {
+            let text = if self.mounted { "(empty)" } else { "(nothing mounted)" };
+            canvas.label(list.x + 4, list.y + 1, text, columns, 0x606060);
+        }
+    }
+}
+
+/// The row of a path in the listing, if it is still there.
+fn selected_index(entries: &[DirEntry], dir: &str, path: Option<&str>) -> Option<usize> {
+    let path = path?;
+    entries.iter().position(|e| format!("{}/{}", dir.trim_end_matches('/'), e.name) == path)
+}
+
+/// A name with a number in front of the extension: short enough for 8.3 names (REPORT.TXT -> REPORT~2.TXT).
+fn numbered(name: &str, n: u32) -> String {
+    let (stem, extension) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let stem: String = if stem.chars().count() > 6 { stem.chars().take(6).collect() } else { String::from(stem) };
+    format!("{stem}~{n}{extension}")
+}
+
+/// What the file is, from its kind and extension.
+fn type_name(e: &DirEntry) -> &'static str {
+    match e.kind {
+        Kind::Directory => "Folder",
+        Kind::Symlink(_) => "Link",
+        Kind::File => {
+            let name = e.name.to_ascii_lowercase();
+            let extension = name.rsplit_once('.').map_or("", |(_, x)| x);
+            match extension {
+                "exe" => "Windows exe",
+                "elf" => "ELF program",
+                "txt" | "md" | "log" | "rs" | "c" | "h" | "toml" | "cfg" | "ini" | "json" | "csv" => "Text",
+                "png" | "jpg" | "bmp" | "gif" => "Image",
+                "wav" | "mp3" | "ogg" => "Audio",
+                "zip" | "gz" | "xz" | "tar" | "7z" => "Archive",
+                _ => "File",
+            }
+        }
+    }
+}

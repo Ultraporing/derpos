@@ -27,7 +27,11 @@ impl Process {
             Ok(bytes(at, n)?.iter().rev().fold(0, |value, &b| value << 8 | b as u64))
         };
         let pe = number(0x3C, 4)?;
-        if bytes(pe, 4)? != b"PE\0\0" || number(pe + 4, 2)? != 0x8664 {
+        // an MZ file without a PE header is a DOS program (DOS extender games too)
+        if bytes(pe, 4).ok() != Some(&b"PE\0\0"[..]) {
+            return Err("a DOS program, which DerpOS cannot run yet (or a damaged file)");
+        }
+        if number(pe + 4, 2)? != 0x8664 {
             return Err("not a 64-bit x86 Windows program");
         }
         let (sections, optional_size, optional) = (number(pe + 6, 2)?, number(pe + 20, 2)?, pe + 24);

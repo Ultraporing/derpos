@@ -115,7 +115,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             }
             EINTR
         }
-        16 => ENOTTY,
+        16 => process.ioctl(a, b, c),
         // uname
         63 if process.accessible(a, 390, true) => {
             let mut fields = [0u8; 390];

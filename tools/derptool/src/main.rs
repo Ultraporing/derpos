@@ -5,12 +5,15 @@
 
 mod check;
 mod disk;
+mod doom;
 mod driver;
 mod fixtures;
 mod fmt;
 mod fuzz;
 mod linuxvm;
+mod mapgen;
 mod mbrwrap;
+mod ntpd;
 mod regress;
 mod serve;
 
@@ -18,20 +21,31 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         Some("drive") => driver::run(&args[1..]),
-        Some("mkdisk") | Some("mkext4") | Some("mkderpfs") | Some("mk4k") | Some("make-roots") | Some("mkunifont") => {
-            disk::run(&args[0], &args[1..])
-        }
+        Some("mkdisk") | Some("bootstick") | Some("mkext4") | Some("mkderpfs") | Some("mk4k") | Some("make-roots")
+        | Some("mkunifont") => disk::run(&args[0], &args[1..]),
         Some("ntfs-check") | Some("sign-efi") | Some("sbtest") | Some("varstore") => check::run(&args[0], &args[1..]),
+        Some("doom") => {
+            let out = args.get(1).map_or("user-doom/target/DOOM.EXE", String::as_str);
+            doom::build(std::path::Path::new("."), std::path::Path::new(out)).map_or_else(
+                |e| {
+                    eprintln!("{e}");
+                    1
+                },
+                |()| 0,
+            )
+        }
         Some("fmt") => fmt::run(&args[1..]),
+        Some("mapgen") => mapgen::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
         Some("regress") => regress::run(&args[1..]),
         Some("mbrwrap") => mbrwrap::run(&args[1..]),
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
         Some("serve") => serve::run(&args[1..]),
+        Some("ntpd") => ntpd::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd> [args]"
             );
             2
         }

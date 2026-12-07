@@ -2,6 +2,7 @@
 //! drivers.
 //! Everything is polled. Root ports only: no hubs, no hot plug, no key repeat.
 
+pub mod hid;
 mod keyboard;
 mod mouse;
 mod storage;
@@ -9,7 +10,7 @@ mod xhci;
 
 use crate::gui::mouse::Event;
 use crate::sync::Mutex;
-use crate::{block, cpu, pci, println};
+use crate::{block, cpu, input, pci, println};
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -20,7 +21,7 @@ use xhci::Controller;
 struct Usb {
     controllers: Vec<Controller>,
     keyboards: Vec<Keyboard>,
-    typed: VecDeque<char>,
+    typed: VecDeque<input::KeyEvent>,
     mice: Vec<Mouse>,
     moved: VecDeque<Event>,
 }
@@ -73,24 +74,25 @@ pub fn init() {
     }
 }
 
-/// Next character typed on a USB keyboard.
-pub fn get_char() -> Option<char> {
-    let mut usb = USB.lock();
-    let Usb { controllers, keyboards, typed, .. } = &mut *usb;
-    for k in keyboards {
-        k.poll(&mut controllers[k.controller], typed);
-    }
-    typed.pop_front()
-}
-
-/// Next report of a USB mouse.
-pub fn get_mouse() -> Option<Event> {
-    let mut usb = USB.lock();
-    let Usb { controllers, mice, moved, .. } = &mut *usb;
-    for m in mice {
-        m.poll(&mut controllers[m.controller], moved);
-    }
-    moved.pop_front()
+/// Reads the USB keyboards and mice and submits what they reported to the input layer.
+pub fn poll_input() {
+    let (keys, moves) = {
+        let mut usb = USB.lock();
+        if usb.keyboards.is_empty() && usb.mice.is_empty() {
+            return;
+        }
+        let Usb { controllers, keyboards, typed, mice, moved } = &mut *usb;
+        for k in keyboards {
+            k.poll(&mut controllers[k.controller], typed);
+        }
+        for m in mice {
+            m.poll(&mut controllers[m.controller], moved);
+        }
+        (core::mem::take(typed), core::mem::take(moved))
+    };
+    // the hooks run outside the lock
+    keys.into_iter().for_each(|k| input::submit(input::Event::Key(k)));
+    moves.into_iter().for_each(|m| input::submit(input::Event::Mouse(m)));
 }
 
 pub fn has_mouse() -> bool {
