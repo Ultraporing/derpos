@@ -6,6 +6,7 @@
 #include "doomdef.h"
 #include "d_event.h"
 #include "d_main.h"
+#include "doomstat.h"
 #include "i_system.h"
 #include "i_video.h"
 #include "v_video.h"
@@ -13,6 +14,8 @@
 #define SCALE 2
 
 static HANDLE window, dc;
+static const int area[4] = {0, 0, SCREENWIDTH * SCALE, SCREENHEIGHT * SCALE};
+static int held = -1; // whether the pointer is kept in the window
 static uint32_t colors[256];
 static uint32_t picture[SCREENWIDTH * SCREENHEIGHT];
 
@@ -96,8 +99,6 @@ void I_InitGraphics(void) {
     ShowWindow(window, 5);
     RAWINPUTDEVICE mouse = {1, 2, 0, window};
     RegisterRawInputDevices(&mouse, 1, sizeof mouse);
-    static const int area[4] = {0, 0, SCREENWIDTH * SCALE, SCREENHEIGHT * SCALE};
-    ClipCursor(area); // the pointer stays in the window; the Windows key lets it out
     dc = GetDC(window);
 }
 
@@ -112,6 +113,11 @@ void I_StartTic(void) {
             I_Quit();
         TranslateMessage(&m);
         DispatchMessageW(&m);
+    }
+    // the pointer stays in the window while playing; the menu (Esc) and the Windows key let it out
+    if (window && held != !menuactive) {
+        held = !menuactive;
+        ClipCursor(held ? area : 0);
     }
     if (mouse_changed) {
         event_t event = {ev_mouse, mouse_buttons, mouse_x, mouse_y};
