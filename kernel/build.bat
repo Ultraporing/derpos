@@ -16,4 +16,6 @@ if defined SB_KEY (
   cargo build --release --manifest-path ..\tools\derptool\Cargo.toml || exit /b 1
   ..\tools\derptool\target\release\derptool.exe sign-efi --key "%SB_KEY%" --cert "%SB_CERT%" "%OUT%\esp\EFI\BOOT\BOOTX64.EFI" -o "%OUT%\esp\EFI\BOOT\BOOTX64.EFI" || exit /b 1
 )
+rem DerpScript examples: the ESP folder scripts
+if exist ..\scripts xcopy /y /i /q ..\scripts\*.ds "%OUT%\esp\scripts\" >nul
 echo Built %OUT%\esp\EFI\BOOT\BOOTX64.EFI

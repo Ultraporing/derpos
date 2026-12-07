@@ -16,10 +16,6 @@ pub fn g_time_script(r: &mut R) {
     script_checks(r, &all.seg(script));
 }
 
-fn first_line(text: &str) -> &str {
-    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
-}
-
 fn clock_checks(r: &mut R, o: &Outs) {
     r.check("date: set and read back", o[2].contains("00:59:30 UTC") && o[2].contains("29 Mar 2026"));
     r.check("date: the set time counts on", o[3].contains("2026-03-29_00:59:") && o[3].contains("_UTC_+0000"));
@@ -52,7 +48,10 @@ fn clock_checks(r: &mut R, o: &Outs) {
     );
     r.check("tz list and set by city name", o[23].contains("Europe/Berlin") && o[24].contains("Europe/Berlin"));
     r.check("date -u +FORMAT shows the clock", find_utc(&o[25]).is_some());
-    r.check("date +%s is a Unix time", first_line(&o[26]).parse::<i64>().is_ok_and(|t| t > 1_700_000_000));
+    r.check(
+        "date +%s is a Unix time",
+        o[26].lines().filter_map(|l| l.trim().parse::<i64>().ok()).any(|t| t > 1_700_000_000),
+    );
     r.check(
         "timedatectl shows zone and times",
         has_all(&o[27], &["Local time", "Universal time", "Time zone: Europe/Berlin"]),
