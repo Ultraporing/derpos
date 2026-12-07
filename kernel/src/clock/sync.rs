@@ -88,7 +88,7 @@ pub fn status() -> Status {
         let state = STATE.lock();
         (state.status.clone(), state.due_tick)
     };
-    status.running = RUNNING.load(Ordering::Relaxed);
+    status.running = RUNNING.load(Ordering::Relaxed) || REQUEST.load(Ordering::Relaxed);
     if settings::auto_time() && net::link_up() {
         status.next_in_s = Some(due.saturating_sub(cpu::ticks()) / cpu::TIMER_HZ);
     }
@@ -171,7 +171,10 @@ fn round(servers: &[String], timeout_ms: u64, budget_s: u64, automatic: bool) ->
             }
             Err(refused) => {
                 if refused.kiss.is_some_and(|c| c == *b"DENY" || c == *b"RSTR") {
-                    STATE.lock().denied.push(server.clone());
+                    let mut state = STATE.lock();
+                    if state.denied.len() < 16 {
+                        state.denied.push(server.clone());
+                    }
                 }
                 errors += &alloc::format!("{server}: {}; ", sntp::describe(&refused));
             }
@@ -181,14 +184,14 @@ fn round(servers: &[String], timeout_ms: u64, budget_s: u64, automatic: bool) ->
 }
 
 fn record(result: &Result<(String, i64, bool), String>, now_tick: u64) {
+    let utc = super::now(); // before the lock: reading the RTC takes a moment
     let mut state = STATE.lock();
-    let utc = super::now();
     state.status.attempts += 1;
     state.status.last_attempt_utc = utc;
     match result {
         Ok((server, offset, stepped)) => {
             let s = &mut state.status;
-            (s.last_success_utc, s.server, s.offset_ms, s.stepped) = (super::now(), server.clone(), *offset, *stepped);
+            (s.last_success_utc, s.server, s.offset_ms, s.stepped) = (utc, server.clone(), *offset, *stepped);
             (s.last_error, s.failures_in_a_row) = (String::new(), 0);
             state.due_tick = now_tick + REFRESH_S * cpu::TIMER_HZ;
         }
@@ -227,11 +230,12 @@ fn worker() {
             STATE.lock().due_tick = cpu::ticks();
         }
         was_auto = auto;
-        let requested = REQUEST.swap(false, Ordering::Relaxed);
+        let requested = REQUEST.load(Ordering::Relaxed);
         let due = STATE.lock().due_tick <= cpu::ticks();
         if !(requested || (auto && due && net::link_up())) || RUNNING.swap(true, Ordering::Acquire) {
-            continue;
+            continue; // a request stays pending while `sync_blocking` runs
         }
+        REQUEST.store(false, Ordering::Relaxed); // after RUNNING is set: `status().running` stays true
         let result = round(&settings::time_servers(), 1500, 20, !requested);
         record(&result, cpu::ticks());
         RUNNING.store(false, Ordering::Release);

@@ -25,7 +25,9 @@ fn boot_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'
     let volumes = part::scan();
     if let Some(boot) = *crate::efi::BOOT_PART.lock() {
         let Some(volume) = volumes.iter().find(|v| is_boot_partition(v, &boot)) else {
-            return Err("the partition the kernel was started from was not found");
+            return Err(
+                "the partition the kernel was started from was not found (no driver for its disk, or it is gone)",
+            );
         };
         return match crate::fat32::mount(volume, writable) {
             Ok(Some(fs)) => Ok((fs, "the boot partition")),

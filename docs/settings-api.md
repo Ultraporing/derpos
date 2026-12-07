@@ -64,7 +64,8 @@ One file with categories (not one file per area: FAT has no journal or atomic re
 leave the settings half saved). Names are not case sensitive; `#` or `;` starts a comment line. Saving keeps
 comments and unknown lines. After editing run `settings load` (with nothing mounted): bad lines are listed with
 their number and ignored, the rest applies. Limits: 8 KiB, 200 lines. Files of the older flat format
-(`timezone=Europe/Berlin`) are still read and are rewritten in this format when saved.
+(`timezone=Europe/Berlin`) are still read and are rewritten in this format when saved (their `time.auto=no`,
+which 0.14 wrote by default, is not taken over: automatic time is on).
 
     # DerpOS settings
     [Region]
@@ -136,6 +137,9 @@ within the plausible range. DNS resolution of the names uses the DHCP DNS server
 | `clock::sntp::query(server, timeout_ms) -> Result<Sample, Refused>` | one checked SNTP request (use `clock::sync` instead) |
 | `local::dst_auto()`, `set_dst_auto(b)`, `is_dst_with(&Zone, utc, flag)` | daylight saving switch (change it through `settings`) |
 | `cpu::ticks()`, `cpu::TIMER_HZ` | the monotonic tick counter (100 Hz) |
+
+For tests `derptool ntpd <mode> <unix-time>` is a fake time server (modes `good`, `badorigin`, `kiss`, `past`,
+`future`, `unsync`, `stratum16`, `short`); the regress group `ntp` uses it through QEMU's user network.
 
 ## `keymap` (`kernel/src/keymap/`)
 

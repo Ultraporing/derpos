@@ -18,6 +18,7 @@ pub fn g_net(r: &mut R) {
     r.tool_ok("mkdisk", &files);
 
     let mut p = Plan::default();
+    p.add(steps!["ntp auto off"]); // no real time servers during the tests
     let web = p.add(steps![
         "net",
         "ping 10.0.2.2",
@@ -103,15 +104,15 @@ pub fn g_net_virtio(r: &mut R) {
     let web_port = r.web_port;
     let ov2 = r.boot(
         sv!["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"],
-        steps!["net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
+        steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
     );
     r.check(
         "virtio-net: found, address by DHCP",
-        ov2[0].contains("virtio-net") && ov2[0].contains("link up") && ov2[0].contains("10.0.2.15"),
+        ov2[1].contains("virtio-net") && ov2[1].contains("link up") && ov2[1].contains("10.0.2.15"),
     );
     r.check(
         "virtio-net: ping and a 60 KB page over TCP",
-        ov2[1].contains("4 of 4 answered") && ov2[2].contains("bytes in all"),
+        ov2[2].contains("4 of 4 answered") && ov2[3].contains("bytes in all"),
     );
 }
 

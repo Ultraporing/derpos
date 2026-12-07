@@ -11,6 +11,7 @@ mod fmt;
 mod fuzz;
 mod linuxvm;
 mod mbrwrap;
+mod ntpd;
 mod regress;
 mod serve;
 
@@ -29,9 +30,10 @@ fn main() {
         Some("mbrwrap") => mbrwrap::run(&args[1..]),
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
         Some("serve") => serve::run(&args[1..]),
+        Some("ntpd") => ntpd::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve> [args]"
+                "usage: derptool <drive|mkdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|fixture|verify|serve|ntpd> [args]"
             );
             2
         }

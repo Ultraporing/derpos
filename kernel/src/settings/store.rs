@@ -236,6 +236,10 @@ pub fn parse(text: &[u8], s: &mut Settings) -> Result<Report, &'static str> {
             report.ignored += 1;
             continue;
         }
+        // 0.14 wrote `time.auto=no` into every flat file because it was the default then, not a choice
+        if section.is_none() && key.trim() == "time.auto" && flag(value.trim()) == Some(false) {
+            continue;
+        }
         match try_set_in(s, section, key.trim(), value.trim()) {
             Ok(found) => {
                 report.applied += 1;
@@ -256,6 +260,8 @@ pub fn load_text(text: &[u8]) -> Result<Report, &'static str> {
     let mut s = super::get();
     let report = parse(text, &mut s)?;
     super::set(s);
-    super::mark_saved(&report.keys);
+    if report.applied > 0 {
+        super::mark_saved(&report.keys);
+    }
     Ok(report)
 }
