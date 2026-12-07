@@ -1,6 +1,7 @@
 //! USB: xHCI host controller (xhci.rs) with keyboard, mouse and mass storage
 //! drivers.
-//! Everything is polled. Root ports only: no hubs, no hot plug, no key repeat.
+//! Transfers sleep on the controller's interrupt; keyboards and mice are read when somebody looks for input,
+//! and that interrupt wakes a halted CPU for it. Root ports only: no hubs, no hot plug, no key repeat.
 
 pub mod hid;
 mod keyboard;

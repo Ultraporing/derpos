@@ -30,6 +30,13 @@ fn extended_capabilities(cap: usize, hcc1: u32, port_major: &mut [u8; 256]) {
     }
 }
 
+/// Runs in interrupt context: acknowledge and wake. The events are read by whoever waits for them.
+fn event_interrupt(runtime: u64) -> bool {
+    write32(runtime as usize + 0x20, 3);
+    crate::task::wake(runtime as usize);
+    true
+}
+
 pub fn start(function: pci::Function) -> Option<Controller> {
     let bar = function.read(0x10);
     let mut base = (bar & !0xF) as u64;
@@ -106,7 +113,13 @@ pub fn start(function: pci::Function) -> Option<Controller> {
     write64(runtime + 0x38, events.addr());
     write64(runtime + 0x30, table.addr());
     tables.push(table);
-    write32(op + USBCMD, 1); // run; interrupts stay off
+    // one message for the only event ring; without MSI or MSI-X everything stays polled
+    let interrupt = function.message_interrupt(event_interrupt, runtime as u64).is_some();
+    if interrupt {
+        write32(runtime + 0x24, 0); // no moderation delay
+        write32(runtime + 0x20, 3); // interrupter 0: clear pending, enable
+    }
+    write32(op + USBCMD, if interrupt { 5 } else { 1 }); // run, and let the interrupter through
 
     let mut controller = Controller {
         function,
@@ -125,6 +138,7 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         command_trb: 0,
         command_result: None,
         dead: false,
+        interrupt,
         devices: Vec::new(),
         _tables: tables,
     };

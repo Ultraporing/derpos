@@ -142,3 +142,6 @@ thread slept. Fixed the same day (`irq::wait_for`):
 |---|---|---|
 | AHCI | 105 | 25006 IOPS |
 | NVMe | 92 | 21670 IOPS |
+
+With 50 us of looking before the sleep and xHCI interrupts (4 KiB sequential MB/s, random IOPS): AHCI 146 / 36833,
+NVMe 129 / 29034, USB 116 / 27821 (USB polled was 141 / 33648, but kept a CPU busy while it waited).
