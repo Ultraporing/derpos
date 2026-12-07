@@ -24,6 +24,13 @@ COM1 terminal    ┘  usb/, serial.rs                                  (keys: fo
 - Polling: nothing runs on an interrupt yet. `next_event(target)` looks at the queue first and only reads the hardware
   (`poll`) when it is empty.
 
+## Program windows
+
+The top program window gets all three buttons and the wheel as window messages. A program that registers the mouse
+with `RegisterRawInputDevices` also gets `WM_INPUT` with the movement itself, which does not stop at the window or
+screen edge for a mouse (a tablet only reports places, so there it does). `ClipCursor` holds the pointer in the
+window. Nothing is delivered while the start menu, a message box or the login screen is up (`gui/native_mouse.rs`).
+
 ## Hooks (like `WH_KEYBOARD_LL`)
 
 `input::hook::register(fn(&Event) -> Action)` adds a function that sees every event before it reaches any queue and

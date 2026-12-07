@@ -51,7 +51,7 @@ impl Desktop<'_> {
                 }
                 App::Settings => {
                     if let Some(app) = self.settings.as_mut() {
-                        let ui = Ui { pointer: (self.x, self.y), down: self.left };
+                        let ui = Ui { pointer: (self.x, self.y), down: self.buttons & 1 != 0 };
                         app.draw(canvas, content, &ui, cpu::ticks());
                     }
                 }
@@ -108,14 +108,14 @@ impl Desktop<'_> {
         let pointer = (self.x, self.y);
         let layout = Tray::layout_button(bar);
         let clock = Tray::clock_button(bar).contains(pointer.0, pointer.1);
-        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.left);
+        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.buttons & 1 != 0);
         if self.running {
             let busy = "working...";
             self.canvas.label(width - tray::WIDTH - 8 - busy.len() as i32 * 8, bar.y + 7, busy, 10, BLACK);
         }
-        self.start.draw(&mut self.canvas, bar.y, pointer, self.left);
+        self.start.draw(&mut self.canvas, bar.y, pointer, self.buttons & 1 != 0);
         if let Some(notice) = &self.notice {
-            notice.draw(&mut self.canvas, pointer, self.left);
+            notice.draw(&mut self.canvas, pointer, self.buttons & 1 != 0);
         }
         if let Some(login) = &self.login {
             login.draw(&mut self.canvas);

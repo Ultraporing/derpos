@@ -72,16 +72,27 @@ impl KeyEvent {
     }
 }
 
-/// Movement of the pointer in screen coordinates (y grows downwards) and the left button.
+/// Movement of the pointer in screen coordinates (y grows downwards) and the buttons held.
 #[derive(Clone, Copy)]
 pub struct MouseEvent {
     pub dx: i32,
     pub dy: i32,
-    pub left: bool,
+    /// `MouseEvent::LEFT`, `RIGHT` and `MIDDLE`.
+    pub buttons: u8,
     /// Where a tablet says the pointer is, as parts of `0xFFFF` of the screen; `dx` and `dy` are 0 then.
     pub absolute: Option<(u16, u16)>,
     /// Wheel steps, positive away from the user.
     pub wheel: i32,
+}
+
+impl MouseEvent {
+    pub const LEFT: u8 = 1;
+    pub const RIGHT: u8 = 2;
+    pub const MIDDLE: u8 = 4;
+
+    pub fn left(&self) -> bool {
+        self.buttons & Self::LEFT != 0
+    }
 }
 
 #[derive(Clone, Copy)]

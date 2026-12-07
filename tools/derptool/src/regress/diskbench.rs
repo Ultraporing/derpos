@@ -22,6 +22,9 @@ pub fn g_disk_bench(r: &mut R) {
     r.check("disk-bench: no write on a read-only mount", o[2].contains("bench disk:") && !o[2].contains("MB/s"));
     r.check(
         "disk-bench: writes a temporary file and removes it",
-        o[5].contains("MB/s") && o[6].to_lowercase().contains("hello") && !o[6].contains("derpbench"),
+        o[5].contains("MB/s")
+            && !o[5].contains("bench disk:")
+            && o[6].to_lowercase().contains("hello")
+            && !o[6].to_lowercase().contains("derpbench"),
     );
 }

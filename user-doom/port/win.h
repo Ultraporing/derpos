@@ -55,6 +55,14 @@ HANDLE CreateWindowExW(DWORD ex, const WCHAR *cls, const WCHAR *title, DWORD sty
                        HANDLE parent, HANDLE menu, HANDLE instance, void *parameter);
 int ShowWindow(HANDLE window, int how);
 int PeekMessageW(MSG *m, HANDLE window, UINT first, UINT last, UINT remove);
+typedef struct {
+    unsigned short page, usage;
+    UINT flags;
+    HANDLE window;
+} RAWINPUTDEVICE;
+int RegisterRawInputDevices(const RAWINPUTDEVICE *devices, UINT count, UINT size);
+UINT GetRawInputData(LPARAM handle, UINT command, void *data, UINT *size, UINT header);
+int ClipCursor(const void *rect);
 int TranslateMessage(const MSG *m);
 LRESULT DispatchMessageW(const MSG *m);
 LRESULT DefWindowProcW(HANDLE window, UINT message, WPARAM wparam, LPARAM lparam);

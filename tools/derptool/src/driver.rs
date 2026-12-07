@@ -666,6 +666,7 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
             "click" => vm.click(),
+            _ if step.starts_with("button:") => vm.monitor(&format!("mouse_button {}", &step[7..]), 0.3),
             "down" => vm.button(true),
             "up" => vm.button(false),
             "key" => vm.key(value),

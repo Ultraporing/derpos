@@ -11,6 +11,7 @@ pub mod mouse;
 mod msgbox;
 pub mod native;
 mod native_keys;
+pub mod native_mouse;
 mod pointer;
 mod render;
 mod scrollback;
@@ -73,7 +74,8 @@ struct Desktop<'a> {
     native_version: u64,
     x: i32,
     y: i32,
-    left: bool,
+    buttons: u8,
+    device: (i32, i32),       // where the pointing device is, not held back by a program's ClipCursor
     drag: Option<(i32, i32)>, // pointer offset in the top window's frame
     sizing: bool,             // the top window's corner is being dragged
     start: Start,
@@ -319,7 +321,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 native_version: 0,
                 x: width as i32 / 2,
                 y: height as i32 / 2,
-                left: false,
+                buttons: 0,
+                device: (width as i32 / 2, height as i32 / 2),
                 drag: None,
                 sizing: false,
                 start: Start::default(),

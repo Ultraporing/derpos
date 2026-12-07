@@ -152,6 +152,7 @@ impl Desktop<'_> {
 
     pub(super) fn pointer(&mut self, event: mouse::Event) {
         let before = (self.x, self.y);
+        let device = self.device;
         let (x, y) = match event.absolute {
             Some((x, y)) => {
                 let scale = |part: u16, size: i32| (i64::from(part) * i64::from(size - 1) / 0xFFFF) as i32;
@@ -159,28 +160,38 @@ impl Desktop<'_> {
             }
             None => (self.x + event.dx, self.y + event.dy),
         };
+        // a tablet moves by the difference to its last place, a mouse by what it reports
+        self.device = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
+        let moved = match event.absolute {
+            Some(_) => (self.device.0 - device.0, self.device.1 - device.1),
+            None => (event.dx, event.dy),
+        };
         (self.x, self.y) = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
-        let was_down = core::mem::replace(&mut self.left, event.left);
+        let held = core::mem::replace(&mut self.buttons, event.buttons);
+        let (left, was_down) = (event.left(), held & mouse::Event::LEFT != 0);
         if self.login.is_some() {
             return; // the login screen takes the keyboard only
         }
+        self.confine();
         let bar_y = self.canvas.height - TASKBAR;
         self.start.hover(bar_y, self.x, self.y);
-        if event.left && !was_down {
+        if left && !was_down {
             self.press();
         }
+        self.program_mouse(moved, held, &event);
         if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
             let point = self.native_point(self.windows.last().unwrap());
             if let Some(point) = point {
                 let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
-                if !event.left && was_down {
-                    native::mouse(id, native::WM_LBUTTONUP, 0, x, y);
+                let keys = native_mouse::keys(event.buttons);
+                if !left && was_down {
+                    native::mouse(id, native::WM_LBUTTONUP, keys, x, y);
                 } else if before != (self.x, self.y) {
-                    native::mouse(id, native::WM_MOUSEMOVE, event.left as u64, x, y);
+                    native::mouse(id, native::WM_MOUSEMOVE, keys, x, y);
                 }
             }
         }
-        if !event.left {
+        if !left {
             self.drag = None;
             self.sizing = false;
             self.scrolling = false;
