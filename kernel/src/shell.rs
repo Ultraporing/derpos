@@ -725,6 +725,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         }
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
+        "virt" => crate::shellcmd::virt(),
         "irq" => {
             for line in crate::irq::report() {
                 println!("{line}");
@@ -739,6 +740,7 @@ pub fn run(runtime: &efi::RuntimeServices) -> ! {
     let mut files = Files::new();
     shellcmd::load_boot_settings();
     files.mount_at_start();
+    crate::testlog::start();
     if let Some(text) = crate::settings::read_boot_file("autorun.txt") {
         input::script::load(&text);
     }
@@ -747,6 +749,8 @@ pub fn run(runtime: &efi::RuntimeServices) -> ! {
         print!("derp> ");
         console::set_color(LIGHT_GREY, BLACK);
         let line = read_line(&mut files);
+        crate::testlog::flush(); // a command that hangs is then named in the log
         execute(&line, runtime, &mut files);
+        crate::testlog::flush();
     }
 }

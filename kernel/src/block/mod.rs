@@ -17,6 +17,8 @@ pub trait BlockDevice: Send + Sync {
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()>;
     fn write(&self, lba: u64, buf: &[u8]) -> Result<()>;
     fn flush(&self) -> Result<()>;
+    /// The one exception of the write lock (`readonly` builds): these sectors of this device may be written.
+    fn allow_writes(&self, _first: u64, _count: u64) {}
     /// The device behind a cache, for measurements; `None` if this one is not cached.
     fn raw(&self) -> Option<Arc<dyn BlockDevice>> {
         None

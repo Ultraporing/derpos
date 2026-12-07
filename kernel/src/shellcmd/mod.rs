@@ -8,6 +8,8 @@ mod location;
 mod ntp;
 mod settings;
 mod tz;
+mod virt;
+pub use virt::virt;
 mod user;
 
 use crate::efi;

@@ -80,6 +80,12 @@ impl Volume {
     pub fn flush(&self) -> Result<()> {
         self.device.flush()
     }
+    /// Opens the write lock of a `readonly` build for part of this volume.
+    pub fn allow_writes(&self, first: u64, count: u64) {
+        if self.check(first, (count * 512) as usize).is_ok() {
+            self.device.allow_writes(self.start + first, count);
+        }
+    }
 }
 
 /// A disk with larger sectors as one with 512-byte sectors, so that the
