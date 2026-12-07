@@ -347,6 +347,8 @@ pub const GROUPS: &[Group] = &[
             "https: unknown CA is refused",
             "https: TLS 1.3 page with a trusted CA",
             "https: wrong host name is refused",
+            "location: HTTPS answer applies only the chosen items and names the third party",
+            "location: a certificate for another name is refused",
         ],
         run: g_net,
     },

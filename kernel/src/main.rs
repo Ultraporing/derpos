@@ -33,6 +33,7 @@ mod input;
 mod irq;
 mod keyboard;
 mod keymap;
+mod location;
 mod mem;
 mod net;
 mod ntfs;

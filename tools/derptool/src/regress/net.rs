@@ -45,7 +45,12 @@ pub fn g_net(r: &mut R) {
             format!("https test.derpos@10.0.2.2:{tport} /index.html"),
             "trust CA.DER",
             format!("https test.derpos@10.0.2.2:{tport} /index.html"),
-            format!("https other.derpos@10.0.2.2:{tport} /index.html")
+            format!("https other.derpos@10.0.2.2:{tport} /index.html"),
+            format!("set LOCATION_URL=test.derpos@10.0.2.2:{tport}/loc.json"),
+            "location update zone,keyboard",
+            "tz",
+            format!("set LOCATION_URL=other.derpos@10.0.2.2:{tport}/loc.json"),
+            "location update"
         ])
     });
     let mut extra = sv!["-cpu", "max"];
@@ -95,6 +100,18 @@ pub fn g_net(r: &mut R) {
             r.check(
                 "https: wrong host name is refused",
                 ot[5].contains("not for this host") && !ot[5].contains("hello over TLS"),
+            );
+            r.check(
+                "location: HTTPS answer applies only the chosen items and names the third party",
+                ot[7].contains("public IP")
+                    && ot[7].contains("zone: Asia/Tokyo")
+                    && ot[7].contains("keyboard: fr")
+                    && !ot[7].contains("region:")
+                    && ot[8].contains("Asia/Tokyo"),
+            );
+            r.check(
+                "location: a certificate for another name is refused",
+                ot[10].contains("not for this host") && !ot[10].contains("zone:"),
             );
         }
     }
@@ -196,6 +213,8 @@ fn tls_setup(r: &R) -> Option<Tls> {
         "leaf.pem",
     ]);
     let _ = fs::write(tls.join("index.html"), "hello over TLS\r\n");
+    let answer = r#"{"country_code":"FR","region":null,"city":null,"timezone":"Asia/Tokyo"}"#;
+    let _ = fs::write(tls.join("loc.json"), answer);
     let tport = free_port();
     let srv = Command::new("openssl")
         .args([
