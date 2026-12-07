@@ -48,6 +48,11 @@ impl Desktop<'_> {
     }
 
     pub(super) fn start_action(&mut self, action: Action) {
+        let opens_window = matches!(action, Action::Terminal | Action::NewTerminal | Action::Explorer);
+        if opens_window && crate::session::require(crate::session::Right::Desktop).is_err() {
+            self.notify("Login required", "Log in first.");
+            return;
+        }
         match action {
             Action::Terminal => self.open(App::Terminal(0)),
             Action::NewTerminal => {

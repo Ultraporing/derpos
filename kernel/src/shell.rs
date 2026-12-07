@@ -113,6 +113,7 @@ fn selftest() {
     results.extend(clock::check::selftest());
     results.extend(keymap::selftest());
     results.extend(settings::selftest());
+    results.push(("login: store, rights, backoff", crate::session::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -473,7 +474,8 @@ cut <file> <offset> <length>  remove a range and close the gap (insert and cut a
 cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
 find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>, reg <hive> [key]
-selftest  check checksum, compression and TLS crypto code";
+selftest  check checksum, compression and TLS crypto code
+user add|list|del <name>, passwd, login <name>, logout, whoami  the DerpOS login (off until the first account; docs/security.md)";
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let expanded;
@@ -490,6 +492,9 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 /// Every command, typed or from a script, goes through here.
 pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let segments = crate::pipe::split_pipeline(line);
+    if !crate::session::policy::allow_line(&segments) {
+        return; // the DerpOS login: nothing of the line runs without the right (docs/security.md)
+    }
     let last_has_redirect = crate::pipe::split_redirect(segments[segments.len() - 1]).1.is_some();
     let first = segments[0].trim_start().split(' ').next().unwrap_or("");
     if segments.len() == 1 && !last_has_redirect && !matches!(first, "grep" | "sort" | "uniq" | "rev") {
@@ -629,6 +634,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
                 "random numbers from hardware: {}",
                 if crate::rng::hardware() { "yes" } else { "NO (timing jitter, not secure)" }
             );
+            println!("{}", crate::session::status_line());
         }
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {

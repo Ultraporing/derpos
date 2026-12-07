@@ -131,7 +131,7 @@ pub fn load_text(text: &[u8]) -> Result<Report, &'static str> {
 }
 
 /// The boot volume: the first FAT32 volume with an `/EFI` folder.
-fn boot_volume(writable: bool) -> Result<alloc::boxed::Box<dyn crate::fs::FileSystem>, &'static str> {
+pub(crate) fn boot_volume(writable: bool) -> Result<alloc::boxed::Box<dyn crate::fs::FileSystem>, &'static str> {
     for volume in crate::part::scan() {
         if let Ok(Some(mut fs)) = crate::fat32::mount(&volume, writable) {
             if fs.list("/EFI").is_ok() {

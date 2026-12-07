@@ -28,6 +28,7 @@ mod fs_image;
 mod fs_ntfs;
 mod groups;
 mod gui;
+mod login;
 mod net;
 mod parse;
 mod prepare;
@@ -59,6 +60,7 @@ use fs_image::*;
 use fs_ntfs::*;
 use groups::*;
 use gui::*;
+use login::*;
 use net::*;
 use parse::*;
 use prepare::*;
@@ -214,6 +216,7 @@ fn run_group(sh: &Shared, g: &Group, idx: usize) -> Done {
         web_port: sh.web_port,
         udisk: sh.udisk.clone(),
         esp_ready: std::cell::Cell::new(false),
+        esp_rw: std::cell::Cell::new(false),
         lines: Vec::new(),
         names: Vec::new(),
         failures: Vec::new(),

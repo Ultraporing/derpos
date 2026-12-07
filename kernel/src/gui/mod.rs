@@ -6,6 +6,7 @@ mod actions;
 mod draw;
 mod explorer;
 mod focus;
+mod login;
 pub mod mouse;
 mod msgbox;
 pub mod native;
@@ -107,7 +108,8 @@ struct Desktop<'a> {
     sizing: bool,             // the top window's corner is being dragged
     start: Start,
     tray: Tray,
-    notice: Option<MessageBox>, // a modal message box
+    notice: Option<MessageBox>,        // a modal message box
+    login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
     quit: bool,
 }
 
@@ -257,6 +259,7 @@ impl Desktop<'_> {
                 let words = crate::pipe::words(line.trim());
                 // a program with nothing piped or redirected has its own thread: terminals run them side by side
                 if words.first().map(String::as_str) == Some("run")
+                    && crate::session::require(crate::session::Right::Run).is_ok()
                     && words.len() > 1
                     && words.last().map(String::as_str) != Some("&")
                     && !line.contains(['|', '>'])
@@ -285,6 +288,9 @@ impl Desktop<'_> {
     }
 
     fn key(&mut self, c: char) {
+        if self.login.is_some() {
+            return self.login_key(c);
+        }
         if self.menu_key(c) {
             return;
         }
@@ -403,6 +409,9 @@ impl Desktop<'_> {
     /// The left button went down at the pointer.
     fn press(&mut self) {
         let (x, y) = (self.x, self.y);
+        if self.login.is_some() {
+            return;
+        }
         if self.notice.is_some() {
             let screen = (self.canvas.width, self.canvas.height);
             if self.notice.as_ref().is_some_and(|n| n.press(screen, x, y)) {
@@ -518,6 +527,9 @@ impl Desktop<'_> {
         self.x = (self.x + event.dx).clamp(0, self.canvas.width - 1);
         self.y = (self.y + event.dy).clamp(0, self.canvas.height - 1);
         let was_down = core::mem::replace(&mut self.left, event.left);
+        if self.login.is_some() {
+            return; // the login screen takes the keyboard only
+        }
         let bar_y = self.canvas.height - TASKBAR;
         self.start.hover(bar_y, self.x, self.y);
         if event.left && !was_down {
@@ -573,6 +585,9 @@ impl Desktop<'_> {
             if finished {
                 self.finish_command();
             }
+            if !self.running {
+                self.sync_login();
+            }
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
@@ -619,6 +634,9 @@ pub fn active() -> bool {
 
 /// Runs the desktop until Ctrl+Alt+Q or the menu's "Text mode".
 pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
+    if !crate::session::policy::refuse_unless(crate::session::Right::Desktop) {
+        return;
+    }
     if ACTIVE.swap(true, Ordering::Relaxed) {
         println!("the desktop is already running (Ctrl+Alt+Q leaves it)");
         return;
@@ -649,6 +667,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 start: Start::default(),
                 tray: Tray::new(),
                 notice: None,
+                login: None,
                 quit: false,
             };
             println!("DerpOS terminal. Type 'help'. Ctrl+Alt+Q returns to text mode.");
