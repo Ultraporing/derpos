@@ -12,7 +12,27 @@ fn packed() -> Prepared {
     Prepared { input: lz4::compress_frame(&text(SIZE)).unwrap_or_default(), work: SIZE }
 }
 
+fn block() -> Prepared {
+    Prepared { input: lz4::compress_block(&text(SIZE)).unwrap_or_default(), work: SIZE }
+}
+
 pub const CASES: &[Case] = &[
+    Case {
+        group: "lz4-decode",
+        name: "reference",
+        requires: super::always,
+        unit: Unit::Bytes,
+        prepare: block,
+        run: |d| lz4::reference::decompress_block(d, 2 * SIZE).map_or(0, |v| v.len() as u64),
+    },
+    Case {
+        group: "lz4-decode",
+        name: "fast",
+        requires: super::always,
+        unit: Unit::Bytes,
+        prepare: block,
+        run: |d| lz4::decompress_block(d, 2 * SIZE).map_or(0, |v| v.len() as u64),
+    },
     Case {
         group: "lz4",
         name: "compress",
