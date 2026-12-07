@@ -10,10 +10,24 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  kernel:
+  # Few jobs, so that they do not queue: the setup (apt, rustup targets, derptool, kernel) is done once per job and the
+  # checks run as steps one after another. Data flows only where it must: ntfs-xfs -> windows -> linux-core.
+  # Linux: the kernel, the Linux test programs, the boot test and the Windows programs on DerpOS.
+  linux-core:
+    needs: windows
     runs-on: ubuntu-latest
+    env:
+      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
       - uses: actions/checkout@v7
+      - name: Build derptool (the Rust test tools)
+        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
+      - name: Check formatting
+        run: |
+          rustup component add rustfmt
+          "$DT" fmt --check
+      - name: Install QEMU, UEFI firmware and FAT tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf dosfstools mtools
       - name: Build the Rust kernel
         working-directory: kernel
         run: |
@@ -42,47 +56,21 @@ jobs:
           ./target/x86_64-unknown-linux-musl/release/hello-std x | grep "sum 55"
           ./target/x86_64-unknown-linux-musl/release/hello-std ls . | grep "Cargo.toml"
           ./target/x86_64-unknown-linux-musl/release/hello-std size Cargo.toml | grep "bytes"
-  macos-reference:
-    # macOS minutes cost the most: only for the branches that matter
-    if: github.ref_name == 'development' || github.ref_name == 'master'
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v7
-      - name: Observe macOS behaviour
-        run: |
-          clang -Wall -Werror -o syscall tools/macref/syscall.c
-          ./syscall
-          # annotations are readable without signing in, logs are not
-          echo "::notice title=system::$(sw_vers -productVersion) $(uname -m) Darwin $(uname -r)"
-          echo "::notice title=syscall::write and EBADF behave as expected"
-          echo "::notice title=mach-o::$(otool -l syscall | awk '$1=="cmd"{printf "%s ", $2}')"
-  boot-test:
-    runs-on: ubuntu-latest
-    env:
-      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - name: Install QEMU and UEFI firmware
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
       - name: Build and boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
           "$DT" serve "$RUNNER_TEMP/www" 8099 > /dev/null 2>&1 &
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
           (cd user && rustup target add x86_64-unknown-none && cargo build --release)
           (cd user-std && rustup target add x86_64-unknown-linux-musl && cargo build --release)
           (cd user-win && rustup target add x86_64-pc-windows-msvc && cargo build --release)
           "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
+          "$DT" drive --work "$RUNNER_TEMP/boot-test" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:56 of 56 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
             'expect:Hello from FAT32' 'cmd:run demo.elf' 'expect:Hello from user mode' 'cmd:run musl.elf' 'expect:sum 55' 'cmd:run musl.elf ls /' 'expect:HELLO.TXT' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' 'cmd:sound' 'expect:HDA codec' 'cmd:beep 1000 300' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' 'cmd:http 10.0.2.2:8099 /index.html' 'expect:DerpOS TCP test OK' 'type:run demo.elf echo' 'type:typed' 'expect:got: typed' 'type:' 'expect:end of input' 'cmd:mount d0p1 -w' 'cmd:write MixedCase.txt one' 'cmd:mkdir Dokumente_und_Bilder' 'cmd:write Dokumente_und_Bilder/Datei_äöü_€.txt two' 'cmd:write a_really_long_file_name_number_two.document three' 'cmd:cp -r Dokumente_und_Bilder Copy_of_the_folder' 'cmd:write tmp_to_remove_with_a_long_name.txt x' 'cmd:rm tmp_to_remove_with_a_long_name.txt' 'cmd:umount' 'type:gui' 'shot:desktop' 'key:esc' 'cmd:echo back' 'expect:back'
           # the beep was recorded by QEMU: 0.3 s of sound at 44.1 kHz stereo is about 53 KB
           test "$(stat -c %s "$RUNNER_TEMP/out.wav")" -gt 40000
           # what DerpOS wrote to FAT32 is checked by other implementations
-          sudo apt-get install -y dosfstools mtools
           img="$RUNNER_TEMP/boot/disk.img"
           loop=$(sudo losetup -f --show -o 1048576 --sizelimit 67108864 "$img")
           # the volume label and the free cluster count were never set by the test image or are left unknown
@@ -97,8 +85,25 @@ jobs:
           ! grep "tmp_to_remove" listing
           mdir -i "$img@@1048576" ::/Copy_of_the_folder | grep "Datei_äöü_€.txt"
           mtype -i "$img@@1048576" ::/Dokumente_und_Bilder/Datei_äöü_€.txt | grep two
-  # DerpOS writes to NTFS; the ntfs-3g tools check the result.
-  ntfs-write:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-programs
+          path: winprog
+      - name: DerpOS runs the same programs
+        run: |
+          "$DT" mkdisk "$RUNNER_TEMP/win.img" WIN.EXE=winprog/WIN.EXE WINSTD.EXE=winprog/WINSTD.EXE TESTDLL.DLL=winprog/TESTDLL.DLL OTHER.DLL=winprog/OTHER.DLL NTUSER.HIV=tools/fixtures/derptest.hiv
+          "$DT" drive --work "$RUNNER_TEMP/boot-win" --disk "$RUNNER_TEMP/win.img" \
+            'cmd:mount d0p1 -w' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' \
+            'cmd:run winstd.exe a b' 'expect:Hello from Rust std on Windows, sum 55, args ["A", "B"]' \
+            'cmd:run winstd.exe size HELLO.TXT' 'expect:HELLO.TXT is 18 bytes' \
+            'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \
+            'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000' \
+            'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 101 102, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42' 'cmd:run winstd.exe dllrt' 'expect:dllrt: counter 101 102' 'cmd:reg NTUSER.HIV' 'expect:Answer = REG_DWORD    42 (0x2a)' 'cmd:run winstd.exe reg "Sub One" ""' 'expect:reg: status 0 kind 0 Greeting="Hello Registry" missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]' 'expect:reg: subkeys ["Sub One", "Sub Two"]' \
+            'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:200,194' 'click' 'wait:1' 'move:150,246' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:160,270' 'click' 'wait:1' 'move:400,130' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi" checked 1'
+
+  # DerpOS writes to NTFS (the ntfs-3g tools check the result, Windows checks it later in the windows job) and
+  # reads and overwrites files on XFS made by mkfs.xfs: small and fragmented files, big directories.
+  ntfs-xfs:
     runs-on: ubuntu-latest
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
@@ -106,12 +111,16 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build derptool (the Rust test tools)
         run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - name: Install QEMU, firmware and NTFS tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf ntfs-3g
+      - name: Install QEMU, firmware, NTFS and XFS tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf ntfs-3g xfsprogs
+      - name: Build the Rust kernel
+        working-directory: kernel
+        run: |
+          rustup target add x86_64-unknown-uefi
+          cargo build --release
       - name: Overwrite a file on NTFS
         run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/ntfs-write" && cd "$RUNNER_TEMP/ntfs-write"
           "$DT" fixture ntfs-files .
           truncate -s 64M fs.img
           mkntfs -F -Q -q -s 512 -p 2048 -H 255 -S 63 fs.img
@@ -137,7 +146,7 @@ jobs:
           for i in $(seq 1 200); do steps+=("cmd:cp small.bin newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
           for i in $(seq 1 80); do steps+=("cmd:cp small.bin root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
           # the driver works on a copy of the disk, which it leaves in its work directory
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" drive --work "$RUNNER_TEMP/ntfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:mkdir newdir' 'cmd:cp small.bin newdir/inside.txt' 'cmd:mkdir tmpdir' 'cmd:rm tmpdir' "${steps[@]}" 'cmd:umount'
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
           ntfscat after.img target.bin | cmp - new
@@ -171,24 +180,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ntfs-written
-          path: ${{ runner.temp }}/ntfs.vhd
+          path: ${{ runner.temp }}/ntfs-write/ntfs.vhd
           retention-days: 3
-
-  # DerpOS reads XFS made by mkfs.xfs: small and fragmented files, big directories.
-  xfs-read:
-    runs-on: ubuntu-latest
-    env:
-      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - name: Install QEMU, firmware and XFS tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xfsprogs
       - name: Read files and directories from XFS
         run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/xfs-read" && cd "$RUNNER_TEMP/xfs-read"
           truncate -s 512M fs.img
           mkfs.xfs -q fs.img
           mkdir mnt
@@ -206,23 +202,11 @@ jobs:
           fb=$(sha256sum mnt/frag_b.bin | cut -d' ' -f1)
           sudo umount mnt
           "$DT" mbrwrap fs.img disk.img
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
-
-  # DerpOS overwrites files on XFS made by mkfs.xfs; Linux checks the result with xfs_repair and compares the files.
-  xfs-write:
-    runs-on: ubuntu-latest
-    env:
-      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - name: Install QEMU, firmware and XFS tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xfsprogs
+          "$DT" drive --work "$RUNNER_TEMP/xfs-read/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
+          cd "$RUNNER_TEMP" && rm -rf xfs-read
       - name: Overwrite files on XFS
         run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/xfs-write" && cd "$RUNNER_TEMP/xfs-write"
           truncate -s 512M fs.img
           mkfs.xfs -q fs.img
           mkdir mnt
@@ -233,7 +217,7 @@ jobs:
           sudo umount mnt
           xfs_repair -n fs.img
           "$DT" mbrwrap fs.img disk.img
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" drive --work "$RUNNER_TEMP/xfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
             'cmd:cp new.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp mid.bin regrow.bin' \
             'cmd:cp toobig.bin tiny.txt' 'expect:does not fit' \
@@ -244,9 +228,11 @@ jobs:
           sudo mount -o loop,ro after.img mnt
           "$DT" verify xfs-verify mnt
           sudo umount mnt
+          cd "$RUNNER_TEMP" && rm -rf xfs-write
 
-  # DerpOS reads btrfs made by mkfs.btrfs: compressed files, big directories, a subvolume.
-  btrfs-read:
+  # DerpOS reads btrfs made by mkfs.btrfs (compressed files, big directories, a subvolume) and HFS+ made by
+  # mkfs.hfsplus, and runs a real Linux program, Alpine's static busybox.
+  btrfs-hfs-busybox:
     runs-on: ubuntu-latest
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
@@ -254,12 +240,16 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build derptool (the Rust test tools)
         run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - name: Install QEMU, firmware and btrfs tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf btrfs-progs
+      - name: Install QEMU, firmware, btrfs and HFS+ tools
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf btrfs-progs hfsprogs
+      - name: Build the Rust kernel
+        working-directory: kernel
+        run: |
+          rustup target add x86_64-unknown-uefi
+          cargo build --release
       - name: Read files and directories from btrfs
         run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/btrfs-read" && cd "$RUNNER_TEMP/btrfs-read"
           truncate -s 256M fs.img
           mkfs.btrfs -q fs.img
           mkdir mnt
@@ -289,23 +279,11 @@ jobs:
           ls=$(sha256sum mnt/lzo_small.txt | cut -d' ' -f1)
           sudo umount mnt
           "$DT" mbrwrap fs.img disk.img
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img             "cmd:mount d0p1" "expect:(btrfs) read-only" "cmd:sha256 /zstd_text.txt" "expect:$zt" "cmd:sha256 /zstd_small.txt" "expect:$zs" "cmd:sha256 /lzo_text.txt" "expect:$lt" "cmd:sha256 /lzo_small.txt" "expect:$ls" 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
-
-  # DerpOS reads HFS+ made by mkfs.hfsplus: small and fragmented files, big directories.
-  hfsplus-read:
-    runs-on: ubuntu-latest
-    env:
-      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - name: Install QEMU, firmware and HFS+ tools
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf hfsprogs
+          "$DT" drive --work "$RUNNER_TEMP/btrfs-read/boot" --disk disk.img             "cmd:mount d0p1" "expect:(btrfs) read-only" "cmd:sha256 /zstd_text.txt" "expect:$zt" "cmd:sha256 /zstd_small.txt" "expect:$zs" "cmd:sha256 /lzo_text.txt" "expect:$lt" "cmd:sha256 /lzo_small.txt" "expect:$ls" 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
+          cd "$RUNNER_TEMP" && rm -rf btrfs-read
       - name: Read files and directories from HFS+
         run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/hfsplus-read" && cd "$RUNNER_TEMP/hfsplus-read"
           truncate -s 128M fs.img
           mkfs.hfsplus -v DerpTest fs.img
           mkdir mnt
@@ -323,27 +301,15 @@ jobs:
           fb=$(sha256sum mnt/frag_b.bin | cut -d' ' -f1)
           sudo umount mnt
           "$DT" mbrwrap fs.img disk.img
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" drive --work "$RUNNER_TEMP/hfsplus-read/boot" --disk disk.img \
             'cmd:mount d0p1' 'expect:(HFS+) read-only' 'cmd:ls /' 'expect:frag_a.bin' \
             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium" \
             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb" \
             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:1500' 'cmd:umount'
-
-  # A real Linux program, Alpine's static busybox, runs on DerpOS.
-  busybox:
-    runs-on: ubuntu-latest
-    env:
-      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - name: Install QEMU and firmware
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils ovmf
+          cd "$RUNNER_TEMP" && rm -rf hfsplus-read
       - name: Run busybox applets
         run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/busybox" && cd "$RUNNER_TEMP/busybox"
           base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
           name=$(curl -fsS "$base/" | grep -o 'busybox-static-[0-9][^"]*\.apk' | head -1)
           curl -fsS -O "$base/$name"
@@ -351,7 +317,7 @@ jobs:
           printf 'one\ntwo\nthree\n' > list.txt
           "$DT" mkdisk disk.img BUSYBOX.ELF=pkg/bin/busybox.static LIST.TXT=list.txt
           sum=$(sha256sum list.txt | cut -d' ' -f1)
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk disk.img \
+          "$DT" drive --work "$RUNNER_TEMP/busybox/boot" --disk disk.img \
             'cmd:mount d0p1' 'cmd:run busybox.elf echo hello busybox' 'expect:hello busybox' \
             'cmd:run busybox.elf uname -s' 'expect:Linux' \
             'cmd:run busybox.elf wc -l /LIST.TXT' 'expect:3 /LIST.TXT' \
@@ -360,7 +326,7 @@ jobs:
             "cmd:run busybox.elf sh -c 'for i in 1 2 3; do echo n\$i; done; echo \$((6*7))'" 'expect:n3' 'expect:42'
       - name: Run a dynamically linked busybox (musl ld.so)
         run: |
-          cd "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/busybox"
           base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
           index=$(curl -fsS "$base/")
           for pkg in busybox musl; do
@@ -375,12 +341,12 @@ jobs:
             'cmd:run busybox.elf sha256sum /HELLO.TXT' 'expect:5f56dfde76e8d0add012d7c4b659e6ab61bb599f1096b40b962410806339d480'
       - name: Create, move, copy and remove files from a Linux program
         run: |
-          cd "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/busybox"
           "$DT" mkdisk files.img BUSYBOX.ELF=dyn/bin/busybox ld-musl-x86_64.so.1=dyn/lib/ld-musl-x86_64.so.1
           "$DT" drive --work "$RUNNER_TEMP/boot5" --disk files.img             'cmd:mount d0p1 -w' 'cmd:run busybox.elf mkdir /d1' 'cmd:run busybox.elf mv /HELLO.TXT /d1/H2.TXT'             'cmd:run busybox.elf cp /d1/H2.TXT /d1/H3.TXT' 'cmd:run busybox.elf rm /d1/H2.TXT'             'cmd:run busybox.elf ls /d1' 'expect:H3.TXT' 'cmd:run busybox.elf touch /new.txt'             "cmd:run busybox.elf sh -c 'echo one > /y.txt; echo two >> /y.txt'" 'cmd:cat /y.txt' 'expect:two' 'cmd:ls' 'expect:new.txt'
       - name: Run bzip2, which loads a second shared library (libbz2)
         run: |
-          cd "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/busybox"
           base=https://dl-cdn.alpinelinux.org/alpine/latest-stable/main/x86_64
           index=$(curl -fsS "$base/")
           mkdir -p bz
@@ -398,7 +364,7 @@ jobs:
             'cmd:run bzip2.elf -k /HELLO.TXT' 'cmd:run bzip2.elf -dc /HELLO.TXT.bz2' 'expect:Hello from FAT32!'
       - name: Run busybox from an ext4 root with symbolic links
         run: |
-          cd "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/busybox"
           rm -rf root && mkdir -p root/bin root/etc root/usr
           cp pkg/bin/busybox.static root/bin/busybox
           for a in ls cat wc sort; do ln -s busybox "root/bin/$a"; done
@@ -413,9 +379,9 @@ jobs:
             'cmd:run /bin/cat /list-link' 'expect:two' 'cmd:run /usr/bin/wc -l /etc/list.txt' 'expect:3 /etc/list.txt' \
             "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'expect:list.txt' 'expect:3 /list-link'
 
-  # Windows itself judges the volume DerpOS has written to.
-  # Windows programs: built and run by Windows itself, then run by DerpOS and compared.
-  windows-build:
+  # Windows builds and runs the test programs itself (the reference) and judges the volume DerpOS has written to.
+  windows:
+    needs: ntfs-xfs
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -455,39 +421,6 @@ jobs:
           name: windows-programs
           path: out
           retention-days: 3
-
-  windows-programs:
-    needs: windows-build
-    runs-on: ubuntu-latest
-    env:
-      DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build derptool (the Rust test tools)
-        run: cargo build --release --manifest-path tools/derptool/Cargo.toml
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-programs
-          path: winprog
-      - name: Install QEMU and firmware
-        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 ovmf
-      - name: DerpOS runs the same programs
-        run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
-          "$DT" mkdisk "$RUNNER_TEMP/win.img" WIN.EXE=winprog/WIN.EXE WINSTD.EXE=winprog/WINSTD.EXE TESTDLL.DLL=winprog/TESTDLL.DLL OTHER.DLL=winprog/OTHER.DLL NTUSER.HIV=tools/fixtures/derptest.hiv
-          "$DT" drive --work "$RUNNER_TEMP/boot" --disk "$RUNNER_TEMP/win.img" \
-            'cmd:mount d0p1 -w' 'cmd:run win.exe a' 'expect:Hello from a Windows program' 'expect:HELLO.TXT has 18 bytes' \
-            'cmd:run winstd.exe a b' 'expect:Hello from Rust std on Windows, sum 55, args ["A", "B"]' \
-            'cmd:run winstd.exe size HELLO.TXT' 'expect:HELLO.TXT is 18 bytes' \
-            'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \
-            'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000' \
-            'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 101 102, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42' 'cmd:run winstd.exe dllrt' 'expect:dllrt: counter 101 102' 'cmd:reg NTUSER.HIV' 'expect:Answer = REG_DWORD    42 (0x2a)' 'cmd:run winstd.exe reg "Sub One" ""' 'expect:reg: status 0 kind 0 Greeting="Hello Registry" missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]' 'expect:reg: subkeys ["Sub One", "Sub Two"]' \
-            'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:200,194' 'click' 'wait:1' 'move:150,246' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:160,270' 'click' 'wait:1' 'move:400,130' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi" checked 1'
-
-  ntfs-chkdsk:
-    needs: ntfs-write
-    runs-on: windows-latest
-    steps:
       - uses: actions/download-artifact@v8
         with:
           name: ntfs-written
@@ -511,3 +444,17 @@ jobs:
           if ($content -ne "NEW CONTENT") { throw "unexpected content: $content" }
           echo "::notice title=chkdsk::no problems on the volume written by DerpOS"
 
+  macos-reference:
+    # macOS minutes cost the most: only for the branches that matter
+    if: github.ref_name == 'development' || github.ref_name == 'master'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - name: Observe macOS behaviour
+        run: |
+          clang -Wall -Werror -o syscall tools/macref/syscall.c
+          ./syscall
+          # annotations are readable without signing in, logs are not
+          echo "::notice title=system::$(sw_vers -productVersion) $(uname -m) Darwin $(uname -r)"
+          echo "::notice title=syscall::write and EBADF behave as expected"
+          echo "::notice title=mach-o::$(otool -l syscall | awk '$1=="cmd"{printf "%s ", $2}')"
