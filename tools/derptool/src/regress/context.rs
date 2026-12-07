@@ -16,8 +16,6 @@ pub struct R {
     pub web_port: u16,
     pub udisk: PathBuf,
     pub esp_ready: std::cell::Cell<bool>,
-    /// the boot volume (the ESP) can be written: for groups that test what is saved there
-    pub esp_rw: std::cell::Cell<bool>,
     pub lines: Vec<String>,
     pub names: Vec<String>,
     pub failures: Vec<String>,
@@ -131,11 +129,7 @@ impl R {
             "-drive",
             "if=pflash,format=raw,file=vars.fd",
             "-drive",
-            if self.esp_rw.get() {
-                "format=raw,file=fat:rw:esp,if=none,id=boot"
-            } else {
-                "format=raw,file=fat:esp,if=none,id=boot,readonly=on"
-            },
+            "format=raw,file=fat:esp,if=none,id=boot,readonly=on",
             "-device",
             "virtio-blk-pci,drive=boot,bootindex=1"
         ]);

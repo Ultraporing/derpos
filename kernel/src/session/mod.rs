@@ -91,8 +91,10 @@ pub fn needs_login() -> bool {
 
 /// At startup: reads the store from the boot volume. Returns a line to print.
 pub fn load_boot() -> Option<String> {
+    // the lock keeps interrupts off: no disk access while it is held
+    let loaded = persist::load();
     let mut s = STATE.lock();
-    match persist::load() {
+    match loaded {
         persist::Loaded::Missing => None,
         persist::Loaded::Accounts(list) => {
             let count = list.len();

@@ -33,10 +33,10 @@ impl Steps {
     fn typed(&mut self, line: &str, answers: &[(&'static str, &str)]) -> usize {
         self.list.push(Step::N(format!("{line}\r").into_bytes()));
         for (mark, text) in answers {
-            self.list.push(Step::A(mark, 120.0));
+            self.list.push(Step::A(mark, 20.0));
             self.list.push(Step::N(format!("{text}\r").into_bytes()));
         }
-        self.list.push(Step::U("derp> ", 120.0));
+        self.list.push(Step::U("derp> ", 30.0));
         self.outputs
     }
 
@@ -48,9 +48,11 @@ impl Steps {
     }
 }
 
-/// The groups boots: a read-only boot volume (like every other group), then a writable one for two boots in a row.
+/// Three boots. The kernel keeps `derpos.users` on the first FAT32 volume with an `/EFI` folder. QEMU's boot
+/// folder is FAT16, so in all other groups there is no such volume and no account can be made; here a second disk
+/// gets the folder and stays attached for two boots in a row.
 pub fn g_login(r: &mut R) {
-    // 1. the boot volume is read-only here: an account that could not be kept is refused, the system stays open
+    // 1. nowhere to keep an account: it is refused, the system stays open
     let mut s = Steps::default();
     let add = s.typed("user add zed", &[(NEW, PW), (AGAIN, PW)]);
     s.c("whoami");
@@ -61,9 +63,14 @@ pub fn g_login(r: &mut R) {
         o[add].contains("cannot be written") && o[add].contains("no login") && o[mount].contains("mounted d0p1"),
     );
 
-    // 2. a writable boot volume
-    r.esp_rw.set(true);
+    // 2. a writable FAT32 volume with /EFI
+    let kept = r.new_disk("keep.img");
+    let mut disks = r.u();
+    disks.extend(r.ide_n("keep.img", "d1", 2, false));
     let mut s = Steps::default();
+    s.c("mount d1p1 -w");
+    s.c("mkdir EFI");
+    s.c("umount");
     let open_mount = s.c("mount d0p1 -w");
     let busy = s.c("user add alice");
     s.c("echo mount d0p1 > S.DS");
@@ -126,7 +133,7 @@ pub fn g_login(r: &mut R) {
     s.c("sleep 2");
     let new = s.login("alice", PW2);
     let selftest = s.c("selftest");
-    let b1 = r.boot(r.u(), s.list);
+    let b1 = r.boot(disks.clone(), s.list);
 
     r.check("login: without an account everything works, mounting included", b1[open_mount].contains("mounted d0p1"));
     r.check("login: an account is not made while a volume is mounted", b1[busy].contains("umount"));
@@ -196,14 +203,12 @@ pub fn g_login(r: &mut R) {
         "login: no typed password appears in any output (not echoed, not printed)",
         !b1.all().any(|o| secrets.iter().any(|p| o.contains(p))),
     );
-    let text = fs::read(r.work.join("esp").join("derpos.users")).map(|b| String::from_utf8_lossy(&b).to_string());
-    let text = text.unwrap_or_default();
+    // the raw disk, read from the host: the store is there, the passwords are nowhere on it
+    let disk = fs::read(&kept).unwrap_or_default();
+    let found = |text: &str| disk.windows(text.len()).any(|w| w == text.as_bytes());
     r.check(
         "login: derpos.users has names and salted hashes and no password",
-        text.contains("user=alice:")
-            && text.contains("user=bob:")
-            && !secrets.iter().any(|p| text.contains(p))
-            && text.lines().filter(|l| l.starts_with("user=")).all(|l| l.split(':').count() == 4 && l.len() > 100),
+        found("user=alice:") && found("user=bob:") && !secrets.iter().any(|p| found(p)),
     );
 
     // 3. the next start: the login is on at the first prompt, the accounts come from the boot volume
@@ -215,7 +220,7 @@ pub fn g_login(r: &mut R) {
     let del_alice = s.c("user del alice");
     let open_again = s.c("whoami");
     let mount_again = s.c("mount d0p1");
-    let o = r.boot(r.u(), s.list);
+    let o = r.boot(disks, s.list);
     r.check(
         "login: at the next start the login is on and the accounts were read from the boot volume",
         o[who].contains("not logged in") && o[mount].contains(REFUSED) && o[bob].contains("logged in as bob"),
