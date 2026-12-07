@@ -133,8 +133,15 @@ impl Desktop<'_> {
     }
 
     pub(super) fn pointer(&mut self, event: mouse::Event) {
-        self.x = (self.x + event.dx).clamp(0, self.canvas.width - 1);
-        self.y = (self.y + event.dy).clamp(0, self.canvas.height - 1);
+        let before = (self.x, self.y);
+        let (x, y) = match event.absolute {
+            Some((x, y)) => {
+                let scale = |part: u16, size: i32| (i64::from(part) * i64::from(size - 1) / 0xFFFF) as i32;
+                (scale(x, self.canvas.width), scale(y, self.canvas.height))
+            }
+            None => (self.x + event.dx, self.y + event.dy),
+        };
+        (self.x, self.y) = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
         let was_down = core::mem::replace(&mut self.left, event.left);
         if self.login.is_some() {
             return; // the login screen takes the keyboard only
@@ -150,7 +157,7 @@ impl Desktop<'_> {
                 let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
                 if !event.left && was_down {
                     native::mouse(id, native::WM_LBUTTONUP, 0, x, y);
-                } else if event.dx != 0 || event.dy != 0 {
+                } else if before != (self.x, self.y) {
                     native::mouse(id, native::WM_MOUSEMOVE, event.left as u64, x, y);
                 }
             }

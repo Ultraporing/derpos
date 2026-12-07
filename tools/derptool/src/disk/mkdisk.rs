@@ -13,13 +13,13 @@ pub const DISK_SECTORS: usize = 96 * 2048;
 pub const FAT_START_LBA: usize = 2048;
 pub const FAT_SECTORS_TOTAL: usize = 64 * 2048;
 pub const LINUX_START: usize = FAT_START_LBA + FAT_SECTORS_TOTAL;
-const RESERVED: usize = 32;
-const FATS: usize = 2;
-const FATSZ: usize = 1024;
-const DATA: usize = RESERVED + FATS * FATSZ;
+pub const RESERVED: usize = 32;
+pub const FATS: usize = 2;
+pub const FATSZ: usize = 1024;
+pub const DATA: usize = RESERVED + FATS * FATSZ;
 const LONG_NAME: &str = "A long file name.txt";
 
-fn dirent(name: &[u8], attr: u8, cluster: u32, size: u32) -> [u8; 32] {
+pub fn dirent(name: &[u8], attr: u8, cluster: u32, size: u32) -> [u8; 32] {
     let mut d = [0u8; 32];
     let n = name.len().min(11);
     d[..n].copy_from_slice(&name[..n]);
@@ -70,7 +70,7 @@ fn fit(s: &str, w: usize) -> String {
     format!("{t:<w$}")
 }
 
-fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
+pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
     let mut img = vec![0u8; DISK_SECTORS * SECTOR];
 
     let mut mbr = [0u8; SECTOR];

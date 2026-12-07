@@ -17,7 +17,11 @@ data you care about.
 
 | Desktop | Text mode |
 |---|---|
-| ![Desktop: two terminals run a Linux sleep and a Windows program side by side, with the file browser](docs/screenshots/desktop-0.13.png) | ![Text mode: lsblk and Alpine's Linux busybox, dynamically linked](docs/screenshots/text-linux-0.13.png) |
+| ![Desktop with a terminal, a Windows program with its own window and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, a Linux and a Windows program, four CPUs](docs/screenshots/text-mode.png) |
+| **Start menu** | **Keyboard settings** |
+| ![Start menu with terminal, file explorer, settings and power](docs/screenshots/start-menu.png) | ![Settings: keyboard languages and layouts](docs/screenshots/settings-keyboard.png) |
+| **Date and time** | **Time zone** |
+| ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -36,7 +40,7 @@ To attach a test disk (FAT32 and an empty Linux partition):
     tools/derptool/target/release/derptool mkdisk disk.img
     kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
-Then in the DerpOS shell: `lsblk`, `mount d0p1 -w`, `ls`.
+Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk).
 
 ## Features
 - Boots with Secure Boot enabled once your key is trusted; signing tool included
