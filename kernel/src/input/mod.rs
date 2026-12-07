@@ -22,10 +22,18 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static MOUSE_WANTED: AtomicBool = AtomicBool::new(false);
+static POLLING: AtomicBool = AtomicBool::new(false);
 
-/// Registers the kernel's own hooks. Once, at boot.
+/// Registers the kernel's own hooks and starts the input thread. Once, at boot.
 pub fn init() {
     builtin::register_all();
+    // parked until a device interrupt wakes it; the tick serves the devices that have none yet (PS/2, serial)
+    crate::task::spawn(|| {
+        loop {
+            poll();
+            crate::task::wait(crate::task::INPUT_KEY, 1);
+        }
+    });
 }
 
 /// Sends an event through the hooks to its queue: keys to the focused target, pointer reports to the desktop.
@@ -35,8 +43,11 @@ pub fn submit(event: Event) {
         Event::Mouse(_) if !MOUSE_WANTED.load(Ordering::Relaxed) => return,
         Event::Mouse(_) => Target::DESKTOP,
     };
-    if hook::run(&event) && target::deliver(target, event) {
-        DROPPED.fetch_add(1, Ordering::Relaxed);
+    if hook::run(&event) {
+        if target::deliver(target, event) {
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
+        crate::task::wake(crate::task::DESKTOP_KEY);
     }
 }
 
@@ -53,11 +64,16 @@ pub fn wanted_mouse(wanted: bool) {
     MOUSE_WANTED.store(wanted, Ordering::Relaxed);
 }
 
-/// Reads what the devices have received and submits it.
+/// Reads what the devices have received and submits it. One reader at a time, so that events keep their order; a
+/// second caller returns at once and finds them in its queue a moment later.
 pub fn poll() {
+    if POLLING.swap(true, Ordering::Acquire) {
+        return;
+    }
     crate::keyboard::poll();
     crate::usb::poll_input();
     crate::serial::poll();
+    POLLING.store(false, Ordering::Release);
 }
 
 /// The next event of `target`; looks at the hardware only when the queue is empty.

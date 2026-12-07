@@ -137,8 +137,9 @@ static SCHEDULER: Lock<Scheduler> = Lock::new(Scheduler {
 /// Set once the scheduler runs; read often, so not behind its lock.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Wait keys that are not addresses: the desktop waiting for input, and a program waiting for window messages.
+/// Wait keys that are not addresses: the desktop and the input thread, and a program waiting for window messages.
 pub const DESKTOP_KEY: usize = usize::MAX;
+pub const INPUT_KEY: usize = usize::MAX / 2;
 pub fn message_key(process: u32) -> usize {
     usize::MAX - 1 - process as usize
 }

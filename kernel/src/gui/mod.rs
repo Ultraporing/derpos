@@ -272,7 +272,7 @@ impl Desktop<'_> {
                 // mouse moves instead of sleeping until the next tick.
                 core::hint::spin_loop();
             } else {
-                // other threads get the CPU; a USB report ends the wait early
+                // other threads get the CPU; an input event ends the wait early
                 task::wait(task::DESKTOP_KEY, 1);
             }
         }
