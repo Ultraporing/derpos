@@ -837,7 +837,8 @@ fn handle(mut s: TcpStream, www: &Path) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     let mut req = Vec::new();
     let mut buf = [0u8; 4096];
-    while !req.windows(4).any(|w| w == b"\r\n\r\n") && req.len() < 16384 {
+    // the end of the header: an empty line, with CRLF or (as `twoconn` sends it) a bare LF
+    while !req.windows(4).any(|w| w == b"\r\n\r\n") && !req.windows(2).any(|w| w == b"\n\n") && req.len() < 16384 {
         match s.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => req.extend_from_slice(&buf[..n]),
@@ -877,7 +878,11 @@ fn handle(mut s: TcpStream, www: &Path) {
             },
         }
     };
-    let _ = s.write_all(&out);
+    // headers and body in two sends, like http.server does
+    let split = out.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4).unwrap_or(out.len());
+    let _ = s.write_all(&out[..split]);
+    let _ = s.flush();
+    let _ = s.write_all(&out[split..]);
     let _ = s.flush();
 }
 
@@ -1389,8 +1394,9 @@ fn regress(r: &mut R) {
     // a web server on the loopback; QEMU's user network reaches it as 10.0.2.2
     let www = work.join("www");
     let _ = fs::create_dir_all(&www);
-    let _ = fs::write(www.join("index.html"), "DerpOS TCP test OK\n");
-    let _ = fs::write(www.join("big.txt"), format!("{}\n", "x".repeat(79)).repeat(750)); // 60000 bytes
+    let _ = fs::write(www.join("index.html"), "DerpOS TCP test OK\r\n");
+    // 60750 bytes: the Python test wrote its text files with CRLF on Windows
+    let _ = fs::write(www.join("big.txt"), format!("{}\r\n", "x".repeat(79)).repeat(750));
     let web_port = serve(www.clone());
     let u = |r: &R| r.ide("user.img", false);
     let netargs = || sv!["-netdev", "user,id=n0", "-device", "e1000,netdev=n0"];
@@ -1419,6 +1425,9 @@ fn regress(r: &mut R) {
         u(r),
         steps!["mount d0p1", "run nopie.elf a b", "run nopie.elf fork", "run nopie.elf threads", "run nopie.elf signal", "run nopie.elf ls /", "memmap", "memtest"],
     );
+    if !on[1].contains("sum 55") {
+        println!("nopie output: {:?}", &on.0[..8]);
+    }
     r.check(
         "program linked at a fixed address runs",
         on[1].contains("sum 55, args [\"nopie.elf\", \"a\", \"b\"]") && on[5].contains("NOPIE.ELF") && on[7].contains("memtest: OK"),
@@ -1485,9 +1494,12 @@ fn regress(r: &mut R) {
         }
         _ => false,
     };
+    if !two_ok {
+        println!("twoconn output: {:?}", ot2[1]);
+    }
     r.check("two TCP connections at once", two_ok);
     let _ = fs::create_dir_all(www.join("sub"));
-    let _ = fs::write(www.join("sub").join("index.html"), "redirect target OK\n");
+    let _ = fs::write(www.join("sub").join("index.html"), "redirect target OK\r\n");
     let mut extra = u(r);
     extra.extend(netargs());
     let of = r.boot(
@@ -1781,7 +1793,7 @@ fn https_test(r: &mut R) {
     ossl(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "leaf.key"]);
     ossl(&["req", "-new", "-key", "leaf.key", "-subj", "/CN=test.derpos", "-out", "leaf.csr"]);
     ossl(&["x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-sha256", "-extfile", "leaf.ext", "-out", "leaf.pem"]);
-    let _ = fs::write(tls.join("index.html"), "hello over TLS\n");
+    let _ = fs::write(tls.join("index.html"), "hello over TLS\r\n");
     let tport = 18000 + std::process::id() % 1000;
     let mut srv = Command::new("openssl")
         .args(["s_server", "-accept", &tport.to_string(), "-cert", "leaf.pem", "-key", "leaf.key", "-tls1_3", "-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-WWW", "-quiet"])
