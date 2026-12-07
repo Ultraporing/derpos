@@ -1,0 +1,156 @@
+//! The file explorer's places sidebar: every volume the kernel found with its file system, whether it is
+//! mounted, and an eject button. Volumes that cannot be mounted (locked, unsupported) are greyed out.
+
+use crate::files::Place;
+use crate::gui::draw::{BLACK, Canvas, Rect};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+pub const SIDEBAR: i32 = 176;
+const HEAD: i32 = 22;
+const ROW: i32 = 36;
+const FOOT: i32 = 26;
+
+/// What a click on the sidebar hit.
+pub enum Hit {
+    Place(usize),
+    Eject(usize),
+    ReadWrite,
+    Scroll(bool), // true: down
+}
+
+pub struct Places {
+    pub list: Vec<Place>,
+    probed: bool,
+    pub read_write: bool, // the checkbox: the next mount is writable
+    scroll: usize,
+}
+
+impl Places {
+    pub fn new() -> Places {
+        Places { list: Vec::new(), probed: false, read_write: false, scroll: 0 }
+    }
+
+    /// Looks at the volumes once (the list of volumes does not change while the desktop runs).
+    pub fn probe(&mut self, list: impl FnOnce() -> Vec<Place>) {
+        if !self.probed {
+            self.probed = true;
+            self.list = list();
+        }
+    }
+
+    fn visible(side: Rect) -> usize {
+        ((side.h - HEAD - FOOT) / ROW).max(1) as usize
+    }
+
+    fn row(side: Rect, n: usize) -> Rect {
+        Rect::new(side.x, side.y + HEAD + n as i32 * ROW, side.w, ROW)
+    }
+
+    fn eject(side: Rect, n: usize) -> Rect {
+        let r = Self::row(side, n);
+        Rect::new(r.x + r.w - 50, r.y + 2, 46, 18)
+    }
+
+    fn scroll_buttons(side: Rect) -> [Rect; 2] {
+        [Rect::new(side.x + side.w - 50, side.y + 2, 22, 18), Rect::new(side.x + side.w - 26, side.y + 2, 22, 18)]
+    }
+
+    fn checkbox(side: Rect) -> Rect {
+        Rect::new(side.x + 6, side.y + side.h - FOOT + 6, 13, 13)
+    }
+
+    pub fn scroll(&mut self, side: Rect, down: bool) {
+        let max = self.list.len().saturating_sub(Self::visible(side));
+        self.scroll = if down { (self.scroll + 1).min(max) } else { self.scroll.saturating_sub(1) };
+    }
+
+    pub fn hit(&self, side: Rect, mounted: Option<&str>, x: i32, y: i32) -> Option<Hit> {
+        if !side.contains(x, y) {
+            return None;
+        }
+        let [up, down] = Self::scroll_buttons(side);
+        if up.contains(x, y) {
+            return Some(Hit::Scroll(false));
+        }
+        if down.contains(x, y) {
+            return Some(Hit::Scroll(true));
+        }
+        let foot = Rect::new(side.x, side.y + side.h - FOOT, side.w, FOOT);
+        if foot.contains(x, y) {
+            return Some(Hit::ReadWrite);
+        }
+        for n in self.scroll..(self.scroll + Self::visible(side)).min(self.list.len()) {
+            let shown = n - self.scroll;
+            if mounted == Some(self.list[n].name.as_str()) && Self::eject(side, shown).contains(x, y) {
+                return Some(Hit::Eject(n));
+            }
+            if Self::row(side, shown).contains(x, y) {
+                return Some(Hit::Place(n));
+            }
+        }
+        None
+    }
+
+    /// Size as the shell shows it, in a form that fits the row.
+    fn size(mib: u64) -> String {
+        if mib >= 10240 { format!("{} GiB", mib / 1024) } else { format!("{mib} MiB") }
+    }
+
+    pub fn draw(&self, canvas: &mut Canvas, side: Rect, mounted: Option<(&str, bool)>, pointer: (i32, i32)) {
+        canvas.fill(side, 0xE6E9EE);
+        canvas.fill(Rect::new(side.x + side.w - 1, side.y, 1, side.h), 0x808080);
+        canvas.fill(Rect::new(side.x, side.y, side.w - 1, HEAD), 0xD8D8D8);
+        canvas.label(side.x + 6, side.y + 3, "Places", 10, BLACK);
+        if self.list.len() > Self::visible(side) {
+            let [up, down] = Self::scroll_buttons(side);
+            canvas.glyph_button(up, '↑');
+            canvas.glyph_button(down, '↓');
+        }
+        if self.list.is_empty() {
+            canvas.label(side.x + 6, side.y + HEAD + 4, "no volumes found", 23, 0x606060);
+        }
+        for n in self.scroll..(self.scroll + Self::visible(side)).min(self.list.len()) {
+            let (place, r) = (&self.list[n], Self::row(side, n - self.scroll));
+            let is_mounted = mounted.is_some_and(|m| m.0 == place.name);
+            let locked = place.refusal.is_some();
+            let hover = r.contains(pointer.0, pointer.1) && !locked;
+            canvas.fill(
+                Rect::new(r.x, r.y, r.w - 1, r.h),
+                if is_mounted {
+                    0xC8E4C8
+                } else if hover {
+                    0xCCDDF4
+                } else {
+                    0xE6E9EE
+                },
+            );
+            let ink = if locked { 0x909090 } else { BLACK };
+            let head = format!("{} {}", place.name, place.fs);
+            let cols = if is_mounted { (r.w - 60) / 8 } else { (r.w - 12) / 8 };
+            canvas.label(r.x + 6, r.y + 2, &head, cols, ink);
+            let size = Self::size(place.mib);
+            let note = match (is_mounted, &place.refusal) {
+                (true, _) => {
+                    format!("{size} {}", if mounted.is_some_and(|m| m.1) { "read-write" } else { "read-only" })
+                }
+                (false, Some(reason)) => String::from(*reason),
+                (false, None) => format!("{size}  unmounted"),
+            };
+            canvas.label(r.x + 6, r.y + 18, &note, (r.w - 12) / 8, if locked { 0xA08080 } else { 0x606060 });
+            if is_mounted {
+                canvas.button(Self::eject(side, n - self.scroll), "Eject", 0xF0F0F0);
+            }
+        }
+        let foot = Rect::new(side.x, side.y + side.h - FOOT, side.w - 1, FOOT);
+        canvas.fill(foot, 0xD8D8D8);
+        let b = Self::checkbox(side);
+        canvas.fill(b, 0xFFFFFF);
+        canvas.frame(b, 0x606060);
+        if self.read_write {
+            canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0xC02020);
+        }
+        canvas.label(b.x + 20, foot.y + 5, "Mount read-write", 22, if self.read_write { 0xC02020 } else { BLACK });
+    }
+}

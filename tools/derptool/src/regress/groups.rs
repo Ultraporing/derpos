@@ -338,4 +338,31 @@ pub const GROUPS: &[Group] = &[
         checks: &["desktop file browser renames a file"],
         run: g_gui_rename,
     },
+    Group {
+        name: "gui-start",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "desktop: start menu, power menu and Shell entry",
+            "desktop: the taskbar clock shows digits that change every second",
+        ],
+        run: g_gui_start,
+    },
+    Group {
+        name: "gui-explorer",
+        needs: PROGS,
+        heavy: false,
+        weight: 50,
+        checks: &["desktop explorer: mount from the places, files shown, read-only refuses writes, eject"],
+        run: g_gui_explorer,
+    },
+    Group {
+        name: "gui-locked",
+        needs: PROGS,
+        heavy: false,
+        weight: 30,
+        checks: &["desktop explorer: encrypted and unsupported volumes are refused with a message"],
+        run: g_gui_locked,
+    },
 ];
