@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Ciphers: AES-128/256 and AES-XTS, with the CPU's AES instructions or a software fallback without secret-indexed tables. First step towards unlocking encrypted volumes.
 - `run.bat` uses hardware acceleration (WHPX) when Windows has it, with 4 CPUs and 512 MiB; the desktop is about 6 times faster than emulated. `DERP_ACCEL=whpx` does the same for `derptool drive`.
 - Security: logout ends the session's background programs, terminal programs and their windows.
 - FAT32: reading inside big files is about 100 times faster (each seek re-read the table sector for every link); Doom loads in about 2 s instead of 30 s in QEMU.

@@ -9,6 +9,7 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU8, Ordering};
 
+pub mod aes;
 pub mod crc32;
 pub mod crc32c;
 pub mod sha256;
@@ -37,6 +38,7 @@ impl Feature {
 static SSE42: Feature = Feature::new();
 static PCLMUL: Feature = Feature::new();
 static SHA: Feature = Feature::new();
+static AES: Feature = Feature::new();
 
 /// The `crc32` instruction (SSE4.2).
 pub fn sse42() -> bool {
@@ -65,6 +67,14 @@ pub fn sha() -> bool {
             && __cpuid_count(7, 0).ebx >> 29 & 1 != 0
             && c >> 9 & 1 != 0
             && c >> 19 & 1 != 0
+    })
+}
+
+/// The AES instructions and a usable vector guard.
+pub fn aes_ni() -> bool {
+    AES.get(|| {
+        use core::arch::x86_64::__cpuid;
+        simd::available() && __cpuid(1).ecx >> 25 & 1 != 0
     })
 }
 

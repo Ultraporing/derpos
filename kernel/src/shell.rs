@@ -117,6 +117,7 @@ fn selftest() {
     results.push(("usb: report descriptor of a tablet", crate::usb::hid::selftest()));
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push(("web: redirects keep encryption", crate::web::selftest()));
+    results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
