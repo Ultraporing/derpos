@@ -1,6 +1,6 @@
 @echo off
 rem Starts DerpOS in QEMU straight into Doom, click into the window to give it the mouse.
-rem Windows key or Alt+Tab let the pointer out of the game, Ctrl+Alt+G out of QEMU.
+rem The mouse is relative: Ctrl+Alt+G gives it back to Windows. In DerpOS, Windows key or Alt+Tab free it.
 rem Needs your own game data: "run-doom.bat C:\path\DOOM.WAD", or the variable DOOM_WAD, or .scratch\doom\DOOM2.WAD or DOOM.WAD.
 rem The name decides the game: DOOM.WAD is taken as Ultimate Doom and copied as DOOMU.WAD, others keep theirs.
 rem DOOM.EXE is built when it is missing or LLVM_BIN is set (see user-doom\README.md).

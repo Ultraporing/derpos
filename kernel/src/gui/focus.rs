@@ -64,7 +64,6 @@ impl Drop for Input {
             hook::unregister(id);
         }
         input::wanted_mouse(false);
-        input::vmmouse::set_relative(false);
         input::set_focus(Target::CONSOLE);
         input::close(Target::DESKTOP);
     }
@@ -121,7 +120,6 @@ impl Desktop<'_> {
             any = true;
         }
         self.release_pointer_if_covered();
-        input::vmmouse::set_relative(self.holds_pointer());
         if LEAVE.swap(false, Ordering::AcqRel) {
             self.quit = true;
             any = true;

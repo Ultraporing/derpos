@@ -15,7 +15,6 @@ pub mod ps2;
 mod queue;
 pub mod script;
 mod target;
-pub mod vmmouse;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
 pub use target::{Target, close, focus, open, queues, set_focus};
@@ -29,7 +28,6 @@ static POLLING: AtomicBool = AtomicBool::new(false);
 /// Registers the kernel's own hooks and starts the input thread. Once, at boot.
 pub fn init() {
     builtin::register_all();
-    vmmouse::init();
     // parked until a device interrupt wakes it; the tick serves the devices that have none yet (PS/2, serial)
     crate::task::spawn(|| {
         loop {
@@ -74,7 +72,6 @@ pub fn poll() {
         return;
     }
     crate::keyboard::poll();
-    vmmouse::poll();
     crate::usb::poll_input();
     crate::serial::poll();
     POLLING.store(false, Ordering::Release);

@@ -4,7 +4,7 @@ rem with a DerpOS system partition that keeps its files (derpos.conf) between ru
 rem "run.bat --live" boots like from an install stick instead: a fresh USB stick (build-rs\live.img), with the
 rem system disk attached beside it if there is one. Delete system.img to start over. Other options go to QEMU.
 rem The standard configuration is below; change it there, or set a variable of the same name before the call.
-rem The pointer follows the host's; while a game holds it, a click grabs it (Ctrl+Alt+G lets go).
+rem The pointer follows the host's (a USB tablet). For games that turn with the mouse use run-doom.bat.
 setlocal
 cd /d "%~dp0.."
 if not defined QEMU_DIR set "QEMU_DIR=F:\qemu"
@@ -39,5 +39,5 @@ rem on the processor itself where Windows allows it (feature "Windows Hypervisor
 "%QEMU_DIR%\qemu-system-x86_64.exe" -machine q35 -m %MEMORY% -smp %CPUS% -net none -serial stdio -accel whpx,kernel-irqchip=off -accel tcg ^
   -drive "if=pflash,format=raw,readonly=on,file=%QEMU_DIR%\share\edk2-x86_64-code.fd" ^
   -drive if=pflash,format=raw,file=build-rs\vars.fd ^
-  -device qemu-xhci,id=usb ^
+  -device qemu-xhci,id=usb -device usb-tablet,bus=usb.0 ^
   %DISKS% %EXTRA%
