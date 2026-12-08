@@ -216,6 +216,7 @@ impl Console {
             '\x08' => [8, b' ', 8].into_iter().for_each(crate::serial::put),
             c => crate::serial::put_char(c),
         }
+        crate::testlog::record(c);
         if self.collect(c) || self.fb.is_null() {
             return;
         }

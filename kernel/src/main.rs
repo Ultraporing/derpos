@@ -57,6 +57,7 @@ mod shellcmd;
 mod smp;
 mod sync;
 mod task;
+mod testlog;
 mod text;
 mod tls;
 mod usb;

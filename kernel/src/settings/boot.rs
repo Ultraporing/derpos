@@ -20,6 +20,12 @@ fn is_boot_partition(v: &Volume, p: &crate::efi::BootPart) -> bool {
     v.number as u64 == p.number as u64 && start_ok && signature_ok
 }
 
+/// The partition the kernel was started from, if the firmware named it and it is found again.
+pub fn boot_partition() -> Option<Volume> {
+    let boot = (*crate::efi::BOOT_PART.lock())?;
+    part::scan().into_iter().find(|v| is_boot_partition(v, &boot))
+}
+
 /// The volume with the settings file and how it was found.
 pub(crate) fn boot_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
     let volumes = part::scan();

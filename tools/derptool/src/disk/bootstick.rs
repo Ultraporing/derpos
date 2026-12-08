@@ -1,7 +1,8 @@
 //! `derptool bootstick <img> <BOOTX64.EFI>`: a disk image that DerpOS boots from and can write to, for `run.bat`.
 //! A new image is `mkdisk`'s plus `/EFI/BOOT/BOOTX64.EFI`, which gets a fixed place and size (padded with zeros).
 //! An existing image only has that place overwritten, so `derpos.conf` and other files stay.
-//! A third argument is a one sector file that a new image gets as `/autorun.txt`.
+//! A third argument is a one sector file that a new image gets as `/autorun.txt`; a fourth, `log`, gives it the
+//! empty `/log.bin` that a `readonly` kernel writes into.
 
 use super::common::*;
 use super::mkdisk::{self, FAT_START_LBA, SECTOR};
@@ -12,6 +13,8 @@ const KERNEL_BYTES: usize = 16 << 20;
 const EFI_DIR: usize = 100;
 const BOOT_DIR: usize = 101;
 const KERNEL: usize = 102;
+const LOG: usize = KERNEL + KERNEL_BYTES / SECTOR;
+const LOG_BYTES: usize = 256 << 10;
 
 fn offset(cluster: usize) -> usize {
     (FAT_START_LBA + mkdisk::DATA + cluster - 2) * SECTOR
@@ -42,6 +45,22 @@ fn add_kernel_file(img: &mut [u8]) -> R<()> {
     Ok(())
 }
 
+/// A `/log.bin` of zeros in one piece behind the kernel.
+fn add_log_file(img: &mut [u8]) -> R<()> {
+    let clusters = LOG_BYTES / SECTOR;
+    for fat in 0..mkdisk::FATS {
+        let table = (FAT_START_LBA + mkdisk::RESERVED + fat * mkdisk::FATSZ) * SECTOR;
+        for cluster in LOG..LOG + clusters {
+            let next = if cluster == LOG + clusters - 1 { 0x0FFF_FFFF } else { cluster as u32 + 1 };
+            p32(img, table + cluster * 4, next);
+        }
+    }
+    let root = offset(2);
+    let free = (0..SECTOR / 32).map(|i| root + i * 32).find(|&at| img[at] == 0).ok_or("the root directory is full")?;
+    put(img, free, &mkdisk::dirent(b"LOG     BIN", 0x20, LOG as u32, LOG_BYTES as u32));
+    Ok(())
+}
+
 pub fn run(args: &[String]) -> R<i32> {
     let [path, efi, rest @ ..] = args else { return Err("usage: bootstick <img> <BOOTX64.EFI> [autorun]".into()) };
     let mut extra = Vec::new();
@@ -61,6 +80,9 @@ pub fn run(args: &[String]) -> R<i32> {
         mkdisk::create(path, &extra)?;
         let mut img = read_file(path)?;
         add_kernel_file(&mut img)?;
+        if rest.get(1).is_some_and(|word| word == "log") {
+            add_log_file(&mut img)?;
+        }
         io(std::fs::write(path, img))?;
     }
     let mut file = io(std::fs::OpenOptions::new().read(true).write(true).open(path))?;

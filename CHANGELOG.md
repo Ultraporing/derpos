@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- `cargo build --release --features readonly`: a test build for machines with real data. It refuses every disk write below the file systems and does not set the hardware clock.
+- `cargo build --release --features readonly`: a test build for machines with real data. It refuses every disk write below the file systems and does not set the hardware clock; the one exception is a preallocated `log.bin` on the partition it was started from, which gets everything the console shows. `kernel/stick/autorun.txt` collects the facts about the PC, `virt` shows its virtualisation support.
 - Windows programs: process parameters and fiber local storage for the installed C runtime; a crash names the DLL and offset. `derptool mkdisk` takes any number of files. `run-dosbox.bat` shows how far DOSBox Staging gets (it loads all its DLLs and ends during start-up).
 - Windows programs: with `ucrtbase.dll` from a Windows installation beside the program, the whole C runtime (also the `api-ms-win-crt-*` names) comes from it; DerpOS provides the system functions it needs to start (critical sections, code page and environment questions).
 

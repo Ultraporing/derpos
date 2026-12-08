@@ -146,7 +146,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 id Software's released Doom runs on DerpOS as a program you build yourself; bring your own game data. See
 [user-doom/README.md](user-doom/README.md).
 
-**Trying it on a real PC:** build with `cargo build --release --features readonly` (in `kernel`). That build cannot write to any disk or set the hardware clock.
+**Trying it on a real PC:** build with `cargo build --release --features readonly` (in `kernel`). That build does not set the hardware clock and writes to no disk, except into a `log.bin` (256 KiB, made beforehand) on the FAT32 stick it starts from, next to `kernel/stick/autorun.txt`.
 
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or

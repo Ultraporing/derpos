@@ -66,6 +66,10 @@ pub fn wrap(disk: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
 }
 
 impl BlockDevice for Cached {
+    fn allow_writes(&self, first: u64, count: u64) {
+        self.disk.allow_writes(first, count);
+    }
+
     fn raw(&self) -> Option<Arc<dyn BlockDevice>> {
         Some(self.disk.clone())
     }

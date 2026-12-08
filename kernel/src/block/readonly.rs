@@ -2,32 +2,51 @@
 //! before anything else sees it, so no file system, cache or tool can reach a driver's write.
 
 use super::{BlockDevice, Result};
+use crate::sync::Lock;
 use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-struct ReadOnly(Arc<dyn BlockDevice>);
+/// Only one range is ever opened, whatever asks later.
+static GRANTED: AtomicBool = AtomicBool::new(false);
+
+struct ReadOnly {
+    disk: Arc<dyn BlockDevice>,
+    open: Lock<(u64, u64)>, // first sector and the one after the last
+}
 
 pub fn wrap(disk: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
-    Arc::new(ReadOnly(disk))
+    Arc::new(ReadOnly { disk, open: Lock::new((0, 0)) })
 }
 
 impl BlockDevice for ReadOnly {
     fn sector_size(&self) -> usize {
-        self.0.sector_size()
+        self.disk.sector_size()
     }
 
     fn sector_count(&self) -> u64 {
-        self.0.sector_count()
+        self.disk.sector_count()
     }
 
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
-        self.0.read(lba, buf)
+        self.disk.read(lba, buf)
     }
 
-    fn write(&self, _lba: u64, _buf: &[u8]) -> Result<()> {
+    fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
+        let (first, end) = *self.open.lock();
+        let sectors = (buf.len() / self.disk.sector_size()) as u64;
+        if lba >= first && lba.checked_add(sectors).is_some_and(|last| last <= end) {
+            return self.disk.write(lba, buf);
+        }
         Err("this DerpOS build does not write to disks")
     }
 
+    fn allow_writes(&self, first: u64, count: u64) {
+        if !GRANTED.swap(true, Ordering::SeqCst) {
+            *self.open.lock() = (first, first.saturating_add(count));
+        }
+    }
+
     fn flush(&self) -> Result<()> {
-        Ok(()) // nothing was written
+        self.disk.flush()
     }
 }

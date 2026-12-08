@@ -9,7 +9,7 @@ mod regions;
 mod selftest;
 pub mod store;
 
-pub use boot::{load_boot_volume, location, needs_first_setup, read_boot_file, save_boot_volume};
+pub use boot::{boot_partition, load_boot_volume, location, needs_first_setup, read_boot_file, save_boot_volume};
 #[allow(unused_imports)] // the interface for the taskbar and the settings dialog
 pub use display::{clock_text, clock_text_at, date_line, date_text, format_currency, format_number, time_text};
 #[allow(unused_imports)]
