@@ -14,6 +14,10 @@ fn build() -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let dir = root.join(".scratch").join("lxbuild");
     let out = dir.join("out");
+    // no modules of an earlier build: after a failure the kernel build must not take them
+    if out.exists() {
+        fs::remove_dir_all(&out).map_err(|e| e.to_string())?;
+    }
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let (work, xfer) = (dir.join("work.img"), dir.join("xfer.img"));
     let new = !work.exists();
