@@ -12,9 +12,6 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if &sb[0x40..0x48] != b"_BHRfS_M" {
         return Ok(None);
     }
-    if writable {
-        return Err("btrfs can only be read (mount without -w)");
-    }
     let checksums = le16(&sb, 0xC4)? == 0;
     if checksums && le32(&sb, 0)? != crate::crc32c::crc32c(&sb[32..]) {
         return Err("damaged btrfs superblock (checksum)");
@@ -39,6 +36,8 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         root_tree: Tree { id: 1, bytenr: root },
         default_subvolume: 5,
         trees: Vec::new(),
+        writable: false,
+        txn: Transaction { superblock: sb.clone(), ..Transaction::default() },
     };
     // the first chunks come with the superblock, the rest from the chunk tree
     let array = sb.get(0x32B..0x32B + array_size).ok_or(BAD)?;
@@ -66,6 +65,10 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     }
     if btrfs.inode(Node { tree: btrfs.default_subvolume, ino: 256 })?.mode & 0xF000 != 0x4000 {
         return Err("damaged btrfs: no root directory");
+    }
+    if writable {
+        btrfs.check_writable()?;
+        btrfs.writable = true;
     }
     Ok(Some(Box::new(btrfs)))
 }

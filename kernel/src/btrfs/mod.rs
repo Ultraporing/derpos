@@ -5,15 +5,19 @@
 //! verified, the log tree is not replayed. Every on-disk value is untrusted.
 
 use crate::block::Result;
+mod commit;
 mod file;
 mod mount;
 mod tree;
+mod txn;
+mod write;
 
 pub use mount::mount;
 
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::Volume;
 use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -85,6 +89,22 @@ struct Btrfs {
     root_tree: Tree,
     default_subvolume: u64,
     trees: Vec<Tree>,
+    writable: bool,
+    txn: Transaction,
+}
+
+/// The change being made; it exists in memory only until `commit`.
+#[derive(Default)]
+struct Transaction {
+    superblock: Vec<u8>,
+    generation: u64,
+    /// New tree blocks by logical address.
+    dirty: BTreeMap<u64, Vec<u8>>,
+    events: VecDeque<txn::Event>,
+    /// Unused metadata space (start, end).
+    free: Vec<(u64, u64)>,
+    /// Block groups: start, end, bytes taken (or freed) and not yet recorded.
+    groups: Vec<(u64, u64, i64)>,
 }
 
 /// A file or folder: the tree (subvolume) it lives in and its inode number.
