@@ -98,9 +98,10 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
   dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
-- XFS (versions 4 and 5; existing files can be overwritten), btrfs (one device, subvolumes, zlib, zstd and LZO compression) and
-  HFS+/HFSX (macOS Extended) can be read; of these only XFS can be written, and only to overwrite
-  existing files (`xfs_repair` and a Linux mount check the result in CI); all three are tested against images made by
+- XFS (versions 4 and 5; existing files can be overwritten), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
+  existing files up to 2 KiB, not in subvolumes with snapshots) and
+  HFS+/HFSX (macOS Extended) can be read; XFS and btrfs can be written only to overwrite
+  existing files (CI checks the result with `xfs_repair`, `btrfs check` and a Linux mount); all three are tested against images made by
   `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS, ReFS, BitLocker and LUKS are recognized and named
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with

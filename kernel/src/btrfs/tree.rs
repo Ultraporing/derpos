@@ -45,6 +45,9 @@ impl Btrfs {
     }
 
     pub(super) fn tree_block(&self, logical: u64) -> Result<Vec<u8>> {
+        if let Some(block) = self.txn.dirty.get(&logical) {
+            return Ok(block.clone());
+        }
         let mut block = alloc::vec![0u8; self.node_size];
         for second in [false, true] {
             if self.read_copy(logical, &mut block, second).is_ok() && self.intact(&block, logical)? {

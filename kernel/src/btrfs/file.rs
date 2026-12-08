@@ -35,7 +35,7 @@ impl Btrfs {
         Ok(out)
     }
 
-    fn lookup(&mut self, path: &str) -> Result<Node> {
+    pub(super) fn lookup(&mut self, path: &str) -> Result<Node> {
         let mut node = Node { tree: self.default_subvolume, ino: 256 };
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if self.inode(node)?.mode & 0xF000 != 0x4000 {
@@ -159,6 +159,18 @@ impl FileSystem for Btrfs {
             out.push(DirEntry { name, kind, size: inode.size });
         }
         Ok(out)
+    }
+
+    fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        self.overwrite(path, data)
+    }
+
+    fn mkdir(&mut self, _path: &str) -> Result<()> {
+        Err(self.not_yet("btrfs: creating folders is not supported yet"))
+    }
+
+    fn remove(&mut self, _path: &str) -> Result<()> {
+        Err(self.not_yet("btrfs: removing is not supported yet"))
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
