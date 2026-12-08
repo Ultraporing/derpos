@@ -59,9 +59,13 @@ struct sk_buff *napi_build_skb(void *data, unsigned int frag_size)
 
 static void release(struct sk_buff *skb)
 {
+	int i;
+
 	if (!skb || !refcount_dec_and_test(&skb->users))
 		return;
-	dk_free(skb->head);
+	for (i = 0; i < skb_shinfo(skb)->nr_frags; i++)
+		lx_buffer_free(skb_frag_address(&skb_shinfo(skb)->frags[i]));
+	lx_buffer_free(skb->head);
 	dk_free(skb);
 }
 
@@ -118,10 +122,37 @@ int __skb_pad(struct sk_buff *skb, int pad, bool free_on_error)
 	return 0;
 }
 
-// linear packets have nothing to pull
+void skb_add_rx_frag_netmem(struct sk_buff *skb, int i, netmem_ref memory, int offset, int size, unsigned int truesize)
+{
+	skb_fill_netmem_desc(skb, i, memory, offset, size);
+	skb->len += size;
+	skb->data_len += size;
+	skb->truesize += truesize;
+}
+
+// moves bytes of the fragments behind the linear part
 void *__pskb_pull_tail(struct sk_buff *skb, int delta)
 {
-	return NULL;
+	struct skb_shared_info *info = skb_shinfo(skb);
+
+	if (delta < 0 || delta > skb->data_len || delta > skb->end - skb->tail)
+		return NULL;
+	while (delta && info->nr_frags) {
+		skb_frag_t *frag = &info->frags[0];
+		unsigned int take = min_t(unsigned int, delta, skb_frag_size(frag));
+
+		memcpy(skb_tail_pointer(skb), skb_frag_address(frag), take);
+		skb->tail += take;
+		skb->data_len -= take;
+		delta -= take;
+		skb_frag_off_add(frag, take);
+		skb_frag_size_sub(frag, take);
+		if (!skb_frag_size(frag)) {
+			lx_buffer_free(skb_frag_address(frag));
+			memmove(frag, frag + 1, --info->nr_frags * sizeof(*frag));
+		}
+	}
+	return skb_tail_pointer(skb);
 }
 
 int pskb_expand_head(struct sk_buff *skb, int head, int tail, gfp_t flags)
@@ -131,9 +162,29 @@ int pskb_expand_head(struct sk_buff *skb, int head, int tail, gfp_t flags)
 
 int skb_copy_bits(const struct sk_buff *skb, int offset, void *to, int length)
 {
-	if (offset < 0 || length < 0 || offset + length > skb_headlen(skb))
+	int i, start = 0, size = skb_headlen(skb);
+	const void *from = skb->data;
+
+	if (offset < 0 || length < 0 || offset > skb->len - length)
 		return -EFAULT;
-	memcpy(to, skb->data + offset, length);
+	// the linear part, then the fragments
+	for (i = 0; length; i++) {
+		if (offset < start + size) {
+			int take = min(length, start + size - offset);
+
+			memcpy(to, from + offset - start, take);
+			to += take;
+			offset += take;
+			length -= take;
+		}
+		if (!length)
+			break;
+		if (i >= skb_shinfo(skb)->nr_frags)
+			return -EFAULT;
+		start += size;
+		size = skb_frag_size(&skb_shinfo(skb)->frags[i]);
+		from = skb_frag_address(&skb_shinfo(skb)->frags[i]);
+	}
 	return 0;
 }
 

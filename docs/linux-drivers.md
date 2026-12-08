@@ -27,10 +27,15 @@ Linux drops one of the lines.
 
 ## State
 
-The network drivers `e1000` and `e1000e` of Linux run unchanged and carry DerpOS's network (`e1000`: the whole
-regression suite passes with it; `e1000e`, the family of many Intel onboard chips: DHCP and ping; both in QEMU only).
-In a kernel built with the feature they take the card before DerpOS's own
-driver does.
+These network drivers of Linux are built in, unchanged, and in a kernel with the feature they take the card before
+DerpOS's own driver does:
+
+| Driver | Chips | Tested (QEMU only) |
+|---|---|---|
+| `e1000` | old PCI Intel cards | the whole regression suite |
+| `e1000e` | PCI Express and many Intel onboard chips | DHCP, ping, 100 downloads |
+| `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
+| `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
 
 **The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
 `lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
@@ -40,7 +45,7 @@ lock, never in interrupt context.
 Limits so far:
 - Interrupts are not delivered. The handler is asked whenever the network stack looks for packets, as DerpOS's own
   drivers are polled. MSI is next; the pin interrupt would need ACPI routing.
-- Jumbo frames, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
+- XDP, traffic shaping, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
   module parameters and power management do nothing.
 - `WARN_ON` is reported with its source line and the driver goes on; `BUG_ON` stops the system, as it would in
   Linux's own panic.

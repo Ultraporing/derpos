@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Linux drivers: `igb` runs too, and `igc` (Intel I225/I226) loads; `igc` is untested, no emulated card exists.
 - Linux drivers: `e1000e` runs too (many Intel onboard network chips; tested in QEMU).
 - Linux drivers: a `WARN_ON` in a driver is reported and does not stop the system.
 - Linux drivers, third step: the `e1000` network driver of Linux 6.18 runs unchanged and carries the network (feature `linux-drivers`; polled, one thread).

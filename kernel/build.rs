@@ -10,7 +10,7 @@ fn main() {
     }
     let from = std::env::var("DERP_LX_MODULES").unwrap_or_else(|_| String::from("../.scratch/lxbuild/out"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    for name in ["emul.ko", "probe.ko", "e1000.ko", "e1000e.ko"] {
+    for name in ["emul.ko", "probe.ko", "e1000.ko", "e1000e.ko", "igb.ko", "igc.ko"] {
         let module = PathBuf::from(&from).join(name);
         println!("cargo:rerun-if-changed={}", module.display());
         let copied = std::fs::copy(&module, out.join(name));

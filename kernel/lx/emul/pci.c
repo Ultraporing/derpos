@@ -103,6 +103,8 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 	struct dk_pci found;
 	unsigned int index;
 
+	if (!lx_pages_init())
+		return -ENOMEM;
 	for (index = 0; !dk_pci_get(index, &found); index++) {
 		const struct pci_device_id *id;
 

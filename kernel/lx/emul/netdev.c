@@ -23,7 +23,8 @@ struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx
 		return NULL;
 	dev->num_tx_queues = tx;
 	dev->real_num_tx_queues = tx;
-	dev->_tx[0].dev = dev;
+	while (tx--)
+		dev->_tx[tx].dev = dev;
 	dev->dev_addr = address;
 	dev->addr_len = ETH_ALEN;
 	dev->type = ARPHRD_ETHER;
@@ -171,8 +172,16 @@ void lx_netdev_poll(void)
 
 gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
 {
-	if (!skb_is_nonlinear(skb))
+	if (!skb_is_nonlinear(skb)) {
 		dk_net_receive(skb_mac_header(skb), skb->len + ETH_HLEN);
+	} else if (skb->len <= ETH_DATA_LEN) {
+		// one copy for the whole frame
+		static u8 frame[ETH_FRAME_LEN];
+
+		memcpy(frame, skb_mac_header(skb), ETH_HLEN);
+		if (!skb_copy_bits(skb, 0, frame + ETH_HLEN, skb->len))
+			dk_net_receive(frame, skb->len + ETH_HLEN);
+	}
 	dev_kfree_skb_any_reason(skb, SKB_CONSUMED);
 	return GRO_NORMAL;
 }

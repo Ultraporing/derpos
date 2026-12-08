@@ -91,10 +91,10 @@ const PROGBITS: u32 = 1;
 
 /// Tables of places Linux patches or looks up at run time, which DerpOS does not do. The configuration keeps them
 /// out; if one appears anyway, the module is not run half prepared. (`.smp_locks` cannot occur without SMP.)
-const UNSUPPORTED: [&str; 13] = [
+/// `.altinstructions` is let through on purpose: the instructions in place work on every processor, the replacements
+/// are only faster, and they are not put in.
+const UNSUPPORTED: [&str; 11] = [
     ".smp_locks",
-    ".altinstructions",
-    ".altinstr_replacement",
     ".parainstructions",
     "__jump_table",
     "__ex_table",

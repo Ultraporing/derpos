@@ -57,7 +57,7 @@ void *__netdev_alloc_frag_align(unsigned int size, unsigned int align_mask)
 
 void page_frag_free(void *memory)
 {
-	dk_free(memory);
+	lx_buffer_free(memory);
 }
 
 void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *handle, gfp_t flags, unsigned long attrs)

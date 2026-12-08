@@ -67,3 +67,16 @@ void refcount_warn_saturate(refcount_t *count, enum refcount_saturation_type typ
 {
 	_printk("derp: a reference count went wrong\n");
 }
+
+#undef memmove
+void *memmove(void *to, const void *from, size_t length)
+{
+	unsigned char *target = to;
+	const unsigned char *source = from;
+
+	if (target <= source)
+		return memcpy(to, from, length);
+	while (length--)
+		target[length] = source[length];
+	return to;
+}
