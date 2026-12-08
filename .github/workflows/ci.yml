@@ -114,6 +114,10 @@ jobs:
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
           done
+      - name: A USB mouse and a USB tablet are taken
+        run: |
+          "$DT" drive --work "$RUNNER_TEMP/mouse" --pointer usb-mouse 'cmd:lsusb' 'expect:[mouse]'
+          "$DT" drive --work "$RUNNER_TEMP/tablet" --pointer usb-tablet 'cmd:lsusb' 'expect:[tablet]'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"

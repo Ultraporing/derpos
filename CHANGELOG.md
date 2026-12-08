@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- USB mice are read as their report descriptor says (movements of any width, numbered reports), not through the simplified boot protocol, which stays as the fallback.
 - Linux drivers: `igb` runs too, and `igc` (Intel I225/I226) loads; `igc` is untested, no emulated card exists.
 - Linux drivers: `e1000e` runs too (many Intel onboard network chips; tested in QEMU).
 - Linux drivers: a `WARN_ON` in a driver is reported and does not stop the system.
