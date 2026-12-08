@@ -125,12 +125,13 @@ impl BlockDevice for Emulated {
     }
 }
 
-const GPT_TYPES: [(u128, &str); 7] = [
+const GPT_TYPES: [(u128, &str); 8] = [
     (0xC12A7328_F81F_11D2_BA4B_00A0C93EC93B, "EFI system"),
     (0xE3C9E316_0B5C_4DB8_817D_F92DF00215AE, "Microsoft reserved"),
     (0xEBD0A0A2_B9E5_4433_87C0_68B6B72699C7, "Windows/basic data"),
     (0xDE94BBA4_06D1_4D40_A16A_BFD50179D6AC, "Windows recovery"),
     (0x0FC63DAF_8483_4772_8E79_3D69D8477DE4, "Linux filesystem"),
+    (0x4F68BCE3_E8CD_4DB1_96E7_FBCAF984B709, "Linux root (x86-64)"),
     (0x0657FD6D_A4AB_43C4_84E5_0933C84B4F4F, "Linux swap"),
     (0x2B19E5D2_438F_4091_BCD7_4EAB682C685D, "DerpFS"),
 ];
