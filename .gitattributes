@@ -1,2 +1,4 @@
 *.bin binary
 *.png binary
+# built on Linux (also from a Windows checkout, in the VM)
+kernel/lx/** text eol=lf

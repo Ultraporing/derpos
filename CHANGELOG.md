@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Linux drivers, second step: a PCI driver module built by Linux's own build system (6.18 LTS) is loaded unchanged, finds its device and reads its registers (`derptool lxbuild`, `lxmod`; feature `linux-drivers`).
 - Linux drivers, first step: with the feature `linux-drivers` the kernel loads a C module built by clang (relocations, calls in both directions); `lxmod` runs the test module. No driver yet.
 - Settings has a Display page: rotate the picture (upright monitors) and zoom it, with "Keep" or an automatic return after 15 seconds. Also `settings set rotation 90` and `settings set zoom 150`. Done in software; resolution, refresh rate and several monitors are still missing.
 - btrfs can be written, as a first step: `mount <volume> -w` and new content for an existing file up to 2 KiB (copy on write with block splits, free space tree including bitmaps, all metadata copies, superblock mirrors). Subvolumes with snapshots, quotas and unknown features are refused.

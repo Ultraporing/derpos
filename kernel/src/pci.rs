@@ -44,6 +44,59 @@ impl Function {
 }
 
 impl Function {
+    /// Address, size and "is in port space" of base address register `index`. None: not there, or the upper half
+    /// of a 64 bit one. The device does not answer while its size is asked for.
+    #[cfg(feature = "linux-drivers")]
+    pub fn bar(self, index: u32) -> Option<(u64, u64, bool)> {
+        // only plain devices have six; a bridge has two
+        let count = if self.read(0x0C) >> 16 & 0x7F == 0 { 6 } else { 2 };
+        if index >= count {
+            return None;
+        }
+        let wide = |value: u32| value & 1 == 0 && value >> 1 & 3 == 2;
+        let mut at = 0;
+        while at < index {
+            at += if wide(self.read(0x10 + at * 4)) { 2 } else { 1 };
+        }
+        if at != index {
+            return None;
+        }
+        let register = 0x10 + index * 4;
+        let low = self.read(register);
+        let (ports, two) = (low & 1 != 0, wide(low) && index + 1 < count);
+        let high = if two { self.read(register + 4) } else { 0 };
+        let enabled = crate::cpu::interrupts_enabled();
+        crate::cpu::cli();
+        let mask = {
+            let command = self.read(4) & 0xFFFF;
+            self.write(4, command & !3);
+            self.write(register, !0);
+            let mut mask = u64::from(self.read(register));
+            self.write(register, low);
+            if two {
+                self.write(register + 4, !0);
+                mask |= u64::from(self.read(register + 4)) << 32;
+                self.write(register + 4, high);
+            } else {
+                mask |= 0xFFFF_FFFF << 32;
+            }
+            self.write(4, command);
+            mask
+        };
+        if enabled {
+            crate::cpu::sti();
+        }
+        let flags = if ports { 3 } else { 0xF };
+        let mask = mask & !flags;
+        // an unused register reads zero
+        if mask << 32 == 0 && !two {
+            return None;
+        }
+        let size = if ports { u64::from((!(mask as u32)).wrapping_add(1) & 0xFFFF) } else { (!mask).wrapping_add(1) };
+        let start = (u64::from(high) << 32 | u64::from(low)) & !flags;
+        Some((start, size, ports))
+    }
+
     /// The configuration space offset of the capability `id`, if the device has it.
     pub fn capability(self, id: u8) -> Option<u32> {
         if self.read(4) >> 16 & 0x10 == 0 {

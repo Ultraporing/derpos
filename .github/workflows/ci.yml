@@ -27,13 +27,17 @@ jobs:
         run: |
           rustup component add rustfmt
           "$DT" fmt --check
+      - name: Build the Linux driver modules with Linux's own build system
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm flex bison bc libelf-dev libssl-dev
+          sh kernel/lx/build.sh "$RUNNER_TEMP/lxwork" "$RUNNER_TEMP/lxmodules"
       - name: Build the Rust kernel
         working-directory: kernel
         run: |
           rustup target add x86_64-unknown-uefi
           cargo build --release
           cargo build --release --features readonly --target-dir target/readonly
-          cargo build --release --features linux-drivers --target-dir target/lx
+          DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" cargo build --release --features linux-drivers --target-dir target/lx
       - name: The test program also runs on Linux
         working-directory: user
         run: |
@@ -99,10 +103,10 @@ jobs:
           ls -l /dev/kvm || echo "no /dev/kvm: QEMU emulates in software"
       - name: Install QEMU, UEFI firmware and FAT tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf dosfstools mtools
-      - name: A C module is loaded and run
+      - name: A Linux driver module finds its device
         run: |
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx" \
-            'cmd:lxmod' 'expect:hello from a C module' 'expect:module returned 84'
+            --net 'cmd:lxmod' 'expect:probe: 8086:100e status' 'expect:driver registered: 0'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"

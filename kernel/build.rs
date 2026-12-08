@@ -1,23 +1,19 @@
-//! With the feature `linux-drivers`: compiles the C modules (lx/*.c) into objects the kernel embeds and loads.
-//! Needs clang; `DERP_CLANG` names it if it is not on the PATH.
+//! With the feature `linux-drivers`: takes the Linux modules the kernel embeds from `DERP_LX_MODULES` (default:
+//! where `derptool lxbuild` puts them). They are built on Linux by lx/build.sh.
 
 use std::path::PathBuf;
-use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=lx");
-    println!("cargo:rerun-if-env-changed=DERP_CLANG");
+    println!("cargo:rerun-if-env-changed=DERP_LX_MODULES");
     if std::env::var_os("CARGO_FEATURE_LINUX_DRIVERS").is_none() {
         return;
     }
-    let clang = std::env::var("DERP_CLANG").unwrap_or_else(|_| String::from("clang"));
+    let from = std::env::var("DERP_LX_MODULES").unwrap_or_else(|_| String::from("../.scratch/lxbuild/out"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    let flags = "--target=x86_64-linux-gnu -c -O2 -ffreestanding -fno-pic -mcmodel=large -mno-red-zone \
-                 -fno-asynchronous-unwind-tables -fno-stack-protector -fno-common -Wall -Werror";
-    let status = Command::new(&clang)
-        .args(flags.split_whitespace())
-        .args(["lx/hello.c", "-o"])
-        .arg(out.join("hello.o"))
-        .status();
-    assert!(status.is_ok_and(|s| s.success()), "clang ({clang}) could not build the modules");
+    for name in ["emul.ko", "probe.ko"] {
+        let module = PathBuf::from(&from).join(name);
+        println!("cargo:rerun-if-changed={}", module.display());
+        let copied = std::fs::copy(&module, out.join(name));
+        assert!(copied.is_ok(), "{} is missing: run `derptool lxbuild` (or lx/build.sh)", module.display());
+    }
 }
