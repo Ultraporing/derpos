@@ -263,7 +263,7 @@ pub const GROUPS: &[Group] = &[
         needs: 0,
         heavy: true,
         weight: 60,
-        checks: &["16 CPUs and 16 GiB are used"],
+        checks: &["a real mode guest runs under AMD-V", "16 CPUs and 16 GiB are used"],
         run: g_smp16,
     },
     Group {

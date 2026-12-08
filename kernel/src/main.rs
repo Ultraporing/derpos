@@ -63,6 +63,7 @@ mod tls;
 mod usb;
 mod vars;
 mod virtio;
+mod vm;
 mod web;
 mod xfs;
 
