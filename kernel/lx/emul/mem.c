@@ -66,8 +66,7 @@ void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *handle, gfp_t
 
 	// a device would reach other memory than meant
 	if (memory && (dma_addr_t)memory + size - 1 > dev->coherent_dma_mask) {
-		pr_err("derp: no DMA memory the device can reach
-");
+		pr_err("derp: no DMA memory the device can reach\n");
 		dk_free(memory);
 		return NULL;
 	}
