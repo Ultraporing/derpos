@@ -166,7 +166,7 @@ impl Nic {
             Nic::Intel(_) => "e1000",
             Nic::Virtio(_) => "virtio-net",
             #[cfg(feature = "linux-drivers")]
-            Nic::Linux(_) => "e1000 family, Linux driver",
+            Nic::Linux(_) => "Intel e1000 family, Linux driver",
         }
     }
 

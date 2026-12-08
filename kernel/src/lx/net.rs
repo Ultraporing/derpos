@@ -15,8 +15,12 @@ pub struct Card {
 fn load() -> Result<Card, &'static str> {
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
-    let modules: [&[u8]; 2] =
-        [include_bytes!(concat!(env!("OUT_DIR"), "/e1000.ko")), include_bytes!(concat!(env!("OUT_DIR"), "/e1000e.ko"))];
+    let modules: [&[u8]; 4] = [
+        include_bytes!(concat!(env!("OUT_DIR"), "/e1000.ko")),
+        include_bytes!(concat!(env!("OUT_DIR"), "/e1000e.ko")),
+        include_bytes!(concat!(env!("OUT_DIR"), "/igb.ko")),
+        include_bytes!(concat!(env!("OUT_DIR"), "/igc.ko")),
+    ];
     let code = CODE.lock();
     for file in modules {
         // each driver against the emulation layer only: they share names such as init_module

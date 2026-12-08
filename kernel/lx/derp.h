@@ -32,3 +32,6 @@ int lx_net_link(void);
 // Between the files of the emulation layer.
 void lx_netdev_poll(void);
 void lx_timers_run(void);
+extern unsigned long vmemmap_base;
+_Bool lx_pages_init(void);
+void lx_buffer_free(void *address); // a packet's memory

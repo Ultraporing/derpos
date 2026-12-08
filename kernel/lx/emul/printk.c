@@ -152,6 +152,42 @@ int snprintf(char *to, size_t room, const char *text, ...)
 	return line.length;
 }
 
+int sprintf(char *to, const char *text, ...)
+{
+	struct line line;
+	va_list args;
+
+	line.length = 0;
+	va_start(args, text);
+	format(&line, text, args);
+	va_end(args);
+	memcpy(to, line.text, line.length);
+	to[line.length] = 0;
+	return line.length;
+}
+
+int scnprintf(char *to, size_t room, const char *text, ...)
+{
+	struct line line;
+	va_list args;
+	size_t copied;
+
+	line.length = 0;
+	va_start(args, text);
+	format(&line, text, args);
+	va_end(args);
+	if (!room)
+		return 0;
+	copied = line.length < room - 1 ? line.length : room - 1;
+	memcpy(to, line.text, copied);
+	to[copied] = 0;
+	return copied;
+}
+
+void ethtool_sprintf(u8 **data, const char *text, ...)
+{
+}
+
 int _printk(const char *text, ...)
 {
 	struct line line;
@@ -224,4 +260,13 @@ void print_hex_dump(const char *level, const char *prefix, int type, int row, in
 int net_ratelimit(void)
 {
 	return 1;
+}
+
+void netdev_printk(const char *level, const struct net_device *dev, const char *text, ...)
+{
+	va_list args;
+
+	va_start(args, text);
+	say(dev->name, text, args);
+	va_end(args);
 }
