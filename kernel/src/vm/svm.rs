@@ -1,0 +1,231 @@
+//! The SVM hardware: the control block (VMCB), entering the guest and reading why it left.
+//! Offsets are those of the AMD64 manual, volume 2, appendix B.
+
+use super::Exit;
+use super::memory::Block;
+use crate::cpu;
+use core::arch::x86_64::__cpuid;
+use core::arch::{asm, global_asm};
+
+const EFER: u32 = 0xC000_0080;
+const VM_CR: u32 = 0xC001_0114;
+const VM_HSAVE_PA: u32 = 0xC001_0117;
+
+// control area
+const INTERCEPTS_1: usize = 0x0C;
+const INTERCEPTS_2: usize = 0x10;
+const IO_MAP: usize = 0x40;
+const MSR_MAP: usize = 0x48;
+const ASID: usize = 0x58;
+const TLB_CONTROL: usize = 0x5C;
+const VIRTUAL_INTERRUPTS: usize = 0x60;
+const EXIT_CODE: usize = 0x70;
+const EXIT_INFO_1: usize = 0x78;
+const EXIT_INFO_2: usize = 0x80;
+const NESTED_PAGING: usize = 0x90;
+const NESTED_ROOT: usize = 0xB0;
+// state save area
+const GUEST_EFER: usize = 0x4D0;
+const CR0: usize = 0x558;
+const DR7: usize = 0x560;
+const DR6: usize = 0x568;
+const RFLAGS: usize = 0x570;
+const RIP: usize = 0x578;
+const RAX: usize = 0x5F8;
+const PAT: usize = 0x668;
+
+/// The registers that the VMCB does not hold, in the order `svm_enter` uses.
+#[derive(Default)]
+#[repr(C)]
+pub struct Registers {
+    pub rbx: u64,
+    pub rcx: u64,
+    pub rdx: u64,
+    pub rsi: u64,
+    pub rdi: u64,
+    pub rbp: u64,
+    pub r8_to_r15: [u64; 8],
+}
+
+// rdi: guest VMCB, rsi: page for the host's extra state, rdx: Registers
+global_asm!(
+    ".global svm_enter",
+    "svm_enter:",
+    "push rbx",
+    "push rbp",
+    "push r12",
+    "push r13",
+    "push r14",
+    "push r15",
+    "push rdx",
+    "push rsi",
+    "push rdi",
+    "mov rax, rdx",
+    "mov rbx, [rax]",
+    "mov rcx, [rax + 8]",
+    "mov rdx, [rax + 16]",
+    "mov rsi, [rax + 24]",
+    "mov rdi, [rax + 32]",
+    "mov rbp, [rax + 40]",
+    "mov r8, [rax + 48]",
+    "mov r9, [rax + 56]",
+    "mov r10, [rax + 64]",
+    "mov r11, [rax + 72]",
+    "mov r12, [rax + 80]",
+    "mov r13, [rax + 88]",
+    "mov r14, [rax + 96]",
+    "mov r15, [rax + 104]",
+    "mov rax, [rsp + 8]",
+    "vmsave rax",
+    "mov rax, [rsp]",
+    "vmload rax",
+    "vmrun rax",
+    "vmsave rax",
+    "mov rax, [rsp + 8]",
+    "vmload rax",
+    "mov rax, [rsp + 16]",
+    "mov [rax], rbx",
+    "mov [rax + 8], rcx",
+    "mov [rax + 16], rdx",
+    "mov [rax + 24], rsi",
+    "mov [rax + 32], rdi",
+    "mov [rax + 40], rbp",
+    "mov [rax + 48], r8",
+    "mov [rax + 56], r9",
+    "mov [rax + 64], r10",
+    "mov [rax + 72], r11",
+    "mov [rax + 80], r12",
+    "mov [rax + 88], r13",
+    "mov [rax + 96], r14",
+    "mov [rax + 104], r15",
+    "add rsp, 24",
+    "pop r15",
+    "pop r14",
+    "pop r13",
+    "pop r12",
+    "pop rbp",
+    "pop rbx",
+    "ret",
+);
+
+unsafe extern "sysv64" {
+    fn svm_enter(vmcb: u64, host: u64, registers: *mut Registers);
+}
+
+/// Can this CPU run guests the way `Machine` needs?
+pub fn available() -> Result<(), &'static str> {
+    let highest = __cpuid(0x8000_0000).eax;
+    if highest < 0x8000_000A || __cpuid(0x8000_0001).ecx >> 2 & 1 == 0 {
+        return Err("this CPU has no AMD-V");
+    }
+    if __cpuid(0x8000_000A).edx & 1 == 0 {
+        return Err("this CPU has AMD-V without nested paging");
+    }
+    if cpu::rdmsr(VM_CR) >> 4 & 1 != 0 {
+        return Err("AMD-V is switched off in the firmware settings");
+    }
+    Ok(())
+}
+
+pub struct Control {
+    vmcb: Block,
+    host_save: Block,  // VM_HSAVE_PA
+    host_extra: Block, // FS, GS, TR and system call registers of the host (vmsave)
+    _io_map: Block,
+    _msr_map: Block,
+}
+
+impl Control {
+    pub fn new(nested_root: u64) -> Result<Control, &'static str> {
+        let mut io_map = Block::new(3 * 4096)?;
+        let mut msr_map = Block::new(2 * 4096)?;
+        io_map.bytes().fill(0xFF); // every port leaves the guest
+        msr_map.bytes().fill(0xFF); // and every MSR
+        let mut vmcb = Block::new(4096)?;
+        // INTR, NMI, SMI, INIT, CPUID, HLT, INVLPGA, I/O, MSR, shutdown
+        let first = 0xF | 1 << 18 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
+        // VMRUN, VMMCALL, VMLOAD, VMSAVE, STGI, CLGI, SKINIT, MONITOR, MWAIT, XSETBV
+        let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
+        vmcb.write(INTERCEPTS_1, first);
+        vmcb.write(INTERCEPTS_2, second);
+        vmcb.write(IO_MAP, io_map.address());
+        vmcb.write(MSR_MAP, msr_map.address());
+        vmcb.write(ASID, 1u32);
+        vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24); // the host's interrupt flag rules physical interrupts
+        vmcb.write(NESTED_PAGING, 1u64);
+        vmcb.write(NESTED_ROOT, nested_root);
+        // real mode: segments ES, CS, SS, DS, FS, GS, then GDTR, LDTR, IDTR, TR (selector, attributes, limit)
+        for (index, attributes) in [0x93u16, 0x9B, 0x93, 0x93, 0x93, 0x93, 0, 0x82, 0, 0x8B].into_iter().enumerate() {
+            vmcb.write(0x400 + index * 16 + 2, attributes);
+            vmcb.write(0x400 + index * 16 + 4, 0xFFFFu32);
+        }
+        vmcb.write(GUEST_EFER, 0x1000u64); // SVME must stay set
+        vmcb.write(CR0, 0x10u64);
+        vmcb.write(DR6, 0xFFFF_0FF0u64);
+        vmcb.write(DR7, 0x400u64);
+        vmcb.write(RFLAGS, 2u64);
+        vmcb.write(PAT, 0x0007_0406_0007_0406u64);
+        Ok(Control {
+            vmcb,
+            host_save: Block::new(4096)?,
+            host_extra: Block::new(4096)?,
+            _io_map: io_map,
+            _msr_map: msr_map,
+        })
+    }
+
+    pub fn set_instruction(&mut self, rip: u64) {
+        self.vmcb.write(RIP, rip);
+    }
+
+    pub fn set_accumulator(&mut self, value: u32, bytes: u8) {
+        let old: u64 = self.vmcb.read(RAX);
+        let new = match bytes {
+            1 => old & !0xFF | (value & 0xFF) as u64,
+            2 => old & !0xFFFF | (value & 0xFFFF) as u64,
+            _ => value as u64,
+        };
+        self.vmcb.write(RAX, new);
+    }
+
+    /// Runs the guest until it leaves.
+    pub fn enter(&mut self, registers: &mut Registers) -> Exit {
+        self.vmcb.write(TLB_CONTROL, 1u8); // flush: the thread may come from another CPU
+        let enabled = cpu::interrupts_enabled();
+        cpu::cli(); // stay on this CPU
+        cpu::wrmsr(EFER, cpu::rdmsr(EFER) | 1 << 12);
+        cpu::wrmsr(VM_HSAVE_PA, self.host_save.address());
+        // With GIF clear and IF set, a host interrupt ends the guest and is taken after STGI.
+        unsafe {
+            asm!("clgi", "sti", options(nostack));
+            svm_enter(self.vmcb.address(), self.host_extra.address(), registers);
+            asm!("cli", "stgi", options(nostack));
+        }
+        if enabled {
+            cpu::sti();
+        }
+        self.exit()
+    }
+
+    fn exit(&mut self) -> Exit {
+        match self.vmcb.read::<u64>(EXIT_CODE) {
+            0x60 | 0x61 => Exit::Interrupted,
+            0x78 => Exit::Halt,
+            0x7B => {
+                let info: u64 = self.vmcb.read(EXIT_INFO_1);
+                let (port, bytes) = ((info >> 16) as u16, (info >> 4 & 7) as u8);
+                if info & 0xC != 0 {
+                    return Exit::Other(0x7B); // string and repeated forms are not served yet
+                }
+                let next: u64 = self.vmcb.read(EXIT_INFO_2);
+                self.set_instruction(next);
+                if info & 1 != 0 {
+                    return Exit::In { port, bytes };
+                }
+                let value = self.vmcb.read::<u64>(RAX) & (u64::MAX >> (64 - 8 * bytes.clamp(1, 4) as u32));
+                Exit::Out { port, value: value as u32, bytes }
+            }
+            code => Exit::Other(code),
+        }
+    }
+}
