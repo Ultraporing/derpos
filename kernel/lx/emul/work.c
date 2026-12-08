@@ -169,14 +169,6 @@ void delayed_work_timer_fn(struct timer_list *timer)
 {
 }
 
-void timer_init_key(struct timer_list *timer, void (*function)(struct timer_list *), unsigned int flags,
-		    const char *name, struct lock_class_key *key)
-{
-	timer->function = function;
-	timer->flags = flags;
-	timer->entry.pprev = NULL;
-}
-
 void lx_run(void)
 {
 	int i;
@@ -185,6 +177,7 @@ void lx_run(void)
 	for (i = 0; i < ARRAY_SIZE(handlers); i++)
 		if (handlers[i].handler)
 			handlers[i].handler(handlers[i].irq, handlers[i].data);
+	lx_timers_run();
 	lx_netdev_poll();
 	for (i = 0; i < ARRAY_SIZE(queue); i++) {
 		struct work_struct *work = queue[i].work;

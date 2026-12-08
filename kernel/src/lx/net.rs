@@ -15,15 +15,20 @@ pub struct Card {
 fn load() -> Result<Card, &'static str> {
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
-    let driver = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/e1000.ko")), &mut symbols)?;
+    let modules: [&[u8]; 2] =
+        [include_bytes!(concat!(env!("OUT_DIR"), "/e1000.ko")), include_bytes!(concat!(env!("OUT_DIR"), "/e1000e.ko"))];
     let code = CODE.lock();
-    // SAFETY: the module is part of the signed kernel image, and `init_module` takes nothing
-    let result = unsafe { driver.run("init_module") }?;
-    // a driver's code and data stay for good, even if it found no device
-    core::mem::forget((emulation, driver));
-    if result != 0 {
-        return Err("the driver did not start");
+    for file in modules {
+        // each driver against the emulation layer only: they share names such as init_module
+        let driver = Module::load(file, &mut symbols.clone())?;
+        // SAFETY: the module is part of the signed kernel image, and `init_module` takes nothing
+        if unsafe { driver.run("init_module") }? != 0 {
+            return Err("a driver did not start");
+        }
+        // a driver's code and data stay for good, even if it found no device
+        core::mem::forget(driver);
     }
+    core::mem::forget(emulation);
     let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the emulation layer is incomplete");
     // SAFETY: lx/derp.h declares these functions with these signatures
     let (start, mut card) = unsafe {

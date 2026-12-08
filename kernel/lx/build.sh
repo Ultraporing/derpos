@@ -33,7 +33,8 @@ for module in emul probe; do
     make -s LLVM=1 -j"$jobs" M="$work/$module" KBUILD_MODPOST_WARN=1 modules
 done
 make -s LLVM=1 -j"$jobs" M=drivers/net/ethernet/intel/e1000 KBUILD_MODPOST_WARN=1 modules
-cp "$work/emul/emul.ko" "$work/probe/probe.ko" drivers/net/ethernet/intel/e1000/e1000.ko "$out/"
+make -s LLVM=1 -j"$jobs" M=drivers/net/ethernet/intel/e1000e KBUILD_MODPOST_WARN=1 modules
+cp "$work/emul/emul.ko" "$work/probe/probe.ko" drivers/net/ethernet/intel/e1000/e1000.ko drivers/net/ethernet/intel/e1000e/e1000e.ko "$out/"
 for module in "$out"/*.ko; do
     llvm-strip --strip-debug "$module"
     llvm-nm -u "$module" | awk '{print $2}' >"${module%.ko}.undefined"

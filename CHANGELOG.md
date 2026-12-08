@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Linux drivers: `e1000e` runs too (many Intel onboard network chips; tested in QEMU).
 - Linux drivers: a `WARN_ON` in a driver is reported and does not stop the system.
 - Linux drivers, third step: the `e1000` network driver of Linux 6.18 runs unchanged and carries the network (feature `linux-drivers`; polled, one thread).
 - Linux drivers, second step: a PCI driver module built by Linux's own build system (6.18 LTS) is loaded unchanged, finds its device and reads its registers (`derptool lxbuild`, `lxmod`; feature `linux-drivers`).

@@ -134,6 +134,24 @@ static void format(struct line *line, const char *f, va_list args)
 	}
 }
 
+int snprintf(char *to, size_t room, const char *text, ...)
+{
+	struct line line;
+	va_list args;
+	size_t copied;
+
+	line.length = 0;
+	va_start(args, text);
+	format(&line, text, args);
+	va_end(args);
+	if (room) {
+		copied = line.length < room - 1 ? line.length : room - 1;
+		memcpy(to, line.text, copied);
+		to[copied] = 0;
+	}
+	return line.length;
+}
+
 int _printk(const char *text, ...)
 {
 	struct line line;
@@ -179,6 +197,7 @@ static void say(const char *who, const char *text, va_list args)
 SAYS(_dev_err, struct device, dev_driver_string(of))
 SAYS(_dev_warn, struct device, dev_driver_string(of))
 SAYS(_dev_info, struct device, dev_driver_string(of))
+SAYS(_dev_notice, struct device, dev_driver_string(of))
 SAYS(netdev_err, struct net_device, of->name)
 SAYS(netdev_warn, struct net_device, of->name)
 SAYS(netdev_info, struct net_device, of->name)

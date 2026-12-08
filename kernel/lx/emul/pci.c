@@ -17,6 +17,23 @@ static unsigned int index_of(const struct pci_dev *dev)
 	return container_of(dev, struct lx_pci, dev)->index;
 }
 
+// where the capability `id` is in configuration space, 0 if the device has none
+static u8 capability(unsigned int index, u8 id)
+{
+	unsigned int at, left = 48;
+
+	if (!(dk_pci_read(index, PCI_COMMAND) >> 16 & PCI_STATUS_CAP_LIST))
+		return 0;
+	for (at = dk_pci_read(index, PCI_CAPABILITY_LIST) & 0xfc; at >= 0x40 && left--;) {
+		u32 header = dk_pci_read(index, at);
+
+		if ((header & 0xff) == id)
+			return at;
+		at = header >> 8 & 0xfc;
+	}
+	return 0;
+}
+
 static void name_of(char *name, const struct dk_pci *found)
 {
 	static const char hex[] = "0123456789abcdef";
@@ -60,6 +77,8 @@ static struct lx_pci *new_device(unsigned int index, const struct dk_pci *found)
 	dev->class = found->class_code;
 	dev->revision = found->revision;
 	dev->devfn = found->devfn;
+	dev->pcie_cap = capability(index, PCI_CAP_ID_EXP);
+	dev->pm_cap = capability(index, PCI_CAP_ID_PM);
 	// a number the driver passes back to request_irq; DerpOS asks the handler itself
 	dev->irq = index + 1;
 	own->dma_mask = DMA_BIT_MASK(32);
@@ -196,6 +215,46 @@ int pci_request_selected_regions(struct pci_dev *dev, int bars, const char *name
 
 void pci_release_selected_regions(struct pci_dev *dev, int bars)
 {
+}
+
+int pci_write_config_word(const struct pci_dev *dev, int where, u16 value)
+{
+	unsigned int shift = 8 * (where & 2);
+	u32 old;
+
+	if (where < 0 || where > 254 || where & 1)
+		return PCIBIOS_BAD_REGISTER_NUMBER;
+	old = dk_pci_read(index_of(dev), where & ~3);
+	dk_pci_write(index_of(dev), where & ~3, (old & ~(0xffffU << shift)) | (u32)value << shift);
+	return 0;
+}
+
+int pcie_capability_read_word(struct pci_dev *dev, int position, u16 *value)
+{
+	*value = 0;
+	if (!dev->pcie_cap)
+		return PCIBIOS_FUNC_NOT_SUPPORTED;
+	return pci_read_config_word(dev, dev->pcie_cap + position, value);
+}
+
+int pcie_capability_write_word(struct pci_dev *dev, int position, u16 value)
+{
+	if (!dev->pcie_cap)
+		return PCIBIOS_FUNC_NOT_SUPPORTED;
+	return pci_write_config_word(dev, dev->pcie_cap + position, value);
+}
+
+int pcie_capability_clear_and_set_word_locked(struct pci_dev *dev, int position, u16 clear, u16 set)
+{
+	u16 value;
+	int error = pcie_capability_read_word(dev, position, &value);
+
+	return error ? error : pcie_capability_write_word(dev, position, (value & ~clear) | set);
+}
+
+void pci_clear_master(struct pci_dev *dev)
+{
+	command(dev, 0, PCI_COMMAND_MASTER);
 }
 
 // no power management: devices stay on
