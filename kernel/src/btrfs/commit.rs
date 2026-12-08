@@ -6,13 +6,10 @@ use super::*;
 use crate::crc32c::crc32c;
 
 const EXTENT_TREE: u64 = 2;
-const FREE_SPACE_TREE: u64 = 10;
 const BLOCK_GROUP_TREE: u64 = 11;
 const BLOCK_GROUP_ITEM: u8 = 192;
 const METADATA_ITEM: u8 = 169;
 const TREE_BLOCK_REF: u8 = 176;
-const FREE_SPACE_INFO: u8 = 198;
-const FREE_SPACE_EXTENT: u8 = 199;
 const SUPER_MIRRORS: [u64; 3] = [SUPER_OFFSET, 64 << 20, 256 << 30];
 
 impl Btrfs {
@@ -26,6 +23,8 @@ impl Btrfs {
         self.txn.events.clear();
         self.txn.free.clear();
         self.txn.groups.clear();
+        self.txn.sizes.clear();
+        self.txn.grown = 0;
         self.txn.generation = le64(&self.txn.superblock, 0x48)?.checked_add(1).ok_or(BAD)?;
         let tree = self.block_group_tree()?;
         let tree = self.root_of(tree)?;
@@ -38,32 +37,12 @@ impl Btrfs {
             self.txn.groups.push((chunk.start, end, 0));
             if le64(data, 16)? & 4 != 0 {
                 // metadata: new blocks come from here
-                for (start, length) in self.free_extents(chunk.start, end)? {
+                for (start, length) in self.free_space(chunk.start, end)?.extents {
                     self.txn.free.push((start, start + length));
                 }
             }
         }
         Ok(())
-    }
-
-    /// The free extents of a block group, as the free space tree has them now.
-    fn free_extents(&mut self, start: u64, end: u64) -> Result<Vec<(u64, u64)>> {
-        let tree = self.root_of(FREE_SPACE_TREE)?;
-        let items = self.search(tree, Key::new(start, 0, 0), Key::new(end - 1, u8::MAX, u64::MAX))?;
-        let mut out = Vec::new();
-        for (key, data) in items {
-            match key.kind {
-                FREE_SPACE_INFO if le32(&data, 4)? & 1 != 0 => {
-                    return Err("btrfs: free space kept as bitmaps is not supported yet");
-                }
-                FREE_SPACE_EXTENT if key.object.checked_add(key.offset).is_some_and(|e| e <= end) => {
-                    out.push((key.object, key.offset));
-                }
-                FREE_SPACE_INFO => {}
-                _ => return Err(BAD),
-            }
-        }
-        Ok(out)
     }
 
     /// Records one block in the extent tree and the free space tree.
@@ -94,50 +73,12 @@ impl Btrfs {
             .iter_mut()
             .find(|g| event.bytenr >= g.0 && event.bytenr < g.1)
             .ok_or("btrfs: a block outside every block group")?;
-        group.2 += if event.taken { size as i64 } else { -(size as i64) };
+        let change = if event.taken { size as i64 } else { -(size as i64) };
+        group.2 += change;
         let (start, end) = (group.0, group.1);
+        *self.txn.sizes.entry(event.owner).or_default() += change;
+        self.txn.grown += change;
         self.record_free(start, end, event.bytenr, size, event.taken)
-    }
-
-    fn record_free(&mut self, group: u64, end: u64, at: u64, size: u64, taken: bool) -> Result<()> {
-        let free = self.free_extents(group, end)?;
-        let (mut gone, mut new) = (Vec::new(), Vec::new());
-        if taken {
-            let &(start, length) = free
-                .iter()
-                .find(|&&(s, l)| s <= at && at + size <= s + l)
-                .ok_or("btrfs: the free space tree disagrees")?;
-            gone.push((start, length));
-            new.extend([(start, at - start), (at + size, start + length - at - size)].into_iter().filter(|p| p.1 != 0));
-        } else {
-            let mut merged = (at, size);
-            for &(start, length) in &free {
-                if start + length == at {
-                    merged = (start, length + merged.1);
-                    gone.push((start, length));
-                } else if start == at + size {
-                    merged.1 += length;
-                    gone.push((start, length));
-                }
-            }
-            new.push(merged);
-        }
-        let change = new.len() as i64 - gone.len() as i64;
-        for (start, length) in gone {
-            let key = Key::new(start, FREE_SPACE_EXTENT, length);
-            self.modify(FREE_SPACE_TREE, key, |items| remove(items, key).map(|_| ()))?;
-        }
-        for (start, length) in new {
-            let key = Key::new(start, FREE_SPACE_EXTENT, length);
-            self.modify(FREE_SPACE_TREE, key, |items| insert(items, key, Vec::new()))?;
-        }
-        let key = Key::new(group, FREE_SPACE_INFO, end - group);
-        self.modify(FREE_SPACE_TREE, key, |items| {
-            let data = item(items, key)?;
-            let count = (le32(data, 0)? as i64 + change) as u32;
-            data[0..4].copy_from_slice(&count.to_le_bytes());
-            Ok(())
-        })
     }
 
     /// Brings block group use and root items up to date. `true` if something had to be changed.
@@ -165,7 +106,8 @@ impl Btrfs {
                 self.search(self.root_tree, Key::new(tree.id, ROOT_ITEM, 0), Key::new(tree.id, ROOT_ITEM, u64::MAX))?;
             let (key, data) = found.last().ok_or(BAD)?;
             let (key, level) = (*key, self.txn.dirty[&tree.bytenr][100]);
-            if le64(data, 176)? == tree.bytenr && le64(data, 160)? == self.txn.generation {
+            let grown = self.txn.sizes.get(&tree.id).copied().unwrap_or(0);
+            if grown == 0 && le64(data, 176)? == tree.bytenr && le64(data, 160)? == self.txn.generation {
                 continue;
             }
             let generation = self.txn.generation;
@@ -174,12 +116,15 @@ impl Btrfs {
                 if data.len() < 247 {
                     return Err("btrfs: old kind of root item");
                 }
+                let used = le64(data, 192)?.checked_add_signed(grown).ok_or(BAD)?;
+                data[192..200].copy_from_slice(&used.to_le_bytes());
                 data[160..168].copy_from_slice(&generation.to_le_bytes());
                 data[176..184].copy_from_slice(&tree.bytenr.to_le_bytes());
                 data[238] = level;
                 data[239..247].copy_from_slice(&generation.to_le_bytes());
                 Ok(())
             })?;
+            self.txn.sizes.remove(&tree.id);
             return Ok(true);
         }
         Ok(false)
@@ -219,6 +164,8 @@ impl Btrfs {
         superblock[0x48..0x50].copy_from_slice(&self.txn.generation.to_le_bytes());
         superblock[0x50..0x58].copy_from_slice(&self.root_tree.bytenr.to_le_bytes());
         superblock[0xC6] = root_level;
+        let used = le64(superblock, 0x78)?.checked_add_signed(self.txn.grown).ok_or(BAD)?;
+        superblock[0x78..0x80].copy_from_slice(&used.to_le_bytes());
         for at in SUPER_MIRRORS {
             if at + 4096 > size {
                 break;

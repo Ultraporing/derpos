@@ -7,7 +7,9 @@
 use crate::block::Result;
 mod commit;
 mod file;
+mod freespace;
 mod mount;
+mod split;
 mod tree;
 mod txn;
 mod write;
@@ -105,6 +107,10 @@ struct Transaction {
     free: Vec<(u64, u64)>,
     /// Block groups: start, end, bytes taken (or freed) and not yet recorded.
     groups: Vec<(u64, u64, i64)>,
+    /// Bytes each tree grew or shrank by, not yet in its root item.
+    sizes: BTreeMap<u64, i64>,
+    /// Bytes the whole volume grew or shrank by, for the superblock.
+    grown: i64,
 }
 
 /// A file or folder: the tree (subvolume) it lives in and its inode number.

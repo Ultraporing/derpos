@@ -1,5 +1,5 @@
 //! Changing trees in memory: copy on write down to a leaf, and rebuilding a leaf from its items. Nothing reaches the
-//! disk before `commit`. Leaves are neither split nor merged yet: a change that needs it is refused.
+//! disk before `commit`. Full blocks are split and empty ones dropped (`split`); half-empty ones are not merged.
 
 use super::*;
 
@@ -13,11 +13,11 @@ pub(super) struct Event {
     pub owner: u64,
 }
 
-fn put64(block: &mut [u8], at: usize, value: u64) {
+pub(super) fn put64(block: &mut [u8], at: usize, value: u64) {
     block[at..at + 8].copy_from_slice(&value.to_le_bytes());
 }
 
-fn put_key(block: &mut [u8], at: usize, key: Key) {
+pub(super) fn put_key(block: &mut [u8], at: usize, key: Key) {
     put64(block, at, key.object);
     block[at + 8] = key.kind;
     put64(block, at + 9, key.offset);
@@ -38,10 +38,10 @@ pub(super) fn leaf_items(block: &[u8]) -> Result<Items> {
         .collect()
 }
 
-fn fill_leaf(block: &mut [u8], items: &Items) -> Result<()> {
+pub(super) fn fill_leaf(block: &mut [u8], items: &Items) -> Result<()> {
     let needed: usize = items.iter().map(|(_, data)| 25 + data.len()).sum();
     if HEADER + needed > block.len() {
-        return Err("btrfs: a leaf is full (splitting is not supported yet)");
+        return Err("btrfs: a leaf overflows");
     }
     block[HEADER..].fill(0);
     let mut end = block.len() - HEADER;
@@ -72,7 +72,7 @@ impl Btrfs {
         Ok(found)
     }
 
-    fn set_root(&mut self, tree: u64, bytenr: u64) {
+    pub(super) fn set_root(&mut self, tree: u64, bytenr: u64) {
         if tree == 1 {
             self.root_tree.bytenr = bytenr;
         } else if let Some(t) = self.trees.iter_mut().find(|t| t.id == tree) {
@@ -81,7 +81,7 @@ impl Btrfs {
     }
 
     /// A free metadata block. What this transaction frees is not handed out again before it is committed.
-    fn take_block(&mut self) -> Result<u64> {
+    pub(super) fn take_block(&mut self) -> Result<u64> {
         let size = self.node_size as u64;
         for range in &mut self.txn.free {
             let start = range.0.next_multiple_of(size);
@@ -141,13 +141,8 @@ impl Btrfs {
             path.push((at, slot));
             at = new;
         }
-        let leaf = self.txn.dirty.get_mut(&at).ok_or(BAD)?;
-        let mut items = leaf_items(leaf)?;
+        let mut items = leaf_items(self.txn.dirty.get(&at).ok_or(BAD)?)?;
         change(&mut items)?;
-        if items.is_empty() && !path.is_empty() {
-            return Err("btrfs: a leaf would become empty (merging is not supported yet)");
-        }
-        fill_leaf(leaf, &items)?;
         // the keys in the nodes above name the first item below them
         if let Some(&(first, _)) = items.first() {
             for &(node, slot) in path.iter().rev() {
@@ -157,7 +152,7 @@ impl Btrfs {
                 }
             }
         }
-        Ok(())
+        self.store_leaf(tree, &path, at, items)
     }
 }
 
