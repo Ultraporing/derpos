@@ -15,10 +15,11 @@ fn build() -> Result<(), String> {
     let dir = root.join(".scratch").join("lxbuild");
     let out = dir.join("out");
     // no modules of an earlier build: after a failure the kernel build must not take them
-    if out.exists() {
-        fs::remove_dir_all(&out).map_err(|e| e.to_string())?;
-    }
+    // (the files only: a shell may stand in the folder)
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(&out).map_err(|e| e.to_string())? {
+        fs::remove_file(entry.map_err(|e| e.to_string())?.path()).map_err(|e| e.to_string())?;
+    }
     let (work, xfer) = (dir.join("work.img"), dir.join("xfer.img"));
     let new = !work.exists();
     if new {

@@ -31,3 +31,4 @@ int lx_net_link(void);
 
 // Between the files of the emulation layer.
 void lx_netdev_poll(void);
+void lx_timers_run(void);

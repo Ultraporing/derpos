@@ -19,7 +19,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | ACPI (tables, CPUs, power off, reset) | done |
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
-| Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | `e1000` of Linux 6.18 runs unchanged, polled (QEMU only); next: interrupts, more drivers (`igc`) |
+| Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | `e1000` and `e1000e` of Linux 6.18 run unchanged, polled (QEMU only); next: interrupts, more drivers (`igc`) |
 | User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control) |
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |

@@ -27,8 +27,9 @@ Linux drops one of the lines.
 
 ## State
 
-The network driver `e1000` of Linux runs unchanged and carries DerpOS's network (DHCP, ping, TCP: the whole
-regression suite passes with it, in QEMU). In a kernel built with the feature it takes the card before DerpOS's own
+The network drivers `e1000` and `e1000e` of Linux run unchanged and carry DerpOS's network (`e1000`: the whole
+regression suite passes with it; `e1000e`, the family of many Intel onboard chips: DHCP and ping; both in QEMU only).
+In a kernel built with the feature they take the card before DerpOS's own
 driver does.
 
 **The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
