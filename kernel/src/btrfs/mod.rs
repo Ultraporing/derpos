@@ -7,6 +7,7 @@
 use crate::block::Result;
 mod commit;
 mod file;
+mod freespace;
 mod mount;
 mod tree;
 mod txn;

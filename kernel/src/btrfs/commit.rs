@@ -6,13 +6,10 @@ use super::*;
 use crate::crc32c::crc32c;
 
 const EXTENT_TREE: u64 = 2;
-const FREE_SPACE_TREE: u64 = 10;
 const BLOCK_GROUP_TREE: u64 = 11;
 const BLOCK_GROUP_ITEM: u8 = 192;
 const METADATA_ITEM: u8 = 169;
 const TREE_BLOCK_REF: u8 = 176;
-const FREE_SPACE_INFO: u8 = 198;
-const FREE_SPACE_EXTENT: u8 = 199;
 const SUPER_MIRRORS: [u64; 3] = [SUPER_OFFSET, 64 << 20, 256 << 30];
 
 impl Btrfs {
@@ -38,32 +35,12 @@ impl Btrfs {
             self.txn.groups.push((chunk.start, end, 0));
             if le64(data, 16)? & 4 != 0 {
                 // metadata: new blocks come from here
-                for (start, length) in self.free_extents(chunk.start, end)? {
+                for (start, length) in self.free_space(chunk.start, end)?.extents {
                     self.txn.free.push((start, start + length));
                 }
             }
         }
         Ok(())
-    }
-
-    /// The free extents of a block group, as the free space tree has them now.
-    fn free_extents(&mut self, start: u64, end: u64) -> Result<Vec<(u64, u64)>> {
-        let tree = self.root_of(FREE_SPACE_TREE)?;
-        let items = self.search(tree, Key::new(start, 0, 0), Key::new(end - 1, u8::MAX, u64::MAX))?;
-        let mut out = Vec::new();
-        for (key, data) in items {
-            match key.kind {
-                FREE_SPACE_INFO if le32(&data, 4)? & 1 != 0 => {
-                    return Err("btrfs: free space kept as bitmaps is not supported yet");
-                }
-                FREE_SPACE_EXTENT if key.object.checked_add(key.offset).is_some_and(|e| e <= end) => {
-                    out.push((key.object, key.offset));
-                }
-                FREE_SPACE_INFO => {}
-                _ => return Err(BAD),
-            }
-        }
-        Ok(out)
     }
 
     /// Records one block in the extent tree and the free space tree.
@@ -97,47 +74,6 @@ impl Btrfs {
         group.2 += if event.taken { size as i64 } else { -(size as i64) };
         let (start, end) = (group.0, group.1);
         self.record_free(start, end, event.bytenr, size, event.taken)
-    }
-
-    fn record_free(&mut self, group: u64, end: u64, at: u64, size: u64, taken: bool) -> Result<()> {
-        let free = self.free_extents(group, end)?;
-        let (mut gone, mut new) = (Vec::new(), Vec::new());
-        if taken {
-            let &(start, length) = free
-                .iter()
-                .find(|&&(s, l)| s <= at && at + size <= s + l)
-                .ok_or("btrfs: the free space tree disagrees")?;
-            gone.push((start, length));
-            new.extend([(start, at - start), (at + size, start + length - at - size)].into_iter().filter(|p| p.1 != 0));
-        } else {
-            let mut merged = (at, size);
-            for &(start, length) in &free {
-                if start + length == at {
-                    merged = (start, length + merged.1);
-                    gone.push((start, length));
-                } else if start == at + size {
-                    merged.1 += length;
-                    gone.push((start, length));
-                }
-            }
-            new.push(merged);
-        }
-        let change = new.len() as i64 - gone.len() as i64;
-        for (start, length) in gone {
-            let key = Key::new(start, FREE_SPACE_EXTENT, length);
-            self.modify(FREE_SPACE_TREE, key, |items| remove(items, key).map(|_| ()))?;
-        }
-        for (start, length) in new {
-            let key = Key::new(start, FREE_SPACE_EXTENT, length);
-            self.modify(FREE_SPACE_TREE, key, |items| insert(items, key, Vec::new()))?;
-        }
-        let key = Key::new(group, FREE_SPACE_INFO, end - group);
-        self.modify(FREE_SPACE_TREE, key, |items| {
-            let data = item(items, key)?;
-            let count = (le32(data, 0)? as i64 + change) as u32;
-            data[0..4].copy_from_slice(&count.to_le_bytes());
-            Ok(())
-        })
     }
 
     /// Brings block group use and root items up to date. `true` if something had to be changed.
