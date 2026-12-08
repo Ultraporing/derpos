@@ -327,6 +327,7 @@ jobs:
           "$DT" mbrwrap fs.img disk.img
           "$DT" drive --work "$RUNNER_TEMP/btrfs-read/boot" --disk disk.img             "cmd:mount d0p1" "expect:(btrfs) read-only" "cmd:sha256 /zstd_text.txt" "expect:$zt" "cmd:sha256 /zstd_small.txt" "expect:$zs" "cmd:sha256 /lzo_text.txt" "expect:$lt" "cmd:sha256 /lzo_small.txt" "expect:$ls" 'cmd:ls /' 'expect:frag_a.bin' 'expect:sub'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /text.txt" "expect:$text" "cmd:sha256 /frag_a.bin" "expect:$fa"             "cmd:sha256 /sub/inside.txt" "expect:$inside"             'cmd:ls /many | wc -l' 'expect:2000' 'cmd:umount'
           # writing: new content for a small file, then btrfs check and Linux must agree
+          btrfs inspect-internal dump-tree -t 5 fs.img | grep -A3 'key (257 EXTENT_DATA'
           "$DT" drive --work "$RUNNER_TEMP/btrfs-read/write" --disk disk.img 'cmd:mount d0p1 -w' 'expect:(btrfs) read-write' 'cmd:echo written by DerpOS > small.txt' 'cmd:echo again > sub/inside.txt' 'cmd:umount'
           dd if=write/disk.img of=written.img bs=1M skip=1 status=none
           btrfs check --readonly written.img || exit 1

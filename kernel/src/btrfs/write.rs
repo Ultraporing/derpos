@@ -69,7 +69,8 @@ impl Btrfs {
         let tree = self.tree(node.tree)?;
         let extents = Key::new(node.ino, EXTENT_DATA, 0);
         let extents = self.search(tree, extents, Key::new(node.ino, EXTENT_DATA, u64::MAX))?;
-        let inline = |e: &[u8]| e.len() >= 21 && e[20] == 0 && e[16..20] == [0; 4];
+        // an inline extent, compressed or not (byte 16), is replaced as a whole; no encryption or other encoding
+        let inline = |e: &[u8]| e.len() >= 21 && e[20] == 0 && e[17..20] == [0; 3];
         match extents.as_slice() {
             [] => {}
             [(key, e)] if key.offset == 0 && inline(e) => {}
