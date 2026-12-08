@@ -23,6 +23,8 @@ impl Btrfs {
         self.txn.events.clear();
         self.txn.free.clear();
         self.txn.groups.clear();
+        self.txn.sizes.clear();
+        self.txn.grown = 0;
         self.txn.generation = le64(&self.txn.superblock, 0x48)?.checked_add(1).ok_or(BAD)?;
         let tree = self.block_group_tree()?;
         let tree = self.root_of(tree)?;
@@ -71,8 +73,11 @@ impl Btrfs {
             .iter_mut()
             .find(|g| event.bytenr >= g.0 && event.bytenr < g.1)
             .ok_or("btrfs: a block outside every block group")?;
-        group.2 += if event.taken { size as i64 } else { -(size as i64) };
+        let change = if event.taken { size as i64 } else { -(size as i64) };
+        group.2 += change;
         let (start, end) = (group.0, group.1);
+        *self.txn.sizes.entry(event.owner).or_default() += change;
+        self.txn.grown += change;
         self.record_free(start, end, event.bytenr, size, event.taken)
     }
 
@@ -101,7 +106,8 @@ impl Btrfs {
                 self.search(self.root_tree, Key::new(tree.id, ROOT_ITEM, 0), Key::new(tree.id, ROOT_ITEM, u64::MAX))?;
             let (key, data) = found.last().ok_or(BAD)?;
             let (key, level) = (*key, self.txn.dirty[&tree.bytenr][100]);
-            if le64(data, 176)? == tree.bytenr && le64(data, 160)? == self.txn.generation {
+            let grown = self.txn.sizes.get(&tree.id).copied().unwrap_or(0);
+            if grown == 0 && le64(data, 176)? == tree.bytenr && le64(data, 160)? == self.txn.generation {
                 continue;
             }
             let generation = self.txn.generation;
@@ -110,12 +116,15 @@ impl Btrfs {
                 if data.len() < 247 {
                     return Err("btrfs: old kind of root item");
                 }
+                let used = le64(data, 192)?.checked_add_signed(grown).ok_or(BAD)?;
+                data[192..200].copy_from_slice(&used.to_le_bytes());
                 data[160..168].copy_from_slice(&generation.to_le_bytes());
                 data[176..184].copy_from_slice(&tree.bytenr.to_le_bytes());
                 data[238] = level;
                 data[239..247].copy_from_slice(&generation.to_le_bytes());
                 Ok(())
             })?;
+            self.txn.sizes.remove(&tree.id);
             return Ok(true);
         }
         Ok(false)
@@ -155,6 +164,8 @@ impl Btrfs {
         superblock[0x48..0x50].copy_from_slice(&self.txn.generation.to_le_bytes());
         superblock[0x50..0x58].copy_from_slice(&self.root_tree.bytenr.to_le_bytes());
         superblock[0xC6] = root_level;
+        let used = le64(superblock, 0x78)?.checked_add_signed(self.txn.grown).ok_or(BAD)?;
+        superblock[0x78..0x80].copy_from_slice(&used.to_le_bytes());
         for at in SUPER_MIRRORS {
             if at + 4096 > size {
                 break;
