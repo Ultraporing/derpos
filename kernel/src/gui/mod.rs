@@ -227,9 +227,29 @@ impl Desktop<'_> {
             .collect()
     }
 
+    /// After the picture was turned: a canvas of the new shape, with the windows and the pointer brought inside.
+    fn new_canvas(&mut self) {
+        let Some((fb, width, height, stride, bgr)) = console::framebuffer() else { return };
+        // SAFETY: the console's framebuffer, as when the desktop started
+        self.canvas = unsafe { Canvas::new(fb, width, height, stride, bgr) };
+        let (width, height) = (self.canvas.width, self.canvas.height);
+        for window in &mut self.windows {
+            let f = &mut window.frame;
+            f.w = f.w.min(width);
+            f.h = f.h.min(height - TASKBAR);
+            f.x = f.x.clamp(0, width - f.w);
+            f.y = f.y.clamp(0, height - TASKBAR - f.h);
+        }
+        self.x = self.x.min(width - 1);
+        self.y = self.y.min(height - 1);
+        self.device = (self.x, self.y);
+        trace::line(&alloc::format!("gui: screen {width}x{height}"));
+    }
+
     fn run(&mut self) {
         let (mut second, mut last_input) = (u64::MAX, 0);
         let mut last_render = 0;
+        let mut turned = screen::generation();
         // leaving waits for the running command
         while !self.quit || self.running {
             let mut input = false;
@@ -249,6 +269,11 @@ impl Desktop<'_> {
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
+            screen::expire();
+            let rotated = core::mem::replace(&mut turned, screen::generation()) != screen::generation();
+            if rotated {
+                self.new_canvas();
+            }
             if !self.running {
                 // programs in the background ask for files; no command uses them now
                 shell::serve_background(unsafe { &mut *self.files });
@@ -260,6 +285,7 @@ impl Desktop<'_> {
             }
             // output of a running command redraws at most 20 times a second
             let redraw = input
+                || rotated
                 || finished
                 || native_changed
                 || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
@@ -290,6 +316,8 @@ pub fn set_trace(on: bool) {
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
+
+use crate::screen;
 
 /// Runs the desktop until Ctrl+Alt+Q or the menu's "Text mode".
 pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {

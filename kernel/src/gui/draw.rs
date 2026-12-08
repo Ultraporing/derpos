@@ -57,14 +57,17 @@ const CURSOR: [&[u8]; 19] = [
 ];
 
 impl Canvas {
-    /// `fb` must point to `stride * height` pixels of video memory.
+    /// `fb` must point to `stride * height` pixels of video memory. The canvas is upright: its size is the screen's,
+    /// swapped when the picture is turned by a quarter and smaller when zoomed.
     pub unsafe fn new(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) -> Canvas {
+        let mode = crate::screen::mode();
+        let (w, h) = mode.picture(width, height);
         Canvas {
-            width: width as i32,
-            height: height as i32,
-            back: alloc::vec![0; width * height],
+            width: w as i32,
+            height: h as i32,
+            back: alloc::vec![0; w * h],
             // SAFETY: the caller's promise about `fb`
-            screen: unsafe { Presenter::new(fb, width, height, stride, bgr) },
+            screen: unsafe { Presenter::new(fb, width, height, stride, bgr, mode) },
         }
     }
 

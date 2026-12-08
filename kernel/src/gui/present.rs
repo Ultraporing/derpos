@@ -15,6 +15,7 @@ struct Screen {
     height: usize,
     stride: usize,
     bgr: bool,
+    mode: crate::screen::Mode,
 }
 
 // the render thread is the only user of the pointer
@@ -33,13 +34,21 @@ pub struct Presenter {
 
 impl Presenter {
     /// `fb` must point to `stride * height` pixels of video memory.
-    pub unsafe fn new(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) -> Presenter {
+    pub unsafe fn new(
+        fb: *mut u32,
+        width: usize,
+        height: usize,
+        stride: usize,
+        bgr: bool,
+        mode: crate::screen::Mode,
+    ) -> Presenter {
+        let (w, h) = mode.picture(width, height);
         let shared = Arc::new(Shared {
-            next: Mutex::new(alloc::vec![0; width * height]),
+            next: Mutex::new(alloc::vec![0; w * h]),
             fresh: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
-        let screen = Screen { fb, width, height, stride, bgr };
+        let screen = Screen { fb, width, height, stride, bgr, mode };
         let theirs = shared.clone();
         let thread = task::spawn(move || run(screen, &theirs));
         Presenter { shared, thread }
@@ -67,15 +76,24 @@ impl Drop for Presenter {
 
 fn run(screen: Screen, shared: &Shared) {
     let pixels = screen.width * screen.height;
-    let mut work = alloc::vec![0; pixels];
+    let plain = screen.mode == crate::screen::Mode::PLAIN;
+    let (w, h) = screen.mode.picture(screen.width, screen.height);
+    let mut work = alloc::vec![0; w * h];
     let mut front = alloc::vec![u32::MAX; pixels]; // no color: the first frame writes all
+    // a turned or zoomed picture is first laid out as the screen wants it, then compared and copied like any other
+    let mut turned = alloc::vec![0; if plain { 0 } else { pixels }];
     let key = shared as *const Shared as usize;
     loop {
         // read before the frame, so that a frame handed over just before the stop is still shown
         let stop = shared.stop.load(Ordering::Acquire);
         if shared.fresh.swap(false, Ordering::AcqRel) {
             core::mem::swap(&mut *shared.next.lock(), &mut work);
-            screen.copy(&work, &mut front);
+            if plain {
+                screen.copy(&work, &mut front);
+            } else {
+                screen.lay_out(&work, &mut turned);
+                screen.copy(&turned, &mut front);
+            }
         } else if stop {
             return;
         } else {
@@ -85,6 +103,16 @@ fn run(screen: Screen, shared: &Shared) {
 }
 
 impl Screen {
+    fn lay_out(&self, picture: &[u32], out: &mut [u32]) {
+        let row = self.mode.picture(self.width, self.height).0;
+        for (py, line) in out.chunks_exact_mut(self.width).enumerate() {
+            for (px, pixel) in line.iter_mut().enumerate() {
+                let (x, y) = self.mode.source(px, py, self.width, self.height);
+                *pixel = picture[y * row + x];
+            }
+        }
+    }
+
     /// Writes what differs from `front`, each changed stretch of a row in one go.
     fn copy(&self, frame: &[u32], front: &mut [u32]) {
         let rows = frame.chunks_exact(self.width).zip(front.chunks_exact_mut(self.width));

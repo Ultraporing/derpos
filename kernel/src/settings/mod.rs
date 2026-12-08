@@ -80,6 +80,8 @@ pub struct Settings {
     pub dst_auto: bool,
     /// The volume the shell mounts when it starts, as `mount` takes it (`d1p1` or `d1p1 -w`); empty: none.
     pub mount: String,
+    /// Rotation and zoom of the picture on the screen.
+    pub display: crate::screen::Mode,
 }
 
 impl Default for Settings {
@@ -104,6 +106,7 @@ impl Default for Settings {
             auto_zone: false,
             dst_auto: true,
             mount: String::new(),
+            display: crate::screen::Mode::PLAIN,
         }
     }
 }
@@ -136,6 +139,7 @@ impl Settings {
         clock::local::set_zone(self.zone);
         clock::local::set_rtc_local(self.rtc_local);
         clock::local::set_dst_auto(self.dst_auto);
+        crate::screen::set(self.display);
     }
 }
 

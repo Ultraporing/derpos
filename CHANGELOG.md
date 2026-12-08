@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Settings has a Display page: rotate the picture (upright monitors) and zoom it, with "Keep" or an automatic return after 15 seconds. Also `settings set rotation 90` and `settings set zoom 150`. Done in software; resolution, refresh rate and several monitors are still missing.
 - btrfs can be written, as a first step: `mount <volume> -w` and new content for an existing file up to 2 KiB (copy on write with block splits, free space tree including bitmaps, all metadata copies, superblock mirrors). Subvolumes with snapshots, quotas and unknown features are refused.
 - btrfs: tree blocks and the superblock are checked against their crc32c, a bad block is taken from its second copy (DUP). First step towards writing.
 - First virtual machine: `vmtest` runs a real mode guest under AMD-V with nested paging (`kernel/src/vm`).

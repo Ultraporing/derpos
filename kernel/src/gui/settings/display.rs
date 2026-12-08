@@ -1,0 +1,124 @@
+//! Display: rotation and zoom of the picture. "Apply" changes it on trial; without "Keep" it goes back by itself,
+//! so that a choice that cannot be used does no harm.
+
+use super::super::draw::{BLACK, Canvas, Rect};
+use super::super::trace;
+use super::super::widgets::{Button, Ev, RadioGroup, Ui, Widget};
+use super::{Env, Page};
+use crate::{console, screen, settings};
+use alloc::format;
+use alloc::vec::Vec;
+
+const ROTATIONS: [&str; 4] = ["Normal", "90 degrees right", "Upside down", "90 degrees left"];
+const ROW: i32 = 22;
+
+pub struct Display {
+    area: Rect,
+    rotation: RadioGroup,
+    zoom: RadioGroup,
+    zooms: Vec<u16>,
+    apply: Button,
+    keep: Button,
+    revert: Button,
+    seen: u32,
+}
+
+impl Display {
+    pub fn new() -> Display {
+        let zooms: Vec<u16> = screen::zooms().collect();
+        let names: Vec<_> = zooms.iter().map(|z| format!("{z} %")).collect();
+        let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+        let mut page = Display {
+            area: Rect::new(0, 0, 0, 0),
+            rotation: RadioGroup::new(&ROTATIONS),
+            zoom: RadioGroup::new(&names),
+            zooms,
+            apply: Button::new("Apply"),
+            keep: Button::new("Keep"),
+            revert: Button::new("Revert"),
+            seen: 0,
+        };
+        page.sync();
+        page
+    }
+
+    fn chosen(&self) -> screen::Mode {
+        let zoom = self.zooms.get(self.zoom.selected).copied().unwrap_or(100);
+        screen::Mode { turns: self.rotation.selected as u8, zoom }
+    }
+
+    fn buttons(&mut self) {
+        let trial = screen::seconds_left().is_some();
+        self.apply.enabled = !trial && self.chosen() != screen::mode();
+        self.keep.enabled = trial;
+        self.revert.enabled = trial;
+    }
+}
+
+impl Page for Display {
+    fn layout(&mut self, area: Rect) {
+        self.area = area;
+        self.rotation.rect = Rect::new(area.x + 8, area.y + 78, 200, ROW * 4);
+        self.zoom.rect = Rect::new(area.x + 224, area.y + 78, 100, ROW * self.zooms.len() as i32);
+        let y = area.y + 78 + ROW * 5 + 36;
+        self.apply.rect = Rect::new(area.x + 8, y, 90, 26);
+        self.keep.rect = Rect::new(area.x + 106, y, 90, 26);
+        self.revert.rect = Rect::new(area.x + 204, y, 90, 26);
+    }
+
+    fn widgets(&mut self) -> Vec<&mut dyn Widget> {
+        alloc::vec![&mut self.rotation, &mut self.zoom, &mut self.apply, &mut self.keep, &mut self.revert]
+    }
+
+    fn event(&mut self, index: usize, _ev: Ev, env: &mut Env) {
+        match index {
+            2 if self.apply.enabled => {
+                screen::try_out(self.chosen());
+                trace::line("gui: display on trial");
+            }
+            3 if self.keep.enabled => {
+                screen::keep();
+                settings::update(|s| s.display = screen::mode());
+                env.changed();
+                trace::line("gui: display kept");
+            }
+            4 if self.revert.enabled => screen::revert(),
+            _ => {}
+        }
+        self.buttons();
+    }
+
+    fn sync(&mut self) {
+        let mode = screen::mode();
+        self.rotation.selected = mode.turns as usize;
+        self.zoom.selected = self.zooms.iter().position(|&z| z == mode.zoom).unwrap_or(0);
+        self.seen = screen::generation();
+        self.buttons();
+    }
+
+    fn tick(&mut self, _env: &mut Env) {
+        if self.seen != screen::generation() {
+            self.sync();
+        }
+        self.buttons();
+    }
+
+    fn paint(&self, c: &mut Canvas, _ui: &Ui) {
+        let a = self.area;
+        c.label(a.x, a.y + 2, "Display", 24, 0x1C3F94);
+        if let Some((_, width, height, ..)) = console::framebuffer() {
+            c.label(a.x + 8, a.y + 30, &format!("Screen: {width} x {height}"), 40, BLACK);
+        }
+        c.label(a.x + 8, a.y + 58, "Rotation", 20, 0x404040);
+        c.label(a.x + 224, a.y + 58, "Zoom", 10, 0x404040);
+        if let Some(seconds) = screen::seconds_left() {
+            let text = format!("Keep this? Going back in {seconds} s");
+            c.label(a.x + 8, a.y + 78 + ROW * 5 + 10, &text, 40, 0xA02000);
+        }
+    }
+
+    fn reset(&mut self, env: &mut Env) {
+        settings::update(|s| s.display = screen::Mode::PLAIN);
+        env.changed();
+    }
+}
