@@ -32,6 +32,7 @@ jobs:
         run: |
           rustup target add x86_64-unknown-uefi
           cargo build --release
+          cargo build --release --features readonly --target-dir target/readonly
       - name: The test program also runs on Linux
         working-directory: user
         run: |
@@ -64,6 +65,7 @@ jobs:
         run: |
           mkdir stage
           cp --parents tools/derptool/target/release/derptool kernel/target/x86_64-unknown-uefi/release/derpos.efi \
+            kernel/target/readonly/x86_64-unknown-uefi/release/derpos.efi \
             user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std \
             user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe stage/
           find stage -type f
@@ -337,6 +339,18 @@ jobs:
           sudo umount mnt
           btrfs check --readonly written.img
           cd "$RUNNER_TEMP" && rm -rf btrfs-read
+      - name: The readonly build leaves disks unchanged
+        run: |
+          mkdir -p "$RUNNER_TEMP/readonly" && cd "$RUNNER_TEMP/readonly"
+          mkdir files && echo old > files/f.txt
+          truncate -s 64M ext4.img && mkfs.ext4 -q -d files ext4.img
+          truncate -s 256M btrfs.img && mkfs.btrfs -q --rootdir files btrfs.img
+          for fs in ext4 btrfs; do
+            "$DT" mbrwrap $fs.img $fs.disk
+            "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/readonly/x86_64-unknown-uefi/release/derpos.efi" --work "$PWD/$fs" --disk $fs.disk 'cmd:mount d0p1 -w' 'cmd:echo new > f.txt' 'cmd:rm f.txt' 'cmd:mkdir x' 'cmd:umount' | tee $fs.log
+            grep -q 'does not write' $fs.log
+            cmp $fs.disk $fs/disk.img
+          done
       - name: Write to ext4 (4 KiB and 1 KiB blocks, e2fsck checks)
         run: |
           for bs in 4096 1024; do
