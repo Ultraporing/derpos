@@ -228,6 +228,13 @@ impl Module {
                 memory[place..place + length].copy_from_slice(&word.to_le_bytes()[..length]);
             }
         }
+        for (s, place) in sections.iter().zip(&places) {
+            if let Some(at) = place
+                && file.get(names_at.saturating_add(s.name as usize)..).is_some_and(|n| n.starts_with(b"__bug_table "))
+            {
+                super::warn::add(&memory[*at..*at + s.size], base + *at as u64);
+            }
+        }
         for (name, address) in &names {
             symbols.entry(name.clone()).or_insert(*address);
         }

@@ -41,7 +41,8 @@ Limits so far:
   drivers are polled. MSI is next; the pin interrupt would need ACPI routing.
 - Jumbo frames, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
   module parameters and power management do nothing.
-- `WARN_ON` and `BUG_ON` end in an invalid instruction that DerpOS reports as a crash.
+- `WARN_ON` is reported with its source line and the driver goes on; `BUG_ON` stops the system, as it would in
+  Linux's own panic.
 - One network device.
 
 A driver that imports something missing is refused with the name of the symbol. To add a driver, build it in
