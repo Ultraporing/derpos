@@ -165,6 +165,14 @@ impl FileSystem for Btrfs {
         self.overwrite(path, data)
     }
 
+    fn mkdir(&mut self, _path: &str) -> Result<()> {
+        Err(self.not_yet("btrfs: creating folders is not supported yet"))
+    }
+
+    fn remove(&mut self, _path: &str) -> Result<()> {
+        Err(self.not_yet("btrfs: removing is not supported yet"))
+    }
+
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         let node = self.lookup(path)?;
         let inode = self.inode(node)?;

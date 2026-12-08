@@ -82,7 +82,8 @@ impl Btrfs {
                 return insert(items, key, data);
             }
             let old = remove(items, key)?;
-            if old.len() != 33 || le64(&old, 0)? != 1 || le64(&old, 16)? != 2 {
+            let ours = old.len() == 33 && old[24] == TREE_BLOCK_REF && le64(&old, 25)? == event.owner;
+            if !ours || le64(&old, 0)? != 1 || le64(&old, 16)? != 2 {
                 return Err("btrfs: a block is shared with a snapshot (writing there is not supported yet)");
             }
             Ok(())
@@ -212,12 +213,14 @@ impl Btrfs {
         }
         self.volume.flush()?;
         let root_level = self.txn.dirty.get(&self.root_tree.bytenr).map_or(self.txn.superblock[0xC6], |b| b[100]);
+        // copies only inside the file system, which may be smaller than its partition
+        let size = le64(&self.txn.superblock, 0xD1)?.min(self.volume.sectors * 512);
         let superblock = &mut self.txn.superblock;
         superblock[0x48..0x50].copy_from_slice(&self.txn.generation.to_le_bytes());
         superblock[0x50..0x58].copy_from_slice(&self.root_tree.bytenr.to_le_bytes());
         superblock[0xC6] = root_level;
         for at in SUPER_MIRRORS {
-            if at + 4096 > self.volume.sectors * 512 {
+            if at + 4096 > size {
                 break;
             }
             superblock[0x30..0x38].copy_from_slice(&at.to_le_bytes());

@@ -16,6 +16,13 @@ impl Btrfs {
     pub(super) fn check_writable(&mut self) -> Result<()> {
         let superblock = &self.txn.superblock;
         let (incompat, compat_ro) = (le64(superblock, 0xBC)?, le64(superblock, 0xB4)?);
+        if cfg!(feature = "readonly") {
+            return Err("this test build does not write disks");
+        }
+        // anything but "written": a seed device, an error, an unfinished change of id, a metadata dump
+        if le64(superblock, 0x38)? & !1 != 0 {
+            return Err("btrfs: the volume is marked as not to be written");
+        }
         if !self.checksums {
             return Err("btrfs: only crc32c volumes can be written");
         }
@@ -32,11 +39,18 @@ impl Btrfs {
         Ok(())
     }
 
+    pub(super) fn not_yet(&self, reason: &'static str) -> &'static str {
+        if self.writable { reason } else { "read-only filesystem" }
+    }
+
     pub(super) fn overwrite(&mut self, path: &str, data: &[u8]) -> Result<()> {
         if !self.writable {
             return Err("read-only filesystem");
         }
-        let node = self.lookup(path)?;
+        let node = self.lookup(path).map_err(|e| match e {
+            "not found" => "btrfs: creating files is not supported yet",
+            other => other,
+        })?;
         if self.inode(node)?.mode & 0xF000 != 0x8000 {
             return Err("not a regular file");
         }
