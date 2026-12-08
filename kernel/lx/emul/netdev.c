@@ -1,0 +1,241 @@
+// Network devices and NAPI. DerpOS has its own network stack: it gets whole Ethernet frames and sends whole frames.
+#include <linux/netdevice.h>
+#include <linux/etherdevice.h>
+#include <linux/ethtool.h>
+#include <linux/skbuff.h>
+#include <net/gro.h>
+#include "derp.h"
+
+DEFINE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
+
+static struct net_device *device; // the first one; DerpOS uses one
+static struct napi_struct *scheduled[8];
+
+struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx)
+{
+	struct net_device *dev = dk_alloc(sizeof(*dev) + size, 64);
+	u8 *address = dk_alloc(MAX_ADDR_LEN, 16);
+
+	if (!dev || !address || !tx)
+		return NULL;
+	dev->_tx = dk_alloc(tx * sizeof(*dev->_tx), 64);
+	if (!dev->_tx)
+		return NULL;
+	dev->num_tx_queues = tx;
+	dev->real_num_tx_queues = tx;
+	dev->_tx[0].dev = dev;
+	dev->dev_addr = address;
+	dev->addr_len = ETH_ALEN;
+	dev->type = ARPHRD_ETHER;
+	dev->hard_header_len = ETH_HLEN;
+	dev->min_header_len = ETH_HLEN;
+	dev->mtu = ETH_DATA_LEN;
+	dev->min_mtu = ETH_MIN_MTU;
+	dev->max_mtu = ETH_DATA_LEN;
+	dev->flags = IFF_BROADCAST | IFF_MULTICAST;
+	dev->tx_queue_len = 1000;
+	INIT_LIST_HEAD(&dev->napi_list);
+	// no extra addresses: the driver walks these lists
+	INIT_LIST_HEAD(&dev->uc.list);
+	INIT_LIST_HEAD(&dev->mc.list);
+	INIT_LIST_HEAD(&dev->dev_addrs.list);
+	return dev;
+}
+
+void free_netdev(struct net_device *dev)
+{
+	if (device == dev)
+		device = NULL;
+}
+
+int register_netdev(struct net_device *dev)
+{
+	if (!device) {
+		strscpy(dev->name, "eth0", sizeof(dev->name));
+		device = dev;
+	}
+	return 0;
+}
+
+void unregister_netdev(struct net_device *dev)
+{
+	free_netdev(dev);
+}
+
+void dev_addr_mod(struct net_device *dev, unsigned int offset, const void *address, size_t length)
+{
+	if (offset + length <= MAX_ADDR_LEN)
+		memcpy((u8 *)dev->dev_addr + offset, address, length);
+}
+
+int eth_validate_addr(struct net_device *dev)
+{
+	return is_valid_ether_addr(dev->dev_addr) ? 0 : -EADDRNOTAVAIL;
+}
+
+void netif_carrier_on(struct net_device *dev)
+{
+	clear_bit(__LINK_STATE_NOCARRIER, &dev->state);
+}
+
+void netif_carrier_off(struct net_device *dev)
+{
+	set_bit(__LINK_STATE_NOCARRIER, &dev->state);
+}
+
+void netif_device_attach(struct net_device *dev)
+{
+	set_bit(__LINK_STATE_PRESENT, &dev->state);
+}
+
+void netif_device_detach(struct net_device *dev)
+{
+	clear_bit(__LINK_STATE_PRESENT, &dev->state);
+}
+
+void netif_tx_wake_queue(struct netdev_queue *queue)
+{
+	clear_bit(__QUEUE_STATE_DRV_XOFF, &queue->state);
+}
+
+void netif_napi_add_weight_locked(struct net_device *dev, struct napi_struct *napi,
+				  int (*poll)(struct napi_struct *, int), int weight)
+{
+	napi->dev = dev;
+	napi->poll = poll;
+	napi->weight = weight;
+	// disabled until napi_enable
+	set_bit(NAPI_STATE_SCHED, &napi->state);
+}
+
+void netif_napi_set_irq_locked(struct napi_struct *napi, int irq)
+{
+}
+
+void netif_queue_set_napi(struct net_device *dev, unsigned int queue, enum netdev_queue_type type,
+			  struct napi_struct *napi)
+{
+}
+
+void napi_enable(struct napi_struct *napi)
+{
+	clear_bit(NAPI_STATE_SCHED, &napi->state);
+}
+
+void napi_disable(struct napi_struct *napi)
+{
+	int i;
+
+	set_bit(NAPI_STATE_SCHED, &napi->state);
+	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
+		if (scheduled[i] == napi)
+			scheduled[i] = NULL;
+}
+
+bool napi_schedule_prep(struct napi_struct *napi)
+{
+	return !test_and_set_bit(NAPI_STATE_SCHED, &napi->state);
+}
+
+void __napi_schedule(struct napi_struct *napi)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
+		if (!scheduled[i]) {
+			scheduled[i] = napi;
+			return;
+		}
+	clear_bit(NAPI_STATE_SCHED, &napi->state);
+}
+
+bool napi_complete_done(struct napi_struct *napi, int done)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
+		if (scheduled[i] == napi)
+			scheduled[i] = NULL;
+	clear_bit(NAPI_STATE_SCHED, &napi->state);
+	return true;
+}
+
+void lx_netdev_poll(void)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(scheduled); i++)
+		if (scheduled[i])
+			scheduled[i]->poll(scheduled[i], scheduled[i]->weight);
+}
+
+gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
+{
+	if (!skb_is_nonlinear(skb))
+		dk_net_receive(skb_mac_header(skb), skb->len + ETH_HLEN);
+	dev_kfree_skb_any_reason(skb, SKB_CONSUMED);
+	return GRO_NORMAL;
+}
+
+int lx_net_start(unsigned char *mac)
+{
+	int error;
+
+	if (!device)
+		return -ENODEV;
+	set_bit(__LINK_STATE_PRESENT, &device->state);
+	set_bit(__LINK_STATE_START, &device->state);
+	error = device->netdev_ops->ndo_open(device);
+	if (error)
+		return error;
+	device->flags |= IFF_UP;
+	if (device->netdev_ops->ndo_set_rx_mode)
+		device->netdev_ops->ndo_set_rx_mode(device);
+	memcpy(mac, device->dev_addr, ETH_ALEN);
+	return 0;
+}
+
+int lx_net_link(void)
+{
+	return device && netif_carrier_ok(device);
+}
+
+int lx_net_send(const void *frame, unsigned long length)
+{
+	struct sk_buff *skb;
+
+	if (!device || length < ETH_HLEN || length > ETH_FRAME_LEN || !netif_carrier_ok(device) ||
+	    netif_queue_stopped(device))
+		return 0;
+	skb = __alloc_skb(max_t(unsigned long, length, ETH_ZLEN), GFP_ATOMIC, 0, NUMA_NO_NODE);
+	if (!skb)
+		return 0;
+	memcpy(skb_put(skb, length), frame, length);
+	skb->dev = device;
+	skb_reset_mac_header(skb);
+	skb_set_network_header(skb, ETH_HLEN);
+	skb->protocol = ((const struct ethhdr *)frame)->h_proto;
+	if (device->netdev_ops->ndo_start_xmit(skb, device) != NETDEV_TX_OK) {
+		dev_kfree_skb_any_reason(skb, SKB_DROP_REASON_NOT_SPECIFIED);
+		return 0;
+	}
+	return 1;
+}
+
+// ethtool is not offered
+void ethtool_convert_legacy_u32_to_link_mode(unsigned long *to, u32 from)
+{
+	bitmap_zero(to, __ETHTOOL_LINK_MODE_MASK_NBITS);
+	to[0] = from;
+}
+
+bool ethtool_convert_link_mode_to_legacy_u32(u32 *to, const unsigned long *from)
+{
+	*to = from[0];
+	return true;
+}
+
+int ethtool_op_get_ts_info(struct net_device *dev, struct kernel_ethtool_ts_info *info)
+{
+	return 0;
+}

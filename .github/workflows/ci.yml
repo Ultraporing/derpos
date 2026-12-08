@@ -103,10 +103,10 @@ jobs:
           ls -l /dev/kvm || echo "no /dev/kvm: QEMU emulates in software"
       - name: Install QEMU, UEFI firmware and FAT tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf dosfstools mtools
-      - name: A Linux driver module finds its device
+      - name: Linux drivers run unchanged (the test module, and e1000 carries the network)
         run: |
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx" \
-            --net 'cmd:lxmod' 'expect:probe: 8086:100e status' 'expect:driver registered: 0'
+            --net 'cmd:lxmod' 'expect:probe: 8086:100e status' 'expect:driver registered: 0' \n            'cmd:net' 'expect:e1000 (Linux driver)' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"

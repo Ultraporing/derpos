@@ -31,6 +31,8 @@ fn stub(address: u64) -> [u8; STUB] {
 struct Page([u8; 4096]);
 
 struct Section {
+    /// Offset of the name in the section name table.
+    name: u32,
     kind: u32,
     flags: u64,
     offset: usize,
@@ -72,6 +74,7 @@ fn sections(file: &[u8]) -> Result<Vec<Section>, &'static str> {
         .map(|i| {
             let at = table.checked_add(i * 64).ok_or(BAD)?;
             Ok(Section {
+                name: u32_at(file, at)?,
                 kind: u32_at(file, at + 4)?,
                 flags: u64_at(file, at + 8)?,
                 offset: size_at(file, at + 24)?,
@@ -85,6 +88,24 @@ fn sections(file: &[u8]) -> Result<Vec<Section>, &'static str> {
 }
 
 const PROGBITS: u32 = 1;
+
+/// Tables of places Linux patches or looks up at run time, which DerpOS does not do. The configuration keeps them
+/// out; if one appears anyway, the module is not run half prepared. (`.smp_locks` cannot occur without SMP.)
+const UNSUPPORTED: [&str; 13] = [
+    ".smp_locks",
+    ".altinstructions",
+    ".altinstr_replacement",
+    ".parainstructions",
+    "__jump_table",
+    "__ex_table",
+    ".static_call_sites",
+    ".retpoline_sites",
+    ".return_sites",
+    ".call_sites",
+    ".ibt_endbr_seal",
+    "__mcount_loc",
+    "__patchable_function_entries",
+];
 const SYMTAB: u32 = 2;
 const RELA: u32 = 4;
 const NOTE: u32 = 7;
@@ -94,6 +115,15 @@ const ALLOC: u64 = 2;
 impl Module {
     pub fn load(file: &[u8], symbols: &mut Symbols) -> Result<Module, &'static str> {
         let sections = sections(file)?;
+        let names_at = sections.get(u16_at(file, 62)? as usize).ok_or(BAD)?.offset;
+        for s in &sections {
+            let name = file.get(names_at.checked_add(s.name as usize).ok_or(BAD)?..).ok_or(BAD)?;
+            let name = name.split(|&b| b == 0).next().ok_or(BAD)?;
+            if UNSUPPORTED.iter().any(|u| u.as_bytes() == name) {
+                crate::println!("module has the section {}", String::from_utf8_lossy(name));
+                return Err("module needs run time patching DerpOS does not do");
+            }
+        }
         // where each section goes in the image
         let mut places: Vec<Option<usize>> = Vec::new();
         let mut size = 0usize;

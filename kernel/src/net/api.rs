@@ -3,6 +3,12 @@
 use super::*;
 
 pub fn init() {
+    // a Linux driver goes first: it takes the card DerpOS's own driver would take
+    #[cfg(feature = "linux-drivers")]
+    if let Some(card) = crate::lx::net::start() {
+        use_card(Nic::Linux(card));
+        return;
+    }
     let mut cards = Vec::new();
     pci::for_each(|f| {
         // 82540EM and 82545EM, and virtio network cards
@@ -23,27 +29,31 @@ pub fn init() {
         };
         match nic {
             Some(nic) => {
-                *NET.lock() = Some(Net {
-                    nic,
-                    ip: [10, 0, 2, 15],
-                    mask: [255, 255, 255, 0],
-                    gateway: [10, 0, 2, 2],
-                    arp: Vec::new(),
-                    replies: Vec::new(),
-                    next_id: 1,
-                    dns: [10, 0, 2, 3],
-                    dhcp: false,
-                    udp: Vec::new(),
-                    conns: Vec::new(),
-                    next_socket: 1,
-                });
-                if let Some(net) = NET.lock().as_mut() {
-                    net.dhcp();
-                }
+                use_card(nic);
                 return;
             }
             None => println!("net: the network card could not be started"),
         }
+    }
+}
+
+fn use_card(nic: Nic) {
+    *NET.lock() = Some(Net {
+        nic,
+        ip: [10, 0, 2, 15],
+        mask: [255, 255, 255, 0],
+        gateway: [10, 0, 2, 2],
+        arp: Vec::new(),
+        replies: Vec::new(),
+        next_id: 1,
+        dns: [10, 0, 2, 3],
+        dhcp: false,
+        udp: Vec::new(),
+        conns: Vec::new(),
+        next_socket: 1,
+    });
+    if let Some(net) = NET.lock().as_mut() {
+        net.dhcp();
     }
 }
 

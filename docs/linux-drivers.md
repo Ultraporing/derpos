@@ -27,11 +27,25 @@ Linux drops one of the lines.
 
 ## State
 
-Works: loading, PCI device matching, base address registers, `ioremap`, `printk`.
+The network driver `e1000` of Linux runs unchanged and carries DerpOS's network (DHCP, ping, TCP: the whole
+regression suite passes with it, in QEMU). In a kernel built with the feature it takes the card before DerpOS's own
+driver does.
 
-Missing, in this order: interrupts; DMA, timers, work queues and sleeping; per CPU data behind GS (`e1000.ko` uses
-it) and traps for `WARN` and `BUG`; the network interfaces. The first full driver is `e1000`, which `build.sh`
-already builds. A driver that imports something missing is refused with the name of the symbol.
+**The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
+`lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
+interrupt handler of DerpOS may only set a flag or wake; the Linux interrupt handler runs from `lx_run` under that
+lock, never in interrupt context.
+
+Limits so far:
+- Interrupts are not delivered. The handler is asked whenever the network stack looks for packets, as DerpOS's own
+  drivers are polled. MSI is next; the pin interrupt would need ACPI routing.
+- Jumbo frames, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
+  module parameters and power management do nothing.
+- `WARN_ON` and `BUG_ON` end in an invalid instruction that DerpOS reports as a crash.
+- One network device.
+
+A driver that imports something missing is refused with the name of the symbol. To add a driver, build it in
+`kernel/lx/build.sh` and add what `llvm-nm -u` lists to the emulation layer.
 
 A loaded driver runs with all rights of the kernel. Only the modules inside the signed kernel image are loaded.
 

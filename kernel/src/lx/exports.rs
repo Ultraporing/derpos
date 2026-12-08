@@ -2,10 +2,12 @@
 //! stack 8 byte aligned only; the loader's stubs align it (so no function here takes more than six arguments).
 
 use crate::pci;
+use crate::sync::Lock;
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-/// In front of each allocation: its size, so that `dk_free` needs only the pointer.
+/// In front of each allocation: its size and alignment, so that `dk_free` needs only the pointer.
 const HEADER: usize = 16;
 
 extern "sysv64" fn dk_log(text: *const u8, length: usize) {
@@ -14,8 +16,9 @@ extern "sysv64" fn dk_log(text: *const u8, length: usize) {
     crate::println!("{}", alloc::string::String::from_utf8_lossy(bytes));
 }
 
-extern "sysv64" fn dk_alloc(size: usize) -> *mut u8 {
-    let Some(layout) = size.checked_add(HEADER).and_then(|n| Layout::from_size_align(n, HEADER).ok()) else {
+extern "sysv64" fn dk_alloc(size: usize, align: usize) -> *mut u8 {
+    let align = align.clamp(HEADER, 1 << 16);
+    let Some(layout) = size.checked_add(align).and_then(|n| Layout::from_size_align(n, align).ok()) else {
         return core::ptr::null_mut();
     };
     // SAFETY: the layout has a non-zero size
@@ -23,10 +26,11 @@ extern "sysv64" fn dk_alloc(size: usize) -> *mut u8 {
     if start.is_null() {
         return start;
     }
-    // SAFETY: the header lies within the allocation
+    // SAFETY: `align` is at least the header's size, so the header lies within the allocation
     unsafe {
-        start.cast::<usize>().write(size);
-        start.add(HEADER)
+        let memory = start.add(align);
+        memory.sub(HEADER).cast::<[usize; 2]>().write([size, align]);
+        memory
     }
 }
 
@@ -36,9 +40,8 @@ extern "sysv64" fn dk_free(memory: *mut u8) {
     }
     // SAFETY: `memory` came from `dk_alloc`, so the header is in front of it
     unsafe {
-        let start = memory.sub(HEADER);
-        let size = start.cast::<usize>().read();
-        dealloc(start, Layout::from_size_align_unchecked(size + HEADER, HEADER));
+        let [size, align] = memory.sub(HEADER).cast::<[usize; 2]>().read();
+        dealloc(memory.sub(align), Layout::from_size_align_unchecked(size + align, align));
     }
 }
 
@@ -55,10 +58,24 @@ struct PciInfo {
     revision: u8,
 }
 
-fn function(index: u32) -> Option<pci::Function> {
-    let mut all = Vec::new();
-    pci::for_each(|f| all.push(f));
+type Bar = Option<(u64, u64, bool)>;
+
+/// The PCI functions and their base address registers, read once before any driver runs: asking for a size turns the
+/// device off for a moment, and looking through all buses for each access would take too long.
+static FUNCTIONS: Lock<Vec<(pci::Function, [Bar; 6])>> = Lock::new(Vec::new());
+
+fn entry(index: u32) -> Option<(pci::Function, [Bar; 6])> {
+    let mut all = FUNCTIONS.lock();
+    if all.is_empty() {
+        let mut found = Vec::new();
+        pci::for_each(|f| found.push(f));
+        all.extend(found.into_iter().map(|f| (f, core::array::from_fn(|bar| f.bar(bar as u32)))));
+    }
     all.get(index as usize).copied()
+}
+
+fn function(index: u32) -> Option<pci::Function> {
+    entry(index).map(|e| e.0)
 }
 
 extern "sysv64" fn dk_pci_get(index: u32, out: *mut PciInfo) -> i32 {
@@ -81,7 +98,9 @@ extern "sysv64" fn dk_pci_get(index: u32, out: *mut PciInfo) -> i32 {
 }
 
 extern "sysv64" fn dk_pci_bar(index: u32, bar: u32, start: *mut u64, io: *mut i32) -> u64 {
-    let Some((address, size, ports)) = function(index).and_then(|f| f.bar(bar)) else { return 0 };
+    let Some((address, size, ports)) = entry(index).and_then(|e| e.1.get(bar as usize).copied().flatten()) else {
+        return 0;
+    };
     // SAFETY: the emulation layer passes places for both
     unsafe {
         start.write(address);
@@ -90,11 +109,49 @@ extern "sysv64" fn dk_pci_bar(index: u32, bar: u32, start: *mut u64, io: *mut i3
     size
 }
 
+extern "sysv64" fn dk_time_ms() -> u64 {
+    crate::cpu::rdtsc() / (crate::cpu::tsc_per_second() / 1000).max(1)
+}
+
+extern "sysv64" fn dk_delay_us(microseconds: u64) {
+    let ticks = microseconds.min(10_000_000).saturating_mul(crate::cpu::tsc_per_second()) / 1_000_000;
+    let end = crate::cpu::rdtsc().saturating_add(ticks);
+    while crate::cpu::rdtsc() < end {
+        core::hint::spin_loop();
+    }
+}
+
+extern "sysv64" fn dk_pci_read(index: u32, offset: u32) -> u32 {
+    function(index).map_or(!0, |f| f.read(offset))
+}
+
+extern "sysv64" fn dk_pci_write(index: u32, offset: u32, value: u32) {
+    if let Some(f) = function(index) {
+        f.write(offset, value);
+    }
+}
+
+/// Frames the driver received, until the network stack takes them.
+pub static RECEIVED: Lock<VecDeque<Vec<u8>>> = Lock::new(VecDeque::new());
+
+extern "sysv64" fn dk_net_receive(frame: *const u8, length: usize) {
+    let mut queue = RECEIVED.lock();
+    if length <= 1514 && queue.len() < 256 {
+        // SAFETY: the driver's packet
+        queue.push_back(unsafe { core::slice::from_raw_parts(frame, length) }.to_vec());
+    }
+}
+
 pub fn address(name: &str) -> Option<u64> {
     Some(match name {
         "dk_log" => dk_log as *const () as u64,
         "dk_alloc" => dk_alloc as *const () as u64,
         "dk_free" => dk_free as *const () as u64,
+        "dk_time_ms" => dk_time_ms as *const () as u64,
+        "dk_delay_us" => dk_delay_us as *const () as u64,
+        "dk_pci_read" => dk_pci_read as *const () as u64,
+        "dk_pci_write" => dk_pci_write as *const () as u64,
+        "dk_net_receive" => dk_net_receive as *const () as u64,
         "dk_pci_get" => dk_pci_get as *const () as u64,
         "dk_pci_bar" => dk_pci_bar as *const () as u64,
         _ => return None,

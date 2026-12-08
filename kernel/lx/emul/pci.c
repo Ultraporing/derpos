@@ -1,8 +1,33 @@
-// The PCI core, as far as drivers need it: matching, the device structure, register mapping.
+// The PCI core, as far as drivers need it: matching, the device structure, configuration space, register mapping.
 #include <linux/module.h>
 #include <linux/pci.h>
 #include <linux/io.h>
+#include <linux/dma-mapping.h>
 #include "derp.h"
+
+struct lx_pci {
+	unsigned int index; // for DerpOS
+	u64 dma_mask;
+	char name[16]; // "0000:00:03.0"
+	struct pci_dev dev;
+};
+
+static unsigned int index_of(const struct pci_dev *dev)
+{
+	return container_of(dev, struct lx_pci, dev)->index;
+}
+
+static void name_of(char *name, const struct dk_pci *found)
+{
+	static const char hex[] = "0123456789abcdef";
+
+	memcpy(name, "0000:00:00.0", 13);
+	name[5] = hex[found->bus >> 4];
+	name[6] = hex[found->bus & 15];
+	name[8] = hex[PCI_SLOT(found->devfn) >> 4];
+	name[9] = hex[PCI_SLOT(found->devfn) & 15];
+	name[11] = hex[PCI_FUNC(found->devfn)];
+}
 
 static bool matches(const struct pci_device_id *id, const struct dk_pci *found)
 {
@@ -13,13 +38,21 @@ static bool matches(const struct pci_device_id *id, const struct dk_pci *found)
 	       !((id->class ^ found->class_code) & id->class_mask);
 }
 
-static struct pci_dev *new_device(unsigned int index, const struct dk_pci *found)
+static struct lx_pci *new_device(unsigned int index, const struct dk_pci *found)
 {
-	struct pci_dev *dev = dk_alloc(sizeof(*dev));
+	struct lx_pci *own = dk_alloc(sizeof(*own), 64);
+	struct pci_bus *bus = dk_alloc(sizeof(*bus), 64);
+	struct pci_dev *dev;
 	unsigned int bar;
 
-	if (!dev)
+	if (!own || !bus)
 		return NULL;
+	own->index = index;
+	dev = &own->dev;
+	name_of(own->name, found);
+	dev->dev.kobj.name = own->name;
+	bus->number = found->bus;
+	dev->bus = bus;
 	dev->vendor = found->vendor;
 	dev->device = found->device;
 	dev->subsystem_vendor = found->sub_vendor;
@@ -27,6 +60,11 @@ static struct pci_dev *new_device(unsigned int index, const struct dk_pci *found
 	dev->class = found->class_code;
 	dev->revision = found->revision;
 	dev->devfn = found->devfn;
+	// a number the driver passes back to request_irq; DerpOS asks the handler itself
+	dev->irq = index + 1;
+	own->dma_mask = DMA_BIT_MASK(32);
+	dev->dev.dma_mask = &own->dma_mask;
+	dev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
 	for (bar = 0; bar < 6; bar++) {
 		unsigned long start = 0, size;
 		int io = 0;
@@ -38,7 +76,7 @@ static struct pci_dev *new_device(unsigned int index, const struct dk_pci *found
 		dev->resource[bar].end = start + size - 1;
 		dev->resource[bar].flags = io ? IORESOURCE_IO : IORESOURCE_MEM;
 	}
-	return dev;
+	return own;
 }
 
 int __pci_register_driver(struct pci_driver *driver, struct module *owner, const char *name)
@@ -50,17 +88,19 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 		const struct pci_device_id *id;
 
 		for (id = driver->id_table; id->vendor || id->subvendor || id->class_mask; id++) {
-			struct pci_dev *dev;
+			struct lx_pci *own;
 
 			if (!matches(id, &found))
 				continue;
-			dev = new_device(index, &found);
-			if (!dev)
+			own = new_device(index, &found);
+			if (!own)
 				return -ENOMEM;
-			dev->driver = driver;
+			own->dev.driver = driver;
+			own->dev.dev.driver = &driver->driver;
+			driver->driver.name = name;
 			// a device the driver does not take is not an error of the registration
-			if (driver->probe(dev, id))
-				dk_free(dev);
+			if (driver->probe(&own->dev, id))
+				dk_free(own);
 			break;
 		}
 	}
@@ -79,6 +119,114 @@ void __iomem *ioremap(resource_size_t start, unsigned long size)
 
 void iounmap(volatile void __iomem *address)
 {
+}
+
+void __iomem *pci_ioremap_bar(struct pci_dev *dev, int bar)
+{
+	if (bar < 0 || bar > 5 || !(dev->resource[bar].flags & IORESOURCE_MEM))
+		return NULL;
+	return (void __iomem *)dev->resource[bar].start;
+}
+
+static void command(const struct pci_dev *dev, u16 set, u16 clear)
+{
+	u32 value = dk_pci_read(index_of(dev), PCI_COMMAND) & 0xffff;
+
+	dk_pci_write(index_of(dev), PCI_COMMAND, (value & ~clear) | set);
+}
+
+int pci_enable_device(struct pci_dev *dev)
+{
+	// no interrupt pin: DerpOS does not route it, it asks the handler instead
+	command(dev, PCI_COMMAND_IO | PCI_COMMAND_MEMORY | PCI_COMMAND_INTX_DISABLE, 0);
+	return 0;
+}
+
+int pci_enable_device_mem(struct pci_dev *dev)
+{
+	command(dev, PCI_COMMAND_MEMORY | PCI_COMMAND_INTX_DISABLE, 0);
+	return 0;
+}
+
+void pci_disable_device(struct pci_dev *dev)
+{
+	command(dev, 0, PCI_COMMAND_MASTER);
+}
+
+void pci_set_master(struct pci_dev *dev)
+{
+	command(dev, PCI_COMMAND_MASTER, 0);
+}
+
+int pci_set_mwi(struct pci_dev *dev)
+{
+	command(dev, PCI_COMMAND_INVALIDATE, 0);
+	return 0;
+}
+
+void pci_clear_mwi(struct pci_dev *dev)
+{
+	command(dev, 0, PCI_COMMAND_INVALIDATE);
+}
+
+int pci_read_config_word(const struct pci_dev *dev, int where, u16 *value)
+{
+	if (where < 0 || where > 254 || where & 1) {
+		*value = 0xffff;
+		return PCIBIOS_BAD_REGISTER_NUMBER;
+	}
+	*value = dk_pci_read(index_of(dev), where & ~3) >> (8 * (where & 2));
+	return 0;
+}
+
+int pci_select_bars(struct pci_dev *dev, unsigned long flags)
+{
+	int bar, bars = 0;
+
+	for (bar = 0; bar < 6; bar++)
+		if (dev->resource[bar].flags & flags)
+			bars |= 1 << bar;
+	return bars;
+}
+
+int pci_request_selected_regions(struct pci_dev *dev, int bars, const char *name)
+{
+	return 0;
+}
+
+void pci_release_selected_regions(struct pci_dev *dev, int bars)
+{
+}
+
+// no power management: devices stay on
+int pci_save_state(struct pci_dev *dev)
+{
+	return 0;
+}
+
+int pci_set_power_state(struct pci_dev *dev, pci_power_t state)
+{
+	return 0;
+}
+
+int pci_enable_wake(struct pci_dev *dev, pci_power_t state, bool enable)
+{
+	return 0;
+}
+
+int pci_wake_from_d3(struct pci_dev *dev, bool enable)
+{
+	return 0;
+}
+
+int pcix_get_mmrbc(struct pci_dev *dev)
+{
+	return -EINVAL;
+}
+
+int pcix_set_mmrbc(struct pci_dev *dev, int bytes)
+{
+	return -EINVAL;
 }
 
 MODULE_DESCRIPTION("DerpOS: Linux driver interfaces");
