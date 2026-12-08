@@ -1,12 +1,30 @@
-//! Loads a relocatable ELF object (what `clang -c` makes): lays out its sections, resolves the names it imports
-//! against `exports` and applies the relocations. Anything not understood is refused, nothing is truncated.
+//! Loads a relocatable ELF object (a Linux module): lays out its sections, resolves the names it imports against
+//! earlier modules and `exports`, and applies the relocations. Anything not understood is refused, nothing is
+//! truncated.
+//!
+//! Modules are built for the top or bottom 2 GiB (`-mcmodel=kernel`), so they go below 2 GiB. A function of DerpOS
+//! is reached through a stub in the module, which also aligns the stack: Linux keeps it 8 byte aligned only.
 
 use super::exports;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 const BAD: &str = "damaged module";
 const MAX_SIZE: usize = 64 << 20;
+/// Bytes of one stub.
+const STUB: usize = 32;
+
+/// What loaded modules define, for the modules that follow.
+pub type Symbols = BTreeMap<String, u64>;
+
+/// push rbp; mov rbp, rsp; and rsp, -16; call [rip + 2]; leave; ret; the address
+fn stub(address: u64) -> [u8; STUB] {
+    let mut code = [0xCCu8; STUB];
+    code[..16].copy_from_slice(&[0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xE4, 0xF0, 0xFF, 0x15, 2, 0, 0, 0, 0xC9, 0xC3]);
+    code[16..24].copy_from_slice(&address.to_le_bytes());
+    code
+}
 
 #[derive(Clone, Copy)]
 #[repr(C, align(4096))]
@@ -69,17 +87,19 @@ fn sections(file: &[u8]) -> Result<Vec<Section>, &'static str> {
 const PROGBITS: u32 = 1;
 const SYMTAB: u32 = 2;
 const RELA: u32 = 4;
+const NOTE: u32 = 7;
 const NOBITS: u32 = 8;
 const ALLOC: u64 = 2;
 
 impl Module {
-    pub fn load(file: &[u8]) -> Result<Module, &'static str> {
+    pub fn load(file: &[u8], symbols: &mut Symbols) -> Result<Module, &'static str> {
         let sections = sections(file)?;
         // where each section goes in the image
         let mut places: Vec<Option<usize>> = Vec::new();
         let mut size = 0usize;
         for s in &sections {
-            if s.flags & ALLOC == 0 {
+            // notes only describe the module
+            if s.flags & ALLOC == 0 || s.kind == NOTE {
                 places.push(None);
                 continue;
             }
@@ -96,8 +116,19 @@ impl Module {
                 return Err("module too big");
             }
         }
+        // behind the sections: one stub for each name that may be one of DerpOS
+        let symtab = sections.iter().find(|s| s.kind == SYMTAB).ok_or("module without symbols")?;
+        if symtab.size > MAX_SIZE {
+            return Err(BAD);
+        }
+        let mut next_stub = size.next_multiple_of(STUB);
+        size = next_stub + symtab.size / 24 * STUB;
         let mut image = alloc::vec![Page([0; 4096]); size.div_ceil(4096).max(1)];
         let base = image.as_mut_ptr() as u64;
+        // the heap hands out the lowest block that fits, so this fails only if nothing below 2 GiB is free
+        if base + (image.len() * 4096) as u64 > 1 << 31 {
+            return Err("no memory for the module below 2 GiB");
+        }
         // SAFETY: pages are plain bytes, and the slice covers exactly the vector
         let memory = unsafe { core::slice::from_raw_parts_mut(image.as_mut_ptr().cast::<u8>(), image.len() * 4096) };
         for (s, place) in sections.iter().zip(&places) {
@@ -107,7 +138,6 @@ impl Module {
             }
         }
         // the symbols: their addresses, and the names the module defines
-        let symtab = sections.iter().find(|s| s.kind == SYMTAB).ok_or("module without symbols")?;
         let strings = sections.get(symtab.link).ok_or(BAD)?;
         let strings = file.get(strings.offset..strings.offset.checked_add(strings.size).ok_or(BAD)?).ok_or(BAD)?;
         let mut values = Vec::new();
@@ -120,10 +150,15 @@ impl Module {
                 (bytes::<1>(file, at + 4)?[0] >> 4, u16_at(file, at + 6)?, u64_at(file, at + 8)?);
             let address = match section {
                 0 if i == 0 => Some(0),
-                0 => match exports::address(name) {
-                    Some(address) => Some(address),
-                    None => {
-                        crate::println!("module needs the unknown function {name}");
+                0 => match (symbols.get(name), exports::address(name)) {
+                    (Some(&address), _) => Some(address),
+                    (None, Some(address)) => {
+                        memory[next_stub..next_stub + STUB].copy_from_slice(&stub(address));
+                        next_stub += STUB;
+                        Some(base + (next_stub - STUB) as u64)
+                    }
+                    (None, None) => {
+                        crate::println!("module needs the unknown symbol {name}");
                         return Err("module needs functions DerpOS does not have");
                     }
                 },
@@ -162,6 +197,9 @@ impl Module {
                 }
                 memory[place..place + length].copy_from_slice(&word.to_le_bytes()[..length]);
             }
+        }
+        for (name, address) in &names {
+            symbols.entry(name.clone()).or_insert(*address);
         }
         Ok(Module { image, names })
     }

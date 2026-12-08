@@ -171,6 +171,10 @@ real Windows/Linux tools; it is not part of the repository.
 Secure Boot has its own test, `derptool sbtest`; see
 [docs/secureboot.md](docs/secureboot.md).
 
+## Linux drivers
+Being built: drivers compiled by Linux's own build system and loaded unchanged, see
+[docs/linux-drivers.md](docs/linux-drivers.md).
+
 ## License
 DerpOS is free software under the GNU General Public License, version 2 or (at your
 option) any later version, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright (C) 2026 Tobias Lenz. The font
