@@ -5,6 +5,7 @@
 mod exports;
 mod load;
 pub mod net;
+pub mod warn;
 
 use crate::sync::Mutex;
 use core::sync::atomic::{AtomicBool, Ordering};

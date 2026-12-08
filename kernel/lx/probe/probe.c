@@ -11,6 +11,8 @@ static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 		return -ENOMEM;
 	pr_info("probe: %04x:%04x status %08x\n", dev->vendor, dev->device, readl(registers + 8));
 	iounmap(registers);
+	// a warning must be reported and not stop the system
+	WARN_ON(1);
 	return 0;
 }
 

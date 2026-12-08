@@ -275,6 +275,12 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     if vector == 2 && HALTING.load(Ordering::SeqCst) {
         halt_forever(); // another CPU failed
     }
+    #[cfg(feature = "linux-drivers")]
+    if vector == 6 && !from_user && crate::lx::warn::handle(frame.rip) {
+        // SAFETY: the frame of this exception; execution goes on behind the two byte instruction
+        unsafe { (*pointer).rip += 2 };
+        return pointer;
+    }
     if vector < 32 {
         if vector != 3 {
             stop_other_cpus();
