@@ -3,7 +3,7 @@
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
-//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --port <serial port; monitor = port+1; default free pair>
+//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click down up key:<name> wait:<seconds>
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
 //! defaults (F:\qemu on Windows). Exit code 0 only if all steps worked and the kernel did not panic.
@@ -86,6 +86,8 @@ pub struct VmConfig {
     pub boot_disk: bool,
     pub net: bool,
     pub nic: String,
+    /// A USB pointer on its own controller: `usb-mouse` or `usb-tablet`.
+    pub pointer: Option<String>,
     pub port: u16,
 }
 
@@ -105,6 +107,7 @@ impl VmConfig {
             boot_disk: false,
             net: false,
             nic: "e1000".into(),
+            pointer: None,
             port: 0,
         }
     }
@@ -228,6 +231,10 @@ impl Vm {
             a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);
         } else {
             a.extend(["-net".into(), "none".into()]);
+        }
+        if let Some(pointer) = &cfg.pointer {
+            a.extend(["-device".into(), "qemu-xhci,id=pointers".into()]);
+            a.extend(["-device".into(), format!("{pointer},bus=pointers.0")]);
         }
         a.extend(["-display".into(), "none".into()]);
         if let Some(g) = cfg.gdb {
@@ -547,7 +554,7 @@ pub fn write_png(path: &Path, w: usize, h: usize, rgb: &[u8]) -> std::io::Result
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
     eprintln!(
-        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--port P] step..."
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--pointer usb-mouse|usb-tablet] [--port P] step..."
     );
     2
 }
@@ -594,6 +601,7 @@ pub fn run(args: &[String]) -> i32 {
                 "cpu" => cfg.cpu = Some(value),
                 "sound" => cfg.sound = Some(value.into()),
                 "nic" => cfg.nic = value,
+                "pointer" => cfg.pointer = Some(value),
                 "gdb" => match value.parse() {
                     Ok(p) => cfg.gdb = Some(p),
                     Err(_) => return usage("--gdb needs a port number"),
