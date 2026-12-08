@@ -1,0 +1,79 @@
+//! A network card run by a Linux driver. Every call into module code holds `super::CODE`.
+
+use super::CODE;
+use super::exports::RECEIVED;
+use super::load::{Module, Symbols};
+use alloc::vec::Vec;
+
+pub struct Card {
+    pub mac: [u8; 6],
+    run: extern "sysv64" fn(),
+    send: extern "sysv64" fn(*const u8, usize) -> i32,
+    link: extern "sysv64" fn() -> i32,
+}
+
+fn load() -> Result<Card, &'static str> {
+    let mut symbols = Symbols::new();
+    let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
+    let driver = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/e1000.ko")), &mut symbols)?;
+    let code = CODE.lock();
+    // SAFETY: the module is part of the signed kernel image, and `init_module` takes nothing
+    let result = unsafe { driver.run("init_module") }?;
+    // a driver's code and data stay for good, even if it found no device
+    core::mem::forget((emulation, driver));
+    if result != 0 {
+        return Err("the driver did not start");
+    }
+    let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the emulation layer is incomplete");
+    // SAFETY: lx/derp.h declares these functions with these signatures
+    let (start, mut card) = unsafe {
+        let start: extern "sysv64" fn(*mut u8) -> i32 = core::mem::transmute(address("lx_net_start")?);
+        let card = Card {
+            mac: [0; 6],
+            run: core::mem::transmute::<usize, extern "sysv64" fn()>(address("lx_run")?),
+            send: core::mem::transmute::<usize, extern "sysv64" fn(*const u8, usize) -> i32>(address("lx_net_send")?),
+            link: core::mem::transmute::<usize, extern "sysv64" fn() -> i32>(address("lx_net_link")?),
+        };
+        (start, card)
+    };
+    if start(card.mac.as_mut_ptr()) != 0 {
+        return Err("no card for the driver");
+    }
+    drop(code);
+    // the driver finds the link in work it queued
+    let end = crate::cpu::Deadline::after_ms(3000);
+    while !card.link_up() && !end.expired() {
+        core::hint::spin_loop();
+    }
+    Ok(card)
+}
+
+pub fn start() -> Option<Card> {
+    match load() {
+        Ok(card) => Some(card),
+        Err(e) => {
+            crate::println!("Linux network driver: {e}");
+            None
+        }
+    }
+}
+
+impl Card {
+    pub fn link_up(&self) -> bool {
+        let _code = CODE.lock();
+        (self.run)();
+        (self.link)() != 0
+    }
+
+    pub fn send(&mut self, frame: &[u8]) -> bool {
+        let _code = CODE.lock();
+        (self.run)();
+        (self.send)(frame.as_ptr(), frame.len()) != 0
+    }
+
+    pub fn receive(&mut self) -> Option<Vec<u8>> {
+        let _code = CODE.lock();
+        (self.run)();
+        RECEIVED.lock().pop_front()
+    }
+}

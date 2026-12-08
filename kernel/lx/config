@@ -1,7 +1,8 @@
 # Linux configuration for the drivers DerpOS loads, applied on top of tinyconfig.
+# One processor: DerpOS runs all driver code on one thread, so drivers need no locks and no per CPU data behind GS.
 # Everything that patches code at run time or adds calls into the Linux kernel's own plumbing stays off.
 CONFIG_64BIT=y
-CONFIG_SMP=y
+# CONFIG_SMP is not set
 CONFIG_PRINTK=y
 CONFIG_BUG=y
 CONFIG_MODULES=y

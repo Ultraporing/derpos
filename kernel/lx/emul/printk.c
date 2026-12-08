@@ -1,6 +1,10 @@
-// printk with the formats drivers use most: %d %i %u %x %X %c %s %p and %%, with flags 0 and -, width and l/ll/z.
+// printk with the formats drivers use most: %d %i %u %x %X %c %s %p %pM and %%, with flags 0 and -, width and l/ll/z.
 #include <linux/printk.h>
 #include <linux/stdarg.h>
+#include <linux/device.h>
+#include <linux/netdevice.h>
+#include <linux/net.h>
+#include <linux/string.h>
 #include "derp.h"
 
 struct line {
@@ -102,7 +106,19 @@ static void format(struct line *line, const char *f, va_list args)
 			break;
 		}
 		case 'p':
-			// the %pX extensions are not understood: the address is printed
+			if (f[1] == 'M') {
+				const unsigned char *mac = va_arg(args, const unsigned char *);
+				int i;
+
+				for (i = 0; i < 6; i++) {
+					if (i)
+						put(line, ':');
+					number(line, mac[i], 16, false, false, 2, false, '0');
+				}
+				f++;
+				break;
+			}
+			// other %pX extensions are not understood: the address is printed
 			while (f[1] >= 'A' && f[1] <= 'z' && f[1] != '\\')
 				f++;
 			number(line, (unsigned long)va_arg(args, void *), 16, false, false, 16, false, '0');
@@ -134,4 +150,59 @@ int _printk(const char *text, ...)
 		line.length--;
 	dk_log(line.text, line.length);
 	return line.length;
+}
+
+static void say(const char *who, const char *text, va_list args)
+{
+	struct line line;
+
+	line.length = 0;
+	field(&line, who, strlen(who), 0, false, ' ');
+	put(&line, ':');
+	put(&line, ' ');
+	format(&line, text, args);
+	if (line.length && line.text[line.length - 1] == '\n')
+		line.length--;
+	dk_log(line.text, line.length);
+}
+
+#define SAYS(name, type, who)                        \
+	void name(const type *of, const char *text, ...) \
+	{                                                \
+		va_list args;                            \
+							 \
+		va_start(args, text);                    \
+		say(who, text, args);                    \
+		va_end(args);                            \
+	}
+
+SAYS(_dev_err, struct device, dev_driver_string(of))
+SAYS(_dev_warn, struct device, dev_driver_string(of))
+SAYS(_dev_info, struct device, dev_driver_string(of))
+SAYS(netdev_err, struct net_device, of->name)
+SAYS(netdev_warn, struct net_device, of->name)
+SAYS(netdev_info, struct net_device, of->name)
+
+const char *dev_driver_string(const struct device *dev)
+{
+	return dev->driver ? dev->driver->name : "device";
+}
+
+void __warn_printk(const char *text, ...)
+{
+	va_list args;
+
+	va_start(args, text);
+	say("warning", text, args);
+	va_end(args);
+}
+
+void print_hex_dump(const char *level, const char *prefix, int type, int row, int group, const void *data,
+		    size_t length, bool ascii)
+{
+}
+
+int net_ratelimit(void)
+{
+	return 1;
 }
