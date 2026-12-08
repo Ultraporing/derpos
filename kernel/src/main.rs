@@ -35,6 +35,8 @@ mod keyboard;
 mod keymap;
 mod location;
 mod luks;
+#[cfg(feature = "linux-drivers")]
+mod lx;
 mod mem;
 mod net;
 mod ntfs;

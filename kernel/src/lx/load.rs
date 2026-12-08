@@ -1,0 +1,183 @@
+//! Loads a relocatable ELF object (what `clang -c` makes): lays out its sections, resolves the names it imports
+//! against `exports` and applies the relocations. Anything not understood is refused, nothing is truncated.
+
+use super::exports;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+const BAD: &str = "damaged module";
+const MAX_SIZE: usize = 64 << 20;
+
+#[derive(Clone, Copy)]
+#[repr(C, align(4096))]
+struct Page([u8; 4096]);
+
+struct Section {
+    kind: u32,
+    flags: u64,
+    offset: usize,
+    size: usize,
+    link: usize,
+    info: usize,
+    align: usize,
+}
+
+pub struct Module {
+    /// The sections in memory; the code runs from here.
+    image: Vec<Page>,
+    names: Vec<(String, u64)>,
+}
+
+fn bytes<const N: usize>(file: &[u8], at: usize) -> Result<[u8; N], &'static str> {
+    file.get(at..at.checked_add(N).ok_or(BAD)?).and_then(|b| b.try_into().ok()).ok_or(BAD)
+}
+fn u16_at(file: &[u8], at: usize) -> Result<u16, &'static str> {
+    Ok(u16::from_le_bytes(bytes(file, at)?))
+}
+fn u32_at(file: &[u8], at: usize) -> Result<u32, &'static str> {
+    Ok(u32::from_le_bytes(bytes(file, at)?))
+}
+fn u64_at(file: &[u8], at: usize) -> Result<u64, &'static str> {
+    Ok(u64::from_le_bytes(bytes(file, at)?))
+}
+fn size_at(file: &[u8], at: usize) -> Result<usize, &'static str> {
+    usize::try_from(u64_at(file, at)?).map_err(|_| BAD)
+}
+
+fn sections(file: &[u8]) -> Result<Vec<Section>, &'static str> {
+    // 64 bit, little endian, relocatable, x86-64
+    if file.get(..6) != Some(b"\x7fELF\x02\x01") || u16_at(file, 16)? != 1 || u16_at(file, 18)? != 62 {
+        return Err("not a relocatable x86-64 object");
+    }
+    let (table, count) = (size_at(file, 40)?, u16_at(file, 60)? as usize);
+    (0..count)
+        .map(|i| {
+            let at = table.checked_add(i * 64).ok_or(BAD)?;
+            Ok(Section {
+                kind: u32_at(file, at + 4)?,
+                flags: u64_at(file, at + 8)?,
+                offset: size_at(file, at + 24)?,
+                size: size_at(file, at + 32)?,
+                link: u32_at(file, at + 40)? as usize,
+                info: u32_at(file, at + 44)? as usize,
+                align: size_at(file, at + 48)?.max(1),
+            })
+        })
+        .collect()
+}
+
+const PROGBITS: u32 = 1;
+const SYMTAB: u32 = 2;
+const RELA: u32 = 4;
+const NOBITS: u32 = 8;
+const ALLOC: u64 = 2;
+
+impl Module {
+    pub fn load(file: &[u8]) -> Result<Module, &'static str> {
+        let sections = sections(file)?;
+        // where each section goes in the image
+        let mut places: Vec<Option<usize>> = Vec::new();
+        let mut size = 0usize;
+        for s in &sections {
+            if s.flags & ALLOC == 0 {
+                places.push(None);
+                continue;
+            }
+            if !(s.kind == PROGBITS || s.kind == NOBITS) || s.size > MAX_SIZE || !s.align.is_power_of_two() {
+                return Err("module has a section of an unknown kind");
+            }
+            if s.align > 4096 {
+                return Err(BAD);
+            }
+            size = size.next_multiple_of(s.align);
+            places.push(Some(size));
+            size += s.size;
+            if size > MAX_SIZE {
+                return Err("module too big");
+            }
+        }
+        let mut image = alloc::vec![Page([0; 4096]); size.div_ceil(4096).max(1)];
+        let base = image.as_mut_ptr() as u64;
+        // SAFETY: pages are plain bytes, and the slice covers exactly the vector
+        let memory = unsafe { core::slice::from_raw_parts_mut(image.as_mut_ptr().cast::<u8>(), image.len() * 4096) };
+        for (s, place) in sections.iter().zip(&places) {
+            if let (Some(at), PROGBITS) = (place, s.kind) {
+                let data = file.get(s.offset..s.offset.checked_add(s.size).ok_or(BAD)?).ok_or(BAD)?;
+                memory[*at..*at + s.size].copy_from_slice(data);
+            }
+        }
+        // the symbols: their addresses, and the names the module defines
+        let symtab = sections.iter().find(|s| s.kind == SYMTAB).ok_or("module without symbols")?;
+        let strings = sections.get(symtab.link).ok_or(BAD)?;
+        let strings = file.get(strings.offset..strings.offset.checked_add(strings.size).ok_or(BAD)?).ok_or(BAD)?;
+        let mut values = Vec::new();
+        let mut names = Vec::new();
+        for i in 0..symtab.size / 24 {
+            let at = symtab.offset.checked_add(i * 24).ok_or(BAD)?;
+            let name = strings.get(u32_at(file, at)? as usize..).ok_or(BAD)?;
+            let name = core::str::from_utf8(name.split(|&b| b == 0).next().ok_or(BAD)?).map_err(|_| BAD)?;
+            let (bind, section, value) =
+                (bytes::<1>(file, at + 4)?[0] >> 4, u16_at(file, at + 6)?, u64_at(file, at + 8)?);
+            let address = match section {
+                0 if i == 0 => Some(0),
+                0 => match exports::address(name) {
+                    Some(address) => Some(address),
+                    None => {
+                        crate::println!("module needs the unknown function {name}");
+                        return Err("module needs functions DerpOS does not have");
+                    }
+                },
+                0xFFF1 => Some(value), // absolute
+                n => places.get(n as usize).copied().flatten().map(|p| base + p as u64 + value),
+            };
+            if bind != 0
+                && section != 0
+                && let Some(address) = address
+            {
+                names.push((String::from(name), address));
+            }
+            values.push(address);
+        }
+        for s in sections.iter().filter(|s| s.kind == RELA) {
+            let Some(target) = places.get(s.info).copied().flatten() else { continue };
+            let limit = target + sections[s.info].size;
+            for i in 0..s.size / 24 {
+                let at = s.offset.checked_add(i * 24).ok_or(BAD)?;
+                let (offset, info, addend) = (size_at(file, at)?, u64_at(file, at + 8)?, u64_at(file, at + 16)?);
+                let symbol = values.get((info >> 32) as usize).copied().flatten().ok_or(BAD)?;
+                let place = target.checked_add(offset).ok_or(BAD)?;
+                let value = symbol.wrapping_add(addend);
+                let relative = value.wrapping_sub(base + place as u64);
+                let far = "module relocation out of range";
+                let (word, length) = match info as u32 {
+                    1 => (value, 8),                                                       // R_X86_64_64
+                    24 => (relative, 8),                                                   // PC64
+                    2 | 4 => (i32::try_from(relative as i64).map_err(|_| far)? as u64, 4), // PC32, PLT32
+                    10 => (u32::try_from(value).map_err(|_| far)? as u64, 4),              // 32
+                    11 => (i32::try_from(value as i64).map_err(|_| far)? as u64, 4),       // 32S
+                    _ => return Err("module has an unknown relocation"),
+                };
+                if place.checked_add(length).is_none_or(|end| end > limit) {
+                    return Err(BAD);
+                }
+                memory[place..place + length].copy_from_slice(&word.to_le_bytes()[..length]);
+            }
+        }
+        Ok(Module { image, names })
+    }
+
+    /// Calls a function of the module that takes nothing and returns an int.
+    ///
+    /// # Safety
+    /// The module is code that runs with all rights of the kernel; `name` must have this signature.
+    pub unsafe fn run(&self, name: &str) -> Result<i32, &'static str> {
+        let &(_, address) = self.names.iter().find(|n| n.0 == name).ok_or("module has no such function")?;
+        let start = self.image.as_ptr() as u64;
+        if address < start || address >= start + (self.image.len() * 4096) as u64 {
+            return Err(BAD);
+        }
+        // SAFETY: the caller's promise; the kernel's memory is executable
+        let function: extern "sysv64" fn() -> i32 = unsafe { core::mem::transmute(address as usize) };
+        Ok(function())
+    }
+}

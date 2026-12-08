@@ -727,6 +727,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "acpi" => acpi::print_info(),
         "virt" => crate::shellcmd::virt(),
         "vmtest" => crate::vm::vmtest(),
+        #[cfg(feature = "linux-drivers")]
+        "lxmod" => crate::lx::test(),
         "irq" => {
             for line in crate::irq::report() {
                 println!("{line}");

@@ -33,6 +33,7 @@ jobs:
           rustup target add x86_64-unknown-uefi
           cargo build --release
           cargo build --release --features readonly --target-dir target/readonly
+          cargo build --release --features linux-drivers --target-dir target/lx
       - name: The test program also runs on Linux
         working-directory: user
         run: |
@@ -66,6 +67,7 @@ jobs:
           mkdir stage
           cp --parents tools/derptool/target/release/derptool kernel/target/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/readonly/x86_64-unknown-uefi/release/derpos.efi \
+            kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi \
             user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std \
             user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe stage/
           find stage -type f
@@ -97,6 +99,10 @@ jobs:
           ls -l /dev/kvm || echo "no /dev/kvm: QEMU emulates in software"
       - name: Install QEMU, UEFI firmware and FAT tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf dosfstools mtools
+      - name: A C module is loaded and run
+        run: |
+          "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx" \
+            'cmd:lxmod' 'expect:hello from a C module' 'expect:module returned 84'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
