@@ -67,6 +67,8 @@ struct Chunk {
     start: u64,
     length: u64,
     physical: u64,
+    /// The second copy (DUP metadata).
+    mirror: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +80,7 @@ struct Tree {
 struct Btrfs {
     volume: Volume,
     node_size: usize,
+    checksums: bool, // crc32c; other kinds are not verified
     chunks: Vec<Chunk>,
     root_tree: Tree,
     default_subvolume: u64,

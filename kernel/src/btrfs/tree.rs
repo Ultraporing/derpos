@@ -1,6 +1,7 @@
 //! Chunks (logical to physical addresses) and reading B-trees.
 
 use super::*;
+use crate::crc32c::crc32c;
 
 impl Btrfs {
     pub(super) fn physical(&self, logical: u64) -> Result<u64> {
@@ -22,7 +23,11 @@ impl Btrfs {
     }
 
     /// Reads `out.len()` bytes at a logical address, which may span chunks.
-    pub(super) fn read_logical(&self, mut logical: u64, mut out: &mut [u8]) -> Result<()> {
+    pub(super) fn read_logical(&self, logical: u64, out: &mut [u8]) -> Result<()> {
+        self.read_copy(logical, out, false)
+    }
+
+    fn read_copy(&self, mut logical: u64, mut out: &mut [u8], second: bool) -> Result<()> {
         while !out.is_empty() {
             let chunk = self
                 .chunks
@@ -31,7 +36,8 @@ impl Btrfs {
                 .ok_or("damaged btrfs: unmapped block")?;
             let here = ((chunk.length - (logical - chunk.start)) as usize).min(out.len());
             let (head, rest) = out.split_at_mut(here);
-            self.read_at(chunk.physical + (logical - chunk.start), head)?;
+            let start = if second { chunk.mirror.ok_or("damaged btrfs: no second copy")? } else { chunk.physical };
+            self.read_at(start + (logical - chunk.start), head)?;
             logical += here as u64;
             out = rest;
         }
@@ -40,11 +46,18 @@ impl Btrfs {
 
     pub(super) fn tree_block(&self, logical: u64) -> Result<Vec<u8>> {
         let mut block = alloc::vec![0u8; self.node_size];
-        self.read_logical(logical, &mut block)?;
-        if le64(&block, 48)? != logical {
-            return Err("damaged btrfs: wrong tree block");
+        for second in [false, true] {
+            if self.read_copy(logical, &mut block, second).is_ok() && self.intact(&block, logical)? {
+                return Ok(block);
+            }
         }
-        Ok(block)
+        Err("damaged btrfs: bad tree block")
+    }
+
+    /// Is this the block asked for, with a matching checksum?
+    fn intact(&self, block: &[u8], logical: u64) -> Result<bool> {
+        let sum_ok = !self.checksums || le32(block, 0)? == crc32c(block.get(32..).ok_or(BAD)?);
+        Ok(sum_ok && le64(block, 48)? == logical)
     }
 
     /// All items of a tree with `low <= key <= high`, in key order.

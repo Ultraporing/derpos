@@ -15,6 +15,10 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if writable {
         return Err("btrfs can only be read (mount without -w)");
     }
+    let checksums = le16(&sb, 0xC4)? == 0;
+    if checksums && le32(&sb, 0)? != crate::crc32c::crc32c(&sb[32..]) {
+        return Err("damaged btrfs superblock (checksum)");
+    }
     let (root, chunk_root, log_root) = (le64(&sb, 0x50)?, le64(&sb, 0x58)?, le64(&sb, 0x60)?);
     let (node_size, devices, incompat) = (le32(&sb, 0x94)? as usize, le64(&sb, 0x88)?, le64(&sb, 0xBC)?);
     let array_size = le32(&sb, 0xA0)? as usize;
@@ -30,6 +34,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     let mut btrfs = Btrfs {
         volume: volume.clone(),
         node_size,
+        checksums,
         chunks: Vec::new(),
         root_tree: Tree { id: 1, bytenr: root },
         default_subvolume: 5,
@@ -72,10 +77,11 @@ impl Btrfs {
             return Err("unsupported btrfs profile (RAID0, RAID10, RAID5 or RAID6)");
         }
         let physical = le64(item, 48 + 8)?; // the first stripe
+        let mirror = if le16(item, 44)? > 1 { Some(le64(item, 48 + 32 + 8)?) } else { None };
         if length == 0 || self.chunks.iter().any(|c| c.start == start) {
             return Ok(());
         }
-        self.chunks.push(Chunk { start, length, physical });
+        self.chunks.push(Chunk { start, length, physical, mirror });
         Ok(())
     }
 }

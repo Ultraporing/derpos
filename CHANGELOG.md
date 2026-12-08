@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- btrfs: tree blocks and the superblock are checked against their crc32c, a bad block is taken from its second copy (DUP). First step towards writing.
 - First virtual machine: `vmtest` runs a real mode guest under AMD-V with nested paging (`kernel/src/vm`).
 - `cargo build --release --features readonly`: a test build for machines with real data. It refuses every disk write below the file systems and does not set the hardware clock; the one exception is a preallocated `log.bin` on the partition it was started from, which gets everything the console shows. `kernel/stick/autorun.txt` collects the facts about the PC, `virt` shows its virtualisation support.
 - Windows programs: process parameters and fiber local storage for the installed C runtime; a crash names the DLL and offset. `derptool mkdisk` takes any number of files. `run-dosbox.bat` shows how far DOSBox Staging gets (it loads all its DLLs and ends during start-up).
