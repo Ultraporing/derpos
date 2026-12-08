@@ -1,6 +1,7 @@
 //! Framebuffer text console, mirrored to COM1. Draws into a RAM shadow buffer
 //! (once the heap exists) so video memory is never read. Text is Unicode.
 
+use crate::screen;
 use crate::sync::Lock;
 use crate::text::{self, Glyph};
 use alloc::vec::Vec;
@@ -21,6 +22,10 @@ pub struct Console {
     height: usize,
     stride: usize,
     bgr: bool,
+    /// `width` and `height` are the upright picture; these two are the screen.
+    screen: (usize, usize),
+    mode: screen::Mode,
+    /// The upright picture, `pitch()` pixels a row.
     shadow: Vec<u32>,
     cx: usize,
     cy: usize,
@@ -44,6 +49,8 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     height: 0,
     stride: 0,
     bgr: true,
+    screen: (0, 0),
+    mode: screen::Mode::PLAIN,
     shadow: Vec::new(),
     cx: 0,
     cy: 0,
@@ -62,11 +69,65 @@ impl Console {
     }
 
     fn set(&mut self, x: usize, y: usize, value: u32) {
-        let at = y * self.stride + x;
+        let at = y * self.pitch() + x;
         if let Some(p) = self.shadow.get_mut(at) {
             *p = value;
         }
-        unsafe { self.fb.add(at).write_volatile(value) }
+        let (fb, stride) = (self.fb, self.stride);
+        self.mode.cover(x, y, self.screen.0, self.screen.1, |px, py| unsafe {
+            fb.add(py * stride + px).write_volatile(value)
+        });
+    }
+
+    fn pitch(&self) -> usize {
+        if self.mode == screen::Mode::PLAIN { self.stride } else { self.width }
+    }
+
+    /// Copies the first `rows` rows of the shadow to the screen (all of them when the picture is turned or zoomed, so
+    /// that video memory is still written in its own order).
+    fn show(&mut self, rows: usize) {
+        if self.mode == screen::Mode::PLAIN {
+            let count = (rows * self.stride).min(self.shadow.len());
+            unsafe { core::ptr::copy_nonoverlapping(self.shadow.as_ptr(), self.fb, count) }
+            return;
+        }
+        let (width, height) = self.screen;
+        for py in 0..height {
+            for px in 0..width {
+                let (x, y) = self.mode.source(px, py, width, height);
+                let value = self.shadow[y * self.width + x];
+                unsafe { self.fb.add(py * self.stride + px).write_volatile(value) }
+            }
+        }
+    }
+
+    /// Lays the text out for another orientation or zoom, keeping what fits and the line of the cursor.
+    fn lay_out(&mut self, mode: screen::Mode) {
+        let (width, height) = mode.picture(self.screen.0, self.screen.1);
+        if self.shadow.is_empty() || width < 8 || height < 16 {
+            return;
+        }
+        let (old_pitch, old_width, old_height) = (self.pitch(), self.width, self.height);
+        let old = core::mem::take(&mut self.shadow);
+        (self.mode, self.width, self.height) = (mode, width, height);
+        let pitch = self.pitch();
+        let background = self.pixel(self.bg);
+        self.shadow = alloc::vec![background; pitch * height];
+        let skipped = (self.cy + 1).saturating_sub(height / 16);
+        for y in 0..height.min(old_height.saturating_sub(skipped * 16)) {
+            let from = (y + skipped * 16) * old_pitch;
+            let count = width.min(old_width);
+            self.shadow[y * pitch..y * pitch + count].copy_from_slice(&old[from..from + count]);
+        }
+        self.cy -= skipped;
+        self.cx = self.cx.min(width / 8 - 1);
+        self.row_end = [0; MAX_ROWS];
+        if self.capture.is_none() {
+            for at in 0..self.stride * self.screen.1 {
+                unsafe { self.fb.add(at).write_volatile(background) }
+            }
+            self.show(height);
+        }
     }
 
     fn fill(&mut self, y0: usize, y1: usize) {
@@ -125,7 +186,7 @@ impl Console {
 
     fn restore(&mut self) {
         if !self.shadow.is_empty() {
-            unsafe { core::ptr::copy_nonoverlapping(self.shadow.as_ptr(), self.fb, self.shadow.len()) }
+            self.show(self.height);
         }
     }
 
@@ -140,7 +201,7 @@ impl Console {
             return;
         }
         self.cy = rows - 1;
-        let line = 16 * self.stride;
+        let line = 16 * self.pitch();
         if self.shadow.is_empty() {
             self.cy = 0; // no shadow yet: wrap instead of reading video memory
             self.fill(0, self.height);
@@ -148,8 +209,7 @@ impl Console {
         }
         self.shadow.copy_within(line..rows * line, 0);
         self.row_end.copy_within(1.., 0);
-        let kept = (rows - 1) * line;
-        unsafe { core::ptr::copy_nonoverlapping(self.shadow.as_ptr(), self.fb, kept) }
+        self.show((rows - 1) * 16);
         self.fill((rows - 1) * 16, rows * 16);
     }
 
@@ -263,6 +323,7 @@ pub fn init(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool)
     c.fb = fb;
     c.width = width;
     c.height = height;
+    c.screen = (width, height);
     c.stride = stride;
     c.bgr = bgr;
     c.clear();
@@ -292,10 +353,15 @@ pub fn set_color(fg: u32, bg: u32) {
     }
 }
 
-/// (video memory, width, height, stride, BGR), once there is a shadow buffer.
+/// For `screen::set`.
+pub fn lay_out(mode: screen::Mode) {
+    CONSOLE.lock().lay_out(mode);
+}
+
+/// (video memory, width and height of the screen, stride, BGR), once there is a shadow buffer.
 pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
     let c = CONSOLE.lock();
-    (!c.fb.is_null() && !c.shadow.is_empty()).then(|| (c.fb, c.width, c.height, c.stride, c.bgr))
+    (!c.fb.is_null() && !c.shadow.is_empty()).then(|| (c.fb, c.screen.0, c.screen.1, c.stride, c.bgr))
 }
 
 /// From now on output is collected as text instead of shown, until `redirect_end`.

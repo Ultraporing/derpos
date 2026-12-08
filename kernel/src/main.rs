@@ -47,6 +47,7 @@ mod process;
 mod procfs;
 mod registry;
 mod rng;
+mod screen;
 mod script;
 mod secureboot;
 mod serial;

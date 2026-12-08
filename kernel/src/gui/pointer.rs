@@ -156,7 +156,15 @@ impl Desktop<'_> {
         let (x, y) = match event.absolute {
             Some((x, y)) => {
                 let scale = |part: u16, size: i32| (i64::from(part) * i64::from(size - 1) / 0xFFFF) as i32;
-                (scale(x, self.canvas.width), scale(y, self.canvas.height))
+                // an absolute device reports places on the screen: find them in the turned picture
+                match console::framebuffer() {
+                    Some((_, width, height, ..)) => {
+                        let (px, py) = (scale(x, width as i32) as usize, scale(y, height as i32) as usize);
+                        let (x, y) = crate::screen::mode().source(px, py, width, height);
+                        (x as i32, y as i32)
+                    }
+                    None => (self.x, self.y),
+                }
             }
             None => (self.x + event.dx, self.y + event.dy),
         };

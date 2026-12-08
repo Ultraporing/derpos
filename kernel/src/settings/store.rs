@@ -182,6 +182,13 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
         "clock.date" => flag(value).map(|v| s.show_date = v).is_some(),
         "clock.seconds" => flag(value).map(|v| s.show_seconds = v).is_some(),
         "clock.week" => flag(value).map(|v| s.show_week = v).is_some(),
+        "display.rotation" => {
+            ["0", "90", "180", "270"].iter().position(|v| *v == lower).map(|v| s.display.turns = v as u8).is_some()
+        }
+        "display.zoom" => {
+            let zoom = lower.parse().ok().filter(|z| crate::screen::ZOOMS.contains(z));
+            zoom.map(|v| s.display.zoom = v).is_some()
+        }
         "storage.mount" => mount_target(&lower).map(|v| s.mount = v).is_some(),
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");

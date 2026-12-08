@@ -1,4 +1,4 @@
-//! The Settings app: a window with a sidebar (Region & Language, Keyboard, Date & Time, About) and one page at a
+//! The Settings app: a window with a sidebar (Region & Language, Keyboard, Date & Time, Display, About) and one page at a
 //! time. The pages hold widgets (`gui/widgets`); this file routes the mouse and the keys to them, keeps the
 //! keyboard focus (Tab) and the status line, and saves `derpos.conf` a moment after the last change.
 //!
@@ -7,6 +7,7 @@
 
 mod about;
 mod datetime;
+mod display;
 mod host;
 mod keyboard;
 mod location;
@@ -25,6 +26,7 @@ use about::About;
 use alloc::string::String;
 use alloc::vec::Vec;
 use datetime::DateTime;
+use display::Display;
 use keyboard::Keyboard;
 use location::Location;
 use region::Region;
@@ -37,13 +39,15 @@ pub enum Pg {
     DateTime,
     About,
     Location,
+    Display,
 }
 
 /// The pages: sidebar text and the short name the trace uses.
-const PAGES: [(Pg, &str, &str); 5] = [
+const PAGES: [(Pg, &str, &str); 6] = [
     (Pg::Region, "Region & Language", "region"),
     (Pg::Keyboard, "Keyboard", "keyboard"),
     (Pg::DateTime, "Date & Time", "datetime"),
+    (Pg::Display, "Display", "display"),
     (Pg::About, "About", "about"),
     (Pg::Location, "Auto Localisation", "location"),
 ];
@@ -104,6 +108,7 @@ struct Pages {
     datetime: DateTime,
     about: About,
     location: Location,
+    display: Display,
 }
 
 impl Pages {
@@ -114,6 +119,7 @@ impl Pages {
             Pg::DateTime => &mut self.datetime,
             Pg::About => &mut self.about,
             Pg::Location => &mut self.location,
+            Pg::Display => &mut self.display,
         }
     }
 }
@@ -150,6 +156,7 @@ impl SettingsApp {
                 datetime: DateTime::new(),
                 about: About::new(),
                 location: Location::new(),
+                display: Display::new(),
             },
             sidebar,
             reset: Button::new("Reset to defaults"),
