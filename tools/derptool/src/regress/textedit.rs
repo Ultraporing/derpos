@@ -87,6 +87,7 @@ fn edit_steps() -> Vec<Step> {
         keys(CTRL_X),
         Step::W(1.0),
         "sum bin1.dat",
+        "write -x big3.bin 00",
         "write -x -o 1100000 big3.bin 41",
         "edit big3.bin",
         "rm big3.bin",
@@ -170,11 +171,11 @@ pub fn g_textedit(r: &mut R) {
     );
     r.check(
         "edit: a file over 1 MiB is refused",
-        o[14].contains("limit is 1048576") && !o[14].contains("Save changes"),
+        o[15].contains("limit is 1048576") && !o[15].contains("Save changes"),
     );
     r.check(
         "edit: without a file name or with a flag it prints the usage",
-        o[16].contains("usage: edit") && o[17].contains("usage: edit"),
+        o[17].contains("usage: edit") && o[18].contains("usage: edit"),
     );
 
     let o = all.seg(page);

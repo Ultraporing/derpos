@@ -2,7 +2,7 @@ Issue #60 text edit/less/more (branch feature/text-edit). Not pushed.
 DONE: kernel/src/shellcmd/{textui,edit,pager}.rs, console::cols/goto, dispatch in shellcmd/mod.rs, pipeline hook in shell.rs (less|more after a pipe),
  policy selftest, help text, README row, CHANGELOG, docs/edit.md, regress group text-edit (tools/derptool/src/regress/textedit.rs, groups.rs),
  DERP_SERIAL_DUMP env in regress/context.rs (writes the serial log of a boot, for debugging).
-STATE: kernel builds clean. First regress run of group text-edit hung/cascaded timeouts (cause unknown): run with
+STATE: group text-edit passes (13 checks).
  DERP_SERIAL_DUMP=$PWD/.scratch/serial.txt and read the dump to see what the screen/serial showed.
 LEFT: fix test failures, full regress (~3.5 min), screenshot docs/screenshots/edit.png via `derptool drive ... shot:edit` + README reference, run fmt.
 TEST: cmd //c 'kernel\build.bat'; cargo build --release --manifest-path tools/derptool/Cargo.toml;
