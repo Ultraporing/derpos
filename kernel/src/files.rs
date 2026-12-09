@@ -10,17 +10,18 @@ use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{btrfs, console, derpfs, exfat, ext4, fat16, fat32, hfsplus, ntfs, pci, print, println, xfs};
+use crate::{btrfs, console, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, pci, print, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
-const DRIVERS: [(&str, Mounter); 9] = [
+const DRIVERS: [(&str, Mounter); 10] = [
     ("DerpFS", derpfs::mount),
     ("FAT32", fat32::mount),
     ("FAT12/16", fat16::mount),
+    ("ISO 9660", iso9660::mount),
     ("exFAT", exfat::mount),
     ("ext4", ext4::mount),
     ("NTFS", ntfs::mount),

@@ -242,6 +242,20 @@ pub fn scan() -> Vec<Volume> {
         if device.read(0, &mut sector).is_err() {
             continue;
         }
+        // an optical disc or its image: no partition table, the ISO 9660 descriptor at logical sector 16
+        let mut descriptor = [0u8; 512];
+        if view.sector_count() > 68 && view.read(64, &mut descriptor).is_ok() && crate::iso9660::is_iso(&descriptor) {
+            out.push(Volume {
+                device: view.clone(),
+                start: 0,
+                sectors: view.sector_count(),
+                disk,
+                number: 1,
+                kind: "ISO 9660",
+                unique: [0; 16],
+            });
+            continue;
+        }
         if is_floppy_layout(&sector) {
             // a disk without a partition table: a floppy image or an old DOS disk, one FAT12/16 volume
             let total = view.sector_count();

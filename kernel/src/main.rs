@@ -32,6 +32,7 @@ mod hfsplus;
 mod hw;
 mod input;
 mod irq;
+mod iso9660;
 mod keyboard;
 mod keymap;
 mod location;
