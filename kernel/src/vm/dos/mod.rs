@@ -13,6 +13,7 @@ mod bios;
 mod disk;
 mod dpmi;
 mod dpmi31;
+mod dpmi_rm;
 mod ems;
 mod exec;
 pub mod fileio;
@@ -164,6 +165,9 @@ pub struct Dos<H: Host> {
     text: Text,
     ems: Ems,
     dpmi: dpmi::Dpmi,
+    /// A DPMI real mode call is being served: segments are real mode ones, the flags are in `rm_flags`.
+    rm_call: bool,
+    rm_flags: Option<u16>,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -196,6 +200,8 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         text: Text::default(),
         ems: Ems::default(),
         dpmi: dpmi::Dpmi::default(),
+        rm_call: false,
+        rm_flags: None,
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
@@ -304,6 +310,10 @@ impl<H: Host> Dos<H> {
 
     /// A flag of the interrupt's caller: the `iret` of the stub restores it from the stack.
     fn flag(&mut self, mask: u16, on: bool) {
+        if let Some(flags) = self.rm_flags {
+            self.rm_flags = Some(if on { flags | mask } else { flags & !mask });
+            return;
+        }
         if self.dpmi.active && self.machine.protected() {
             // protected mode: the stub's gate pushed EIP, CS and EFLAGS as dwords
             let (ss, esp) = (self.machine.descriptor(2).3 as usize, self.machine.esp() as usize);
