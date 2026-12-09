@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- USB hot plug behind hubs: the ports of every hub are read once a second; a device plugged in or pulled out behind a hub (also behind hubs of hubs) is set up or dropped like on a root port.
 - `derptool lxbuild <vendor:device>` finds the Linux driver for a PCI device in the Linux source and builds it unchanged; shell command `drivers wanted` lists the IDs of the network cards. Text files are LF everywhere (`.gitattributes`).
 - `drivers update <https-folder>` fetches the signed driver set for this machine and keeps it on the boot volume; only encrypted addresses, only a newer serial, every hash checked.
 - Driver modules from the boot volume are loaded only if a device in the machine fits one of the device names (`MODULE_DEVICE_TABLE` aliases, PCI) that the signed manifest lists for them: no code for hardware that is not there.

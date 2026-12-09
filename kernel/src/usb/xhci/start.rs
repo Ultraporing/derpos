@@ -171,6 +171,7 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         fresh: Vec::new(),
         removed: Vec::new(),
         next_look: 0,
+        next_hub_look: 0,
         settle: [0; 256],
         _tables: tables,
     };

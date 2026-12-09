@@ -212,8 +212,9 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
 - A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
   or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
-- Not done yet: hot plug (nothing new is looked at after start), so a device cannot attack the running system by
-  appearing late; when hot plug comes, the same rules and a limit on devices appearing per second apply.
+- Hot plug follows the same rules: root ports are looked at four times a second, hub ports once a second, a port is
+  set up at most once a second (root) and at most two hub ports per look (a change that is not handled stays flagged),
+  and a removed device's memory stays until its slot is reused, so a late transfer never writes into freed memory.
 
 ## Lessons from the CVE records
 
