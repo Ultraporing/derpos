@@ -54,7 +54,24 @@ Limits so far:
 A driver that imports something missing is refused with the name of the symbol. To add a driver, build it in
 `kernel/lx/build.sh` and add what `llvm-nm -u` lists to the emulation layer.
 
-A loaded driver runs with all rights of the kernel. Only the modules inside the signed kernel image are loaded.
+A loaded driver runs with all rights of the kernel. Only modules inside the signed kernel image, or in a set the
+owner's key signed (next section), are loaded.
+
+## Signed modules from the boot volume (first step, done)
+
+`/drivers/manifest.txt` (serial, then `module <name>.ko <size> <sha256>` per module) and `/drivers/manifest.sig` (RSA
+PKCS#1 v1.5 over SHA-256 of the manifest) lie on the boot volume next to the modules. At the start of the network
+driver the kernel (`lx/disk.rs`) loads a module only if the signature verifies against the public key built into the
+image, the serial is not below the kernel's minimum (raising `DERP_DRIVER_MIN_SERIAL` revokes older sets), the
+name is a plain `name.ko`, and size and hash of the file match. Without a key in the image nothing is loaded from disk.
+
+    derptool drivers keygen <dir>                         # once; driver.key stays offline, driver-key.bin is public
+    derptool drivers sign <driver.key> <modules> <out> N  # N: the serial, raised with every set
+    # kernel/lx/driver-key.bin (or DERP_DRIVER_KEY) is built in; DERP_LX_BUILTIN=e1000 embeds fewer drivers
+    derptool bootstick <img> <BOOTX64.EFI> - - drivers=<out>   # a test stick with /DRIVERS
+
+CI builds a kernel with only e1000 inside and a key of that run, boots it with an e1000e card from a stick with the
+signed set (the network works), and with the serial changed after signing (no card, nothing loaded).
 
 ## Planned: finding, fetching and updating drivers
 
@@ -62,10 +79,8 @@ The wish: DerpOS recognises a device, and if Linux has a driver for it, fetches 
 without configuration. A driver is code that runs with all rights of the kernel, so this is built so that nothing
 unsigned ever runs, and in stages that each work alone:
 
-1. **Modules from disk.** The loader (`lx/load.rs`) already takes ET_REL files; it reads them from a `drivers/`
-   folder of the boot volume instead of only from the kernel image. A module is loaded only if its SHA-256 is in a
-   manifest and the manifest's signature verifies against the public key built into the kernel. No signature, no
-   load.
+1. **Modules from disk** (done, see above): ET_REL modules from `/drivers/` of the boot volume, loaded only if
+   their SHA-256 is in a manifest whose signature verifies against the key built into the kernel.
 2. **Matching.** `derptool lxbuild` writes an index from each module's `MODULE_DEVICE_TABLE` (PCI vendor/device,
    USB class/ID): device ID to module. At start, and on hot plug, every PCI function and USB device without a
    driver is looked up in the index.

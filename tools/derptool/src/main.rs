@@ -5,9 +5,11 @@
 
 mod check;
 mod cvescan;
+mod deflate;
 mod disk;
 mod doom;
 mod driver;
+mod drivers;
 mod fixtures;
 mod fmt;
 mod fuzz;
@@ -47,9 +49,10 @@ fn main() {
         Some("serve") => serve::run(&args[1..]),
         Some("ntpd") => ntpd::run(&args[1..]),
         Some("cvescan") => cvescan::run(&args[1..]),
+        Some("drivers") => drivers::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|drivers> [args]"
             );
             2
         }

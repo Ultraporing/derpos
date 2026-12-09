@@ -504,36 +504,6 @@ fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |c, &b| t[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
 }
 
-fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for chunk in data.chunks(5552) {
-        for &x in chunk {
-            a += x as u32;
-            b += a;
-        }
-        a %= 65521;
-        b %= 65521;
-    }
-    (b << 16) | a
-}
-
-/// zlib stream made of stored (uncompressed) deflate blocks.
-fn zlib_stored(data: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x78, 0x01];
-    let mut chunks = data.chunks(65535).peekable();
-    if chunks.peek().is_none() {
-        out.extend([1, 0, 0, 0xFF, 0xFF]);
-    }
-    while let Some(c) = chunks.next() {
-        out.push(if chunks.peek().is_none() { 1 } else { 0 });
-        out.extend((c.len() as u16).to_le_bytes());
-        out.extend((!(c.len() as u16)).to_le_bytes());
-        out.extend_from_slice(c);
-    }
-    out.extend(adler32(data).to_be_bytes());
-    out
-}
-
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend((data.len() as u32).to_be_bytes());
     let mut body = kind.to_vec();
@@ -542,7 +512,7 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend(crc32(&body).to_be_bytes());
 }
 
-/// Encodes 8-bit RGB as PNG (filter 0, stored deflate blocks).
+/// Encodes 8-bit RGB as PNG (filter 0, deflate with the fixed Huffman code).
 pub fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     let mut rows = Vec::with_capacity((w * 3 + 1) * h);
     for y in 0..h {
@@ -555,7 +525,7 @@ pub fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     ihdr.extend([8, 2, 0, 0, 0]);
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     chunk(&mut png, b"IHDR", &ihdr);
-    chunk(&mut png, b"IDAT", &zlib_stored(&rows));
+    chunk(&mut png, b"IDAT", &crate::deflate::zlib(&rows));
     chunk(&mut png, b"IEND", &[]);
     png
 }

@@ -15,17 +15,19 @@ pub struct Card {
 fn load() -> Result<Card, &'static str> {
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
-    let modules: [&[u8]; 4] = [
-        include_bytes!(concat!(env!("OUT_DIR"), "/e1000.ko")),
-        include_bytes!(concat!(env!("OUT_DIR"), "/e1000e.ko")),
-        include_bytes!(concat!(env!("OUT_DIR"), "/igb.ko")),
-        include_bytes!(concat!(env!("OUT_DIR"), "/igc.ko")),
-    ];
+    // the drivers of the image, then those of the boot volume that the owner's key signed
+    let mut modules: Vec<&[u8]> = super::disk::BUILTIN.to_vec();
+    let from_disk = super::disk::verified();
+    for (name, file) in &from_disk {
+        crate::println!("drivers: {name} from the boot volume");
+        modules.push(file);
+    }
     let code = CODE.lock();
     for file in modules {
         // each driver against the emulation layer only: they share names such as init_module
         let driver = Module::load(file, &mut symbols.clone())?;
-        // SAFETY: the module is part of the signed kernel image, and `init_module` takes nothing
+        // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
+        // `init_module` takes nothing
         if unsafe { driver.run("init_module") }? != 0 {
             return Err("a driver did not start");
         }

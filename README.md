@@ -17,11 +17,13 @@ data you care about.
 
 | Desktop | Text mode |
 |---|---|
-| ![Desktop with a terminal, a Windows program with its own window and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, a Linux and a Windows program, four CPUs](docs/screenshots/text-mode.png) |
+| ![Desktop with a terminal and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, four CPUs](docs/screenshots/text-mode.png) |
 | **Start menu** | **Keyboard settings** |
 | ![Start menu with terminal, file explorer, settings and power](docs/screenshots/start-menu.png) | ![Settings: keyboard languages and layouts](docs/screenshots/settings-keyboard.png) |
 | **Date and time** | **Time zone** |
 | ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
+| **Display** | **Auto localisation** |
+| ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
