@@ -152,6 +152,12 @@ jobs:
             'mon:device_add usb-kbd,bus=pointers.0,id=k1' 'wait:2' 'cmd:lsusb' 'expect:[keyboard]' \
             'mon:device_del k1' 'wait:2' 'cmd:lsusb' \
             'mon:device_add usb-kbd,bus=pointers.0,id=k2' 'wait:2' 'key:w' 'key:ret' 'expect:unknown command: w'
+      - name: A USB keyboard can be plugged in and unplugged behind a hub
+        run: |
+          DERP_NO_PS2=1 "$DT" drive --work "$RUNNER_TEMP/hubplug" --pointer 'usb-hub,port=1' \
+            'mon:device_add usb-kbd,bus=pointers.0,port=1.2,id=k1' 'wait:3' 'cmd:lsusb' 'expect:.2  ' 'expect:[keyboard]' \
+            'mon:device_del k1' 'wait:3' \
+            'mon:device_add usb-kbd,bus=pointers.0,port=1.3,id=k2' 'wait:3' 'key:w' 'key:ret' 'expect:unknown command: w'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"

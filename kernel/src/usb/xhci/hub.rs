@@ -1,21 +1,23 @@
 //! Hubs: the ports of a hub are powered, reset and read through the hub's own control requests; every device
-//! behind it gets a slot of its own whose route string names the way through the hubs. Probed once at start:
-//! a device plugged in later is not noticed (no hot plug yet).
+//! behind it gets a slot of its own whose route string names the way through the hubs. Plugging and unplugging
+//! behind a hub is noticed by reading the port status (`hotplug.rs`).
 
 use super::*;
 
 const MAX_DEPTH: u32 = 5;
 
 /// What a port of a hub reports.
-struct PortStatus {
-    connected: bool,
-    enabled: bool,
+pub(super) struct PortStatus {
+    pub connected: bool,
+    /// the connection changed since the change was last cleared (C_PORT_CONNECTION)
+    pub changed: bool,
+    pub enabled: bool,
     reset: bool,
-    speed: u32,
+    pub speed: u32,
 }
 
 impl Controller {
-    fn hub_request(
+    pub(super) fn hub_request(
         &mut self,
         hub: usize,
         kind: u8,
@@ -27,13 +29,14 @@ impl Controller {
         self.control(hub, kind, request, value, index, data)
     }
 
-    fn port_status(&mut self, hub: usize, port: u16) -> Result<PortStatus> {
+    pub(super) fn port_status(&mut self, hub: usize, port: u16) -> Result<PortStatus> {
         let mut b = [0u8; 4];
         self.hub_request(hub, 0xA3, 0, 0, port, &mut b)?;
         let status = u32::from_le_bytes(b);
         let super_speed = self.devices[hub].speed >= 4;
         Ok(PortStatus {
             connected: status & 1 != 0,
+            changed: status & 1 << 16 != 0,
             enabled: status & 2 != 0,
             reset: status & 1 << 4 != 0,
             speed: match (super_speed, status >> 9 & 3) {
@@ -47,7 +50,7 @@ impl Controller {
 
     /// Takes the ports of a hub that was just addressed, and the devices behind them.
     pub(super) fn probe_hub(&mut self, hub: usize) {
-        let (route, depth) = (self.devices[hub].route, nibbles(self.devices[hub].route));
+        let depth = nibbles(self.devices[hub].route);
         if depth >= MAX_DEPTH {
             println!("usb: hub too deep");
             return;
@@ -85,35 +88,42 @@ impl Controller {
         }
         delay_ms(power_wait + 100);
         for port in 1..=ports as u16 {
-            let Ok(status) = self.port_status(hub, port) else { continue };
-            if !status.connected {
-                continue;
-            }
-            let _ = self.hub_request(hub, 0x23, 3, 4, port, &mut []); // PORT_RESET
-            let mut waited = 0;
-            let mut now = self.port_status(hub, port);
-            while now.as_ref().is_ok_and(|s| s.reset) && waited < 500 {
-                delay_ms(10);
-                waited += 10;
-                now = self.port_status(hub, port);
-            }
-            delay_ms(20);
-            for feature in [20, 16] {
-                let _ = self.hub_request(hub, 0x23, 1, feature, port, &mut []); // clear reset and connection change
-            }
-            let Ok(status) = self.port_status(hub, port) else { continue };
-            if !status.enabled {
-                println!("usb: hub port {port}: device does not come up");
-                continue;
-            }
-            let tt = if speed == 3 && status.speed < 3 { Some((self.devices[hub].slot, port as u8)) } else { None };
-            let tt = tt.or(if status.speed < 3 { self.devices[hub].tt } else { None });
-            let child = route | (port as u32) << (4 * depth);
-            let root = self.devices[hub].port;
-            if let Some(n) = self.setup_device(root, status.speed, child, tt) {
-                if !self.devices[n].dead && self.devices[n].descriptor[4] == 9 {
-                    self.probe_hub(n);
-                }
+            self.attach_hub_port(hub, port);
+        }
+    }
+
+    /// Resets a port of a hub that has something plugged in and sets the device up (and, if it is a hub, its ports).
+    pub(super) fn attach_hub_port(&mut self, hub: usize, port: u16) {
+        let (route, depth, speed) =
+            (self.devices[hub].route, nibbles(self.devices[hub].route), self.devices[hub].speed);
+        let Ok(status) = self.port_status(hub, port) else { return };
+        if !status.connected {
+            return;
+        }
+        let _ = self.hub_request(hub, 0x23, 3, 4, port, &mut []); // PORT_RESET
+        let mut waited = 0;
+        let mut now = self.port_status(hub, port);
+        while now.as_ref().is_ok_and(|s| s.reset) && waited < 500 {
+            delay_ms(10);
+            waited += 10;
+            now = self.port_status(hub, port);
+        }
+        delay_ms(20);
+        for feature in [20, 16] {
+            let _ = self.hub_request(hub, 0x23, 1, feature, port, &mut []); // clear reset and connection change
+        }
+        let Ok(status) = self.port_status(hub, port) else { return };
+        if !status.enabled {
+            println!("usb: hub port {port}: device does not come up");
+            return;
+        }
+        let tt = if speed == 3 && status.speed < 3 { Some((self.devices[hub].slot, port as u8)) } else { None };
+        let tt = tt.or(if status.speed < 3 { self.devices[hub].tt } else { None });
+        let child = route | (port as u32) << (4 * depth);
+        let root = self.devices[hub].port;
+        if let Some(n) = self.setup_device(root, status.speed, child, tt) {
+            if !self.devices[n].dead && self.devices[n].descriptor[4] == 9 {
+                self.probe_hub(n);
             }
         }
     }

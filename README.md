@@ -156,7 +156,8 @@ id Software's released Doom runs on DerpOS as a program you build yourself; brin
   replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
   their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
   be cancelled; the file browser ignores input while it runs
-- No USB hubs, hot plug or key repeat
+- USB: no isochronous devices (audio, video), no hub status-change endpoint (hub ports are read once a second), a
+  pulled USB stick stays listed until it is unmounted
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - The kernel occupies the low addresses of every address space; ACPI tables are read, but the
   IOAPIC is not used yet

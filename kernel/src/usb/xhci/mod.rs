@@ -230,6 +230,7 @@ pub struct Controller {
     /// Devices that were removed since the class drivers last looked.
     pub removed: Vec<usize>,
     next_look: u64,
+    next_hub_look: u64,
     settle: [u64; 256],
     _tables: Vec<Dma>, // event ring segment table and scratchpad pages
 }
