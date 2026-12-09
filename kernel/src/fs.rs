@@ -5,12 +5,14 @@ use crate::block::Result;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+#[derive(Clone)]
 pub enum Kind {
     File,
     Directory,
     Symlink(String),
 }
 
+#[derive(Clone)]
 pub struct DirEntry {
     pub name: String,
     pub kind: Kind,

@@ -628,4 +628,42 @@ pub const GROUPS: &[Group] = &[
         checks: &["desktop explorer: encrypted and unsupported volumes are refused with a message"],
         run: g_gui_locked,
     },
+    Group {
+        name: "gui-context",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "desktop explorer: right-click menu on a file and on empty space, New folder, Properties",
+            "desktop explorer: Delete in the context menu asks first and Cancel keeps the file",
+        ],
+        run: g_gui_context,
+    },
+    Group {
+        name: "gui-context-ro",
+        needs: 0,
+        heavy: false,
+        weight: 50,
+        checks: &["desktop explorer: read-only volume greys the changing entries and offers a confirmed remount"],
+        run: g_gui_context_ro,
+    },
+    Group {
+        name: "gui-editor-new",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &["desktop editor: New file from the context menu, Save, Save As and the unsaved changes question"],
+        run: g_gui_editor_new,
+    },
+    Group {
+        name: "gui-editor-app",
+        needs: 0,
+        heavy: false,
+        weight: 70,
+        checks: &[
+            "desktop: Text editor from the start menu starts empty and saves under a new name",
+            "desktop editor: a read-only volume refuses Save with a message and Remount lets it through",
+        ],
+        run: g_gui_editor_app,
+    },
 ];

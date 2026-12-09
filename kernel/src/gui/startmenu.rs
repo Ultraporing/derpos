@@ -7,7 +7,7 @@ use super::trace;
 use crate::text;
 use alloc::format;
 
-pub const APPS: [&str; 4] = ["Terminal", "New terminal", "File Explorer", "Settings"];
+pub const APPS: [&str; 5] = ["Terminal", "New terminal", "File Explorer", "Settings", "Text editor"];
 pub const POWER: [&str; 3] = ["Shell", "Restart", "Shut down"];
 
 const WIDTH: i32 = 230;
@@ -23,12 +23,14 @@ pub enum Action {
     NewTerminal,
     Explorer,
     Settings,
+    Editor,
     Shell,
     Restart,
     Shutdown,
 }
 
-const APP_ACTIONS: [Action; 4] = [Action::Terminal, Action::NewTerminal, Action::Explorer, Action::Settings];
+const APP_ACTIONS: [Action; 5] =
+    [Action::Terminal, Action::NewTerminal, Action::Explorer, Action::Settings, Action::Editor];
 const POWER_ACTIONS: [Action; 3] = [Action::Shell, Action::Restart, Action::Shutdown];
 
 #[derive(Default)]
@@ -236,6 +238,14 @@ impl Start {
                     for (row, knob) in [(2, 12), (9, 5), (16, 14)] {
                         canvas.fill(Rect::new(icon.x, icon.y + row + 1, 20, 2), 0x606060);
                         canvas.fill(Rect::new(icon.x + knob - 2, icon.y + row - 1, 5, 6), 0x1C3F94);
+                    }
+                }
+                4 => {
+                    // a sheet with lines of text
+                    canvas.fill(Rect::new(icon.x + 3, icon.y, 14, 20), WHITE);
+                    canvas.frame(Rect::new(icon.x + 3, icon.y, 14, 20), 0x404040);
+                    for row in [4, 8, 12, 16] {
+                        canvas.fill(Rect::new(icon.x + 6, icon.y + row, 8, 1), 0x1C3F94);
                     }
                 }
                 _ => {

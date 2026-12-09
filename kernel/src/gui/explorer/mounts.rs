@@ -74,3 +74,22 @@ impl Browser {
         }
     }
 }
+
+/// The user asked for it: writes back the mounted volume, mounts it again read-write and returns its name. Only
+/// a volume that is mounted read-only qualifies. If the new mount fails the volume is mounted read-only again.
+pub(in crate::gui) fn remount_writable(files: &mut Files) -> Result<String, String> {
+    let Some((name, false)) = files.mounted_volume().map(|(name, writable)| (String::from(name), writable)) else {
+        return Err(String::from("The volume is not mounted read-only."));
+    };
+    if crate::session::require(crate::session::Right::Mount).is_err() {
+        return Err(String::from("Log in before mounting a volume."));
+    }
+    files.unmount().map_err(|e| format!("could not write back the changes: {e}"))?;
+    match files.mount_volume(&name, true) {
+        Ok(_) => Ok(name),
+        Err(e) => {
+            let _ = files.mount_volume(&name, false);
+            Err(e.message())
+        }
+    }
+}

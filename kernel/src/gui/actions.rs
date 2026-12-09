@@ -2,7 +2,8 @@
 //! message. Kept apart from the window code in `mod.rs`.
 
 use super::startmenu::Action;
-use super::{App, Desktop, MAX_TERMINALS, MessageBox, Term, trace};
+use super::{App, Desktop, MAX_TERMINALS, MessageBox, Term, Viewer, trace};
+use crate::console;
 use crate::files::Files;
 use crate::text;
 use alloc::string::String;
@@ -26,8 +27,72 @@ impl Desktop<'_> {
         }
     }
 
+    /// What follows a click in the file explorer: its message, the output of a mount, a file for the editor, a
+    /// program to run.
+    pub(super) fn after_browser(&mut self, viewer: Option<Viewer>) {
+        self.take_notice();
+        // mounting from the browser prints: keep it off the prompt line
+        // and show the prompt and the typed text again
+        let output = console::take_capture();
+        if !output.is_empty() {
+            let n = self.out;
+            self.terms[n].terminal.feed('\n');
+            self.feed(&output);
+            // not via the console: serial has had its prompt already
+            let line = self.terms[n].line.clone();
+            for c in "derp> ".chars().chain(line.chars()) {
+                self.terms[n].terminal.feed(c);
+            }
+        }
+        if let Some(viewer) = viewer {
+            self.show_viewer(viewer);
+        }
+        self.launch_program();
+    }
+
+    /// Shows a file in the editor window. Unsaved changes in the editor are never replaced: it asks first.
+    fn show_viewer(&mut self, viewer: Viewer) {
+        if self.viewer.as_ref().is_some_and(|v| v.modified) {
+            self.open(App::Viewer);
+            if let Some(old) = self.viewer.as_mut() {
+                old.request_close();
+            }
+            self.notify("Unsaved changes", "Save or discard the changes in the editor, then open the file again.");
+            return;
+        }
+        self.viewer = Some(viewer);
+        self.open(App::Viewer);
+    }
+
+    /// Start menu "Text editor": an empty text without a name. An editor that is open is only brought forward.
+    fn open_editor(&mut self) {
+        if self.viewer.is_none() {
+            self.viewer = Some(Viewer::untitled(self.browser.folder()));
+            trace::line("gui: editor new text");
+        }
+        self.open(App::Viewer);
+    }
+
+    /// After a click or key in the editor: it may have asked to close, or changed files.
+    pub(super) fn after_viewer(&mut self) {
+        let Some(v) = self.viewer.as_mut() else { return };
+        let (done, touched) = (v.done(), v.take_touched());
+        if done {
+            trace::line("gui: editor closed");
+            self.viewer = None;
+            self.windows.retain(|w| w.app != App::Viewer);
+        }
+        if touched || done {
+            self.refresh_browser();
+        }
+    }
+
     /// Keys for the message box and the start menu. True if the key is used up.
     pub(super) fn menu_key(&mut self, c: char) -> bool {
+        if self.browser.menu_open() && c == '\x1b' {
+            self.browser.close_menu();
+            return true;
+        }
         if self.notice.is_some() {
             if matches!(c, '\r' | '\n' | '\x1b' | ' ') {
                 self.notice = None;
@@ -76,6 +141,7 @@ impl Desktop<'_> {
             }
             Action::Explorer => self.open(App::Files),
             Action::Settings => self.open_settings(super::settings::Pg::Region),
+            Action::Editor => self.open_editor(),
             Action::Shell => self.leave_desktop(),
             Action::Restart => self.power("reboot"),
             Action::Shutdown => self.power("shutdown"),

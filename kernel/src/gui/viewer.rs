@@ -1,7 +1,10 @@
-//! The text viewer and editor. A file that is not plain UTF-8 text can only be looked at.
+//! The text viewer and editor. A file that is not plain UTF-8 text can only be looked at. Save and Save As are
+//! always in the bar; on a volume mounted read-only the status line says so and Remount offers write access
+//! (after a second press, never silently). Closing with unsaved changes asks first.
 
 use super::draw::{BLACK, Canvas, Rect, WHITE};
-use super::explorer::{BAR, ROW, buttons, list_area, visible_rows};
+use super::explorer::{BAR, ROW, buttons, list_area, remount_writable, visible_rows};
+use super::trace;
 use crate::files::Files;
 use alloc::format;
 use alloc::string::String;
@@ -12,7 +15,8 @@ pub(super) const VIEW_LIMIT: u64 = 256 * 1024;
 /// A text file, shown and edited. A file that is not plain UTF-8 text can only be looked at.
 pub struct Viewer {
     pub name: String,
-    path: String,
+    path: String, // empty for a new text without a name
+    folder: String,
     lines: Vec<Vec<char>>,
     scroll: usize,
     row: usize,
@@ -22,6 +26,12 @@ pub struct Viewer {
     crlf: bool,
     final_newline: bool,
     status: String,
+    writable: bool,         // the volume takes writes
+    prompt: Option<String>, // Save As: the path typed so far
+    closing: bool,          // asking what to do with unsaved changes
+    armed: bool,            // Remount was pressed once
+    done: bool,             // the editor may be closed now
+    touched: bool,          // files changed: the explorer lists them again
 }
 
 impl Viewer {
@@ -39,9 +49,12 @@ impl Viewer {
         if lines.is_empty() {
             lines.push(Vec::new());
         }
+        let folder =
+            path.rsplit_once('/').map_or(String::from("/"), |(f, _)| String::from(if f.is_empty() { "/" } else { f }));
         Viewer {
             name,
             path,
+            folder,
             lines,
             scroll: 0,
             row: 0,
@@ -51,7 +64,52 @@ impl Viewer {
             crlf,
             final_newline: final_newline || data.is_empty(),
             status: String::new(),
+            writable: true,
+            prompt: None,
+            closing: false,
+            armed: false,
+            done: false,
+            touched: false,
         }
+    }
+
+    /// The text editor started from the start menu: an empty text without a name; the first save asks for one.
+    pub(super) fn untitled(folder: &str) -> Viewer {
+        let mut viewer = Viewer::new(String::from("Untitled"), String::new(), b"");
+        viewer.folder = String::from(folder);
+        viewer
+    }
+
+    /// Only for looking at (Open in the context menu).
+    pub(super) fn lock(&mut self) {
+        self.editable = false;
+    }
+
+    pub(super) fn set_writable(&mut self, writable: bool) {
+        self.writable = writable;
+    }
+
+    pub(super) fn done(&self) -> bool {
+        self.done
+    }
+
+    pub(super) fn take_touched(&mut self) -> bool {
+        core::mem::take(&mut self.touched)
+    }
+
+    fn say(&mut self, text: String) {
+        trace::line(&format!("gui: editor {text}"));
+        self.status = text;
+    }
+
+    /// The window's close button: true if the editor can go at once, false if it asks about unsaved changes.
+    pub(super) fn request_close(&mut self) -> bool {
+        if self.modified && self.editable {
+            self.closing = true;
+            trace::line("gui: editor unsaved changes: Save, Discard, Cancel");
+            return false;
+        }
+        true
     }
 
     pub fn scroll(&mut self, area: Rect, down: bool) {
@@ -67,12 +125,45 @@ impl Viewer {
         Rect::new(area.x + 4, area.y + 3, 48, 20)
     }
 
+    fn save_as_button(area: Rect) -> Rect {
+        Rect::new(area.x + 56, area.y + 3, 72, 20)
+    }
+
+    fn remount_button(area: Rect) -> Rect {
+        Rect::new(area.x + 132, area.y + 3, 80, 20)
+    }
+
+    /// The three buttons of the question about unsaved changes: Save, Discard, Cancel.
+    fn question(area: Rect) -> [Rect; 3] {
+        [
+            Rect::new(area.x + 144, area.y + 3, 48, 20),
+            Rect::new(area.x + 196, area.y + 3, 72, 20),
+            Rect::new(area.x + 272, area.y + 3, 64, 20),
+        ]
+    }
+
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) {
         let [_, _, previous, next] = buttons(area);
         if previous.contains(x, y) || next.contains(x, y) {
             self.scroll(area, next.contains(x, y));
-        } else if self.editable && Self::save_button(area).contains(x, y) {
+        } else if self.closing {
+            let [save, discard, cancel] = Self::question(area);
+            if save.contains(x, y) {
+                self.save(files);
+                self.done = !self.modified;
+                self.closing = self.modified;
+            } else if discard.contains(x, y) {
+                self.done = true;
+            } else if cancel.contains(x, y) {
+                self.closing = false;
+            }
+        } else if Self::save_button(area).contains(x, y) {
+            self.prompt = None;
             self.save(files);
+        } else if Self::save_as_button(area).contains(x, y) {
+            self.ask_name();
+        } else if !self.writable && Self::remount_button(area).contains(x, y) {
+            self.remount(files);
         } else if list_area(area).contains(x, y) {
             let list = list_area(area);
             self.row = (self.scroll + ((y - list.y) / ROW) as usize).min(self.lines.len() - 1);
@@ -80,10 +171,34 @@ impl Viewer {
         }
     }
 
-    pub fn save(&mut self, files: &mut Files) {
-        if !self.editable {
+    fn ask_name(&mut self) {
+        if self.editable {
+            self.armed = false;
+            self.prompt = Some(String::new());
+            trace::line("gui: editor save as prompt");
+        } else {
+            self.say(String::from("not saved: this file is only shown, it is not plain text"));
+        }
+    }
+
+    /// The second press of Remount: the volume is mounted read-write again (the first one only asks).
+    fn remount(&mut self, files: &mut Files) {
+        if !core::mem::replace(&mut self.armed, true) {
+            self.say(String::from("press Remount again to allow writes to this volume"));
             return;
         }
+        self.armed = false;
+        match remount_writable(files) {
+            Ok(name) => {
+                self.writable = true;
+                self.touched = true;
+                self.say(format!("{name} is now mounted read-write"));
+            }
+            Err(e) => self.say(format!("not remounted: {e}")),
+        }
+    }
+
+    fn text(&self) -> String {
         let newline = if self.crlf { "\r\n" } else { "\n" };
         let mut text = String::new();
         for (n, line) in self.lines.iter().enumerate() {
@@ -92,18 +207,100 @@ impl Viewer {
                 text.push_str(newline);
             }
         }
-        match files.write(&self.path, text.as_bytes()) {
+        text
+    }
+
+    /// Writes the text to `path`. A volume that is mounted read-only says so and writes nothing.
+    fn write_to(&mut self, files: &mut Files, path: &str) -> bool {
+        if !self.editable {
+            self.say(String::from("not saved: this file is only shown, it is not plain text"));
+            return false;
+        }
+        if !self.writable {
+            self.say(String::from("not saved: the volume is read-only (Remount lets you write)"));
+            return false;
+        }
+        let text = self.text();
+        match files.write(path, text.as_bytes()) {
             Ok(()) => {
-                self.modified = false;
-                self.status = format!("saved {} bytes", text.len());
+                self.say(format!("saved {} bytes", text.len()));
+                true
             }
-            Err(e) => self.status = format!("not saved: {e}"),
+            Err(e) => {
+                self.say(format!("not saved: {e}"));
+                false
+            }
+        }
+    }
+
+    pub fn save(&mut self, files: &mut Files) {
+        if self.path.is_empty() {
+            return self.ask_name(); // a new text has no name yet
+        }
+        let path = self.path.clone();
+        if self.write_to(files, &path) {
+            self.modified = false;
+            self.touched = true;
+        }
+    }
+
+    /// Enter in the Save As prompt: a path (relative ones start in the folder of the file). An existing file
+    /// other than this one is never replaced.
+    fn save_as(&mut self, files: &mut Files, typed: &str) {
+        let typed = typed.trim();
+        let target = if typed.starts_with('/') {
+            String::from(typed)
+        } else {
+            format!("{}/{typed}", self.folder.trim_end_matches('/'))
+        };
+        let name = target.rsplit('/').next().unwrap_or("");
+        if name.is_empty() || name == "." || name == ".." {
+            self.say(String::from("not saved: that is not a file name"));
+        } else if target != self.path && files.exists(&target) {
+            self.say(String::from("not saved: that file exists"));
+        } else if self.write_to(files, &target) {
+            self.name = String::from(name);
+            self.folder =
+                String::from(target.rsplit_once('/').map_or("/", |(f, _)| if f.is_empty() { "/" } else { f }));
+            self.path = target;
+            self.modified = false;
+            self.touched = true;
+        }
+    }
+
+    /// A key in the Save As prompt.
+    fn prompt_key(&mut self, files: &mut Files, c: char) {
+        let Some(name) = &mut self.prompt else { return };
+        match c {
+            '\x1b' => self.prompt = None,
+            '\r' | '\n' => {
+                let typed = core::mem::take(name);
+                self.prompt = None;
+                self.save_as(files, &typed);
+            }
+            '\x08' | '\x7F' => {
+                name.pop();
+            }
+            c if !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && name.len() < 250 => name.push(c),
+            _ => {}
         }
     }
 
     /// A typed key (a character or one of the cursor keys). Ctrl+S is `\x13`.
     pub fn key(&mut self, files: &mut Files, area: Rect, c: char) {
         use crate::text::{DELETE, DOWN, END, HOME, LEFT, RIGHT, UP};
+        if self.closing {
+            if c == '\x1b' {
+                self.closing = false;
+            }
+            return;
+        }
+        if self.prompt.is_some() {
+            return self.prompt_key(files, c);
+        }
+        if c == '\x13' {
+            return self.save(files);
+        }
         if !self.editable {
             if c == ' ' || c == '\x08' {
                 self.scroll(area, c == ' ');
@@ -113,7 +310,6 @@ impl Viewer {
         self.status.clear();
         let len = |lines: &Vec<Vec<char>>, row: usize| lines[row].len();
         match c {
-            '\x13' => self.save(files),
             UP if self.row > 0 => {
                 self.row -= 1;
                 self.column = self.column.min(len(&self.lines, self.row));
@@ -187,18 +383,47 @@ impl Viewer {
         canvas.glyph_button(previous, '↑');
         canvas.glyph_button(next, '↓');
         let mut left = area.x + 4;
-        if self.editable {
-            canvas.button(Self::save_button(area), "Save", if self.modified { 0xF0D890 } else { 0xE0E0E0 });
-            left += 56;
+        if self.closing {
+            let [save, discard, cancel] = Self::question(area);
+            canvas.label(area.x + 4, area.y + 5, "Unsaved changes:", 16, BLACK);
+            canvas.button(save, "Save", 0xF0D890);
+            canvas.button(discard, "Discard", 0xF0B0B0);
+            canvas.button(cancel, "Cancel", 0xF0F0F0);
+            left = cancel.x + cancel.w + 8;
+        } else {
+            let can = self.editable && self.writable;
+            let save = if self.modified && can {
+                0xF0D890
+            } else if can {
+                0xE0E0E0
+            } else {
+                0xD4D4D4
+            };
+            canvas.button(Self::save_button(area), "Save", save);
+            canvas.button(Self::save_as_button(area), "Save As", if can { 0xE0E0E0 } else { 0xD4D4D4 });
+            left += 128;
+            if !self.writable {
+                let label = if self.armed { "Sure?" } else { "Remount" };
+                canvas.button(Self::remount_button(area), label, if self.armed { 0xF0B0B0 } else { 0xF0F0F0 });
+                left += 84;
+            }
         }
-        let position = if !self.status.is_empty() {
+        let position = if let Some(typed) = &self.prompt {
+            format!("Save as (name or /path): {typed}_")
+        } else if !self.status.is_empty() {
             self.status.clone()
         } else if self.editable {
-            format!("line {}, column {}{}", self.row + 1, self.column + 1, if self.modified { " *" } else { "" })
+            let read_only = if self.writable { "" } else { "read-only volume, " };
+            format!(
+                "{read_only}line {}, column {}{}",
+                self.row + 1,
+                self.column + 1,
+                if self.modified { " *" } else { "" }
+            )
         } else {
             format!("read only, line {} of {}", (self.scroll + 1).min(self.lines.len()), self.lines.len())
         };
-        canvas.label(left, area.y + 5, &position, (area.w - 64 - (left - area.x)) / 8, BLACK);
+        canvas.label(left, area.y + 5, &position, ((area.w - 64 - (left - area.x)) / 8).max(1), BLACK);
         let list = list_area(area);
         for (row, line) in self.lines.iter().skip(self.scroll).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;

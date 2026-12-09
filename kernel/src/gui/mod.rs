@@ -163,6 +163,7 @@ impl Desktop<'_> {
                 if let Some(v) = &mut self.viewer {
                     v.key(unsafe { &mut *self.files }, content, c);
                 }
+                self.after_viewer();
             }
             App::Native(id) => {
                 native::key_input(id, c);
