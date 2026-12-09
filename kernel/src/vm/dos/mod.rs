@@ -86,6 +86,10 @@ pub trait Host {
     fn read_floppy(&mut self, _lba: u64, _out: &mut [u8]) -> bool {
         false
     }
+    /// Is there a CD-ROM (drive D:)?
+    fn has_cd(&mut self) -> bool {
+        false
+    }
     /// Did the user ask to stop the program (Ctrl+C)?
     fn stop(&mut self) -> bool;
     /// Switches the graphics screen (320x200) on or off; the host decides where it is shown.

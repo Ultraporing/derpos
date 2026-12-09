@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: drive D: from a CD image (`dos -d <volume> program`) with MSCDEX detection.
 - ISO 9660 with Joliet (read only): CD/DVD images and discs without partition table mount as d<n>p1.
 - DOS machine: current directory (chdir, getcwd, relative names).
 - DOS machine: INT 13h reads sectors of drive A: (floppy geometry).

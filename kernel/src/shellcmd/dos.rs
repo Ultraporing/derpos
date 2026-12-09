@@ -15,6 +15,8 @@ struct Shell<'a> {
     /// Drive A: (read only), if the user gave a volume.
     floppy: Option<Box<dyn FileSystem>>,
     raw: Option<crate::part::Volume>,
+    /// Drive D: (a CD or its image), read only.
+    cd: Option<Box<dyn FileSystem>>,
     stopped: bool,
     gfx: Gfx,
     title: String,
@@ -106,6 +108,10 @@ impl Host for Shell<'_> {
         task::wait(crate::process::background_key(), 1);
     }
 
+    fn has_cd(&mut self) -> bool {
+        self.cd.is_some()
+    }
+
     fn floppy_sectors(&mut self) -> u64 {
         self.raw.as_ref().map_or(0, |v| v.sectors)
     }
@@ -115,6 +121,9 @@ impl Host for Shell<'_> {
     }
 
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
+        if let Some(rest) = path.strip_prefix("D:") {
+            return self.cd.as_mut()?.read_file(rest).ok();
+        }
         match path.strip_prefix("A:") {
             Some(rest) => self.floppy.as_mut()?.read_file(rest).ok(),
             None => self.files.read(path).ok(),
@@ -138,9 +147,13 @@ impl Host for Shell<'_> {
     }
 
     fn list_dir(&mut self, path: &str) -> Option<Vec<Found>> {
-        let entries = match path.strip_prefix("A:") {
-            Some(rest) => self.floppy.as_mut()?.list(rest).ok()?,
-            None => self.files.list(path).ok()?,
+        let entries = if let Some(rest) = path.strip_prefix("D:") {
+            self.cd.as_mut()?.list(rest).ok()?
+        } else {
+            match path.strip_prefix("A:") {
+                Some(rest) => self.floppy.as_mut()?.list(rest).ok()?,
+                None => self.files.list(path).ok()?,
+            }
         };
         Some(
             entries
@@ -190,12 +203,15 @@ pub fn dos(args: &str, files: &mut Files) {
     // `dos -a <volume> program`: the volume (a floppy image or disk from lsblk) is drive A:, read only
     let mut floppy = None;
     let mut raw = None;
-    if words.first().is_some_and(|w| w == "-a") && words.len() >= 3 {
+    let mut cd = None;
+    // `-d <volume>`: a CD or its image is drive D:
+    while words.len() >= 3 && (words[0] == "-a" || words[0] == "-d") {
         match files.open_read_only(&words[1]) {
-            Ok(fs) => {
+            Ok(fs) if words[0] == "-a" => {
                 floppy = Some(fs);
                 raw = files.volume_named(&words[1]);
             }
+            Ok(fs) => cd = Some(fs),
             Err(e) => {
                 println!("dos: {}: {e}", words[1]);
                 script::fail();
@@ -205,7 +221,7 @@ pub fn dos(args: &str, files: &mut Files) {
         words.drain(..2);
     }
     let Some(program) = words.first() else {
-        println!("usage: dos [-a <volume>] <program.com|program.exe> [arguments]");
+        println!("usage: dos [-a <floppy>] [-d <cd>] <program.com|program.exe> [arguments]");
         script::fail();
         return;
     };
@@ -235,6 +251,7 @@ pub fn dos(args: &str, files: &mut Files) {
             files,
             floppy,
             raw,
+            cd,
             stopped: false,
             gfx: Gfx::default(),
             mouse: (0, 0),
