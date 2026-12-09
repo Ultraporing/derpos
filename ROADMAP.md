@@ -72,3 +72,20 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 - ARM64 builds in addition to x86-64. This is a port of its own (interrupts, paging,
   CPU startup). 32-bit x86 and 32-bit ARM are not planned.
 
+
+## Versions and milestones (by priority)
+
+The GitHub milestones are the versions; a release is made when a milestone is done. Order follows the priorities:
+speed, input, graphics, 16/32-bit compatibility first, then security and hardware.
+
+| Version | Theme | Issues |
+|---|---|---|
+| 0.16 | DOS games and old media | #31 DOS programs and games, #46 floppy and CD-ROM drives, #30 Doom |
+| 0.17 | Speed, input and graphics | #40 scheduler, #25 event device, #37 graphics, #36 I/O stack |
+| 0.18 | Security and encryption | #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password |
+| 0.19 | Real hardware and drivers | #8, #9, #10 USB, #11 network cards, #12 sound, #39 Linux drivers |
+| 0.20 | Programs and 32-bit compatibility | #33 32-bit, #14, #15, #16, #17, #18, #34, #43 scripting |
+| 0.21 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
+| 0.22 | Desktop and settings | #42 display, #38, #29, #24, #23, #22 |
+| 0.23 | Filesystems | #35, #21, #20, #19 |
+| 1.0 | Remote and platforms | #47 headless server and viewers, #13 ARM64 |
