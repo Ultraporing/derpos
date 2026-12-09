@@ -23,6 +23,14 @@ pub struct Timer {
     latch: Option<u16>,
     read_high: bool,
     pub mask: u8,
+    pub slave_mask: u8,
+    /// The timer line is being served (set when its interrupt goes in, cleared by the end-of-interrupt write).
+    pub in_service: bool,
+    /// First vector of the master controller (8 unless an extender remapped it) and the initialisation words to come.
+    pub base: u8,
+    pub icw_first: bool,
+    pub icw_rest: u8,
+    pub slave_icw: u8,
     pub speaker: u8,
     pub data: u8,
     pub toggle: u8,
@@ -32,7 +40,7 @@ pub struct Timer {
 
 impl Timer {
     pub fn new() -> Timer {
-        Timer { reload: 65536, epoch: cpu::rdtsc(), access: 3, ..Timer::default() }
+        Timer { reload: 65536, epoch: cpu::rdtsc(), access: 3, base: 8, ..Timer::default() }
     }
 
     /// PIT clock cycles since the program started.
@@ -69,8 +77,9 @@ impl<H: Host> Dos<H> {
     /// Puts one pending interrupt into the guest, if it can take one now.
     pub(super) fn deliver_interrupts(&mut self) {
         let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_IRET);
-        if timer && self.timer.mask & 1 == 0 && self.timer.due() > 0 && self.machine.inject(8) {
+        if timer && self.timer.mask & 1 == 0 && self.timer.due() > 0 && self.machine.inject(self.timer.base) {
             self.timer.delivered += 1;
+            self.timer.in_service = true;
             // more ticks are waiting (the host looks only 100 times a second): come back after the handler
             self.timer.watching = self.timer.due() > 0;
             self.machine.watch_iret(self.timer.watching);
@@ -84,7 +93,7 @@ impl<H: Host> Dos<H> {
         let keyboard = self.hooked(9, DEFAULT_IRET);
         if keyboard && self.timer.mask & 2 == 0 && !self.keyboard_busy {
             if let Some(&code) = self.scans.front() {
-                if self.machine.inject(9) {
+                if self.machine.inject(self.timer.base + 1) {
                     self.timer.data = code;
                     self.scans.pop_front();
                     self.keyboard_busy = true;
@@ -94,7 +103,7 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn next_tick(&mut self) {
-        if self.timer.due() > 0 && self.machine.inject_forced(8) {
+        if self.timer.due() > 0 && self.machine.inject_forced(self.timer.base) {
             self.timer.delivered += 1;
         } else {
             self.timer.watching = false;
@@ -148,6 +157,9 @@ impl<H: Host> Dos<H> {
                 (self.timer.speaker & 0x0F | self.timer.toggle) as u32
             }
             0x21 => self.timer.mask as u32,
+            0xA1 => self.timer.slave_mask as u32,
+            // in-service register (extenders poll it until it is empty): only the Sound Blaster line is tracked
+            0x20 => self.timer.in_service as u32 | (self.keyboard_busy as u32) << 1 | (self.sb.in_service as u32) << 7,
             _ => 0xFF,
         }
     }
@@ -161,12 +173,30 @@ impl<H: Host> Dos<H> {
         }
         let value = value as u8;
         match port {
+            0x20 if value & 0x10 != 0 => {
+                // ICW1: ICW2 (the vector base), ICW3 if cascaded and ICW4 if asked for follow on port 21h
+                self.timer.icw_first = true;
+                self.timer.icw_rest = (value & 2 == 0) as u8 + (value & 1);
+                self.timer.mask = 0;
+            }
+            0xA0 if value & 0x10 != 0 => self.timer.slave_icw = 1 + (value & 2 == 0) as u8 + (value & 1),
+            // OCW3 (read-register command): the in-service register is the only one modelled
+            0x20 if value & 0x18 == 0x08 => {}
             0x20 => {
                 // end of interrupt: the keyboard may deliver the next scan code
                 self.keyboard_busy = false;
+                self.timer.in_service = false;
                 self.sb_eoi();
             }
+            0x21 if self.timer.icw_first => {
+                // ICW2: the vector base of the controller
+                self.timer.base = value & 0xF8;
+                self.timer.icw_first = false;
+            }
+            0x21 if self.timer.icw_rest > 0 => self.timer.icw_rest -= 1,
             0x21 => self.timer.mask = value,
+            0xA1 if self.timer.slave_icw > 0 => self.timer.slave_icw -= 1,
+            0xA1 => self.timer.slave_mask = value,
             0x42 => self.speaker_divisor(value),
             0x43 => {
                 let (channel, access) = (value >> 6, value >> 4 & 3);

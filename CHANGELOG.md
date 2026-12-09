@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: interrupt controller closer to the hardware (in-service register, vector base remapped by ICW1-4, slave mask) so DOOM with Sound Blaster runs.
 - DOS machine: Sound Blaster 2.0 (DSP, 8237 DMA, IRQ 7) with 8-bit playback in the audio stream.
 - DOS machine: AdLib (OPL2) tone generator (9 channels, FM) in the audio stream.
 - DOS machine: AdLib (OPL2) registers and timers, detected by games.
