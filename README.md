@@ -25,6 +25,8 @@ data you care about.
 | ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
 | **Display** | **Auto localisation** |
 | ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
+| **Process monitor (`top`)** | |
+| ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
