@@ -128,6 +128,12 @@ impl<H: Host> Dos<H> {
                 }
                 None => self.fail31(INVALID_SELECTOR),
             },
+            0x0100 => self.dos_memory_alloc(ebx as u16),
+            0x0101 => self.dos_memory_free(edx as u16),
+            0x0300 => {
+                let es = self.reg(Reg::Es);
+                self.simulate_interrupt(ebx as u8, es, edi as u16);
+            }
             // real mode interrupt vectors
             0x0200 => {
                 let v = ebx as u8 as usize;

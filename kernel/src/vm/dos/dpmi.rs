@@ -233,7 +233,7 @@ impl<H: Host> Dos<H> {
 
     /// The memory at `selector:offset` of the program (all `length` bytes inside the segment and the RAM).
     pub(super) fn client(&mut self, segment: u16, offset: u16, length: usize) -> Option<&mut [u8]> {
-        if !self.machine.protected() {
+        if !self.machine.protected() || self.rm_call {
             return self.guest(segment, offset, length);
         }
         let (_, limit, base) = cached(self.ldt_get(segment)?);
