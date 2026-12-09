@@ -82,6 +82,41 @@ fn floppy_image(name: &[u8; 11], data: &[u8]) -> Vec<u8> {
     img
 }
 
+/// A tiny ISO 9660 image (no Joliet): HELLO.TXT in the root directory.
+fn iso_image(data: &[u8]) -> Vec<u8> {
+    let mut img = vec![0u8; 2048 * 24];
+    let both32 = |img: &mut [u8], at: usize, v: u32| {
+        img[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        img[at + 4..at + 8].copy_from_slice(&v.to_be_bytes());
+    };
+    let record = |img: &mut [u8], at: usize, name: &[u8], extent: u32, size: u32| -> usize {
+        let length = (33 + name.len() + 1) & !1;
+        img[at] = length as u8;
+        both32(img, at + 2, extent);
+        both32(img, at + 10, size);
+        img[at + 32] = name.len() as u8;
+        img[at + 33..at + 33 + name.len()].copy_from_slice(name);
+        length
+    };
+    let pvd = 2048 * 16;
+    img[pvd] = 1;
+    img[pvd + 1..pvd + 6].copy_from_slice(b"CD001");
+    img[pvd + 6] = 1;
+    both32(&mut img, pvd + 80, 24);
+    img[pvd + 128..pvd + 130].copy_from_slice(&2048u16.to_le_bytes());
+    img[pvd + 130..pvd + 132].copy_from_slice(&2048u16.to_be_bytes());
+    record(&mut img, pvd + 156, &[0], 18, 2048);
+    let end = 2048 * 17;
+    img[end] = 255;
+    img[end + 1..end + 6].copy_from_slice(b"CD001");
+    let mut at = 2048 * 18;
+    at += record(&mut img, at, &[0], 18, 2048);
+    at += record(&mut img, at, &[1], 18, 2048);
+    record(&mut img, at, b"HELLO.TXT;1", 19, data.len() as u32);
+    img[2048 * 19..2048 * 19 + data.len()].copy_from_slice(data);
+    img
+}
+
 pub fn g_dos(r: &mut R) {
     let (t1, t2, hello) = (r.work.join("t1.com"), r.work.join("t2.com"), r.work.join("hello.txt"));
     let _ = fs::write(&t1, T1);
@@ -140,8 +175,10 @@ pub fn g_dos(r: &mut R) {
         ],
     );
     let _ = fs::write(r.work.join("floppy.img"), floppy_image(b"HELLO   COM", T1));
+    let _ = fs::write(r.work.join("iso.img"), iso_image(b"Hello from ISO 9660\n"));
     let mut disk = r.ide("dos.img", false);
     disk.extend(r.ide_n("floppy.img", "f", 2, true));
+    disk.extend(r.ide_n("iso.img", "i", 3, true));
     disk.extend(sv!["-cpu", "max"]);
     let o = r.boot(
         disk,
@@ -179,7 +216,9 @@ pub fn g_dos(r: &mut R) {
             "cat HELLO.COM",
             "mount d0p1",
             "dos -a d1p1 T16.COM",
-            "dos -a d1p1 T17.COM"
+            "dos -a d1p1 T17.COM",
+            "mount d2p1",
+            "cat HELLO.TXT"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -224,6 +263,10 @@ pub fn g_dos(r: &mut R) {
     r.check(
         "DOS: directories: mkdir, chdir, a file created in it, the current directory reported",
         o[18].contains("exit code 83") && o[19].to_uppercase().contains("X.TXT"),
+    );
+    r.check(
+        "ISO 9660: an image without partition table mounts and its file reads",
+        o[27].contains("Hello from ISO 9660"),
     );
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }

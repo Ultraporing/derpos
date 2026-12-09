@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- ISO 9660 with Joliet (read only): CD/DVD images and discs without partition table mount as d<n>p1.
 - DOS machine: current directory (chdir, getcwd, relative names).
 - DOS machine: INT 13h reads sectors of drive A: (floppy geometry).
 - DOS machine: drive A: from a floppy image or volume (`dos -a <volume> program`), read only.
