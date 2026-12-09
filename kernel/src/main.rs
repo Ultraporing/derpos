@@ -48,6 +48,7 @@ mod pipe;
 mod process;
 mod procfs;
 mod registry;
+mod resolution;
 mod rng;
 mod screen;
 mod script;
@@ -95,6 +96,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     if efi::is_error(status) {
         return status;
     }
+    resolution::at_boot(boot, image, gop as *mut efi::Gop);
     let mode = unsafe { &*(*(gop as *const efi::Gop)).mode };
     let info = unsafe { &*mode.info };
     if info.pixel_format > 1 {

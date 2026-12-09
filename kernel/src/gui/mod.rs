@@ -370,7 +370,9 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             print!("derp> ");
             desktop.open(App::Files);
             desktop.open(App::Terminal(0));
-            if setup {
+            if crate::resolution::on_trial() {
+                desktop.open_settings(settings::Pg::Display); // the question whether to keep it
+            } else if setup {
                 desktop.open_setup();
             }
             desktop.run();
