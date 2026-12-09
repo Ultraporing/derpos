@@ -9,6 +9,7 @@
 //! screen, the mouse, sound, writing to files.
 
 mod bios;
+mod ems;
 pub mod fileio;
 mod int21;
 mod keys;
@@ -25,6 +26,7 @@ use super::{Exit, Machine, Reg};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use ems::Ems;
 use mouse::Mouse;
 use textmode::Text;
 use timer::Timer;
@@ -112,6 +114,7 @@ pub struct Dos<H: Host> {
     search: Vec<fileio::Found>,
     xms: Xms,
     text: Text,
+    ems: Ems,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -135,10 +138,12 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         search: Vec::new(),
         xms: Xms::default(),
         text: Text::default(),
+        ems: Ems::default(),
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
     dos.init_text();
+    dos.install_ems();
     dos.load(program, name, args)?;
     let result = dos.execute();
     dos.flush_all();
@@ -155,6 +160,7 @@ impl<H: Host> Dos<H> {
             match self.machine.run() {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
                 Exit::Call { cs: BIOS, ip } if ip == xms::ENTRY + 5 => self.xms_call(),
+                Exit::Call { cs: ems::SEGMENT, ip: 0 } => self.ems_service(),
                 Exit::Interrupted => {
                     if self.host.stop() {
                         return Err(String::from("stopped"));
