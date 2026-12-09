@@ -122,6 +122,8 @@ pub struct Dos<H: Host> {
     parents: Vec<exec::Parent>,
     child_code: u16,
     last_disk: u8,
+    /// The current directory below the root of the program's volume, with '/' and without a leading one.
+    cwd: String,
     cursor: (u8, u8),
     /// The BIOS keyboard buffer (ASCII, scan code) and the scan codes the keyboard controller still holds.
     typed: VecDeque<(u8, u8)>,
@@ -151,6 +153,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         parents: Vec::new(),
         child_code: 0,
         last_disk: 0,
+        cwd: String::new(),
         cursor: (0, 0),
         typed: VecDeque::new(),
         scans: VecDeque::new(),

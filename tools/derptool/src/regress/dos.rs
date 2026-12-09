@@ -43,6 +43,8 @@ const T15: &[u8] = b"\xB4\x4A\xBB\x00\x10\xCD\x21\x8C\x0E\x2A\x01\xB8\x00\x4B\xB
 const T16: &[u8] = b"\xB8\x00\x3D\xBA\x20\x01\xCD\x21\x89\xC3\xB4\x3F\xB9\x01\x00\xBA\x30\x01\xCD\x21\xA0\x30\x01\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x41\x3A\x48\x45\x4C\x4C\x4F\x2E\x43\x4F\x4D\x00\x00\x00\x00\x00\x00";
 /// INT 13h: reads sector 0 of drive A: and exits with its first byte (EBh, the jump of the boot sector).
 const T17: &[u8] = b"\xB8\x01\x02\xB9\x01\x00\xBA\x00\x00\xBB\x30\x01\xCD\x13\xA0\x30\x01\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+/// Directories: mkdir SUB, chdir SUB, creates X.TXT there, asks for the current directory and exits with its first letter (S = 83).
+const T18: &[u8] = b"\xB4\x39\xBA\x40\x01\xCD\x21\xB4\x3B\xBA\x40\x01\xCD\x21\xB4\x3C\x31\xC9\xBA\x48\x01\xCD\x21\xB4\x47\x31\xD2\xBE\x60\x01\xCD\x21\xA0\x60\x01\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x53\x55\x42\x00\x00\x00\x00\x00\x58\x2E\x54\x58\x54\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 /// A 1.44 MB FAT12 floppy image without partition table, holding one file in the root directory.
@@ -107,6 +109,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t16, T16);
     let t17 = r.work.join("t17.com");
     let _ = fs::write(&t17, T17);
+    let t18 = r.work.join("t18.com");
+    let _ = fs::write(&t18, T18);
     let t8 = r.work.join("t8.com");
     let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
@@ -131,6 +135,7 @@ pub fn g_dos(r: &mut R) {
             format!("T15.COM={}", t15.display()),
             format!("T16.COM={}", t16.display()),
             format!("T17.COM={}", t17.display()),
+            format!("T18.COM={}", t18.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -167,6 +172,8 @@ pub fn g_dos(r: &mut R) {
             "dos T13.COM",
             "dos T14.COM",
             "dos T15.COM",
+            "dos T18.COM",
+            "ls SUB",
             "umount",
             "mount d1p1",
             "cat HELLO.COM",
@@ -207,13 +214,17 @@ pub fn g_dos(r: &mut R) {
     );
     r.check(
         "DOS: a FAT12 floppy image without partition table mounts and its file reads",
-        o[20].contains("Hello from DOS"),
+        o[22].contains("Hello from DOS"),
     );
     r.check(
         "DOS: drive A: gives a program the files of a floppy image",
-        o[22].contains(&format!("exit code {}", T1[0])),
+        o[24].contains(&format!("exit code {}", T1[0])),
     );
-    r.check("DOS: INT 13h reads sectors of the floppy (boot sector jump)", o[23].contains("exit code 235"));
+    r.check("DOS: INT 13h reads sectors of the floppy (boot sector jump)", o[25].contains("exit code 235"));
+    r.check(
+        "DOS: directories: mkdir, chdir, a file created in it, the current directory reported",
+        o[18].contains("exit code 83") && o[19].to_uppercase().contains("X.TXT"),
+    );
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 

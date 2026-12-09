@@ -4,6 +4,7 @@
 use super::int21::{ACCESS_DENIED, FILE_NOT_FOUND};
 use super::{Dos, File, Host};
 use crate::vm::Reg;
+use alloc::string::String;
 
 /// A byte of the intra-application area of the BIOS data area: the "DOS busy" flag, always 0.
 const INDOS_AT: u16 = 0x00F1;
@@ -87,6 +88,37 @@ impl<H: Host> Dos<H> {
             _ => return false,
         }
         true
+    }
+
+    /// Puts the current directory before a relative name and resolves "." and "..".
+    pub(super) fn in_current_directory(&self, name: &str) -> String {
+        if self.cwd.is_empty() && !name.contains("..") {
+            return String::from(name);
+        }
+        let absolute = name.starts_with('/');
+        let mut parts: alloc::vec::Vec<&str> =
+            if absolute { alloc::vec::Vec::new() } else { self.cwd.split('/').filter(|p| !p.is_empty()).collect() };
+        for part in name.split('/').filter(|p| !p.is_empty() && *p != ".") {
+            if part == ".." {
+                parts.pop();
+            } else {
+                parts.push(part);
+            }
+        }
+        let joined = parts.join("/");
+        if absolute { alloc::format!("/{joined}") } else { joined }
+    }
+
+    /// 3Bh: only a directory that exists can become the current one.
+    pub(super) fn change_directory(&mut self) {
+        let Some(path) = self.path() else { return self.fail(3) };
+        let target = if path.is_empty() { String::from(".") } else { path.clone() };
+        if self.host.list_dir(&target).is_none() {
+            return self.fail(3);
+        }
+        // `path` already includes the old current directory; keep it relative to the root
+        self.cwd = path.trim_matches('/').into();
+        self.done();
     }
 
     fn commit(&mut self, handle: usize) {

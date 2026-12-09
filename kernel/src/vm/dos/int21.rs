@@ -43,7 +43,10 @@ impl<H: Host> Dos<H> {
                     .strip_prefix(|c: char| c.is_ascii_alphabetic())
                     .and_then(|r| r.strip_prefix(':'))
                     .unwrap_or(&name);
-                return Some(if floppy { alloc::format!("A:{rest}") } else { String::from(rest) });
+                if floppy {
+                    return Some(alloc::format!("A:{rest}"));
+                }
+                return Some(self.in_current_directory(rest));
             }
             text.push(byte);
         }
@@ -144,7 +147,7 @@ impl<H: Host> Dos<H> {
                     self.put(Reg::Es, segment);
                 }
             }
-            0x3B => self.done(), // change directory: there is only the root of the program's volume
+            0x3B => self.change_directory(),
             0x3C | 0x3D => self.open(function == 0x3C),
             0x41 => self.delete(),
             0x4E | 0x4F => self.find(function == 0x4E),
@@ -168,8 +171,10 @@ impl<H: Host> Dos<H> {
             }
             0x47 => {
                 let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Si));
-                if let Some(slot) = self.guest(segment, offset, 1) {
-                    slot[0] = 0; // the current directory is the root
+                let cwd = self.cwd.replace('/', "\\");
+                if let Some(slot) = self.guest(segment, offset, cwd.len() + 1) {
+                    slot[..cwd.len()].copy_from_slice(cwd.as_bytes());
+                    slot[cwd.len()] = 0;
                 }
                 self.done();
             }
