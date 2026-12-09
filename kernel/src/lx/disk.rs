@@ -3,6 +3,10 @@
 //! into the kernel image, `build.rs`). A module is used only if the manifest verifies, its serial is not below the
 //! kernel's minimum (an older set with a known hole cannot be put back) and size and hash of the file match.
 //! Anything else is ignored with a message. Module code runs with all rights of the kernel: nothing unsigned loads.
+//!
+//! The manifest also lists, per module, the device names it serves (`alias <module> <pattern>`, from the module's
+//! `MODULE_DEVICE_TABLE`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`). A module is loaded only if one of its
+//! patterns fits a device that is in the machine: code for hardware that is not there does not run.
 
 use crate::crypto::hash::Hash;
 use crate::crypto::rsa;
@@ -12,7 +16,8 @@ use alloc::vec::Vec;
 
 include!(concat!(env!("OUT_DIR"), "/lx_builtin.rs"));
 
-const MAX_MANIFEST: usize = 16 * 1024;
+const MAX_MANIFEST: usize = 256 * 1024;
+const MAX_ALIASES: usize = 2000;
 const MAX_MODULE: usize = 4 << 20;
 const MAX_MODULES: usize = 16;
 const EXPONENT: [u8; 3] = [1, 0, 1];
@@ -29,10 +34,37 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// The modules of a manifest, each read through `read` and checked: (name, bytes).
+/// Does `text` fit `pattern`, in which `*` is any run of characters and `?` any one?
+pub fn glob(pattern: &[u8], text: &[u8]) -> bool {
+    let (mut p, mut t, mut star, mut mark) = (0, 0, usize::MAX, 0);
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == text[t]) {
+            (p, t) = (p + 1, t + 1);
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            (star, mark) = (p, t);
+            p += 1;
+        } else if star != usize::MAX {
+            mark += 1;
+            (p, t) = (star + 1, mark);
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == b'*')
+}
+
+/// The names of the devices in the machine.
+fn devices() -> Vec<String> {
+    let mut names = Vec::new();
+    crate::pci::for_each(|f| names.push(f.modalias()));
+    names
+}
+
 fn modules(
     manifest: &[u8],
     signature: &[u8],
     key: &[u8],
+    devices: &[String],
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 ) -> Vec<(String, Vec<u8>)> {
     let digest = Hash::Sha256.digest(manifest);
@@ -52,7 +84,19 @@ fn modules(
         return Vec::new();
     }
     let mut found = Vec::new();
-    for line in lines.take(MAX_MODULES) {
+    let mut aliases: Vec<(&str, &str)> = Vec::new();
+    let lines: Vec<&str> = lines.collect();
+    for line in lines.iter().take(MAX_ALIASES + MAX_MODULES) {
+        if let Some(rest) = line.strip_prefix("alias ") {
+            if let Some((name, pattern)) = rest.split_once(' ') {
+                let plain = pattern.len() <= 160 && pattern.bytes().all(|b| b.is_ascii_graphic());
+                if valid_name(name) && plain && aliases.len() < MAX_ALIASES {
+                    aliases.push((name, pattern));
+                }
+            }
+        }
+    }
+    for line in lines.iter().filter(|l| l.starts_with("module ")).take(MAX_MODULES) {
         let mut word = line.split_whitespace();
         let (Some("module"), Some(name), Some(size), Some(sha), None) =
             (word.next(), word.next(), word.next().and_then(|s| s.parse::<usize>().ok()), word.next(), word.next())
@@ -62,6 +106,12 @@ fn modules(
         if !valid_name(name) || size == 0 || size > MAX_MODULE {
             println!("drivers: {name}: refused in the manifest");
             continue;
+        }
+        let wanted = aliases
+            .iter()
+            .any(|(module, pattern)| *module == name && devices.iter().any(|d| glob(pattern.as_bytes(), d.as_bytes())));
+        if !wanted {
+            continue; // no device in this machine that the module serves
         }
         match read(name) {
             Some(file) if file.len() == size && hex(&Hash::Sha256.digest(&file)) == sha => {
@@ -82,5 +132,16 @@ pub fn verified() -> Vec<(String, Vec<u8>)> {
     if manifest.len() > MAX_MANIFEST || signature.len() > 1024 {
         return Vec::new();
     }
-    modules(&manifest, &signature, DRIVER_KEY, &mut |name| read(&alloc::format!("drivers/{name}")))
+    modules(&manifest, &signature, DRIVER_KEY, &devices(), &mut |name| read(&alloc::format!("drivers/{name}")))
+}
+
+pub fn selftest() -> bool {
+    let alias = b"pci:v00008086d0000100Esv*sd*bc*sc*i*";
+    glob(alias, b"pci:v00008086d0000100Esv00001AF4sd00001100bc02sc00i00")
+        && !glob(alias, b"pci:v00008086d0000100Fsv00001AF4sd00001100bc02sc00i00")
+        && glob(b"a?c*", b"abcdef")
+        && !glob(b"a?c", b"abcd")
+        && glob(b"*", b"")
+        && valid_name("e1000e.ko")
+        && !valid_name("../e1000e.ko")
 }
