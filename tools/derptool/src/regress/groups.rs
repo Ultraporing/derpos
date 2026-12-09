@@ -397,6 +397,7 @@ pub const GROUPS: &[Group] = &[
         checks: &[
             "sound card found",
             "beep: 1000 Hz for 0.3 s (N Hz, N s)",
+            "audio stream: 1000 Hz for 0.4 s through the ring buffer (N Hz, N s)",
             "bad beep arguments are reported",
             "play: WAV file (22.05 kHz mono) at 800 Hz for 0.4 s (N Hz, N s)",
             "missing sound file is reported",

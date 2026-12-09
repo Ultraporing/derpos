@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Sound: continuous audio stream over a ring buffer (`hda::stream_start/push/stop`), `streamtone` command; base for DOS sound.
 - DOS machine: drive D: from a CD image (`dos -d <volume> program`) with MSCDEX detection.
 - ISO 9660 with Joliet (read only): CD/DVD images and discs without partition table mount as d<n>p1.
 - DOS machine: current directory (chdir, getcwd, relative names).
