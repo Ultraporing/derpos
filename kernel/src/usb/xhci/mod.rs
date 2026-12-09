@@ -10,6 +10,7 @@ use core::sync::atomic::{Ordering, fence};
 mod descriptors;
 mod device;
 mod events;
+mod hotplug;
 mod hub;
 mod start;
 mod transfer;
@@ -172,6 +173,8 @@ pub struct Device {
     hub_multi: bool,
     speed: u32,
     pub dead: bool,
+    /// Unplugged: no longer listed.
+    pub gone: bool,
     input: Dma,
     output: Dma,
     buffer: Dma,
@@ -222,6 +225,12 @@ pub struct Controller {
     dead: bool,
     interrupt: bool, // events raise a message interrupt, waiting threads sleep
     pub devices: Vec<Device>,
+    /// Devices set up since the class drivers last looked.
+    pub fresh: Vec<usize>,
+    /// Devices that were removed since the class drivers last looked.
+    pub removed: Vec<usize>,
+    next_look: u64,
+    settle: [u64; 256],
     _tables: Vec<Dma>, // event ring segment table and scratchpad pages
 }
 

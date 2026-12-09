@@ -56,6 +56,31 @@ A driver that imports something missing is refused with the name of the symbol. 
 
 A loaded driver runs with all rights of the kernel. Only the modules inside the signed kernel image are loaded.
 
+## Planned: finding, fetching and updating drivers
+
+The wish: DerpOS recognises a device, and if Linux has a driver for it, fetches that driver and keeps it up to date,
+without configuration. A driver is code that runs with all rights of the kernel, so this is built so that nothing
+unsigned ever runs, and in stages that each work alone:
+
+1. **Modules from disk.** The loader (`lx/load.rs`) already takes ET_REL files; it reads them from a `drivers/`
+   folder of the boot volume instead of only from the kernel image. A module is loaded only if its SHA-256 is in a
+   manifest and the manifest's signature verifies against the public key built into the kernel. No signature, no
+   load.
+2. **Matching.** `derptool lxbuild` writes an index from each module's `MODULE_DEVICE_TABLE` (PCI vendor/device,
+   USB class/ID): device ID to module. At start, and on hot plug, every PCI function and USB device without a
+   driver is looked up in the index.
+3. **Fetching.** Modules are built from Linux 6.18 LTS by the CI (free runners) or by the owner, signed offline with
+   the owner's key (the same way the EFI image is signed), and published as release files. The kernel's own HTTPS
+   client fetches the signed manifest, compares versions with `drivers/`, downloads what is missing or newer into a
+   temporary name, verifies hash and signature, and only then renames. Nothing is fetched without a network and
+   nothing is loaded before the check.
+4. **Updates.** The manifest carries a version and a minimum version: an older manifest than the one on disk is
+   refused (no rollback to a module with a known hole); a module can be revoked by listing its hash.
+
+Open questions that decide the details: where the signing key lives so that a break-in at the CI cannot sign
+(offline key, CI only builds), whether the first fetch asks the user once, and isolating the loaded module (IOMMU or an
+own address space) so that a hole in a driver is not a hole in the kernel.
+
 ## Licence
 
 The modules are built from Linux (GPL-2.0 only). DerpOS is GPL-2.0-or-later, so a kernel with embedded modules is

@@ -74,6 +74,10 @@ fn special(usage: u8) -> char {
 }
 
 impl Keyboard {
+    pub fn is(&self, controller: usize, device: usize) -> bool {
+        (self.controller, self.device) == (controller, device)
+    }
+
     /// What a key press types: the character, and a character that comes before it (a dead key that could not
     /// combine). `modifiers` is the modifier byte of the report.
     fn key(&mut self, usage: u8, modifiers: u8) -> (char, Option<char>) {

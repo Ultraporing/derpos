@@ -21,6 +21,10 @@ pub struct Mouse {
 }
 
 impl Mouse {
+    pub fn is(&self, controller: usize, device: usize) -> bool {
+        (self.controller, self.device) == (controller, device)
+    }
+
     fn event(&mut self, length: usize) -> Option<Event> {
         let r = self.report.bytes().get(..length.min(self.length as usize))?;
         match &self.layout {

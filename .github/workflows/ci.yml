@@ -125,6 +125,12 @@ jobs:
           DERP_NO_PS2=1 "$DT" drive --work "$RUNNER_TEMP/hub" \
             --pointer 'usb-hub,port=1;usb-hub,bus=pointers.0,port=1.1;usb-kbd,bus=pointers.0,port=1.1.2' \
             'cmd:lsusb' 'expect:.1.2 ' 'key:q' 'key:w' 'wait:1' 'key:a 1500' 'wait:2' 'key:z' 'key:ret' 'expect:aaaaay'
+      - name: A USB keyboard can be plugged in, unplugged and plugged in again
+        run: |
+          DERP_NO_PS2=1 "$DT" drive --work "$RUNNER_TEMP/hotplug" --pointer none \
+            'mon:device_add usb-kbd,bus=pointers.0,id=k1' 'wait:2' 'cmd:lsusb' 'expect:[keyboard]' \
+            'mon:device_del k1' 'wait:2' 'cmd:lsusb' \
+            'mon:device_add usb-kbd,bus=pointers.0,id=k2' 'wait:2' 'key:w' 'key:ret' 'expect:unknown command: w'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"

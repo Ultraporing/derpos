@@ -168,6 +168,10 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         dead: false,
         interrupt,
         devices: Vec::new(),
+        fresh: Vec::new(),
+        removed: Vec::new(),
+        next_look: 0,
+        settle: [0; 256],
         _tables: tables,
     };
     if !wait(op + USBSTS, 1, 0, 1000) {
