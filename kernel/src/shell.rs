@@ -434,6 +434,7 @@ memtest   test the kernel heap
 cpus      running CPU cores
 memmap    the firmware's memory map
 threadtest  run threads on all cores
+schedbench  context switches and wake-ups per second
 top       live CPU load, memory, threads and programs (q ends, s sorts; top -n 1: one frame)
 date      local date and time; date -u, date +FORMAT, date -s \"YYYY-MM-DD HH:MM[:SS]\"
 uptime    time since boot
@@ -717,6 +718,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
         "sleeptest" => crate::sleepcheck::run(),
+        "schedbench" => crate::schedbench::run(),
         "run" => run_program(args, runtime, files),
         "int3" => {
             unsafe { core::arch::asm!("int3") }

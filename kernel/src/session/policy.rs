@@ -39,6 +39,7 @@ const OPEN: &[&str] = &[
     "acpi",
     "threadtest",
     "sleeptest",
+    "schedbench",
     "sound",
     "beep",
     "bench",
