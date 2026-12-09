@@ -80,10 +80,7 @@ impl Host for Shell<'_> {
         if self.gfx.stopped {
             return true;
         }
-        // the keys are read now and then so that Ctrl+C is seen by a program that never asks for one
-        if let Some('\x03') = input::next_char(input::Target::CONSOLE) {
-            self.stopped = true;
-        }
+        // Ctrl+C is seen when the keys are read (`poll_key`), which the machine does at every look at the guest
         self.stopped || script::interrupted()
     }
 }
