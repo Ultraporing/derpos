@@ -60,6 +60,7 @@ mod session;
 mod settings;
 mod shell;
 mod shellcmd;
+mod sleepcheck;
 mod smp;
 mod sync;
 mod task;

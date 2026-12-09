@@ -715,6 +715,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         },
         "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
+        "sleeptest" => crate::sleepcheck::run(),
         "run" => run_program(args, runtime, files),
         "int3" => {
             unsafe { core::arch::asm!("int3") }

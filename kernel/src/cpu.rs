@@ -234,7 +234,8 @@ pub fn set_gs_base(value: u64) {
     wrmsr(0xC000_0101, value);
 }
 
-static TICKS: AtomicU64 = AtomicU64::new(0);
+static TSC_BASE: AtomicU64 = AtomicU64::new(0); // TSC at the start of the clock
+static TSC_PER_TICK: AtomicU64 = AtomicU64::new(0); // 0 before calibration
 static BOOT_APIC_ID: AtomicU32 = AtomicU32::new(0);
 static TIMER_COUNT: AtomicU32 = AtomicU32::new(0);
 static HALTING: AtomicBool = AtomicBool::new(false);
@@ -303,12 +304,12 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     if vector == YIELD_VECTOR {
         return crate::task::switch(pointer); // software interrupt: no EOI
     }
-    // one CPU keeps the time
-    if vector == TIMER_VECTOR && apic_id() == BOOT_APIC_ID.load(Ordering::Relaxed) {
-        TICKS.fetch_add(1, Ordering::Relaxed);
-    }
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
+    }
+    if vector == TIMER_VECTOR {
+        // one-shot: a full period again; the scheduler shortens it for a sleeper that is due earlier
+        apic_write(0x380, TIMER_COUNT.load(Ordering::Relaxed));
     }
     if crate::irq::handles(vector) {
         // a device: the handler runs after the EOI (edge triggered messages), and a woken thread may get the CPU
@@ -327,8 +328,33 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     }
 }
 
+/// Timer ticks (10 ms) since start, read from the TSC: it stays exact however often the APIC timer fires.
 pub fn ticks() -> u64 {
-    TICKS.load(Ordering::Relaxed)
+    match TSC_PER_TICK.load(Ordering::Relaxed) {
+        0 => 0,
+        per_tick => rdtsc().wrapping_sub(TSC_BASE.load(Ordering::Relaxed)) / per_tick,
+    }
+}
+
+/// TSC value `microseconds` from now (saturating).
+pub fn tsc_after_us(microseconds: u64) -> u64 {
+    rdtsc().saturating_add((TSC_PER_SECOND.load(Ordering::Relaxed) as u128 * microseconds as u128 / 1_000_000) as u64)
+}
+
+/// Makes this CPU's timer fire at the TSC value `deadline` if that is sooner than it would anyway.
+/// The timer runs one-shot (the interrupt handler arms the next full period), so a shorter wait is one register write.
+pub fn timer_arm_before(deadline: u64) {
+    let per_tick = TSC_PER_TICK.load(Ordering::Relaxed);
+    if per_tick == 0 {
+        return;
+    }
+    let period = TIMER_COUNT.load(Ordering::Relaxed) as u128;
+    let remaining = deadline.saturating_sub(rdtsc()) as u128;
+    let count = (remaining * period / per_tick as u128).clamp(1, period) as u32;
+    let current = apic_read(0x390);
+    if current == 0 || count < current {
+        apic_write(0x380, count);
+    }
 }
 
 #[repr(C, packed)]
@@ -472,7 +498,8 @@ pub fn reschedule(apic_id: u32) {
     send_ipi(apic_id, 0x4000 | WAKE_VECTOR); // fixed
 }
 
-fn wait_us(microseconds: u64) {
+/// Busy wait (works with interrupts off and before the scheduler).
+pub fn delay_us(microseconds: u64) {
     let end = rdtsc() + TSC_PER_SECOND.load(Ordering::Relaxed) / 1_000_000 * microseconds;
     while rdtsc() < end {
         core::hint::spin_loop();
@@ -482,10 +509,10 @@ fn wait_us(microseconds: u64) {
 /// INIT, then two start-up IPIs: the CPU begins at `page` * 4096 in real mode.
 pub fn start_ap(apic: u32, page: u8) {
     send_ipi(apic, 0x4500);
-    wait_us(10_000);
+    delay_us(10_000);
     for _ in 0..2 {
         send_ipi(apic, 0x4600 | page as u32);
-        wait_us(200);
+        delay_us(200);
     }
 }
 
@@ -500,7 +527,7 @@ pub fn efer() -> u64 {
     rdmsr(0xC000_0080)
 }
 
-/// Local APIC periodic timer, calibrated against the TSC. The 8259 and PIT are
+/// Local APIC timer (one-shot, re-armed by every interrupt), calibrated against the TSC. The 8259 and PIT are
 /// not used: modern firmware may leave them unusable.
 fn timer_init(tsc_per_second: u64) {
     outb(0x21, 0xFF);
@@ -524,12 +551,14 @@ fn timer_init(tsc_per_second: u64) {
         base => unsafe { ((base + 0x390) as *const u32).read_volatile() },
     };
     TIMER_COUNT.store((u32::MAX - current).max(1), Ordering::Relaxed);
+    TSC_BASE.store(rdtsc(), Ordering::Relaxed);
+    TSC_PER_TICK.store((tsc_per_second / TIMER_HZ).max(1), Ordering::Relaxed);
     BOOT_APIC_ID.store(apic_id(), Ordering::Relaxed);
     timer_start();
 }
 
 fn timer_start() {
-    apic_write(0x320, 0x20000 | TIMER_VECTOR);
+    apic_write(0x320, TIMER_VECTOR); // one-shot
     apic_write(0x380, TIMER_COUNT.load(Ordering::Relaxed));
 }
 
