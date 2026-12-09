@@ -83,7 +83,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
   AltGr+E types the euro sign (no dead keys yet)
-- PS/2 and USB keyboard (all layouts, USB key repeat and LEDs), PS/2 and USB mouse
+- PS/2 and USB keyboard (all layouts, USB key repeat and LEDs; USB hubs), PS/2 and USB mouse
 - A first desktop (`gui`): movable windows, terminal, file browser, text editor (Ctrl+S saves)
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions

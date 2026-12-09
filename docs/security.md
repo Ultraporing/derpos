@@ -196,3 +196,21 @@ works as usual. Read-only. Only LUKS1 with aes-xts-plain64 and sha256 (LUKS2, th
 needs Argon2id and is not supported yet). The header is treated as hostile: sizes, offsets, stripe and iteration
 counts are checked before use. `lock` and `logout` forget the keys of that shell; passphrase and derived keys are
 overwritten after use. The keys of an unlocked volume stay in memory while it is unlocked.
+
+## USB devices (hostile input)
+
+A USB device is hostile input from the moment it is plugged in: it describes itself, and the host believes the
+description. Known attacks that shaped the rules (keep checking new ones, e.g. https://usb2shell.com, CVE-2026-98232:
+Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a stack buffer during device scanning):
+
+- Every length a device reports (descriptors, hub descriptor, SCSI replies, report sizes) is clamped or checked before
+  it indexes or sizes anything. Buffers are fixed size and zeroed, the number of bytes the device really sent is
+  used, never the length it claims.
+- The device tree is bounded: at most 16 devices per controller, hubs at most five levels deep (the route string
+  limit), at most 15 ports per hub, every wait has a timeout.
+- The mass storage driver only issues INQUIRY-free reads of the capacity and sector transfers; it asks for no mode
+  pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
+- A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
+  or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
+- Not done yet: hot plug (nothing new is looked at after start), so a device cannot attack the running system by
+  appearing late; when hot plug comes, the same rules and a limit on devices appearing per second apply.
