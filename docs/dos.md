@@ -14,14 +14,19 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,
   open/close/read/seek (files are read as a whole, read only), write to the console, IOCTL device info, memory
   blocks (48h/49h/4Ah), exit with code, PSP. Anything else fails with "invalid function" (carry set, AX=1).
-- The BIOS tick counter at `0040:006C` follows the clock (18.2 Hz). The VGA status port 3DAh toggles its retrace bit;
-  every other port reads 0xFF, writes are dropped.
+- The BIOS tick counter at `0040:006C` follows the clock (18.2 Hz). The VGA status port 3DAh toggles its retrace bit.
+- Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
+  gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
+  PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
+  vector (an unhooked INT 8 would do nothing the host does not do already), and only when the guest's interrupt flag
+  is set. `HLT` waits for the next interrupt the program asked for. Limit: the host looks at the guest 100 times a
+  second, so timer rates above 100 Hz are delivered as fast as that. Other ports read 0xFF, writes are dropped.
 - Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
 - Ctrl+C stops the program.
 
 ## Not there yet (in this order)
 
-1. Interrupts into the guest (timer INT 8 with the PIT, keyboard INT 9 and port 60h), so programs that hook them run.
+1. A faster tick for the guest (PIT rates above 100 Hz), one interrupt per exit is the limit now.
 2. VGA: mode 13h and the text screen as a window on the desktop, palette ports, retrace from the display's refresh.
 3. The mouse (INT 33h), speaker and Sound Blaster, a speed limit ("turbo button").
 4. Protected mode inside the guest (DOS extenders such as DOS/4GW for DOS Doom), DPMI.

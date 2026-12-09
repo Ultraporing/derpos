@@ -7,35 +7,9 @@ use crate::vm::Reg;
 /// Vectors with a service; every other one points at a plain `iret`.
 const SERVED: [u8; 15] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x1A, 0x20, 0x21, 0x27, 0x29, 0x2F, 0x33];
 const IRET_AT: u16 = 0x800;
+/// INT 8 until a program hooks it: calls INT 1Ch (the user timer tick), then returns.
+const TIMER_AT: u16 = 0x808;
 const TICKS: usize = 0x46C;
-
-/// The scan code of a typed character (a US keyboard; letters, digits and the usual keys).
-fn scan_code(c: u8) -> u8 {
-    const ROWS: [(&[u8], u8); 3] = [(b"qwertyuiop", 0x10), (b"asdfghjkl", 0x1E), (b"zxcvbnm", 0x2C)];
-    let lower = c.to_ascii_lowercase();
-    for (row, first) in ROWS {
-        if let Some(at) = row.iter().position(|&k| k == lower) {
-            return first + at as u8;
-        }
-    }
-    match c {
-        b'1'..=b'9' => 2 + (c - b'1'),
-        b'0' => 11,
-        b'\r' | b'\n' => 0x1C,
-        27 => 1,
-        b' ' => 0x39,
-        8 => 0x0E,
-        b'\t' => 0x0F,
-        _ => 0,
-    }
-}
-
-/// (ASCII, scan code) of a typed character; what has no ASCII form becomes '?'.
-pub fn key_pair(c: char) -> (u8, u8) {
-    let byte = if c.is_ascii() { c as u8 } else { b'?' };
-    let byte = if byte == b'\n' { b'\r' } else { byte };
-    (byte, scan_code(byte))
-}
 
 impl<H: Host> Dos<H> {
     pub(super) fn install_bios(&mut self) {
@@ -45,8 +19,13 @@ impl<H: Host> Dos<H> {
             ram[base + vector * 4..base + vector * 4 + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCF]); // vmmcall; iret
         }
         ram[base + IRET_AT as usize] = 0xCF;
+        ram[base + TIMER_AT as usize..base + TIMER_AT as usize + 3].copy_from_slice(&[0xCD, 0x1C, 0xCF]);
         for vector in 0..256usize {
-            let offset = if SERVED.contains(&(vector as u8)) { vector as u16 * 4 } else { IRET_AT };
+            let offset = match vector {
+                8 => TIMER_AT,
+                _ if SERVED.contains(&(vector as u8)) => vector as u16 * 4,
+                _ => IRET_AT,
+            };
             ram[vector * 4..vector * 4 + 2].copy_from_slice(&offset.to_le_bytes());
             ram[vector * 4 + 2..vector * 4 + 4].copy_from_slice(&BIOS.to_le_bytes());
         }
@@ -148,24 +127,18 @@ impl<H: Host> Dos<H> {
     fn keyboard(&mut self) {
         match self.ah() {
             0x00 | 0x10 => {
-                let key = self.key.take().or_else(|| self.host.key(true));
-                match key {
+                match self.read_key(true) {
                     Some((ascii, scan)) => self.put(Reg::Ax, (scan as u16) << 8 | ascii as u16),
                     None => self.exit = Some(0xFF), // the user stopped the program while it waited
                 }
             }
-            0x01 | 0x11 => {
-                if self.key.is_none() {
-                    self.key = self.host.key(false);
+            0x01 | 0x11 => match self.peek_key() {
+                Some((ascii, scan)) => {
+                    self.put(Reg::Ax, (scan as u16) << 8 | ascii as u16);
+                    self.zero(false);
                 }
-                match self.key {
-                    Some((ascii, scan)) => {
-                        self.put(Reg::Ax, (scan as u16) << 8 | ascii as u16);
-                        self.zero(false);
-                    }
-                    None => self.zero(true),
-                }
-            }
+                None => self.zero(true),
+            },
             0x02 | 0x12 => self.set_al(0), // no shift keys held
             _ => {}
         }

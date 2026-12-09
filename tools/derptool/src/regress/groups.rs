@@ -61,6 +61,8 @@ pub const GROUPS: &[Group] = &[
             "DOS: INT 21h prints text and ends with an exit code",
             "DOS: a file is read through INT 21h",
             "DOS: a missing program is reported",
+            "DOS: timer interrupts reach a hooked INT 8 and wake a halted program",
+            "DOS: a key press reaches a hooked INT 9 as scan code 30",
         ],
         run: g_dos,
     },

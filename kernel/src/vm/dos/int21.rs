@@ -52,7 +52,7 @@ impl<H: Host> Dos<H> {
         let function = self.ah();
         match function {
             0x00 => self.exit = Some(0),
-            0x01 | 0x07 | 0x08 => match self.key.take().or_else(|| self.host.key(true)) {
+            0x01 | 0x07 | 0x08 => match self.read_key(true) {
                 Some((c, _)) => {
                     self.set_al(c);
                     if function == 1 {
@@ -69,7 +69,7 @@ impl<H: Host> Dos<H> {
                 let c = self.reg(Reg::Dx) as u8;
                 if c != 0xFF {
                     self.host.write(&[c]);
-                } else if let Some((c, _)) = self.key.take().or_else(|| self.host.key(false)) {
+                } else if let Some((c, _)) = self.read_key(false) {
                     self.set_al(c);
                     self.zero(false);
                 } else {
@@ -90,10 +90,8 @@ impl<H: Host> Dos<H> {
             }
             0x0A => self.buffered_input(),
             0x0B => {
-                if self.key.is_none() {
-                    self.key = self.host.key(false);
-                }
-                self.set_al(if self.key.is_some() { 0xFF } else { 0 });
+                let ready = self.peek_key().is_some();
+                self.set_al(if ready { 0xFF } else { 0 });
             }
             0x0C => {} // flush the keyboard buffer and call: the nested function is not served
             0x0E => self.put(Reg::Ax, 0x0300 | 3), // select drive: 3 logical drives
@@ -169,7 +167,7 @@ impl<H: Host> Dos<H> {
         let Some(&capacity) = self.guest(segment, offset, 1).and_then(|b| b.first()) else { return };
         let mut line = Vec::new();
         loop {
-            let Some((c, _)) = self.key.take().or_else(|| self.host.key(true)) else {
+            let Some((c, _)) = self.read_key(true) else {
                 self.exit = Some(0xFF);
                 return;
             };
@@ -235,7 +233,7 @@ impl<H: Host> Dos<H> {
             // the keyboard: one line is returned like DOS does for a read of the console
             let mut got = 0;
             while got < count {
-                let Some((c, _)) = self.key.take().or_else(|| self.host.key(true)) else {
+                let Some((c, _)) = self.read_key(true) else {
                     self.exit = Some(0xFF);
                     return;
                 };

@@ -23,6 +23,8 @@ const EXIT_CODE: usize = 0x70;
 const EXIT_INFO_1: usize = 0x78;
 const EXIT_INFO_2: usize = 0x80;
 const NESTED_PAGING: usize = 0x90;
+const INTERRUPT_SHADOW: usize = 0x68;
+const EVENT_INJECTION: usize = 0xA8;
 const NESTED_ROOT: usize = 0xB0;
 // state save area
 const GUEST_EFER: usize = 0x4D0;
@@ -178,6 +180,30 @@ impl Control {
 
     pub fn set_instruction(&mut self, rip: u64) {
         self.vmcb.write(RIP, rip);
+    }
+
+    /// Can the guest take an interrupt now (IF set, not right after STI or a stack segment load)?
+    pub fn interrupts_enabled(&self) -> bool {
+        self.rflags() & 1 << 9 != 0 && self.vmcb.read::<u64>(INTERRUPT_SHADOW) & 1 == 0
+    }
+
+    /// The guest's interrupt flag alone (a pending shadow of STI does not count).
+    pub fn interrupt_flag(&self) -> bool {
+        self.rflags() & 1 << 9 != 0
+    }
+
+    /// The guest was halted and is let go: no interrupt shadow keeps an interrupt out.
+    pub fn wake(&mut self) {
+        self.vmcb.write(INTERRUPT_SHADOW, 0u64);
+    }
+
+    /// Puts the external interrupt `vector` into the guest at its next entry, if it can take one now.
+    pub fn inject(&mut self, vector: u8) -> bool {
+        if !self.interrupts_enabled() || self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 != 0 {
+            return false;
+        }
+        self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | vector as u64);
+        true
     }
 
     pub fn rip(&self) -> u16 {
