@@ -648,6 +648,17 @@ pub const GROUPS: &[Group] = &[
         run: g_gui_context_ro,
     },
     Group {
+        name: "gui-scrollbar",
+        needs: 0,
+        heavy: false,
+        weight: 30,
+        checks: &[
+            "desktop: the mouse wheel scrolls the window under the pointer",
+            "desktop: scroll bar thumb drag, track click and arrows",
+        ],
+        run: g_gui_scrollbar,
+    },
+    Group {
         name: "gui-editor-new",
         needs: 0,
         heavy: false,

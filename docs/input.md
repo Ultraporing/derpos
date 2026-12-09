@@ -7,7 +7,7 @@ this layer, and the kernel itself can look at every event first (hooks).
 ## The path of an event
 
 ```
-PS/2 controller ─┐  keyboard.rs, gui/mouse.rs   (scancode set 1, packets)
+PS/2 controller ─┐  keyboard.rs, gui/mouse.rs   (scancode set 1, packets; the mouse wheel through the IntelliMouse handshake)
 USB HID, tablet  ├─> input::submit(Event) ─> hooks (may consume) ─> queue of the target ─> consumer
 COM1 terminal    ┘  usb/, serial.rs                                  (keys: focused target, pointer: desktop)
 ```

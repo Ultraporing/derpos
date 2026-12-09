@@ -4,7 +4,7 @@
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
 //!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
-//!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up key:<name> wait:<seconds>
+//!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
 //!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller)
 //! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
@@ -415,6 +415,14 @@ impl Vm {
         self.monitor("mouse_button 0", 0.6);
     }
 
+    /// Turns the mouse wheel `steps` notches: positive scrolls up (away from the user), negative down. The monitor's
+    /// `mouse_move` sends one wheel notch per call, its third argument only gives the direction (positive: up).
+    pub fn wheel(&mut self, steps: i32) {
+        for _ in 0..steps.unsigned_abs().min(100) {
+            self.monitor(if steps > 0 { "mouse_move 0 0 1" } else { "mouse_move 0 0 -1" }, 0.15);
+        }
+    }
+
     pub fn button(&mut self, down: bool) {
         self.monitor(if down { "mouse_button 1" } else { "mouse_button 0" }, 0.3);
     }
@@ -665,6 +673,10 @@ pub fn run(args: &[String]) -> i32 {
             "click" => vm.click(),
             "rclick" => vm.right_click(),
             _ if step.starts_with("button:") => vm.monitor(&format!("mouse_button {}", &step[7..]), 0.3),
+            "wheel" => match value.parse::<i32>() {
+                Ok(n) => vm.wheel(n),
+                Err(_) => failed = Some(format!("bad step {step}")),
+            },
             "down" => vm.button(true),
             "up" => vm.button(false),
             "key" => vm.key(value),

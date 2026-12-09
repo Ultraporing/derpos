@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Desktop: one shared scroll bar widget (`gui/widgets/scrollbar.rs`) replaces the two arrow buttons in the terminal, file explorer (list and places), text editor and the settings lists: dark track, small arrow button at each end, lighter thumb sized to the visible part (minimum size), dragging the thumb, a click on the track pages up or down, hidden when everything fits. The mouse wheel scrolls the window under the pointer (3 rows a notch), also in the editor and the settings lists. PS/2 mice now switch on the wheel (IntelliMouse handshake). `derptool drive` got the step `wheel:<n>`; new regression group `gui-scrollbar` (#63).
 - Desktop explorer: right-click context menu (Run/Open, Edit, Rename, Delete with confirmation, Properties; New file, New folder on empty space), changing entries greyed on read-only volumes with a confirmed "Remount read-write..." (#58).
 - Desktop text editor: Save and Save As always visible, read-only volumes reported in the status line with a confirmed Remount button, question about unsaved changes on close, new start menu entry "Text editor" for an empty text (#59). `derptool drive` got the step `rclick`.
 - Autostart scripts (#53): `boot.ds` after the start, `terminal.ds` for every terminal, `gui.ds` when the desktop starts, read from the boot partition only (64 KiB cap, step limit `Autostart.Limit`, off with `Autostart.Enabled = no`); see `docs/autostart.md`.
@@ -81,7 +82,7 @@
 - Renaming on FAT32 only changes the directory entry (it copied the whole file; a 12 MB file took very long).
 - Windows programs may import up to 16384 functions (was 256) and DLLs may export 65536 (was 4096).
 - Security: `fetch` no longer follows a redirect from HTTPS to unencrypted HTTP.
-- Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet.
+- Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet. (Later: PS/2 mice too.)
 - A DOS program is now called that (it was "damaged PE file").
 - Doom: id's released source builds as a program for DerpOS (`user-doom`, `derptool doom`); bring your own game data.
 - Windows programs: `StretchDIBits` (32 bit), `SetFilePointer`, `WM_KEYUP` and key down for Shift, Ctrl and Alt.

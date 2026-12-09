@@ -65,7 +65,7 @@ struct Desktop<'a> {
     running: bool,
     windows: Vec<Window>,      // back to front; the last one has the keyboard
     hidden: Vec<Window>,       // minimised
-    scrolling: bool,           // a terminal's scroll bar is being dragged
+    scrolling: bool,           // the left button is down after a press on a scroll bar or the settings
     grip: Option<(u32, bool)>, // the program window that asked to hold the pointer, and whether it does
     terms: Vec<Term>,
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)

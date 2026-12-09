@@ -44,14 +44,14 @@ impl Desktop<'_> {
             }
             let content = window.content();
             match window.app {
-                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content),
+                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content, (self.x, self.y)),
                 App::Files => {
                     self.browser.draw(canvas, content, (self.x, self.y));
-                    self.browser.draw_bar(canvas, content);
+                    self.browser.draw_bar(canvas, content, (self.x, self.y));
                 }
                 App::Viewer => {
                     if let Some(v) = &self.viewer {
-                        v.draw(canvas, content, n + 1 == self.windows.len());
+                        v.draw(canvas, content, n + 1 == self.windows.len(), (self.x, self.y));
                     }
                 }
                 App::Settings => {

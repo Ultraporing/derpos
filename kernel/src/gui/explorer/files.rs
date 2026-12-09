@@ -1,6 +1,6 @@
 //! The folder listing of the explorer: clicks on the buttons and rows, drag and drop, opening entries.
 
-use super::{Browser, ROW, actions, browser_list, browser_rows, buttons, main_area, numbered, selected_index};
+use super::{Browser, ROW, actions, browser_list, buttons, main_area, numbered, selected_index};
 use crate::files::Files;
 use crate::fs::Kind;
 use crate::gui::draw::Rect;
@@ -10,8 +10,7 @@ use alloc::string::{String, ToString};
 
 impl Browser {
     pub(super) fn click_main(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
-        let [up, unmount, previous, next] = buttons(area);
-        let page = browser_rows(area);
+        let [up, unmount] = buttons(area);
         let [new, delete, copy, paste, rename] = actions(area);
         self.renaming = None; // any click ends the typing
         let write_button = new.contains(x, y) || delete.contains(x, y) || paste.contains(x, y) || rename.contains(x, y);
@@ -99,12 +98,6 @@ impl Browser {
             self.up(files);
         } else if unmount.contains(x, y) && self.mounted {
             self.eject(files);
-        } else if previous.contains(x, y) {
-            self.scroll = self.scroll.saturating_sub(page - 1);
-        } else if next.contains(x, y) {
-            if self.scroll + page < self.rows() {
-                self.scroll += page - 1;
-            }
         } else if browser_list(area).contains(x, y) {
             let n = self.scroll + ((y - browser_list(area).y) / ROW) as usize;
             // the first click selects, a click on the selected row opens it when the
