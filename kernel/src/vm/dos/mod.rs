@@ -9,14 +9,18 @@
 //! screen, the mouse, sound, writing to files.
 
 mod bios;
-pub use bios::key_pair;
 mod int21;
+mod keys;
 mod load;
-mod ports;
+mod timer;
+
+pub use keys::GuestKey;
 
 use super::{Exit, Machine, Reg};
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use timer::Timer;
 
 /// The guest's RAM: 1 MiB and the high memory area above it.
 pub const RAM: usize = 0x11_0000;
@@ -32,8 +36,10 @@ const MAX_FILE: usize = 16 << 20;
 pub trait Host {
     /// Text the program writes (bytes of the DOS character set).
     fn write(&mut self, bytes: &[u8]);
-    /// A key: (ASCII, scan code). Without `wait` it returns at once.
-    fn key(&mut self, wait: bool) -> Option<(u8, u8)>;
+    /// The next key press or release, if there is one.
+    fn poll_key(&mut self) -> Option<GuestKey>;
+    /// Waits a little (until a key or the next tick).
+    fn idle(&mut self);
     /// The whole content of a file, if it can be read.
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>>;
     /// Did the user ask to stop the program (Ctrl+C)?
@@ -56,7 +62,11 @@ pub struct Dos<H: Host> {
     blocks: Vec<(u16, u16)>,
     exit: Option<u8>,
     cursor: (u8, u8),
-    key: Option<(u8, u8)>,
+    /// The BIOS keyboard buffer (ASCII, scan code) and the scan codes the keyboard controller still holds.
+    typed: VecDeque<(u8, u8)>,
+    scans: VecDeque<u8>,
+    keyboard_busy: bool,
+    timer: Timer,
     retrace: u8,
 }
 
@@ -72,7 +82,10 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         blocks: Vec::new(),
         exit: None,
         cursor: (0, 0),
-        key: None,
+        typed: VecDeque::new(),
+        scans: VecDeque::new(),
+        keyboard_busy: false,
+        timer: Timer::new(),
         retrace: 0,
     };
     dos.files.resize_with(MAX_FILES, || None);
@@ -85,12 +98,14 @@ impl<H: Host> Dos<H> {
     fn execute(&mut self) -> Result<u8, String> {
         loop {
             self.update_ticks();
+            self.deliver_interrupts();
             match self.machine.run() {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
                 Exit::Interrupted => {
                     if self.host.stop() {
                         return Err(String::from("stopped"));
                     }
+                    self.pump_keys();
                 }
                 Exit::In { port, bytes } => {
                     let value = self.port_in(port);
@@ -98,7 +113,24 @@ impl<H: Host> Dos<H> {
                 }
                 Exit::Out { port, value, bytes } => self.port_out(port, value, bytes),
                 Exit::Halt => {
-                    return Err(String::from("the program halted and waits for an interrupt (not delivered yet)"));
+                    if !self.waiting_for_interrupt() {
+                        return Err(String::from("the program halted and nothing will wake it"));
+                    }
+                    // wait for the next interrupt the program has asked for
+                    self.pump_keys();
+                    while !self.interrupt_due() {
+                        if self.host.stop() {
+                            return Err(String::from("stopped"));
+                        }
+                        self.host.idle();
+                        self.pump_keys();
+                    }
+                    self.machine.wake();
+                    // the exit leaves the instruction pointer at the HLT: go on behind it once the interrupt came
+                    let (cs, ip) = (self.reg(Reg::Cs), self.reg(Reg::Ip));
+                    if self.guest(cs, ip, 1).is_some_and(|b| b[0] == 0xF4) {
+                        self.put(Reg::Ip, ip.wrapping_add(1));
+                    }
                 }
                 Exit::Call { cs, ip } => return Err(alloc::format!("VMMCALL at {cs:04x}:{ip:04x}")),
                 Exit::Other(code) => return Err(alloc::format!("the guest stopped (exit code {code:#x})")),

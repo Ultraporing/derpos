@@ -71,6 +71,25 @@ impl Machine {
         Ok(Machine { control, registers: Registers::default(), memory })
     }
 
+    /// Is the guest's interrupt flag set (it may be halted and wait for an interrupt)?
+    pub fn interrupt_flag(&self) -> bool {
+        self.control.interrupt_flag()
+    }
+
+    pub fn wake(&mut self) {
+        self.control.wake();
+    }
+
+    /// Can the guest take an interrupt now?
+    pub fn interrupts_enabled(&self) -> bool {
+        self.control.interrupts_enabled()
+    }
+
+    /// Puts an external interrupt into the guest; false if it cannot take one now (try again later).
+    pub fn inject(&mut self, vector: u8) -> bool {
+        self.control.inject(vector)
+    }
+
     /// A 16 bit register, or a segment register, of the guest.
     pub fn get(&self, reg: Reg) -> u16 {
         let r = &self.registers;
