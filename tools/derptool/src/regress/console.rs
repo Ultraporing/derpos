@@ -23,7 +23,7 @@ pub fn g_shell(r: &mut R) {
         "echo ok"
     ]);
     let quote = p.add(steps!["set X=5", "echo '$X' \"a  b\" 'c d'", "echo 'x|y' | wc", "echo $X"]);
-    let smp = p.add(steps!["cpus", "threadtest"]);
+    let smp = p.add(steps!["cpus", "threadtest", "sleeptest"]);
     let crypto = p.add(steps!["selftest"]);
     let mem = p.add(steps!["memtest", "int3"]);
     let all = r.boot(vec![], p.steps);
@@ -71,6 +71,7 @@ pub fn g_shell(r: &mut R) {
     let o = all.seg(smp);
     r.check("four CPUs started", o[0].contains("CPU 3: APIC id 3"));
     r.check("threads on all CPUs", o[1].contains("threadtest: OK") && o[1].contains("4 CPU(s) used"));
+    r.check("sleeps finer than a tick (sleeptest)", o[2].contains("sleeptest: OK"));
 
     let o = all.seg(crypto);
     r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 73 of 73 passed"));

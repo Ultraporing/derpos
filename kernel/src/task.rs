@@ -34,7 +34,8 @@ struct Thread {
     idle: bool,
     stack: usize, // top; 0 for stacks that were not allocated here
     user: Option<Box<User>>,
-    key: usize, // what it sleeps for (see `wait`); 0: only the time
+    key: usize,     // what it sleeps for (see `wait`); 0: only the time
+    until_tsc: u64, // sub-tick sleep: wake-up time in TSC counts, 0 for none
 }
 
 /// What a user mode thread has in addition.
@@ -154,7 +155,17 @@ fn first_frame(stack: usize, entry: u64, argument: u64) -> usize {
 }
 
 fn thread(state: State, running: bool, pin: Option<usize>, idle: bool) -> Thread {
-    Thread { frame: 0, state, on_cpu: Box::new(AtomicU8::new(running as u8)), pin, idle, stack: 0, user: None, key: 0 }
+    Thread {
+        frame: 0,
+        state,
+        on_cpu: Box::new(AtomicU8::new(running as u8)),
+        pin,
+        idle,
+        stack: 0,
+        user: None,
+        key: 0,
+        until_tsc: 0,
+    }
 }
 
 /// Turns the caller into the first thread, pinned to the boot CPU, which also
@@ -214,6 +225,22 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     let now = cpu::ticks();
     SLEEP_CLOCK.store(now, Ordering::Relaxed);
     let count = s.threads.len();
+    // wake the sleepers that are due, and arm this CPU's timer for the earliest sub-tick one
+    let now_tsc = cpu::rdtsc();
+    let mut earliest = u64::MAX;
+    for t in s.threads.iter_mut().filter(|t| t.until_tsc != 0) {
+        if now_tsc >= t.until_tsc {
+            if matches!(t.state, State::Sleeping(_)) {
+                t.state = State::Ready;
+            }
+            t.until_tsc = 0;
+        } else {
+            earliest = earliest.min(t.until_tsc);
+        }
+    }
+    if earliest != u64::MAX {
+        cpu::timer_arm_before(earliest);
+    }
     let mut next = None;
     // everything after the current thread, then the current one
     for step in 1..=count {
@@ -293,6 +320,30 @@ pub fn wait(key: usize, ticks: u64) {
     yield_now();
 }
 
+/// Blocks the calling thread for at least `microseconds`, finer than a tick: the CPU's APIC timer is armed
+/// for the wake-up time (the tick rate stays 100 Hz). Before the scheduler runs it waits busily.
+pub fn sleep_us(microseconds: u64) {
+    wait_us(0, microseconds)
+}
+
+/// Like `wait`, with a limit in microseconds instead of ticks.
+pub fn wait_us(key: usize, microseconds: u64) {
+    {
+        let mut s = SCHEDULER.lock();
+        if s.cpus == 0 {
+            drop(s);
+            cpu::delay_us(microseconds);
+            return;
+        }
+        let cpu = this_cpu(&s);
+        let current = s.current[cpu];
+        s.threads[current].state = State::Sleeping(u64::MAX); // only the TSC time wakes it
+        s.threads[current].until_tsc = cpu::tsc_after_us(microseconds).max(1);
+        s.threads[current].key = key;
+    }
+    yield_now();
+}
+
 /// Makes the threads waiting for `key` runnable, and wakes idle CPUs for them.
 pub fn wake(key: usize) {
     let mut woken = false;
@@ -301,6 +352,7 @@ pub fn wake(key: usize) {
         for t in s.threads.iter_mut().filter(|t| t.key == key && matches!(t.state, State::Sleeping(_))) {
             t.state = State::Ready;
             t.key = 0;
+            t.until_tsc = 0;
             woken = true;
         }
         s.cpus > 1 && (0..s.cpus).any(|c| s.current[c] == s.idle[c])
