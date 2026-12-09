@@ -9,6 +9,7 @@
 //! screen, the mouse, sound, writing to files.
 
 mod bios;
+mod disk;
 mod ems;
 mod exec;
 pub mod fileio;
@@ -78,6 +79,13 @@ pub trait Host {
     fn list_dir(&mut self, _path: &str) -> Option<Vec<fileio::Found>> {
         None
     }
+    /// Drive 0 (A:) for INT 13h: its size in sectors of 512 bytes (0: there is none), and reading from it.
+    fn floppy_sectors(&mut self) -> u64 {
+        0
+    }
+    fn read_floppy(&mut self, _lba: u64, _out: &mut [u8]) -> bool {
+        false
+    }
     /// Did the user ask to stop the program (Ctrl+C)?
     fn stop(&mut self) -> bool;
     /// Switches the graphics screen (320x200) on or off; the host decides where it is shown.
@@ -113,6 +121,7 @@ pub struct Dos<H: Host> {
     /// The programs that started the running one (EXEC), and the exit code of the last child.
     parents: Vec<exec::Parent>,
     child_code: u16,
+    last_disk: u8,
     cursor: (u8, u8),
     /// The BIOS keyboard buffer (ASCII, scan code) and the scan codes the keyboard controller still holds.
     typed: VecDeque<(u8, u8)>,
@@ -141,6 +150,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         exit: None,
         parents: Vec::new(),
         child_code: 0,
+        last_disk: 0,
         cursor: (0, 0),
         typed: VecDeque::new(),
         scans: VecDeque::new(),

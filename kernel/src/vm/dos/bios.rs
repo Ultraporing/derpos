@@ -55,7 +55,8 @@ impl<H: Host> Dos<H> {
             0x10 => self.video(),
             0x11 => self.put(Reg::Ax, 0x0021),
             0x12 => self.put(Reg::Ax, 640),
-            0x13 | 0x14 | 0x17 => {
+            0x13 => self.disk_service(),
+            0x14 | 0x17 => {
                 self.set_ah(1); // failed: no disk, no port
                 self.carry(true);
             }

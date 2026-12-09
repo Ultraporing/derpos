@@ -83,6 +83,12 @@ impl Files {
         Err(error)
     }
 
+    /// A volume of `lsblk` by name, for raw sector access.
+    pub fn volume_named(&mut self, name: &str) -> Option<crate::part::Volume> {
+        self.sync_volumes();
+        self.volumes.iter().find(|v| alloc::format!("d{}p{}", v.disk, v.number) == name).cloned()
+    }
+
     /// Opens a volume of `lsblk` read-only next to the mounted one (the DOS machine's drive A:). Nothing is mounted.
     pub fn open_read_only(&mut self, name: &str) -> Result<alloc::boxed::Box<dyn crate::fs::FileSystem>, &'static str> {
         self.sync_volumes();
