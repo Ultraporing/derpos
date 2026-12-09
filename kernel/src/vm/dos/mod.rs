@@ -8,6 +8,7 @@
 //! guest instead of being guessed. Not there yet: interrupts into the guest (timer, keyboard), mode 13h on the
 //! screen, the mouse, sound, writing to files.
 
+mod audio;
 mod bios;
 mod disk;
 mod ems;
@@ -86,6 +87,15 @@ pub trait Host {
     fn read_floppy(&mut self, _lba: u64, _out: &mut [u8]) -> bool {
         false
     }
+    /// The audio stream (48 kHz stereo 16 bit): start it, how many frames fit now, queue frames, stop it.
+    fn audio_start(&mut self) -> bool {
+        false
+    }
+    fn audio_room(&mut self) -> usize {
+        0
+    }
+    fn audio_push(&mut self, _frames: &[i16]) {}
+    fn audio_stop(&mut self) {}
     /// Is there a CD-ROM (drive D:)?
     fn has_cd(&mut self) -> bool {
         false
@@ -126,6 +136,7 @@ pub struct Dos<H: Host> {
     parents: Vec<exec::Parent>,
     child_code: u16,
     last_disk: u8,
+    audio: audio::Audio,
     /// The current directory below the root of the program's volume, with '/' and without a leading one.
     cwd: String,
     cursor: (u8, u8),
@@ -157,6 +168,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         parents: Vec::new(),
         child_code: 0,
         last_disk: 0,
+        audio: audio::Audio::default(),
         cwd: String::new(),
         cursor: (0, 0),
         typed: VecDeque::new(),
@@ -179,6 +191,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
     dos.flush_all();
     dos.leave_graphics();
     dos.text_end();
+    dos.audio_end();
     result
 }
 
@@ -197,6 +210,7 @@ impl<H: Host> Dos<H> {
                     }
                     self.pump_keys();
                     self.present();
+                    self.audio_pump();
                 }
                 Exit::In { port, bytes } => {
                     let value = self.port_in(port);
@@ -218,6 +232,7 @@ impl<H: Host> Dos<H> {
                         self.present();
                         self.host.idle();
                         self.pump_keys();
+                        self.audio_pump();
                     }
                     self.machine.wake();
                     // the exit leaves the instruction pointer at the HLT: go on behind it once the interrupt came

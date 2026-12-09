@@ -152,8 +152,13 @@ impl<H: Host> Dos<H> {
                 self.keyboard_busy = false;
             }
             0x21 => self.timer.mask = value,
+            0x42 => self.speaker_divisor(value),
             0x43 => {
                 let (channel, access) = (value >> 6, value >> 4 & 3);
+                if channel == 2 && access != 0 {
+                    self.audio.access = access;
+                    self.audio.high_next = false;
+                }
                 if channel == 0 {
                     if access == 0 {
                         self.timer.latch = Some(self.timer.counter());
@@ -184,7 +189,10 @@ impl<H: Host> Dos<H> {
                     self.timer.delivered = 0;
                 }
             }
-            0x61 => self.timer.speaker = value,
+            0x61 => {
+                self.timer.speaker = value;
+                self.speaker_changed();
+            }
             _ => {}
         }
     }

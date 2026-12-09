@@ -108,6 +108,22 @@ impl Host for Shell<'_> {
         task::wait(crate::process::background_key(), 1);
     }
 
+    fn audio_start(&mut self) -> bool {
+        crate::hda::stream_start().is_ok()
+    }
+
+    fn audio_room(&mut self) -> usize {
+        crate::hda::stream_room()
+    }
+
+    fn audio_push(&mut self, frames: &[i16]) {
+        crate::hda::stream_push(frames);
+    }
+
+    fn audio_stop(&mut self) {
+        crate::hda::stream_stop();
+    }
+
     fn has_cd(&mut self) -> bool {
         self.cd.is_some()
     }

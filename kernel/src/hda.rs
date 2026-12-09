@@ -358,8 +358,8 @@ impl Hda {
         Ok(())
     }
 
-    /// Writes as many frames as fit without running into the played part; returns how many were taken.
-    fn stream_push(&mut self, samples: &[i16]) -> usize {
+    /// Brings the position up to date, silences what has been played and returns how many frames fit now.
+    fn stream_sync(&mut self) -> usize {
         let position = self.r32(self.output_stream + SD_LPIB) as usize;
         let Some(ring) = self.ring.as_mut() else { return 0 };
         let position = position % ring.bytes;
@@ -377,8 +377,13 @@ impl Hda {
             ring.data.bytes()[at..at + n].fill(0);
             ring.cleared += n as u64;
         }
-        let room = (ring.played + AHEAD).saturating_sub(ring.written) as usize / 4;
-        let frames = (samples.len() / 2).min(room);
+        (ring.played + AHEAD).saturating_sub(ring.written) as usize / 4
+    }
+
+    /// Writes as many frames as fit without running into the played part; returns how many were taken.
+    fn stream_push(&mut self, samples: &[i16]) -> usize {
+        let frames = (samples.len() / 2).min(self.stream_sync());
+        let Some(ring) = self.ring.as_mut() else { return 0 };
         for (i, pair) in samples[..frames * 2].chunks_exact(2).enumerate() {
             let at = ((ring.written + i as u64 * 4) % ring.bytes as u64) as usize;
             let bytes = ring.data.bytes();
@@ -416,6 +421,11 @@ pub fn stream_start() -> Result<(), &'static str> {
 /// Queues interleaved stereo frames without waiting; returns how many frames were taken (the rest did not fit yet).
 pub fn stream_push(samples: &[i16]) -> usize {
     HDA.lock().as_mut().map_or(0, |h| h.stream_push(samples))
+}
+
+/// How many frames `stream_push` would take now.
+pub fn stream_room() -> usize {
+    HDA.lock().as_mut().map_or(0, |h| h.stream_sync())
 }
 
 pub fn stream_stop() {
