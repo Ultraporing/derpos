@@ -214,3 +214,30 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
 - Not done yet: hot plug (nothing new is looked at after start), so a device cannot attack the running system by
   appearing late; when hot plug comes, the same rules and a limit on devices appearing per second apply.
+
+## Lessons from the CVE records
+
+`derptool cvescan <cvelistV5 cves folder> <report.md>` sorts the published CVE records (the daily "all CVEs" release
+of https://github.com/CVEProject/cvelistV5; 443,000 records on 2026-12-09) by the parts DerpOS has: USB, file
+systems, network, loaders, firmware, crypto and disks, input. It lists the weakness classes per topic and the newest
+records; a reading aid, not a verdict. Run it before and after work on one of these areas and read the newest records
+of that topic. First reading (2026-12-09), and what follows for DerpOS:
+
+- **USB**: out-of-bounds reads and writes (CWE-125/122/787) and use after free (CWE-416) lead. The recurring causes:
+  a length from the device is trusted (frame, report, packet, descriptor), a report handler runs before its length is
+  validated, a request times out while the transfer is still in flight and its buffer is reused or freed, a slot or
+  device is not released when setup fails (xhci: "disable the correct slot on alloc_dev failure"). Rules here: reports
+  are length checked before use (`usb/hid.rs`, `usb/keyboard.rs`), a failed enumeration gives its slot back
+  (`setup_device`), device buffers live as long as the device and are never freed while a transfer may use them.
+- **File systems**: CWE-122/125 (a catalog or extent end is not checked against the buffer, e.g. the HFS+ catalog of
+  7-Zip), CWE-190 integer overflow in sizes, CWE-362 races, CWE-59/22 links and paths. DerpOS volumes are mounted
+  read-only by default and fuzzed; every offset and count of an on-disk structure goes through `get(..)` and
+  `checked_*` (see the rules above). HFS+ and XFS need a second fuzz round with structure aware mutations.
+- **Network**: CWE-295 (certificate validation) is the largest class, then CWE-918 (requests to internal addresses)
+  and CWE-400/770 (unbounded resources). TLS in DerpOS validates the chain against the roots it carries; no
+  fallback to "accept" exists and none may be added. Every table fed by packets has a bound.
+- **Loaders**: CWE-427/426, an uncontrolled search path for libraries, leads by far. The Windows loader must look
+  for system DLLs only in the guest's system folders, not in the current folder or next to the program first.
+- **Firmware**: CWE-20/787/121 in parsers and CWE-347 (signature checks that can be bypassed): the kernel reads
+  `derpos.res` and the settings file as hostile input (exact forms, bounds) and nothing before `exit_boot_services`
+  allocates from a heap.
