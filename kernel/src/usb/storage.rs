@@ -107,7 +107,16 @@ pub struct Disk {
 }
 
 impl Disk {
+    /// Pulled out? Its entry is never reused (see `free_entry`), so `dead` stays set.
+    fn gone(&self) -> bool {
+        let stick = self.stick.lock();
+        USB.lock().controllers.get(stick.controller).is_none_or(|c| c.devices[stick.device].dead)
+    }
+
     fn check(&self, lba: u64, len: usize) -> Result<()> {
+        if self.gone() {
+            return Err("the USB device was removed");
+        }
         if len % 512 != 0 || lba >= self.sectors || (len / 512) as u64 > self.sectors - lba {
             return Err("access past the end of the disk");
         }
@@ -116,6 +125,9 @@ impl Disk {
 }
 
 impl BlockDevice for Disk {
+    fn present(&self) -> bool {
+        !self.gone()
+    }
     fn sector_size(&self) -> usize {
         512
     }
@@ -150,6 +162,9 @@ impl BlockDevice for Disk {
         Ok(())
     }
     fn flush(&self) -> Result<()> {
+        if self.gone() {
+            return Err("the USB device was removed");
+        }
         let mut stick = self.stick.lock();
         let mut usb = USB.lock();
         let c = &mut usb.controllers[stick.controller];

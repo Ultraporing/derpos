@@ -158,6 +158,15 @@ jobs:
             'mon:device_add usb-kbd,bus=pointers.0,port=1.2,id=k1' 'wait:3' 'cmd:lsusb' 'expect:.2  ' 'expect:[keyboard]' \
             'mon:device_del k1' 'wait:3' \
             'mon:device_add usb-kbd,bus=pointers.0,port=1.3,id=k2' 'wait:3' 'key:w' 'key:ret' 'expect:unknown command: w'
+      - name: A USB stick behind a hub appears, can be mounted and disappears when pulled out
+        run: |
+          "$DT" mkdisk "$RUNNER_TEMP/stick.img" HELLO.TXT=README.md > /dev/null
+          DERP_NO_PS2=1 "$DT" drive --work "$RUNNER_TEMP/stickplug" --pointer 'usb-hub,port=1' \
+            "mon:drive_add 0 if=none,id=u1,format=raw,file=$RUNNER_TEMP/stick.img" \
+            'mon:device_add usb-storage,bus=pointers.0,port=1.2,drive=u1,id=s1' 'wait:4' \
+            'cmd:lsblk' 'expect:d1p1' 'cmd:mount d1p1' 'expect:mounted d1p1' \
+            'mon:device_del s1' 'wait:3' 'cmd:ls' 'expect:the USB device was removed' \
+            'cmd:umount' 'cmd:lsblk' 'expect:d1  removed'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"

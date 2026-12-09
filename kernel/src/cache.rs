@@ -74,6 +74,10 @@ impl BlockDevice for Cached {
         Some(self.disk.clone())
     }
 
+    fn present(&self) -> bool {
+        self.disk.present()
+    }
+
     fn sector_size(&self) -> usize {
         self.disk.sector_size()
     }

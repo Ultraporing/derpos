@@ -117,7 +117,11 @@ impl Browser {
         self.selected = None;
         self.armed = false;
         self.mounted = files.mounted_name().is_some();
-        self.places.probe(|| files.places());
+        files.sync_volumes();
+        // with a volume mounted the list stays as it is until it is unmounted (a probe would mount it a second time)
+        if !self.mounted || !self.places.is_probed() {
+            self.places.probe(crate::block::generation(), || files.places());
+        }
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
         self.writable = volume.as_ref().is_some_and(|v| v.1);
         self.mounted_name = volume.map(|v| v.0);

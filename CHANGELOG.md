@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- A USB stick that is plugged in while running shows up in `lsblk`, `mount` and the file explorer (the list of disks is read again when one comes or goes and nothing is mounted); a pulled one is listed as removed, its volumes vanish, and access fails at once instead of timing out. The `drive` step `mon:` reports monitor errors.
 - USB hot plug behind hubs: the ports of every hub are read once a second; a device plugged in or pulled out behind a hub (also behind hubs of hubs) is set up or dropped like on a root port.
 - `derptool lxbuild <vendor:device>` finds the Linux driver for a PCI device in the Linux source and builds it unchanged; shell command `drivers wanted` lists the IDs of the network cards. Text files are LF everywhere (`.gitattributes`).
 - `drivers update <https-folder>` fetches the signed driver set for this machine and keeps it on the boot volume; only encrypted addresses, only a newer serial, every hash checked.

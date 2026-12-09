@@ -49,4 +49,7 @@ impl BlockDevice for ReadOnly {
     fn flush(&self) -> Result<()> {
         self.disk.flush()
     }
+    fn present(&self) -> bool {
+        self.disk.present()
+    }
 }

@@ -22,20 +22,24 @@ pub enum Hit {
 
 pub struct Places {
     pub list: Vec<Place>,
-    probed: bool,
+    probed: Option<u32>,  // block::generation() of the list
     pub read_write: bool, // the checkbox: the next mount is writable
     scroll: usize,
 }
 
 impl Places {
     pub fn new() -> Places {
-        Places { list: Vec::new(), probed: false, read_write: false, scroll: 0 }
+        Places { list: Vec::new(), probed: None, read_write: false, scroll: 0 }
     }
 
-    /// Looks at the volumes once (the list of volumes does not change while the desktop runs).
-    pub fn probe(&mut self, list: impl FnOnce() -> Vec<Place>) {
-        if !self.probed {
-            self.probed = true;
+    pub fn is_probed(&self) -> bool {
+        self.probed.is_some()
+    }
+
+    /// Looks at the volumes again when a disk came or went (`generation`).
+    pub fn probe(&mut self, generation: u32, list: impl FnOnce() -> Vec<Place>) {
+        if self.probed != Some(generation) {
+            self.probed = Some(generation);
             self.list = list();
         }
     }

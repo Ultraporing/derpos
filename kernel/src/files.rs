@@ -33,6 +33,7 @@ pub struct Files {
     mounted: Option<Box<dyn FileSystem>>,
     mounted_volume: Option<(String, bool)>, // name and writable of the mounted volume
     cwd: String,
+    blocks: u32, // block::generation() when the volumes were looked for
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -50,7 +51,31 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
 
 impl Files {
     pub fn new() -> Files {
-        Files { volumes: part::scan(), mounted: None, mounted_volume: None, cwd: String::from("/") }
+        Files {
+            volumes: part::scan(),
+            mounted: None,
+            mounted_volume: None,
+            cwd: String::from("/"),
+            blocks: crate::block::generation(),
+        }
+    }
+
+    /// Looks for the volumes again if a disk came or went (USB sticks) and nothing is mounted (a mounted volume
+    /// keeps its place in the list). An unlocked LUKS volume stays unlocked. True if the list was read again.
+    pub fn sync_volumes(&mut self) -> bool {
+        let now = crate::block::generation();
+        if now == self.blocks || self.mounted.is_some() {
+            return false;
+        }
+        self.blocks = now;
+        let old = core::mem::take(&mut self.volumes);
+        self.volumes = part::scan();
+        for kept in old.into_iter().filter(|v| v.kind == "unlocked LUKS") {
+            if let Some(v) = self.volumes.iter_mut().find(|v| v.disk == kept.disk && v.number == kept.number) {
+                *v = kept;
+            }
+        }
+        true
     }
 
     pub fn mounted_name(&self) -> Option<&'static str> {
@@ -422,8 +447,14 @@ impl Files {
     fn run(&mut self, command: &str, mut args: &str) -> Result<()> {
         match command {
             "lspci" => pci::list(),
-            "lsblk" => part::list(&self.volumes),
-            "mount" => self.mount(args)?,
+            "lsblk" => {
+                self.sync_volumes();
+                part::list(&self.volumes)
+            }
+            "mount" => {
+                self.sync_volumes();
+                self.mount(args)?
+            }
             "unlock" => self.unlock(word(&mut args))?,
             "lock" => self.lock()?,
             "mkfs" => self.mkfs(args)?,
