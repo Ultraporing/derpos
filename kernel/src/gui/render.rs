@@ -12,6 +12,11 @@ impl Desktop<'_> {
     pub(super) fn render(&mut self) {
         self.take_notice();
         self.settings_service();
+        if !self.running && self.viewer.is_some() {
+            // the editor needs to know whether the volume takes writes (its Save and Remount buttons)
+            let writable = unsafe { &*self.files }.mounted_volume().is_some_and(|v| v.1);
+            self.viewer.as_mut().map(|v| v.set_writable(writable));
+        }
         if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
         }
@@ -95,6 +100,7 @@ impl Desktop<'_> {
             }
         }
 
+        self.browser.draw_menu(&mut self.canvas, (self.x, self.y));
         let bar = Rect::new(0, height - TASKBAR, width, TASKBAR);
         self.canvas.fill(bar, 0xC0C0C0);
         self.canvas.fill(Rect::new(0, bar.y, width, 1), WHITE);

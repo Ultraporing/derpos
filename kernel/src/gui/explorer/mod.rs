@@ -1,10 +1,13 @@
 //! The file explorer: a places sidebar (volumes, mount and eject) and the folder listing with the buttons.
 //! Mounting is read-only unless "Mount read-write" is ticked: foreign disks are hostile input.
 
+mod context;
 mod files;
 mod mounts;
 mod places;
 mod scroll;
+
+pub(super) use mounts::remount_writable;
 
 use super::draw::{BLACK, Canvas, Rect, WHITE};
 use super::trace;
@@ -82,10 +85,16 @@ pub struct Browser {
     grabbed: Option<usize>,             // the row the mouse button went down on
     pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
     open_on_release: bool,              // it was already selected: a click without dragging opens it
+    menu: Option<context::Menu>,        // the right-click menu
 }
 
 impl Browser {
     /// Was a volume mounted at the last `refresh`?
+    /// The folder shown.
+    pub fn folder(&self) -> &str {
+        &self.path
+    }
+
     pub fn is_mounted(&self) -> bool {
         self.mounted
     }
@@ -108,6 +117,7 @@ impl Browser {
             grabbed: None,
             launch: None,
             open_on_release: false,
+            menu: None,
         }
     }
 
