@@ -192,7 +192,7 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn sb_deliver(&mut self) {
-        if self.sb_irq_due() && self.machine.inject(IRQ_VECTOR as u8) {
+        if self.sb_irq_due() && self.machine.inject(self.timer.base + 7) {
             self.sb.pending_irq = false;
             self.sb.in_service = true;
         }
