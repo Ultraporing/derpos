@@ -62,7 +62,7 @@ impl<H: Host> Dos<H> {
             0x15 => self.system(),
             0x16 => self.keyboard(),
             0x1A => self.clock(),
-            0x20 | 0x27 => self.exit = Some(0),
+            0x20 | 0x27 => self.end_program(0),
             0x21 => self.dos(),
             0x29 => {
                 let c = self.al();

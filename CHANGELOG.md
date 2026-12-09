@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: EXEC (INT 21h 4Bh) with return to the parent.
 - DOS machine: expanded memory (EMS 4.0).
 - DOS machine: text mode with direct screen memory writes (80x25, CP437, colours) in a window or on the console screen.
 - DOS machine: an XMS 2.0 memory manager and INT 15h block moves.

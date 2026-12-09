@@ -10,6 +10,7 @@
 
 mod bios;
 mod ems;
+mod exec;
 pub mod fileio;
 mod int21;
 mod keys;
@@ -109,6 +110,9 @@ pub struct Dos<H: Host> {
     /// (segment, paragraphs) of the memory blocks given out.
     blocks: Vec<(u16, u16)>,
     exit: Option<u8>,
+    /// The programs that started the running one (EXEC), and the exit code of the last child.
+    parents: Vec<exec::Parent>,
+    child_code: u16,
     cursor: (u8, u8),
     /// The BIOS keyboard buffer (ASCII, scan code) and the scan codes the keyboard controller still holds.
     typed: VecDeque<(u8, u8)>,
@@ -135,6 +139,8 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         files: Vec::new(),
         blocks: Vec::new(),
         exit: None,
+        parents: Vec::new(),
+        child_code: 0,
         cursor: (0, 0),
         typed: VecDeque::new(),
         scans: VecDeque::new(),

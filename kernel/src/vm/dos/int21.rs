@@ -10,7 +10,7 @@ pub(super) const INVALID_FUNCTION: u16 = 1;
 pub(super) const FILE_NOT_FOUND: u16 = 2;
 pub(super) const ACCESS_DENIED: u16 = 5;
 pub(super) const BAD_HANDLE: u16 = 6;
-const NO_MEMORY: u16 = 8;
+pub(super) const NO_MEMORY: u16 = 8;
 const BAD_BLOCK: u16 = 9;
 
 impl<H: Host> Dos<H> {
@@ -54,7 +54,7 @@ impl<H: Host> Dos<H> {
     pub(super) fn dos(&mut self) {
         let function = self.ah();
         match function {
-            0x00 => self.exit = Some(0),
+            0x00 => self.end_program(0),
             0x01 | 0x07 | 0x08 => match self.read_key(true) {
                 Some((c, _)) => {
                     self.set_al(c);
@@ -173,8 +173,9 @@ impl<H: Host> Dos<H> {
             0x48 => self.allocate(),
             0x49 => self.release(),
             0x4A => self.resize(),
-            0x4C => self.exit = Some(self.al()),
-            0x4D => self.put(Reg::Ax, 0),
+            0x4B => self.exec(),
+            0x4C => self.end_program(self.al()),
+            0x4D => self.put(Reg::Ax, self.child_code),
             0x62 | 0x51 => self.put(Reg::Bx, self.psp),
             _ => {
                 if !self.dos_extra(function) {
@@ -236,7 +237,7 @@ impl<H: Host> Dos<H> {
     }
 
     /// The free gaps between the blocks given out, in paragraphs: (start, length).
-    fn gaps(&self) -> Vec<(u16, u16)> {
+    pub(super) fn gaps(&self) -> Vec<(u16, u16)> {
         let mut blocks = self.blocks.clone();
         blocks.sort();
         let mut out = Vec::new();

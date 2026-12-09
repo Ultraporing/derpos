@@ -67,6 +67,7 @@ pub const GROUPS: &[Group] = &[
             "DOS: unchained VGA memory keeps four planes apart",
             "DOS: a file is created, written, closed and read back",
             "DOS: an XMS driver reports the extended memory",
+            "DOS: EXEC starts a program and returns its exit code to the parent",
             "DOS: the rarer INT 21h functions answer (free disk space)",
             "DOS: expanded memory pages are mapped into the window and keep their contents",
             "DOS: text written straight to the screen memory is shown and kept as text",
