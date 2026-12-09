@@ -6,7 +6,7 @@ mod readonly;
 use crate::sync::Lock;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 pub type Result<T> = core::result::Result<T, &'static str>;
 
@@ -28,6 +28,17 @@ pub trait BlockDevice: Send + Sync {
     /// The device behind a cache, for measurements; `None` if this one is not cached.
     fn raw(&self) -> Option<Arc<dyn BlockDevice>> {
         None
+    }
+    /// Counts the changes and removals of the medium of a removable drive (optical, floppy); `None` on a fixed
+    /// disk. Whoever holds data of the old medium compares it with the number it saw.
+    fn medium(&self) -> Option<u32> {
+        None
+    }
+    /// Asks a removable drive whether its medium is still the same (does nothing while the drive is busy).
+    fn poll_medium(&self) {}
+    /// Unlocks and ejects the medium (SCSI START STOP UNIT).
+    fn eject(&self) -> Result<()> {
+        Err("this disk has no removable medium")
     }
 }
 
@@ -54,4 +65,64 @@ pub fn register(device: Arc<dyn BlockDevice>) {
 
 pub fn devices() -> Vec<Arc<dyn BlockDevice>> {
     DEVICES.lock().clone()
+}
+
+/// Looks at the removable drives about once a second (called wherever input is read); a changed medium shows up as
+/// a new `medium()` number and a new `generation()`.
+pub fn poll_media() {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = crate::cpu::ticks();
+    let last = LAST.load(Ordering::Relaxed);
+    if now.wrapping_sub(last) < 100 || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
+    devices().iter().for_each(|d| d.poll_medium());
+}
+
+/// A view of a removable disk that fails once the medium it was made for is changed or gone: whatever was built
+/// from the old medium (a mounted volume) can neither read nor write the new one by accident.
+struct Guarded {
+    device: Arc<dyn BlockDevice>,
+    epoch: u32,
+}
+
+/// `device` itself if it is a fixed disk.
+pub fn guard(device: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
+    match device.medium() {
+        Some(epoch) => Arc::new(Guarded { device, epoch }),
+        None => device,
+    }
+}
+
+impl Guarded {
+    fn check(&self) -> Result<()> {
+        if self.device.medium() == Some(self.epoch) { Ok(()) } else { Err("the medium was changed or removed") }
+    }
+}
+
+impl BlockDevice for Guarded {
+    fn sector_size(&self) -> usize {
+        self.device.sector_size()
+    }
+    fn sector_count(&self) -> u64 {
+        self.device.sector_count()
+    }
+    fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
+        self.check()?;
+        self.device.read(lba, buf)
+    }
+    fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
+        self.check()?;
+        self.device.write(lba, buf)
+    }
+    fn flush(&self) -> Result<()> {
+        self.check()?;
+        self.device.flush()
+    }
+    fn present(&self) -> bool {
+        self.device.present()
+    }
+    fn medium(&self) -> Option<u32> {
+        self.device.medium()
+    }
 }

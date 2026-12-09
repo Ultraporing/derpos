@@ -225,9 +225,11 @@ fn is_floppy_layout(s: &[u8]) -> bool {
 pub fn scan() -> Vec<Volume> {
     let mut out = Vec::new();
     for (disk, device) in block::devices().iter().enumerate() {
-        if !device.present() {
-            continue;
+        if !device.present() || device.sector_count() == 0 {
+            continue; // pulled out, or a drive without a medium
         }
+        // a volume of a removable drive stops working when its medium is changed
+        let device = &block::guard(device.clone());
         let native = device.sector_size();
         if native < 512 || native > 4096 || !native.is_power_of_two() {
             continue;
@@ -306,6 +308,10 @@ pub fn list(volumes: &[Volume]) {
     for (n, d) in devices.iter().enumerate() {
         if !d.present() {
             println!("d{n}  removed");
+            continue;
+        }
+        if d.sector_count() == 0 {
+            println!("d{n}  no medium");
             continue;
         }
         println!("d{n}  {} MiB", d.sector_count() * d.sector_size() as u64 >> 20);

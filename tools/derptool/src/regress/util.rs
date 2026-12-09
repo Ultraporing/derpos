@@ -125,6 +125,8 @@ pub enum Step {
     N(Vec<u8>),
     /// waits for the text like `U`, but keeps only the output up to it, so that several of them add up
     A(&'static str, f64),
+    /// a QEMU monitor command, e.g. `change c1 file.iso raw` or `eject -f c1`
+    M(String),
 }
 
 impl From<&str> for Step {

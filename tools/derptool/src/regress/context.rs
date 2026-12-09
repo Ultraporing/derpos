@@ -142,6 +142,7 @@ impl R {
         }
         BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let port = free_port();
+        let monitor = free_port();
         let mut args = crate::driver::accel_args();
         args.extend(sv![
             "-machine",
@@ -154,6 +155,8 @@ impl R {
             "none",
             "-display",
             "none",
+            "-monitor",
+            format!("tcp:127.0.0.1:{monitor},server=on,wait=off"),
             "-serial",
             format!("tcp:127.0.0.1:{port},server=on,wait=off"),
             "-drive",
@@ -195,10 +198,22 @@ impl R {
         c.after = c.log.len();
         let mut outputs = Vec::new();
         let mut carry = String::new();
+        let mut mon: Option<TcpStream> = None;
         for step in steps {
             let (bytes, echo) = match step {
                 Step::W(secs) => {
                     sleep(Duration::from_secs_f64(*secs));
+                    continue;
+                }
+                Step::M(command) => {
+                    // a QEMU monitor command (media change); the connection is made at the first one
+                    if mon.is_none() {
+                        mon = TcpStream::connect(("127.0.0.1", monitor)).ok();
+                    }
+                    if let Some(m) = mon.as_mut() {
+                        let _ = m.write_all(format!("{command}\r\n").as_bytes());
+                    }
+                    sleep(Duration::from_millis(500));
                     continue;
                 }
                 Step::N(bytes) => {
