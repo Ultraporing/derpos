@@ -300,6 +300,10 @@ pub fn g_dos(r: &mut R) {
         "ISO 9660: an image without partition table mounts and its file reads",
         o[27].contains("Hello from ISO 9660"),
     );
+    // a USB CD-ROM drive (2048 byte blocks, SCSI MMC): the disc mounts and its file reads
+    let cd =
+        r.boot(r.usb_cd(&r.work.join("iso.img").to_string_lossy()), steps!["lsblk", "mount d0p1", "cat HELLO.TXT"]);
+    r.check("USB: a CD-ROM drive with 2048 byte blocks mounts as ISO 9660", cd[2].contains("Hello from ISO 9660"));
     r.check("DOS: drive D: and MSCDEX give a program the files of a CD image", o[29].contains("exit code 73"));
     r.check("DOS: an AdLib card is detected through its timer", o[30].contains("exit code 192"));
     r.check("DOS: a Sound Blaster DMA block ends with its interrupt", o[31].contains("exit code 5"));

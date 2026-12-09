@@ -1,5 +1,6 @@
-//! USB mass storage: Bulk-Only Transport with SCSI commands, LUN 0, 512-byte
-//! blocks. One command at a time through a 64 KiB bounce buffer.
+//! USB mass storage: Bulk-Only Transport with SCSI commands (also the 12 byte command blocks of USB floppy drives, UFI,
+//! and ATAPI style optical drives), LUN 0, 512 byte blocks, or 2048 byte blocks for CD/DVD/BD drives (read only).
+//! One command at a time through a 64 KiB bounce buffer.
 
 use super::xhci::{self, Controller, Error};
 use super::{USB, delay_ms};
@@ -18,6 +19,9 @@ struct Stick {
     output: u8,
     interface: u8,
     tag: u32,
+    /// Bytes per block (512; 2048 on optical drives) and whether commands are padded to 12 bytes (UFI, ATAPI).
+    block: usize,
+    padded: bool,
     io: Dma,     // CBW at 0, CSW at 512, small data at 1024, sense at 2048
     bounce: Dma, // 64 KiB aligned: a TRB must not cross 64 KiB
 }
@@ -38,7 +42,7 @@ impl Stick {
         cbw[4..8].copy_from_slice(&self.tag.to_le_bytes());
         cbw[8..12].copy_from_slice(&(length as u32).to_le_bytes());
         cbw[12] = if read { 0x80 } else { 0 };
-        cbw[14] = command.len() as u8;
+        cbw[14] = if self.padded { 12 } else { command.len() as u8 };
         cbw[15..15 + command.len()].copy_from_slice(command);
         let io = self.io.addr();
         if c.transfer(self.device, self.output, io, 31, 5000) != Ok(31) {
@@ -92,7 +96,7 @@ impl Stick {
         let data = self.bounce.addr();
         // retry once, e.g. after UNIT ATTENTION
         for _ in 0..2 {
-            if self.scsi(c, &command[..length], data, count * 512, !write) == Ok(true) {
+            if self.scsi(c, &command[..length], data, count * self.block, !write) == Ok(true) {
                 return Ok(());
             }
         }
@@ -104,6 +108,7 @@ impl Stick {
 pub struct Disk {
     stick: Mutex<Stick>,
     sectors: u64,
+    block: usize,
 }
 
 impl Disk {
@@ -117,7 +122,7 @@ impl Disk {
         if self.gone() {
             return Err("the USB device was removed");
         }
-        if len % 512 != 0 || lba >= self.sectors || (len / 512) as u64 > self.sectors - lba {
+        if len % self.block != 0 || lba >= self.sectors || (len / self.block) as u64 > self.sectors - lba {
             return Err("access past the end of the disk");
         }
         Ok(())
@@ -129,7 +134,7 @@ impl BlockDevice for Disk {
         !self.gone()
     }
     fn sector_size(&self) -> usize {
-        512
+        self.block
     }
     fn sector_count(&self) -> u64 {
         self.sectors
@@ -142,9 +147,9 @@ impl BlockDevice for Disk {
             task::yield_now();
             let mut usb = USB.lock();
             let c = &mut usb.controllers[stick.controller];
-            stick.rw(c, lba, chunk.len() / 512, false)?;
+            stick.rw(c, lba, chunk.len() / self.block, false)?;
             chunk.copy_from_slice(&stick.bounce.bytes()[..chunk.len()]);
-            lba += (chunk.len() / 512) as u64;
+            lba += (chunk.len() / self.block) as u64;
         }
         Ok(())
     }
@@ -156,8 +161,8 @@ impl BlockDevice for Disk {
             let mut usb = USB.lock();
             let c = &mut usb.controllers[stick.controller];
             stick.bounce.bytes()[..chunk.len()].copy_from_slice(chunk);
-            stick.rw(c, lba, chunk.len() / 512, true)?;
-            lba += (chunk.len() / 512) as u64;
+            stick.rw(c, lba, chunk.len() / self.block, true)?;
+            lba += (chunk.len() / self.block) as u64;
         }
         Ok(())
     }
@@ -178,7 +183,9 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
     if c.devices[device].dead {
         return None;
     }
-    let interface = xhci::interfaces(&c.devices[device].config).into_iter().find(|i| i.class == [8, 6, 0x50])?;
+    let interface = xhci::interfaces(&c.devices[device].config)
+        .into_iter()
+        .find(|i| i.class[0] == 8 && matches!(i.class[1], 2 | 4 | 5 | 6) && i.class[2] == 0x50)?;
     let (input, _) = interface.endpoint(2, true)?;
     let (output, _) = interface.endpoint(2, false)?;
     if c.configure(device, &interface).is_err() {
@@ -192,11 +199,14 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
         output,
         interface: interface.number,
         tag: 0,
+        block: 512,
+        padded: interface.class[1] != 6,
         io: Dma::new(4096)?,
         bounce: Dma::aligned(BOUNCE, BOUNCE)?,
     };
     let data = s.io.addr() + 1024;
-    if s.scsi(c, &[0x12, 0, 0, 0, 36, 0], data, 36, true) != Ok(true) || s.io.bytes()[1024] & 0x1F != 0 {
+    if s.scsi(c, &[0x12, 0, 0, 0, 36, 0], data, 36, true) != Ok(true) || !matches!(s.io.bytes()[1024] & 0x1F, 0 | 5 | 7)
+    {
         println!("usb-storage: not a disk");
         return None;
     }
@@ -230,11 +240,12 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
         last = u64::from_be_bytes(reply[0..8].try_into().ok()?);
         block = u32::from_be_bytes(reply[8..12].try_into().ok()?);
     }
-    if block != 512 {
-        println!("usb-storage: {block} byte blocks are not supported (512 only)");
+    if block != 512 && block != 2048 {
+        println!("usb-storage: {block} byte blocks are not supported (512 and 2048 only)");
         return None;
     }
+    s.block = block as usize;
     c.devices[device].drivers.push("usb-storage");
-    println!("usb-storage: {} MiB", (last + 1) / 2048);
-    Some(Disk { stick: Mutex::new(s), sectors: last + 1 })
+    println!("usb-storage: {} MiB, {block} byte blocks", (last + 1) * block as u64 >> 20);
+    Some(Disk { stick: Mutex::new(s), sectors: last + 1, block: block as usize })
 }

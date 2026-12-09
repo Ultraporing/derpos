@@ -305,6 +305,18 @@ impl R {
         self.ide("user.img", false)
     }
 
+    /// A CD-ROM drive on USB (2048 byte blocks), holding the image `d`.
+    pub fn usb_cd(&self, d: &str) -> Vec<String> {
+        sv![
+            "-device",
+            "qemu-xhci,id=x",
+            "-drive",
+            format!("format=raw,file={d},if=none,id=c1,media=cdrom,readonly=on"),
+            "-device",
+            "usb-storage,bus=x.0,drive=c1"
+        ]
+    }
+
     pub fn attach(&self, kind: &str, d: &str) -> Vec<String> {
         match kind {
             "ahci" => {

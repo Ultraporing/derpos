@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- USB storage: optical drives (2048 byte blocks, read only) and USB floppy drives (UFI, 12 byte command blocks).
 - Scheduler: CPU time per thread, shown by the new `threads` command (#40).
 - DOS machine: OPL2 tremolo, vibrato and key scale level.
 - DOS machine: DPMI 0.9 host, stages 1-2 (`dos -p`, with DOS memory and real-mode interrupt calls): protected mode switch, descriptors, INT 31h basics, INT 21h from protected mode.
