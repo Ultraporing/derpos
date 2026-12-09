@@ -31,6 +31,8 @@ const DR7: usize = 0x560;
 const DR6: usize = 0x568;
 const RFLAGS: usize = 0x570;
 const RIP: usize = 0x578;
+const RSP: usize = 0x5D8;
+const SEGMENTS: usize = 0x400; // ES, CS, SS, DS, FS, GS: selector, attributes, limit, base (16 bytes each)
 const RAX: usize = 0x5F8;
 const PAT: usize = 0x668;
 
@@ -178,6 +180,42 @@ impl Control {
         self.vmcb.write(RIP, rip);
     }
 
+    pub fn rip(&self) -> u16 {
+        self.vmcb.read::<u64>(RIP) as u16
+    }
+
+    pub fn rsp(&self) -> u16 {
+        self.vmcb.read::<u64>(RSP) as u16
+    }
+
+    pub fn set_rsp(&mut self, value: u16) {
+        let old: u64 = self.vmcb.read(RSP);
+        self.vmcb.write(RSP, old & !0xFFFF | value as u64);
+    }
+
+    pub fn rflags(&self) -> u16 {
+        self.vmcb.read::<u64>(RFLAGS) as u16
+    }
+
+    pub fn set_rflags(&mut self, value: u16) {
+        let old: u64 = self.vmcb.read(RFLAGS);
+        self.vmcb.write(RFLAGS, old & !0xFFFF | value as u64 | 2);
+    }
+
+    pub fn accumulator(&self) -> u16 {
+        self.vmcb.read::<u64>(RAX) as u16
+    }
+
+    /// Segment register `index` (0 ES, 1 CS, 2 SS, 3 DS, 4 FS, 5 GS) as a real mode segment.
+    pub fn segment(&self, index: usize) -> u16 {
+        self.vmcb.read::<u16>(SEGMENTS + index * 16)
+    }
+
+    pub fn set_segment(&mut self, index: usize, selector: u16) {
+        self.vmcb.write(SEGMENTS + index * 16, selector);
+        self.vmcb.write(SEGMENTS + index * 16 + 8, (selector as u64) << 4);
+    }
+
     pub fn set_accumulator(&mut self, value: u32, bytes: u8) {
         let old: u64 = self.vmcb.read(RAX);
         let new = match bytes {
@@ -211,6 +249,12 @@ impl Control {
         match self.vmcb.read::<u64>(EXIT_CODE) {
             0x60 | 0x61 => Exit::Interrupted,
             0x78 => Exit::Halt,
+            // VMMCALL: the caller continues after its 3 bytes
+            0x81 => {
+                let (cs, ip) = (self.segment(1), self.rip());
+                self.set_instruction(ip as u64 + 3);
+                Exit::Call { cs, ip }
+            }
             0x7B => {
                 let info: u64 = self.vmcb.read(EXIT_INFO_1);
                 let (port, bytes) = ((info >> 16) as u16, (info >> 4 & 7) as u8);

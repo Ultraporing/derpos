@@ -216,6 +216,13 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   set up at most once a second (root) and at most two hub ports per look (a change that is not handled stays flagged),
   and a removed device's memory stays until its slot is reused, so a late transfer never writes into freed memory.
 
+## DOS guest
+
+The DOS machine (`kernel/src/vm`, `docs/dos.md`) runs a hostile real mode program under AMD-V with nested paging: the guest
+sees only its own 1 MiB, every port, MSR, CPUID and SVM instruction leaves it, and the host never trusts what it hands
+over: addresses are checked against the guest's RAM, lengths are bounded, unknown calls end the guest, nothing is
+written to disks. The stub area the guest can overwrite only changes what its own interrupts do.
+
 ## Lessons from the CVE records
 
 `derptool cvescan <cvelistV5 cves folder> <report.md>` sorts the published CVE records (the daily "all CVEs" release

@@ -5,6 +5,9 @@ mod memory;
 mod svm;
 mod test;
 
+pub mod dos;
+
+pub use svm::available;
 pub use test::vmtest;
 
 use memory::Memory;
@@ -24,10 +27,33 @@ pub enum Exit {
         bytes: u8,
     },
     Halt,
+    /// VMMCALL at `cs:ip` (the services of the host: the guest's interrupt stubs).
+    Call {
+        cs: u16,
+        ip: u16,
+    },
     /// An interrupt for the host arrived (already handled): just run again.
     Interrupted,
     /// Anything else, by its SVM exit code.
     Other(u64),
+}
+
+#[derive(Clone, Copy)]
+pub enum Reg {
+    Ax,
+    Bx,
+    Cx,
+    Dx,
+    Si,
+    Di,
+    Bp,
+    Sp,
+    Flags,
+    Es,
+    Cs,
+    Ss,
+    Ds,
+    Ip,
 }
 
 /// One virtual CPU with its memory, starting in real mode.
@@ -43,6 +69,50 @@ impl Machine {
         let memory = Memory::new(bytes)?;
         let control = Control::new(memory.root())?;
         Ok(Machine { control, registers: Registers::default(), memory })
+    }
+
+    /// A 16 bit register, or a segment register, of the guest.
+    pub fn get(&self, reg: Reg) -> u16 {
+        let r = &self.registers;
+        let c = &self.control;
+        match reg {
+            Reg::Ax => c.accumulator(),
+            Reg::Bx => r.rbx as u16,
+            Reg::Cx => r.rcx as u16,
+            Reg::Dx => r.rdx as u16,
+            Reg::Si => r.rsi as u16,
+            Reg::Di => r.rdi as u16,
+            Reg::Bp => r.rbp as u16,
+            Reg::Sp => c.rsp(),
+            Reg::Flags => c.rflags(),
+            Reg::Es => c.segment(0),
+            Reg::Cs => c.segment(1),
+            Reg::Ss => c.segment(2),
+            Reg::Ds => c.segment(3),
+            Reg::Ip => c.rip(),
+        }
+    }
+
+    /// Sets a register (the upper half of a 32 bit register stays).
+    pub fn set(&mut self, reg: Reg, value: u16) {
+        let low = |old: u64| old & !0xFFFF | value as u64;
+        let r = &mut self.registers;
+        match reg {
+            Reg::Ax => self.control.set_accumulator(value as u32, 2),
+            Reg::Bx => r.rbx = low(r.rbx),
+            Reg::Cx => r.rcx = low(r.rcx),
+            Reg::Dx => r.rdx = low(r.rdx),
+            Reg::Si => r.rsi = low(r.rsi),
+            Reg::Di => r.rdi = low(r.rdi),
+            Reg::Bp => r.rbp = low(r.rbp),
+            Reg::Sp => self.control.set_rsp(value),
+            Reg::Flags => self.control.set_rflags(value),
+            Reg::Es => self.control.set_segment(0, value),
+            Reg::Cs => self.control.set_segment(1, value),
+            Reg::Ss => self.control.set_segment(2, value),
+            Reg::Ds => self.control.set_segment(3, value),
+            Reg::Ip => self.control.set_instruction(value as u64),
+        }
     }
 
     /// Execution starts at `ip` in segment 0.

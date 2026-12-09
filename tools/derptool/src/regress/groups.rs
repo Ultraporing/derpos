@@ -53,6 +53,18 @@ pub const GROUPS: &[Group] = &[
         run: g_shell,
     },
     Group {
+        name: "dos",
+        needs: 0,
+        heavy: false,
+        weight: 20,
+        checks: &[
+            "DOS: INT 21h prints text and ends with an exit code",
+            "DOS: a file is read through INT 21h",
+            "DOS: a missing program is reported",
+        ],
+        run: g_dos,
+    },
+    Group {
         name: "stick",
         needs: PROGS | COPY,
         heavy: false,

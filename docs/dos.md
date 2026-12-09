@@ -1,0 +1,36 @@
+# DOS programs (the DOS machine)
+
+Issue #31: run DOS programs and games. This is the first step, a console DOS: `dos <file.com|file.exe> [arguments]`
+runs a program in a real mode guest of AMD-V (`kernel/src/vm`), with its own 1 MiB of memory and the DOS and BIOS
+services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` tells); without it the command says so.
+
+## How it works
+
+- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`).
+  A software interrupt leaves the guest with VMMCALL, the host serves it from the guest's registers and returns; the
+  stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
+- Served: INT 10h (teletype and text, mode query; graphics modes end the program with a message), 11h, 12h, 13h
+  (fails), 14h/17h (fail), 15h (a few), 16h (keyboard), 1Ah (ticks), 20h, 21h, 27h, 29h, 2Fh, 33h (no mouse driver).
+  INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,
+  open/close/read/seek (files are read as a whole, read only), write to the console, IOCTL device info, memory
+  blocks (48h/49h/4Ah), exit with code, PSP. Anything else fails with "invalid function" (carry set, AX=1).
+- The BIOS tick counter at `0040:006C` follows the clock (18.2 Hz). The VGA status port 3DAh toggles its retrace bit;
+  every other port reads 0xFF, writes are dropped.
+- Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
+- Ctrl+C stops the program.
+
+## Not there yet (in this order)
+
+1. Interrupts into the guest (timer INT 8 with the PIT, keyboard INT 9 and port 60h), so programs that hook them run.
+2. VGA: mode 13h and the text screen as a window on the desktop, palette ports, retrace from the display's refresh.
+3. The mouse (INT 33h), speaker and Sound Blaster, a speed limit ("turbo button").
+4. Protected mode inside the guest (DOS extenders such as DOS/4GW for DOS Doom), DPMI.
+5. Writing files, directory search (4Eh/4Fh), EXEC (4Bh).
+
+## Security
+
+The guest is hostile input (see `docs/security.md`). It sees only its own memory; every address it passes to a service
+is checked against its RAM (`Dos::guest`), counts are bounded (strings 32 KiB, file names 127 bytes, files 16 MiB), and
+whatever the host does not know ends the guest. Every I/O port, MSR, CPUID and virtualisation instruction leaves the
+guest. The files a program may read are those of the volume mounted by the shell, named by the program; it can write
+nothing but the console.
