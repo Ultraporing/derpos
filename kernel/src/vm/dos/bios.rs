@@ -1,5 +1,5 @@
 //! The BIOS: the interrupt table and stubs, the BIOS data area, and INT 10h (video), 11h, 12h, 13h, 15h, 16h (keyboard),
-//! 1Ah (time), 33h (mouse driver: not installed).
+//! 1Ah (time), 33h (mouse driver, see mouse.rs).
 
 use super::{BIOS, Dos, EXTENDED_KB, Host};
 use crate::vm::Reg;
@@ -65,8 +65,8 @@ impl<H: Host> Dos<H> {
                 let c = self.al();
                 self.out(&[c]);
             }
-            0x2F => {}                    // multiplex: nobody answers (AL stays as the caller set it)
-            0x33 => self.put(Reg::Ax, 0), // no mouse driver
+            0x2F => {} // multiplex: nobody answers (AL stays as the caller set it)
+            0x33 => self.mouse_service(),
             _ => {}
         }
     }

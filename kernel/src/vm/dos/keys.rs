@@ -32,6 +32,7 @@ impl<H: Host> Dos<H> {
                 self.typed.push_back((key.ascii, key.scan));
             }
         }
+        self.pump_mouse();
     }
 
     /// The next key of the BIOS buffer: (ASCII, scan code). With `wait` the guest's clock stands still until one

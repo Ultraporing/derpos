@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: the mouse (INT 33h) in the window and in the text console; keys no longer get lost while a program runs.
 - DOS machine: timer rates above the host tick (Doom's 140 Hz) are delivered in full.
 - DOS machine: DOS extenders (CPUID, 32 MiB extended memory, protected mode in the guest) and unchained VGA: the original DOS Doom 1.9 (DOS/4GW) starts and draws.
 - Joke commands `backdoor`, `callccp`, `callyahu` (real acronyms that do something harmless).

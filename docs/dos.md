@@ -27,6 +27,10 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   A0000 is shown from the plane the program writes (one plane at a time at full speed). Several planes selected
   at once are copied by comparing what changed, so a write of a value the first plane already holds is missed.
   Latch copies (write mode 1) and read map select are not emulated.
+- The mouse (INT 33h): reset, position and ranges, buttons, movement counters (0Bh). Relative movement comes from the
+  window as a game's raw mouse (the pointer stays inside after a click, Windows key or Alt+Tab free it) or, in the
+  text console, from the pointer devices; a tablet's changes are turned into movement. The cursor is the program's
+  to draw.
 - Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
   gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
   PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
@@ -39,7 +43,7 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 
 ## Not there yet (in this order)
 
-1. The mouse (INT 33h), speaker and Sound Blaster, a speed limit ("turbo button").
+1. Speaker and Sound Blaster, a speed limit ("turbo button").
 3. Writing files, directory search (4Eh/4Fh), EXEC (4Bh), XMS/DPMI hosts for extenders that need one.
 
 ## Security

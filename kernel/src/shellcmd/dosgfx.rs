@@ -12,6 +12,9 @@ pub struct Gfx {
     /// On the text console: the screen is ours until the program leaves graphics.
     console: bool,
     ctrl: bool,
+    mouse: (i32, i32),
+    buttons: u8,
+    shown: u8,
     /// Ctrl+C or a closed window.
     pub stopped: bool,
 }
@@ -20,6 +23,11 @@ impl Gfx {
     pub fn start(&mut self, title: &str) -> Result<(), &'static str> {
         if gui::active() {
             let id = native::create(0, String::from(title), 320, 200, 0, Some(0));
+            // movement as the raw mouse of a game, and the pointer stays in the window once it was clicked
+            native::with(id, |w| {
+                w.raw_mouse = true;
+                w.clip = true;
+            });
             self.window = Some(id);
             return Ok(());
         }
@@ -77,6 +85,15 @@ impl Gfx {
         }
     }
 
+    /// Movement and buttons since the last look, if anything happened.
+    pub fn take_mouse(&mut self) -> Option<(i32, i32, u8)> {
+        let moved = core::mem::take(&mut self.mouse);
+        (moved != (0, 0) || self.buttons != self.shown).then(|| {
+            self.shown = self.buttons;
+            (moved.0, moved.1, self.buttons)
+        })
+    }
+
     /// The next key of the window (None if there is none; a closed window stops the program).
     pub fn poll(&mut self) -> Option<GuestKey> {
         let id = self.window?;
@@ -91,13 +108,27 @@ impl Gfx {
                     }
                     _ => 0,
                 };
-                Some((event.message, event.wparam as u32, ascii))
+                Some((event.message, event.wparam as u32, ascii, event.lparam))
             });
             let Some(got) = got else {
                 self.stopped = true;
                 return None;
             };
-            let (message, vk, ascii) = got?;
+            let (message, vk, ascii, packed) = got?;
+            if message == gui::native_mouse::WM_INPUT {
+                let (dx, dy, changes, _) = gui::native_mouse::unpack(packed);
+                self.mouse.0 += dx as i32;
+                self.mouse.1 += dy as i32;
+                // RI_MOUSE_*: two bits (down, up) per button
+                for button in 0..3 {
+                    match changes >> (button * 2) & 3 {
+                        1 => self.buttons |= 1 << button,
+                        2 => self.buttons &= !(1 << button),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
             let pressed = match message {
                 native::WM_KEYDOWN => true,
                 native::WM_KEYUP => false,

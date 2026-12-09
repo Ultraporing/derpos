@@ -24,6 +24,8 @@ const T6: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x31\xFF\xB9\x00\xFA
 const T7: &[u8] = b"\xB8\x13\x00\xCD\x10\xBA\xC4\x03\xB8\x04\x06\xEF\xB8\x00\xA0\x8E\xC0\xB8\x02\x01\xEF\x26\xC6\x06\x00\x00\x01\xB8\x02\x02\xEF\x26\xC6\x06\x00\x00\x02\xB8\x02\x01\xEF\x26\xA0\x00\x00\xB4\x4C\xCD\x21";
 /// PIT at 140 Hz, counts the interrupts for one second (by the BIOS tick counter), exits with count / 8: 17.
 const T8: &[u8] = b"\xB8\x00\x00\x8E\xC0\x26\xC7\x06\x20\x00\x48\x01\x26\x8C\x0E\x22\x00\xB0\x36\xE6\x43\xB0\x35\xE6\x40\xB0\x21\xE6\x40\xFB\xB8\x40\x00\x8E\xD8\xA1\x6C\x00\x89\xC3\xA1\x6C\x00\x39\xD8\x74\xF9\x89\xC3\xA1\x6C\x00\x29\xD8\x83\xF8\x12\x72\xF6\x0E\x1F\xA1\x52\x01\xB1\x03\xD3\xE8\xB4\x4C\xCD\x21\x2E\xFF\x06\x52\x01\xB0\x20\xE6\x20\xCF\x00\x00";
+/// INT 33h: resets the driver, waits for mouse movement (function 0Bh), exits with 11.
+const T9: &[u8] = b"\xB8\x00\x00\xCD\x33\xB8\x0B\x00\xCD\x33\x09\xD1\x74\xF7\xB4\x4C\xCD\x21";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -102,9 +104,11 @@ pub fn g_dos(r: &mut R) {
 pub fn g_gui_dos(r: &mut R) {
     let t6 = r.work.join("t6.com");
     let _ = fs::write(&t6, T6);
+    let t9 = r.work.join("t9.com");
+    let _ = fs::write(&t9, T9);
     let image = r.work.join("dosgui.img");
     let _ = fs::remove_file(&image);
-    r.tool_ok("mkdisk", &[s_(&image), format!("T6.COM={}", t6.display())]);
+    r.tool_ok("mkdisk", &[s_(&image), format!("T6.COM={}", t6.display()), format!("T9.COM={}", t9.display())]);
     let (ok, _) = r.gui_with(
         "gui-dos",
         Some(&image),
@@ -119,7 +123,15 @@ pub fn g_gui_dos(r: &mut R) {
             "wait:2",
             "type:echo after-dos",
             "expect:after-dos",
+            "type:dos T9.COM",
+            "wait:3",
+            "move:300,300",
+            "move:400,380",
+            "wait:2",
+            "type:echo mouse-ok",
+            "expect:exit code 11",
+            "expect:mouse-ok",
         ],
     );
-    r.check("desktop: a DOS graphics program gets a window and a key ends it", ok);
+    r.check("desktop: a DOS graphics program gets a window, keys and the mouse", ok);
 }
