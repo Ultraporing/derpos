@@ -26,6 +26,7 @@ const DATA: u32 = 3;
 const STATUS: u32 = 4;
 const LINK: u32 = 6;
 const ENABLE_SLOT: u32 = 9;
+const DISABLE_SLOT: u32 = 10;
 const ADDRESS_DEVICE: u32 = 11;
 const CONFIGURE_ENDPOINT: u32 = 12;
 const EVALUATE_CONTEXT: u32 = 13;

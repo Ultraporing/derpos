@@ -129,6 +129,8 @@ impl Controller {
         if self.enumerate(n, head).is_err() {
             println!("usb: port {}: enumeration failed", hub::path(port, route));
             self.devices[n].dead = true;
+            // give the slot back: a device that fails again and again must not use them all up
+            let _ = self.command(0, DISABLE_SLOT << 10 | (slot as u32) << 24);
         }
         Some(n)
     }

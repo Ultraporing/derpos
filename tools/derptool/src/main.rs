@@ -4,6 +4,7 @@
 //!     cargo run --release --manifest-path tools/derptool/Cargo.toml -- <tool> [args...]
 
 mod check;
+mod cvescan;
 mod disk;
 mod doom;
 mod driver;
@@ -45,9 +46,10 @@ fn main() {
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
         Some("serve") => serve::run(&args[1..]),
         Some("ntpd") => ntpd::run(&args[1..]),
+        Some("cvescan") => cvescan::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan> [args]"
             );
             2
         }
