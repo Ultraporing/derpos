@@ -20,9 +20,9 @@ pub struct Gfx {
 }
 
 impl Gfx {
-    pub fn start(&mut self, title: &str) -> Result<(), &'static str> {
+    pub fn start(&mut self, title: &str, width: usize, height: usize) -> Result<(), &'static str> {
         if gui::active() {
-            let id = native::create(0, String::from(title), 320, 200, 0, Some(0));
+            let id = native::create(0, String::from(title), width as i32, height as i32, 0, Some(0));
             // movement as the raw mouse of a game, and the pointer stays in the window once it was clicked
             native::with(id, |w| {
                 w.raw_mouse = true;
@@ -54,7 +54,7 @@ impl Gfx {
         self.window.is_some()
     }
 
-    pub fn show(&mut self, rgb: &[u32]) {
+    pub fn show(&mut self, width: usize, height: usize, rgb: &[u32]) {
         if let Some(id) = self.window {
             if native::with(id, |w| {
                 if w.pixels.len() == rgb.len() {
@@ -67,18 +67,19 @@ impl Gfx {
             }
             return;
         }
-        let Some((fb, width, height, stride, bgr)) = console::framebuffer() else { return };
-        let scale = (width / 320).min(height / 200).max(1);
-        let (x0, y0) = (width.saturating_sub(320 * scale) / 2, height.saturating_sub(200 * scale) / 2);
-        let mut line = alloc::vec![0u32; 320 * scale];
-        for (y, row) in rgb.chunks(320).enumerate() {
+        let Some((fb, screen_width, screen_height, stride, bgr)) = console::framebuffer() else { return };
+        let scale = (screen_width / width).min(screen_height / height).max(1);
+        let (x0, y0) =
+            (screen_width.saturating_sub(width * scale) / 2, screen_height.saturating_sub(height * scale) / 2);
+        let mut line = alloc::vec![0u32; width * scale];
+        for (y, row) in rgb.chunks(width).enumerate() {
             for (x, &c) in row.iter().enumerate() {
                 let c = if bgr { c } else { (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF) };
                 line[x * scale..(x + 1) * scale].fill(c);
             }
             for k in 0..scale {
                 let row = y0 + y * scale + k;
-                if row < height && x0 + line.len() <= stride {
+                if row < screen_height && x0 + line.len() <= stride {
                     unsafe { core::ptr::copy_nonoverlapping(line.as_ptr(), fb.add(row * stride + x0), line.len()) };
                 }
             }

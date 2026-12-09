@@ -14,6 +14,7 @@ mod int21;
 mod keys;
 mod load;
 mod mouse;
+mod textmode;
 mod timer;
 mod vga;
 mod xms;
@@ -25,6 +26,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use mouse::Mouse;
+use textmode::Text;
 use timer::Timer;
 use vga::Vga;
 use xms::Xms;
@@ -69,11 +71,15 @@ pub trait Host {
     /// Did the user ask to stop the program (Ctrl+C)?
     fn stop(&mut self) -> bool;
     /// Switches the graphics screen (320x200) on or off; the host decides where it is shown.
-    fn graphics(&mut self, _on: bool) -> Result<(), &'static str> {
+    fn graphics(&mut self, _on: bool, _width: usize, _height: usize) -> Result<(), &'static str> {
         Err("this host has no graphics screen")
     }
-    /// A finished picture, 320x200 pixels as 0xRRGGBB.
-    fn show(&mut self, _rgb: &[u32]) {}
+    /// A finished picture of the size asked for, as 0xRRGGBB.
+    fn show(&mut self, _width: usize, _height: usize, _rgb: &[u32]) {}
+    /// Text for the console of the host (Unicode), as the program ends.
+    fn print(&mut self, text: &str) {
+        self.write(text.as_bytes());
+    }
 }
 
 struct File {
@@ -105,6 +111,7 @@ pub struct Dos<H: Host> {
     /// What a directory search (4Eh) has left to give to 4Fh.
     search: Vec<fileio::Found>,
     xms: Xms,
+    text: Text,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -127,13 +134,16 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         mouse: Mouse::new(),
         search: Vec::new(),
         xms: Xms::default(),
+        text: Text::default(),
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
+    dos.init_text();
     dos.load(program, name, args)?;
     let result = dos.execute();
     dos.flush_all();
     dos.leave_graphics();
+    dos.text_end();
     result
 }
 

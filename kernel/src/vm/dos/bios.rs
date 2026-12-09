@@ -82,6 +82,7 @@ impl<H: Host> Dos<H> {
                 let result = match mode {
                     2 | 3 | 7 => {
                         self.leave_graphics();
+                        self.text_mode_set();
                         Ok(())
                     }
                     0x13 => self.enter_graphics(),
@@ -96,6 +97,23 @@ impl<H: Host> Dos<H> {
                 }
             }
             0x02 => self.cursor = ((self.reg(Reg::Dx) >> 8) as u8, self.reg(Reg::Dx) as u8),
+            0x06 | 0x07 => {
+                let (cx, dx) = (self.reg(Reg::Cx), self.reg(Reg::Dx));
+                let (attribute, lines) = ((self.reg(Reg::Bx) >> 8) as u8, self.al() as usize);
+                self.text_scroll(
+                    (cx >> 8) as usize,
+                    (cx & 0xFF) as usize,
+                    (dx >> 8) as usize,
+                    (dx & 0xFF) as usize,
+                    lines,
+                    attribute,
+                    self.ah() == 6,
+                );
+            }
+            0x08 => {
+                let cell = self.text_read();
+                self.put(Reg::Ax, cell);
+            }
             0x03 => {
                 let (row, column) = self.cursor;
                 self.put(Reg::Dx, (row as u16) << 8 | column as u16);
@@ -103,8 +121,13 @@ impl<H: Host> Dos<H> {
             }
             0x09 | 0x0A => {
                 let (c, count) = (self.al(), self.reg(Reg::Cx).min(2000));
-                for _ in 0..count {
-                    self.out(&[c]);
+                if self.text.screen && self.vga.mode == 3 {
+                    let attribute = (self.ah() == 9).then(|| self.reg(Reg::Bx) as u8);
+                    self.text_write(c, attribute, count as usize);
+                } else {
+                    for _ in 0..count {
+                        self.out(&[c]);
+                    }
                 }
             }
             0x0E => {

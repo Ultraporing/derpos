@@ -111,13 +111,19 @@ impl<H: Host> Dos<H> {
     /// A text mode program writes to the console; a graphics one draws into its video memory.
     pub(super) fn out(&mut self, bytes: &[u8]) {
         if self.vga.mode == 3 {
-            self.host.write(bytes);
+            if self.text.screen {
+                for &b in bytes {
+                    self.text_put(b);
+                }
+            } else {
+                self.host.write(bytes);
+            }
         }
     }
 
     /// Mode 13h: the host shows the picture (a window of the desktop, or the screen of the text console).
     pub(super) fn enter_graphics(&mut self) -> Result<(), &'static str> {
-        self.host.graphics(true)?;
+        self.host.graphics(true, 320, 200)?;
         if let Some(ram) = self.guest(0xA000, 0, SIZE) {
             ram.fill(0);
         }
@@ -141,12 +147,15 @@ impl<H: Host> Dos<H> {
             self.vga.mode = 3;
             self.remap_window();
             self.vga.planes = None;
-            self.host.graphics(false).ok();
+            self.host.graphics(false, 0, 0).ok();
         }
     }
 
     /// Hands the picture to the host if it is time (about 60 times a second).
     pub(super) fn present(&mut self) {
+        if self.vga.mode == 3 {
+            return self.present_text();
+        }
         if self.vga.mode != 0x13 {
             return;
         }
@@ -168,7 +177,7 @@ impl<H: Host> Dos<H> {
             })
             .collect();
         let rgb: alloc::vec::Vec<u32> = picture.iter().map(|&p| table[p as usize]).collect();
-        self.host.show(&rgb);
+        self.host.show(320, 200, &rgb);
     }
 
     pub(super) fn vga_in(&mut self, port: u16) -> Option<u32> {

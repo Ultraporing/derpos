@@ -27,6 +27,11 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   A0000 is shown from the plane the program writes (one plane at a time at full speed). Several planes selected
   at once are copied by comparing what changed, so a write of a value the first plane already holds is missed.
   Latch copies (write mode 1) and read map select are not emulated.
+- Text mode (80x25 at B800:0000): the BIOS and DOS output goes to the host's console as long as the program does not
+  write the screen memory itself. The first direct write (Turbo C's conio does that) opens a screen of its own: a
+  window on the desktop or the whole text console screen, drawn from the memory (code page 437, 16 colours,
+  blinking, cursor), and INT 10h scrolling, character and attribute writes go into the memory. When the program
+  ends the screen is written to the console as plain text.
 - XMS 2.0 (INT 2Fh 4300h/4310h, far entry): allocate, free, lock, move and reallocate blocks of the extended memory, the
   HMA, A20 (always on); once a block is taken, INT 15h 88h reports no memory any more. INT 15h 87h (block move) too.
 - Files: open, create, read, write, seek, close, delete (41h), directory search (4Eh/4Fh, 8.3 names only). A file is held
