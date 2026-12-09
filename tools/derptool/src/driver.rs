@@ -5,6 +5,7 @@
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
 //!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click down up key:<name> wait:<seconds>
+//!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller)
 //! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
 //! defaults (F:\qemu on Windows). Exit code 0 only if all steps worked and the kernel did not panic.
@@ -242,7 +243,7 @@ impl Vm {
         if let Some(pointer) = &cfg.pointer {
             a.extend(["-device".into(), "qemu-xhci,id=pointers".into()]);
             // several devices are separated by `;`; one that names its own bus (a hub's port) keeps it
-            for device in pointer.split(';') {
+            for device in pointer.split(';').filter(|d| *d != "none") {
                 let bus = if device.contains("bus=") { "" } else { ",bus=pointers.0" };
                 a.extend(["-device".into(), format!("{device}{bus}")]);
             }
@@ -690,6 +691,7 @@ pub fn run(args: &[String]) -> i32 {
             "down" => vm.button(true),
             "up" => vm.button(false),
             "key" => vm.key(value),
+            "mon" => vm.monitor(value, 1.0),
             "wait" => match value.parse::<f64>() {
                 Ok(s) => sleep(secs(s)),
                 Err(_) => failed = Some(format!("bad step {step}")),

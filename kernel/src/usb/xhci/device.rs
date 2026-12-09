@@ -89,9 +89,7 @@ impl Controller {
 
     /// Addresses the device on a freshly reset port and reads its descriptors.
     pub(super) fn setup_device(&mut self, port: usize, speed: u32, route: u32, tt: Option<(u8, u8)>) -> Option<usize> {
-        if self.devices.len() >= MAX_DEVICES {
-            return None;
-        }
+        let entry = self.free_entry()?;
         let slot = self.command(0, ENABLE_SLOT << 10).ok()?;
         if slot == 0 || slot as u32 > self.max_slots {
             return None;
@@ -106,8 +104,7 @@ impl Controller {
         endpoints[1].ring = Some(ring);
         self.dcbaa.write32(slot as usize * 8, output.addr() as u32);
         self.dcbaa.write32(slot as usize * 8 + 4, (output.addr() >> 32) as u32);
-        let n = self.devices.len();
-        self.devices.push(Device {
+        let device = Device {
             slot,
             port,
             route,
@@ -117,6 +114,7 @@ impl Controller {
             hub_multi: false,
             speed,
             dead: false,
+            gone: false,
             input,
             output,
             buffer,
@@ -125,12 +123,21 @@ impl Controller {
             config: Vec::new(),
             product: String::new(),
             drivers: Vec::new(),
-        });
+        };
+        let n = if entry < self.devices.len() {
+            self.devices[entry] = device;
+            entry
+        } else {
+            self.devices.push(device);
+            self.devices.len() - 1
+        };
+        self.fresh.push(n);
         if self.enumerate(n, head).is_err() {
             println!("usb: port {}: enumeration failed", hub::path(port, route));
             self.devices[n].dead = true;
             // give the slot back: a device that fails again and again must not use them all up
-            let _ = self.command(0, DISABLE_SLOT << 10 | (slot as u32) << 24);
+            self.remove_device(n);
+            self.devices[n].dead = true;
         }
         Some(n)
     }
@@ -231,6 +238,9 @@ impl Controller {
             if self.dead { " (failed)" } else { "" }
         );
         for (n, d) in self.devices.iter().enumerate() {
+            if d.gone {
+                continue;
+            }
             let mut class = d.descriptor[4];
             if class == 0 {
                 class = interfaces(&d.config).first().map_or(0, |i| i.class[0]);

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- USB hot plug on the root ports: devices plugged in or unplugged while running are noticed (a few times a second), their slot is given back, their keyboard or mouse driver is dropped and the entry is reused, a port is set up at most once a second. Devices behind a hub are found only when the hub is plugged in. A mounted USB stick that is pulled out is not unmounted by itself yet.
 - USB hubs: devices behind hubs (also hubs behind hubs, up to five levels) are found at start and work: route strings, transaction translators, port power and reset through the hub's own requests. `lsusb` shows the way as `5.1.2`. No hot plug yet.
 - USB keyboards use the layout system (all 19 layouts, dead keys, Caps Lock and Num Lock, Ctrl+letter, keypad) instead of a built-in German table, repeat a held key and light their lock LEDs. `DERP_NO_PS2=1` starts the test machine without a PS/2 controller.
 - Settings > Display: choose the screen resolution among the modes the firmware offers. It counts from the next start and is on trial there: the choice is marked as seen before the mode is set, so a black screen is back to normal after any restart, and it stays only after "Keep resolution". Stored in `derpos.res` on the boot partition (read through the firmware before it is left; no firmware variable is written). The `readonly` build leaves the firmware's mode alone.
