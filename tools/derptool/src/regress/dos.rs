@@ -37,6 +37,8 @@ const T12: &[u8] =
 const T13: &[u8] = b"\xB4\x43\xBB\x02\x00\xCD\x67\xB8\x00\x44\x31\xDB\xCD\x67\xB8\x00\xE0\x8E\xC0\x26\xC6\x06\x00\x00\x5A\xB8\x00\x44\xBB\x01\x00\xCD\x67\x26\xC6\x06\x00\x00\x6B\xB8\x00\x44\x31\xDB\xCD\x67\x26\xA0\x00\x00\xB4\x4C\xCD\x21";
 /// Free disk space (INT 21h 36h): AX = sectors per cluster = 4, which becomes the exit code.
 const T14: &[u8] = b"\xB4\x36\xB2\x00\xCD\x21\xB4\x4C\xCD\x21";
+/// EXEC: shrinks its memory, starts T1.COM (exit code 7) with INT 21h 4Bh, asks 4Dh for the code and exits with it.
+const T15: &[u8] = b"\xB4\x4A\xBB\x00\x10\xCD\x21\x8C\x0E\x2A\x01\xB8\x00\x4B\xBA\x40\x01\xBB\x26\x01\xCD\x21\xB4\x4D\xCD\x21\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x54\x31\x2E\x43\x4F\x4D\x00";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -60,6 +62,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t13, T13);
     let t14 = r.work.join("t14.com");
     let _ = fs::write(&t14, T14);
+    let t15 = r.work.join("t15.com");
+    let _ = fs::write(&t15, T15);
     let t8 = r.work.join("t8.com");
     let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
@@ -81,6 +85,7 @@ pub fn g_dos(r: &mut R) {
             format!("T12.COM={}", t12.display()),
             format!("T13.COM={}", t13.display()),
             format!("T14.COM={}", t14.display()),
+            format!("T15.COM={}", t15.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -113,7 +118,8 @@ pub fn g_dos(r: &mut R) {
             Step::U("OK", 20.0),
             "echo text-done",
             "dos T13.COM",
-            "dos T14.COM"
+            "dos T14.COM",
+            "dos T15.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -142,6 +148,10 @@ pub fn g_dos(r: &mut R) {
         skip || o[15].contains("exit code 90"),
     );
     r.check("DOS: the rarer INT 21h functions answer (free disk space)", skip || o[16].contains("exit code 4"));
+    r.check(
+        "DOS: EXEC starts a program and returns its exit code to the parent",
+        skip || (o[17].contains("Hello from DOS") && o[17].contains("exit code 7")),
+    );
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 

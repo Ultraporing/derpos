@@ -13,7 +13,7 @@ fn word(data: &[u8], at: usize) -> Option<usize> {
 
 impl<H: Host> Dos<H> {
     /// The PSP at `FIRST`, the environment block, and the registers common to both kinds of program.
-    fn prepare(&mut self, name: &str, args: &str) -> Result<(), String> {
+    fn prepare(&mut self, name: &str, args: &str, length: u16) -> Result<(), String> {
         let psp = self.psp;
         let mut environment: Vec<u8> = Vec::new();
         environment.extend_from_slice(b"COMSPEC=C:\\COMMAND.COM\0PATH=C:\\\0\0");
@@ -32,13 +32,13 @@ impl<H: Host> Dos<H> {
         page.fill(0);
         page[0] = 0xCD; // int 20h
         page[1] = 0x20;
-        page[2..4].copy_from_slice(&TOP.to_le_bytes());
+        page[2..4].copy_from_slice(&psp.saturating_add(length).to_le_bytes());
         page[0x2C..0x2E].copy_from_slice(&ENVIRONMENT.to_le_bytes());
         page[0x50..0x53].copy_from_slice(&[0xCD, 0x21, 0xCB]); // int 21h; retf
         page[0x80] = tail.len() as u8;
         page[0x81..0x81 + tail.len()].copy_from_slice(&tail);
         page[0x81 + tail.len()] = b'\r';
-        self.blocks.push((psp, TOP - psp));
+        self.blocks.push((psp, length));
         self.dta = (psp, 0x80);
         for r in [Reg::Ds, Reg::Es] {
             self.put(r, psp);
@@ -49,29 +49,42 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn load(&mut self, program: &[u8], name: &str, args: &str) -> Result<(), String> {
-        self.psp = FIRST;
-        self.prepare(name, args)?;
-        let psp = self.psp;
+        self.load_at(FIRST, TOP - FIRST, program, name, args)
+    }
+
+    /// Loads a program into the free block of `length` paragraphs at `psp`.
+    pub(super) fn load_at(
+        &mut self,
+        psp: u16,
+        length: u16,
+        program: &[u8],
+        name: &str,
+        args: &str,
+    ) -> Result<(), String> {
+        self.psp = psp;
+        self.prepare(name, args, length)?;
         if program.starts_with(b"MZ") {
-            self.load_exe(program, psp)
+            self.load_exe(program, psp, length)
         } else {
-            if program.len() > 0xFF00 {
-                return Err(String::from("a .COM program is at most 65280 bytes"));
+            let room = (length as usize * 16).min(0x10000);
+            let top = room as u16;
+            if program.len() > 0xFF00 || program.len() + 0x100 + 2 > room {
+                return Err(String::from("a .COM program is at most 65280 bytes and must fit its memory"));
             }
             self.guest(psp, 0x100, program.len()).ok_or("no memory")?.copy_from_slice(program);
-            if let Some(top) = self.guest(psp, 0xFFFE, 2) {
-                top.fill(0); // `ret` ends up at PSP:0, which is int 20h
+            if let Some(word) = self.guest(psp, top.wrapping_sub(2), 2) {
+                word.fill(0); // `ret` ends up at PSP:0, which is int 20h
             }
             for r in [Reg::Cs, Reg::Ss] {
                 self.put(r, psp);
             }
-            self.put(Reg::Sp, 0xFFFE);
+            self.put(Reg::Sp, top.wrapping_sub(2));
             self.put(Reg::Ip, 0x100);
             Ok(())
         }
     }
 
-    fn load_exe(&mut self, program: &[u8], psp: u16) -> Result<(), String> {
+    fn load_exe(&mut self, program: &[u8], psp: u16, length: u16) -> Result<(), String> {
         let bad = || String::from("not a valid .EXE file");
         let (last, pages, relocations) =
             (word(program, 2).ok_or_else(bad)?, word(program, 4).ok_or_else(bad)?, word(program, 6).ok_or_else(bad)?);
@@ -88,7 +101,7 @@ impl<H: Host> Dos<H> {
         let image = &program[header..size];
         let segment = psp.checked_add(0x10).ok_or_else(bad)?;
         let end = (segment as usize) * 16 + image.len() + minimum * 16;
-        if end > TOP as usize * 16 {
+        if end > (psp as usize + length as usize) * 16 {
             return Err(String::from("not enough memory (640 KiB) for this program"));
         }
         self.guest(segment, 0, image.len()).ok_or_else(bad)?.copy_from_slice(image);
