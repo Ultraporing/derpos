@@ -105,6 +105,7 @@ impl<H: Host> Dos<H> {
     pub(super) fn next_tick(&mut self) {
         if self.timer.due() > 0 && self.machine.inject_forced(self.timer.base) {
             self.timer.delivered += 1;
+            self.timer.in_service = true;
         } else {
             self.timer.watching = false;
             self.machine.watch_iret(false);
@@ -158,6 +159,7 @@ impl<H: Host> Dos<H> {
             }
             0x21 => self.timer.mask as u32,
             0xA1 => self.timer.slave_mask as u32,
+            0xA0 => 0, // the slave's in-service register: nothing is served there
             // in-service register (extenders poll it until it is empty): only the Sound Blaster line is tracked
             0x20 => self.timer.in_service as u32 | (self.keyboard_busy as u32) << 1 | (self.sb.in_service as u32) << 7,
             _ => 0xFF,
