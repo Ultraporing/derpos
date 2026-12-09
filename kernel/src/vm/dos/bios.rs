@@ -19,6 +19,9 @@ impl<H: Host> Dos<H> {
             ram[base + vector * 4..base + vector * 4 + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCF]); // vmmcall; iret
         }
         ram[base + IRET_AT as usize] = 0xCF;
+        // the XMS entry: a short jump over a signature, then vmmcall and a far return
+        let entry = base + super::xms::ENTRY as usize;
+        ram[entry..entry + 9].copy_from_slice(&[0xEB, 0x03, 0x90, 0x90, 0x90, 0x0F, 0x01, 0xD9, 0xCB]);
         ram[base + TIMER_AT as usize..base + TIMER_AT as usize + 3].copy_from_slice(&[0xCD, 0x1C, 0xCF]);
         for vector in 0..256usize {
             let offset = match vector {
@@ -65,7 +68,7 @@ impl<H: Host> Dos<H> {
                 let c = self.al();
                 self.out(&[c]);
             }
-            0x2F => {} // multiplex: nobody answers (AL stays as the caller set it)
+            0x2F => self.multiplex(),
             0x33 => self.mouse_service(),
             _ => {}
         }
@@ -148,7 +151,9 @@ impl<H: Host> Dos<H> {
 
     fn system(&mut self) {
         match self.ah() {
-            0x88 => self.put(Reg::Ax, EXTENDED_KB.min(0xFFFF) as u16),
+            // memory that an XMS block was taken from is not offered a second time
+            0x88 => self.put(Reg::Ax, if self.xms.used() { 0 } else { EXTENDED_KB.min(0xFFFF) as u16 }),
+            0x87 => self.move_extended(),
             0xE8 => {
                 // E801: 1 to 16 MiB in KiB, above 16 MiB in 64 KiB blocks
                 let low = EXTENDED_KB.min(15 * 1024) as u16;

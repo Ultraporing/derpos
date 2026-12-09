@@ -28,6 +28,8 @@ const T8: &[u8] = b"\xB8\x00\x00\x8E\xC0\x26\xC7\x06\x20\x00\x48\x01\x26\x8C\x0E
 const T9: &[u8] = b"\xB8\x00\x00\xCD\x33\xB8\x0B\x00\xCD\x33\x09\xD1\x74\xF7\xB4\x4C\xCD\x21";
 /// Creates OUT.TXT, writes HELLO, closes it, opens it again, reads and prints it.
 const T10: &[u8] = b"\xB4\x3C\x31\xC9\xBA\x3E\x01\xCD\x21\x89\xC3\xB4\x40\xB9\x05\x00\xBA\x46\x01\xCD\x21\xB4\x3E\xCD\x21\xB8\x00\x3D\xBA\x3E\x01\xCD\x21\x89\xC3\xB4\x3F\xB9\x05\x00\xBA\x4B\x01\xCD\x21\xC6\x06\x50\x01\x24\xB4\x09\xBA\x4B\x01\xCD\x21\xB8\x00\x4C\xCD\x21\x4F\x55\x54\x2E\x54\x58\x54\x00\x48\x45\x4C\x4C\x4F\x00\x00\x00\x00\x00\x00\x00";
+/// Finds the XMS driver (INT 2Fh 4310h), asks for the free memory (08h) and exits with the high byte of its KiB: 127.
+const T11: &[u8] = b"\xB8\x10\x43\xCD\x2F\x89\x1E\x19\x01\x8C\x06\x1B\x01\xB4\x08\xFF\x1E\x19\x01\x88\xF0\xB4\x4C\xCD\x21\x00\x00\x00\x00";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -43,6 +45,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t7, T7);
     let t10 = r.work.join("t10.com");
     let _ = fs::write(&t10, T10);
+    let t11 = r.work.join("t11.com");
+    let _ = fs::write(&t11, T11);
     let t8 = r.work.join("t8.com");
     let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
@@ -60,6 +64,7 @@ pub fn g_dos(r: &mut R) {
             format!("T7.COM={}", t7.display()),
             format!("T8.COM={}", t8.display()),
             format!("T10.COM={}", t10.display()),
+            format!("T11.COM={}", t11.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -84,7 +89,8 @@ pub fn g_dos(r: &mut R) {
             "dos T8.COM",
             "umount",
             "mount d0p1 -w",
-            "dos T10.COM"
+            "dos T10.COM",
+            "dos T11.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -106,6 +112,7 @@ pub fn g_dos(r: &mut R) {
         skip || ["16", "17", "18"].iter().any(|n| o[9].contains(&format!("exit code {n}"))),
     );
     r.check("DOS: a file is created, written, closed and read back", skip || o[12].contains("HELLO"));
+    r.check("DOS: an XMS driver reports the extended memory", skip || o[13].contains("exit code 127"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 
