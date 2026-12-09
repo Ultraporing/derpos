@@ -385,6 +385,19 @@ impl Control {
                 let value = self.vmcb.read::<u64>(RAX) & (u64::MAX >> (64 - 8 * bytes.clamp(1, 4) as u32));
                 Exit::Out { port, value: value as u32, bytes }
             }
+            0x400 => {
+                // nested page fault: the guest touched memory that is not its RAM
+                let (info, address): (u64, u64) = (self.vmcb.read(EXIT_INFO_1), self.vmcb.read(EXIT_INFO_2));
+                crate::println!(
+                    "[guest memory fault at {address:#x}, error {info:#x}, eip {:#x}, cs {:x?}, cr0 {:#x}, rsp {:#x} ss {:x?}]",
+                    self.rip_full(),
+                    self.descriptor(1),
+                    self.cr0(),
+                    self.rsp_full(),
+                    self.descriptor(2)
+                );
+                Exit::Other(0x400)
+            }
             code => Exit::Other(code),
         }
     }

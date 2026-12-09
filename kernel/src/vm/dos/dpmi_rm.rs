@@ -22,8 +22,7 @@ impl<H: Host> Dos<H> {
             (Some((start, _)), Some(index)) if paragraphs > 0 => {
                 self.blocks.push((start, paragraphs));
                 let limit = (paragraphs as u32 * 16).saturating_sub(1).min(0xFFFF);
-                let size = if self.dpmi.bit32 { 4 } else { 0 };
-                self.ldt_set(index, descriptor((start as u32) << 4, limit, 0x92, size));
+                self.ldt_set(index, descriptor((start as u32) << 4, limit, 0x92, 0));
                 self.put(Reg::Ax, start);
                 self.put(Reg::Dx, selector(index));
                 self.carry(false);
@@ -60,7 +59,7 @@ impl<H: Host> Dos<H> {
     }
 
     /// 0300: the real mode interrupt `vector` with the registers of the call structure at ES:EDI.
-    pub(super) fn simulate_interrupt(&mut self, vector: u8, structure: u16, offset: u16) {
+    pub(super) fn simulate_interrupt(&mut self, vector: u8, structure: u16, offset: u32) {
         let Some(raw) = self.client(structure, offset, CALL_STRUCT).map(|b| b.to_vec()) else {
             self.put(Reg::Ax, 0x8021);
             return self.carry(true);

@@ -19,6 +19,8 @@ const LDT: usize = HOST + 0x2000;
 pub(super) const LDT_ENTRIES: usize = 1024;
 /// The real mode address of the switch entry (a `vmmcall`).
 pub(super) const SWITCH: u16 = 0x900;
+/// The real mode addresses given out as callbacks (16 stubs of one `iret`, four bytes apart).
+pub(super) const CALLBACKS: u16 = 0xA00;
 /// Where the hardware interrupts 8-15 are while the program is in protected mode (they are exceptions otherwise).
 pub(super) const IRQ_BASE: u8 = 0x50;
 const HOST_CODE: u16 = 0x08;
@@ -33,7 +35,11 @@ pub struct Dpmi {
     pub ldt: Vec<u64>,
     /// The program's own interrupt handlers (selector, offset) by vector, to give back to it.
     pub hooks: Vec<(u16, u32)>,
+    /// The exception handlers the program set (kept, not run yet).
+    pub exceptions: [(u16, u32); 32],
     pub memory: Vec<Block>,
+    /// Real mode callbacks: (handler selector, offset, call structure selector, offset).
+    pub callbacks: [Option<(u16, u32, u16, u32)>; 16],
     pub next: u32,
 }
 
@@ -52,7 +58,9 @@ impl Default for Dpmi {
             bit32: false,
             ldt: alloc::vec![0; LDT_ENTRIES],
             hooks: alloc::vec![(0, 0); 256],
+            exceptions: [(0, 0); 32],
             memory: Vec::new(),
+            callbacks: [None; 16],
             next: 0x1000,
         }
     }
@@ -106,6 +114,9 @@ impl<H: Host> Dos<H> {
         for (i, d) in gdt.iter().enumerate() {
             ram[GDT + i * 8..GDT + i * 8 + 8].copy_from_slice(&d.to_le_bytes());
         }
+        for n in 0..16 {
+            ram[((BIOS as usize) << 4) + CALLBACKS as usize + n * 4] = 0xCF; // iret
+        }
         let at = (BIOS as usize) << 4 | SWITCH as usize;
         ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCB]);
     }
@@ -136,7 +147,7 @@ impl<H: Host> Dos<H> {
     pub(super) fn ldt_alloc(&mut self) -> Option<usize> {
         let index = (1..LDT_ENTRIES).find(|&i| self.dpmi.ldt[i] == 0)?;
         // reserved (not present) until the program sets it up
-        self.ldt_set(index, descriptor(0, 0, 0x12, 0));
+        self.ldt_set(index, descriptor(0, 0, 0x92, 0));
         Some(index)
     }
 
@@ -155,7 +166,8 @@ impl<H: Host> Dos<H> {
         let (ip, cs) = (u16::from_le_bytes([frame[0], frame[1]]), u16::from_le_bytes([frame[2], frame[3]]));
         self.dpmi.bit32 = self.reg(Reg::Ax) & 1 != 0;
         let (ds, es) = (self.reg(Reg::Ds), self.psp);
-        let size = if self.dpmi.bit32 { 4 } else { 0 };
+        // the first selectors are 16 bit ones for 32 bit programs too (the program makes its own 32 bit descriptors)
+        let size = 0;
         let make = |base: u16, limit: u32, access: u8| descriptor((base as u32) << 4, limit, access, size);
         let list = [make(cs, 0xFFFF, 0x9A), make(ss, 0xFFFF, 0x92), make(ds, 0xFFFF, 0x92), make(es, 0xFF, 0x92)];
         let mut chosen = [0u16; 4];
@@ -206,6 +218,8 @@ impl<H: Host> Dos<H> {
             self.dpmi.ldt[i] = 0;
         }
         self.dpmi.hooks.iter_mut().for_each(|h| *h = (0, 0));
+        self.dpmi.callbacks = [None; 16];
+        self.dpmi.exceptions = [(0, 0); 32];
     }
 
     fn fail_exit(&mut self, message: &str) {
@@ -223,8 +237,34 @@ impl<H: Host> Dos<H> {
             }
             v if v as u8 >= IRQ_BASE && (v as u8) < IRQ_BASE + 8 => self.pic_eoi(),
             v if v < 0x20 => {
-                let (cs, eip) = (self.reg(Reg::Cs), self.machine.eip());
-                let text = alloc::format!("\nDPMI: exception {v:02X} at {cs:04X}:{eip:08X}\n");
+                // the stub's gate pushed (error code for 8 and 10-14, 17), EIP, CS, EFLAGS of the faulting instruction
+                let with_error = matches!(v, 8 | 10..=14 | 17);
+                let (ss, esp) = (self.machine.descriptor(2).3 as usize, self.machine.esp() as usize);
+                let dword = |s: &mut Self, n: usize| {
+                    let at = ss.wrapping_add(esp).wrapping_add(n * 4);
+                    s.machine.memory.ram().get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                };
+                let first = with_error as usize;
+                let (error, eip, cs) =
+                    (if with_error { dword(self, 0) } else { 0 }, dword(self, first), dword(self, first + 1));
+                let text = alloc::format!("\nDPMI: exception {v:02X} (error {error:X}) at {cs:04X}:{eip:08X}\n");
+                let code = self
+                    .ldt_get(cs as u16)
+                    .map(|d| cached(d).2 as usize + eip as usize)
+                    .and_then(|a| self.machine.memory.ram().get(a.saturating_sub(8)..a + 8).map(|b| b.to_vec()));
+                let regs = (
+                    self.machine.eax(),
+                    self.machine.ebx(),
+                    self.machine.ecx(),
+                    self.machine.edx(),
+                    self.machine.esi(),
+                    self.machine.edi(),
+                );
+                let text = alloc::format!(
+                    "{text}code {code:02x?}\nregs {regs:x?} ds {:x} es {:x}\n",
+                    self.reg(Reg::Ds),
+                    self.reg(Reg::Es)
+                );
                 self.fail_exit(&text);
             }
             _ => {}
@@ -232,9 +272,10 @@ impl<H: Host> Dos<H> {
     }
 
     /// The memory at `selector:offset` of the program (all `length` bytes inside the segment and the RAM).
-    pub(super) fn client(&mut self, segment: u16, offset: u16, length: usize) -> Option<&mut [u8]> {
+    pub(super) fn client(&mut self, segment: u16, offset: impl Into<u32>, length: usize) -> Option<&mut [u8]> {
+        let offset: u32 = offset.into();
         if !self.machine.protected() || self.rm_call {
-            return self.guest(segment, offset, length);
+            return self.guest(segment, u16::try_from(offset).ok()?, length);
         }
         let (_, limit, base) = cached(self.ldt_get(segment)?);
         let end = (offset as usize).checked_add(length)?;
