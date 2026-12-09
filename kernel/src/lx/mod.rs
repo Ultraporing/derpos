@@ -7,6 +7,8 @@ mod exports;
 mod load;
 pub mod net;
 
+pub use disk::update as update_drivers;
+
 /// `selftest`: the matching of device names.
 pub fn selftest() -> bool {
     disk::selftest()

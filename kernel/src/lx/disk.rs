@@ -60,6 +60,16 @@ fn devices() -> Vec<String> {
     names
 }
 
+fn signed(manifest: &[u8], signature: &[u8], key: &[u8]) -> bool {
+    let digest = Hash::Sha256.digest(manifest);
+    !key.is_empty() && rsa::verify_pkcs1(key, &EXPONENT, Hash::Sha256.prefix(), &digest, signature)
+}
+
+fn serial_of(manifest: &[u8]) -> Option<u64> {
+    let text = core::str::from_utf8(manifest).ok()?;
+    text.lines().take(2).find_map(|l| l.strip_prefix("serial ").and_then(|s| s.trim().parse().ok()))
+}
+
 fn modules(
     manifest: &[u8],
     signature: &[u8],
@@ -67,9 +77,8 @@ fn modules(
     devices: &[String],
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 ) -> Vec<(String, Vec<u8>)> {
-    let digest = Hash::Sha256.digest(manifest);
-    if key.is_empty() || !rsa::verify_pkcs1(key, &EXPONENT, Hash::Sha256.prefix(), &digest, signature) {
-        println!("drivers: the manifest is not signed by the key of this kernel, nothing loaded from disk");
+    if !signed(manifest, signature, key) {
+        println!("drivers: the manifest is not signed by the key of this kernel, nothing loaded");
         return Vec::new();
     }
     let Ok(text) = core::str::from_utf8(manifest) else { return Vec::new() };
@@ -133,6 +142,56 @@ pub fn verified() -> Vec<(String, Vec<u8>)> {
         return Vec::new();
     }
     modules(&manifest, &signature, DRIVER_KEY, &devices(), &mut |name| read(&alloc::format!("drivers/{name}")))
+}
+
+/// `drivers update <https-address>`: fetches `manifest.txt` and `manifest.sig` from the folder at the address,
+/// checks them like a set from disk, fetches the modules that fit a device in this machine, checks size and hash and
+/// writes them to `/drivers/` of the boot volume (modules first, then the manifest: an interrupted update leaves a
+/// set that does not verify, which loads nothing). Only an encrypted address is used, and only a serial higher than
+/// the installed one. Everything fetched is hostile until the signature and the hashes say otherwise.
+pub fn update(base: &str) -> Result<String, String> {
+    let base = base.trim_end_matches('/');
+    if !base.starts_with("https://") {
+        return Err(String::from("only an https:// address is used"));
+    }
+    if DRIVER_KEY.is_empty() {
+        return Err(String::from("this kernel has no driver key, nothing can be verified"));
+    }
+    let get = |name: &str, limit: usize| crate::web::fetch(&alloc::format!("{base}/{name}"), limit);
+    let manifest = get("manifest.txt", MAX_MANIFEST)?;
+    let signature = get("manifest.sig", 1024)?;
+    if !signed(&manifest, &signature, DRIVER_KEY) {
+        return Err(String::from("the manifest is not signed by the key of this kernel"));
+    }
+    let serial = serial_of(&manifest).filter(|s| *s >= MIN_SERIAL).ok_or("the serial is too low")?;
+    let read = crate::settings::read_boot_file;
+    let installed = match (read("drivers/manifest.txt"), read("drivers/manifest.sig")) {
+        (Some(m), Some(s)) if m.len() <= MAX_MANIFEST && signed(&m, &s, DRIVER_KEY) => serial_of(&m).unwrap_or(0),
+        _ => 0,
+    };
+    if serial <= installed && installed != 0 {
+        return Ok(alloc::format!("up to date (serial {installed})"));
+    }
+    let mut failed = false;
+    let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices(), &mut |name| {
+        let file = get(name, MAX_MODULE).ok();
+        failed |= file.is_none();
+        file
+    });
+    if failed {
+        return Err(String::from("a module could not be fetched or is not what the manifest says; nothing installed"));
+    }
+    let mut names = String::new();
+    for (name, file) in &fetched {
+        crate::settings::write_boot_file(&alloc::format!("drivers/{name}"), file).map_err(String::from)?;
+        names += &alloc::format!(" {name}");
+    }
+    crate::settings::write_boot_file("drivers/manifest.txt", &manifest).map_err(String::from)?;
+    crate::settings::write_boot_file("drivers/manifest.sig", &signature).map_err(String::from)?;
+    Ok(alloc::format!(
+        "serial {serial} installed, modules:{}",
+        if names.is_empty() { " none for this machine" } else { &names }
+    ))
 }
 
 pub fn selftest() -> bool {

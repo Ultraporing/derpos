@@ -2,6 +2,10 @@
 //! one dispatcher; it returns false for a command that is not one of these.
 
 mod date;
+#[cfg(feature = "linux-drivers")]
+mod drivers;
+#[cfg(feature = "linux-drivers")]
+pub use drivers::drivers;
 mod kbd;
 mod locale;
 mod location;
