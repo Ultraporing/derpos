@@ -2,6 +2,7 @@
 //! emulation layer (lx/emul, C, against the Linux headers) provides what they import and asks DerpOS for little
 //! (`exports`). The first full driver is the network driver e1000 (`net`).
 
+mod disk;
 mod exports;
 mod load;
 pub mod net;

@@ -38,6 +38,11 @@ jobs:
           cargo build --release
           cargo build --release --features readonly --target-dir target/readonly
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" cargo build --release --features linux-drivers --target-dir target/lx
+          # a kernel that has only e1000 built in and a key of this run: the other drivers come signed from the boot volume
+          "$DT" drivers keygen "$RUNNER_TEMP/dkey"
+          DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" DERP_LX_BUILTIN=e1000 DERP_DRIVER_KEY="$RUNNER_TEMP/dkey/driver-key.bin" \
+            cargo build --release --features linux-drivers --target-dir target/lxdisk
+          "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxmodules" "$GITHUB_WORKSPACE/stage-drivers" 1
       - name: The test program also runs on Linux
         working-directory: user
         run: |
@@ -73,7 +78,8 @@ jobs:
             kernel/target/readonly/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi \
             user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std \
-            user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe stage/
+            user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi stage/
+          cp -r stage-drivers stage/
           find stage -type f
       - uses: actions/upload-artifact@v7
         with:
@@ -114,6 +120,18 @@ jobs:
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
           done
+      - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
+        run: |
+          efi="$GITHUB_WORKSPACE/kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi"
+          "$DT" bootstick "$RUNNER_TEMP/signed.img" "$efi" - - drivers="$GITHUB_WORKSPACE/stage-drivers"
+          "$DT" drive --work "$RUNNER_TEMP/signed" --disk "$RUNNER_TEMP/signed.img" --boot-disk --net --nic e1000e \
+            'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
+          # the same set with the serial changed after signing: the signature no longer fits, nothing is loaded
+          cp -r "$GITHUB_WORKSPACE/stage-drivers" "$RUNNER_TEMP/tampered"
+          sed -i 's/^serial 1$/serial 2/' "$RUNNER_TEMP/tampered/manifest.txt"
+          "$DT" bootstick "$RUNNER_TEMP/tampered.img" "$efi" - - drivers="$RUNNER_TEMP/tampered"
+          "$DT" drive --work "$RUNNER_TEMP/tampered-run" --disk "$RUNNER_TEMP/tampered.img" --boot-disk --net --nic e1000e \
+            'cmd:net' 'expect:no network card'
       - name: A USB mouse and a USB tablet are taken
         run: |
           "$DT" drive --work "$RUNNER_TEMP/mouse" --pointer usb-mouse 'cmd:lsusb' 'expect:[mouse]'
