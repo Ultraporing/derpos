@@ -114,6 +114,14 @@ impl Host for Shell<'_> {
         self.files.remove_entry(path).is_ok()
     }
 
+    fn make_dir(&mut self, path: &str) -> bool {
+        self.files.make_dir(path).is_ok()
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> bool {
+        self.files.move_any(from, to).is_ok()
+    }
+
     fn list_dir(&mut self, path: &str) -> Option<Vec<Found>> {
         let entries = self.files.list(path).ok()?;
         Some(

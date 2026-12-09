@@ -26,8 +26,11 @@ impl<H: Host> Dos<H> {
     /// An ASCIIZ file name at `ds:dx` (at most 127 bytes), in the form the host's file system takes.
     pub(super) fn path(&mut self) -> Option<String> {
         let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
-        let raw = self.guest(segment, offset, 1)?.first().copied()?;
-        let _ = raw;
+        self.path_at(segment, offset)
+    }
+
+    pub(super) fn path_at(&mut self, segment: u16, offset: u16) -> Option<String> {
+        self.guest(segment, offset, 1)?;
         let mut text = Vec::new();
         for i in 0..128u16 {
             let byte = *self.guest(segment, offset.wrapping_add(i), 1)?.first()?;
@@ -173,7 +176,11 @@ impl<H: Host> Dos<H> {
             0x4C => self.exit = Some(self.al()),
             0x4D => self.put(Reg::Ax, 0),
             0x62 | 0x51 => self.put(Reg::Bx, self.psp),
-            _ => self.fail(INVALID_FUNCTION),
+            _ => {
+                if !self.dos_extra(function) {
+                    self.fail(INVALID_FUNCTION)
+                }
+            }
         }
     }
 

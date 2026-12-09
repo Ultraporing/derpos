@@ -36,6 +36,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   is a copy, written back when another page takes the place), handles, save and restore of the mapping.
 - XMS 2.0 (INT 2Fh 4300h/4310h, far entry): allocate, free, lock, move and reallocate blocks of the extended memory, the
   HMA, A20 (always on); once a block is taken, INT 15h 88h reports no memory any more. INT 15h 87h (block move) too.
+- More INT 21h: disk space (36h), country information (38h), file date (57h), create new (5Bh), extended open (6Ch),
+  mkdir/rmdir/rename on a writable volume, InDOS flag, code page, handle count and commit.
 - Files: open, create, read, write, seek, close, delete (41h), directory search (4Eh/4Fh, 8.3 names only). A file is held
   whole in memory while open; changes go to the volume when it is closed or the program ends, and fail on a volume that
   is mounted read only.
