@@ -1,6 +1,6 @@
 //! The tone generator of the OPL2 in integer arithmetic: nine channels of two operators (modulator and carrier),
 //! sine and its three variants, an envelope in steps of 0.1875 dB (attack, decay, sustain, release), feedback and the
-//! two connections (FM and additive). Not exact to the chip (no vibrato, tremolo, key scaling or rhythm section),
+//! two connections (FM and additive). With tremolo, vibrato and key scale level (approximated); no key scale rate or rhythm section,
 //! but the pitch and the instrument character are right, so that game music is recognisable.
 
 use alloc::vec::Vec;
@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 const OFFSETS: [usize; 18] = [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21];
 /// Frequency multipliers of the MULT field, in halves.
 const MULT: [u32; 16] = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 20, 24, 24, 30, 30];
+/// Key scale level of the upper four bits of the frequency number, in 0.75 dB.
+const KSL: [i32; 16] = [0, 32, 40, 45, 48, 51, 53, 55, 56, 58, 59, 60, 61, 62, 63, 64];
 /// Attenuation units (0.1875 dB): the silent level.
 const SILENT: i32 = 511;
 
@@ -36,6 +38,8 @@ pub struct Synth {
     power: [i32; 32],
     ops: [Operator; 18],
     keyed: [bool; 9],
+    /// Frames since the start: the phase of the tremolo (3.7 Hz) and the vibrato (6.1 Hz).
+    lfo: u32,
 }
 
 impl Default for Synth {
@@ -63,7 +67,7 @@ impl Synth {
             *slot = (value >> 15) as i32;
             value = (value * 1_050_500_000) >> 30; // 0.97857 in Q30
         }
-        Synth { sine, power, ops: [Operator::default(); 18], keyed: [false; 9] }
+        Synth { sine, power, ops: [Operator::default(); 18], keyed: [false; 9], lfo: 0 }
     }
 
     fn wave(&self, form: u8, phase: i32) -> i32 {
@@ -143,7 +147,28 @@ impl Synth {
         let form = if waves { regs[0xE0 + off] } else { 0 };
         let fnum = regs[0xA0 + channel] as u32 | ((regs[0xB0 + channel] & 3) as u32) << 8;
         let block = (regs[0xB0 + channel] >> 2 & 7) as u32;
-        let step = ((fnum << block) * MULT[(a20 & 15) as usize] / 2) as u64 * 4143 / 4000;
+        let mut step = ((fnum << block) * MULT[(a20 & 15) as usize] / 2) as u64 * 4143 / 4000;
+        // the low frequency oscillators: a triangle each, -1.0 to 1.0 in Q8 for the vibrato, 0 to 1.0 for the tremolo
+        let triangle = |period: u32| -> i32 {
+            let x = (self.lfo % period) as i64 * 1024 / period as i64;
+            (if x < 512 { x * 2 - 512 } else { 1536 - x * 2 }) as i32 / 2 // -256..256
+        };
+        if a20 & 0x40 != 0 {
+            let depth = if regs[0xBD] & 0x40 != 0 { 8 } else { 4 }; // 0.8% or 0.4% at the peak, in 1/1024
+            step = (step as i64 + step as i64 * (triangle(7869) as i64 * depth / 256) / 1024) as u64;
+        }
+        let tremolo = if a20 & 0x80 != 0 {
+            let depth = if regs[0xBD] & 0x80 != 0 { 26 } else { 5 };
+            (triangle(12973) + 256) * depth / 512
+        } else {
+            0
+        };
+        let ksl = if a40 >> 6 == 0 {
+            0
+        } else {
+            let base = (KSL[(fnum >> 6) as usize] - 8 * (7 - block as i32)).max(0) * 4;
+            base >> [31, 1, 2, 0][(a40 >> 6) as usize]
+        };
         let sustained = a20 & 0x20 != 0;
         let sustain_level = (a80 >> 4) as i32 * 16 * 65536;
         let mut op = self.ops[index];
@@ -178,7 +203,7 @@ impl Synth {
         op.phase = op.phase.wrapping_add(step as u32) & 0xFFFFF;
         let mod_in = modulation + if feedback != 0 { (op.out[0] + op.out[1]) >> (9 - feedback as i32) } else { 0 };
         let wave = self.wave(form, (op.phase >> 10) as i32 + mod_in);
-        let attenuation = (op.level >> 16) + (a40 & 63) as i32 * 4;
+        let attenuation = (op.level >> 16) + (a40 & 63) as i32 * 4 + ksl + tremolo;
         let out = (wave * self.amplitude(attenuation)) >> 18;
         op.out = [out, op.out[0]];
         self.ops[index] = op;
@@ -191,6 +216,7 @@ impl Synth {
             return;
         }
         for frame in buffer.chunks_exact_mut(2) {
+            self.lfo = self.lfo.wrapping_add(1);
             let mut sum = 0i32;
             for channel in 0..9 {
                 let (m, c) = (channel / 3 * 6 + channel % 3, channel / 3 * 6 + channel % 3 + 3);
