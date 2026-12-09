@@ -213,6 +213,10 @@ impl Machine {
         self.control.set_eax(value);
     }
 
+    pub fn ebp(&self) -> u32 {
+        self.registers.rbp as u32
+    }
+
     pub fn ebx(&self) -> u32 {
         self.registers.rbx as u32
     }
