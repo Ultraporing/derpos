@@ -1,6 +1,6 @@
 //! AdLib (OPL2, ports 388h/389h): the registers and the two timers that games use to detect the card. A game
 //! writes the timer registers and looks at the status port; without the right answers it assumes there is no
-//! card. The tone generator is not there yet, so the music stays silent.
+//! card. The tone generator is in opl_synth.rs.
 
 use super::{Dos, Host};
 use crate::cpu;
@@ -12,6 +12,9 @@ pub struct Opl {
     status: u8,
     /// Start (TSC) of a running timer 1 and 2.
     timer: [Option<u64>; 2],
+    pub synth: super::opl_synth::Synth,
+    /// A tone was started since the last look (the host stream must run).
+    pub keyed: bool,
 }
 
 use alloc::vec::Vec;
@@ -32,6 +35,10 @@ impl Opl {
     fn write(&mut self, value: u8) {
         let reg = self.index as usize;
         self.regs[reg] = value;
+        self.synth.changed(&self.regs, reg);
+        if (0xB0..0xB9).contains(&reg) && value & 0x20 != 0 {
+            self.keyed = true;
+        }
         if reg == 4 {
             if value & 0x80 != 0 {
                 self.status = 0; // reset the flags
