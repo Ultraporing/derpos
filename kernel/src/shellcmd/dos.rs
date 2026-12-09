@@ -121,6 +121,7 @@ impl Host for Shell<'_> {
     }
 
     fn audio_stop(&mut self) {
+        crate::hda::stream_drain();
         crate::hda::stream_stop();
     }
 

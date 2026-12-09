@@ -46,6 +46,10 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   of two operators, four waveforms, envelopes, feedback, FM and additive connection. No vibrato, tremolo, key scaling
   or rhythm section yet. Sound Blaster is not announced on purpose: a game that finds one waits for its DMA and interrupts
   (issue #49).
+- Sound Blaster 2.0 (220h, IRQ 7, DMA 1, announced by BLASTER=A220 I7 D1 T2): DSP reset, version, time constant, 8-bit
+  mono playback by single-cycle and auto-init DMA (8237 emulation), direct DAC, speaker on/off, interrupts at the end
+  of blocks in real time (by the audio stream, or by the clock without a sound card). No recording, no 16-bit/stereo
+  (Pro/16), no ADPCM yet.
 - EXEC (4Bh, load and execute): the parent's registers, PSP, transfer area and memory blocks are kept, the child
   gets the largest free block (the parent must shrink its own with 4Ah first, as on DOS), 4Dh returns the exit code.
 - EMS 4.0 (INT 67h, device name EMMXXXX0): 8 MiB in pages of 16 KiB, a window of four pages at E000:0000 (a mapping

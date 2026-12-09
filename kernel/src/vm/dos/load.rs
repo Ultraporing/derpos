@@ -16,7 +16,7 @@ impl<H: Host> Dos<H> {
     fn prepare(&mut self, name: &str, args: &str, length: u16) -> Result<(), String> {
         let psp = self.psp;
         let mut environment: Vec<u8> = Vec::new();
-        environment.extend_from_slice(b"COMSPEC=C:\\COMMAND.COM\0PATH=C:\\\0\0");
+        environment.extend_from_slice(b"COMSPEC=C:\\COMMAND.COM\0PATH=C:\\\0BLASTER=A220 I7 D1 T2\0\0");
         environment.extend_from_slice(&[1, 0]);
         let upper: String = name.chars().filter(|c| c.is_ascii_graphic()).map(|c| c.to_ascii_uppercase()).collect();
         environment.extend_from_slice(alloc::format!("C:\\{upper}").as_bytes());
