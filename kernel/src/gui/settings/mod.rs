@@ -285,6 +285,36 @@ impl SettingsApp {
         }
     }
 
+    /// The pointer moved with the left button held: a scroll bar thumb that was grabbed follows it.
+    pub fn drag(&mut self, x: i32, y: i32) {
+        let focus = self.focus;
+        let mut all = self.all();
+        let index = all.iter().position(|w| w.is_open()).unwrap_or(focus);
+        if let Some(w) = all.get_mut(index) {
+            w.drag(x, y);
+        }
+    }
+
+    /// The left button went up.
+    pub fn release(&mut self) {
+        for w in self.all() {
+            w.release();
+        }
+    }
+
+    /// Wheel steps (positive: up) with the pointer at a point: the open list, else the widget under the pointer.
+    pub fn wheel(&mut self, content: Rect, x: i32, y: i32, steps: i32) {
+        self.layout(content);
+        let mut all = self.all();
+        let target = match all.iter().position(|w| w.is_open()) {
+            Some(i) => Some(i),
+            None => all.iter().rposition(|w| w.enabled() && w.hit(x, y)),
+        };
+        if let Some(w) = target.and_then(|i| all.get_mut(i)) {
+            w.wheel(steps);
+        }
+    }
+
     /// A key for the focused widget (or the open list); Tab moves the focus.
     pub fn key(&mut self, c: char) {
         if c == '\t' {

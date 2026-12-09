@@ -3,8 +3,9 @@
 //! (after a second press, never silently). Closing with unsaved changes asks first.
 
 use super::draw::{BLACK, Canvas, Rect, WHITE};
-use super::explorer::{BAR, ROW, buttons, list_area, remount_writable, visible_rows};
+use super::explorer::{BAR, ROW, list_area, remount_writable, visible_rows};
 use super::trace;
+use super::widgets::{BAR_WIDTH, Scrollbar, View};
 use crate::files::Files;
 use alloc::format;
 use alloc::string::String;
@@ -19,6 +20,7 @@ pub struct Viewer {
     folder: String,
     lines: Vec<Vec<char>>,
     scroll: usize,
+    bar: Scrollbar,
     row: usize,
     column: usize,
     editable: bool,
@@ -57,6 +59,7 @@ impl Viewer {
             folder,
             lines,
             scroll: 0,
+            bar: Scrollbar::new(),
             row: 0,
             column: 0,
             editable,
@@ -121,6 +124,41 @@ impl Viewer {
         }
     }
 
+    /// The scroll bar's view: all lines, the rows that fit, the first line shown.
+    pub(super) fn view(&self, area: Rect) -> View {
+        View::new(self.lines.len(), (list_area(area).h / ROW).max(1) as usize, self.scroll)
+    }
+
+    fn bar_rect(area: Rect) -> Rect {
+        Scrollbar::window_edge(list_area(area))
+    }
+
+    /// A press on the scroll bar (arrows, track, thumb): true if the point was on it.
+    pub fn press_bar(&mut self, area: Rect, x: i32, y: i32) -> bool {
+        match self.bar.press(Self::bar_rect(area), self.view(area), x, y) {
+            Some(top) => {
+                self.scroll = top;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn drag_bar(&mut self, area: Rect, y: i32) -> bool {
+        let Some(top) = self.bar.drag(Self::bar_rect(area), self.view(area), y) else { return false };
+        self.scroll = top;
+        true
+    }
+
+    pub fn release_bar(&mut self) {
+        self.bar.release();
+    }
+
+    /// Wheel steps, positive towards the start of the text.
+    pub fn wheel(&mut self, steps: i32, area: Rect) {
+        self.scroll = self.view(area).wheel(steps);
+    }
+
     fn save_button(area: Rect) -> Rect {
         Rect::new(area.x + 4, area.y + 3, 48, 20)
     }
@@ -143,10 +181,7 @@ impl Viewer {
     }
 
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) {
-        let [_, _, previous, next] = buttons(area);
-        if previous.contains(x, y) || next.contains(x, y) {
-            self.scroll(area, next.contains(x, y));
-        } else if self.closing {
+        if self.closing {
             let [save, discard, cancel] = Self::question(area);
             if save.contains(x, y) {
                 self.save(files);
@@ -376,12 +411,9 @@ impl Viewer {
         }
     }
 
-    pub fn draw(&self, canvas: &mut Canvas, area: Rect, focus: bool) {
+    pub fn draw(&self, canvas: &mut Canvas, area: Rect, focus: bool, pointer: (i32, i32)) {
         canvas.fill(area, WHITE);
         canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
-        let [_, _, previous, next] = buttons(area);
-        canvas.glyph_button(previous, '↑');
-        canvas.glyph_button(next, '↓');
         let mut left = area.x + 4;
         if self.closing {
             let [save, discard, cancel] = Self::question(area);
@@ -425,19 +457,19 @@ impl Viewer {
         };
         canvas.label(left, area.y + 5, &position, ((area.w - 64 - (left - area.x)) / 8).max(1), BLACK);
         let list = list_area(area);
+        let view = self.view(area);
+        // the scroll bar, when the text does not fit, takes the right edge
+        let room = list.w - 8 - if view.scrollable() { BAR_WIDTH } else { 0 };
         for (row, line) in self.lines.iter().skip(self.scroll).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
-            canvas.text(
-                list.x + 4,
-                y + 1,
-                line.iter().map(|&c| if c == '\t' { ' ' } else { c }),
-                (list.w - 8) / 8,
-                BLACK,
-            );
+            canvas.text(list.x + 4, y + 1, line.iter().map(|&c| if c == '\t' { ' ' } else { c }), room / 8, BLACK);
         }
         if self.editable && focus && (self.scroll..self.scroll + (list.h / ROW) as usize).contains(&self.row) {
             let y = list.y + (self.row - self.scroll) as i32 * ROW;
             canvas.fill(Rect::new(list.x + 4 + self.column as i32 * 8, y, 2, ROW), 0x1030C0);
+        }
+        if view.scrollable() {
+            self.bar.draw(canvas, Self::bar_rect(area), view, pointer);
         }
     }
 }

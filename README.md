@@ -27,8 +27,8 @@ data you care about.
 | ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
-| **Text editor** | |
-| ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | |
+| **Text editor** | **Scroll bar** |
+| ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -95,7 +95,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
   AltGr+E types the euro sign (no dead keys yet)
 - PS/2 and USB keyboard (all layouts, USB key repeat and LEDs; USB hubs), PS/2 and USB mouse
-- A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), right-click menu in the explorer
+- A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), right-click menu in the explorer, one shared scroll bar in all of them (dark track, arrow at each end, draggable thumb, click on the track pages, the mouse wheel scrolls the window under the pointer)
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
