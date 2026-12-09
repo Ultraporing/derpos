@@ -1,0 +1,14 @@
+title: "[Show] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show what runs on DerpOS: programs, games, hardware that works. Please do not post game data or other
+        copyrighted files, only screenshots you are allowed to share and the name of the program.
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you run, and how did it go?
+    validations:
+      required: true

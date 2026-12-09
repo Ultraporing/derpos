@@ -1,0 +1,22 @@
+title: "[Question] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Questions about building, running or using DerpOS. Bugs with a clear way to reproduce them belong in an
+        issue. Security problems must not be posted here: report them privately (Security tab, "Report a
+        vulnerability").
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to know?
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Where do you run it?
+      description: Real PC (CPU, firmware), QEMU, or something else. DerpOS version or commit.
+    validations:
+      required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question, idea or "what runs for you"
+    url: https://github.com/Ultraporing/derpos/discussions
+    about: Discussions are the place for questions and open ideas. Issues are for bugs and concrete work.
+  - name: Security vulnerability
+    url: https://github.com/Ultraporing/derpos/security/advisories/new
+    about: Report vulnerabilities privately, never in a public issue or discussion.
