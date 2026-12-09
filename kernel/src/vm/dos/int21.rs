@@ -56,19 +56,19 @@ impl<H: Host> Dos<H> {
                 Some((c, _)) => {
                     self.set_al(c);
                     if function == 1 {
-                        self.host.write(&[c]);
+                        self.out(&[c]);
                     }
                 }
                 None => self.exit = Some(0xFF),
             },
             0x02 => {
                 let c = self.reg(Reg::Dx) as u8;
-                self.host.write(&[c]);
+                self.out(&[c]);
             }
             0x06 => {
                 let c = self.reg(Reg::Dx) as u8;
                 if c != 0xFF {
-                    self.host.write(&[c]);
+                    self.out(&[c]);
                 } else if let Some((c, _)) = self.read_key(false) {
                     self.set_al(c);
                     self.zero(false);
@@ -86,7 +86,7 @@ impl<H: Host> Dos<H> {
                         Some(byte) => text.push(byte),
                     }
                 }
-                self.host.write(&text);
+                self.out(&text);
             }
             0x0A => self.buffered_input(),
             0x0B => {
@@ -173,16 +173,16 @@ impl<H: Host> Dos<H> {
             };
             match c {
                 b'\r' => {
-                    self.host.write(b"\r\n");
+                    self.out(b"\r\n");
                     break;
                 }
                 8 if !line.is_empty() => {
                     line.pop();
-                    self.host.write(b"\x08 \x08");
+                    self.out(b"\x08 \x08");
                 }
                 32..=126 if line.len() + 1 < capacity.max(1) as usize => {
                     line.push(c);
-                    self.host.write(&[c]);
+                    self.out(&[c]);
                 }
                 _ => {}
             }
@@ -238,7 +238,7 @@ impl<H: Host> Dos<H> {
                     return;
                 };
                 let echo: &[u8] = if c == b'\r' { b"\r\n" } else { &[c] };
-                self.host.write(echo);
+                self.out(echo);
                 if let Some(slot) = self.guest(segment, offset.wrapping_add(got as u16), 1) {
                     slot[0] = c;
                 }
@@ -279,7 +279,7 @@ impl<H: Host> Dos<H> {
         match self.guest(segment, offset, count) {
             Some(text) => {
                 let text = text.to_vec();
-                self.host.write(&text);
+                self.out(&text);
                 self.put(Reg::Ax, count as u16);
                 self.done();
             }

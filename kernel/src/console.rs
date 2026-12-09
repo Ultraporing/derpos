@@ -358,6 +358,11 @@ pub fn lay_out(mode: screen::Mode) {
     CONSOLE.lock().lay_out(mode);
 }
 
+/// Draws the text screen again from its shadow copy (after a program used the frame buffer).
+pub fn repaint() {
+    CONSOLE.lock().restore();
+}
+
 /// (video memory, width and height of the screen, stride, BGR), once there is a shadow buffer.
 pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
     let c = CONSOLE.lock();

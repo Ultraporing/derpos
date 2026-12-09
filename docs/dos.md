@@ -15,6 +15,9 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   open/close/read/seek (files are read as a whole, read only), write to the console, IOCTL device info, memory
   blocks (48h/49h/4Ah), exit with code, PSP. Anything else fails with "invalid function" (carry set, AX=1).
 - The BIOS tick counter at `0040:006C` follows the clock (18.2 Hz). The VGA status port 3DAh toggles its retrace bit.
+- VGA mode 13h (INT 10h mode set, pixel, palette functions; DAC ports 3C6-3C9; timed retrace bit on 3DA): the video
+  memory at A000 is guest RAM, copied scaled to the frame buffer about 60 times a second. Only in the text console
+  (the desktop owns the screen); leaving the program restores the text screen.
 - Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
   gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
   PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the

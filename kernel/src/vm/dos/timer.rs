@@ -96,11 +96,10 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn port_in(&mut self, port: u16) -> u32 {
+        if let Some(value) = self.vga_in(port) {
+            return value;
+        }
         match port {
-            0x3DA => {
-                self.retrace = self.retrace.wrapping_add(1);
-                if self.retrace & 4 != 0 { 9 } else { 0 }
-            }
             0x40 => {
                 let current = self.timer.counter();
                 let value = *self.timer.latch.get_or_insert(current);
@@ -125,6 +124,9 @@ impl<H: Host> Dos<H> {
 
     pub(super) fn port_out(&mut self, port: u16, value: u32, _bytes: u8) {
         let value = value as u8;
+        if self.vga_out(port, value) {
+            return;
+        }
         match port {
             0x20 => {
                 // end of interrupt: the keyboard may deliver the next scan code
