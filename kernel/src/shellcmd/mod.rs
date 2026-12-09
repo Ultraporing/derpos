@@ -3,6 +3,7 @@
 
 mod date;
 mod dos;
+mod dosgfx;
 #[cfg(feature = "linux-drivers")]
 mod drivers;
 #[cfg(feature = "linux-drivers")]

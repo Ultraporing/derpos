@@ -46,6 +46,12 @@ pub trait Host {
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>>;
     /// Did the user ask to stop the program (Ctrl+C)?
     fn stop(&mut self) -> bool;
+    /// Switches the graphics screen (320x200) on or off; the host decides where it is shown.
+    fn graphics(&mut self, _on: bool) -> Result<(), &'static str> {
+        Err("this host has no graphics screen")
+    }
+    /// A finished picture, 320x200 pixels as 0xRRGGBB.
+    fn show(&mut self, _rgb: &[u32]) {}
 }
 
 struct File {
@@ -127,6 +133,7 @@ impl<H: Host> Dos<H> {
                         if self.host.stop() {
                             return Err(String::from("stopped"));
                         }
+                        self.present();
                         self.host.idle();
                         self.pump_keys();
                     }

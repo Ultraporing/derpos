@@ -242,6 +242,11 @@ impl R {
 
     /// Runs the desktop driver (`derptool drive`) in a fresh work dir; returns (success, its stdout).
     pub fn gui(&self, sub: &str, disk: Option<&Path>, steps: &[&str]) -> (bool, String) {
+        self.gui_with(sub, disk, &[], steps)
+    }
+
+    /// Like `gui`, with more arguments for the driver (before the steps).
+    pub fn gui_with(&self, sub: &str, disk: Option<&Path>, extra: &[&str], steps: &[&str]) -> (bool, String) {
         let w = self.work.join(sub);
         rmtree(&w);
         let _ = fs::create_dir_all(&w);
@@ -256,6 +261,7 @@ impl R {
         }
         c.arg("--efi").arg(self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI"));
         c.arg("--port").arg(free_port().to_string());
+        c.args(extra);
         c.args(steps);
         c.stdout(f).stderr(Stdio::null());
         BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
