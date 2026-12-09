@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Scheduler: a run queue per CPU (own cache lines, own short-held lock, no allocation in the interrupt path) instead of one queue and one lock for all; a woken thread stays on the CPU it ran on last unless an idle CPU can take it, idle CPUs steal from the busiest queue, MLFQ levels, aging, key based wait/wake and sub-tick sleeps as before. `cpus` shows stolen threads, `threads` the last CPU, new command `schedbench` (yields and wake-up round trips per second) (#40).
 - Desktop explorer: right-click context menu (Run/Open, Edit, Rename, Delete with confirmation, Properties; New file, New folder on empty space), changing entries greyed on read-only volumes with a confirmed "Remount read-write..." (#58).
 - Desktop text editor: Save and Save As always visible, read-only volumes reported in the status line with a confirmed Remount button, question about unsaved changes on close, new start menu entry "Text editor" for an empty text (#59). `derptool drive` got the step `rclick`.
 - Autostart scripts (#53): `boot.ds` after the start, `terminal.ds` for every terminal, `gui.ds` when the desktop starts, read from the boot partition only (64 KiB cap, step limit `Autostart.Limit`, off with `Autostart.Enabled = no`); see `docs/autostart.md`.

@@ -31,7 +31,8 @@ pub fn g_shell(r: &mut R) {
         "top -n 1",
         "schedbench",
         "schedbench",
-        "schedbench"
+        "schedbench",
+        "cpus"
     ]);
     let crypto = p.add(steps!["selftest"]);
     let mem = p.add(steps!["memtest", "int3"]);
@@ -80,7 +81,13 @@ pub fn g_shell(r: &mut R) {
     let o = all.seg(smp);
     r.check("four CPUs started", o[0].contains("CPU 3: APIC id 3"));
     r.check("threads on all CPUs", o[1].contains("threadtest: OK") && o[1].contains("4 CPU(s) used"));
-    r.check("the thread list shows CPU time and level per thread", o[2].contains("ms CPU") && o[2].contains("level"));
+    r.check(
+        "the thread list shows CPU time, level and last CPU per thread",
+        o[2].contains("ms CPU") && o[2].contains("level") && o[2].contains("last on CPU"),
+    );
+    // idle CPUs take threads from the busy queues: the 16 threads of threadtest outnumber the CPUs
+    let steals: u64 = o[8].lines().filter_map(|l| l.split(", ").nth(2)?.split(' ').next()?.parse::<u64>().ok()).sum();
+    r.check("idle CPUs steal threads from busy queues", steals > 0);
     r.check("sleeps finer than a tick (sleeptest)", o[3].contains("sleeptest: OK"));
     for (n, tag) in [(1, "threadtest:"), (3, "sleeptest:"), (5, "schedbench:"), (6, "schedbench:"), (7, "schedbench:")]
     {
