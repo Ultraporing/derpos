@@ -22,6 +22,8 @@ const T4: &[u8] =
 const T6: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x31\xFF\xB9\x00\xFA\xB0\x04\xFC\xF3\xAA\xB4\x00\xCD\x16\xB8\x03\x00\xCD\x10\xB8\x00\x4C\xCD\x21";
 /// Unchained VGA: writes 1 to plane 0 and 2 to plane 1 at the same address, reads plane 0 back, exits with it.
 const T7: &[u8] = b"\xB8\x13\x00\xCD\x10\xBA\xC4\x03\xB8\x04\x06\xEF\xB8\x00\xA0\x8E\xC0\xB8\x02\x01\xEF\x26\xC6\x06\x00\x00\x01\xB8\x02\x02\xEF\x26\xC6\x06\x00\x00\x02\xB8\x02\x01\xEF\x26\xA0\x00\x00\xB4\x4C\xCD\x21";
+/// PIT at 140 Hz, counts the interrupts for one second (by the BIOS tick counter), exits with count / 8: 17.
+const T8: &[u8] = b"\xB8\x00\x00\x8E\xC0\x26\xC7\x06\x20\x00\x48\x01\x26\x8C\x0E\x22\x00\xB0\x36\xE6\x43\xB0\x35\xE6\x40\xB0\x21\xE6\x40\xFB\xB8\x40\x00\x8E\xD8\xA1\x6C\x00\x89\xC3\xA1\x6C\x00\x39\xD8\x74\xF9\x89\xC3\xA1\x6C\x00\x29\xD8\x83\xF8\x12\x72\xF6\x0E\x1F\xA1\x52\x01\xB1\x03\xD3\xE8\xB4\x4C\xCD\x21\x2E\xFF\x06\x52\x01\xB0\x20\xE6\x20\xCF\x00\x00";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -35,6 +37,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t5, T5);
     let t7 = r.work.join("t7.com");
     let _ = fs::write(&t7, T7);
+    let t8 = r.work.join("t8.com");
+    let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
     let image = r.work.join("dos.img");
     let _ = fs::remove_file(&image);
@@ -48,6 +52,7 @@ pub fn g_dos(r: &mut R) {
             format!("T4.COM={}", t4.display()),
             format!("T5.COM={}", t5.display()),
             format!("T7.COM={}", t7.display()),
+            format!("T8.COM={}", t8.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -68,7 +73,8 @@ pub fn g_dos(r: &mut R) {
             Step::U("exit code 30", 20.0),
             "echo done",
             "dos T5.COM",
-            "dos T7.COM"
+            "dos T7.COM",
+            "dos T8.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -85,6 +91,10 @@ pub fn g_dos(r: &mut R) {
     );
     r.check("DOS: mode 13h is entered, drawn into and left again", skip || o[7].contains("VGA ok"));
     r.check("DOS: unchained VGA memory keeps four planes apart", skip || o[8].contains("exit code 1"));
+    r.check(
+        "DOS: a timer faster than the host tick (140 Hz) is delivered in full",
+        skip || ["16", "17", "18"].iter().any(|n| o[9].contains(&format!("exit code {n}"))),
+    );
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 
