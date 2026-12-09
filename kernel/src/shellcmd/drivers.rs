@@ -1,4 +1,5 @@
 //! `drivers update <https-address>`: fetches the signed driver set for this machine (see `lx::disk`).
+//! `drivers wanted`: the PCI IDs to give `derptool lxbuild` if a card has no Linux driver in the set.
 
 use crate::files::Files;
 use crate::println;
@@ -24,6 +25,22 @@ pub fn drivers(args: &str, files: &mut Files) {
                 Err(e) => fail(&alloc::format!("drivers: {e}")),
             }
         }
-        _ => fail("usage: drivers update <https://address of the folder with manifest.txt>"),
+        ["wanted"] => {
+            let mut any = false;
+            crate::pci::for_each(|f| {
+                // network cards only: the compatibility layer has no other class yet
+                if f.class() >> 16 == 2 {
+                    any = true;
+                    let id = f.read(0);
+                    println!("{:04x}:{:04x}  {}", id & 0xFFFF, id >> 16, f.modalias());
+                }
+            });
+            if any {
+                println!("for a driver that is missing: `derptool lxbuild <vendor:device>` on a development machine");
+            } else {
+                println!("no network card found");
+            }
+        }
+        _ => fail("usage: drivers update <https://folder with manifest.txt> | drivers wanted"),
     }
 }
