@@ -46,6 +46,9 @@ impl<H: Host> Dos<H> {
                 if floppy {
                     return Some(alloc::format!("A:{rest}"));
                 }
+                if name.len() >= 2 && name.as_bytes()[0] | 0x20 == b'd' && name.as_bytes()[1] == b':' {
+                    return Some(alloc::format!("D:{rest}"));
+                }
                 return Some(self.in_current_directory(rest));
             }
             text.push(byte);

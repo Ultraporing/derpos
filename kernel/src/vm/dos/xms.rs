@@ -107,6 +107,20 @@ impl<H: Host> Dos<H> {
     pub(super) fn multiplex(&mut self) {
         match self.reg(Reg::Ax) {
             0x4300 => self.set_al(0x80),
+            // MSCDEX: the number of CD-ROM drives and the first one (D: is 3), a drive check, the version
+            0x1500 => {
+                let has = self.host.has_cd();
+                self.put(Reg::Bx, has as u16);
+                self.put(Reg::Cx, 3);
+            }
+            0x150B => {
+                let is_cd = self.host.has_cd() && self.reg(Reg::Cx) == 3;
+                self.put(Reg::Bx, 0xADAD);
+                self.put(Reg::Ax, is_cd as u16);
+            }
+            0x150C => {
+                self.put(Reg::Bx, 0x020A);
+            }
             0x4310 => {
                 self.put(Reg::Es, BIOS);
                 self.put(Reg::Bx, ENTRY);

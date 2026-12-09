@@ -141,7 +141,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `gui` | start the desktop (Ctrl+Alt+Q returns to text mode; Esc belongs to the program in the window; the start menu's power button, entry Shell, does too). `gui trace` also reports menus, mounts, messages and the clock on the serial port, for the tests |
 | `cpus`, `threadtest` | CPU cores; run threads on all of them |
 | `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B) |
-| `dos [-a <volume>] <program> [args]` (a `.com` or `.exe`) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V, console programs so far; `docs/dos.md`) |
+| `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com` or `.exe`) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
