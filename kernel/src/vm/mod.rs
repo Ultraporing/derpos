@@ -140,7 +140,37 @@ impl Machine {
     }
 
     pub fn run(&mut self) -> Exit {
-        self.control.enter(&mut self.registers)
+        loop {
+            match self.control.enter(&mut self.registers) {
+                // CPUID and the model specific registers are the host's to answer: a 586 without extras
+                Exit::Other(0x72) => self.cpuid(),
+                Exit::Other(0x7C) => self.msr(),
+                exit => return exit,
+            }
+        }
+    }
+
+    pub fn protected(&self) -> bool {
+        self.control.protected()
+    }
+
+    fn cpuid(&mut self) {
+        let r = &mut self.registers;
+        let (a, b, c, d) = match self.control.eax() {
+            0 => (1, u32::from_le_bytes(*b"Genu"), u32::from_le_bytes(*b"ntel"), u32::from_le_bytes(*b"ineI")),
+            1 => (0x0513, 0, 0, 1), // family 5, model 1, stepping 3; only the FPU
+            _ => (0, 0, 0, 0),
+        };
+        self.control.set_eax(a);
+        (r.rbx, r.rcx, r.rdx) = (b as u64, c as u64, d as u64);
+        self.control.skip();
+    }
+
+    /// RDMSR reads zero, WRMSR is dropped.
+    fn msr(&mut self) {
+        self.control.set_eax(0);
+        self.registers.rdx = 0;
+        self.control.skip();
     }
 
     /// The value for the `In` that stopped the guest.

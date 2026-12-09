@@ -19,6 +19,14 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   memory at A000 is guest RAM, shown about 60 times a second: on the desktop in a window of its own (scaled when
   resized, keys go to the focused window, closing it stops the program), in the text console on the whole screen
   (restored on exit).
+- DOS extenders: the guest may switch to protected mode itself (nothing of that is intercepted). CPUID answers as a
+  586 with an FPU only, model specific registers read as zero. 32 MiB of extended memory sit above 1 MiB (INT 15h
+  88h and E801h; the A20 line is always on), so DOS/4GW's raw mode works: the original DOS Doom 1.9 starts from
+  its own DOOM.EXE and WAD. In protected mode timer and keyboard interrupts always go to the program's own table.
+- Unchained VGA ("mode Y", planar): sequencer map mask, chain-4, CRTC start and offset are emulated; the window at
+  A0000 is shown from the plane the program writes (one plane at a time at full speed). Several planes selected
+  at once are copied by comparing what changed, so a write of a value the first plane already holds is missed.
+  Latch copies (write mode 1) and read map select are not emulated.
 - Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
   gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
   PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
@@ -31,10 +39,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 ## Not there yet (in this order)
 
 1. A faster tick for the guest (PIT rates above 100 Hz), one interrupt per exit is the limit now.
-2. VGA: mode 13h and the text screen as a window on the desktop, palette ports, retrace from the display's refresh.
-3. The mouse (INT 33h), speaker and Sound Blaster, a speed limit ("turbo button").
-4. Protected mode inside the guest (DOS extenders such as DOS/4GW for DOS Doom), DPMI.
-5. Writing files, directory search (4Eh/4Fh), EXEC (4Bh).
+2. The mouse (INT 33h), speaker and Sound Blaster, a speed limit ("turbo button").
+3. Writing files, directory search (4Eh/4Fh), EXEC (4Bh), XMS/DPMI hosts for extenders that need one.
 
 ## Security
 

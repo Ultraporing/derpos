@@ -145,6 +145,19 @@ impl<H: Host> Dos<H> {
             0x40 => self.write(),
             0x42 => self.seek(),
             0x44 => self.ioctl(),
+            0x43 => {
+                // file attributes: a file that can be read exists as an ordinary archive file
+                let Some(path) = self.path() else { return self.fail(FILE_NOT_FOUND) };
+                if self.al() != 0 {
+                    return self.fail(ACCESS_DENIED);
+                }
+                if self.host.read_file(&path).is_some() {
+                    self.put(Reg::Cx, 0x20);
+                    self.done();
+                } else {
+                    self.fail(FILE_NOT_FOUND);
+                }
+            }
             0x47 => {
                 let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Si));
                 if let Some(slot) = self.guest(segment, offset, 1) {

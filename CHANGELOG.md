@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: DOS extenders (CPUID, 32 MiB extended memory, protected mode in the guest) and unchained VGA: the original DOS Doom 1.9 (DOS/4GW) starts and draws.
+- Joke commands `backdoor`, `callccp`, `callyahu` (real acronyms that do something harmless).
 - DOS machine: graphics programs get a window on the desktop (keys from the window, close stops).
 - DOS machine: VGA mode 13h (320x200, palette, retrace) shown scaled on the text console screen.
 - DOS machine: timer (PIT) and keyboard interrupts reach programs that hook INT 8 and INT 9; scan codes at port 60h, PIC end-of-interrupt, `HLT` waits for the next interrupt.
