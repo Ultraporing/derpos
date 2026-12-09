@@ -31,15 +31,15 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
   PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
   vector (an unhooked INT 8 would do nothing the host does not do already), and only when the guest's interrupt flag
-  is set. `HLT` waits for the next interrupt the program asked for. Limit: the host looks at the guest 100 times a
-  second, so timer rates above 100 Hz are delivered as fast as that. Other ports read 0xFF, writes are dropped.
+  is set. `HLT` waits for the next interrupt the program asked for. The host looks at the guest only 100 times a
+  second, so ticks that are due are delivered in bursts: right before an IRET of the handler (an SVM intercept, only
+  while ticks wait) the next one goes in, up to 8 behind, so 140 Hz and more arrive in full. Other ports read 0xFF, writes are dropped.
 - Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
 - Ctrl+C stops the program.
 
 ## Not there yet (in this order)
 
-1. A faster tick for the guest (PIT rates above 100 Hz), one interrupt per exit is the limit now.
-2. The mouse (INT 33h), speaker and Sound Blaster, a speed limit ("turbo button").
+1. The mouse (INT 33h), speaker and Sound Blaster, a speed limit ("turbo button").
 3. Writing files, directory search (4Eh/4Fh), EXEC (4Bh), XMS/DPMI hosts for extenders that need one.
 
 ## Security

@@ -206,6 +206,12 @@ impl Control {
         true
     }
 
+    /// Leave the guest after its next IRET (to deliver the next waiting timer interrupt at once).
+    pub fn watch_iret(&mut self, on: bool) {
+        let bits: u32 = self.vmcb.read(INTERCEPTS_1);
+        self.vmcb.write(INTERCEPTS_1, if on { bits | 1 << 20 } else { bits & !(1 << 20) });
+    }
+
     /// Is the guest in protected mode (a DOS extender switched it on)?
     pub fn protected(&self) -> bool {
         self.vmcb.read::<u64>(CR0) & 1 != 0
@@ -223,6 +229,15 @@ impl Control {
 
     pub fn set_eax(&mut self, value: u32) {
         self.vmcb.write(RAX, value as u64);
+    }
+
+    /// Like `inject`, but also while the interrupt flag is clear: for the moment right before an IRET.
+    pub fn inject_forced(&mut self, vector: u8) -> bool {
+        if self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 != 0 {
+            return false;
+        }
+        self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | vector as u64);
+        true
     }
 
     pub fn rip(&self) -> u16 {
@@ -293,6 +308,7 @@ impl Control {
     fn exit(&mut self) -> Exit {
         match self.vmcb.read::<u64>(EXIT_CODE) {
             0x60 | 0x61 => Exit::Interrupted,
+            0x74 => Exit::Iret,
             0x78 => Exit::Halt,
             // VMMCALL: the caller continues after its 3 bytes
             0x81 => {

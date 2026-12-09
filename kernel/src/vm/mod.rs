@@ -32,6 +32,8 @@ pub enum Exit {
         cs: u16,
         ip: u16,
     },
+    /// The guest is about to execute an IRET and the host asked to see that (see `watch_iret`).
+    Iret,
     /// An interrupt for the host arrived (already handled): just run again.
     Interrupted,
     /// Anything else, by its SVM exit code.
@@ -148,6 +150,14 @@ impl Machine {
                 exit => return exit,
             }
         }
+    }
+
+    pub fn inject_forced(&mut self, vector: u8) -> bool {
+        self.control.inject_forced(vector)
+    }
+
+    pub fn watch_iret(&mut self, on: bool) {
+        self.control.watch_iret(on);
     }
 
     pub fn protected(&self) -> bool {

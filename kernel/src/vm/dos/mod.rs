@@ -125,6 +125,8 @@ impl<H: Host> Dos<H> {
                     self.machine.answer(value, bytes);
                 }
                 Exit::Out { port, value, bytes } => self.port_out(port, value, bytes),
+                // before an IRET while ticks wait: the next one goes in now, it runs before the IRET
+                Exit::Iret => self.next_tick(),
                 Exit::Halt => {
                     if !self.waiting_for_interrupt() {
                         return Err(String::from("the program halted and nothing will wake it"));

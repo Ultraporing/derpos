@@ -26,6 +26,8 @@ pub struct Timer {
     pub speaker: u8,
     pub data: u8,
     pub toggle: u8,
+    /// The guest leaves after each IRET because more timer interrupts are waiting.
+    pub watching: bool,
 }
 
 impl Timer {
@@ -69,7 +71,14 @@ impl<H: Host> Dos<H> {
         let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_IRET);
         if timer && self.timer.mask & 1 == 0 && self.timer.due() > 0 && self.machine.inject(8) {
             self.timer.delivered += 1;
+            // more ticks are waiting (the host looks only 100 times a second): come back after the handler
+            self.timer.watching = self.timer.due() > 0;
+            self.machine.watch_iret(self.timer.watching);
             return;
+        }
+        if self.timer.watching && self.timer.due() == 0 {
+            self.timer.watching = false;
+            self.machine.watch_iret(false);
         }
         let keyboard = self.hooked(9, DEFAULT_IRET);
         if keyboard && self.timer.mask & 2 == 0 && !self.keyboard_busy {
@@ -80,6 +89,15 @@ impl<H: Host> Dos<H> {
                     self.keyboard_busy = true;
                 }
             }
+        }
+    }
+
+    pub(super) fn next_tick(&mut self) {
+        if self.timer.due() > 0 && self.machine.inject_forced(8) {
+            self.timer.delivered += 1;
+        } else {
+            self.timer.watching = false;
+            self.machine.watch_iret(false);
         }
     }
 

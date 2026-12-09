@@ -65,6 +65,7 @@ pub const GROUPS: &[Group] = &[
             "DOS: a key press reaches a hooked INT 9 as scan code 30",
             "DOS: mode 13h is entered, drawn into and left again",
             "DOS: unchained VGA memory keeps four planes apart",
+            "DOS: a timer faster than the host tick (140 Hz) is delivered in full",
         ],
         run: g_dos,
     },
