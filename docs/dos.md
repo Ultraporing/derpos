@@ -32,6 +32,9 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   window on the desktop or the whole text console screen, drawn from the memory (code page 437, 16 colours,
   blinking, cursor), and INT 10h scrolling, character and attribute writes go into the memory. When the program
   ends the screen is written to the console as plain text.
+- Drive A: `dos -a <volume> program` gives the program a second volume (a floppy image or any volume from `lsblk`,
+  FAT12/16 or anything else DerpOS reads) as A: (and B:), read only: open, read, find files. Sector access (INT 13h,
+  INT 25h) and disk changes are still to come.
 - EXEC (4Bh, load and execute): the parent's registers, PSP, transfer area and memory blocks are kept, the child
   gets the largest free block (the parent must shrink its own with 4Ah first, as on DOS), 4Dh returns the exit code.
 - EMS 4.0 (INT 67h, device name EMMXXXX0): 8 MiB in pages of 16 KiB, a window of four pages at E000:0000 (a mapping

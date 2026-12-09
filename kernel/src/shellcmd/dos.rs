@@ -2,15 +2,18 @@
 
 use super::dosgfx::Gfx;
 use crate::files::Files;
-use crate::fs::Kind;
+use crate::fs::{FileSystem, Kind};
 use crate::input::{KeyEvent, Mods, Source};
 use crate::vm::dos::{self, GuestKey, Host, fileio::Found};
 use crate::{console, input, println, script, task};
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 struct Shell<'a> {
     files: &'a mut Files,
+    /// Drive A: (read only), if the user gave a volume.
+    floppy: Option<Box<dyn FileSystem>>,
     stopped: bool,
     gfx: Gfx,
     title: String,
@@ -103,7 +106,10 @@ impl Host for Shell<'_> {
     }
 
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        self.files.read(path).ok()
+        match path.strip_prefix("A:") {
+            Some(rest) => self.floppy.as_mut()?.read_file(rest).ok(),
+            None => self.files.read(path).ok(),
+        }
     }
 
     fn write_file(&mut self, path: &str, data: &[u8]) -> bool {
@@ -123,7 +129,10 @@ impl Host for Shell<'_> {
     }
 
     fn list_dir(&mut self, path: &str) -> Option<Vec<Found>> {
-        let entries = self.files.list(path).ok()?;
+        let entries = match path.strip_prefix("A:") {
+            Some(rest) => self.floppy.as_mut()?.list(rest).ok()?,
+            None => self.files.list(path).ok()?,
+        };
         Some(
             entries
                 .into_iter()
@@ -168,9 +177,22 @@ impl Host for Shell<'_> {
 }
 
 pub fn dos(args: &str, files: &mut Files) {
-    let words = crate::pipe::words(args);
+    let mut words = crate::pipe::words(args);
+    // `dos -a <volume> program`: the volume (a floppy image or disk from lsblk) is drive A:, read only
+    let mut floppy = None;
+    if words.first().is_some_and(|w| w == "-a") && words.len() >= 3 {
+        match files.open_read_only(&words[1]) {
+            Ok(fs) => floppy = Some(fs),
+            Err(e) => {
+                println!("dos: {}: {e}", words[1]);
+                script::fail();
+                return;
+            }
+        }
+        words.drain(..2);
+    }
     let Some(program) = words.first() else {
-        println!("usage: dos <program.com|program.exe> [arguments]");
+        println!("usage: dos [-a <volume>] <program.com|program.exe> [arguments]");
         script::fail();
         return;
     };
@@ -198,6 +220,7 @@ pub fn dos(args: &str, files: &mut Files) {
     let result = dos::run(
         Shell {
             files,
+            floppy,
             stopped: false,
             gfx: Gfx::default(),
             mouse: (0, 0),

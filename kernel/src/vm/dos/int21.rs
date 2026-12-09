@@ -36,11 +36,14 @@ impl<H: Host> Dos<H> {
             let byte = *self.guest(segment, offset.wrapping_add(i), 1)?.first()?;
             if byte == 0 {
                 let name = String::from_utf8_lossy(&text).replace('\\', "/");
-                let name = name
+                // the drive: A: and B: are the floppy, any other letter is the program's own volume
+                let floppy =
+                    name.len() >= 2 && matches!(name.as_bytes()[0] | 0x20, b'a' | b'b') && name.as_bytes()[1] == b':';
+                let rest = name
                     .strip_prefix(|c: char| c.is_ascii_alphabetic())
                     .and_then(|r| r.strip_prefix(':'))
                     .unwrap_or(&name);
-                return Some(String::from(name));
+                return Some(if floppy { alloc::format!("A:{rest}") } else { String::from(rest) });
             }
             text.push(byte);
         }
