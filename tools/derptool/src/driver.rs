@@ -241,7 +241,11 @@ impl Vm {
         }
         if let Some(pointer) = &cfg.pointer {
             a.extend(["-device".into(), "qemu-xhci,id=pointers".into()]);
-            a.extend(["-device".into(), format!("{pointer},bus=pointers.0")]);
+            // several devices are separated by `;`; one that names its own bus (a hub's port) keeps it
+            for device in pointer.split(';') {
+                let bus = if device.contains("bus=") { "" } else { ",bus=pointers.0" };
+                a.extend(["-device".into(), format!("{device}{bus}")]);
+            }
         }
         a.extend(["-display".into(), "none".into()]);
         if let Some(g) = cfg.gdb {

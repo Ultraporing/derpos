@@ -10,6 +10,7 @@ use core::sync::atomic::{Ordering, fence};
 mod descriptors;
 mod device;
 mod events;
+mod hub;
 mod start;
 mod transfer;
 
@@ -159,7 +160,15 @@ struct Endpoint {
 
 pub struct Device {
     slot: u8,
+    /// The port of the root hub the device hangs on (behind hubs too).
     port: usize,
+    /// The hub ports on the way, a nibble each (0: on the root port itself).
+    route: u32,
+    /// Hub and port of the transaction translator of a low or full speed device behind a high speed hub.
+    tt: Option<(u8, u8)>,
+    hub_ports: u8,
+    hub_ttt: u32,
+    hub_multi: bool,
     speed: u32,
     pub dead: bool,
     input: Dma,

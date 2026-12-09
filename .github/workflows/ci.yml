@@ -122,6 +122,9 @@ jobs:
         run: |
           DERP_NO_PS2=1 "$DT" drive --work "$RUNNER_TEMP/kbd" --pointer usb-kbd \
             'cmd:lsusb' 'expect:[keyboard]' 'key:a 1500' 'key:z' 'key:ret' 'expect:aaaaaaaaaaaaaaaaaaaay'
+          DERP_NO_PS2=1 "$DT" drive --work "$RUNNER_TEMP/hub" \
+            --pointer 'usb-hub,port=1;usb-hub,bus=pointers.0,port=1.1;usb-kbd,bus=pointers.0,port=1.1.2' \
+            'cmd:lsusb' 'expect:.1.2 ' 'key:q' 'key:w' 'wait:1' 'key:a 1500' 'wait:2' 'key:z' 'key:ret' 'expect:aaaaay'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
