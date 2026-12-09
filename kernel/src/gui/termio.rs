@@ -40,6 +40,33 @@ impl Desktop<'_> {
         }
     }
 
+    /// A terminal that opens runs `terminal.ds` (and `gui.ds` first when the desktop starts) on the worker task, so
+    /// the desktop stays alive meanwhile; the prompt follows when it is done. False: nothing to run (or a command
+    /// runs), the caller prints the prompt.
+    pub(super) fn start_autostart(&mut self, n: usize, gui: bool) -> bool {
+        use crate::autostart::{Which, run, wanted};
+        let gui = gui && wanted(Which::Gui);
+        if self.running || !(gui || wanted(Which::Terminal)) {
+            return false;
+        }
+        if self.out != n {
+            self.collect_output();
+            self.out = n;
+        }
+        console::set_origin(n as u8);
+        let (files, runtime) = (self.files as usize, self.runtime as *const efi::RuntimeServices as usize);
+        self.job = Some(task::spawn(move || {
+            // Sound for the same reason as in `start_command`.
+            let (files, runtime) = unsafe { (&mut *(files as *mut Files), &*(runtime as *const efi::RuntimeServices)) };
+            if gui {
+                run(Which::Gui, runtime, files);
+            }
+            run(Which::Terminal, runtime, files);
+        }));
+        self.running = true;
+        true
+    }
+
     /// The command is done: prompt, new listing, keys typed meanwhile.
     pub(super) fn finish_command(&mut self) {
         self.running = false;

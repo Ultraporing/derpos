@@ -84,6 +84,10 @@ pub struct Settings {
     pub mount: String,
     /// Rotation and zoom of the picture on the screen.
     pub display: crate::screen::Mode,
+    /// Run `boot.ds`, `terminal.ds` and `gui.ds` of the boot volume (docs/autostart.md).
+    pub autostart: bool,
+    /// Steps one autostart script may run (the script engine's step budget).
+    pub autostart_limit: u64,
 }
 
 impl Default for Settings {
@@ -109,6 +113,8 @@ impl Default for Settings {
             dst_auto: true,
             mount: String::new(),
             display: crate::screen::Mode::PLAIN,
+            autostart: true,
+            autostart_limit: 100_000,
         }
     }
 }
@@ -225,6 +231,17 @@ pub fn table() -> Vec<Row> {
 /// Is automatic time on? (Cheap: for the sync thread.)
 pub fn auto_time() -> bool {
     CURRENT.lock().as_ref().map_or(Settings::default().auto_time, |s| s.auto_time)
+}
+
+/// Autostart on or off and its step limit (cheap: read by every terminal that opens).
+pub fn autostart() -> (bool, u64) {
+    CURRENT.lock().as_ref().map_or_else(
+        || {
+            let d = Settings::default();
+            (d.autostart, d.autostart_limit)
+        },
+        |s| (s.autostart, s.autostart_limit),
+    )
 }
 
 /// The time servers in order.

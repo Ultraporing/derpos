@@ -753,7 +753,10 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 pub fn run(runtime: &efi::RuntimeServices) -> ! {
     let mut files = Files::new();
     shellcmd::load_boot_settings();
+    crate::autostart::load();
     files.mount_at_start();
+    crate::autostart::run(crate::autostart::Which::Boot, runtime, &mut files);
+    crate::autostart::run(crate::autostart::Which::Terminal, runtime, &mut files);
     crate::testlog::start();
     if let Some(text) = crate::settings::read_boot_file("autorun.txt") {
         input::script::load(&text);

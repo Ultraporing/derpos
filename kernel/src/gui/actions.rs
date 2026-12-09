@@ -58,11 +58,18 @@ impl Desktop<'_> {
             Action::NewTerminal => {
                 if self.terms.len() < MAX_TERMINALS {
                     let mut term = Term::new();
-                    for c in "derp> ".chars() {
-                        term.terminal.feed(c);
+                    let scripted = !self.running && crate::autostart::wanted(crate::autostart::Which::Terminal);
+                    if !scripted {
+                        for c in "derp> ".chars() {
+                            term.terminal.feed(c);
+                        }
                     }
                     self.terms.push(term);
-                    self.open(App::Terminal(self.terms.len() - 1));
+                    let n = self.terms.len() - 1;
+                    self.open(App::Terminal(n));
+                    if scripted {
+                        self.start_autostart(n, false);
+                    }
                 } else {
                     self.notify("Terminals", "All four terminal windows are open.");
                 }

@@ -104,6 +104,7 @@ which 0.14 wrote by default, is not taken over: automatic time is on).
 | DateTime.TimeServers | up to 4 `name[:port]`, or `default` (time.cloudflare.com, pool.ntp.org, time.windows.com, time.google.com) |
 | DateTime.Hour24 | yes, no, auto (auto) |
 | Clock.ShowWeekday, ShowDate, ShowSeconds, ShowWeek | yes/no (yes, yes, no, no) |
+| Autostart.Enabled / Autostart.Limit | `yes`/`no`, and 1 to 1000000: run `boot.ds`, `terminal.ds`, `gui.ds` of the boot partition, and the step limit of each (`docs/autostart.md`) |
 | Storage.Mount | `d1p1`, `d1p1 -w` (in the shell in quotes) or `none`: mounted when the shell starts, with a login after logging in. Disk numbers can change when disks are added or removed (none) |
 
 ## Time synchronisation (`clock::sync`, for the Date & time page)
