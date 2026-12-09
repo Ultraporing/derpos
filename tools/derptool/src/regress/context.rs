@@ -254,6 +254,9 @@ impl R {
             outputs.push(carry + &out);
             carry = String::new();
         }
+        if let Ok(path) = std::env::var("DERP_SERIAL_DUMP") {
+            let _ = fs::write(path, &c.log);
+        }
         drop(q);
         outputs.extend(std::iter::repeat_n(String::new(), 64));
         Some(Outs(outputs))
