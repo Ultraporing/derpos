@@ -59,8 +59,9 @@ impl<H: Host> Dos<H> {
             .map_or((0, 0), |v| (u16::from_le_bytes([v[0], v[1]]), u16::from_le_bytes([v[2], v[3]])))
     }
 
+    /// Did the program take the vector? In protected mode its own interrupt table is in charge: always.
     fn hooked(&mut self, vector: usize, default: u16) -> bool {
-        self.vector(vector) != (default, BIOS)
+        self.machine.protected() || self.vector(vector) != (default, BIOS)
     }
 
     /// Puts one pending interrupt into the guest, if it can take one now.
@@ -122,11 +123,11 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    pub(super) fn port_out(&mut self, port: u16, value: u32, _bytes: u8) {
-        let value = value as u8;
-        if self.vga_out(port, value) {
+    pub(super) fn port_out(&mut self, port: u16, value: u32, bytes: u8) {
+        if self.vga_out(port, value, bytes) {
             return;
         }
+        let value = value as u8;
         match port {
             0x20 => {
                 // end of interrupt: the keyboard may deliver the next scan code

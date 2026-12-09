@@ -20,6 +20,8 @@ const T4: &[u8] =
 
 /// Mode 13h, fills the screen, waits for a key, back to text mode.
 const T6: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x31\xFF\xB9\x00\xFA\xB0\x04\xFC\xF3\xAA\xB4\x00\xCD\x16\xB8\x03\x00\xCD\x10\xB8\x00\x4C\xCD\x21";
+/// Unchained VGA: writes 1 to plane 0 and 2 to plane 1 at the same address, reads plane 0 back, exits with it.
+const T7: &[u8] = b"\xB8\x13\x00\xCD\x10\xBA\xC4\x03\xB8\x04\x06\xEF\xB8\x00\xA0\x8E\xC0\xB8\x02\x01\xEF\x26\xC6\x06\x00\x00\x01\xB8\x02\x02\xEF\x26\xC6\x06\x00\x00\x02\xB8\x02\x01\xEF\x26\xA0\x00\x00\xB4\x4C\xCD\x21";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -31,6 +33,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t4, T4);
     let t5 = r.work.join("t5.com");
     let _ = fs::write(&t5, T5);
+    let t7 = r.work.join("t7.com");
+    let _ = fs::write(&t7, T7);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
     let image = r.work.join("dos.img");
     let _ = fs::remove_file(&image);
@@ -43,6 +47,7 @@ pub fn g_dos(r: &mut R) {
             format!("T3.COM={}", t3.display()),
             format!("T4.COM={}", t4.display()),
             format!("T5.COM={}", t5.display()),
+            format!("T7.COM={}", t7.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -62,7 +67,8 @@ pub fn g_dos(r: &mut R) {
             Step::N(b"a".to_vec()),
             Step::U("exit code 30", 20.0),
             "echo done",
-            "dos T5.COM"
+            "dos T5.COM",
+            "dos T7.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -78,6 +84,7 @@ pub fn g_dos(r: &mut R) {
         skip || o[5].contains("Timer ticks arrived"),
     );
     r.check("DOS: mode 13h is entered, drawn into and left again", skip || o[7].contains("VGA ok"));
+    r.check("DOS: unchained VGA memory keeps four planes apart", skip || o[8].contains("exit code 1"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 

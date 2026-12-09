@@ -436,6 +436,9 @@ memmap    the firmware's memory map
 threadtest  run threads on all cores
 date      local date and time; date -u, date +FORMAT, date -s \"YYYY-MM-DD HH:MM[:SS]\"
 uptime    time since boot
+backdoor  BACKDOOR: Boot Address, Core Kernel Data: Origin, Operating-system, Release (prints the version; a joke name)
+callccp   CCP: Core Count and Parallelism (prints the core count; a joke name)
+callyahu  YAHU: Yield And Halt Until (yields, sleeps to the next interrupt; a joke name)
 tz        time zone: tz list [filter], tz set <zone>, tz rtc utc|local; also timedatectl
 locale    language, region, formats: locale list|set <region>|format <category> <region>|hours 24|12
 kbd       keyboard layouts: kbd list|set <name>|next|enable|disable|shortcut

@@ -1,7 +1,7 @@
 //! The BIOS: the interrupt table and stubs, the BIOS data area, and INT 10h (video), 11h, 12h, 13h, 15h, 16h (keyboard),
 //! 1Ah (time), 33h (mouse driver: not installed).
 
-use super::{BIOS, Dos, Host};
+use super::{BIOS, Dos, EXTENDED_KB, Host};
 use crate::vm::Reg;
 
 /// Vectors with a service; every other one points at a plain `iret`.
@@ -148,8 +148,21 @@ impl<H: Host> Dos<H> {
 
     fn system(&mut self) {
         match self.ah() {
-            0x88 => self.put(Reg::Ax, 0), // no extended memory
-            0x86 => {}                    // wait: done at once
+            0x88 => self.put(Reg::Ax, EXTENDED_KB.min(0xFFFF) as u16),
+            0xE8 => {
+                // E801: 1 to 16 MiB in KiB, above 16 MiB in 64 KiB blocks
+                let low = EXTENDED_KB.min(15 * 1024) as u16;
+                let high = (EXTENDED_KB.saturating_sub(15 * 1024) / 64) as u16;
+                if self.al() == 1 {
+                    for (reg, v) in [(Reg::Ax, low), (Reg::Cx, low), (Reg::Bx, high), (Reg::Dx, high)] {
+                        self.put(reg, v);
+                    }
+                } else {
+                    self.set_ah(0x86);
+                    self.carry(true);
+                }
+            }
+            0x86 => {} // wait: done at once
             _ => {
                 self.set_ah(0x86); // not supported
                 self.carry(true);

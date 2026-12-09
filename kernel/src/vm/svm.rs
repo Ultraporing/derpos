@@ -206,6 +206,25 @@ impl Control {
         true
     }
 
+    /// Is the guest in protected mode (a DOS extender switched it on)?
+    pub fn protected(&self) -> bool {
+        self.vmcb.read::<u64>(CR0) & 1 != 0
+    }
+
+    /// Goes behind the 2 byte instruction (CPUID, RDMSR, WRMSR) that stopped the guest.
+    pub fn skip(&mut self) {
+        let rip: u64 = self.vmcb.read(RIP);
+        self.vmcb.write(RIP, rip + 2);
+    }
+
+    pub fn eax(&self) -> u32 {
+        self.vmcb.read::<u64>(RAX) as u32
+    }
+
+    pub fn set_eax(&mut self, value: u32) {
+        self.vmcb.write(RAX, value as u64);
+    }
+
     pub fn rip(&self) -> u16 {
         self.vmcb.read::<u64>(RIP) as u16
     }

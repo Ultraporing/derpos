@@ -24,8 +24,10 @@ use alloc::vec::Vec;
 use timer::Timer;
 use vga::Vga;
 
-/// The guest's RAM: 1 MiB and the high memory area above it.
-pub const RAM: usize = 0x11_0000;
+/// Extended memory above 1 MiB for DOS extenders, in KiB.
+pub const EXTENDED_KB: usize = 32 * 1024;
+/// The guest's RAM: 1 MiB and the extended memory above it.
+pub const RAM: usize = 0x10_0000 + EXTENDED_KB * 1024;
 /// Segment of the interrupt stubs and the BIOS data the guest may read.
 const BIOS: u16 = 0xF000;
 /// First paragraph the program area starts at, and the end of conventional memory (640 KiB).

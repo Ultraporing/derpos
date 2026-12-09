@@ -84,6 +84,12 @@ impl Memory {
         Ok(())
     }
 
+    /// Shows the guest page at `guest` from the host page at `host`, or from the guest's own RAM again.
+    pub fn remap(&mut self, guest: u64, host: Option<u64>) {
+        let target = host.unwrap_or(self.ram.address() + guest);
+        let _ = self.map(guest, target);
+    }
+
     pub fn root(&self) -> u64 {
         self.tables[0].address()
     }
