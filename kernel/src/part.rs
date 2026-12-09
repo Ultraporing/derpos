@@ -207,6 +207,21 @@ fn scan_gpt(
     Ok(())
 }
 
+/// A FAT12/16 boot sector at sector 0: a jump, 512 bytes per sector, a root directory, a floppy or disk media byte.
+fn is_floppy_layout(s: &[u8]) -> bool {
+    let word = |at: usize| u16::from_le_bytes([s[at], s[at + 1]]);
+    s.len() >= 512
+        && (s[0] == 0xEB || s[0] == 0xE9)
+        && word(11) == 512
+        && s[13].is_power_of_two()
+        && s[16] > 0
+        && s[16] <= 2
+        && word(14) > 0
+        && word(17) != 0
+        && word(22) != 0
+        && s[21] >= 0xF0
+}
+
 pub fn scan() -> Vec<Volume> {
     let mut out = Vec::new();
     for (disk, device) in block::devices().iter().enumerate() {
@@ -224,7 +239,24 @@ pub fn scan() -> Vec<Volume> {
             Arc::new(Emulated { device: device.clone(), native, writing: Mutex::new(()) })
         };
         let mut sector = alloc::vec![0u8; native];
-        if device.read(0, &mut sector).is_err() || sector[510..512] != [0x55, 0xAA] {
+        if device.read(0, &mut sector).is_err() {
+            continue;
+        }
+        if is_floppy_layout(&sector) {
+            // a disk without a partition table: a floppy image or an old DOS disk, one FAT12/16 volume
+            let total = view.sector_count();
+            out.push(Volume {
+                device: view.clone(),
+                start: 0,
+                sectors: total,
+                disk,
+                number: 1,
+                kind: "FAT12/16",
+                unique: [0; 16],
+            });
+            continue;
+        }
+        if sector[510..512] != [0x55, 0xAA] {
             continue;
         }
         let mbr = &sector[..512];
