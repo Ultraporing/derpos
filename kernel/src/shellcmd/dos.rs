@@ -2,8 +2,9 @@
 
 use super::dosgfx::Gfx;
 use crate::files::Files;
+use crate::fs::Kind;
 use crate::input::{KeyEvent, Mods, Source};
-use crate::vm::dos::{self, GuestKey, Host};
+use crate::vm::dos::{self, GuestKey, Host, fileio::Found};
 use crate::{console, input, println, script, task};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -103,6 +104,33 @@ impl Host for Shell<'_> {
 
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
         self.files.read(path).ok()
+    }
+
+    fn write_file(&mut self, path: &str, data: &[u8]) -> bool {
+        self.files.write(path, data).is_ok()
+    }
+
+    fn remove_file(&mut self, path: &str) -> bool {
+        self.files.remove_entry(path).is_ok()
+    }
+
+    fn list_dir(&mut self, path: &str) -> Option<Vec<Found>> {
+        let entries = self.files.list(path).ok()?;
+        Some(
+            entries
+                .into_iter()
+                .filter_map(|e| {
+                    let name = e.name.to_ascii_uppercase();
+                    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+                    // only names that fit 8.3, as DOS programs cannot hold others
+                    (stem.len() <= 8 && ext.len() <= 3 && !stem.is_empty() && name.is_ascii()).then_some(Found {
+                        name,
+                        size: e.size.min(u32::MAX.into()) as u32,
+                        directory: matches!(e.kind, Kind::Directory),
+                    })
+                })
+                .collect(),
+        )
     }
 
     fn graphics(&mut self, on: bool) -> Result<(), &'static str> {
