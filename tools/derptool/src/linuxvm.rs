@@ -214,6 +214,7 @@ fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i3
     };
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let mut cmd = Command::new(qemu_exe());
+    super::driver::no_window(&mut cmd);
     if let Ok(accel) = std::env::var("QEMU_ACCEL") {
         cmd.args(["-accel", &accel]);
     }

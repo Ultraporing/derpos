@@ -5,6 +5,7 @@
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
 //!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click down up key:<name> wait:<seconds>
+//! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
 //! defaults (F:\qemu on Windows). Exit code 0 only if all steps worked and the kernel did not panic.
 //! QEMU gets TEMP/TMP = <project>/.scratch/tmp.
@@ -221,8 +222,14 @@ impl Vm {
         let _ = fs::create_dir_all(&tmp);
         let port = if cfg.port == 0 { free_port_pair() } else { cfg.port };
 
-        let mut a: Vec<String> =
-            vec!["-machine".into(), "q35".into(), "-m".into(), cfg.mem.clone(), "-smp".into(), cfg.smp.clone()];
+        let mut a: Vec<String> = vec![
+            "-machine".into(),
+            if std::env::var("DERP_NO_PS2").is_ok() { "q35,i8042=off" } else { "q35" }.into(),
+            "-m".into(),
+            cfg.mem.clone(),
+            "-smp".into(),
+            cfg.smp.clone(),
+        ];
         a.extend(accel_args());
         if let Some(c) = &cfg.cpu {
             a.extend(["-cpu".into(), c.clone()]);
@@ -272,7 +279,8 @@ impl Vm {
         };
         let first = if cfg.boot_disk { ",bootindex=0" } else { "" };
         a.push(format!("{disk_device}{first}"));
-        let mut child = Command::new(&qemu)
+        let mut command = Command::new(&qemu);
+        let mut child = no_window(&mut command)
             .args(&a)
             .current_dir(&work)
             .env("TEMP", &tmp)
@@ -703,4 +711,15 @@ pub fn run(args: &[String]) -> i32 {
         None => println!("OK"),
     }
     if failed.is_some() { 1 } else { 0 }
+}
+
+/// Starts no console window of its own on Windows: a window that appears takes the keyboard focus from whoever
+/// is working there.
+pub fn no_window(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command
 }

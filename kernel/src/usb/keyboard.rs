@@ -1,107 +1,144 @@
-//! USB HID boot keyboard, German layout. No key repeat.
+//! USB HID boot keyboard. The characters come from the layout system (`keymap`, the same tables and dead keys as
+//! the PS/2 keyboard); keys held down repeat, and the lock keys switch their LEDs.
 //! One transfer is kept queued on the interrupt endpoint.
 
 use super::xhci::{self, Controller};
 use crate::dma::Dma;
 use crate::input::{KeyEvent, Mods, Source};
-use crate::{println, text};
+use crate::{cpu, keymap, println, text};
 use alloc::collections::VecDeque;
 
-// HID usages 0x04..=0x38
-const NORMAL: &str = "abcdefghijklmnopqrstuvwxzy1234567890\n\x1b\x08\t ß'ü+##öä^,.-";
-const SHIFTED: &str = "ABCDEFGHIJKLMNOPQRSTUVWXZY!\"§$%&/()=\n\x1b\x08\t ?`Ü*''ÖÄ°;:_";
+/// A key held down repeats after this many timer ticks, then every `REPEAT_TICKS`.
+const DELAY_TICKS: u64 = cpu::TIMER_HZ / 2;
+const REPEAT_TICKS: u64 = cpu::TIMER_HZ / 30;
 
 pub struct Keyboard {
     pub controller: usize,
     device: usize,
+    interface: u16,
     endpoint: u8,
     length: u32,
     errors: u8,
     report: Dma,
     last: [u8; 8],
     caps_lock: bool,
+    num_lock: bool,
+    /// A dead key (accent) waiting for its letter.
+    dead: Option<char>,
+    /// The key that repeats: usage, what it typed and the tick of its next repeat.
+    held: Option<(u8, char, u64)>,
     pub reports: u64,
 }
 
-fn altgr(usage: u8) -> char {
+/// What a key of the keypad types (usages 0x54..=0x63).
+fn keypad(usage: u8, num_lock: bool) -> char {
+    const SIGNS: [char; 5] = ['/', '*', '-', '+', '\n'];
+    const DIGITS: [char; 11] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '.'];
+    const MOVES: [char; 11] = [
+        text::END,
+        text::DOWN,
+        text::PAGE_DOWN,
+        text::LEFT,
+        '\0',
+        text::RIGHT,
+        text::HOME,
+        text::UP,
+        text::PAGE_UP,
+        text::INSERT,
+        text::DELETE,
+    ];
     match usage {
-        0x08 => '€',
-        0x14 => '@',
-        0x10 => 'µ',
-        0x1F => '²',
-        0x20 => '³',
-        0x24 => '{',
-        0x25 => '[',
-        0x26 => ']',
-        0x27 => '}',
-        0x2D => '\\',
-        0x30 => '~',
-        0x64 => '|',
+        0x54..=0x58 => SIGNS[usage as usize - 0x54],
+        0x59..=0x63 if num_lock => DIGITS[usage as usize - 0x59],
+        0x59..=0x63 => MOVES[usage as usize - 0x59],
+        _ => '\0',
+    }
+}
+
+/// Keys without a character in the layout tables.
+fn special(usage: u8) -> char {
+    match usage {
+        0x3A..=0x45 => text::function(usage as usize - 0x3A + 1),
+        0x49 => text::INSERT,
+        0x4A => text::HOME,
+        0x4B => text::PAGE_UP,
+        0x4C => text::DELETE,
+        0x4D => text::END,
+        0x4E => text::PAGE_DOWN,
+        0x4F => text::RIGHT,
+        0x50 => text::LEFT,
+        0x51 => text::DOWN,
+        0x52 => text::UP,
         _ => '\0',
     }
 }
 
 impl Keyboard {
-    fn translate(&mut self, usage: u8, modifiers: u8) -> char {
-        let mut shift = modifiers & 0x22 != 0;
-        // right Alt, or Ctrl+Alt
-        if modifiers & 0x40 != 0 || (modifiers & 0x11 != 0 && modifiers & 0x04 != 0) {
-            return altgr(usage);
-        }
+    /// What a key press types: the character, and a character that comes before it (a dead key that could not
+    /// combine). `modifiers` is the modifier byte of the report.
+    fn key(&mut self, usage: u8, modifiers: u8) -> (char, Option<char>) {
+        let (shift, ctrl) = (modifiers & 0x22 != 0, modifiers & 0x11 != 0);
+        let alt = modifiers & 0x04 != 0;
+        let altgr = modifiers & 0x40 != 0 || (ctrl && alt);
         match usage {
             0x39 => {
                 self.caps_lock = !self.caps_lock;
-                '\0'
+                return ('\0', None);
             }
-            0x04..=0x38 => {
-                if self.caps_lock && (usage <= 0x1D || [0x2F, 0x33, 0x34].contains(&usage)) {
-                    shift = !shift;
-                }
-                let table = if shift { SHIFTED } else { NORMAL };
-                table.chars().nth(usage as usize - 4).unwrap_or('\0')
+            0x53 => {
+                self.num_lock = !self.num_lock;
+                return ('\0', None);
             }
-            0x51 => crate::text::DOWN,
-            0x52 => crate::text::UP,
-            0x54..=0x63 => b"/*-+\n1234567890,"[usage as usize - 0x54] as char,
-            0x64 => {
-                if shift {
-                    '>'
-                } else {
-                    '<'
-                }
+            0x54..=0x63 => return (keypad(usage, self.num_lock), None),
+            _ => {}
+        }
+        let Some(code) = keymap::usage_to_scancode(usage) else { return (special(usage), None) };
+        if ctrl && !alt && !altgr && modifiers & 0x40 == 0 {
+            // Ctrl+letter is the control code, by the letter the layout puts on that key
+            if let Some(c) = keymap::control(keymap::current_layout(), code) {
+                return (c, None);
             }
-            _ => '\0',
+        }
+        let mods = keymap::Mods { shift, altgr, caps_lock: self.caps_lock, num_lock: self.num_lock };
+        match keymap::translate(keymap::current_layout(), code, mods, &mut self.dead) {
+            Some(typed) => match typed.second {
+                Some(second) => (second, Some(typed.first)),
+                None => (typed.first, None),
+            },
+            None => ('\0', None),
         }
     }
 
-    /// The meaning of a key: Ctrl+letter is the control code, keys without a character are cursor and function keys.
-    fn key(&mut self, usage: u8, modifiers: u8) -> char {
-        if modifiers & 0x11 != 0 && modifiers & 0x44 == 0 && (0x04..=0x1D).contains(&usage) {
-            let letter = NORMAL.chars().nth(usage as usize - 4).unwrap_or('\0');
-            if letter.is_ascii_lowercase() {
-                return (letter as u8 & 0x1F) as char;
-            }
-        }
-        match self.translate(usage, modifiers) {
-            '\0' => match usage {
-                0x3A..=0x45 => text::function(usage as usize - 0x3A + 1),
-                0x49 => text::INSERT,
-                0x4A => text::HOME,
-                0x4B => text::PAGE_UP,
-                0x4C => text::DELETE,
-                0x4D => text::END,
-                0x4E => text::PAGE_DOWN,
-                0x4F => text::RIGHT,
-                0x50 => text::LEFT,
-                _ => '\0',
-            },
-            c => c,
-        }
+    /// Tells the keyboard which lock LEDs to light (best effort).
+    fn leds(&self, c: &mut Controller) {
+        let mut state = [self.num_lock as u8 | (self.caps_lock as u8) << 1];
+        let _ = c.control(self.device, 0x21, 0x09, 0x0200, self.interface, &mut state);
     }
 
     pub fn poll(&mut self, c: &mut Controller, typed: &mut VecDeque<KeyEvent>) {
         if self.errors >= 3 {
             return;
+        }
+        let mods = |m: u8| {
+            Mods::of(0)
+                .with(Mods::SHIFT, m & 0x22 != 0)
+                .with(Mods::CTRL, m & 0x11 != 0)
+                .with(Mods::ALT, m & 0x04 != 0)
+                .with(Mods::ALTGR, m & 0x40 != 0)
+        };
+        let event = |code: u16, key: char, pressed: bool, repeat: bool, m: u8| KeyEvent {
+            source: Source::Usb,
+            code,
+            key,
+            pressed,
+            repeat,
+            mods: mods(m),
+        };
+        if let Some((usage, key, next)) = self.held {
+            if cpu::ticks() >= next && typed.len() < 64 {
+                typed.push_back(event(usage as u16, key, true, true, self.last[0]));
+                self.held = Some((usage, key, cpu::ticks() + REPEAT_TICKS));
+            }
         }
         match c.result(self.device, self.endpoint) {
             Ok(None) => return,
@@ -111,31 +148,33 @@ impl Keyboard {
                 // r[2] == 1: too many keys
                 if length >= 8 && r[2] != 1 {
                     self.reports += 1;
-                    let mods = Mods::of(0)
-                        .with(Mods::SHIFT, r[0] & 0x22 != 0)
-                        .with(Mods::CTRL, r[0] & 0x11 != 0)
-                        .with(Mods::ALT, r[0] & 0x04 != 0)
-                        .with(Mods::ALTGR, r[0] & 0x40 != 0);
-                    let event = |code: u8, key: char, pressed: bool| KeyEvent {
-                        source: Source::Usb,
-                        code: code as u16,
-                        key,
-                        pressed,
-                        repeat: false,
-                        mods,
-                    };
+                    let locks = (self.caps_lock, self.num_lock);
                     for &usage in &r[2..] {
-                        if usage >= 4 && !self.last[2..].contains(&usage) && typed.len() < 64 {
-                            let key = self.key(usage, r[0]);
-                            typed.push_back(event(usage, key, true));
+                        if usage >= 4 && !self.last[2..].contains(&usage) && typed.len() < 60 {
+                            let (key, before) = self.key(usage, r[0]);
+                            if let Some(first) = before {
+                                // the accent that did not combine: typed by no physical key
+                                typed.push_back(event(0, first, true, true, r[0]));
+                            }
+                            typed.push_back(event(usage as u16, key, true, false, r[0]));
+                            self.held = (key != '\0').then(|| (usage, key, cpu::ticks() + DELAY_TICKS));
                         }
                     }
                     for &usage in &self.last[2..] {
                         if usage >= 4 && !r[2..].contains(&usage) && typed.len() < 64 {
-                            typed.push_back(event(usage, '\0', false));
+                            typed.push_back(event(usage as u16, '\0', false, false, r[0]));
+                            if self.held.is_some_and(|h| h.0 == usage) {
+                                self.held = None;
+                            }
                         }
                     }
+                    if self.held.is_some_and(|h| !r[2..].contains(&h.0)) {
+                        self.held = None;
+                    }
                     self.last = r;
+                    if locks != (self.caps_lock, self.num_lock) {
+                        self.leds(c);
+                    }
                 }
             }
             Err(_) => {
@@ -169,15 +208,21 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Key
     let length = ((packet & 0x7FF) as u32).clamp(8, 64);
     c.submit(device, endpoint, report.addr(), length).ok()?;
     c.devices[device].drivers.push("keyboard");
-    Some(Keyboard {
+    let keyboard = Keyboard {
         controller,
         device,
+        interface: interface.number as u16,
         endpoint,
         length,
         errors: 0,
         report,
         last: [0; 8],
         caps_lock: false,
+        num_lock: true,
+        dead: None,
+        held: None,
         reports: 0,
-    })
+    };
+    keyboard.leds(c);
+    Some(keyboard)
 }
