@@ -15,6 +15,7 @@ mod locale;
 mod location;
 mod ntp;
 mod settings;
+mod top;
 mod tz;
 mod virt;
 pub use virt::virt;
@@ -93,6 +94,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
     match command {
         "date" => date::date(args),
         "uptime" => date::uptime(),
+        "top" => top::top(args),
         "backdoor" => acronyms::backdoor(),
         "callccp" => acronyms::call_ccp(),
         "callyahu" => acronyms::call_yahu(),

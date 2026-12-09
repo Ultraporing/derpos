@@ -50,6 +50,7 @@ pub const GROUPS: &[Group] = &[
             "threads on all CPUs",
             "the thread list shows CPU time and level per thread",
             "sleeps finer than a tick (sleeptest)",
+            "top shows CPU load, memory, threads and the sorting",
             "checksum, compression and TLS crypto selftest",
         ],
         run: g_shell,

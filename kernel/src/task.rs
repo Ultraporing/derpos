@@ -3,6 +3,9 @@
 //! thread's state is just the register frame the interrupt stub pushes.
 
 mod mlfq;
+mod stats;
+
+pub use stats::{Kind, ThreadInfo, cpu_ticks, thread_list, threads};
 
 use crate::cpu::{self, Frame};
 use crate::paging;
@@ -318,6 +321,7 @@ pub fn charge() {
         let current = s.current[cpu];
         s.threads[current].priority.charge();
         s.threads[current].ticks += 1;
+        stats::tick(cpu, s.threads[current].idle);
     }
 }
 
@@ -618,35 +622,6 @@ pub fn cpus() -> Vec<(u32, u64)> {
     let s = SCHEDULER.lock();
     list.extend((0..s.cpus).map(|i| (s.apic_ids[i], s.switches[i])));
     list
-}
-
-/// One line per thread: number, state, priority level, CPU time in ticks, pinned CPU.
-pub fn thread_list() -> Vec<alloc::string::String> {
-    let s = SCHEDULER.lock();
-    s.threads
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| t.state != State::Done)
-        .map(|(i, t)| {
-            let state = match t.state {
-                State::Ready if t.on_cpu.load(Ordering::Relaxed) != 0 => "running",
-                State::Ready => "ready",
-                State::Sleeping(u64::MAX) => "claimed",
-                State::Sleeping(_) if t.key != 0 => "waiting",
-                State::Sleeping(_) => "sleeping",
-                State::Done => "done",
-            };
-            let kind = if t.idle {
-                " idle"
-            } else if t.user.is_some() {
-                " user"
-            } else {
-                ""
-            };
-            let pin = t.pin.map_or(alloc::string::String::new(), |p| alloc::format!(" cpu{p}"));
-            alloc::format!("thread {i}: {state}{kind}{pin}, level {}, {} ms CPU", t.priority.level(), t.ticks * 10)
-        })
-        .collect()
 }
 
 /// Index of the CPU running the caller (it may move right afterwards).

@@ -434,6 +434,7 @@ memtest   test the kernel heap
 cpus      running CPU cores
 memmap    the firmware's memory map
 threadtest  run threads on all cores
+top       live CPU load, memory, threads and programs (q ends, s sorts; top -n 1: one frame)
 date      local date and time; date -u, date +FORMAT, date -s \"YYYY-MM-DD HH:MM[:SS]\"
 uptime    time since boot
 backdoor  BACKDOOR: Boot Address, Core Kernel Data: Origin, Operating-system, Release (prints the version; a joke name)
