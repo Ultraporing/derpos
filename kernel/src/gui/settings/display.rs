@@ -1,12 +1,15 @@
-//! Display: rotation and zoom of the picture. "Apply" changes it on trial; without "Keep" it goes back by itself,
-//! so that a choice that cannot be used does no harm.
+//! Display: rotation and zoom of the picture, and the resolution. "Apply" changes the picture on trial; without
+//! "Keep" it goes back by itself, so that a choice that cannot be used does no harm. A resolution counts from the
+//! next start and is on trial there (`resolution`).
 
 use super::super::draw::{BLACK, Canvas, Rect};
 use super::super::trace;
 use super::super::widgets::{Button, Ev, RadioGroup, Ui, Widget};
 use super::{Env, Page};
+use crate::resolution::{self, Choice, State};
 use crate::{console, screen, settings};
 use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 const ROTATIONS: [&str; 4] = ["Normal", "90 degrees right", "Upside down", "90 degrees left"];
@@ -20,6 +23,13 @@ pub struct Display {
     apply: Button,
     keep: Button,
     revert: Button,
+    smaller: Button,
+    larger: Button,
+    set: Button,
+    keep_size: Button,
+    sizes: Vec<(u32, u32)>,
+    /// 0: the firmware's own mode, else `sizes[size - 1]`.
+    size: usize,
     seen: u32,
 }
 
@@ -36,8 +46,15 @@ impl Display {
             apply: Button::new("Apply"),
             keep: Button::new("Keep"),
             revert: Button::new("Revert"),
+            smaller: Button::new("<"),
+            larger: Button::new(">"),
+            set: Button::new("At next start"),
+            keep_size: Button::new("Keep resolution"),
+            sizes: if cfg!(feature = "readonly") { Vec::new() } else { resolution::modes() },
+            size: 0,
             seen: 0,
         };
+        page.size = page.sizes.iter().position(|&s| Some(s) == current()).map_or(0, |i| i + 1);
         page.sync();
         page
     }
@@ -48,11 +65,19 @@ impl Display {
     }
 
     fn buttons(&mut self) {
+        self.smaller.enabled = self.size > 0;
+        self.larger.enabled = self.size < self.sizes.len();
+        self.set.enabled = !self.sizes.is_empty();
+        self.keep_size.enabled = resolution::on_trial();
         let trial = screen::seconds_left().is_some();
         self.apply.enabled = !trial && self.chosen() != screen::mode();
         self.keep.enabled = trial;
         self.revert.enabled = trial;
     }
+}
+
+fn current() -> Option<(u32, u32)> {
+    console::framebuffer().map(|f| (f.1 as u32, f.2 as u32))
 }
 
 impl Page for Display {
@@ -64,10 +89,24 @@ impl Page for Display {
         self.apply.rect = Rect::new(area.x + 8, y, 90, 26);
         self.keep.rect = Rect::new(area.x + 106, y, 90, 26);
         self.revert.rect = Rect::new(area.x + 204, y, 90, 26);
+        self.smaller.rect = Rect::new(area.x + 8, y + 56, 26, 26);
+        self.larger.rect = Rect::new(area.x + 170, y + 56, 26, 26);
+        self.set.rect = Rect::new(area.x + 204, y + 56, 120, 26);
+        self.keep_size.rect = Rect::new(area.x + 8, y + 90, 140, 26);
     }
 
     fn widgets(&mut self) -> Vec<&mut dyn Widget> {
-        alloc::vec![&mut self.rotation, &mut self.zoom, &mut self.apply, &mut self.keep, &mut self.revert]
+        alloc::vec![
+            &mut self.rotation,
+            &mut self.zoom,
+            &mut self.apply,
+            &mut self.keep,
+            &mut self.revert,
+            &mut self.smaller,
+            &mut self.larger,
+            &mut self.set,
+            &mut self.keep_size,
+        ]
     }
 
     fn event(&mut self, index: usize, _ev: Ev, env: &mut Env) {
@@ -83,6 +122,20 @@ impl Page for Display {
                 trace::line("gui: display kept");
             }
             4 if self.revert.enabled => screen::revert(),
+            5 if self.smaller.enabled => self.size -= 1,
+            6 if self.larger.enabled => self.size += 1,
+            7 if self.set.enabled => {
+                let chosen = self.size.checked_sub(1).and_then(|i| self.sizes.get(i));
+                env.resolution = Some(match chosen {
+                    Some(&(width, height)) => Choice { width, height, state: State::Try },
+                    None => Choice { width: 0, height: 0, state: State::Off },
+                });
+            }
+            8 if self.keep_size.enabled => {
+                if let Some((width, height)) = current() {
+                    env.resolution = Some(Choice { width, height, state: State::Keep });
+                }
+            }
             _ => {}
         }
         self.buttons();
@@ -115,10 +168,19 @@ impl Page for Display {
             let text = format!("Keep this? Going back in {seconds} s");
             c.label(a.x + 8, a.y + 78 + ROW * 5 + 10, &text, 40, 0xA02000);
         }
+        let y = a.y + 78 + ROW * 5 + 36;
+        let title = if resolution::on_trial() { "Resolution on trial: keep it, or restart" } else { "Resolution" };
+        c.label(a.x + 8, y + 36, title, 44, if resolution::on_trial() { 0xA02000 } else { 0x404040 });
+        let size = match self.size.checked_sub(1).and_then(|i| self.sizes.get(i)) {
+            Some((width, height)) => format!("{width} x {height}"),
+            None => String::from("Firmware's"),
+        };
+        c.label(a.x + 48, y + 61, &size, 16, BLACK);
     }
 
     fn reset(&mut self, env: &mut Env) {
         settings::update(|s| s.display = screen::Mode::PLAIN);
+        env.resolution = Some(Choice { width: 0, height: 0, state: State::Off });
         env.changed();
     }
 }

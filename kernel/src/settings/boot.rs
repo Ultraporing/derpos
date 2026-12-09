@@ -75,6 +75,13 @@ pub fn read_boot_file(name: &str) -> Option<alloc::vec::Vec<u8>> {
     fs.read_file(&format!("/{name}")).ok()
 }
 
+/// Writes a small file to the boot volume. The same conditions as for `save_boot_volume`.
+pub fn write_boot_file(name: &str, data: &[u8]) -> Result<(), &'static str> {
+    let (mut fs, _) = boot_volume(true)?;
+    fs.write_file(&format!("/{name}"), data)?;
+    fs.sync()
+}
+
 /// Writes the settings to `/derpos.conf` on the boot volume, keeping the comments and unknown lines of the file
 /// that is there. Needs a writable volume and none mounted by the shell (two mounts of one volume would corrupt
 /// it): the caller checks that. Returns where it was written.

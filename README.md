@@ -74,7 +74,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
 - Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`)
-- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation and zoom; every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
+- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)

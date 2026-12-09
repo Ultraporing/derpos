@@ -66,6 +66,8 @@ pub struct Env {
     pub dirty: bool,
     /// Write `derpos.conf` in this frame.
     pub save_now: bool,
+    /// A choice of resolution to be written to its file in this frame.
+    pub resolution: Option<crate::resolution::Choice>,
     /// The page asks for the focus on this widget of the Tab order (the page's own start at 1).
     pub focus: Option<usize>,
 }
@@ -165,7 +167,7 @@ impl SettingsApp {
             finished: false,
             status: Label::new(""),
             focus: 0,
-            env: Env { status: String::new(), ticks: 0, dirty: false, save_now: false, focus: None },
+            env: Env { status: String::new(), ticks: 0, dirty: false, save_now: false, resolution: None, focus: None },
             seen: (u32::MAX, u32::MAX),
         };
         if setup {

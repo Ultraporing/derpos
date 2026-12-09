@@ -109,9 +109,13 @@ pub struct GopMode {
     pub fb_size: usize,
 }
 
+pub const FILE_SYSTEM_GUID: Guid = Guid(0x964e5b22, 0x6459, 0x11d2, [0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b]);
+
 #[repr(C)]
 pub struct Gop {
-    unused: [Unused; 3],
+    pub query_mode: extern "efiapi" fn(*mut Gop, u32, *mut usize, *mut *const GopModeInfo) -> Status,
+    pub set_mode: extern "efiapi" fn(*mut Gop, u32) -> Status,
+    unused: Unused, // Blt
     pub mode: *const GopMode,
 }
 
@@ -141,16 +145,22 @@ pub struct BootPart {
 /// Where the kernel was loaded from; known after `find_boot_partition`.
 pub static BOOT_PART: crate::sync::Lock<Option<BootPart>> = crate::sync::Lock::new(None);
 
+/// The device `image` was loaded from.
+pub fn boot_device(boot: &BootServices, image: Handle) -> Option<Handle> {
+    let mut loaded: *mut core::ffi::c_void = core::ptr::null_mut();
+    if is_error((boot.handle_protocol)(image, &LOADED_IMAGE_GUID, &mut loaded)) || loaded.is_null() {
+        return None;
+    }
+    let device = unsafe { (*(loaded as *const LoadedImage)).device };
+    (!device.is_null()).then_some(device)
+}
+
 /// Asks the firmware, before `exit_boot_services`, which partition `image` was loaded from and remembers it:
 /// the settings file belongs on that EFI system partition. The device path is walked with a bound.
 pub fn find_boot_partition(boot: &BootServices, image: Handle) {
-    let mut loaded: *mut core::ffi::c_void = core::ptr::null_mut();
-    if is_error((boot.handle_protocol)(image, &LOADED_IMAGE_GUID, &mut loaded)) || loaded.is_null() {
-        return;
-    }
-    let device = unsafe { (*(loaded as *const LoadedImage)).device };
+    let Some(device) = boot_device(boot, image) else { return };
     let mut path: *mut core::ffi::c_void = core::ptr::null_mut();
-    if device.is_null() || is_error((boot.handle_protocol)(device, &DEVICE_PATH_GUID, &mut path)) || path.is_null() {
+    if is_error((boot.handle_protocol)(device, &DEVICE_PATH_GUID, &mut path)) || path.is_null() {
         return;
     }
     let mut node = path as *const u8;
