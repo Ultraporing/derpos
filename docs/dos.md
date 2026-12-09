@@ -27,6 +27,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   A0000 is shown from the plane the program writes (one plane at a time at full speed). Several planes selected
   at once are copied by comparing what changed, so a write of a value the first plane already holds is missed.
   Latch copies (write mode 1) and read map select are not emulated.
+- XMS 2.0 (INT 2Fh 4300h/4310h, far entry): allocate, free, lock, move and reallocate blocks of the extended memory, the
+  HMA, A20 (always on); once a block is taken, INT 15h 88h reports no memory any more. INT 15h 87h (block move) too.
 - Files: open, create, read, write, seek, close, delete (41h), directory search (4Eh/4Fh, 8.3 names only). A file is held
   whole in memory while open; changes go to the volume when it is closed or the program ends, and fail on a volume that
   is mounted read only.
@@ -47,7 +49,7 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 ## Not there yet (in this order)
 
 1. Speaker and Sound Blaster, a speed limit ("turbo button").
-3. EXEC (4Bh), rename and directories (39h, 3Ah, 56h), XMS/DPMI hosts for extenders that need one.
+3. EXEC (4Bh), rename and directories (39h, 3Ah, 56h), EMS (INT 67h), a DPMI host.
 
 ## Security
 

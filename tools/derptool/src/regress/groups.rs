@@ -66,6 +66,7 @@ pub const GROUPS: &[Group] = &[
             "DOS: mode 13h is entered, drawn into and left again",
             "DOS: unchained VGA memory keeps four planes apart",
             "DOS: a file is created, written, closed and read back",
+            "DOS: an XMS driver reports the extended memory",
             "DOS: a timer faster than the host tick (140 Hz) is delivered in full",
         ],
         run: g_dos,

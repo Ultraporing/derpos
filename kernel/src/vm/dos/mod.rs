@@ -16,6 +16,7 @@ mod load;
 mod mouse;
 mod timer;
 mod vga;
+mod xms;
 
 pub use keys::GuestKey;
 
@@ -26,6 +27,7 @@ use alloc::vec::Vec;
 use mouse::Mouse;
 use timer::Timer;
 use vga::Vga;
+use xms::Xms;
 
 /// Extended memory above 1 MiB for DOS extenders, in KiB.
 pub const EXTENDED_KB: usize = 32 * 1024;
@@ -102,6 +104,7 @@ pub struct Dos<H: Host> {
     mouse: Mouse,
     /// What a directory search (4Eh) has left to give to 4Fh.
     search: Vec<fileio::Found>,
+    xms: Xms,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -123,6 +126,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         vga: Vga::new(),
         mouse: Mouse::new(),
         search: Vec::new(),
+        xms: Xms::default(),
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
@@ -140,6 +144,7 @@ impl<H: Host> Dos<H> {
             self.deliver_interrupts();
             match self.machine.run() {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
+                Exit::Call { cs: BIOS, ip } if ip == xms::ENTRY + 5 => self.xms_call(),
                 Exit::Interrupted => {
                     if self.host.stop() {
                         return Err(String::from("stopped"));
