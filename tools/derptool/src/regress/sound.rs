@@ -27,6 +27,13 @@ pub fn g_sound(r: &mut R) {
         &format!("beep: 1000 Hz for 0.3 s{}", fmt(&m)),
         m.map(|m| (m.0 - 1000.0).abs() < 60.0 && (m.1 - 0.3).abs() < 0.08 && m.2 > 6000).unwrap_or(false),
     );
+    let (so, m) = sound_boot(r, steps!["streamtone 1000 400"]);
+    let m = measure_first(&r.work.join("out.wav")).or(m);
+    r.check(
+        &format!("audio stream: 1000 Hz for 0.4 s through the ring buffer{}", fmt(&m)),
+        so[0].lines().all(|l| !l.contains("streamtone:"))
+            && m.map(|m| (m.0 - 1000.0).abs() < 80.0 && m.1 > 0.35 && m.1 < 0.6 && m.2 > 6000).unwrap_or(false),
+    );
     r.check("bad beep arguments are reported", o[2].contains("usage: beep"));
     let (o, m) = sound_boot(r, steps!["mount d0p1", "play tone.wav", "play missing.wav"]);
     r.check(

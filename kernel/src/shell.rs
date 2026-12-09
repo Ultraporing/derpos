@@ -475,7 +475,7 @@ source <file> [args]  run the lines of a file as commands (# comments)
 cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
-sound     the sound card; beep [hz] [ms], play <file.wav>
+sound     the sound card; beep [hz] [ms], streamtone [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
