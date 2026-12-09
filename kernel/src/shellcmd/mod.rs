@@ -1,6 +1,7 @@
 //! Shell commands for time, locale, keyboard layout, settings, DerpScript and the DerpOS login. `run` is called by the shell's
 //! one dispatcher; it returns false for a command that is not one of these.
 
+mod acronyms;
 mod date;
 mod dos;
 mod dosgfx;
@@ -91,6 +92,9 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
     match command {
         "date" => date::date(args),
         "uptime" => date::uptime(),
+        "backdoor" => acronyms::backdoor(),
+        "callccp" => acronyms::call_ccp(),
+        "callyahu" => acronyms::call_yahu(),
         "ntp" => ntp::ntp(args),
         "dos" => dos::dos(args, files),
         "location" => location::location(args, files),
