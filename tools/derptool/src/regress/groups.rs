@@ -247,6 +247,22 @@ pub const GROUPS: &[Group] = &[
         run: g_automount,
     },
     Group {
+        name: "media",
+        needs: 0,
+        heavy: false,
+        weight: 30,
+        checks: &[
+            "media: the first disc mounts and its file reads",
+            "media: a changed disc unmounts the old volume with a message, nothing of the old disc is read again",
+            "media: the new disc mounts and shows its own file (no stale cache)",
+            "media: eject unmounts, opens the tray and lsblk shows no medium",
+            "media: a disc put in after an eject is found and mounts",
+            "media: a disc taken out under a mounted volume gives a clear message and lsblk shows no medium",
+            "media: eject of an unknown drive is refused and the shell goes on",
+        ],
+        run: g_media,
+    },
+    Group {
         name: "autostart",
         needs: PROGS | COPY,
         heavy: false,

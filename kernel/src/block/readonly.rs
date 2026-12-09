@@ -52,4 +52,13 @@ impl BlockDevice for ReadOnly {
     fn present(&self) -> bool {
         self.disk.present()
     }
+    fn medium(&self) -> Option<u32> {
+        self.disk.medium()
+    }
+    fn poll_medium(&self) {
+        self.disk.poll_medium();
+    }
+    fn eject(&self) -> Result<()> {
+        self.disk.eject()
+    }
 }

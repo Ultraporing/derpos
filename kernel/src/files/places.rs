@@ -2,6 +2,7 @@
 //! each volume holds without keeping it mounted. A foreign disk is hostile input: the default is read-only.
 
 use super::{DRIVERS, Files};
+use crate::println;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,6 +44,37 @@ impl Files {
         self.mounted_volume.as_ref().map(|(name, writable)| (name.as_str(), *writable))
     }
 
+    /// If the medium of the mounted volume (optical disc, floppy) was changed or taken out, the file system is
+    /// dropped without writing a byte: whatever it still holds in memory belongs to the old medium. True if so.
+    pub fn drop_stale(&mut self) -> bool {
+        let Some((disk, medium)) = self.medium else { return false };
+        if crate::block::devices().get(disk).and_then(|d| d.medium()) == Some(medium) {
+            return false;
+        }
+        let (name, writable) = self.mounted_volume.take().unwrap_or_default();
+        self.mounted = None;
+        self.medium = None;
+        self.cwd = String::from("/");
+        println!(
+            "{name}: the medium was changed or removed, unmounted{}",
+            if writable { " (unwritten data is lost)" } else { "" }
+        );
+        true
+    }
+
+    /// Ejects the medium of a drive (`eject d1`): a volume mounted from it is unmounted first.
+    pub fn eject(&mut self, drive: &str) -> Result<(), &'static str> {
+        let number = drive.strip_prefix('d').and_then(|r| r.split('p').next()).and_then(|n| n.parse::<usize>().ok());
+        let device = number.and_then(|n| crate::block::devices().get(n).cloned()).ok_or("no such drive (see lsblk)")?;
+        let on_it = self.medium.is_some_and(|(disk, _)| Some(disk) == number);
+        if on_it {
+            self.unmount()?;
+        }
+        device.eject()?;
+        println!("{drive}: ejected");
+        Ok(())
+    }
+
     /// Mounts a volume of `lsblk` (replacing the mounted one) and returns the file system's name. Shell `mount`
     /// and the explorer both go through here.
     pub fn mount_volume(&mut self, name: &str, writable: bool) -> Result<&'static str, MountError> {
@@ -70,6 +102,8 @@ impl Files {
                     let fs_name = fs.name();
                     self.mounted = Some(fs);
                     self.mounted_volume = Some((String::from(name), writable));
+                    self.medium =
+                        crate::block::devices().get(volume.disk).and_then(|d| d.medium()).map(|m| (volume.disk, m));
                     return Ok(fs_name);
                 }
                 Ok(None) => {}
