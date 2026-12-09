@@ -27,6 +27,7 @@ Parallel work (people or agents): each works in a separate copy or `git worktree
 Shared files (`main.rs`, `files.rs`, `shell.rs`, `ROADMAP.md`) are wired up at merge time.
 
 - README.md, ROADMAP.md and docs/ are updated on every feature branch, before it is merged.
+- A new or changed GUI window gets new screenshots in `docs/screenshots/` in the same branch (`derptool drive ... shot:<name>`), and the old ones that show the changed part are retaken, so the pictures in the README and the wiki are never out of date.
 
 # Code style
 
