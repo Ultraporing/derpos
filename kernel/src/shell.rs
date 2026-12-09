@@ -648,6 +648,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             );
             println!("{}", crate::session::status_line());
         }
+        "threads" => task::thread_list().iter().for_each(|l| println!("{l}")),
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
                 println!("CPU {n}: APIC id {id}, {switches} context switches");

@@ -48,6 +48,7 @@ pub const GROUPS: &[Group] = &[
             "shell: single quotes keep $X and | as text",
             "four CPUs started",
             "threads on all CPUs",
+            "the thread list shows CPU time and level per thread",
             "checksum, compression and TLS crypto selftest",
         ],
         run: g_shell,
