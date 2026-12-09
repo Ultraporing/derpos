@@ -49,6 +49,8 @@ const T18: &[u8] = b"\xB4\x39\xBA\x40\x01\xCD\x21\xB4\x3B\xBA\x40\x01\xCD\x21\xB
 const T19: &[u8] = b"\xB8\x00\x15\x31\xDB\xCD\x2F\x88\x1E\x70\x01\xB8\x00\x3D\xBA\x40\x01\xCD\x21\x89\xC3\xB4\x3F\xB9\x01\x00\xBA\x50\x01\xCD\x21\xA0\x50\x01\x02\x06\x70\x01\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x44\x3A\x48\x45\x4C\x4C\x4F\x2E\x54\x58\x54\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 /// AdLib detection: timer 1 of the OPL2 overflows (status C0h): exit code 192.
 const T21: &[u8] = b"\xBA\x88\x03\xB0\x04\xEE\x42\xB0\x60\xEE\x4A\xB0\x04\xEE\x42\xB0\x80\xEE\x4A\xEC\x24\xE0\x88\xC3\xB0\x02\xEE\x42\xB0\xFF\xEE\x4A\xB0\x04\xEE\x42\xB0\x21\xEE\x4A\xB9\x00\x10\xEC\xE2\xFD\x24\xE0\x88\xC7\xB0\x04\xEE\x42\xB0\x60\xEE\x4A\xB0\x04\xEE\x42\xB0\x80\xEE\x4A\x84\xDB\x75\x06\x88\xF8\xB4\x4C\xCD\x21\xB8\x01\x4C\xCD\x21";
+/// Sound Blaster: resets the DSP, plays 256 bytes by DMA (INT 0Fh handler = IRQ 7) and waits for the end-of-block interrupt: exit code 5.
+const T23: &[u8] = b"\x31\xC0\x8E\xC0\x26\xC7\x06\x3C\x00\x00\x02\x8C\xC8\x26\xA3\x3E\x00\x0E\x07\xE4\x21\x24\x7F\xE6\x21\xBA\x26\x02\xB0\x01\xEE\xB0\x00\xEE\xBA\x2A\x02\xEC\x3C\xAA\x74\x05\xB8\x02\x4C\xCD\x21\xBA\x2C\x02\xB0\xD1\xEE\xFC\xB9\x00\x01\xB8\xA0\x60\xBF\x00\x04\xF3\xAB\x8C\xCB\x89\xD8\xB1\x0C\xD3\xEB\xB1\x04\xD3\xE0\x05\x00\x04\x80\xD3\x00\xB0\x05\xE6\x0A\xB0\x00\xE6\x0C\xB0\x49\xE6\x0B\xE6\x02\x8A\xC4\xE6\x02\x8A\xC3\xE6\x83\xB0\xFF\xE6\x03\xB0\x00\xE6\x03\xB0\x01\xE6\x0A\xBA\x2C\x02\xB0\x40\xEE\xB0\xCE\xEE\xB0\x14\xEE\xB0\xFF\xEE\xB0\x00\xEE\xFB\xF4\x80\x3E\x00\x05\x00\x74\xF8\xA0\x00\x05\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x50\xC6\x06\x00\x05\x05\xBA\x2E\x02\xEC\xB0\x20\xE6\x20\x58\xCF";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 /// A 1.44 MB FAT12 floppy image without partition table, holding one file in the root directory.
@@ -154,6 +156,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t19, T19);
     let t21 = r.work.join("t21.com");
     let _ = fs::write(&t21, T21);
+    let t23 = r.work.join("t23.com");
+    let _ = fs::write(&t23, T23);
     let t8 = r.work.join("t8.com");
     let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
@@ -181,6 +185,7 @@ pub fn g_dos(r: &mut R) {
             format!("T18.COM={}", t18.display()),
             format!("T19.COM={}", t19.display()),
             format!("T21.COM={}", t21.display()),
+            format!("T23.COM={}", t23.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -231,7 +236,8 @@ pub fn g_dos(r: &mut R) {
             "cat HELLO.TXT",
             "mount d0p1",
             "dos -d d2p1 T19.COM",
-            "dos T21.COM"
+            "dos T21.COM",
+            "dos T23.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -283,6 +289,7 @@ pub fn g_dos(r: &mut R) {
     );
     r.check("DOS: drive D: and MSCDEX give a program the files of a CD image", o[29].contains("exit code 73"));
     r.check("DOS: an AdLib card is detected through its timer", o[30].contains("exit code 192"));
+    r.check("DOS: a Sound Blaster DMA block ends with its interrupt", o[31].contains("exit code 5"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 
@@ -335,7 +342,17 @@ pub fn g_dos_sound(r: &mut R) {
     let _ = fs::remove_file(&image);
     let t22 = r.work.join("t22.com");
     let _ = fs::write(&t22, T22);
-    r.tool_ok("mkdisk", &[s_(&image), format!("T20.COM={}", t20.display()), format!("T22.COM={}", t22.display())]);
+    let t23 = r.work.join("t23s.com");
+    let _ = fs::write(&t23, T23);
+    r.tool_ok(
+        "mkdisk",
+        &[
+            s_(&image),
+            format!("T20.COM={}", t20.display()),
+            format!("T22.COM={}", t22.display()),
+            format!("T23.COM={}", t23.display()),
+        ],
+    );
     let wav = r.work.join("out.wav");
     let _ = fs::remove_file(&wav);
     let mut extra = r.ide("dos-sound.img", false);
@@ -358,6 +375,7 @@ pub fn g_dos_sound(r: &mut R) {
         skip || m.map(|m| (m.0 - 1000.0).abs() < 100.0 && m.1 > 0.3 && m.1 < 0.8).unwrap_or(false),
     );
     let _ = fs::remove_file(&wav);
+    let extra_sb = extra.clone();
     let o = r.boot(extra, steps!["virt", "mount d0p1", "dos T22.COM"]);
     let skip = !o[0].contains("nested paging: yes");
     let m = if wav.exists() { measure_first(&wav) } else { None };
@@ -365,5 +383,13 @@ pub fn g_dos_sound(r: &mut R) {
     r.check(
         &format!("DOS: an AdLib channel plays a 1000 Hz tone through the audio stream{seen}"),
         skip || m.map(|m| (m.0 - 1000.0).abs() < 100.0 && m.1 > 0.3 && m.1 < 0.9).unwrap_or(false),
+    );
+    let _ = fs::remove_file(&wav);
+    let o = r.boot(extra_sb, steps!["virt", "mount d0p1", "dos T23.COM"]);
+    let skip = !o[0].contains("nested paging: yes");
+    let m = if wav.exists() { measure_first(&wav) } else { None };
+    r.check(
+        "DOS: a Sound Blaster DMA block is played through the audio stream",
+        skip || (o[2].contains("exit code 5") && m.is_some_and(|m| m.2 > 1000)),
     );
 }

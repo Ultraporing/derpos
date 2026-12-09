@@ -21,6 +21,7 @@ mod misc21;
 mod mouse;
 mod opl;
 mod opl_synth;
+mod sb;
 mod textmode;
 mod timer;
 mod vga;
@@ -140,6 +141,7 @@ pub struct Dos<H: Host> {
     last_disk: u8,
     audio: audio::Audio,
     opl: opl::Opl,
+    sb: sb::Sb,
     /// The current directory below the root of the program's volume, with '/' and without a leading one.
     cwd: String,
     cursor: (u8, u8),
@@ -173,6 +175,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         last_disk: 0,
         audio: audio::Audio::default(),
         opl: opl::Opl::new(),
+        sb: sb::Sb::default(),
         cwd: String::new(),
         cursor: (0, 0),
         typed: VecDeque::new(),

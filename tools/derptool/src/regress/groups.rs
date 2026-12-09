@@ -67,6 +67,7 @@ pub const GROUPS: &[Group] = &[
             "DOS: unchained VGA memory keeps four planes apart",
             "DOS: a file is created, written, closed and read back",
             "DOS: an XMS driver reports the extended memory",
+            "DOS: a Sound Blaster DMA block ends with its interrupt",
             "DOS: an AdLib card is detected through its timer",
             "DOS: drive D: and MSCDEX give a program the files of a CD image",
             "ISO 9660: an image without partition table mounts and its file reads",
@@ -398,6 +399,7 @@ pub const GROUPS: &[Group] = &[
         checks: &[
             "DOS: the PC speaker plays a 1000 Hz tone through the audio stream (N Hz, N s)",
             "DOS: an AdLib channel plays a 1000 Hz tone through the audio stream (N Hz, N s)",
+            "DOS: a Sound Blaster DMA block is played through the audio stream",
         ],
         run: g_dos_sound,
     },

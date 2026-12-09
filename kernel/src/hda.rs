@@ -428,6 +428,27 @@ pub fn stream_room() -> usize {
     HDA.lock().as_mut().map_or(0, |h| h.stream_sync())
 }
 
+/// Waits until everything pushed has been played (at most 300 ms), so that a sound is not cut off by `stream_stop`.
+pub fn stream_drain() {
+    let end = cpu::Deadline::after_ms(300);
+    while !end.expired() {
+        let done = {
+            let mut guard = HDA.lock();
+            match guard.as_mut() {
+                Some(h) => {
+                    h.stream_sync();
+                    h.ring.as_ref().is_none_or(|r| r.played >= r.written)
+                }
+                None => true,
+            }
+        };
+        if done {
+            break;
+        }
+        task::sleep(1);
+    }
+}
+
 pub fn stream_stop() {
     if let Some(h) = HDA.lock().as_mut() {
         h.stream_stop();

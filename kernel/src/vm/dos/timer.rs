@@ -62,7 +62,7 @@ impl<H: Host> Dos<H> {
     }
 
     /// Did the program take the vector? In protected mode its own interrupt table is in charge: always.
-    fn hooked(&mut self, vector: usize, default: u16) -> bool {
+    pub(super) fn hooked(&mut self, vector: usize, default: u16) -> bool {
         self.machine.protected() || self.vector(vector) != (default, BIOS)
     }
 
@@ -80,6 +80,7 @@ impl<H: Host> Dos<H> {
             self.timer.watching = false;
             self.machine.watch_iret(false);
         }
+        self.sb_deliver();
         let keyboard = self.hooked(9, DEFAULT_IRET);
         if keyboard && self.timer.mask & 2 == 0 && !self.keyboard_busy {
             if let Some(&code) = self.scans.front() {
@@ -104,7 +105,10 @@ impl<H: Host> Dos<H> {
     /// Is the guest waiting for an interrupt that will come (the timer is running)?
     pub(super) fn waiting_for_interrupt(&mut self) -> bool {
         self.machine.interrupt_flag()
-            && (self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_IRET) || self.hooked(9, DEFAULT_IRET))
+            && (self.hooked(8, DEFAULT_8)
+                || self.hooked(0x1C, DEFAULT_IRET)
+                || self.hooked(9, DEFAULT_IRET)
+                || self.hooked(super::sb::IRQ_VECTOR, DEFAULT_IRET))
     }
 
     /// Is an interrupt due that a program asked for (a timer tick, a scan code)?
@@ -112,6 +116,7 @@ impl<H: Host> Dos<H> {
         let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_IRET);
         (timer && self.timer.mask & 1 == 0 && self.timer.due() > 0)
             || (self.hooked(9, DEFAULT_IRET) && !self.scans.is_empty() && !self.keyboard_busy)
+            || self.sb_irq_due()
     }
 
     pub(super) fn port_in(&mut self, port: u16) -> u32 {
@@ -119,6 +124,9 @@ impl<H: Host> Dos<H> {
             return value;
         }
         if let Some(value) = self.opl_in(port) {
+            return value;
+        }
+        if let Some(value) = self.sb_in(port) {
             return value;
         }
         match port {
@@ -148,7 +156,7 @@ impl<H: Host> Dos<H> {
         if self.vga_out(port, value, bytes) {
             return;
         }
-        if self.opl_out(port, value as u8) {
+        if self.opl_out(port, value as u8) || self.sb_out(port, value as u8) {
             return;
         }
         let value = value as u8;
@@ -156,6 +164,7 @@ impl<H: Host> Dos<H> {
             0x20 => {
                 // end of interrupt: the keyboard may deliver the next scan code
                 self.keyboard_busy = false;
+                self.sb_eoi();
             }
             0x21 => self.timer.mask = value,
             0x42 => self.speaker_divisor(value),

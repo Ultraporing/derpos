@@ -60,24 +60,34 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    /// Feeds the host's stream with as many frames of the speaker's wave (or silence) as fit.
-    pub(super) fn audio_pump(&mut self) {
-        if self.opl.keyed && !self.audio.started && !self.audio.failed {
+    fn audio_try_start(&mut self) {
+        if !self.audio.started && !self.audio.failed {
             if self.host.audio_start() {
                 self.audio.started = true;
             } else {
                 self.audio.failed = true;
             }
         }
-        if !self.audio.started {
-            return;
+    }
+
+    /// Feeds the host's stream with as many frames as fit: the speaker's wave, the AdLib and the Sound Blaster. Without
+    /// a sound card the Sound Blaster still plays by the clock, so that programs get their interrupts.
+    pub(super) fn audio_pump(&mut self) {
+        if self.opl.keyed || self.sb.playing {
+            self.audio_try_start();
         }
-        let room = self.host.audio_room().min(BATCH);
-        if room == 0 {
+        let wanted = if self.audio.started {
+            self.host.audio_room().min(BATCH)
+        } else if self.sb.playing {
+            self.sb_clock_frames()
+        } else {
+            return;
+        };
+        if wanted == 0 {
             return;
         }
         let step = if self.speaker_on() { ((PIT_HZ * 65536) / (self.audio.divisor as u64 * 48_000)) as u32 } else { 0 };
-        let mut frames = alloc::vec![0i16; room * 2];
+        let mut frames = alloc::vec![0i16; wanted * 2];
         if step != 0 {
             for frame in frames.chunks_exact_mut(2) {
                 self.audio.phase = self.audio.phase.wrapping_add(step) & 0xFFFF;
@@ -91,7 +101,10 @@ impl<H: Host> Dos<H> {
         let regs = core::mem::take(&mut self.opl.regs);
         self.opl.synth.render(&regs, &mut frames);
         self.opl.regs = regs;
-        self.host.audio_push(&frames);
+        self.sb_render(&mut frames);
+        if self.audio.started {
+            self.host.audio_push(&frames);
+        }
     }
 
     pub(super) fn audio_end(&mut self) {
