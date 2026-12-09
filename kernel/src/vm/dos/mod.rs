@@ -13,6 +13,7 @@ mod int21;
 mod keys;
 mod load;
 mod timer;
+mod vga;
 
 pub use keys::GuestKey;
 
@@ -21,6 +22,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use timer::Timer;
+use vga::Vga;
 
 /// The guest's RAM: 1 MiB and the high memory area above it.
 pub const RAM: usize = 0x11_0000;
@@ -67,7 +69,7 @@ pub struct Dos<H: Host> {
     scans: VecDeque<u8>,
     keyboard_busy: bool,
     timer: Timer,
-    retrace: u8,
+    vga: Vga,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -86,12 +88,14 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         scans: VecDeque::new(),
         keyboard_busy: false,
         timer: Timer::new(),
-        retrace: 0,
+        vga: Vga::new(),
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
     dos.load(program, name, args)?;
-    dos.execute()
+    let result = dos.execute();
+    dos.leave_graphics();
+    result
 }
 
 impl<H: Host> Dos<H> {
@@ -106,6 +110,7 @@ impl<H: Host> Dos<H> {
                         return Err(String::from("stopped"));
                     }
                     self.pump_keys();
+                    self.present();
                 }
                 Exit::In { port, bytes } => {
                     let value = self.port_in(port);

@@ -18,6 +18,8 @@ const T4: &[u8] =
     b"\xB8\x09\x25\xBA\x18\x01\xCD\x21\xFB\xF4\x80\x3E\x26\x01\x00\x74\xF8\xA0\x26\x01\xB4\x4C\xCD\x21\xE4\x60\
 \xA8\x80\x75\x03\xA2\x26\x01\xB0\x20\xE6\x20\xCF\x00";
 
+const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
+
 pub fn g_dos(r: &mut R) {
     let (t1, t2, hello) = (r.work.join("t1.com"), r.work.join("t2.com"), r.work.join("hello.txt"));
     let _ = fs::write(&t1, T1);
@@ -25,6 +27,8 @@ pub fn g_dos(r: &mut R) {
     let (t3, t4) = (r.work.join("t3.com"), r.work.join("t4.com"));
     let _ = fs::write(&t3, T3);
     let _ = fs::write(&t4, T4);
+    let t5 = r.work.join("t5.com");
+    let _ = fs::write(&t5, T5);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
     let image = r.work.join("dos.img");
     let _ = fs::remove_file(&image);
@@ -36,6 +40,7 @@ pub fn g_dos(r: &mut R) {
             format!("T2.COM={}", t2.display()),
             format!("T3.COM={}", t3.display()),
             format!("T4.COM={}", t4.display()),
+            format!("T5.COM={}", t5.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -54,7 +59,8 @@ pub fn g_dos(r: &mut R) {
             Step::W(2.0),
             Step::N(b"a".to_vec()),
             Step::U("exit code 30", 20.0),
-            "echo done"
+            "echo done",
+            "dos T5.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -69,5 +75,6 @@ pub fn g_dos(r: &mut R) {
         "DOS: timer interrupts reach a hooked INT 8 and wake a halted program",
         skip || o[5].contains("Timer ticks arrived"),
     );
+    r.check("DOS: mode 13h is entered, drawn into and left again", skip || o[7].contains("VGA ok"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }

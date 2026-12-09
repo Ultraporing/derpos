@@ -63,7 +63,7 @@ impl<H: Host> Dos<H> {
             0x21 => self.dos(),
             0x29 => {
                 let c = self.al();
-                self.host.write(&[c]);
+                self.out(&[c]);
             }
             0x2F => {}                    // multiplex: nobody answers (AL stays as the caller set it)
             0x33 => self.put(Reg::Ax, 0), // no mouse driver
@@ -74,11 +74,22 @@ impl<H: Host> Dos<H> {
     fn video(&mut self) {
         match self.ah() {
             0x00 => {
-                // set mode: text modes are the console; graphics modes are not there yet
+                // set mode: the text modes are the console, mode 13h the screen; others are not there yet
                 let mode = self.al() & 0x7F;
-                if mode != 3 && mode != 2 && mode != 7 {
+                let result = match mode {
+                    2 | 3 | 7 => {
+                        self.leave_graphics();
+                        Ok(())
+                    }
+                    0x13 => self.enter_graphics(),
+                    _ => Err("this program wants a graphics mode that is not supported yet"),
+                };
+                if let Err(message) = result {
+                    self.leave_graphics();
+                    self.out(alloc::format!("\r\n{message}\r\n").as_bytes());
                     self.exit = Some(0xFF);
-                    self.host.write(b"\r\nthis program wants a graphics mode: not supported yet\r\n");
+                } else if let Some(byte) = self.guest(0x40, 0x49, 1) {
+                    byte[0] = mode;
                 }
             }
             0x02 => self.cursor = ((self.reg(Reg::Dx) >> 8) as u8, self.reg(Reg::Dx) as u8),
@@ -90,15 +101,37 @@ impl<H: Host> Dos<H> {
             0x09 | 0x0A => {
                 let (c, count) = (self.al(), self.reg(Reg::Cx).min(2000));
                 for _ in 0..count {
-                    self.host.write(&[c]);
+                    self.out(&[c]);
                 }
             }
             0x0E => {
                 let c = self.al();
-                self.host.write(&[c]);
+                self.out(&[c]);
+            }
+            0x0C => {
+                // write a pixel (mode 13h)
+                let (x, y, colour) = (self.reg(Reg::Cx) as usize, self.reg(Reg::Dx) as usize, self.al());
+                if self.vga.mode == 0x13 && x < 320 && y < 200 {
+                    if let Some(pixel) = self.guest(0xA000, (y * 320 + x) as u16, 1) {
+                        pixel[0] = colour;
+                    }
+                }
+            }
+            0x0D => {
+                let (x, y) = (self.reg(Reg::Cx) as usize, self.reg(Reg::Dx) as usize);
+                let colour = if self.vga.mode == 0x13 && x < 320 && y < 200 {
+                    self.guest(0xA000, (y * 320 + x) as u16, 1).map_or(0, |p| p[0])
+                } else {
+                    0
+                };
+                self.set_al(colour);
+            }
+            0x10 => {
+                self.vga_service();
             }
             0x0F => {
-                self.put(Reg::Ax, 80 << 8 | 3);
+                let mode = self.vga.mode;
+                self.put(Reg::Ax, 80 << 8 | mode as u16);
                 self.put(Reg::Bx, self.reg(Reg::Bx) & 0x00FF);
             }
             0x13 => {
@@ -106,7 +139,7 @@ impl<H: Host> Dos<H> {
                     (self.reg(Reg::Es), self.reg(Reg::Bp), self.reg(Reg::Cx).min(4096) as usize);
                 if let Some(text) = self.guest(segment, offset, length) {
                     let text = text.to_vec();
-                    self.host.write(&text);
+                    self.out(&text);
                 }
             }
             _ => {} // palette, fonts, pages, scrolling: ignored
