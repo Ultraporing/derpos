@@ -26,6 +26,8 @@ const T7: &[u8] = b"\xB8\x13\x00\xCD\x10\xBA\xC4\x03\xB8\x04\x06\xEF\xB8\x00\xA0
 const T8: &[u8] = b"\xB8\x00\x00\x8E\xC0\x26\xC7\x06\x20\x00\x48\x01\x26\x8C\x0E\x22\x00\xB0\x36\xE6\x43\xB0\x35\xE6\x40\xB0\x21\xE6\x40\xFB\xB8\x40\x00\x8E\xD8\xA1\x6C\x00\x89\xC3\xA1\x6C\x00\x39\xD8\x74\xF9\x89\xC3\xA1\x6C\x00\x29\xD8\x83\xF8\x12\x72\xF6\x0E\x1F\xA1\x52\x01\xB1\x03\xD3\xE8\xB4\x4C\xCD\x21\x2E\xFF\x06\x52\x01\xB0\x20\xE6\x20\xCF\x00\x00";
 /// INT 33h: resets the driver, waits for mouse movement (function 0Bh), exits with 11.
 const T9: &[u8] = b"\xB8\x00\x00\xCD\x33\xB8\x0B\x00\xCD\x33\x09\xD1\x74\xF7\xB4\x4C\xCD\x21";
+/// Creates OUT.TXT, writes HELLO, closes it, opens it again, reads and prints it.
+const T10: &[u8] = b"\xB4\x3C\x31\xC9\xBA\x3E\x01\xCD\x21\x89\xC3\xB4\x40\xB9\x05\x00\xBA\x46\x01\xCD\x21\xB4\x3E\xCD\x21\xB8\x00\x3D\xBA\x3E\x01\xCD\x21\x89\xC3\xB4\x3F\xB9\x05\x00\xBA\x4B\x01\xCD\x21\xC6\x06\x50\x01\x24\xB4\x09\xBA\x4B\x01\xCD\x21\xB8\x00\x4C\xCD\x21\x4F\x55\x54\x2E\x54\x58\x54\x00\x48\x45\x4C\x4C\x4F\x00\x00\x00\x00\x00\x00\x00";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -39,6 +41,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t5, T5);
     let t7 = r.work.join("t7.com");
     let _ = fs::write(&t7, T7);
+    let t10 = r.work.join("t10.com");
+    let _ = fs::write(&t10, T10);
     let t8 = r.work.join("t8.com");
     let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
@@ -55,6 +59,7 @@ pub fn g_dos(r: &mut R) {
             format!("T5.COM={}", t5.display()),
             format!("T7.COM={}", t7.display()),
             format!("T8.COM={}", t8.display()),
+            format!("T10.COM={}", t10.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -76,7 +81,10 @@ pub fn g_dos(r: &mut R) {
             "echo done",
             "dos T5.COM",
             "dos T7.COM",
-            "dos T8.COM"
+            "dos T8.COM",
+            "umount",
+            "mount d0p1 -w",
+            "dos T10.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -97,6 +105,7 @@ pub fn g_dos(r: &mut R) {
         "DOS: a timer faster than the host tick (140 Hz) is delivered in full",
         skip || ["16", "17", "18"].iter().any(|n| o[9].contains(&format!("exit code {n}"))),
     );
+    r.check("DOS: a file is created, written, closed and read back", skip || o[12].contains("HELLO"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 

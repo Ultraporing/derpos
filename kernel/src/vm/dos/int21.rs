@@ -1,30 +1,30 @@
 //! INT 21h: the DOS functions programs use most (console, files for reading, memory, vectors, time, exit).
 //! A function that is not here fails with "invalid function" (carry set, AX = 1): the program decides what to do.
 
-use super::{Dos, File, Host, MAX_FILE, TOP};
+use super::{Dos, Host, TOP};
 use crate::vm::Reg;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const INVALID_FUNCTION: u16 = 1;
-const FILE_NOT_FOUND: u16 = 2;
-const ACCESS_DENIED: u16 = 5;
-const BAD_HANDLE: u16 = 6;
+pub(super) const INVALID_FUNCTION: u16 = 1;
+pub(super) const FILE_NOT_FOUND: u16 = 2;
+pub(super) const ACCESS_DENIED: u16 = 5;
+pub(super) const BAD_HANDLE: u16 = 6;
 const NO_MEMORY: u16 = 8;
 const BAD_BLOCK: u16 = 9;
 
 impl<H: Host> Dos<H> {
-    fn fail(&mut self, code: u16) {
+    pub(super) fn fail(&mut self, code: u16) {
         self.put(Reg::Ax, code);
         self.carry(true);
     }
 
-    fn done(&mut self) {
+    pub(super) fn done(&mut self) {
         self.carry(false);
     }
 
     /// An ASCIIZ file name at `ds:dx` (at most 127 bytes), in the form the host's file system takes.
-    fn path(&mut self) -> Option<String> {
+    pub(super) fn path(&mut self) -> Option<String> {
         let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
         let raw = self.guest(segment, offset, 1)?.first().copied()?;
         let _ = raw;
@@ -44,7 +44,7 @@ impl<H: Host> Dos<H> {
         None
     }
 
-    fn handle(&self) -> usize {
+    pub(super) fn handle(&self) -> usize {
         self.reg(Reg::Bx) as usize
     }
 
@@ -140,6 +140,8 @@ impl<H: Host> Dos<H> {
             }
             0x3B => self.done(), // change directory: there is only the root of the program's volume
             0x3C | 0x3D => self.open(function == 0x3C),
+            0x41 => self.delete(),
+            0x4E | 0x4F => self.find(function == 0x4E),
             0x3E => self.close(),
             0x3F => self.read(),
             0x40 => self.write(),
@@ -205,117 +207,6 @@ impl<H: Host> Dos<H> {
             buffer[2..2 + line.len()].copy_from_slice(&line);
             buffer[2 + line.len()] = b'\r';
         }
-    }
-
-    fn open(&mut self, create: bool) {
-        let Some(path) = self.path() else { return self.fail(FILE_NOT_FOUND) };
-        if create {
-            return self.fail(ACCESS_DENIED); // files are read only so far
-        }
-        let Some(data) = self.host.read_file(&path).filter(|d| d.len() <= MAX_FILE) else {
-            return self.fail(FILE_NOT_FOUND);
-        };
-        match (3..self.files.len()).find(|&i| self.files[i].is_none()) {
-            Some(handle) => {
-                self.files[handle] = Some(File { data, position: 0 });
-                self.put(Reg::Ax, handle as u16);
-                self.done();
-            }
-            None => self.fail(4), // too many open files
-        }
-    }
-
-    fn close(&mut self) {
-        let handle = self.handle();
-        if handle < 3 {
-            return self.done();
-        }
-        match self.files.get_mut(handle) {
-            Some(slot) if slot.is_some() => {
-                *slot = None;
-                self.done();
-            }
-            _ => self.fail(BAD_HANDLE),
-        }
-    }
-
-    fn read(&mut self) {
-        let (handle, count) = (self.handle(), self.reg(Reg::Cx) as usize);
-        let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
-        if handle == 0 {
-            // the keyboard: one line is returned like DOS does for a read of the console
-            let mut got = 0;
-            while got < count {
-                let Some((c, _)) = self.read_key(true) else {
-                    self.exit = Some(0xFF);
-                    return;
-                };
-                let echo: &[u8] = if c == b'\r' { b"\r\n" } else { &[c] };
-                self.out(echo);
-                if let Some(slot) = self.guest(segment, offset.wrapping_add(got as u16), 1) {
-                    slot[0] = c;
-                }
-                got += 1;
-                if c == b'\r' {
-                    break;
-                }
-            }
-            self.put(Reg::Ax, got as u16);
-            return self.done();
-        }
-        let Some(Some(file)) = self.files.get_mut(handle) else { return self.fail(BAD_HANDLE) };
-        let n = count.min(file.data.len() - file.position.min(file.data.len()));
-        let chunk = file.data[file.position..file.position + n].to_vec();
-        match self.guest(segment, offset, n) {
-            Some(target) => {
-                target.copy_from_slice(&chunk);
-                if let Some(Some(file)) = self.files.get_mut(handle) {
-                    file.position += n;
-                }
-                self.put(Reg::Ax, n as u16);
-                self.done();
-            }
-            None => self.fail(ACCESS_DENIED),
-        }
-    }
-
-    fn write(&mut self) {
-        let (handle, count) = (self.handle(), self.reg(Reg::Cx) as usize);
-        if handle != 1 && handle != 2 {
-            return self.fail(if self.files.get(handle).is_some_and(Option::is_some) {
-                ACCESS_DENIED
-            } else {
-                BAD_HANDLE
-            });
-        }
-        let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
-        match self.guest(segment, offset, count) {
-            Some(text) => {
-                let text = text.to_vec();
-                self.out(&text);
-                self.put(Reg::Ax, count as u16);
-                self.done();
-            }
-            None => self.fail(ACCESS_DENIED),
-        }
-    }
-
-    fn seek(&mut self) {
-        let handle = self.handle();
-        let delta = ((self.reg(Reg::Cx) as u32) << 16 | self.reg(Reg::Dx) as u32) as i32 as i64;
-        let method = self.al();
-        let Some(Some(file)) = self.files.get_mut(handle) else { return self.fail(BAD_HANDLE) };
-        let base = match method {
-            0 => 0,
-            1 => file.position as i64,
-            2 => file.data.len() as i64,
-            _ => return self.fail(INVALID_FUNCTION),
-        };
-        let position = (base + delta).clamp(0, file.data.len() as i64 + 0x10000) as usize;
-        file.position = position;
-        self.put(Reg::Dx, (position >> 16) as u16);
-        self.put(Reg::Ax, position as u16);
-        self.done();
     }
 
     fn ioctl(&mut self) {

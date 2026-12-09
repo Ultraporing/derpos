@@ -9,6 +9,7 @@
 //! screen, the mouse, sound, writing to files.
 
 mod bios;
+pub mod fileio;
 mod int21;
 mod keys;
 mod load;
@@ -52,6 +53,17 @@ pub trait Host {
     }
     /// The whole content of a file, if it can be read.
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>>;
+    /// Creates or replaces a file; false if that is not possible (read only volume, no space).
+    fn write_file(&mut self, _path: &str, _data: &[u8]) -> bool {
+        false
+    }
+    fn remove_file(&mut self, _path: &str) -> bool {
+        false
+    }
+    /// The entries of a directory in DOS names (8.3, upper case; names that do not fit are left out).
+    fn list_dir(&mut self, _path: &str) -> Option<Vec<fileio::Found>> {
+        None
+    }
     /// Did the user ask to stop the program (Ctrl+C)?
     fn stop(&mut self) -> bool;
     /// Switches the graphics screen (320x200) on or off; the host decides where it is shown.
@@ -65,6 +77,9 @@ pub trait Host {
 struct File {
     data: Vec<u8>,
     position: usize,
+    path: String,
+    writable: bool,
+    dirty: bool,
 }
 
 pub struct Dos<H: Host> {
@@ -85,6 +100,8 @@ pub struct Dos<H: Host> {
     timer: Timer,
     vga: Vga,
     mouse: Mouse,
+    /// What a directory search (4Eh) has left to give to 4Fh.
+    search: Vec<fileio::Found>,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -105,11 +122,13 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         timer: Timer::new(),
         vga: Vga::new(),
         mouse: Mouse::new(),
+        search: Vec::new(),
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
     dos.load(program, name, args)?;
     let result = dos.execute();
+    dos.flush_all();
     dos.leave_graphics();
     result
 }
