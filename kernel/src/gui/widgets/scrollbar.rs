@@ -166,12 +166,15 @@ impl Scrollbar {
     /// The pointer moved to row `y` of the screen while the thumb is grabbed: the new start of the view.
     pub fn drag(&self, bar: Rect, view: View, y: i32) -> Option<usize> {
         let grab = self.grab?;
-        let (_, height) = Self::thumb(bar, view);
+        let (now, height) = Self::thumb(bar, view);
         let travel = i64::from((bar.h - 2 * Self::end(bar)).max(0) - height);
         if travel <= 0 {
             return Some(view.at());
         }
         let top = i64::from(y - bar.y - Self::end(bar) - grab).clamp(0, travel);
+        if top == i64::from(now) {
+            return Some(view.at()); // the thumb has not moved a pixel: the view stays (no rounding jump)
+        }
         let limit = view.limit() as i64;
         Some(((top * limit + travel / 2) / travel) as usize)
     }
