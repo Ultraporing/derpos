@@ -67,6 +67,7 @@ pub const GROUPS: &[Group] = &[
             "DOS: unchained VGA memory keeps four planes apart",
             "DOS: a file is created, written, closed and read back",
             "DOS: an XMS driver reports the extended memory",
+            "DOS: drive A: gives a program the files of a floppy image",
             "DOS: a FAT12 floppy image without partition table mounts and its file reads",
             "DOS: EXEC starts a program and returns its exit code to the parent",
             "DOS: the rarer INT 21h functions answer (free disk space)",
