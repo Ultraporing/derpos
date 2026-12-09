@@ -20,6 +20,7 @@ mod load;
 mod misc21;
 mod mouse;
 mod opl;
+mod opl_synth;
 mod textmode;
 mod timer;
 mod vga;

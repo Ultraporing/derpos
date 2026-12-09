@@ -395,7 +395,10 @@ pub const GROUPS: &[Group] = &[
         needs: 0,
         heavy: false,
         weight: 6,
-        checks: &["DOS: the PC speaker plays a 1000 Hz tone through the audio stream (N Hz, N s)"],
+        checks: &[
+            "DOS: the PC speaker plays a 1000 Hz tone through the audio stream (N Hz, N s)",
+            "DOS: an AdLib channel plays a 1000 Hz tone through the audio stream (N Hz, N s)",
+        ],
         run: g_dos_sound,
     },
     Group {

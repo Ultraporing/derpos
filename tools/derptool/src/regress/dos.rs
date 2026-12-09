@@ -325,12 +325,17 @@ pub fn g_gui_dos(r: &mut R) {
 /// The PC speaker: PIT channel 2 at divisor 1193 (1000 Hz), port 61h on for 8 BIOS ticks (about 0.44 s), off, exit.
 const T20: &[u8] = b"\xB0\xB6\xE6\x43\xB8\xA9\x04\xE6\x42\x8A\xC4\xE6\x42\xE4\x61\x0C\x03\xE6\x61\xB4\x00\xCD\x1A\x89\xD3\x83\xC3\x08\xB4\x00\xCD\x1A\x39\xDA\x72\xF8\xE4\x61\x24\xFC\xE6\x61\xB4\x4C\xCD\x21";
 
+/// AdLib: channel 0 plays a 1000 Hz sine (modulator silent) for 8 BIOS ticks, then key off.
+const T22: &[u8] = b"\xBA\x88\x03\xB0\x01\xEE\x42\xB0\x20\xEE\x4A\xB0\x20\xEE\x42\xB0\x01\xEE\x4A\xB0\x23\xEE\x42\xB0\x21\xEE\x4A\xB0\x40\xEE\x42\xB0\x3F\xEE\x4A\xB0\x43\xEE\x42\xB0\x00\xEE\x4A\xB0\x60\xEE\x42\xB0\xF0\xEE\x4A\xB0\x63\xEE\x42\xB0\xF0\xEE\x4A\xB0\x80\xEE\x42\xB0\x07\xEE\x4A\xB0\x83\xEE\x42\xB0\x07\xEE\x4A\xB0\xC0\xEE\x42\xB0\x00\xEE\x4A\xB0\xA0\xEE\x42\xB0\x93\xEE\x4A\xB0\xB0\xEE\x42\xB0\x36\xEE\x4A\xB4\x00\xCD\x1A\x89\xD3\x83\xC3\x08\xB4\x00\xCD\x1A\x39\xDA\x72\xF8\xB0\xB0\xEE\x42\xB0\x16\xEE\x4A\xB4\x4C\xCD\x21";
+
 pub fn g_dos_sound(r: &mut R) {
     let t20 = r.work.join("t20.com");
     let _ = fs::write(&t20, T20);
     let image = r.work.join("dos-sound.img");
     let _ = fs::remove_file(&image);
-    r.tool_ok("mkdisk", &[s_(&image), format!("T20.COM={}", t20.display())]);
+    let t22 = r.work.join("t22.com");
+    let _ = fs::write(&t22, T22);
+    r.tool_ok("mkdisk", &[s_(&image), format!("T20.COM={}", t20.display()), format!("T22.COM={}", t22.display())]);
     let wav = r.work.join("out.wav");
     let _ = fs::remove_file(&wav);
     let mut extra = r.ide("dos-sound.img", false);
@@ -344,12 +349,21 @@ pub fn g_dos_sound(r: &mut R) {
         "-device",
         "hda-output,audiodev=snd0"
     ]);
-    let o = r.boot(extra, steps!["virt", "mount d0p1", "dos T20.COM"]);
+    let o = r.boot(extra.clone(), steps!["virt", "mount d0p1", "dos T20.COM"]);
     let skip = !o[0].contains("nested paging: yes");
     let m = if wav.exists() { measure_first(&wav) } else { None };
     let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
     r.check(
         &format!("DOS: the PC speaker plays a 1000 Hz tone through the audio stream{seen}"),
         skip || m.map(|m| (m.0 - 1000.0).abs() < 100.0 && m.1 > 0.3 && m.1 < 0.8).unwrap_or(false),
+    );
+    let _ = fs::remove_file(&wav);
+    let o = r.boot(extra, steps!["virt", "mount d0p1", "dos T22.COM"]);
+    let skip = !o[0].contains("nested paging: yes");
+    let m = if wav.exists() { measure_first(&wav) } else { None };
+    let seen = m.map(|m| format!(" ({:.0} Hz, {:.2} s)", m.0, m.1)).unwrap_or(String::from(" (0 Hz, 0 s)"));
+    r.check(
+        &format!("DOS: an AdLib channel plays a 1000 Hz tone through the audio stream{seen}"),
+        skip || m.map(|m| (m.0 - 1000.0).abs() < 100.0 && m.1 > 0.3 && m.1 < 0.9).unwrap_or(false),
     );
 }

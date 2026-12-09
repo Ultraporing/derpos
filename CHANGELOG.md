@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: AdLib (OPL2) tone generator (9 channels, FM) in the audio stream.
 - DOS machine: AdLib (OPL2) registers and timers, detected by games.
 - DOS machine: PC speaker through the audio stream.
 - Sound: continuous audio stream over a ring buffer (`hda::stream_start/push/stop`), `streamtone` command; base for DOS sound.

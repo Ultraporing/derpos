@@ -62,6 +62,13 @@ impl<H: Host> Dos<H> {
 
     /// Feeds the host's stream with as many frames of the speaker's wave (or silence) as fit.
     pub(super) fn audio_pump(&mut self) {
+        if self.opl.keyed && !self.audio.started && !self.audio.failed {
+            if self.host.audio_start() {
+                self.audio.started = true;
+            } else {
+                self.audio.failed = true;
+            }
+        }
         if !self.audio.started {
             return;
         }
@@ -81,6 +88,9 @@ impl<H: Host> Dos<H> {
         } else {
             self.audio.phase = 0;
         }
+        let regs = core::mem::take(&mut self.opl.regs);
+        self.opl.synth.render(&regs, &mut frames);
+        self.opl.regs = regs;
         self.host.audio_push(&frames);
     }
 
