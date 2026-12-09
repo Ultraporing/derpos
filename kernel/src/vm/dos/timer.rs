@@ -102,6 +102,13 @@ impl<H: Host> Dos<H> {
         }
     }
 
+    /// End of interrupt: the keyboard may deliver the next scan code, the lines are free again.
+    pub(super) fn pic_eoi(&mut self) {
+        self.keyboard_busy = false;
+        self.timer.in_service = false;
+        self.sb_eoi();
+    }
+
     pub(super) fn next_tick(&mut self) {
         if self.timer.due() > 0 && self.machine.inject_forced(self.timer.base) {
             self.timer.delivered += 1;
@@ -186,9 +193,7 @@ impl<H: Host> Dos<H> {
             0x20 if value & 0x18 == 0x08 => {}
             0x20 => {
                 // end of interrupt: the keyboard may deliver the next scan code
-                self.keyboard_busy = false;
-                self.timer.in_service = false;
-                self.sb_eoi();
+                self.pic_eoi();
             }
             0x21 if self.timer.icw_first => {
                 // ICW2: the vector base of the controller
