@@ -14,6 +14,7 @@ struct Shell<'a> {
     files: &'a mut Files,
     /// Drive A: (read only), if the user gave a volume.
     floppy: Option<Box<dyn FileSystem>>,
+    raw: Option<crate::part::Volume>,
     stopped: bool,
     gfx: Gfx,
     title: String,
@@ -105,6 +106,14 @@ impl Host for Shell<'_> {
         task::wait(crate::process::background_key(), 1);
     }
 
+    fn floppy_sectors(&mut self) -> u64 {
+        self.raw.as_ref().map_or(0, |v| v.sectors)
+    }
+
+    fn read_floppy(&mut self, lba: u64, out: &mut [u8]) -> bool {
+        self.raw.as_ref().is_some_and(|v| v.read(lba, out).is_ok())
+    }
+
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
         match path.strip_prefix("A:") {
             Some(rest) => self.floppy.as_mut()?.read_file(rest).ok(),
@@ -180,9 +189,13 @@ pub fn dos(args: &str, files: &mut Files) {
     let mut words = crate::pipe::words(args);
     // `dos -a <volume> program`: the volume (a floppy image or disk from lsblk) is drive A:, read only
     let mut floppy = None;
+    let mut raw = None;
     if words.first().is_some_and(|w| w == "-a") && words.len() >= 3 {
         match files.open_read_only(&words[1]) {
-            Ok(fs) => floppy = Some(fs),
+            Ok(fs) => {
+                floppy = Some(fs);
+                raw = files.volume_named(&words[1]);
+            }
             Err(e) => {
                 println!("dos: {}: {e}", words[1]);
                 script::fail();
@@ -221,6 +234,7 @@ pub fn dos(args: &str, files: &mut Files) {
         Shell {
             files,
             floppy,
+            raw,
             stopped: false,
             gfx: Gfx::default(),
             mouse: (0, 0),

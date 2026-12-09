@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: INT 13h reads sectors of drive A: (floppy geometry).
 - DOS machine: drive A: from a floppy image or volume (`dos -a <volume> program`), read only.
 - FAT12/FAT16 (read only): floppy images and old DOS disks; a disk without a partition table is one volume.
 - DOS machine: EXEC (INT 21h 4Bh) with return to the parent.

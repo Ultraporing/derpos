@@ -41,6 +41,8 @@ const T14: &[u8] = b"\xB4\x36\xB2\x00\xCD\x21\xB4\x4C\xCD\x21";
 const T15: &[u8] = b"\xB4\x4A\xBB\x00\x10\xCD\x21\x8C\x0E\x2A\x01\xB8\x00\x4B\xBA\x40\x01\xBB\x26\x01\xCD\x21\xB4\x4D\xCD\x21\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x54\x31\x2E\x43\x4F\x4D\x00";
 /// Opens A:HELLO.COM, reads one byte and exits with it.
 const T16: &[u8] = b"\xB8\x00\x3D\xBA\x20\x01\xCD\x21\x89\xC3\xB4\x3F\xB9\x01\x00\xBA\x30\x01\xCD\x21\xA0\x30\x01\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x41\x3A\x48\x45\x4C\x4C\x4F\x2E\x43\x4F\x4D\x00\x00\x00\x00\x00\x00";
+/// INT 13h: reads sector 0 of drive A: and exits with its first byte (EBh, the jump of the boot sector).
+const T17: &[u8] = b"\xB8\x01\x02\xB9\x01\x00\xBA\x00\x00\xBB\x30\x01\xCD\x13\xA0\x30\x01\xB4\x4C\xCD\x21\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 /// A 1.44 MB FAT12 floppy image without partition table, holding one file in the root directory.
@@ -103,6 +105,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t15, T15);
     let t16 = r.work.join("t16.com");
     let _ = fs::write(&t16, T16);
+    let t17 = r.work.join("t17.com");
+    let _ = fs::write(&t17, T17);
     let t8 = r.work.join("t8.com");
     let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
@@ -126,6 +130,7 @@ pub fn g_dos(r: &mut R) {
             format!("T14.COM={}", t14.display()),
             format!("T15.COM={}", t15.display()),
             format!("T16.COM={}", t16.display()),
+            format!("T17.COM={}", t17.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -166,7 +171,8 @@ pub fn g_dos(r: &mut R) {
             "mount d1p1",
             "cat HELLO.COM",
             "mount d0p1",
-            "dos -a d1p1 T16.COM"
+            "dos -a d1p1 T16.COM",
+            "dos -a d1p1 T17.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -207,6 +213,7 @@ pub fn g_dos(r: &mut R) {
         "DOS: drive A: gives a program the files of a floppy image",
         o[22].contains(&format!("exit code {}", T1[0])),
     );
+    r.check("DOS: INT 13h reads sectors of the floppy (boot sector jump)", o[23].contains("exit code 235"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 
