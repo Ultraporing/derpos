@@ -30,6 +30,31 @@ fn hex(text: &str) -> R<Vec<u8>> {
     (0..text.len() / 2).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())).collect()
 }
 
+/// The `alias=` strings of the `.modinfo` section of a module (ELF64): the devices it serves.
+fn aliases(file: &[u8]) -> Vec<String> {
+    let le =
+        |at: usize, n: usize| file.get(at..at + n).map(|b| b.iter().rev().fold(0usize, |v, &x| v << 8 | x as usize));
+    let section = |i: usize| -> Option<(usize, usize, usize)> {
+        let at = le(0x28, 8)? + i * le(0x3A, 2)?;
+        Some((le(at, 4)?, le(at + 0x18, 8)?, le(at + 0x20, 8)?))
+    };
+    let (Some(count), Some(names)) = (le(0x3C, 2), le(0x3E, 2)) else { return Vec::new() };
+    let Some((_, names_at, names_size)) = section(names) else { return Vec::new() };
+    let mut out = Vec::new();
+    for i in 0..count {
+        let Some((name, at, size)) = section(i) else { continue };
+        let label = file.get(names_at + name..names_at + names_size).unwrap_or(&[]);
+        if label.starts_with(b".modinfo\0") {
+            for entry in file.get(at..at + size).unwrap_or(&[]).split(|&b| b == 0) {
+                if let Some(alias) = entry.strip_prefix(b"alias=") {
+                    out.push(String::from_utf8_lossy(alias).into_owned());
+                }
+            }
+        }
+    }
+    out
+}
+
 fn keygen(dir: &Path) -> R<()> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let key = dir.join("driver.key");
@@ -61,6 +86,10 @@ fn sign(key: &Path, modules: &Path, out: &Path, serial: u64) -> R<()> {
         let digest = line.split_whitespace().next().ok_or("no digest")?;
         let size = fs::metadata(&from).map_err(|e| e.to_string())?.len();
         manifest += &format!("module {name} {size} {digest}\n");
+        let file = fs::read(&from).map_err(|e| e.to_string())?;
+        for alias in aliases(&file) {
+            manifest += &format!("alias {name} {alias}\n");
+        }
         fs::copy(&from, out.join(name)).map_err(|e| e.to_string())?;
     }
     let (text, signature) = (out.join("manifest.txt"), out.join("manifest.sig"));

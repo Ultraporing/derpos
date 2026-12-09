@@ -41,6 +41,22 @@ impl Function {
     pub fn class(self) -> u32 {
         self.read(8) >> 8
     }
+
+    /// The name modules list in their device tables, as Linux writes it:
+    /// `pci:v00008086d0000100Esv00001AF4sd00001100bc02sc00i00`.
+    pub fn modalias(self) -> alloc::string::String {
+        let (id, sub, class) = (self.read(0), self.read(0x2C), self.class());
+        alloc::format!(
+            "pci:v{:08X}d{:08X}sv{:08X}sd{:08X}bc{:02X}sc{:02X}i{:02X}",
+            id & 0xFFFF,
+            id >> 16,
+            sub & 0xFFFF,
+            sub >> 16,
+            class >> 16,
+            class >> 8 & 0xFF,
+            class & 0xFF
+        )
+    }
 }
 
 impl Function {

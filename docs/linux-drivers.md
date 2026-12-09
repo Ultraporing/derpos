@@ -63,7 +63,11 @@ owner's key signed (next section), are loaded.
 PKCS#1 v1.5 over SHA-256 of the manifest) lie on the boot volume next to the modules. At the start of the network
 driver the kernel (`lx/disk.rs`) loads a module only if the signature verifies against the public key built into the
 image, the serial is not below the kernel's minimum (raising `DERP_DRIVER_MIN_SERIAL` revokes older sets), the
-name is a plain `name.ko`, and size and hash of the file match. Without a key in the image nothing is loaded from disk.
+name is a plain `name.ko`, and size and hash of the file match. The manifest also carries the device names each
+module serves (`alias <module> <pattern>`, taken from the module's `MODULE_DEVICE_TABLE` by `derptool drivers
+sign`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`); a module is loaded only if a pattern fits a PCI function in
+the machine (`pci::Function::modalias`), so code for hardware that is not there does not run. USB device names
+(`usb:v...p...`) come with USB drivers. Without a key in the image nothing is loaded from disk.
 
     derptool drivers keygen <dir>                         # once; driver.key stays offline, driver-key.bin is public
     derptool drivers sign <driver.key> <modules> <out> N  # N: the serial, raised with every set
@@ -81,9 +85,8 @@ unsigned ever runs, and in stages that each work alone:
 
 1. **Modules from disk** (done, see above): ET_REL modules from `/drivers/` of the boot volume, loaded only if
    their SHA-256 is in a manifest whose signature verifies against the key built into the kernel.
-2. **Matching.** `derptool lxbuild` writes an index from each module's `MODULE_DEVICE_TABLE` (PCI vendor/device,
-   USB class/ID): device ID to module. At start, and on hot plug, every PCI function and USB device without a
-   driver is looked up in the index.
+2. **Matching** (PCI done): the manifest is the index, device name patterns per module; USB names and a look-up on
+   hot plug come with USB drivers.
 3. **Fetching.** Modules are built from Linux 6.18 LTS by the CI (free runners) or by the owner, signed offline with
    the owner's key (the same way the EFI image is signed), and published as release files. The kernel's own HTTPS
    client fetches the signed manifest, compares versions with `drivers/`, downloads what is missing or newer into a

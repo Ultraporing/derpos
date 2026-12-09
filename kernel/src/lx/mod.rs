@@ -6,6 +6,11 @@ mod disk;
 mod exports;
 mod load;
 pub mod net;
+
+/// `selftest`: the matching of device names.
+pub fn selftest() -> bool {
+    disk::selftest()
+}
 pub mod warn;
 
 use crate::sync::Mutex;

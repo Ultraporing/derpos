@@ -126,6 +126,9 @@ jobs:
           "$DT" bootstick "$RUNNER_TEMP/signed.img" "$efi" - - drivers="$GITHUB_WORKSPACE/stage-drivers"
           "$DT" drive --work "$RUNNER_TEMP/signed" --disk "$RUNNER_TEMP/signed.img" --boot-disk --net --nic e1000e \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
+          # a card the set has no driver for: none of its modules is loaded, DerpOS's own driver takes it
+          "$DT" drive --work "$RUNNER_TEMP/unmatched" --disk "$RUNNER_TEMP/signed.img" --boot-disk --net --nic virtio-net \
+            'cmd:net' 'expect:virtio-net' 'expect:(DHCP)'
           # the same set with the serial changed after signing: the signature no longer fits, nothing is loaded
           cp -r "$GITHUB_WORKSPACE/stage-drivers" "$RUNNER_TEMP/tampered"
           sed -i 's/^serial 1$/serial 2/' "$RUNNER_TEMP/tampered/manifest.txt"

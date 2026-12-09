@@ -116,6 +116,8 @@ fn selftest() {
     results.push(("login: store, rights, backoff", crate::session::selftest()));
     results.push(("usb: report descriptor of a tablet", crate::usb::hid::selftest()));
     results.push(("display: the file of the resolution", crate::resolution::selftest()));
+    #[cfg(feature = "linux-drivers")]
+    results.push(("drivers: matching of device names", crate::lx::selftest()));
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push(("web: redirects keep encryption", crate::web::selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
