@@ -45,6 +45,7 @@ mod qemu;
 mod scenario;
 mod sha;
 mod sound;
+mod textedit;
 mod web;
 
 use std::collections::BTreeSet;
@@ -85,6 +86,7 @@ use qemu::*;
 use scenario::*;
 use sha::*;
 use sound::*;
+use textedit::*;
 use util::*;
 use web::*;
 

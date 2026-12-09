@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Desktop explorer: right-click context menu (Run/Open, Edit, Rename, Delete with confirmation, Properties; New file, New folder on empty space), changing entries greyed on read-only volumes with a confirmed "Remount read-write..." (#58).
+- Text mode: `edit <file>` (nano-like editor: cursor keys, Ctrl+S/O/W/G/X, 1 MiB limit, read-only volumes never written, non-text files view only), `less` and `more` (pager, also at the end of a pipe); not usable in desktop terminals, see `docs/edit.md` (#60).
 - Desktop text editor: Save and Save As always visible, read-only volumes reported in the status line with a confirmed Remount button, question about unsaved changes on close, new start menu entry "Text editor" for an empty text (#59). `derptool drive` got the step `rclick`.
 - Autostart scripts (#53): `boot.ds` after the start, `terminal.ds` for every terminal, `gui.ds` when the desktop starts, read from the boot partition only (64 KiB cap, step limit `Autostart.Limit`, off with `Autostart.Enabled = no`); see `docs/autostart.md`.
 - USB storage: optical drives (2048 byte blocks, read only) and USB floppy drives (UFI, 12 byte command blocks).

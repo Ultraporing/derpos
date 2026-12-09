@@ -399,6 +399,29 @@ pub fn rows() -> usize {
     CONSOLE.lock().height / 16
 }
 
+/// Text columns of the screen.
+pub fn cols() -> usize {
+    CONSOLE.lock().width / 8
+}
+
+/// Moves the cursor to a cell for a full-screen program (`edit`, `less`): the underline is drawn over what is
+/// there. The cell the cursor leaves must be an empty one (the program draws a whole screen first).
+pub fn goto(col: usize, row: usize) {
+    let mut c = CONSOLE.lock();
+    if c.fb.is_null() || c.shadow.is_empty() || c.capture.is_some() {
+        return;
+    }
+    c.blank(false);
+    c.cx = col.min((c.width / 8).saturating_sub(1));
+    c.cy = row.min((c.height / 16).saturating_sub(1));
+    let (fg, x0, y0) = (c.pixel(c.fg), c.cx * 8, c.cy * 16);
+    for y in 14..16 {
+        for x in 0..8 {
+            c.set(x0 + x, y0 + y, fg);
+        }
+    }
+}
+
 /// No particular terminal.
 pub const NO_TERMINAL: u8 = 255;
 /// In the captured text, a character from here on says: what follows is for terminal `c - TAG_BASE`.
