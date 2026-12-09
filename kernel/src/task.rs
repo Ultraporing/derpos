@@ -38,6 +38,8 @@ struct Thread {
     user: Option<Box<User>>,
     key: usize, // what it sleeps for (see `wait`); 0: only the time
     priority: mlfq::Priority,
+    /// Timer ticks this thread was running when they came (its CPU time in units of 10 ms).
+    ticks: u64,
 }
 
 /// What a user mode thread has in addition.
@@ -179,6 +181,7 @@ fn thread(state: State, running: bool, pin: Option<usize>, idle: bool) -> Thread
         user: None,
         key: 0,
         priority: Default::default(),
+        ticks: 0,
     }
 }
 
@@ -296,6 +299,7 @@ pub fn charge() {
         let cpu = this_cpu(&s);
         let current = s.current[cpu];
         s.threads[current].priority.charge();
+        s.threads[current].ticks += 1;
     }
 }
 
@@ -571,6 +575,35 @@ pub fn cpus() -> Vec<(u32, u64)> {
     let s = SCHEDULER.lock();
     list.extend((0..s.cpus).map(|i| (s.apic_ids[i], s.switches[i])));
     list
+}
+
+/// One line per thread: number, state, priority level, CPU time in ticks, pinned CPU.
+pub fn thread_list() -> Vec<alloc::string::String> {
+    let s = SCHEDULER.lock();
+    s.threads
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.state != State::Done)
+        .map(|(i, t)| {
+            let state = match t.state {
+                State::Ready if t.on_cpu.load(Ordering::Relaxed) != 0 => "running",
+                State::Ready => "ready",
+                State::Sleeping(u64::MAX) => "claimed",
+                State::Sleeping(_) if t.key != 0 => "waiting",
+                State::Sleeping(_) => "sleeping",
+                State::Done => "done",
+            };
+            let kind = if t.idle {
+                " idle"
+            } else if t.user.is_some() {
+                " user"
+            } else {
+                ""
+            };
+            let pin = t.pin.map_or(alloc::string::String::new(), |p| alloc::format!(" cpu{p}"));
+            alloc::format!("thread {i}: {state}{kind}{pin}, level {}, {} ms CPU", t.priority.level(), t.ticks * 10)
+        })
+        .collect()
 }
 
 /// Index of the CPU running the caller (it may move right afterwards).

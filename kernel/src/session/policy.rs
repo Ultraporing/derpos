@@ -17,6 +17,7 @@ const OPEN: &[&str] = &[
     "security",
     "secureboot",
     "cpus",
+    "threads",
     "mem",
     "memtest",
     "memmap",
