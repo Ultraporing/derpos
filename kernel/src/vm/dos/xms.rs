@@ -75,6 +75,20 @@ impl Xms {
         Some(self.next)
     }
 
+    /// A block for the DPMI host: (handle, linear address). Rounded up to whole KiB.
+    pub(super) fn take(&mut self, bytes: usize) -> Option<(u16, usize)> {
+        let handle = self.allocate(bytes.div_ceil(1024).max(1))?;
+        Some((handle, self.blocks[self.find(handle)?].base))
+    }
+
+    pub(super) fn release(&mut self, handle: u16) {
+        self.blocks.retain(|b| b.handle != handle);
+    }
+
+    pub(super) fn free_bytes(&self) -> usize {
+        self.largest() * 1024
+    }
+
     fn find(&self, handle: u16) -> Option<usize> {
         self.blocks.iter().position(|b| b.handle == handle)
     }
@@ -107,6 +121,7 @@ impl<H: Host> Dos<H> {
     pub(super) fn multiplex(&mut self) {
         match self.reg(Reg::Ax) {
             0x4300 => self.set_al(0x80),
+            0x1687 => self.dpmi_detect(),
             // MSCDEX: the number of CD-ROM drives and the first one (D: is 3), a drive check, the version
             0x1500 => {
                 let has = self.host.has_cd();
@@ -268,7 +283,7 @@ impl<H: Host> Dos<H> {
 
     fn xms_move(&mut self) {
         let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Si));
-        let Some(raw) = self.guest(segment, offset, 16).map(|r| r.to_vec()) else { return self.xms_fail(BAD_LENGTH) };
+        let Some(raw) = self.client(segment, offset, 16).map(|r| r.to_vec()) else { return self.xms_fail(BAD_LENGTH) };
         let length = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
         let source_handle = u16::from_le_bytes([raw[4], raw[5]]);
         let source_offset = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]);
@@ -299,7 +314,7 @@ impl<H: Host> Dos<H> {
     /// INT 15h AH=87h: copy CX words between linear addresses given by the descriptors at ES:SI + 10h and + 18h.
     pub(super) fn move_extended(&mut self) {
         let (segment, offset, words) = (self.reg(Reg::Es), self.reg(Reg::Si), self.reg(Reg::Cx) as usize);
-        let Some(table) = self.guest(segment, offset, 0x30).map(|t| t.to_vec()) else {
+        let Some(table) = self.client(segment, offset, 0x30).map(|t| t.to_vec()) else {
             self.set_ah(2);
             return self.carry(true);
         };

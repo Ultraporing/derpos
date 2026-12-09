@@ -11,6 +11,8 @@
 mod audio;
 mod bios;
 mod disk;
+mod dpmi;
+mod dpmi31;
 mod ems;
 mod exec;
 pub mod fileio;
@@ -99,6 +101,10 @@ pub trait Host {
     }
     fn audio_push(&mut self, _frames: &[i16]) {}
     fn audio_stop(&mut self) {}
+    /// Offer the DPMI host (INT 2Fh AX=1687h) to protected mode programs.
+    fn dpmi(&mut self) -> bool {
+        false
+    }
     /// Is there a CD-ROM (drive D:)?
     fn has_cd(&mut self) -> bool {
         false
@@ -157,6 +163,7 @@ pub struct Dos<H: Host> {
     xms: Xms,
     text: Text,
     ems: Ems,
+    dpmi: dpmi::Dpmi,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -188,11 +195,15 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         xms: Xms::default(),
         text: Text::default(),
         ems: Ems::default(),
+        dpmi: dpmi::Dpmi::default(),
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
     dos.init_text();
     dos.install_ems();
+    if dos.host.dpmi() {
+        dos.dpmi_install();
+    }
     dos.load(program, name, args)?;
     let result = dos.execute();
     dos.flush_all();
@@ -210,6 +221,8 @@ impl<H: Host> Dos<H> {
             match self.machine.run() {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
                 Exit::Call { cs: BIOS, ip } if ip == xms::ENTRY + 5 => self.xms_call(),
+                Exit::Call { cs: BIOS, ip } if ip == dpmi::SWITCH => self.dpmi_switch(),
+                Exit::Call { ip, .. } if self.dpmi.active && self.machine.protected() => self.pm_call(ip),
                 Exit::Call { cs: ems::SEGMENT, ip: 0 } => self.ems_service(),
                 Exit::Interrupted => {
                     if self.host.stop() {
@@ -291,6 +304,17 @@ impl<H: Host> Dos<H> {
 
     /// A flag of the interrupt's caller: the `iret` of the stub restores it from the stack.
     fn flag(&mut self, mask: u16, on: bool) {
+        if self.dpmi.active && self.machine.protected() {
+            // protected mode: the stub's gate pushed EIP, CS and EFLAGS as dwords
+            let (ss, esp) = (self.machine.descriptor(2).3 as usize, self.machine.esp() as usize);
+            let at = ss.wrapping_add(esp).wrapping_add(8);
+            if let Some(word) = self.machine.memory.ram().get_mut(at..at.wrapping_add(2)) {
+                let flags = u16::from_le_bytes([word[0], word[1]]);
+                let flags = if on { flags | mask } else { flags & !mask };
+                word.copy_from_slice(&flags.to_le_bytes());
+            }
+            return;
+        }
         let (ss, sp) = (self.reg(Reg::Ss), self.reg(Reg::Sp));
         if let Some(word) = self.guest(ss, sp.wrapping_add(4), 2) {
             let flags = u16::from_le_bytes([word[0], word[1]]);

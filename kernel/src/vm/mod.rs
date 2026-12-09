@@ -164,6 +164,95 @@ impl Machine {
         self.control.protected()
     }
 
+    // ---- protected mode (the DPMI host) ----
+
+    pub fn descriptor(&self, index: usize) -> (u16, u16, u32, u64) {
+        self.control.descriptor(index)
+    }
+
+    pub fn set_descriptor(&mut self, index: usize, selector: u16, attributes: u16, limit: u32, base: u64) {
+        self.control.set_descriptor(index, selector, attributes, limit, base);
+    }
+
+    pub fn set_protected(&mut self, on: bool) {
+        let cr0 = self.control.cr0();
+        self.control.set_cr0(if on { cr0 | 1 } else { cr0 & !1 });
+        self.control.set_cpl(0);
+    }
+
+    /// The 32 bit instruction pointer, stack pointer, flags and accumulator.
+    pub fn eip(&self) -> u32 {
+        self.control.rip_full() as u32
+    }
+
+    pub fn set_eip(&mut self, value: u32) {
+        self.control.set_instruction(value as u64);
+    }
+
+    pub fn esp(&self) -> u32 {
+        self.control.rsp_full() as u32
+    }
+
+    pub fn set_esp(&mut self, value: u32) {
+        self.control.set_rsp_full(value as u64);
+    }
+
+    pub fn eflags(&self) -> u32 {
+        self.control.eflags()
+    }
+
+    pub fn set_eflags(&mut self, value: u32) {
+        self.control.set_eflags(value);
+    }
+
+    pub fn eax(&self) -> u32 {
+        self.control.eax_full()
+    }
+
+    pub fn set_eax(&mut self, value: u32) {
+        self.control.set_eax(value);
+    }
+
+    pub fn ebx(&self) -> u32 {
+        self.registers.rbx as u32
+    }
+
+    pub fn ecx(&self) -> u32 {
+        self.registers.rcx as u32
+    }
+
+    pub fn edx(&self) -> u32 {
+        self.registers.rdx as u32
+    }
+
+    pub fn esi(&self) -> u32 {
+        self.registers.rsi as u32
+    }
+
+    pub fn edi(&self) -> u32 {
+        self.registers.rdi as u32
+    }
+
+    pub fn set_ebx(&mut self, v: u32) {
+        self.registers.rbx = v as u64;
+    }
+
+    pub fn set_ecx(&mut self, v: u32) {
+        self.registers.rcx = v as u64;
+    }
+
+    pub fn set_edx(&mut self, v: u32) {
+        self.registers.rdx = v as u64;
+    }
+
+    pub fn set_esi(&mut self, v: u32) {
+        self.registers.rsi = v as u64;
+    }
+
+    pub fn set_edi(&mut self, v: u32) {
+        self.registers.rdi = v as u64;
+    }
+
     fn cpuid(&mut self) {
         let r = &mut self.registers;
         let (a, b, c, d) = match self.control.eax() {

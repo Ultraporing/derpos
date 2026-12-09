@@ -202,7 +202,7 @@ impl<H: Host> Dos<H> {
                     .filter(|&h| self.ems.is_open(h))
                     .map(|h| (h, self.ems.pages_of(h) as u16))
                     .collect();
-                if let Some(out) = self.guest(segment, offset, list.len() * 4) {
+                if let Some(out) = self.client(segment, offset, list.len() * 4) {
                     for (i, (h, p)) in list.iter().enumerate() {
                         out[i * 4..i * 4 + 2].copy_from_slice(&h.to_le_bytes());
                         out[i * 4 + 2..i * 4 + 4].copy_from_slice(&p.to_le_bytes());
@@ -215,7 +215,7 @@ impl<H: Host> Dos<H> {
                 0 | 2 => {
                     let (segment, offset) = (self.reg(Reg::Es), self.reg(Reg::Di));
                     let state = self.ems.mapped.map(|m| m.unwrap_or((0, 0xFFFF)));
-                    if let Some(out) = self.guest(segment, offset, 16) {
+                    if let Some(out) = self.client(segment, offset, 16) {
                         for (i, (h, l)) in state.iter().enumerate() {
                             out[i * 4..i * 4 + 2].copy_from_slice(&h.to_le_bytes());
                             out[i * 4 + 2..i * 4 + 4].copy_from_slice(&l.to_le_bytes());
@@ -225,7 +225,7 @@ impl<H: Host> Dos<H> {
                 }
                 1 => {
                     let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Si));
-                    if let Some(raw) = self.guest(segment, offset, 16).map(|r| r.to_vec()) {
+                    if let Some(raw) = self.client(segment, offset, 16).map(|r| r.to_vec()) {
                         for slot in 0..4 {
                             let h = u16::from_le_bytes([raw[slot * 4], raw[slot * 4 + 1]]);
                             let l = u16::from_le_bytes([raw[slot * 4 + 2], raw[slot * 4 + 3]]);
@@ -244,7 +244,7 @@ impl<H: Host> Dos<H> {
                 // the physical page addresses: four entries of (segment, page number)
                 0 => {
                     let (segment, offset) = (self.reg(Reg::Es), self.reg(Reg::Di));
-                    if let Some(out) = self.guest(segment, offset, 16) {
+                    if let Some(out) = self.client(segment, offset, 16) {
                         for slot in 0..4u16 {
                             out[slot as usize * 4..slot as usize * 4 + 2]
                                 .copy_from_slice(&(FRAME + slot * 0x400).to_le_bytes());

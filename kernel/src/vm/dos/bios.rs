@@ -164,7 +164,7 @@ impl<H: Host> Dos<H> {
             0x13 => {
                 let (segment, offset, length) =
                     (self.reg(Reg::Es), self.reg(Reg::Bp), self.reg(Reg::Cx).min(4096) as usize);
-                if let Some(text) = self.guest(segment, offset, length) {
+                if let Some(text) = self.client(segment, offset, length) {
                     let text = text.to_vec();
                     self.out(&text);
                 }

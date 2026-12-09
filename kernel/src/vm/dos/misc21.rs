@@ -131,7 +131,7 @@ impl<H: Host> Dos<H> {
             return self.fail(2);
         }
         let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
-        if let Some(info) = self.guest(segment, offset, 34) {
+        if let Some(info) = self.client(segment, offset, 34) {
             info.fill(0);
             info[2] = b'$';
             info[7] = b',';

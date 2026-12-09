@@ -88,7 +88,7 @@ impl<H: Host> Dos<H> {
                 };
                 let echo: &[u8] = if c == b'\r' { b"\r\n" } else { &[c] };
                 self.out(echo);
-                if let Some(slot) = self.guest(segment, offset.wrapping_add(got as u16), 1) {
+                if let Some(slot) = self.client(segment, offset.wrapping_add(got as u16), 1) {
                     slot[0] = c;
                 }
                 got += 1;
@@ -102,7 +102,7 @@ impl<H: Host> Dos<H> {
         let Some(Some(file)) = self.files.get_mut(handle) else { return self.fail(BAD_HANDLE) };
         let n = count.min(file.data.len() - file.position.min(file.data.len()));
         let chunk = file.data[file.position..file.position + n].to_vec();
-        match self.guest(segment, offset, n) {
+        match self.client(segment, offset, n) {
             Some(target) => {
                 target.copy_from_slice(&chunk);
                 if let Some(Some(file)) = self.files.get_mut(handle) {
@@ -118,7 +118,7 @@ impl<H: Host> Dos<H> {
     pub(super) fn write(&mut self) {
         let (handle, count) = (self.handle(), self.reg(Reg::Cx) as usize);
         let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
-        let Some(text) = self.guest(segment, offset, count).map(|t| t.to_vec()) else {
+        let Some(text) = self.client(segment, offset, count).map(|t| t.to_vec()) else {
             return self.fail(ACCESS_DENIED);
         };
         if handle == 1 || handle == 2 {
@@ -192,7 +192,7 @@ impl<H: Host> Dos<H> {
         }
         let found = self.search.remove(0);
         let (segment, offset) = self.dta;
-        if let Some(dta) = self.guest(segment, offset, 43) {
+        if let Some(dta) = self.client(segment, offset, 43) {
             dta[0x15] = if found.directory { 0x10 } else { 0x20 };
             dta[0x16..0x1A].copy_from_slice(&[0, 0, 0x21, 0]); // 00:00:00 on 1980-01-01
             dta[0x1A..0x1E].copy_from_slice(&found.size.to_le_bytes());

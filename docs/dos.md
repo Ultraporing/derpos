@@ -52,6 +52,7 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   (Pro/16), no ADPCM yet.
 - Interrupt controller: mask registers (21h, A1h), the in-service register (read after OCW3) for the timer, keyboard and
   Sound Blaster lines, end-of-interrupt, and the vector base set by ICW1-4 (extenders move it off 8-15).
+- DPMI 0.9 host, stage 1 (`dos -p <program>`; off by default because DOS extenders such as DOS/4GW then take it instead of their own switching): INT 2Fh 1687h, the switch entry, host-owned GDT/IDT/LDT, INT 31h descriptors (0000-000C), real-mode vectors, protected-mode vectors, version, memory (0500-0502) from the XMS pool; INT 21h and the other BIOS/DOS services work from protected mode. Not yet: exceptions to the program, real-mode calls (0300-0302), real-mode callbacks, DOS memory (0100-0102), hardware interrupt reflection.
 - EXEC (4Bh, load and execute): the parent's registers, PSP, transfer area and memory blocks are kept, the child
   gets the largest free block (the parent must shrink its own with 4Ah first, as on DOS), 4Dh returns the exit code.
 - EMS 4.0 (INT 67h, device name EMMXXXX0): 8 MiB in pages of 16 KiB, a window of four pages at E000:0000 (a mapping

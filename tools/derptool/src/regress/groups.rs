@@ -68,6 +68,7 @@ pub const GROUPS: &[Group] = &[
             "DOS: a file is created, written, closed and read back",
             "DOS: an XMS driver reports the extended memory",
             "DOS: a Sound Blaster DMA block ends with its interrupt",
+            "DOS: the DPMI host switches a program to protected mode, serves INT 21h and INT 31h",
             "DOS: an AdLib card is detected through its timer",
             "DOS: drive D: and MSCDEX give a program the files of a CD image",
             "ISO 9660: an image without partition table mounts and its file reads",

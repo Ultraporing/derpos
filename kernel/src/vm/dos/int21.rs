@@ -30,10 +30,10 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn path_at(&mut self, segment: u16, offset: u16) -> Option<String> {
-        self.guest(segment, offset, 1)?;
+        self.client(segment, offset, 1)?;
         let mut text = Vec::new();
         for i in 0..128u16 {
-            let byte = *self.guest(segment, offset.wrapping_add(i), 1)?.first()?;
+            let byte = *self.client(segment, offset.wrapping_add(i), 1)?.first()?;
             if byte == 0 {
                 let name = String::from_utf8_lossy(&text).replace('\\', "/");
                 // the drive: A: and B: are the floppy, any other letter is the program's own volume
@@ -93,7 +93,7 @@ impl<H: Host> Dos<H> {
                 let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
                 let mut text = Vec::new();
                 for i in 0..0x8000u16 {
-                    match self.guest(segment, offset.wrapping_add(i), 1).and_then(|b| b.first().copied()) {
+                    match self.client(segment, offset.wrapping_add(i), 1).and_then(|b| b.first().copied()) {
                         Some(b'$') | None => break,
                         Some(byte) => text.push(byte),
                     }
@@ -175,7 +175,7 @@ impl<H: Host> Dos<H> {
             0x47 => {
                 let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Si));
                 let cwd = self.cwd.replace('/', "\\");
-                if let Some(slot) = self.guest(segment, offset, cwd.len() + 1) {
+                if let Some(slot) = self.client(segment, offset, cwd.len() + 1) {
                     slot[..cwd.len()].copy_from_slice(cwd.as_bytes());
                     slot[cwd.len()] = 0;
                 }
@@ -198,7 +198,7 @@ impl<H: Host> Dos<H> {
 
     fn buffered_input(&mut self) {
         let (segment, offset) = (self.reg(Reg::Ds), self.reg(Reg::Dx));
-        let Some(&capacity) = self.guest(segment, offset, 1).and_then(|b| b.first()) else { return };
+        let Some(&capacity) = self.client(segment, offset, 1).and_then(|b| b.first()) else { return };
         let mut line = Vec::new();
         loop {
             let Some((c, _)) = self.read_key(true) else {
@@ -221,7 +221,7 @@ impl<H: Host> Dos<H> {
                 _ => {}
             }
         }
-        if let Some(buffer) = self.guest(segment, offset, 3 + line.len()) {
+        if let Some(buffer) = self.client(segment, offset, 3 + line.len()) {
             buffer[1] = line.len() as u8;
             buffer[2..2 + line.len()].copy_from_slice(&line);
             buffer[2 + line.len()] = b'\r';

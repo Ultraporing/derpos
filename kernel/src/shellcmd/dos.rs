@@ -18,6 +18,8 @@ struct Shell<'a> {
     /// Drive D: (a CD or its image), read only.
     cd: Option<Box<dyn FileSystem>>,
     stopped: bool,
+    /// Offer the DPMI host (`-p`).
+    dpmi: bool,
     gfx: Gfx,
     title: String,
     /// The mouse of the text console since the last look, and the buttons held.
@@ -125,6 +127,10 @@ impl Host for Shell<'_> {
         crate::hda::stream_stop();
     }
 
+    fn dpmi(&mut self) -> bool {
+        self.dpmi
+    }
+
     fn has_cd(&mut self) -> bool {
         self.cd.is_some()
     }
@@ -221,6 +227,11 @@ pub fn dos(args: &str, files: &mut Files) {
     let mut floppy = None;
     let mut raw = None;
     let mut cd = None;
+    let mut dpmi = false;
+    if words.first().is_some_and(|w| w == "-p") {
+        dpmi = true;
+        words.remove(0);
+    }
     // `-d <volume>`: a CD or its image is drive D:
     while words.len() >= 3 && (words[0] == "-a" || words[0] == "-d") {
         match files.open_read_only(&words[1]) {
@@ -238,7 +249,7 @@ pub fn dos(args: &str, files: &mut Files) {
         words.drain(..2);
     }
     let Some(program) = words.first() else {
-        println!("usage: dos [-a <floppy>] [-d <cd>] <program.com|program.exe> [arguments]");
+        println!("usage: dos [-p] [-a <floppy>] [-d <cd>] <program.com|program.exe> [arguments]");
         script::fail();
         return;
     };
@@ -270,6 +281,7 @@ pub fn dos(args: &str, files: &mut Files) {
             raw,
             cd,
             stopped: false,
+            dpmi,
             gfx: Gfx::default(),
             mouse: (0, 0),
             buttons: 0,

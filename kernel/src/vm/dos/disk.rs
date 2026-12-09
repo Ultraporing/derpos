@@ -66,7 +66,7 @@ impl<H: Host> Dos<H> {
                     return self.disk_status(NOT_READY);
                 }
                 let (es, bx) = (self.reg(Reg::Es), self.reg(Reg::Bx));
-                match self.guest(es, bx, data.len()) {
+                match self.client(es, bx, data.len()) {
                     Some(target) => {
                         target.copy_from_slice(&data);
                         self.disk_status(OK);

@@ -341,7 +341,7 @@ impl<H: Host> Dos<H> {
             0x1012 | 0x1017 => {
                 let (first, count) = (bx as usize & 0xFF, (cx as usize).min(256));
                 let (segment, offset) = (self.reg(crate::vm::Reg::Es), dx);
-                let Some(table) = self.guest(segment, offset, count * 3).map(|t| t.to_vec()) else { return true };
+                let Some(table) = self.client(segment, offset, count * 3).map(|t| t.to_vec()) else { return true };
                 if ax == 0x1012 {
                     for i in 0..count {
                         self.vga.palette[(first + i) & 0xFF] =
@@ -350,7 +350,7 @@ impl<H: Host> Dos<H> {
                 } else {
                     let out: alloc::vec::Vec<u8> =
                         (0..count).flat_map(|i| self.vga.palette[(first + i) & 0xFF]).collect();
-                    if let Some(target) = self.guest(segment, offset, out.len()) {
+                    if let Some(target) = self.client(segment, offset, out.len()) {
                         target.copy_from_slice(&out);
                     }
                 }

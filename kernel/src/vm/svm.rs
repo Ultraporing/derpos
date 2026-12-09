@@ -240,6 +240,61 @@ impl Control {
         true
     }
 
+    // ---- protected mode (the DPMI host) ----
+
+    /// Segment register `index` as the guest's CPU holds it: (selector, attributes, limit, base).
+    pub fn descriptor(&self, index: usize) -> (u16, u16, u32, u64) {
+        let at = SEGMENTS + index * 16;
+        (self.vmcb.read(at), self.vmcb.read(at + 2), self.vmcb.read(at + 4), self.vmcb.read(at + 8))
+    }
+
+    /// Sets a segment register (0 ES, 1 CS, 2 SS, 3 DS, 4 FS, 5 GS) or a table register (6 GDTR, 7 LDTR, 8 IDTR,
+    /// 9 TR) with all of its cached parts.
+    pub fn set_descriptor(&mut self, index: usize, selector: u16, attributes: u16, limit: u32, base: u64) {
+        let at = SEGMENTS + index * 16;
+        self.vmcb.write(at, selector);
+        self.vmcb.write(at + 2, attributes);
+        self.vmcb.write(at + 4, limit);
+        self.vmcb.write(at + 8, base);
+    }
+
+    pub fn cr0(&self) -> u64 {
+        self.vmcb.read(CR0)
+    }
+
+    pub fn set_cr0(&mut self, value: u64) {
+        self.vmcb.write(CR0, value);
+    }
+
+    /// The privilege level the guest runs at (the host keeps its DPMI clients at 0).
+    pub fn set_cpl(&mut self, level: u8) {
+        self.vmcb.write(0x4CB, level);
+    }
+
+    pub fn rip_full(&self) -> u64 {
+        self.vmcb.read(RIP)
+    }
+
+    pub fn rsp_full(&self) -> u64 {
+        self.vmcb.read(RSP)
+    }
+
+    pub fn set_rsp_full(&mut self, value: u64) {
+        self.vmcb.write(RSP, value);
+    }
+
+    pub fn eflags(&self) -> u32 {
+        self.vmcb.read::<u64>(RFLAGS) as u32
+    }
+
+    pub fn set_eflags(&mut self, value: u32) {
+        self.vmcb.write(RFLAGS, value as u64 | 2);
+    }
+
+    pub fn eax_full(&self) -> u32 {
+        self.vmcb.read::<u64>(RAX) as u32
+    }
+
     pub fn rip(&self) -> u16 {
         self.vmcb.read::<u64>(RIP) as u16
     }
