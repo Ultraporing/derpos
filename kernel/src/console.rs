@@ -394,6 +394,11 @@ pub fn take_capture() -> Vec<char> {
     c.capture.as_mut().map(core::mem::take).unwrap_or_default()
 }
 
+/// Text rows of the screen.
+pub fn rows() -> usize {
+    CONSOLE.lock().height / 16
+}
+
 /// No particular terminal.
 pub const NO_TERMINAL: u8 = 255;
 /// In the captured text, a character from here on says: what follows is for terminal `c - TAG_BASE`.
