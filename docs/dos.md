@@ -41,7 +41,10 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 - Drive D: `dos -d <volume> program` gives the program a CD or its image (ISO 9660, Joliet) as D:, read only;
   MSCDEX is announced through INT 2Fh (1500h, 150Bh, 150Ch). Raw sector reads and CD audio are not served yet.
 - PC speaker: PIT channel 2 and port 61h (bits 0 and 1) make a square wave in the host's audio stream (HDA), started
-  when a program first switches the speaker on. AdLib/OPL2 and Sound Blaster are still to come (issue #49).
+  when a program first switches the speaker on.
+- AdLib (OPL2, ports 388h/389h): registers and the two timers, so that games detect the card; no tone generator yet
+  (silent music). Sound Blaster is not announced on purpose: a game that finds one waits for its DMA and interrupts
+  (issue #49).
 - EXEC (4Bh, load and execute): the parent's registers, PSP, transfer area and memory blocks are kept, the child
   gets the largest free block (the parent must shrink its own with 4Ah first, as on DOS), 4Dh returns the exit code.
 - EMS 4.0 (INT 67h, device name EMMXXXX0): 8 MiB in pages of 16 KiB, a window of four pages at E000:0000 (a mapping

@@ -67,6 +67,7 @@ pub const GROUPS: &[Group] = &[
             "DOS: unchained VGA memory keeps four planes apart",
             "DOS: a file is created, written, closed and read back",
             "DOS: an XMS driver reports the extended memory",
+            "DOS: an AdLib card is detected through its timer",
             "DOS: drive D: and MSCDEX give a program the files of a CD image",
             "ISO 9660: an image without partition table mounts and its file reads",
             "DOS: directories: mkdir, chdir, a file created in it, the current directory reported",
