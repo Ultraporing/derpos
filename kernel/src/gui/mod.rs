@@ -250,6 +250,7 @@ impl Desktop<'_> {
         let (mut second, mut last_input) = (u64::MAX, 0);
         let mut last_render = 0;
         let mut turned = screen::generation();
+        let mut disks = crate::block::generation();
         // leaving waits for the running command
         while !self.quit || self.running {
             let mut input = false;
@@ -269,6 +270,11 @@ impl Desktop<'_> {
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
+            let disks_changed =
+                core::mem::replace(&mut disks, crate::block::generation()) != crate::block::generation();
+            if disks_changed {
+                self.refresh_browser();
+            }
             screen::expire();
             let rotated = core::mem::replace(&mut turned, screen::generation()) != screen::generation();
             if rotated {
@@ -288,6 +294,7 @@ impl Desktop<'_> {
                 || rotated
                 || finished
                 || native_changed
+                || disks_changed
                 || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
             if redraw || now / cpu::TIMER_HZ != second {
                 second = now / cpu::TIMER_HZ;

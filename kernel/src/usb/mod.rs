@@ -90,6 +90,7 @@ pub fn poll_input() {
             c.poll_ports();
             // the class drivers of devices that were unplugged, before their entries are reused
             for gone in core::mem::take(&mut c.removed) {
+                block::changed(); // a pulled stick leaves the list of disks
                 keyboards.retain(|k| !k.is(index, gone));
                 mice.retain(|m| !m.is(index, gone));
             }

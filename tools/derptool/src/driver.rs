@@ -661,7 +661,16 @@ pub fn run(args: &[String]) -> i32 {
             "down" => vm.button(true),
             "up" => vm.button(false),
             "key" => vm.key(value),
-            "mon" => vm.monitor(value, 1.0),
+            "mon" => {
+                // an error of the monitor (a wrong device or drive) would otherwise go unnoticed
+                let reply = vm.monitor_output(value, 1.0);
+                if reply.contains("rror") || reply.contains("not found") || reply.contains("nvalid") {
+                    failed = Some(format!(
+                        "monitor: {}",
+                        reply.find("Error").map_or(reply.trim(), |at| reply[at..].trim()).replace('\n', " | ")
+                    ));
+                }
+            }
             "wait" => match value.parse::<f64>() {
                 Ok(s) => sleep(secs(s)),
                 Err(_) => failed = Some(format!("bad step {step}")),

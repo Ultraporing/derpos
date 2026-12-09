@@ -210,6 +210,9 @@ fn scan_gpt(
 pub fn scan() -> Vec<Volume> {
     let mut out = Vec::new();
     for (disk, device) in block::devices().iter().enumerate() {
+        if !device.present() {
+            continue;
+        }
         let native = device.sector_size();
         if native < 512 || native > 4096 || !native.is_power_of_two() {
             continue;
@@ -255,6 +258,10 @@ pub fn list(volumes: &[Volume]) {
         println!("no disks found (SATA, NVMe and USB are supported)");
     }
     for (n, d) in devices.iter().enumerate() {
+        if !d.present() {
+            println!("d{n}  removed");
+            continue;
+        }
         println!("d{n}  {} MiB", d.sector_count() * d.sector_size() as u64 >> 20);
         for v in volumes.iter().filter(|v| v.disk == n) {
             match v.identify() {
