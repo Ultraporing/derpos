@@ -32,6 +32,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   window on the desktop or the whole text console screen, drawn from the memory (code page 437, 16 colours,
   blinking, cursor), and INT 10h scrolling, character and attribute writes go into the memory. When the program
   ends the screen is written to the console as plain text.
+- EMS 4.0 (INT 67h, device name EMMXXXX0): 8 MiB in pages of 16 KiB, a window of four pages at E000:0000 (a mapping
+  is a copy, written back when another page takes the place), handles, save and restore of the mapping.
 - XMS 2.0 (INT 2Fh 4300h/4310h, far entry): allocate, free, lock, move and reallocate blocks of the extended memory, the
   HMA, A20 (always on); once a block is taken, INT 15h 88h reports no memory any more. INT 15h 87h (block move) too.
 - Files: open, create, read, write, seek, close, delete (41h), directory search (4Eh/4Fh, 8.3 names only). A file is held
@@ -54,7 +56,7 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 ## Not there yet (in this order)
 
 1. Speaker and Sound Blaster, a speed limit ("turbo button").
-3. EXEC (4Bh), rename and directories (39h, 3Ah, 56h), EMS (INT 67h), a DPMI host.
+3. EXEC (4Bh), rename and directories (39h, 3Ah, 56h), a DPMI host.
 
 ## Security
 
