@@ -5,6 +5,14 @@ touches untrusted: a disk image can be crafted, a program can be malicious, a ne
 Security is a design goal, not a feature: as little attack surface as possible, and every input is hostile until
 checked.
 
+## No backdoors, no compromise (fixed rule)
+
+DerpOS has no backdoors for anyone: no key escrow, no hidden accounts or master passwords, no weakened cryptography, no
+lawful-intercept hooks, no telemetry or phone-home code. Data protection (GDPR and the personal data rights the
+project's home country gives its people) is a promise of the project, not a setting. Nothing leaves a machine unless
+its user asks for it. Code that breaks this rule is not merged, whoever sends it. (The command `backdoor` is a joke
+name for something harmless; see `shellcmd/acronyms.rs`.)
+
 ## Threat model
 
 | Input | Who controls it | What the attacker wants |
