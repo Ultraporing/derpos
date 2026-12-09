@@ -35,6 +35,8 @@ const T12: &[u8] =
     b"\xB8\x00\xB8\x8E\xC0\x26\xC7\x06\x00\x00\x4F\x1F\x26\xC7\x06\x02\x00\x4B\x1E\xB4\x00\xCD\x16\xB8\x00\x4C\xCD\x21";
 /// EMS: allocates 2 pages, writes 5Ah into page 0 and 6Bh into page 1 through the same window, reads page 0 again: 90.
 const T13: &[u8] = b"\xB4\x43\xBB\x02\x00\xCD\x67\xB8\x00\x44\x31\xDB\xCD\x67\xB8\x00\xE0\x8E\xC0\x26\xC6\x06\x00\x00\x5A\xB8\x00\x44\xBB\x01\x00\xCD\x67\x26\xC6\x06\x00\x00\x6B\xB8\x00\x44\x31\xDB\xCD\x67\x26\xA0\x00\x00\xB4\x4C\xCD\x21";
+/// Free disk space (INT 21h 36h): AX = sectors per cluster = 4, which becomes the exit code.
+const T14: &[u8] = b"\xB4\x36\xB2\x00\xCD\x21\xB4\x4C\xCD\x21";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -56,6 +58,8 @@ pub fn g_dos(r: &mut R) {
     let _ = fs::write(&t12, T12);
     let t13 = r.work.join("t13.com");
     let _ = fs::write(&t13, T13);
+    let t14 = r.work.join("t14.com");
+    let _ = fs::write(&t14, T14);
     let t8 = r.work.join("t8.com");
     let _ = fs::write(&t8, T8);
     let _ = fs::write(&hello, "Hello from FAT32!\n");
@@ -76,6 +80,7 @@ pub fn g_dos(r: &mut R) {
             format!("T11.COM={}", t11.display()),
             format!("T12.COM={}", t12.display()),
             format!("T13.COM={}", t13.display()),
+            format!("T14.COM={}", t14.display()),
             format!("HELLO.TXT={}", hello.display()),
         ],
     );
@@ -107,7 +112,8 @@ pub fn g_dos(r: &mut R) {
             Step::N(b"a".to_vec()),
             Step::U("OK", 20.0),
             "echo text-done",
-            "dos T13.COM"
+            "dos T13.COM",
+            "dos T14.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -135,6 +141,7 @@ pub fn g_dos(r: &mut R) {
         "DOS: expanded memory pages are mapped into the window and keep their contents",
         skip || o[15].contains("exit code 90"),
     );
+    r.check("DOS: the rarer INT 21h functions answer (free disk space)", skip || o[16].contains("exit code 4"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
 }
 

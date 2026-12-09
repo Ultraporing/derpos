@@ -14,6 +14,7 @@ pub mod fileio;
 mod int21;
 mod keys;
 mod load;
+mod misc21;
 mod mouse;
 mod textmode;
 mod timer;
@@ -64,6 +65,12 @@ pub trait Host {
         false
     }
     fn remove_file(&mut self, _path: &str) -> bool {
+        false
+    }
+    fn make_dir(&mut self, _path: &str) -> bool {
+        false
+    }
+    fn rename(&mut self, _from: &str, _to: &str) -> bool {
         false
     }
     /// The entries of a directory in DOS names (8.3, upper case; names that do not fit are left out).
