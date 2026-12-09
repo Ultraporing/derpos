@@ -732,6 +732,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "vmtest" => crate::vm::vmtest(),
         #[cfg(feature = "linux-drivers")]
         "lxmod" => crate::lx::test(),
+        #[cfg(feature = "linux-drivers")]
+        "drivers" => crate::shellcmd::drivers(args, files),
         "irq" => {
             for line in crate::irq::report() {
                 println!("{line}");

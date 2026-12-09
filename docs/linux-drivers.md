@@ -66,7 +66,14 @@ image, the serial is not below the kernel's minimum (raising `DERP_DRIVER_MIN_SE
 name is a plain `name.ko`, and size and hash of the file match. The manifest also carries the device names each
 module serves (`alias <module> <pattern>`, taken from the module's `MODULE_DEVICE_TABLE` by `derptool drivers
 sign`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`); a module is loaded only if a pattern fits a PCI function in
-the machine (`pci::Function::modalias`), so code for hardware that is not there does not run. USB device names
+the machine (`pci::Function::modalias`), so code for hardware that is not there does not run.
+
+`drivers update <https://folder>` (Linux-driver build) fetches `manifest.txt`, `manifest.sig` and the modules that fit
+this machine from a folder on a web server and writes them to `/drivers/` of the boot volume; they are used at the
+next start. Nothing about the server is trusted: only `https://` is used, the manifest must verify against the key
+in the kernel with a serial above the installed one (no roll-back), and size and SHA-256 of every module must match.
+Modules are written first and the manifest last, so an interrupted update leaves a set that does not verify and
+loads nothing. Not yet done: running it by itself at start and on hot plug, and a server that the project hosts. USB device names
 (`usb:v...p...`) come with USB drivers. Without a key in the image nothing is loaded from disk.
 
     derptool drivers keygen <dir>                         # once; driver.key stays offline, driver-key.bin is public

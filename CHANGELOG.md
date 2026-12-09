@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `drivers update <https-folder>` fetches the signed driver set for this machine and keeps it on the boot volume; only encrypted addresses, only a newer serial, every hash checked.
 - Driver modules from the boot volume are loaded only if a device in the machine fits one of the device names (`MODULE_DEVICE_TABLE` aliases, PCI) that the signed manifest lists for them: no code for hardware that is not there.
 - Linux drivers (feature `linux-drivers`): modules can be loaded from `/drivers/` of the boot volume, only if a manifest with their SHA-256 is signed by the owner's key (RSA, built into the kernel image) and its serial is not below the kernel's minimum. `derptool drivers keygen|sign`, `bootstick ... drivers=<folder>`. First step of driver detection and updates (#39).
 - USB hot plug on the root ports: devices plugged in or unplugged while running are noticed (a few times a second), their slot is given back, their keyboard or mouse driver is dropped and the entry is reused, a port is set up at most once a second. Devices behind a hub are found only when the hub is plugged in. A mounted USB stick that is pulled out is not unmounted by itself yet.
