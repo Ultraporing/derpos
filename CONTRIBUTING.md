@@ -59,3 +59,10 @@ All host tooling is one Rust program, `tools/derptool` (std only). Build it once
 `mbrwrap <fs.img> <disk.img>` (filesystem image to MBR disk image), `fixture <name> <dir>` and `verify <name> <dir>`
 (the test files the CI writes into mounted images, e.g. `fixture xfs-read mnt`, `verify xfs-verify mnt`) and
 `serve <dir> <port>` (small HTTP server for the `http` command tests).
+
+## Where to write what
+
+- **Discussions**: questions, open ideas, what runs on your hardware (Q&A, Ideas, Show and tell, Polls).
+- **Issues**: bugs that can be reproduced and concrete work. A discussion that turns into agreed work becomes an issue.
+- **Security problems**: privately through the Security tab ("Report a vulnerability"), never in public.
+- Do not post game data or other copyrighted files anywhere in the repository or the discussions.

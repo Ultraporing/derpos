@@ -7,7 +7,8 @@ operating systems and runs their programs.
 
 An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
 UEFI. Documentation: [wiki](https://github.com/Ultraporing/derpos/wiki). Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Questions, ideas and what runs for you: [Discussions](https://github.com/Ultraporing/derpos/discussions);
+bugs and planned work: [Issues](https://github.com/Ultraporing/derpos/issues).
 
 It started as an experiment with https://littleosbook.github.io; that 32-bit
 GRUB/Bochs version remains in the history (branch `master` up to commit 805f677).

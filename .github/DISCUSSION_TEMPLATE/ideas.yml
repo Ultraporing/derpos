@@ -1,0 +1,21 @@
+title: "[Idea] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas are welcome. A concrete, agreed piece of work becomes an issue later; here it can still be vague.
+        DerpOS has no backdoors and no telemetry, and that is not up for discussion (see docs/security.md).
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like DerpOS to do?
+      description: The problem first, then your idea. Which programs, games or hardware does it matter for?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried or considered?
+    validations:
+      required: false
