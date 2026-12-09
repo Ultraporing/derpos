@@ -652,8 +652,9 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         }
         "threads" => task::thread_list().iter().for_each(|l| println!("{l}")),
         "cpus" => {
+            let steals = task::steals();
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
-                println!("CPU {n}: APIC id {id}, {switches} context switches");
+                println!("CPU {n}: APIC id {id}, {switches} context switches, {} stolen threads", steals[n]);
             }
         }
         "net" => match net::status() {

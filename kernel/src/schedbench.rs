@@ -1,5 +1,6 @@
 //! `schedbench`: how fast the scheduler switches. Four threads that only yield, and two threads that wake each other
-//! (one wait/wake round trip each way), as rates per second.
+//! (one wait/wake round trip each way), as rates per second. On several CPUs a yield often keeps the thread where it
+//! is, so the number of real switches is shown beside the rate.
 
 use crate::{cpu, task};
 use alloc::sync::Arc;
@@ -43,7 +44,8 @@ pub fn run() {
         })
         .collect();
     handles.iter().for_each(task::Handle::join);
-    let yield_rate = per_second(switches() - before, begin);
+    let yield_rate = per_second(4 * YIELDS as u64, begin);
+    let yield_switches = switches() - before;
 
     let turn = Arc::new(AtomicU32::new(0));
     let (before, begin) = (switches(), cpu::rdtsc());
@@ -66,6 +68,6 @@ pub fn run() {
     let trips = per_second(ROUNDS as u64, begin);
     let ping_switches = switches() - before;
     crate::println!(
-        "schedbench: yield {yield_rate} switches/s (4 threads), ping-pong {trips} round trips/s ({ping_switches} switches)"
+        "schedbench: {yield_rate} yields/s ({yield_switches} switches, 4 threads), ping-pong {trips} round trips/s ({ping_switches} switches)"
     );
 }
