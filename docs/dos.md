@@ -67,3 +67,12 @@ is checked against its RAM (`Dos::guest`), counts are bounded (strings 32 KiB, f
 whatever the host does not know ends the guest. Every I/O port, MSR, CPUID and virtualisation instruction leaves the
 guest. The files a program may read are those of the volume mounted by the shell, named by the program; it can write
 nothing but the console.
+
+## Reference and test material
+
+Sources for DOS programming: Ralf Brown's Interrupt List, the OSDev wiki (VGA, PIT), Ray Duncan's *Advanced MS-DOS
+Programming* (pcjs.org copy) and the awesome-dos list (github.com/DOSAlliance/DOCS-awesome-dos, CC0).
+
+Test programs with a clear licence: Second Reality (public domain, with source), the FreeDOS games packages (licence per
+package) and itch.io DOS jam entries whose page names a licence. Shareware games (Keen 1, Wolfenstein 3D, Doom) are
+used locally only and are never added to the repository.
