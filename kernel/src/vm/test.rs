@@ -32,6 +32,7 @@ fn run() -> Result<(), &'static str> {
             }
             Exit::In { port: 0x42, bytes: 1 } => machine.answer(0x99, 1),
             Exit::Interrupted => {}
+            Exit::Call { .. } => return Err("unexpected VMMCALL"),
             Exit::Halt => {
                 let stored = machine.memory.ram()[0x2000..0x2002] == [0x45, 0x23];
                 return if stored && written == [0x45, 0x23, 0x99] { Ok(()) } else { Err("wrong results") };

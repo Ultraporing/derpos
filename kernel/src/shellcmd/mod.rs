@@ -2,6 +2,7 @@
 //! one dispatcher; it returns false for a command that is not one of these.
 
 mod date;
+mod dos;
 #[cfg(feature = "linux-drivers")]
 mod drivers;
 #[cfg(feature = "linux-drivers")]
@@ -90,6 +91,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "date" => date::date(args),
         "uptime" => date::uptime(),
         "ntp" => ntp::ntp(args),
+        "dos" => dos::dos(args, files),
         "location" => location::location(args, files),
         "tz" => tz::tz(args),
         "timedatectl" => tz::timedatectl(args),

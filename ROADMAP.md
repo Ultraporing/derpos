@@ -46,6 +46,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
   from its own partition as a guest (AMD-V/SVM or VT-x, nested paging, IOMMU
   pass-through for GPU and USB) and later shows its programs in DerpOS windows.
   Their kernels and drivers run unmodified.
+- **DOS programs:** `dos` runs console `.COM`/`.EXE` programs in an AMD-V real mode guest (docs/dos.md); next: timer and keyboard interrupts, VGA mode 13h, mouse, protected mode for DOS extenders.
 - **Per-program route:** a Linux system call layer that runs programs from an
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
   MSVC runtime, threads, DLLs from files, registry hives read only, and windows on the desktop with
