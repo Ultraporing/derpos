@@ -18,6 +18,8 @@ const T4: &[u8] =
     b"\xB8\x09\x25\xBA\x18\x01\xCD\x21\xFB\xF4\x80\x3E\x26\x01\x00\x74\xF8\xA0\x26\x01\xB4\x4C\xCD\x21\xE4\x60\
 \xA8\x80\x75\x03\xA2\x26\x01\xB0\x20\xE6\x20\xCF\x00";
 
+/// Mode 13h, fills the screen, waits for a key, back to text mode.
+const T6: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x31\xFF\xB9\x00\xFA\xB0\x04\xFC\xF3\xAA\xB4\x00\xCD\x16\xB8\x03\x00\xCD\x10\xB8\x00\x4C\xCD\x21";
 const T5: &[u8] = b"\xB8\x13\x00\xCD\x10\xB8\x00\xA0\x8E\xC0\x26\xC6\x06\x00\x00\x05\xB8\x03\x00\xCD\x10\xB4\x09\xBA\x21\x01\xCD\x21\xB8\x00\x4C\xCD\x21VGA ok$";
 
 pub fn g_dos(r: &mut R) {
@@ -77,4 +79,30 @@ pub fn g_dos(r: &mut R) {
     );
     r.check("DOS: mode 13h is entered, drawn into and left again", skip || o[7].contains("VGA ok"));
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
+}
+
+/// A graphics program on the desktop gets a window and ends with a key typed into it.
+pub fn g_gui_dos(r: &mut R) {
+    let t6 = r.work.join("t6.com");
+    let _ = fs::write(&t6, T6);
+    let image = r.work.join("dosgui.img");
+    let _ = fs::remove_file(&image);
+    r.tool_ok("mkdisk", &[s_(&image), format!("T6.COM={}", t6.display())]);
+    let (ok, _) = r.gui_with(
+        "gui-dos",
+        Some(&image),
+        &["--cpu", "max"],
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "type:dos T6.COM",
+            "wait:3",
+            "key:a",
+            "wait:2",
+            "type:echo after-dos",
+            "expect:after-dos",
+        ],
+    );
+    r.check("desktop: a DOS graphics program gets a window and a key ends it", ok);
 }

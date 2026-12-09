@@ -1,0 +1,148 @@
+//! Where the graphics screen of a DOS program is shown: a window of the desktop (keys and closing come from the
+//! window), or the screen of the text console (scaled, centred).
+
+use crate::console;
+use crate::gui::{self, native};
+use crate::vm::dos::GuestKey;
+use alloc::string::String;
+
+#[derive(Default)]
+pub struct Gfx {
+    window: Option<u32>,
+    /// On the text console: the screen is ours until the program leaves graphics.
+    console: bool,
+    ctrl: bool,
+    /// Ctrl+C or a closed window.
+    pub stopped: bool,
+}
+
+impl Gfx {
+    pub fn start(&mut self, title: &str) -> Result<(), &'static str> {
+        if gui::active() {
+            let id = native::create(0, String::from(title), 320, 200, 0, Some(0));
+            self.window = Some(id);
+            return Ok(());
+        }
+        let Some((fb, _, height, stride, _)) = console::framebuffer() else {
+            return Err("there is no frame buffer for a graphics mode");
+        };
+        for row in 0..height {
+            unsafe { core::slice::from_raw_parts_mut(fb.add(row * stride), stride).fill(0) };
+        }
+        self.console = true;
+        Ok(())
+    }
+
+    pub fn end(&mut self) {
+        if let Some(id) = self.window.take() {
+            native::close(id);
+        }
+        if core::mem::take(&mut self.console) {
+            console::repaint();
+        }
+    }
+
+    pub fn has_window(&self) -> bool {
+        self.window.is_some()
+    }
+
+    pub fn show(&mut self, rgb: &[u32]) {
+        if let Some(id) = self.window {
+            if native::with(id, |w| {
+                if w.pixels.len() == rgb.len() {
+                    w.pixels.copy_from_slice(rgb);
+                }
+            })
+            .is_none()
+            {
+                self.stopped = true; // the window was closed
+            }
+            return;
+        }
+        let Some((fb, width, height, stride, bgr)) = console::framebuffer() else { return };
+        let scale = (width / 320).min(height / 200).max(1);
+        let (x0, y0) = (width.saturating_sub(320 * scale) / 2, height.saturating_sub(200 * scale) / 2);
+        let mut line = alloc::vec![0u32; 320 * scale];
+        for (y, row) in rgb.chunks(320).enumerate() {
+            for (x, &c) in row.iter().enumerate() {
+                let c = if bgr { c } else { (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF) };
+                line[x * scale..(x + 1) * scale].fill(c);
+            }
+            for k in 0..scale {
+                let row = y0 + y * scale + k;
+                if row < height && x0 + line.len() <= stride {
+                    unsafe { core::ptr::copy_nonoverlapping(line.as_ptr(), fb.add(row * stride + x0), line.len()) };
+                }
+            }
+        }
+    }
+
+    /// The next key of the window (None if there is none; a closed window stops the program).
+    pub fn poll(&mut self) -> Option<GuestKey> {
+        let id = self.window?;
+        loop {
+            let got = native::with(id, |w| {
+                let event = w.events.pop_front()?;
+                let ascii = match w.events.front() {
+                    Some(next) if next.message == native::WM_CHAR && event.message == native::WM_KEYDOWN => {
+                        let c = next.wparam as u8;
+                        w.events.pop_front();
+                        c
+                    }
+                    _ => 0,
+                };
+                Some((event.message, event.wparam as u32, ascii))
+            });
+            let Some(got) = got else {
+                self.stopped = true;
+                return None;
+            };
+            let (message, vk, ascii) = got?;
+            let pressed = match message {
+                native::WM_KEYDOWN => true,
+                native::WM_KEYUP => false,
+                _ => continue,
+            };
+            if vk == 0x11 {
+                self.ctrl = pressed;
+            }
+            if pressed && self.ctrl && vk == 0x43 {
+                self.stopped = true; // Ctrl+C
+                return None;
+            }
+            if let Some((scan, extended)) = scan_of_vk(vk) {
+                return Some(GuestKey { ascii, scan, extended, pressed });
+            }
+        }
+    }
+}
+
+/// Scan code (set 1) of a Windows virtual key code.
+fn scan_of_vk(vk: u32) -> Option<(u8, bool)> {
+    Some(match vk {
+        0x0D => (0x1C, false),
+        0x08 => (0x0E, false),
+        0x09 => (0x0F, false),
+        0x1B => (0x01, false),
+        0x20 => (0x39, false),
+        0x10 => (0x2A, false),
+        0x11 => (0x1D, false),
+        0x12 => (0x38, false),
+        0x26 => (0x48, true),
+        0x28 => (0x50, true),
+        0x25 => (0x4B, true),
+        0x27 => (0x4D, true),
+        0x24 => (0x47, true),
+        0x23 => (0x4F, true),
+        0x2E => (0x53, true),
+        0xBC => (0x33, false),
+        0xBE => (0x34, false),
+        0xBD => (0x0C, false),
+        0xBB => (0x0D, false),
+        0x30..=0x39 | 0x41..=0x5A => match super::dos::scan_for_ascii(vk as u8) {
+            0 => return None,
+            s => (s, false),
+        },
+        _ => return None,
+    })
+}

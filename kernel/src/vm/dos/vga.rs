@@ -4,9 +4,8 @@
 //! a second. Needs the text mode console (it owns the frame buffer; a window of the desktop comes later).
 
 use super::{Dos, Host};
-use crate::{console, cpu};
+use crate::cpu;
 
-const VRAM: usize = 0xA_0000;
 const SIZE: usize = 320 * 200;
 /// A frame of the card lasts 14.3 ms; the last part of it is the vertical retrace.
 const FRAME_US: u64 = 14_286;
@@ -85,24 +84,14 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    /// Mode 13h. Only on the text console: the desktop owns the screen otherwise.
+    /// Mode 13h: the host shows the picture (a window of the desktop, or the screen of the text console).
     pub(super) fn enter_graphics(&mut self) -> Result<(), &'static str> {
-        if crate::gui::active() {
-            return Err(
-                "this program needs a graphics mode: run it in the text console (Ctrl+Alt+Q leaves the desktop)",
-            );
-        }
-        let Some((fb, _, height, stride, _)) = console::framebuffer() else {
-            return Err("there is no frame buffer for a graphics mode");
-        };
+        self.host.graphics(true)?;
         if let Some(ram) = self.guest(0xA000, 0, SIZE) {
             ram.fill(0);
         }
         self.vga.palette = default_palette();
         self.vga.mode = 0x13;
-        for row in 0..height {
-            unsafe { core::slice::from_raw_parts_mut(fb.add(row * stride), stride).fill(0) };
-        }
         self.vga.last_shown = 0;
         Ok(())
     }
@@ -110,11 +99,11 @@ impl<H: Host> Dos<H> {
     pub(super) fn leave_graphics(&mut self) {
         if self.vga.mode != 3 {
             self.vga.mode = 3;
-            console::repaint();
+            self.host.graphics(false).ok();
         }
     }
 
-    /// Copies the picture to the screen if it is time (about 60 times a second).
+    /// Hands the picture to the host if it is time (about 60 times a second).
     pub(super) fn present(&mut self) {
         if self.vga.mode != 0x13 {
             return;
@@ -124,30 +113,17 @@ impl<H: Host> Dos<H> {
             return;
         }
         self.vga.last_shown = now;
-        let Some((fb, width, height, stride, bgr)) = console::framebuffer() else { return };
-        let scale = (width / 320).min(height / 200).max(1);
-        let (x0, y0) = (width.saturating_sub(320 * scale) / 2, height.saturating_sub(200 * scale) / 2);
-        let palette = self.vga.palette;
-        let mask = self.vga.mask;
+        let (palette, mask) = (self.vga.palette, self.vga.mask);
         let Some(picture) = self.guest(0xA000, 0, SIZE).map(|p| p.to_vec()) else { return };
-        let colour = |index: u8| {
-            let [r, g, b] = palette[(index & mask) as usize];
-            let wide = |v: u8| ((v as u32) << 2 | (v as u32) >> 4) & 0xFF;
-            let (r, g, b) = (wide(r), wide(g), wide(b));
-            if bgr { b | g << 8 | r << 16 } else { r | g << 8 | b << 16 }
-        };
-        let mut line = alloc::vec![0u32; 320 * scale];
-        for (y, row) in picture.chunks(320).enumerate() {
-            for (x, &index) in row.iter().enumerate() {
-                line[x * scale..(x + 1) * scale].fill(colour(index));
-            }
-            for k in 0..scale {
-                let target = (y0 + y * scale + k) * stride + x0;
-                if y0 + y * scale + k < height && x0 + line.len() <= stride {
-                    unsafe { core::ptr::copy_nonoverlapping(line.as_ptr(), fb.add(target), line.len()) };
-                }
-            }
-        }
+        let wide = |v: u8| ((v as u32) << 2 | (v as u32) >> 4) & 0xFF;
+        let table: alloc::vec::Vec<u32> = (0..256usize)
+            .map(|i| {
+                let [r, g, b] = palette[i & mask as usize];
+                wide(r) << 16 | wide(g) << 8 | wide(b)
+            })
+            .collect();
+        let rgb: alloc::vec::Vec<u32> = picture.iter().map(|&p| table[p as usize]).collect();
+        self.host.show(&rgb);
     }
 
     pub(super) fn vga_in(&mut self, port: u16) -> Option<u32> {

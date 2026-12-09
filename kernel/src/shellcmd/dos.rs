@@ -1,5 +1,6 @@
 //! `dos <program.com|.exe> [arguments]`: runs a DOS program in a real mode guest (docs: vm/dos).
 
+use super::dosgfx::Gfx;
 use crate::files::Files;
 use crate::input::{KeyEvent, Mods, Source};
 use crate::vm::dos::{self, GuestKey, Host};
@@ -10,6 +11,8 @@ use alloc::vec::Vec;
 struct Shell<'a> {
     files: &'a mut Files,
     stopped: bool,
+    gfx: Gfx,
+    title: String,
 }
 
 impl Host for Shell<'_> {
@@ -34,6 +37,9 @@ impl Host for Shell<'_> {
     }
 
     fn poll_key(&mut self) -> Option<GuestKey> {
+        if self.gfx.has_window() {
+            return self.gfx.poll();
+        }
         loop {
             let event = input::script::next()
                 .map(|c| input::Event::Key(typed_key(c)))
@@ -57,7 +63,23 @@ impl Host for Shell<'_> {
         self.files.read(path).ok()
     }
 
+    fn graphics(&mut self, on: bool) -> Result<(), &'static str> {
+        if on {
+            self.gfx.start(&self.title)
+        } else {
+            self.gfx.end();
+            Ok(())
+        }
+    }
+
+    fn show(&mut self, rgb: &[u32]) {
+        self.gfx.show(rgb);
+    }
+
     fn stop(&mut self) -> bool {
+        if self.gfx.stopped {
+            return true;
+        }
         // the keys are read now and then so that Ctrl+C is seen by a program that never asks for one
         if let Some('\x03') = input::next_char(input::Target::CONSOLE) {
             self.stopped = true;
@@ -88,7 +110,12 @@ pub fn dos(args: &str, files: &mut Files) {
     };
     let rest: String = words[1..].join(" ");
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    match dos::run(Shell { files, stopped: false }, &data, name, &rest) {
+    match dos::run(
+        Shell { files, stopped: false, gfx: Gfx::default(), title: alloc::format!("DOS: {name}") },
+        &data,
+        name,
+        &rest,
+    ) {
         Ok(0) => println!(""),
         Ok(code) => {
             println!("\ndos: exit code {code}");
@@ -144,7 +171,7 @@ fn scan_of(key: &KeyEvent) -> Option<(u8, bool)> {
     }
 }
 
-fn scan_for_ascii(c: u8) -> u8 {
+pub(super) fn scan_for_ascii(c: u8) -> u8 {
     const ROWS: [(&[u8], u8); 3] = [(b"qwertyuiop", 0x10), (b"asdfghjkl", 0x1E), (b"zxcvbnm", 0x2C)];
     let lower = c.to_ascii_lowercase();
     for (row, first) in ROWS {

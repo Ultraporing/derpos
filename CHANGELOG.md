@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: graphics programs get a window on the desktop (keys from the window, close stops).
 - DOS machine: VGA mode 13h (320x200, palette, retrace) shown scaled on the text console screen.
 - DOS machine: timer (PIT) and keyboard interrupts reach programs that hook INT 8 and INT 9; scan codes at port 60h, PIC end-of-interrupt, `HLT` waits for the next interrupt.
 - `dos <file.com|.exe>` runs DOS programs in a real mode AMD-V guest: interrupt stubs leave the guest with VMMCALL, DerpOS serves INT 10h, 16h, 1Ah and the usual INT 21h functions (console, reading files, memory, vectors, time, exit codes); `.COM` and `.EXE` with relocations. First step of #31 (docs/dos.md).

@@ -49,6 +49,7 @@ impl<H: Host> Dos<H> {
                 self.exit = Some(0xFF);
                 return None;
             }
+            self.present();
             self.host.idle();
         }
     }

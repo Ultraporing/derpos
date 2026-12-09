@@ -68,6 +68,14 @@ pub const GROUPS: &[Group] = &[
         run: g_dos,
     },
     Group {
+        name: "gui-dos",
+        needs: 0,
+        heavy: false,
+        weight: 30,
+        checks: &["desktop: a DOS graphics program gets a window and a key ends it"],
+        run: g_gui_dos,
+    },
+    Group {
         name: "stick",
         needs: PROGS | COPY,
         heavy: false,
