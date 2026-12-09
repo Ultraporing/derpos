@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS machine: text mode with direct screen memory writes (80x25, CP437, colours) in a window or on the console screen.
 - DOS machine: an XMS 2.0 memory manager and INT 15h block moves.
 - DOS machine: writing files (create, write, delete) and directory search (4Eh/4Fh).
 - DOS machine: the mouse (INT 33h) in the window and in the text console; keys no longer get lost while a program runs.

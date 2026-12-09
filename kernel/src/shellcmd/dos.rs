@@ -133,17 +133,21 @@ impl Host for Shell<'_> {
         )
     }
 
-    fn graphics(&mut self, on: bool) -> Result<(), &'static str> {
+    fn graphics(&mut self, on: bool, width: usize, height: usize) -> Result<(), &'static str> {
         if on {
-            self.gfx.start(&self.title)
+            self.gfx.start(&self.title, width, height)
         } else {
             self.gfx.end();
             Ok(())
         }
     }
 
-    fn show(&mut self, rgb: &[u32]) {
-        self.gfx.show(rgb);
+    fn show(&mut self, width: usize, height: usize, rgb: &[u32]) {
+        self.gfx.show(width, height, rgb);
+    }
+
+    fn print(&mut self, text: &str) {
+        console::print_str(text);
     }
 
     fn stop(&mut self) -> bool {
