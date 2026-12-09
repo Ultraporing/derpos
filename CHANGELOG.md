@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- USB keyboards use the layout system (all 19 layouts, dead keys, Caps Lock and Num Lock, Ctrl+letter, keypad) instead of a built-in German table, repeat a held key and light their lock LEDs. `DERP_NO_PS2=1` starts the test machine without a PS/2 controller.
 - Settings > Display: choose the screen resolution among the modes the firmware offers. It counts from the next start and is on trial there: the choice is marked as seen before the mode is set, so a black screen is back to normal after any restart, and it stays only after "Keep resolution". Stored in `derpos.res` on the boot partition (read through the firmware before it is left; no firmware variable is written). The `readonly` build leaves the firmware's mode alone.
 - USB mice are read as their report descriptor says (movements of any width, numbered reports), not through the simplified boot protocol, which stays as the fallback.
 - Linux drivers: `igb` runs too, and `igc` (Intel I225/I226) loads; `igc` is untested, no emulated card exists.

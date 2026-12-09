@@ -118,6 +118,10 @@ jobs:
         run: |
           "$DT" drive --work "$RUNNER_TEMP/mouse" --pointer usb-mouse 'cmd:lsusb' 'expect:[mouse]'
           "$DT" drive --work "$RUNNER_TEMP/tablet" --pointer usb-tablet 'cmd:lsusb' 'expect:[tablet]'
+      - name: A USB keyboard types with the layout and repeats a held key
+        run: |
+          DERP_NO_PS2=1 "$DT" drive --work "$RUNNER_TEMP/kbd" --pointer usb-kbd \
+            'cmd:lsusb' 'expect:[keyboard]' 'key:a 1500' 'key:z' 'key:ret' 'expect:aaaaaaaaaaaaaaaaaaaay'
       - name: Boot DerpOS
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"

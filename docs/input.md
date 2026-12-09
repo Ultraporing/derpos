@@ -106,5 +106,5 @@ The line discipline sits between the focused target and the program's standard i
 
 Gaps: programs cannot read press and release events themselves (an evdev style device, Windows console input
 records, `ReadConsoleW` with `GetConsoleMode` on the input handle), `ConsoleCtrlHandler` functions are not called,
-Ctrl+Z and job control are missing, `TIOCGWINSZ` is not answered, there is no key repeat for USB keyboards, and a
+Ctrl+Z and job control are missing, `TIOCGWINSZ` is not answered, and a
 USB keyboard reports no events for the modifier keys alone.

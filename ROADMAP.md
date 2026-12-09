@@ -24,7 +24,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | Device interrupts | MSI/MSI-X: NVMe and AHCI done; USB, virtio, PS/2, serial, HDA still polled, no IOAPIC |
-| PS/2 and USB keyboard and mouse | done, as events with hooks and per-target queues (docs/input.md); no hubs, hot plug, USB key repeat; later: evdev style event device for programs, Windows console input records |
+| PS/2 and USB keyboard and mouse | done, as events with hooks and per-target queues (docs/input.md); no hubs or hot plug; later: evdev style event device for programs, Windows console input records |
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
@@ -32,7 +32,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow (index blocks are split, the index allocation is created or extended). CI checks the result with chkdsk and a B+tree checker. Next: delete in grown directories, MFT growth, journal |
 | APFS, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files, btrfs for small inline files; new files, big files and snapshots on btrfs are next) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4, AES-XTS; LUKS1 read-only (LUKS2 and BitLocker open) |
-| Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; Settings app in the desktop done (API in `docs/settings-api.md`); open: automatic time at boot, a time server list and background sync in the settings API, localized day and month names, the USB keyboard still has its own German table |
+| Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; Settings app in the desktop done (API in `docs/settings-api.md`); open: automatic time at boot, a time server list and background sync in the settings API, localized day and month names |
 | DerpScript | done: `.ds` files, variables, if/else, repeat, exit codes, step limit (`docs/derpscript.md`); open: arithmetic, functions |
 
 ## Next
