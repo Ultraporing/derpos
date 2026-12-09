@@ -80,26 +80,30 @@ impl R {
     /// A FAT32 stick that DerpOS can boot from and write to (the usual vvfat esp is FAT16 and read only), built with
     /// DerpOS itself. `conf` becomes its `derpos.conf` (written as the `write` command takes it).
     pub fn boot_stick(&mut self, name: &str, conf: &str) -> PathBuf {
+        self.boot_stick_with(name, conf, &[])
+    }
+
+    /// Like `boot_stick`, with more files in its root (`name`, text as `write` takes it).
+    pub fn boot_stick_with(&mut self, name: &str, conf: &str, extra: &[(&str, &str)]) -> PathBuf {
         let path = self.work.join(name);
         let _ = fs::remove_file(&path);
         let efi = self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
         self.tool_ok("mkdisk", &[s_(&path), format!("K.EFI={}", efi.display())]);
-        let made = self.boot(
-            self.ide(name, false),
-            steps![
-                "mount d0p1 -w",
-                "mkdir EFI",
-                "mkdir EFI/BOOT",
-                "cp K.EFI EFI/BOOT/BOOTX64.EFI",
-                format!("write derpos.conf {conf}"),
-                "ls EFI/BOOT",
-                "umount"
-            ],
-        );
-        if !made[5].contains("BOOTX64.EFI") {
+        let mut steps = steps![
+            "mount d0p1 -w",
+            "mkdir EFI",
+            "mkdir EFI/BOOT",
+            "cp K.EFI EFI/BOOT/BOOTX64.EFI",
+            format!("write derpos.conf {conf}")
+        ];
+        steps.extend(extra.iter().map(|(file, text)| Step::from(format!("write {file} {text}"))));
+        steps.extend(steps!["ls EFI/BOOT", "umount"]);
+        let ls = 5 + extra.len();
+        let made = self.boot(self.ide(name, false), steps);
+        if !made[ls].contains("BOOTX64.EFI") {
             self.say(format!(
                 "making the boot stick failed: {:?}",
-                (0..7).map(|i| made[i].clone()).collect::<Vec<_>>()
+                (0..ls + 2).map(|i| made[i].clone()).collect::<Vec<_>>()
             ));
         }
         path

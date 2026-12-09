@@ -19,6 +19,7 @@
 #[macro_use]
 mod util;
 mod automount;
+mod autostart;
 mod clock;
 mod clock_checks;
 mod console;
@@ -57,6 +58,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use automount::*;
+use autostart::*;
 use clock::*;
 use clock_checks::*;
 use console::*;

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Autostart scripts (#53): `boot.ds` after the start, `terminal.ds` for every terminal, `gui.ds` when the desktop starts, read from the boot partition only (64 KiB cap, step limit `Autostart.Limit`, off with `Autostart.Enabled = no`); see `docs/autostart.md`.
 - USB storage: optical drives (2048 byte blocks, read only) and USB floppy drives (UFI, 12 byte command blocks).
 - Scheduler: CPU time per thread, shown by the new `threads` command (#40).
 - Shell: new `top` command, a live htop-like screen with the load of every CPU (busy and idle ticks counted per CPU by the scheduler), memory, uptime, threads (state, level, CPU % and CPU time) and programs in the background; `q`, Ctrl+C, `s` sorts, `top -n 1` prints one frame (#51).

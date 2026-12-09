@@ -247,6 +247,20 @@ pub const GROUPS: &[Group] = &[
         run: g_automount,
     },
     Group {
+        name: "autostart",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 40,
+        checks: &[
+            "autostart: boot.ds and terminal.ds ran before the first prompt",
+            "autostart: the settings group Autostart is listed",
+            "autostart: a failing boot.ds does not stop the start, terminal.ds still runs",
+            "autostart: an endless terminal.ds is stopped by the step limit and the prompt comes",
+            "autostart: Autostart.Enabled = no runs nothing",
+        ],
+        run: g_autostart,
+    },
+    Group {
         name: "luks",
         needs: 0,
         heavy: false,
