@@ -67,6 +67,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
   poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
+- FAT12 and FAT16 (read only, short names): floppy images and old DOS disks, also without a partition table
 - FAT32 and exFAT: files get the time of the battery clock (UTC)
 - FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
 - GUI start menu: the Start button (or the Win key, or Ctrl+Esc) lists Terminal, New terminal, File Explorer and Settings; the power button opens Shell (back to the text console), Restart and Shut down (the mounted volume is written back first). Up, Down, Enter and Esc work in the menu, Esc closes only the menu

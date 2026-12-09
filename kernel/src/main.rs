@@ -22,6 +22,7 @@ mod dma;
 mod efi;
 mod exfat;
 mod ext4;
+mod fat16;
 mod fat32;
 mod files;
 mod fs;
