@@ -110,3 +110,20 @@ own address space) so that a hole in a driver is not a hole in the kernel.
 
 The modules are built from Linux (GPL-2.0 only). DerpOS is GPL-2.0-or-later, so a kernel with embedded modules is
 distributed under GPL-2.0, together with the pinned Linux source; the normal build embeds none.
+
+## How drivers reach a machine (plan)
+
+- **Offline set, shipped.** The installer image carries a signed set with every driver the layer supports. It is a
+  state of the day it was built and may be out of date; it needs no network.
+- **Driver for an unknown device (done, development side).** `derptool lxbuild <vendor:device>...` (hex, e.g.
+  `10ec:8168`) runs `kernel/lx/buildid.sh` in the Linux VM: it reads the PCI device tables of the Linux source
+  (macros resolved, `finddev.awk`), finds the folder that lists the device, switches on the CONFIG symbol of that
+  driver and what its Kconfig entry needs (`kconfigdeps.awk`), builds the unchanged source and lists the functions
+  the module imports that the emulation layer does not have yet. Result in `.scratch/lxbuild/extra`. Tried with
+  `8086:10d3` (e1000e) and `8086:1533` (igb): both found and built, nothing missing; `10ec:8168` (Realtek r8169):
+  found and built, the layer lacks phylib and some device helpers, so it is refused at load time with the first
+  missing name until those exist. On the machine itself `drivers wanted` lists the IDs of the network cards.
+- **Before the first start.** The installer lists the PCI devices of the machine (`drivers wanted` shows the IDs) and
+  prepares the set: modules from the offline set, and for a device without a binary module `derptool lxbuild
+  <vendor:device>` finds the driver in the Linux source, builds it on the development side and signs it.
+- **Newest version.** With a network connection `drivers update <https-folder>` replaces the set by a newer signed one.

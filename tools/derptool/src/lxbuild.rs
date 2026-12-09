@@ -10,10 +10,17 @@ use std::process::Command;
 const PACKAGES: &str = "e2fsprogs,clang,lld,llvm,make,flex,bison,bc,perl,xz,elfutils-dev,openssl-dev,gcc,\
                         musl-dev,bash,linux-headers,findutils,diffutils,tar";
 
-fn build() -> Result<(), String> {
+/// Runs `script` of kernel/lx in the VM with `extra` arguments; the files it writes land in `.scratch/lxbuild/<folder>`.
+fn valid_id(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(v, d)| {
+        [v, d].iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
+
+fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let dir = root.join(".scratch").join("lxbuild");
-    let out = dir.join("out");
+    let out = dir.join(folder);
     // no modules of an earlier build: after a failure the kernel build must not take them
     // (the files only: a shell may stand in the folder)
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
@@ -36,7 +43,7 @@ fn build() -> Result<(), String> {
     // the transfer disk gets the modules only if the build succeeded
     let commands = format!(
         "modprobe ext4; mkdir -p /w; {}mount /dev/sda /w && rm -rf /w/in /w/out && mkdir /w/in && \
-         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/build.sh /w /w/out >/w/log 2>&1 || {{ tail -30 /w/log; false; }}; }} \
+         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/{script} /w /w/out {extra} >/w/log 2>&1; s=$?; tail -40 /w/log; [ $s = 0 ]; }} \
          && tar -c -C /w/out -f /dev/vda .; r=$?; sync; umount /w; (exit $r)",
         if new { "mkfs.ext4 -q /dev/sda; " } else { "" }
     );
@@ -66,8 +73,16 @@ fn build() -> Result<(), String> {
     fs::remove_file(&xfer).map_err(|e| e.to_string())
 }
 
-pub fn run() -> i32 {
-    match build() {
+/// `derptool lxbuild`; with `ids` (vendor:device, hex) the drivers for these PCI devices into `.scratch/lxbuild/extra`.
+pub fn run(ids: &[String]) -> i32 {
+    let result = if ids.is_empty() {
+        build("build.sh", "", "out")
+    } else if ids.iter().all(|i| valid_id(i)) {
+        build("buildid.sh", &ids.join(" "), "extra")
+    } else {
+        Err(String::from("an id is vendor:device in hex, e.g. 8086:10d3"))
+    };
+    match result {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("lxbuild: {e}");

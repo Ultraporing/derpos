@@ -42,7 +42,7 @@ fn main() {
         Some("mapgen") => mapgen::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
-        Some("lxbuild") => lxbuild::run(),
+        Some("lxbuild") => lxbuild::run(&args[1..]),
         Some("regress") => regress::run(&args[1..]),
         Some("mbrwrap") => mbrwrap::run(&args[1..]),
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
