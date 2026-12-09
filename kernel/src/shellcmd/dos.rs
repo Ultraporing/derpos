@@ -13,6 +13,27 @@ struct Shell<'a> {
     stopped: bool,
     gfx: Gfx,
     title: String,
+    /// The mouse of the text console since the last look, and the buttons held.
+    mouse: (i32, i32),
+    buttons: u8,
+    shown: u8,
+    tablet: Option<(u16, u16)>,
+}
+
+impl Shell<'_> {
+    fn pointer(&mut self, report: input::MouseEvent) {
+        let (mut dx, mut dy) = (report.dx, report.dy);
+        if let Some((x, y)) = report.absolute {
+            // a tablet: the change of its position, in pixels of a 1280x800 screen
+            if let Some((px, py)) = self.tablet.replace((x, y)) {
+                dx += (i32::from(x) - i32::from(px)) * 1280 / 0xFFFF;
+                dy += (i32::from(y) - i32::from(py)) * 800 / 0xFFFF;
+            }
+        }
+        self.mouse.0 += dx;
+        self.mouse.1 += dy;
+        self.buttons = report.buttons;
+    }
 }
 
 impl Host for Shell<'_> {
@@ -40,11 +61,21 @@ impl Host for Shell<'_> {
         if self.gfx.has_window() {
             return self.gfx.poll();
         }
+        // the pointer of the text console goes to the desktop's queue
+        while let Some(input::Event::Mouse(report)) = input::next_event(input::Target::DESKTOP) {
+            self.pointer(report);
+        }
         loop {
             let event = input::script::next()
                 .map(|c| input::Event::Key(typed_key(c)))
                 .or_else(|| input::next_event(input::Target::CONSOLE))?;
-            let input::Event::Key(key) = event else { continue };
+            let key = match event {
+                input::Event::Key(key) => key,
+                input::Event::Mouse(report) => {
+                    self.pointer(report);
+                    continue;
+                }
+            };
             if key.typed() == Some('\x03') {
                 self.stopped = true; // Ctrl+C
                 return None;
@@ -53,6 +84,17 @@ impl Host for Shell<'_> {
                 return Some(guest);
             }
         }
+    }
+
+    fn poll_mouse(&mut self) -> Option<(i32, i32, u8)> {
+        if self.gfx.has_window() {
+            return self.gfx.take_mouse();
+        }
+        let moved = core::mem::take(&mut self.mouse);
+        (moved != (0, 0) || self.buttons != self.shown).then(|| {
+            self.shown = self.buttons;
+            (moved.0, moved.1, self.buttons)
+        })
     }
 
     fn idle(&mut self) {
@@ -107,12 +149,32 @@ pub fn dos(args: &str, files: &mut Files) {
     };
     let rest: String = words[1..].join(" ");
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    match dos::run(
-        Shell { files, stopped: false, gfx: Gfx::default(), title: alloc::format!("DOS: {name}") },
+    // the pointer of the text console is kept for the program while it runs
+    let console_mouse = !crate::gui::active();
+    if console_mouse {
+        crate::gui::mouse::enable();
+        input::wanted_mouse(true);
+    }
+    let result = dos::run(
+        Shell {
+            files,
+            stopped: false,
+            gfx: Gfx::default(),
+            mouse: (0, 0),
+            buttons: 0,
+            shown: 0,
+            tablet: None,
+            title: alloc::format!("DOS: {name}"),
+        },
         &data,
         name,
         &rest,
-    ) {
+    );
+    if console_mouse {
+        input::wanted_mouse(false);
+        crate::gui::mouse::disable();
+    }
+    match result {
         Ok(0) => println!(""),
         Ok(code) => {
             println!("\ndos: exit code {code}");

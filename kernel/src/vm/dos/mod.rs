@@ -12,6 +12,7 @@ mod bios;
 mod int21;
 mod keys;
 mod load;
+mod mouse;
 mod timer;
 mod vga;
 
@@ -21,6 +22,7 @@ use super::{Exit, Machine, Reg};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use mouse::Mouse;
 use timer::Timer;
 use vga::Vga;
 
@@ -44,6 +46,10 @@ pub trait Host {
     fn poll_key(&mut self) -> Option<GuestKey>;
     /// Waits a little (until a key or the next tick).
     fn idle(&mut self);
+    /// The mouse since the last look: movement (x right, y down) and the buttons held (1 left, 2 right, 4 middle).
+    fn poll_mouse(&mut self) -> Option<(i32, i32, u8)> {
+        None
+    }
     /// The whole content of a file, if it can be read.
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>>;
     /// Did the user ask to stop the program (Ctrl+C)?
@@ -78,6 +84,7 @@ pub struct Dos<H: Host> {
     keyboard_busy: bool,
     timer: Timer,
     vga: Vga,
+    mouse: Mouse,
 }
 
 /// Runs a DOS program (`.COM` or `.EXE`) until it ends; returns its exit code.
@@ -97,6 +104,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         keyboard_busy: false,
         timer: Timer::new(),
         vga: Vga::new(),
+        mouse: Mouse::new(),
     };
     dos.files.resize_with(MAX_FILES, || None);
     dos.install_bios();
