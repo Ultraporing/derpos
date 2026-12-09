@@ -1,11 +1,11 @@
 name: wiki
-# Copies docs/*.md to the wiki as pages `Doc-<name>`, so that the documentation next to the code (the source of truth,
-# changed in the same commit as the code) can also be read in the wiki. The hand written wiki pages are not touched;
-# only the block between the markers of _Sidebar.md is replaced.
+# The wiki has no text of its own: README, ROADMAP, CHANGELOG, CONTRIBUTING, SECURITY and docs/*.md are copied into
+# it by .github/wiki-sync.sh whenever one of them changes, so that the documentation is changed in the same commit as
+# the code and the wiki cannot fall behind.
 on:
   push:
     branches: [development]
-    paths: ['docs/*.md', '.github/workflows/wiki.yml']
+    paths: ['docs/*.md', 'README.md', 'ROADMAP.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', '.github/wiki-sync.sh', '.github/workflows/wiki.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,24 +17,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Copy docs/ into the wiki
+      - name: Build the wiki pages from the repository
         env:
           TOKEN: ${{ github.token }}
         run: |
           git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"
+          bash .github/wiki-sync.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/wiki" "$GITHUB_REPOSITORY"
           cd "$RUNNER_TEMP/wiki"
-          rm -f Doc-*.md
-          links=""
-          for f in "$GITHUB_WORKSPACE"/docs/*.md; do
-            name=$(basename "$f" .md)
-            # links between the documents become links between the pages; the file is a copy, edit docs/ instead
-            { echo "> Copy of [docs/$name.md](https://github.com/${GITHUB_REPOSITORY}/blob/development/docs/$name.md); edit it there."; echo; sed -E 's/\]\(([a-z0-9-]+)\.md(#[a-z0-9-]*)?\)/](Doc-\1\2)/g' "$f"; } > "Doc-$name.md"
-            links="$links- [$name](Doc-$name)"$'\n'
-          done
-          # the block of the sidebar
-          sed -i '/<!-- docs:begin -->/,/<!-- docs:end -->/d' _Sidebar.md
-          { echo '<!-- docs:begin -->'; echo; echo '**Documents**'; echo; printf '%s' "$links"; echo '<!-- docs:end -->'; } >> _Sidebar.md
           git config user.name "github-actions"
           git config user.email "actions@users.noreply.github.com"
           git add -A
-          git diff --cached --quiet || { git commit -q -m "Sync docs/ from ${GITHUB_SHA::7}"; git push -q; }
+          git diff --cached --quiet || { git commit -q -m "Sync from ${GITHUB_SHA::7}"; git push -q; }
