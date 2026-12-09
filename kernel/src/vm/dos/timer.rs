@@ -118,6 +118,9 @@ impl<H: Host> Dos<H> {
         if let Some(value) = self.vga_in(port) {
             return value;
         }
+        if let Some(value) = self.opl_in(port) {
+            return value;
+        }
         match port {
             0x40 => {
                 let current = self.timer.counter();
@@ -143,6 +146,9 @@ impl<H: Host> Dos<H> {
 
     pub(super) fn port_out(&mut self, port: u16, value: u32, bytes: u8) {
         if self.vga_out(port, value, bytes) {
+            return;
+        }
+        if self.opl_out(port, value as u8) {
             return;
         }
         let value = value as u8;
