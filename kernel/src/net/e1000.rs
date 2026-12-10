@@ -180,20 +180,28 @@ impl Nic {
     }
 
     pub(super) fn send(&mut self, frame: &[u8]) -> bool {
-        match self {
+        let sent = match self {
             Nic::Intel(n) => n.send(frame),
             Nic::Virtio(n) => n.send(frame),
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(n) => n.send(frame),
+        };
+        if sent {
+            super::SENT_BYTES.fetch_add(frame.len() as u64, core::sync::atomic::Ordering::Relaxed);
         }
+        sent
     }
 
     pub(super) fn receive(&mut self) -> Option<Vec<u8>> {
-        match self {
+        let frame = match self {
             Nic::Intel(n) => n.receive(),
             Nic::Virtio(n) => n.receive(),
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(n) => n.receive(),
+        };
+        if let Some(f) = &frame {
+            super::RECEIVED_BYTES.fetch_add(f.len() as u64, core::sync::atomic::Ordering::Relaxed);
         }
+        frame
     }
 }

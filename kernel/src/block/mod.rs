@@ -78,6 +78,24 @@ static DEVICES: Lock<Vec<Arc<dyn BlockDevice>>> = Lock::new(Vec::new());
 
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
+/// Bytes read from and written to the disks since boot (behind the cache: what the devices really moved). One
+/// relaxed add per request; the task manager turns them into a rate.
+static READ_BYTES: AtomicU64 = AtomicU64::new(0);
+static WRITTEN_BYTES: AtomicU64 = AtomicU64::new(0);
+
+pub fn count_read(bytes: usize) {
+    READ_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+}
+
+pub fn count_written(bytes: usize) {
+    WRITTEN_BYTES.fetch_add(bytes as u64, Ordering::Relaxed);
+}
+
+/// (bytes read, bytes written) since boot.
+pub fn io_bytes() -> (u64, u64) {
+    (READ_BYTES.load(Ordering::Relaxed), WRITTEN_BYTES.load(Ordering::Relaxed))
+}
+
 /// Changes whenever a disk appears or a removable one is pulled out: whoever shows the disks looks again.
 pub fn generation() -> u32 {
     GENERATION.load(Ordering::Relaxed)

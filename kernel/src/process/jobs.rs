@@ -7,14 +7,14 @@ use crate::input::{self, Target};
 /// A program started in the background with `run file &`.
 pub(super) struct Job {
     pub(super) id: u32,
-    name: String,
+    pub(super) name: String,
     pub(super) shared: Option<Arc<Shared>>,
     /// None while running, then the exit code.
-    exit: Option<i32>,
+    pub(super) exit: Option<i32>,
     /// A program a terminal window waits for: it reads that terminal's keys.
-    terminal: Option<u8>,
+    pub(super) terminal: Option<u8>,
     /// The text console that started it: its shell serves the requests, `ps` and `kill` there see it.
-    console: u8,
+    pub(super) console: u8,
     /// To be ended as soon as it has started (asked before its program was loaded).
     pub(super) doomed: bool,
 }
