@@ -126,10 +126,14 @@ impl FileSystem for Fat32 {
         // Clusters that follow each other are read in one go, the whole sectors of all runs as one batch.
         let mut requests = Vec::new();
         let mut rest = &mut out[..n];
+        let mut held = (u64::MAX, [0u8; 512]);
         while done < n {
             let (mut last, mut avail, mut next) = (c, cb as usize - a, 0);
             while done + avail < n {
-                next = self.step(last)?;
+                next = self.link(&mut held, last)?;
+                if !self.valid(next) {
+                    return Err("damaged cluster chain");
+                }
                 if next != last + 1 {
                     break;
                 }

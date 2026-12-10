@@ -109,11 +109,25 @@ impl Fat32 {
 
     /// All clusters of a chain, bounded.
     pub(super) fn chain(&self, mut c: u32, limit: usize) -> Result<Vec<u32>> {
-        let mut out = Vec::new();
+        let (mut out, mut held) = (Vec::new(), (u64::MAX, [0u8; 512]));
         while self.valid(c) && out.len() < limit {
             out.push(c);
-            c = self.fat_get(c)?;
+            c = self.link(&mut held, c)?;
         }
         Ok(out)
+    }
+
+    /// The entry of `c` in the table, like `fat_get`; the table sector stays in `held` for the next call (it holds
+    /// 128 entries), so following a chain does not read the same sector again for every cluster. Only for reading:
+    /// `held` does not see changes of the table.
+    pub(super) fn link(&self, held: &mut (u64, [u8; 512]), c: u32) -> Result<u32> {
+        if !self.valid(c) {
+            return Err("damaged cluster chain");
+        }
+        let lba = self.fat_start + c as u64 / 128;
+        if held.0 != lba {
+            *held = (lba, self.sector(lba)?);
+        }
+        Ok(rd32(&held.1, (c % 128) as usize * 4) & 0x0FFF_FFFF)
     }
 }
