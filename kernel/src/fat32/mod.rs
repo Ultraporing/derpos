@@ -38,6 +38,9 @@ struct Fat32 {
     clusters: u32,
     root: u32,
     info_sector: u64,
+    /// The last `walk`: first cluster, links followed, cluster reached. Reading a file in pieces goes on from there
+    /// instead of from the start of the chain; any change of the table (`fat_set`) forgets it.
+    cursor: core::cell::Cell<(u32, u64, u32)>,
 }
 
 struct Entry {
@@ -107,6 +110,7 @@ fn open(volume: &Volume, writable: bool) -> Result<Option<Fat32>> {
         clusters,
         root: rd32(&s, 44),
         info_sector: if info < reserved { info } else { 0 },
+        cursor: core::cell::Cell::new((0, 0, 0)),
     };
     if !fat.valid(fat.root) {
         return Err("damaged FAT32 volume");

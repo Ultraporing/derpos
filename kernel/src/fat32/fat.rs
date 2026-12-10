@@ -35,6 +35,7 @@ impl Fat32 {
         if !self.valid(c) {
             return Err("damaged cluster chain");
         }
+        self.cursor.set((0, 0, 0)); // a chain may change: no shortcut into it any more
         let mut s = self.sector(self.fat_start + c as u64 / 128)?;
         let at = (c % 128) as usize * 4;
         let old = rd32(&s, at);
