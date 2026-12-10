@@ -145,8 +145,13 @@ Out of scope for now: physical attacks, side channels between processes on one C
   duress is set. Details (`session/duress.rs`):
   - *Store*: one line `duress=<rounds>:<salt>:<PIN hash>:<password hash>` in `derpos.users`, PBKDF2-HMAC-SHA256
     with the same round bounds as the accounts, one salt for both so that a check costs one hash; at most one such
-    line, and none without an account (`user del` of the last account removes it). A new password (`passwd`,
-    `user add`) that is a duress credential is refused.
+    line, and none without an account (`user del` of the last account removes it). `derpos.users` is now changed
+    in place (the same clusters overwritten) instead of written anew, so no old copy with hashes is left in free
+    clusters; the price is that a power cut during a save (`user`, `passwd`, `duress`) leaves a damaged store,
+    which keeps the system locked (fail closed). A save is checked to read back as written before and after.
+    `passwd` and `user add` do not refuse a new password that is a duress credential: such a check would let
+    anyone with a session test guesses against the duress credentials without the wipe; the real password simply
+    wins (that duress credential then no longer works at that account's prompts).
   - *Where it works*: every prompt that checks a credential: `login` at the text console, the desktop's login
     screen, `passwd` (current password), `duress set`/`duress off` (account password) and `unlock` (LUKS
     passphrase). The real credential is always checked first; only if it fails is the duress check made, so the
@@ -171,7 +176,8 @@ Out of scope for now: physical attacks, side channels between processes on one C
     credentials). Overwriting in place is no guarantee on flash media (wear levelling may keep old blocks), and
     copies written by DerpOS versions before 0.18 (which wrote `derpos.users` anew each time) or by `settings save`
     (which writes `derpos.conf` anew) may remain in free clusters. If the boot volume cannot be written the wipe
-    clears the memory only and the accounts are back at the next start. The duress credentials are system wide:
+    clears the memory only and the accounts are back at the next start. Whoever has an account password can switch
+    duress off (`duress off`) or see that it is on (`duress`). The duress credentials are system wide:
     any logged in account can set them. After the wipe the system is open (no account), which gives the same
     access as booting any other system from a stick: unencrypted foreign disks are readable, so data that must
     stay secret belongs on encrypted volumes. Power can still be cut during the wipe; of the files, `derpos.users`

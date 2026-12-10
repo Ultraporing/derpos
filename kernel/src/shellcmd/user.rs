@@ -59,9 +59,6 @@ pub fn user(args: &str, files: &mut Files) {
                 return fail("user: a user name has 1 to 32 letters, digits, _ - or .");
             }
             let Some(password) = new_password(files) else { return };
-            if session::duress::collides(&password) {
-                return fail("user: this password cannot be used (it is a duress credential)");
-            }
             match accounts::add(name, &password) {
                 Ok(()) => {
                     println!("user {name} added");
@@ -113,9 +110,6 @@ pub fn passwd(files: &mut Files) {
         return;
     }
     let Some(new) = new_password(files) else { return };
-    if session::duress::collides(&new) {
-        return fail("passwd: this password cannot be used (it is a duress credential)");
-    }
     match accounts::change_password(&new) {
         Ok(()) => println!("password changed"),
         Err(e) => fail(&alloc::format!("passwd: not changed: {e}")),

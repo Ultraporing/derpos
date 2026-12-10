@@ -114,7 +114,7 @@ pub fn parse(data: &[u8]) -> Result<Store, &'static str> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if n >= MAX_LINES || store.accounts.len() >= MAX_ACCOUNTS {
+        if n >= MAX_LINES {
             return Err("too many lines");
         }
         if let Some(rest) = line.strip_prefix("duress=") {
@@ -123,6 +123,9 @@ pub fn parse(data: &[u8]) -> Result<Store, &'static str> {
             }
             store.duress = Some(parse_duress(rest).ok_or("a line is not valid")?);
             continue;
+        }
+        if store.accounts.len() >= MAX_ACCOUNTS {
+            return Err("too many accounts");
         }
         let account = line.strip_prefix("user=").and_then(parse_line).ok_or("a line is not valid")?;
         if store.accounts.iter().any(|a| a.name == account.name) {
@@ -147,7 +150,16 @@ pub fn selftest() -> bool {
     let duress_line = full_text.lines().nth(2).unwrap_or("");
     let line = text.lines().nth(1).unwrap_or("");
     let bad = |s: &str| parse(s.as_bytes()).is_err();
+    // the most accounts and the duress line: what `to_text` writes must always be read back
+    let mut most = full.clone();
+    most.accounts = (0..MAX_ACCOUNTS)
+        .map(|n| Account { name: format!("u{n}"), iterations: MIN_ITERATIONS, salt: [7; 16], hash: [9; 32] })
+        .collect();
+    let mut too_many = most.clone();
+    too_many.accounts.push(Account { name: String::from("one-more"), ..sample.clone() });
     good && parse(full_text.as_bytes()).is_ok_and(|s| s == full)
+        && parse(to_text(&most).as_bytes()).is_ok_and(|s| s == most)
+        && bad(&to_text(&too_many))
         && parse(b"").is_ok_and(|s| s == Store::default())
         && bad(&line.replace(":10000:", ":9:"))
         && bad(&line.replace(":10000:", ":4000000000:"))

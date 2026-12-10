@@ -55,12 +55,6 @@ pub fn check(typed: &[u8]) -> bool {
     hit
 }
 
-/// Is `password` one of the duress credentials? For `passwd` and `user add`: a real password must not be one.
-pub fn collides(password: &Secret) -> bool {
-    let config = STATE.lock().duress.clone();
-    config.is_some_and(|d| hash::matches_duress(&d, password.as_bytes()))
-}
-
 fn wipe_memory() {
     PENDING.store(true, Ordering::Release);
     {

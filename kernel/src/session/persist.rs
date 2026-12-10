@@ -60,6 +60,9 @@ fn write_in_place(fs: &mut dyn FileSystem, path: &str, data: &[u8]) -> crate::bl
 /// volume mounted by the shell (two mounts of one volume would corrupt it): the caller checks that.
 pub fn save(store: &Store) -> Result<(), String> {
     let text = store::to_text(store);
+    if store::parse(text.as_bytes()).ok().as_ref() != Some(store) {
+        return Err(String::from("the account file would not read back as written (nothing was changed)"));
+    }
     let cannot = |why: &str| {
         format!("the boot volume cannot be written ({why}), so the account would be lost at the next start")
     };
@@ -69,7 +72,8 @@ pub fn save(store: &Store) -> Result<(), String> {
     drop(fs);
     let (mut fs, _) = boot_volume(false).map_err(|e| cannot(e))?;
     match fs.read_file(&path()) {
-        Ok(data) if data == text.as_bytes() => Ok(()),
+        // and it must read as what was meant: a file the next start would call damaged locks everybody out
+        Ok(data) if data == text.as_bytes() && store::parse(&data).is_ok_and(|s| s == *store) => Ok(()),
         _ => Err(cannot("it did not keep the file")),
     }
 }

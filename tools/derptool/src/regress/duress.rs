@@ -41,8 +41,10 @@ fn duress_line(disk: &[u8]) -> bool {
 pub fn g_duress(r: &mut R) {
     let stick = r.boot_stick("duress.img", CONF);
     let luks = luks_disk(r, "dluks.img");
+    let luks2 = luks_disk(r, "dluks2.img");
     let luks_before = fs::read(&luks).unwrap_or_default();
-    // d0: the demo disk (user files), d1: the boot stick, d2: the LUKS disk
+    let luks2_before = fs::read(&luks2).unwrap_or_default();
+    // d0: the demo disk (user files), d1: the boot stick, d2 and d3: LUKS disks
     let mut disks = r.u();
     disks.extend(sv![
         "-drive",
@@ -51,8 +53,10 @@ pub fn g_duress(r: &mut R) {
         "ide-hd,drive=d1,bus=ide.2,bootindex=0"
     ]);
     disks.extend(r.ide_n(&base(&luks), "d2", 3, false));
+    disks.extend(r.ide_n(&base(&luks2), "d3", 4, false));
 
-    // 1. set up, then the duress PIN at the `passwd` prompt while a LUKS volume is unlocked and mounted
+    // 1. set up, then the duress PIN at the `unlock` prompt of another volume while d2p1 is unlocked, d0p1 is
+    // mounted read-write and a program runs
     let mut s = Steps::default();
     let lsblk = s.c("lsblk");
     s.typed("user add alice", &[(NEW, PW), (AGAIN, PW)]);
@@ -68,16 +72,17 @@ pub fn g_duress(r: &mut R) {
     s.c("echo -");
     let set = set_duress(&mut s, PW, PIN, DPW);
     let status_on = s.c("duress");
-    let collide = s.typed("passwd", &[(CURRENT, PW), (NEW, DPW), (AGAIN, DPW)]);
+    // the real password wins: made equal to the duress password, it is taken as the real one
+    let real1 = s.typed("passwd", &[(CURRENT, PW), (NEW, DPW), (AGAIN, DPW)]);
     s.c("echo -");
+    let real2 = s.typed("passwd", &[(CURRENT, DPW), (NEW, PW), (AGAIN, PW)]);
+    let still = s.c("whoami");
+    s.typed("unlock d2p1", &[("Passphrase: ", super::luks::PASS)]);
+    let unlocked = s.c("lsblk");
     s.c("mount d0p1 -w");
     s.c("write keep.txt user data stays");
     s.c("run musl.elf sleep 60 &");
-    s.typed("unlock d2p1", &[("Passphrase: ", super::luks::PASS)]);
-    let unlocked = s.c("lsblk");
-    // `passwd` needs the boot volume for itself
-    s.c("umount");
-    let wipe = s.typed("passwd", &[(CURRENT, PIN)]);
+    let wipe = s.typed("unlock d3p1", &[("Passphrase: ", PIN)]);
     let who = s.c("whoami");
     let users = s.c("user list");
     let blk = s.c("lsblk");
@@ -89,6 +94,7 @@ pub fn g_duress(r: &mut R) {
     s.c("umount");
     let o = r.boot(disks.clone(), s.list);
     let stick_after = fs::read(&stick).unwrap_or_default();
+    let fat_ok = r.disk_ok(&r.work.join("user.img"));
     // the outputs are kept for a look after a failure
     let _ = fs::write(r.work.join("boot1.out.txt"), o.0.join("\n----\n"));
 
@@ -108,9 +114,20 @@ pub fn g_duress(r: &mut R) {
     let gone = s.typed("login bob", &[(LOGIN, DPW2)]);
     let who_gone = s.c("whoami");
     let open = s.c("mount d0p1");
-    let p = r.boot(disks, s.list);
+    let p = r.boot(disks.clone(), s.list);
     let stick_end = fs::read(&stick).unwrap_or_default();
     let _ = fs::write(r.work.join("boot2.out.txt"), p.0.join("\n----\n"));
+
+    // 3. the duress password at the `passwd` prompt
+    let mut s = Steps::default();
+    s.typed("user add carol", &[(NEW, PW), (AGAIN, PW)]);
+    s.c("echo -");
+    s.login("carol", PW);
+    let set3 = set_duress(&mut s, PW, PIN, DPW);
+    let at_passwd = s.typed("passwd", &[(CURRENT, DPW)]);
+    let who3 = s.c("whoami");
+    let q = r.boot(disks, s.list);
+    let stick_last = fs::read(&stick).unwrap_or_default();
 
     r.check(
         "duress: off by default, and the command needs a login",
@@ -127,9 +144,12 @@ pub fn g_duress(r: &mut R) {
         "duress: a duress credential equal to the account password is refused, the PIN has digits only",
         o[same].contains("must not be the account password") && o[letters].contains("4 to 16 digits"),
     );
-    r.check("duress: a duress credential cannot become a real password", o[collide].contains("cannot be used"));
     r.check(
-        "duress: the duress PIN at a password prompt wipes: accounts, programs and derpos.users gone, LUKS locked",
+        "duress: the real password wins when it equals a duress credential",
+        o[real1].contains("password changed") && o[real2].contains("password changed") && o[still].contains("alice"),
+    );
+    r.check(
+        "duress: the duress PIN at the unlock prompt wipes: accounts, programs and derpos.users gone, LUKS locked",
         o[unlocked].contains("unlocked d2p1")
             && o[unlocked].contains("unlocked LUKS")
             && o[wipe].contains("there is no account")
@@ -150,10 +170,12 @@ pub fn g_duress(r: &mut R) {
             && !found(&stick_after, CONF),
     );
     r.check(
-        "duress: user files on a mounted volume and the encrypted disk stay untouched",
+        "duress: user files on a mounted volume and the encrypted disks stay untouched, the volume stays consistent",
         o[kept].contains("user data stays")
+            && fat_ok
             && !luks_before.is_empty()
-            && fs::read(&luks).unwrap_or_default() == luks_before,
+            && fs::read(&luks).unwrap_or_default() == luks_before
+            && fs::read(&luks2).unwrap_or_default() == luks2_before,
     );
     r.check("duress: after the wipe the next start has no account", p[who_next].contains("no login"));
     r.check(
@@ -172,10 +194,18 @@ pub fn g_duress(r: &mut R) {
             && !found(&stick_end, "user=bob:")
             && !duress_line(&stick_end),
     );
+    r.check(
+        "duress: the duress password at the passwd prompt wipes too",
+        q[set3].contains("duress credentials set")
+            && q[at_passwd].contains("there is no account")
+            && q[who3].contains("no login")
+            && !found(&stick_last, "user=carol:")
+            && !duress_line(&stick_last),
+    );
     let secrets = [PW, PIN, DPW, PIN2, DPW2];
     r.check(
         "duress: no typed credential appears in any output",
-        !o.all().chain(p.all()).any(|t| secrets.iter().any(|x| t.contains(x))),
+        !o.all().chain(p.all()).chain(q.all()).any(|t| secrets.iter().any(|x| t.contains(x))),
     );
 
     // the desktop's login screen: the duress password ends the desktop
