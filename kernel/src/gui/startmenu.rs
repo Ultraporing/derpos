@@ -89,6 +89,9 @@ fn dot(canvas: &mut Canvas, x: i32, y: i32, color: u32) {
 
 /// The DerpOS mark: a blue disc with a white block letter D.
 fn logo(canvas: &mut Canvas, x: i32, y: i32) {
+    if super::theme::is_rat() {
+        return super::rat::logo(canvas, x, y);
+    }
     for dy in -9i32..9 {
         for dx in -9i32..9 {
             if (2 * dx + 1) * (2 * dx + 1) + (2 * dy + 1) * (2 * dy + 1) <= 324 {
@@ -221,7 +224,8 @@ impl Start {
 
     pub fn draw_button(&self, canvas: &mut Canvas, bar_y: i32) {
         let r = button(bar_y);
-        canvas.button(r, "", if self.open { 0x90A8D0 } else { 0xE0E0E0 });
+        let theme = super::theme::palette();
+        canvas.button(r, "", if self.open { theme.face_on } else { theme.face });
         logo(canvas, r.x + 6, r.y + 3);
         canvas.label(r.x + 30, r.y + (r.h - 16) / 2, tr(T::Start), 7, BLACK);
     }
@@ -231,15 +235,16 @@ impl Start {
             return;
         }
         let p = panel(bar_y);
-        canvas.fill(p, 0xE8E8E8);
+        let theme = super::theme::palette();
+        canvas.fill(p, theme.menu);
         canvas.frame(p, 0x202020);
-        canvas.fill(Rect::new(p.x + 1, p.y + 1, p.w - 2, HEADER - 1), 0x1C3F94);
+        canvas.fill(Rect::new(p.x + 1, p.y + 1, p.w - 2, HEADER - 1), theme.menu_head);
         logo(canvas, p.x + 10, p.y + 11);
         canvas.label(p.x + 40, p.y + 12, "DerpOS", 16, WHITE);
         let shade = |on: bool, hover: bool| match (on, hover && pressed) {
-            (_, true) => 0x6080B8,
-            (true, _) => 0x90A8D0,
-            _ => 0xE8E8E8,
+            (_, true) => theme.menu_hover,
+            (true, _) => theme.face_on,
+            _ => theme.menu,
         };
         for n in 0..APPS.len() {
             let r = item(bar_y, n);
@@ -282,17 +287,17 @@ impl Start {
             canvas.label(r.x + 38, r.y + 9, tr(text_of(APP_ACTIONS[n])), 22, BLACK);
         }
         let foot = Rect::new(p.x + 1, p.y + PANEL - FOOT, p.w - 2, FOOT - 1);
-        canvas.fill(foot, 0xD0D0D0);
+        canvas.fill(foot, theme.menu_foot);
         canvas.fill(Rect::new(foot.x, foot.y, foot.w, 1), 0x808080);
         let b = power_button(bar_y);
         let hover = b.contains(pointer.0, pointer.1);
-        canvas.fill(b, if self.power { 0x6080B8 } else { shade(self.selected == APPS.len(), hover) });
+        canvas.fill(b, if self.power { theme.menu_hover } else { shade(self.selected == APPS.len(), hover) });
         power_icon(canvas, b.x + 8, b.y + 8, 0xC02020);
         canvas.label(b.x + 34, b.y + 8, tr(T::Power), 11, BLACK);
         if self.power {
             let first = power_item(bar_y, 0);
             let menu = Rect::new(first.x, first.y - 2, first.w, PITEM * POWER.len() as i32 + 4);
-            canvas.fill(menu, 0xE8E8E8);
+            canvas.fill(menu, theme.menu);
             canvas.frame(menu, 0x202020);
             for n in 0..POWER.len() {
                 let r = power_item(bar_y, n);

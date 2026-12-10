@@ -94,6 +94,8 @@ pub struct Settings {
     pub colors: bool,
     /// Index into `highlight::THEMES`.
     pub color_theme: u8,
+    /// Index into `gui::theme::THEMES`: the look of the desktop.
+    pub desktop_theme: u8,
     /// Volume aliases: (stable key, name), see `volumes`.
     pub aliases: Vec<(String, String)>,
 }
@@ -125,6 +127,7 @@ impl Default for Settings {
             autostart_limit: 100_000,
             colors: true,
             color_theme: 0,
+            desktop_theme: 0,
             aliases: Vec::new(),
         }
     }
@@ -160,6 +163,7 @@ impl Settings {
         clock::local::set_dst_auto(self.dst_auto);
         crate::screen::set(self.display);
         crate::highlight::configure(self.colors, self.color_theme);
+        crate::gui::theme::set(self.desktop_theme);
         crate::i18n::set_language(LANGUAGES[self.language.min(LANGUAGES.len() - 1)].0);
     }
 }

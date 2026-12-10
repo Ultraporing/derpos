@@ -14,6 +14,7 @@ mod native_keys;
 pub mod native_mouse;
 mod pointer;
 mod present;
+mod rat;
 mod render;
 mod scrollback;
 mod settings;
@@ -21,6 +22,7 @@ mod startmenu;
 mod taskmgr;
 mod terminal;
 mod termio;
+pub mod theme;
 mod trace;
 mod tray;
 mod viewer;
@@ -87,6 +89,7 @@ struct Desktop<'a> {
     tray: Tray,
     notice: Option<MessageBox>,        // a modal message box
     login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
+    wallpaper: rat::Wallpaper,
     quit: bool,
 }
 
@@ -391,6 +394,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 tray: Tray::new(),
                 notice: None,
                 login: None,
+                wallpaper: rat::Wallpaper::new(),
                 quit: false,
             };
             println!("DerpOS terminal. Type 'help'. Ctrl+Alt+Q returns to text mode.");

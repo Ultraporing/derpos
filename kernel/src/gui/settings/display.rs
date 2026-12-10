@@ -6,6 +6,7 @@ use super::super::draw::{BLACK, Canvas, Rect};
 use super::super::trace;
 use super::super::widgets::{Button, Ev, RadioGroup, Ui, Widget};
 use super::{Env, Page};
+use crate::i18n::{T, tr};
 use crate::resolution::{self, Choice, State};
 use crate::{console, display, screen, settings};
 use alloc::format;
@@ -27,6 +28,8 @@ pub struct Display {
     larger: Button,
     set: Button,
     keep_size: Button,
+    /// The desktop theme (`gui::theme`).
+    theme: RadioGroup,
     sizes: Vec<(u32, u32)>,
     /// 0: the firmware's own mode, else `sizes[size - 1]`.
     size: usize,
@@ -50,6 +53,7 @@ impl Display {
             larger: Button::new(">"),
             set: Button::new(if display::active() { "Set now" } else { "At next start" }),
             keep_size: Button::new("Keep resolution"),
+            theme: RadioGroup::new(&[tr(T::ThemeClassic), tr(T::ThemeRat)]),
             sizes: if display::active() {
                 display::modes()
             } else if cfg!(feature = "readonly") {
@@ -100,6 +104,7 @@ impl Page for Display {
         self.larger.rect = Rect::new(area.x + 170, y + 56, 26, 26);
         self.set.rect = Rect::new(area.x + 204, y + 56, 120, 26);
         self.keep_size.rect = Rect::new(area.x + 8, y + 90, 140, 26);
+        self.theme.rect = Rect::new(area.x + 340, area.y + 78, 140, ROW * 2);
     }
 
     fn widgets(&mut self) -> Vec<&mut dyn Widget> {
@@ -113,6 +118,7 @@ impl Page for Display {
             &mut self.larger,
             &mut self.set,
             &mut self.keep_size,
+            &mut self.theme,
         ]
     }
 
@@ -160,6 +166,14 @@ impl Page for Display {
                     env.resolution = Some(Choice { width, height, state: State::Keep });
                 }
             }
+            9 => {
+                let theme = self.theme.selected.min(crate::gui::theme::THEMES.len() - 1) as u8;
+                if settings::get().desktop_theme != theme {
+                    settings::update(|s| s.desktop_theme = theme);
+                    env.changed();
+                    trace::line(&format!("gui: settings desktop theme: {}", crate::gui::theme::THEMES[theme as usize]));
+                }
+            }
             _ => {}
         }
         self.buttons();
@@ -170,6 +184,7 @@ impl Page for Display {
         self.rotation.selected = mode.turns as usize;
         self.zoom.selected = self.zooms.iter().position(|&z| z == mode.zoom).unwrap_or(0);
         self.seen = screen::generation();
+        self.theme.selected = settings::get().desktop_theme as usize;
         self.buttons();
     }
 
@@ -188,6 +203,7 @@ impl Page for Display {
         }
         c.label(a.x + 8, a.y + 58, "Rotation", 20, 0x404040);
         c.label(a.x + 224, a.y + 58, "Zoom", 10, 0x404040);
+        c.label(a.x + 340, a.y + 58, tr(T::Theme), 20, 0x404040);
         if let Some(seconds) = screen::seconds_left() {
             let text = format!("Keep this? Going back in {seconds} s");
             c.label(a.x + 8, a.y + 78 + ROW * 5 + 10, &text, 40, 0xA02000);
@@ -220,7 +236,10 @@ impl Page for Display {
     }
 
     fn reset(&mut self, env: &mut Env) {
-        settings::update(|s| s.display = screen::Mode::PLAIN);
+        settings::update(|s| {
+            s.display = screen::Mode::PLAIN;
+            s.desktop_theme = 0;
+        });
         env.resolution = Some(Choice { width: 0, height: 0, state: State::Off });
         env.changed();
     }

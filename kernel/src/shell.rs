@@ -56,7 +56,7 @@ fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
-    results.push(("i18n: day, month and desktop texts in en and de", crate::i18n::selftest()));
+    results.push(("i18n texts in en and de, desktop themes", crate::i18n::selftest() && crate::gui::theme::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
