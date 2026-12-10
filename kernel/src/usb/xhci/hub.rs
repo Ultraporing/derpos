@@ -14,7 +14,15 @@ pub(super) struct PortStatus {
     pub enabled: bool,
     reset: bool,
     pub speed: u32,
+    /// All change bits (wPortChange): each has to be cleared, or the hub keeps reporting the port
+    pub changes: u16,
 }
+
+/// The port features that clear the change bits 0..=7 of wPortChange: USB 2 hubs (C_PORT_CONNECTION, _ENABLE,
+/// _SUSPEND, _OVER_CURRENT, _RESET) and USB 3 hubs (C_PORT_CONNECTION, _OVER_CURRENT, _RESET, C_BH_PORT_RESET,
+/// C_PORT_LINK_STATE, C_PORT_CONFIG_ERROR); 0: no such bit.
+const CLEAR_USB2: [u16; 8] = [16, 17, 18, 19, 20, 0, 0, 0];
+const CLEAR_USB3: [u16; 8] = [16, 0, 0, 19, 20, 29, 25, 26];
 
 impl Controller {
     pub(super) fn hub_request(
@@ -37,6 +45,7 @@ impl Controller {
         Ok(PortStatus {
             connected: status & 1 != 0,
             changed: status & 1 << 16 != 0,
+            changes: (status >> 16) as u16,
             enabled: status & 2 != 0,
             reset: status & 1 << 4 != 0,
             speed: match (super_speed, status >> 9 & 3) {
@@ -46,6 +55,17 @@ impl Controller {
                 _ => 1,
             },
         })
+    }
+
+    /// Clears the change bits a port reported (`changes`), except the connection change when `keep_connection`
+    /// (a plug that is handled at a later look).
+    pub(super) fn clear_changes(&mut self, hub: usize, port: u16, changes: u16, keep_connection: bool) {
+        let table = if self.devices[hub].speed >= 4 { CLEAR_USB3 } else { CLEAR_USB2 };
+        for (bit, &feature) in table.iter().enumerate() {
+            if changes & 1 << bit != 0 && feature != 0 && !(keep_connection && bit == 0) {
+                let _ = self.hub_request(hub, 0x23, 1, feature, port, &mut []);
+            }
+        }
     }
 
     /// Takes the ports of a hub that was just addressed, and the devices behind them.
