@@ -910,4 +910,20 @@ pub const GROUPS: &[Group] = &[
         ],
         run: g_consoles,
     },
+    Group {
+        name: "mux",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 70,
+        checks: &[
+            "two panes side by side show their own output",
+            "Ctrl+B Left moves the focus: the next line runs in the left pane",
+            "a pane's long output does not spill into the other pane",
+            "detach keeps the running program, attach shows it again (Ctrl+C reaches it)",
+            "Ctrl+B x closes a pane: one window with a single pane left",
+            "Ctrl+B c opens a window and Ctrl+B - splits it one above the other",
+            "exit in the last pane ends the mux",
+        ],
+        run: g_mux,
+    },
 ];
