@@ -51,7 +51,12 @@ struct State {
     /// The pointer in pixels of an 8 by 16 cell, for console mouse records.
     pointer: (i32, i32),
     target: Option<Target>,
+    /// Keys held and the characters they typed, for the key up records.
+    held: Vec<(u16, char)>,
 }
+
+/// Keys whose characters are remembered at the same time.
+const HELD: usize = 16;
 
 fn push<T>(queue: &mut VecDeque<T>, record: T) {
     if queue.len() >= LIMIT {
@@ -145,7 +150,25 @@ impl State {
         if self.windows {
             let mods = if serial && codes::char_set1(key.key).1 { Mods::of(Mods::SHIFT) } else { key.mods };
             let state = control_state(mods, set1);
-            push(&mut self.console, key_record(key.pressed, set1, key.key, state));
+            // a release carries the character its press typed, as on Windows
+            let held = self.held.iter().position(|&(code, _)| code == set1);
+            let c = match (key.pressed, held) {
+                _ if serial => key.key,
+                (true, Some(at)) => {
+                    self.held[at].1 = key.key;
+                    key.key
+                }
+                (true, None) => {
+                    if self.held.len() >= HELD {
+                        self.held.remove(0);
+                    }
+                    self.held.push((set1, key.key));
+                    key.key
+                }
+                (false, Some(at)) => self.held.swap_remove(at).1,
+                (false, None) => key.key,
+            };
+            push(&mut self.console, key_record(key.pressed, set1, c, state));
             if serial {
                 push(&mut self.console, key_record(false, set1, key.key, state));
             }
