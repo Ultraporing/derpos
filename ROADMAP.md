@@ -85,7 +85,7 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 | 0.17 | Speed, input and graphics | released as v0.17.0: #40 scheduler, #51 top, #25 event device, #37 graphics, #36 I/O stack |
 | 0.18 | Security and encryption | #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password |
 | 0.19 | Real hardware and drivers | #8, #9, #10 USB, #11 network cards, #12 sound, #39 Linux drivers, #66 real GPUs, #67 async block layer |
-| 0.20 | Programs and 32-bit compatibility | #65 DOS follow-ups, #33 32-bit, #14, #15, #16, #17, #18, #34, #43 scripting |
+| 0.20 | Programs and 32-bit compatibility | #65 DOS follow-ups, #33 32-bit, #14, #15, #16, #17, #18, #34, #43 scripting, #68 gui-dos flaky regress |
 | 0.21 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
 | 0.22 | Desktop and settings | #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #29, #24, #23, #22 |
 | 0.23 | Filesystems | #35, #21, #20, #19 |
