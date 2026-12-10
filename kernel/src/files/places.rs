@@ -141,6 +141,17 @@ impl Files {
         Err("no supported filesystem")
     }
 
+    /// One directory listing for the shell's Tab completion (relative to the current directory): no symbolic link is
+    /// followed and nothing else is read. With it: whether names on this file system match without regard to case.
+    pub fn list_for_completion(&mut self, dir: &str) -> Option<(Vec<crate::fs::DirEntry>, bool)> {
+        let path = self.absolute(dir);
+        let fs = self.fs().ok()?;
+        let name = fs.name();
+        let any_case =
+            matches!(name, "FAT32" | "FAT16" | "FAT12" | "exFAT" | "NTFS" | "HFS+") || name.starts_with("ISO");
+        fs.list(&path).ok().map(|entries| (entries, any_case))
+    }
+
     /// Every volume with its file system, found by trying the drivers read-only (nothing stays mounted).
     pub fn places(&self) -> Vec<Place> {
         self.volumes

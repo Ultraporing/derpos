@@ -94,6 +94,14 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
+- Shell: Tab completion in text mode and in desktop terminals: the first Tab completes as far as all choices agree,
+  the second lists them in columns and shows the line again. It completes command names (commands the session may
+  not run are left out), file and folder names of the mounted volume (folders get `/`, names with spaces are quoted,
+  without case on FAT, exFAT, NTFS, ISO 9660 and HFS+; hidden names only after a typed `.`), volumes after
+  `mount`/`umount`/`unlock`/`lock`/`eject`/`mkfs`/`bench disk`, sub-commands of `tz`, `kbd`, `ntp`, `display`,
+  `settings`, `locale`, `duress`, `user`, `timedatectl`, settings keys after `settings get|set` (`DateTime.Timezone`),
+  zones after `tz set`, layouts after `kbd set`, `.ds` scripts after `ds` and `$VARIABLES`. One Tab reads at most
+  one folder listing; at most 500 choices are shown (then "... and N more")
 - All CPU cores are started (tested in QEMU with up to 8); preemptive kernel threads with
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;

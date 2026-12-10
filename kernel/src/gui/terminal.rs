@@ -90,6 +90,11 @@ impl Terminal {
         (((area.w - 8 - BAR) / 8).max(1) as usize, ((area.h - 4) / 16).max(1) as usize)
     }
 
+    /// Columns of text that fit (for the columns of a Tab listing).
+    pub fn columns(area: Rect) -> usize {
+        Self::size(area).0
+    }
+
     /// All rows, long lines wrapped; one more when the cursor has wrapped.
     fn wrapped(&self, columns: usize) -> Vec<&[Cell]> {
         let mut all: Vec<&[Cell]> = self.lines.iter().flat_map(|line| wrap(line, columns)).collect();
