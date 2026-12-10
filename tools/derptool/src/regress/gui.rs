@@ -366,7 +366,7 @@ pub fn g_gui_start(r: &mut R) {
             "expect:gui: clock",
             "move:40,785",
             "click",
-            "expect:gui: start menu open: Terminal, New terminal, File Explorer",
+            "expect:gui: start menu open: Task Manager, Terminal, New terminal, File Explorer",
             "key:esc",
             "expect:gui: start menu closed",
             "type:echo desktop still here",
