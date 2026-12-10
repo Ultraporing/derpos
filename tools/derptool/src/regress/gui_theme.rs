@@ -1,6 +1,6 @@
 //! gui-theme: the rat desktop theme (#29) and the German desktop texts (#22). The theme and the language are set from
 //! the terminal window while the desktop runs; it reports the theme it draws with `gui: theme <name>` under
-//! `gui trace`. The screenshots are the ones in docs/screenshots (desktop-rat, start-menu-rat, start-menu-de).
+//! `gui trace`. Its screenshots match docs/screenshots/start-menu-rat.png and start-menu-de.png.
 
 use super::*;
 

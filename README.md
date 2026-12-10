@@ -33,6 +33,8 @@ data you care about.
 | ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) | ![File explorer: a locked LUKS volume asks for its passphrase, shown as stars](docs/screenshots/explorer-unlock.png) |
 | **Virtual consoles** | **Colored output** |
 | ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | ![ls, cat of a DerpScript and an INI file, grep and the command line in color](docs/screenshots/highlight.png) |
+| **Rat theme** | **German desktop** |
+| ![The rat theme: brown window frames, pink accents, a rat and a wedge of cheese drawn on the wallpaper, rat head on the start button](docs/screenshots/start-menu-rat.png) | ![Start menu, taskbar clock and window titles in German](docs/screenshots/start-menu-de.png) |
 | **Volume names and aliases** | **Terminal multiplexer (`mux`)** |
 | ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | ![mux: three panes with their own shells, borders and the status line](docs/screenshots/mux.png) |
 | **Task Manager: processes** | **Task Manager: performance** |
@@ -98,6 +100,10 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`); autostart scripts `boot.ds`, `terminal.ds`, `gui.ds` on the boot partition (`docs/autostart.md`, `Autostart.Enabled`)
 - GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
+- Languages: English and German for day and month names (`date`, `cal`, taskbar clock) and the main desktop texts
+  (start menu, window titles, Settings sidebar, explorer); `locale language de` or Settings > Region & Language
+- Desktop themes: `classic` and `rat` (wallpaper, colours, start button and pointer drawn in code), Settings > Display
+  or `settings set Display.DesktopTheme rat`
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
@@ -159,6 +165,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `date [-u] [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | local date and time with zone (`Mon 07 Dec 2026 04:12:09 CET`), UTC, `%`-formats, set the clock |
 | `tz`, `tz list [filter]`, `tz set <zone\|number>`, `tz dst on\|off`, `tz auto on\|off`, `tz rtc utc\|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
 | `locale`, `locale list`, `locale set <region>`, `locale format <category> <region>`, `locale hours 24\|12` | language, region and a region per format category |
+| `cal [month [year]]` | a month as a calendar, with the day and month names of the language setting and the region's first weekday |
 | `kbd`, `kbd list`, `kbd set <name>`, `kbd next`, `kbd enable\|disable <name>`, `kbd shortcut <name>` | keyboard layouts (19, dead keys, AltGr), switch with Alt+Shift or Super+Space |
 | `settings`, `settings get [Category] [Key]`, `settings list`, `settings set <Category.Key> <value>`, `settings save\|load [file]`, `settings reset`, `settings path` | all settings, stored in `derpos.conf` (INI style) on the boot partition; no hand editing needed, but allowed |
 | `ntp`, `ntp sync [server]`, `ntp auto on\|off`, `ntp server list\|add\|del\|set\|reset` | time from NTP servers; automatic after boot and hourly (default on) |

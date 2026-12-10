@@ -46,7 +46,7 @@ const TEXTS: [&str; COUNT] = [
     "Datum & Uhrzeit",
     "Anzeige",
     "Info",
-    "Auto-Lokalisierung",
+    "Auto-Standort",
     "Standardwerte",
     "Fertig",
     "die Uhr geht nicht",
