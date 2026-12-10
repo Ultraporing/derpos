@@ -39,37 +39,42 @@ impl Browser {
             Some(Hit::Eject(_)) => self.eject(files),
             Some(Hit::Place(n)) => {
                 let Some(place) = self.places.list.get(n) else { return };
-                let (name, fs, refusal) = (place.name.clone(), place.fs, place.refusal);
+                let (name, fs, refusal, encrypted) = (place.name.clone(), place.fs, place.refusal, place.encrypted);
                 if self.mounted_name.as_deref() == Some(name.as_str()) {
                     self.path = String::from("/");
                     self.scroll = 0;
                     self.refresh(files);
+                } else if encrypted == Some(false) {
+                    self.ask_unlock(&name);
                 } else if let Some(reason) = refusal {
                     let text = if reason.starts_with(fs) { String::from(reason) } else { format!("{fs}: {reason}") };
                     self.say(&format!("Cannot open {name}"), text);
-                } else if crate::session::require(crate::session::Right::Mount).is_err() {
-                    self.say("Login required", String::from("Log in before mounting a volume."));
                 } else {
-                    // the tick box counts for one mount only: the next foreign disk is read-only again
-                    let writable = core::mem::take(&mut self.places.read_write);
-                    match files.mount_volume(&name, writable) {
-                        Ok(fs) => {
-                            trace::line(&format!(
-                                "gui: explorer mounted {name} {fs} {}",
-                                if writable { "rw" } else { "ro" }
-                            ));
-                            self.path = String::from("/");
-                            self.scroll = 0;
-                            self.refresh(files);
-                        }
-                        Err(e) => {
-                            self.refresh(files);
-                            self.say(&format!("Cannot mount {name}"), e.message());
-                        }
-                    }
+                    self.mount_place(files, &name);
                 }
             }
             None => {}
+        }
+    }
+
+    /// Mounts a place: read-only unless the tick box is set (it counts for this one mount only).
+    pub(super) fn mount_place(&mut self, files: &mut Files, name: &str) {
+        if crate::session::require(crate::session::Right::Mount).is_err() {
+            return self.say("Login required", String::from("Log in before mounting a volume."));
+        }
+        // the tick box counts for one mount only: the next foreign disk is read-only again
+        let writable = core::mem::take(&mut self.places.read_write);
+        match files.mount_volume(name, writable) {
+            Ok(fs) => {
+                trace::line(&format!("gui: explorer mounted {name} {fs} {}", if writable { "rw" } else { "ro" }));
+                self.path = String::from("/");
+                self.scroll = 0;
+                self.refresh(files);
+            }
+            Err(e) => {
+                self.refresh(files);
+                self.say(&format!("Cannot mount {name}"), e.message());
+            }
         }
     }
 }

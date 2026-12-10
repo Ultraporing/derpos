@@ -759,6 +759,17 @@ pub const GROUPS: &[Group] = &[
         run: g_gui_context,
     },
     Group {
+        name: "gui-unlock",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "desktop explorer: Unlock... asks for the passphrase, refuses a wrong one, mounts the volume",
+            "desktop explorer: the passphrase is not in the trace, Lock forgets the key",
+        ],
+        run: g_gui_unlock,
+    },
+    Group {
         name: "gui-context-ro",
         needs: 0,
         heavy: false,

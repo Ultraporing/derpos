@@ -15,16 +15,6 @@ impl Files {
         self.volumes.iter().position(|v| format!("d{}p{}", v.disk, v.number) == name)
     }
 
-    /// Is `name` an unlocked LUKS volume (`Some(true)`), a locked one (`Some(false)`) or something else (`None`)?
-    pub fn encrypted(&self, name: &str) -> Option<bool> {
-        let v = &self.volumes[self.volume_index(name)?];
-        if v.kind == UNLOCKED {
-            Some(true)
-        } else {
-            v.identify().is_some_and(|what| what.starts_with("LUKS")).then_some(false)
-        }
-    }
-
     /// Unlocks `name` with `passphrase`: the one path of the shell and the desktop. The real passphrase is tried
     /// first; only a refused one is checked as a duress credential, which wipes (`session::duress`).
     pub fn unlock_volume(&mut self, name: &str, passphrase: &Secret) -> crate::block::Result<()> {

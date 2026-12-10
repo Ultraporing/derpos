@@ -37,6 +37,11 @@ impl Places {
         self.probed.is_some()
     }
 
+    /// The list is out of date (a volume was unlocked or locked): the next `probe` looks again.
+    pub fn forget(&mut self) {
+        self.probed = None;
+    }
+
     /// Looks at the volumes again when a disk came or went (`generation`).
     pub fn probe(&mut self, generation: u32, list: impl FnOnce() -> Vec<Place>) {
         if self.probed != Some(generation) {
@@ -145,7 +150,8 @@ impl Places {
         for n in top..(top + Self::visible(side)).min(self.list.len()) {
             let (place, r) = (&self.list[n], Self::row(rows, n - top));
             let is_mounted = mounted.is_some_and(|m| m.0 == place.name);
-            let locked = place.refusal.is_some();
+            // a locked LUKS volume is not greyed: a click asks for its passphrase
+            let locked = place.refusal.is_some() && place.encrypted.is_none();
             let hover = r.contains(pointer.0, pointer.1) && !locked;
             canvas.fill(
                 Rect::new(r.x, r.y, r.w - 1, r.h),
@@ -166,7 +172,9 @@ impl Places {
                 (true, _) => {
                     format!("{size} {}", if mounted.is_some_and(|m| m.1) { "read-write" } else { "read-only" })
                 }
+                (false, _) if place.encrypted == Some(false) => format!("{size}  locked: Unlock..."),
                 (false, Some(reason)) => String::from(*reason),
+                (false, None) if place.encrypted == Some(true) => format!("{size}  unlocked"),
                 (false, None) => format!("{size}  unmounted"),
             };
             canvas.label(r.x + 6, r.y + 18, &note, (r.w - 12) / 8, if locked { 0xA08080 } else { 0x606060 });
