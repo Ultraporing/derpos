@@ -17,7 +17,7 @@ pub fn g_gui_unlock(r: &mut R) {
         "move:740,150", // the locked volume
         "click",
         "expect:gui: unlock d0p1: passphrase asked",
-        "type:wrong",
+        "type:xq7zv9",
         "expect:gui: unlock refused: wrong passphrase",
         &pass,
         "expect:gui: explorer unlocked d0p1",
@@ -43,13 +43,9 @@ pub fn g_gui_unlock(r: &mut R) {
         "expect:LUKS",
     ];
     let (ok, out) = r.gui("gui-unlock", Some(&disk), &steps);
-    // the passphrase was typed, so it is in the driver's own log of the steps: look only at DerpOS's lines
-    let trace: String = out.lines().filter(|l| l.starts_with("gui: ")).collect::<Vec<_>>().join("\n");
     r.check("desktop explorer: Unlock... asks for the passphrase, refuses a wrong one, mounts the volume", ok);
     r.check(
-        "desktop explorer: the passphrase is not in the trace, Lock forgets the key",
-        ok && !trace.contains(super::luks::PASS)
-            && !trace.contains("wrong\n")
-            && trace.contains("explorer locked d0p1"),
+        "desktop explorer: the passphrase is not in the serial log, Lock forgets the key",
+        ok && !out.contains(super::luks::PASS) && !out.contains("xq7zv9") && out.contains("explorer locked d0p1"),
     );
 }
