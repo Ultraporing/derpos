@@ -209,6 +209,14 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
             theme.map(|v| s.color_theme = v as u8).is_some()
         }
         "display.desktop" => crate::gui::theme::find(&lower).map(|v| s.desktop_theme = v).is_some(),
+        "keyboard.repeat_delay" => {
+            let ms = lower.trim_end_matches("ms").trim().parse::<u32>().ok().filter(|ms| (100..=2000).contains(ms));
+            ms.map(|v| s.repeat_delay = crate::input::repeat::round_delay(v)).is_some()
+        }
+        "keyboard.repeat_rate" => {
+            let rate = lower.parse::<u32>().ok().filter(|r| crate::input::repeat::RATES.contains(r));
+            rate.map(|v| s.repeat_rate = v).is_some()
+        }
         "autostart.enabled" => flag(value).map(|v| s.autostart = v).is_some(),
         "autostart.limit" => {
             let steps = lower.parse::<u64>().ok().filter(|n| (1..=1_000_000).contains(n));

@@ -51,6 +51,14 @@ pub const KEYS: &[Key] = &[
         "layout codes separated by commas, those the shortcut switches between",
     ),
     k("Keyboard", "SwitchShortcut", "keyboard.shortcut", "shortcut", "altshift, supspace, both or none"),
+    k(
+        "Keyboard",
+        "RepeatDelay",
+        "keyboard.repeat_delay",
+        "repeat_delay",
+        "250, 500, 750 or 1000: milliseconds a held key waits before it repeats (PS/2 and USB)",
+    ),
+    k("Keyboard", "RepeatRate", "keyboard.repeat_rate", "repeat_rate", "2 to 30: repeats per second of a held key"),
     k("DateTime", "Timezone", "timezone", "zone", "a zone name like Europe/Berlin (tz list)"),
     k("DateTime", "AutoZone", "timezone.auto", "auto_zone", "yes or no (stored only: there is no location service)"),
     k("DateTime", "DstAuto", "timezone.dst", "dst", "yes or no: follow the zone's daylight saving rule"),
@@ -141,6 +149,8 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
             list.join(",")
         }
         "keyboard.shortcut" => String::from(s.shortcut.name()),
+        "keyboard.repeat_delay" => format!("{}", s.repeat_delay),
+        "keyboard.repeat_rate" => format!("{}", s.repeat_rate),
         "timezone" => String::from(clock::zones::get(s.zone).name),
         "timezone.auto" => yes_no(s.auto_zone),
         "timezone.dst" => yes_no(s.dst_auto),
