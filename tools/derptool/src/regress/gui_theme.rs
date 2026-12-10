@@ -42,10 +42,10 @@ pub fn g_gui_theme(r: &mut R) {
     );
     r.check(
         "desktop theme: the rat theme is drawn at once and classic comes back (#29)",
-        ok && out.contains("gui: theme rat") && out.contains("gui: theme classic"),
+        ok && out.find("gui: theme rat").is_some_and(|rat| out.rfind("gui: theme classic").is_some_and(|c| c > rat)),
     );
     r.check(
         "desktop theme: an unknown theme is refused and the value stays classic",
-        out.contains("allowed: classic or rat") && out.lines().any(|l| l.trim_end().ends_with("classic")),
+        out.contains("allowed: classic or rat") && out.lines().any(|l| l.trim() == "classic"),
     );
 }
