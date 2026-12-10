@@ -32,6 +32,11 @@ static KICKED: AtomicBool = AtomicBool::new(false);
 /// The longest the input thread sleeps when every device has an interrupt: a lost one costs at most this.
 const FALLBACK_TICKS: u64 = crate::cpu::TIMER_HZ / 4;
 
+/// Every input device that is there raises an interrupt: nobody needs to look for input in a busy loop.
+pub fn interrupt_driven() -> bool {
+    !TICK_POLL.load(Ordering::Relaxed)
+}
+
 /// Called by device interrupt handlers: there is input to read.
 pub fn kick() -> crate::irq::Claim {
     KICKED.store(true, Ordering::Release);
