@@ -461,6 +461,7 @@ poke      poke <file> <offset> <text>: write text inside a file
 truncate  truncate <file> <length>: cut or extend a file
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
+display   screen driver and size; display modes, display mode <W>x<H> (virtio-gpu: at once)
 lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
@@ -756,6 +757,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
         "virt" => crate::shellcmd::virt(),
+        "display" => crate::shellcmd::display(args),
         "vmtest" => crate::vm::vmtest(),
         #[cfg(feature = "linux-drivers")]
         "lxmod" => crate::lx::test(),

@@ -3,6 +3,7 @@
 
 mod acronyms;
 mod date;
+mod display;
 mod dos;
 mod dosgfx;
 #[cfg(feature = "linux-drivers")]
@@ -21,6 +22,7 @@ mod textui;
 mod top;
 mod tz;
 mod virt;
+pub use display::display;
 pub use pager::show as page_text;
 pub use virt::virt;
 mod user;
