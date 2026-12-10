@@ -96,6 +96,10 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
+- Colors like on Linux: `ls` by kind, `grep` matches, the command line while typing (known and unknown commands,
+  strings, variables, options), files highlighted by type (DerpScript, INI/`derpos.conf`, JSON, Rust, C/C++,
+  Markdown, shell) in `cat`, `less`, `edit` and the desktop editor. Only on the screen, never in pipes or files;
+  `Display.Colors`, `Display.ColorTheme` (default, high-contrast) and `NO_COLOR`. See [docs/highlight.md](docs/highlight.md)
 - Virtual consoles: six text consoles (Alt+F1 to Alt+F6, also Ctrl+Alt+Fn, or `chvt <n>`). Each has its own shell,
   screen with scrollback (Shift+PgUp), history, variables, current folder, mounted volume, foreground program and
   login. `tty` and `who` show them. See [docs/consoles.md](docs/consoles.md)
@@ -160,7 +164,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
-| `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
+| `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read; `ls`, `cat` and `grep` color their output on the screen (never in pipes or files), see [docs/highlight.md](docs/highlight.md) |
 | `edit <file>`, `less <file>`, `more <file>` | text mode editor (arrows, Home/End/PgUp/PgDn, Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G keys, Ctrl+X exit with a question about unsaved changes; 1 MiB limit; no write on a read-only volume, hint `mount <v> -w`; not-text files view only) and pagers (Space/b, arrows, `/` search, `q`; also after a pipe: `ls \| less`); not in desktop terminals, see `docs/edit.md` |
 | `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |
 | `cp`, `mkdir`, `rm` | change files |
