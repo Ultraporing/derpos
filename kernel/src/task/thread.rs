@@ -40,6 +40,8 @@ pub(super) struct Thread {
     pub priority: mlfq::Priority,
     /// Timer ticks this thread was running when they came (its CPU time in units of 10 ms).
     pub ticks: u64,
+    /// The text console (0 to 5) whose output and keys belong to this thread; inherited at spawn.
+    pub console: u8,
     pub id: usize,
     /// The CPU whose lock protects the thread: where it ran last, or where it waits.
     pub home: usize,
@@ -61,6 +63,7 @@ impl Thread {
             until_tsc: 0,
             priority: Default::default(),
             ticks: 0,
+            console: 0,
             id: 0,
             home: pin.unwrap_or(0),
             link: Link::None,

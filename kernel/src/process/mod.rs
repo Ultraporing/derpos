@@ -27,13 +27,13 @@ mod tty;
 mod winapi;
 
 pub use jobs::{
-    answer_background, background_events, background_key, end_all_jobs, job_info, job_list, kill_job,
-    next_background_request, start_background, start_interactive, take_finished, wake_background,
+    answer_background, background_events, background_key, end_all_jobs, end_console_jobs, job_count, job_info,
+    job_list, kill_job, next_background_request, start_background, start_interactive, take_finished, wake_background,
 };
 pub use run::run;
 use signals::killed_for;
 pub use syscalls::syscall;
-pub use tty::{interrupt, kill};
+pub use tty::{has_foreground, interrupt, kill};
 
 use crate::cpu::Frame;
 use crate::mem::LOW_START;

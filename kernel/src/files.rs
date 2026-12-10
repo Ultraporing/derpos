@@ -1,5 +1,6 @@
 //! Shell commands for disks and files.
 
+mod claims;
 mod places;
 pub use places::Place;
 mod range;
@@ -373,6 +374,7 @@ impl Files {
     }
 
     pub fn unmount(&mut self) -> Result<()> {
+        claims::release();
         self.cwd = String::from("/");
         self.mounted_volume = None;
         self.medium = None;

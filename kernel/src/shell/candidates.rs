@@ -18,6 +18,7 @@ pub const COMMANDS: &[&str] = &[
     "callyahu",
     "cat",
     "cd",
+    "chvt",
     "clear",
     "cmp",
     "cp",
@@ -115,6 +116,7 @@ pub const COMMANDS: &[&str] = &[
     "true",
     "truncate",
     "trust",
+    "tty",
     "twoconn",
     "tz",
     "umount",
@@ -127,6 +129,7 @@ pub const COMMANDS: &[&str] = &[
     "vmtest",
     "wait",
     "wc",
+    "who",
     "whoami",
     "write",
 ];

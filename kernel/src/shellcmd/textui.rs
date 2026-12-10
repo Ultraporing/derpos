@@ -84,7 +84,7 @@ pub fn paint(body: &[String], status: &str, bottom: &str, cursor: (usize, usize)
         out.push('\n');
     }
     console::set_color(console::LIGHT_GREY, console::BLACK);
-    console::CONSOLE.lock().clear();
+    console::clear();
     print!("{out}");
     console::set_color(console::BLACK, console::LIGHT_GREY);
     print!("{}", fit(status, cols - 1));
@@ -96,13 +96,13 @@ pub fn paint(body: &[String], status: &str, bottom: &str, cursor: (usize, usize)
 /// Back to the shell: a clean screen in the normal colors.
 pub fn leave() {
     console::set_color(console::LIGHT_GREY, console::BLACK);
-    console::CONSOLE.lock().clear();
+    console::clear();
 }
 
 /// The next key; waits for it. Ctrl+C is left to the program (it is a key like the others here).
 pub fn key() -> char {
     loop {
-        if let Some(c) = input::next_char(input::Target::CONSOLE) {
+        if let Some(c) = input::next_char(input::console_target()) {
             return c;
         }
         task::sleep(1);

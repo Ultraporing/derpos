@@ -64,7 +64,7 @@ impl Drop for Input {
             hook::unregister(id);
         }
         input::wanted_mouse(false);
-        input::set_focus(Target::CONSOLE);
+        input::set_focus(Target::console(crate::console::shown()));
         input::close(Target::DESKTOP);
     }
 }

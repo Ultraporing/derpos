@@ -13,8 +13,9 @@
 
 use super::secret::{Secret, wipe};
 use super::{STATE, hash, persist, store};
+use crate::console::CONSOLES;
 use crate::files::Files;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// The PIN: 4 to 16 digits.
 pub const MIN_PIN: usize = 4;
@@ -22,6 +23,10 @@ pub const MAX_PIN: usize = 16;
 
 /// The in-memory part of a wipe is done and the rest (programs, volumes, files) is still to do.
 static PENDING: AtomicBool = AtomicBool::new(false);
+/// Wipes so far, and the last one each console's shell has done for its own volumes: every console has its own
+/// mounted and unlocked volumes, and every one of them must let them go.
+static WIPES: AtomicU32 = AtomicU32::new(0);
+static WIPED: [AtomicU32; CONSOLES] = [const { AtomicU32::new(0) }; CONSOLES];
 
 pub fn pending() -> bool {
     PENDING.load(Ordering::Acquire)
@@ -56,7 +61,9 @@ pub fn check(typed: &[u8]) -> bool {
 }
 
 fn wipe_memory() {
+    WIPES.fetch_add(1, Ordering::AcqRel);
     PENDING.store(true, Ordering::Release);
+    crate::process::wake_background(); // the idle shells of the other consoles let their volumes go
     {
         let mut s = STATE.lock();
         for account in s.accounts.iter_mut() {
@@ -70,7 +77,7 @@ fn wipe_memory() {
         }
         s.accounts.clear();
         s.duress = None;
-        s.user = None;
+        s.users = [const { None }; crate::console::CONSOLES];
         s.damaged = false;
         s.failures = 0;
         s.not_before = 0;
@@ -80,24 +87,39 @@ fn wipe_memory() {
 }
 
 /// The rest of a wipe, if one is pending. Returns true if it ran. Prints nothing of its own and reads no input.
+/// The shell of every console calls it: the shared part runs once, the volumes and the screen of each console are
+/// let go by its own shell.
 pub fn finish(files: &mut Files) -> bool {
-    if !PENDING.swap(false, Ordering::AcqRel) {
+    let wipes = WIPES.load(Ordering::Acquire);
+    let vt = (crate::task::console() as usize).min(CONSOLES - 1);
+    let mine = WIPED[vt].swap(wipes, Ordering::AcqRel) != wipes;
+    let shared = PENDING.swap(false, Ordering::AcqRel);
+    if !mine && !shared {
         return false;
     }
-    crate::process::end_all_jobs();
+    if shared {
+        crate::process::end_all_jobs();
+        // the store first: it is what keeps the accounts at the next start
+        persist::scrub(store::FILE_NAME);
+        persist::scrub(crate::settings::store::FILE_NAME);
+        crate::settings::reset();
+        crate::shell::forget_history();
+        crate::vars::forget_all();
+    }
     files.forget_all();
-    // the store first: it is what keeps the accounts at the next start
-    persist::scrub(store::FILE_NAME);
-    persist::scrub(crate::settings::store::FILE_NAME);
-    crate::settings::reset();
-    crate::shell::forget_history();
     // keys typed during the wipe (Ctrl+C and the like) go nowhere
-    while crate::input::next_char(crate::input::Target::CONSOLE).is_some() {}
+    while crate::input::next_char(crate::input::console_target()).is_some() {}
     while crate::input::next_char(crate::input::Target::DESKTOP).is_some() {}
-    crate::console::CONSOLE.lock().clear();
+    crate::console::wipe();
     // a script that asked for the credential stops here
     crate::script::fail();
     true
+}
+
+/// A console that starts now has nothing of an earlier wipe to let go.
+pub fn adopt() {
+    let vt = (crate::task::console() as usize).min(CONSOLES - 1);
+    WIPED[vt].store(WIPES.load(Ordering::Acquire), Ordering::Release);
 }
 
 /// Sets new duress credentials. The caller has checked the account password and that neither credential is that

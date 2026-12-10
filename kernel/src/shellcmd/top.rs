@@ -172,7 +172,7 @@ pub fn top(args: &str) {
     let mut sorted_now = false;
     loop {
         if interactive {
-            console::CONSOLE.lock().clear();
+            console::clear();
         }
         let current = frame(&previous, sort, lines, interactive);
         if !sorted_now {
@@ -188,7 +188,7 @@ pub fn top(args: &str) {
             if script::interrupted() {
                 return;
             }
-            match input::next_char(input::Target::CONSOLE) {
+            match input::next_char(input::console_target()) {
                 Some('q' | 'Q' | '\x03') => return,
                 Some('s' | 'S') => {
                     sort = sort.next();

@@ -3,6 +3,7 @@
 
 use super::parse::{self, Command, Node};
 use super::{interrupt, set_status, status};
+use crate::console::CONSOLES;
 use crate::files::Files;
 use crate::{efi, println, shell};
 use alloc::string::String;
@@ -15,9 +16,10 @@ const MAX_NESTING: u32 = 8;
 const MAX_REPEAT: u64 = 1_000_000;
 const MAX_FILE: usize = 256 * 1024;
 
-static DEPTH: AtomicU32 = AtomicU32::new(0);
-static STEPS: AtomicU64 = AtomicU64::new(0);
-static LIMIT: AtomicU64 = AtomicU64::new(MAX_STEPS);
+// per console: scripts on two consoles run side by side
+static DEPTH: [AtomicU32; CONSOLES] = [const { AtomicU32::new(0) }; CONSOLES];
+static STEPS: [AtomicU64; CONSOLES] = [const { AtomicU64::new(0) }; CONSOLES];
+static LIMIT: [AtomicU64; CONSOLES] = [const { AtomicU64::new(MAX_STEPS) }; CONSOLES];
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -73,9 +75,9 @@ impl Run<'_> {
             println!("{}: interrupted", self.name);
             return Some(Flow::Failed(130));
         }
-        let steps = STEPS.fetch_add(1, Ordering::Relaxed) + 1;
-        if steps > LIMIT.load(Ordering::Relaxed) {
-            println!("{}: stopped after {} steps (limit)", self.name, LIMIT.load(Ordering::Relaxed));
+        let steps = STEPS[super::vt()].fetch_add(1, Ordering::Relaxed) + 1;
+        if steps > LIMIT[super::vt()].load(Ordering::Relaxed) {
+            println!("{}: stopped after {} steps (limit)", self.name, LIMIT[super::vt()].load(Ordering::Relaxed));
             return Some(Flow::Failed(124));
         }
         None
@@ -178,15 +180,15 @@ pub fn run_text(
     runtime: &efi::RuntimeServices,
     files: &mut Files,
 ) -> i32 {
-    if DEPTH.fetch_add(1, Ordering::Relaxed) >= MAX_NESTING {
-        DEPTH.fetch_sub(1, Ordering::Relaxed);
+    if DEPTH[super::vt()].fetch_add(1, Ordering::Relaxed) >= MAX_NESTING {
+        DEPTH[super::vt()].fetch_sub(1, Ordering::Relaxed);
         println!("source: scripts nested too deeply");
         super::fail();
         return 1;
     }
-    if DEPTH.load(Ordering::Relaxed) == 1 {
-        STEPS.store(0, Ordering::Relaxed);
-        LIMIT.store(options.limit.clamp(1, MAX_STEPS), Ordering::Relaxed);
+    if DEPTH[super::vt()].load(Ordering::Relaxed) == 1 {
+        STEPS[super::vt()].store(0, Ordering::Relaxed);
+        LIMIT[super::vt()].store(options.limit.clamp(1, MAX_STEPS), Ordering::Relaxed);
         interrupt::clear();
     }
     let code = match parse::parse(text) {
@@ -210,7 +212,7 @@ pub fn run_text(
             }
         }
     };
-    if DEPTH.fetch_sub(1, Ordering::Relaxed) == 1 {
+    if DEPTH[super::vt()].fetch_sub(1, Ordering::Relaxed) == 1 {
         interrupt::clear();
     }
     set_status(code);
@@ -242,7 +244,12 @@ pub fn run_file(
     run_text(path, &String::from_utf8_lossy(&data), args, options, runtime, files)
 }
 
-/// Is a script running right now?
+/// Is a script running right now on the caller's console?
 pub fn running() -> bool {
-    DEPTH.load(Ordering::Relaxed) > 0
+    running_on(super::vt() as u8)
+}
+
+/// Is a script running on console `vt`?
+pub fn running_on(vt: u8) -> bool {
+    DEPTH.get(vt as usize).is_some_and(|d| d.load(Ordering::Relaxed) > 0)
 }

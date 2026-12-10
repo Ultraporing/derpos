@@ -143,6 +143,15 @@ pub fn g_login(r: &mut R) {
     s.c("sleep 2");
     let new = s.login("alice", PW2);
     let selftest = s.c("selftest");
+    // virtual consoles (#54): a login holds for its own console only; console 2 is typed on with PS/2 keys
+    s.list.extend([Step::M("sendkey alt-f2".into()), Step::W(2.0)]);
+    let vt_one = s.c("tty");
+    s.list.extend(super::consoles::keys("login alice"));
+    s.list.extend(super::consoles::keys(PW2));
+    s.list.extend([Step::W(2.0), Step::M("sendkey alt-f1".into()), Step::W(1.0)]);
+    s.c("logout");
+    let vt_after = s.c("tty");
+    let vt_refused = s.c("mount d0p1");
     let b1 = r.boot(disks.clone(), s.list);
 
     r.check("login: without an account everything works, mounting included", b1[open_mount].contains("mounted d0p1"));
@@ -208,6 +217,18 @@ pub fn g_login(r: &mut R) {
     r.check(
         "login: selftest covers the store parser, the command table and the backoff",
         b1[selftest].contains("passed") && !b1[selftest].contains("FAILED"),
+    );
+    let line_of =
+        |out: &str, tty: &str| out.lines().find(|l| l.trim_start().starts_with(tty)).unwrap_or("").to_string();
+    r.check(
+        "login: a login on console 1 does not log in console 2",
+        line_of(&b1[vt_one], "tty1 ").contains("alice") && line_of(&b1[vt_one], "tty2 ").contains("user -"),
+    );
+    r.check(
+        "login: a logout on console 1 leaves console 2 logged in, console 1 is locked again",
+        line_of(&b1[vt_after], "tty1 ").contains("user -")
+            && line_of(&b1[vt_after], "tty2 ").contains("alice")
+            && b1[vt_refused].contains(REFUSED),
     );
     let secrets = [PW, PW2, BOB, "wrongpass"];
     r.check(

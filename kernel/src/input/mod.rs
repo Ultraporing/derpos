@@ -93,10 +93,24 @@ pub fn init() {
     });
 }
 
+/// The keys of the caller's text console (its shell and the program it runs in the foreground).
+pub fn console_target() -> Target {
+    Target::console(crate::task::console())
+}
+
+/// Where a key goes: to the focused target, except that the serial port always types on console 1 while a text
+/// console is on the screen (the serial line belongs to console 1).
+pub fn key_target(key: &KeyEvent) -> Target {
+    match focus() {
+        target if key.source == Source::Serial && target.console_number().is_some() => Target::CONSOLE,
+        target => target,
+    }
+}
+
 /// Sends an event through the hooks to its queue: keys to the focused target, pointer reports to the desktop.
 pub fn submit(event: Event) {
-    let target = match event {
-        Event::Key(_) => focus(),
+    let target = match &event {
+        Event::Key(key) => key_target(key),
         Event::Mouse(_) if MOUSE_WANTED.load(Ordering::Relaxed) => Target::DESKTOP,
         // a program that reads the pointer itself gets it only while it has the focus
         Event::Mouse(_) => match target::pointer() {
@@ -109,7 +123,7 @@ pub fn submit(event: Event) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
         crate::task::wake(crate::task::DESKTOP_KEY);
-        if target == Target::CONSOLE {
+        if target.console_number().is_some() {
             crate::process::wake_background(); // the idle shell
         }
     }
@@ -121,7 +135,7 @@ pub fn send_char(target: Target, c: char) {
     if target::deliver(target, Event::Key(key)) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
     }
-    if target == Target::CONSOLE {
+    if target.console_number().is_some() {
         crate::process::wake_background();
     }
 }

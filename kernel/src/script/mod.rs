@@ -9,21 +9,28 @@ mod parse;
 
 pub use builtins::run as run_builtin;
 #[allow(unused_imports)] // the public interface of the engine, not all of it has a caller yet
-pub use exec::{Options, run_file, run_text, running};
+pub use exec::{Options, run_file, run_text, running, running_on};
 #[allow(unused_imports)] // called by the input layer for Ctrl+C
-pub use interrupt::{interrupted, request_interrupt};
+pub use interrupt::{interrupted, request_interrupt, request_interrupt_on};
 
+use crate::console::CONSOLES;
 use core::sync::atomic::{AtomicI32, Ordering};
 
-static STATUS: AtomicI32 = AtomicI32::new(0);
+/// `$?` of every console.
+static STATUS: [AtomicI32; CONSOLES] = [const { AtomicI32::new(0) }; CONSOLES];
+
+/// The console of the caller, as an index.
+fn vt() -> usize {
+    (crate::task::console() as usize).min(CONSOLES - 1)
+}
 
 /// The exit status of the last command: 0 is success. Commands that print an error call `fail`.
 pub fn status() -> i32 {
-    STATUS.load(Ordering::Relaxed)
+    STATUS[vt()].load(Ordering::Relaxed)
 }
 
 pub fn set_status(code: i32) {
-    STATUS.store(code, Ordering::Relaxed);
+    STATUS[vt()].store(code, Ordering::Relaxed);
 }
 
 /// Marks the running command as failed.
