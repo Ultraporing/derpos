@@ -5,7 +5,7 @@
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
 //!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
-//!            screen:<name>:<W>x<H>:<RRGGBB> (a screenshot of that size showing that color, see shotcheck.rs)
+//!            screen:<name>:<W>x<H>:<RRGGBB>[:<min>] (a screenshot of that size showing that color, see shotcheck.rs)
 //!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller)
 //! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the

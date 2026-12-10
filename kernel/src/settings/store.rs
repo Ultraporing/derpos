@@ -189,6 +189,12 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
             let zoom = lower.parse().ok().filter(|z| crate::screen::ZOOMS.contains(z));
             zoom.map(|v| s.display.zoom = v).is_some()
         }
+        "display.colors" => flag(value).map(|v| s.colors = v).is_some(),
+        "display.theme" => {
+            let theme =
+                crate::highlight::THEMES.iter().position(|t| *t == lower || (lower == "high" && t.starts_with("high")));
+            theme.map(|v| s.color_theme = v as u8).is_some()
+        }
         "autostart.enabled" => flag(value).map(|v| s.autostart = v).is_some(),
         "autostart.limit" => {
             let steps = lower.parse::<u64>().ok().filter(|n| (1..=1_000_000).contains(n));

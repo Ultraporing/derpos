@@ -5,7 +5,7 @@
 
 use super::candidates::{self, Found};
 use crate::files::Files;
-use crate::{console, print, println, text};
+use crate::{console, println, text};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -139,14 +139,11 @@ pub fn complete(line: &str, again: bool, files: &mut Files) -> Outcome {
 
 /// Shows `new` in place of `line` with the fewest key echoes: back to the part both share, then the rest.
 pub fn retype(line: &mut String, new: &str) {
-    while !new.starts_with(line.as_str()) {
-        console::erase(text::erase_char(line));
+    let old = core::mem::take(line);
+    for c in new.chars() {
+        text::type_char(line, c);
     }
-    for c in new[line.len()..].chars() {
-        if text::type_char(line, c) {
-            console::put(c);
-        }
-    }
+    crate::highlight::input::show_change(&old, line);
 }
 
 /// Lists names in columns that fit `width`, then the prompt and the line again.
@@ -171,7 +168,7 @@ pub fn list(names: &[String], more: usize, line: &str, width: usize) {
         println!("... and {more} more");
     }
     super::prompt();
-    print!("{line}");
+    crate::highlight::input::show_change("", line);
 }
 
 /// The Tab key of a line editor: completes or lists, echoing what changes. `again`: the key before was a Tab.

@@ -4,10 +4,12 @@
 
 mod api;
 mod bytes;
+mod color;
 mod vt;
 
 pub use api::*;
 pub use bytes::{text_from_bytes, text_to_bytes};
+pub use color::{COLOR_BASE, COLOR_RESET, print_colored, repaint_tail, to_screen};
 pub use vt::CONSOLES;
 
 use crate::screen;
@@ -297,7 +299,7 @@ impl Console {
             self.last_tag = self.tag;
             capture.push(char::from_u32(TAG_BASE + self.tag as u32).unwrap_or('?'));
         }
-        capture.push(c);
+        capture.push(if color::reserved(c) { '\u{FFFD}' } else { c }); // text never forges a tag or a color
         true
     }
 

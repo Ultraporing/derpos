@@ -31,6 +31,7 @@ mod fs;
 mod gui;
 mod hda;
 mod hfsplus;
+mod highlight;
 mod hw;
 mod input;
 mod irq;

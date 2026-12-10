@@ -299,6 +299,21 @@ pub const GROUPS: &[Group] = &[
         run: g_textedit,
     },
     Group {
+        name: "highlight",
+        needs: 0,
+        heavy: false,
+        weight: 40,
+        checks: &[
+            "highlight: ls colors a directory on the screen, not through a pipe",
+            "highlight: ls > file writes plain text (no escape or private use bytes)",
+            "highlight: grep colors its match on the screen, not through a pipe",
+            "highlight: less colors the string of a DerpScript",
+            "highlight: the command line colors an unknown command and a string",
+            "highlight: NO_COLOR and Display.Colors no turn the colors off",
+        ],
+        run: g_highlight,
+    },
+    Group {
         name: "autostart",
         needs: PROGS | COPY,
         heavy: false,

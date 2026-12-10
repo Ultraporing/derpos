@@ -16,6 +16,7 @@ mod candidates;
 mod complete;
 mod line;
 mod vt;
+pub use candidates::{COMMANDS, UNLISTED};
 pub use complete::tab as complete_tab;
 pub use line::{forget_history, prompt, recall, remember, replace_line};
 pub use vt::switch_console;
@@ -50,6 +51,7 @@ fn selftest() {
         .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
     results.push(("luks: hostile headers and luks2 json", crate::luks::selftest()));
     results.push(("shell: tab completion table and words", complete::selftest()));
+    results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -489,7 +491,7 @@ pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut 
         } else {
             let mut read = |name: &str| files.read(name).map(|d| console::text_from_bytes(&d));
             match crate::pipe::filter(command, args, &input, &mut read, &mut tee) {
-                Ok(text) => print!("{text}"),
+                Ok(text) => crate::highlight::out::print_filtered(command, args, &text, collect),
                 Err(e) => println!("{command}: {e}"),
             }
         }

@@ -88,6 +88,10 @@ pub struct Settings {
     pub autostart: bool,
     /// Steps one autostart script may run (the script engine's step budget).
     pub autostart_limit: u64,
+    /// Colored output in the shell and the editors (docs/highlight.md).
+    pub colors: bool,
+    /// Index into `highlight::THEMES`.
+    pub color_theme: u8,
 }
 
 impl Default for Settings {
@@ -115,6 +119,8 @@ impl Default for Settings {
             display: crate::screen::Mode::PLAIN,
             autostart: true,
             autostart_limit: 100_000,
+            colors: true,
+            color_theme: 0,
         }
     }
 }
@@ -148,6 +154,7 @@ impl Settings {
         clock::local::set_rtc_local(self.rtc_local);
         clock::local::set_dst_auto(self.dst_auto);
         crate::screen::set(self.display);
+        crate::highlight::configure(self.colors, self.color_theme);
     }
 }
 
