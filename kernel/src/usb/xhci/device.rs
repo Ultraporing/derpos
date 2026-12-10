@@ -97,6 +97,8 @@ impl Controller {
         let (Some(input), Some(output), Some(buffer), Some(ring)) =
             (Dma::new(4096), Dma::new(4096), Dma::new(4096), Ring::new())
         else {
+            // the slot this command gave, not another one (CVE-2026-142988 in Linux)
+            let _ = self.command(0, DISABLE_SLOT << 10 | (slot as u32) << 24);
             return None;
         };
         let mut endpoints: [Endpoint; 32] = Default::default();

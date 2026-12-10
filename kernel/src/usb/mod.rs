@@ -134,6 +134,11 @@ pub fn poll_input() -> u64 {
     due
 }
 
+/// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors.
+pub fn selftest() -> bool {
+    hid::selftest() && xhci::hub_selftest()
+}
+
 pub fn has_mouse() -> bool {
     !USB.lock().mice.is_empty()
 }
