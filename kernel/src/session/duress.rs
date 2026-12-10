@@ -104,6 +104,7 @@ pub fn finish(files: &mut Files) -> bool {
         persist::scrub(crate::settings::store::FILE_NAME);
         crate::settings::reset();
         crate::shell::forget_history();
+        crate::vars::forget_all();
     }
     files.forget_all();
     // keys typed during the wipe (Ctrl+C and the like) go nowhere

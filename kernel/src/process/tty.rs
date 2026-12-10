@@ -44,6 +44,11 @@ const DEFAULT_TERMIOS: [u8; TERMIOS] = {
 /// Programs that read the keys of a target, so that Ctrl+C there can interrupt them.
 static FOREGROUND: Lock<Vec<(Target, u8, Arc<Shared>)>> = Lock::new(Vec::new());
 
+/// Does a program read the keys of `target` now (for `tty`)?
+pub fn has_foreground(target: Target) -> bool {
+    FOREGROUND.lock().iter().any(|(t, _, _)| *t == target)
+}
+
 pub(super) fn set_foreground(target: Target, terminal: u8, shared: &Arc<Shared>) {
     FOREGROUND.lock().push((target, terminal, shared.clone()));
 }

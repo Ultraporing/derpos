@@ -14,6 +14,8 @@ pub const OPEN: &[&str] = &[
     "login",
     "logout",
     "whoami",
+    "tty",
+    "chvt",
     "security",
     "secureboot",
     "cpus",

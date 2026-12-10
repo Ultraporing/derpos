@@ -55,6 +55,7 @@ impl Files {
         }
         let (name, writable) = self.mounted_volume.take().unwrap_or_default();
         self.mounted = None;
+        super::claims::release();
         self.medium = None;
         self.cwd = String::from("/");
         println!(
@@ -93,6 +94,7 @@ impl Files {
             });
         }
         self.unmount().map_err(|reason| MountError { driver: None, identified: None, reason })?;
+        super::claims::claim(name, writable).map_err(known)?;
         let mut error = MountError {
             driver: None,
             identified: None,
@@ -113,6 +115,7 @@ impl Files {
                 Err(reason) => error = MountError { driver: Some(driver), identified: None, reason },
             }
         }
+        super::claims::release();
         if error.driver.is_none() {
             error.identified = volume.identify();
         }
