@@ -160,6 +160,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
 | `user add\|list\|del`, `passwd`, `login <name>`, `logout`, `whoami` | optional DerpOS login, off until the first account exists |
+| `duress`, `duress set`, `duress off` | opt-in duress PIN and password (off by default): typed at any credential prompt they wipe DerpOS's accounts, settings and unlocked keys, never user disks ([docs/security.md](docs/security.md)) |
 | `reboot`, `shutdown` | power |
 
 ## Doom

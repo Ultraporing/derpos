@@ -138,6 +138,44 @@ Out of scope for now: physical attacks, side channels between processes on one C
     the kernel was started from, or the first FAT32 with `/EFI` if the firmware does not say); the gate is DerpOS's own and does not unlock encrypted volumes (they still need their key);
     Secure Boot protects the image, not the account file; background programs and program windows keep running
     after `logout` (known gap); the backoff counter resets at reboot; there is no remote access and none was added.
+- **Duress credentials** (issue #44, modelled on GrapheneOS): opt-in, off by default. `duress set` asks for the
+  account password, then a duress PIN (4 to 16 digits) and a duress password (at least 4 characters), each twice;
+  it refuses if either is the account password or both are the same. `duress off` removes them (account password
+  again). `duress` alone says on or off; all three need a session, and nothing before the login shows whether
+  duress is set. Details (`session/duress.rs`):
+  - *Store*: one line `duress=<rounds>:<salt>:<PIN hash>:<password hash>` in `derpos.users`, PBKDF2-HMAC-SHA256
+    with the same round bounds as the accounts, one salt for both so that a check costs one hash; at most one such
+    line, and none without an account (`user del` of the last account removes it). A new password (`passwd`,
+    `user add`) that is a duress credential is refused.
+  - *Where it works*: every prompt that checks a credential: `login` at the text console, the desktop's login
+    screen, `passwd` (current password), `duress set`/`duress off` (account password) and `unlock` (LUKS
+    passphrase). The real credential is always checked first; only if it fails is the duress check made, so the
+    real one wins if they were ever equal. Not a verification prompt and therefore not covered: `user add`.
+  - *Timing*: after a failed real check exactly one more hash is done, against the duress hashes if they are set,
+    a throw-away hash of the same cost if not. A wrong credential takes the same time, gets the same answer and the
+    same backoff whether duress is set or not. During the backoff nothing is checked, duress included. `passwd`
+    and `duress` use the login's backoff (before this, `passwd` had none).
+  - *The wipe*, without a reboot, reading no input, so Ctrl+C or other keys cannot stop it (keys typed meanwhile
+    are thrown away): in memory at once the account hashes and duress hashes are zeroed and dropped, the session
+    ends, the backoff and the command history are cleared, all programs are ended; then the mounted volume is
+    let go and every unlocked LUKS volume forgotten (its AES-XTS key schedules are zeroed when dropped);
+    `derpos.users` and `derpos.conf` on the boot volume are overwritten with zeros in place and removed; the
+    settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
+    its windows. The answer at the prompt is the one for "there is no account": the system then looks like one on
+    which no account was ever made (open, like a fresh start).
+  - *Never touched*: no disk is written raw or formatted, no volume other than DerpOS's own boot volume is
+    written, and there only `derpos.users` and `derpos.conf`. User files, foreign volumes and the encrypted
+    volumes themselves stay as they are (locked again, they still need their passphrase).
+  - *Not reachable by programs*: no system call leads to it; only the kernel's own prompts call the check.
+  - *Limits, honestly*: an observer who reads the stick sees a `duress=` line (that duress is set, not the
+    credentials). Overwriting in place is no guarantee on flash media (wear levelling may keep old blocks), and
+    copies written by DerpOS versions before 0.18 (which wrote `derpos.users` anew each time) or by `settings save`
+    (which writes `derpos.conf` anew) may remain in free clusters. If the boot volume cannot be written the wipe
+    clears the memory only and the accounts are back at the next start. The duress credentials are system wide:
+    any logged in account can set them. After the wipe the system is open (no account), which gives the same
+    access as booting any other system from a stick: unencrypted foreign disks are readable, so data that must
+    stay secret belongs on encrypted volumes. Power can still be cut during the wipe; of the files, `derpos.users`
+    is wiped first.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
