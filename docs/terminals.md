@@ -37,16 +37,24 @@ script, else gives up the line.
 - The **explorer** and the desktop's own work (Restart, Shut down, `gui.ds`, scripts started with Run in the explorer)
   use the `Files` of the console the desktop was started on. A program opened in the explorer runs in the terminal
   window on top, on a thread of its own; its file requests are answered with the explorer's files.
-- A **terminal** has its own `Files`. When it opens it mounts the volume the explorer has mounted now, read-only,
-  as its current volume (`mounted d0p1` in text mode, then `gui`, and `run demo.elf` works in every terminal). If
-  someone holds that volume read-write, the terminal says so and starts without it.
-- The mount claims (`kernel/src/files/claims.rs`) hold between terminals as between consoles: a volume mounted
-  read-write in one terminal cannot be mounted in another, and one mounted anywhere cannot be mounted read-write in
-  another. Read-only in several is fine.
-- When the explorer mounts a volume read-write (Remount read-write, or the read-write tick box) and terminals hold
-  it read-only, the terminals at their prompt let it go (`[d0p1 was let go here: the explorer mounts it
-  read-write]`) and the explorer tries once more. A terminal that runs a command keeps it, and the explorer reports
-  the refusal.
+- A **terminal** has its own `Files` with its own current folder. When it opens it shares the volume the explorer
+  has mounted now as its current volume: the same driver and cache, and the same mount mode
+  (`kernel/src/files/shared.rs`). So `mount d0p1 -w` in text mode, then `gui`, and every terminal can read and
+  write d0p1 (`run winstd.exe gui`, `write`, `cp`); what one terminal writes, the others and the explorer see at
+  once. There is still one driver and one claim for the volume, held by the desktop's console. Each file system call
+  takes that volume's own lock, so terminals and the explorer take turns on it; other volumes are not held up.
+- `umount` (or closing the window) in a terminal only lets go of its share: it writes back what is cached and the
+  volume stays mounted for the explorer and the other terminals. When the explorer unmounts, ejects or remounts the
+  volume, it is gone from the terminals too: their next file access says `d0p1: unmounted by the desktop`, and they
+  can mount a volume of their own.
+- A volume a terminal mounts itself (`mount` in the terminal) is its own, with its own claim. The mount claims
+  (`kernel/src/files/claims.rs`) hold between terminals as between consoles: a volume mounted read-write in one
+  terminal cannot be mounted in another, and one mounted anywhere cannot be mounted read-write in another.
+  Read-only in several is fine.
+- When the explorer mounts a volume read-write (Remount read-write, or the read-write tick box) and terminals have
+  mounted it read-only themselves, the terminals at their prompt let it go (`[d0p1 was let go here: the explorer
+  mounts it read-write]`) and the explorer tries once more. A terminal that runs a command keeps it, and the
+  explorer reports the refusal.
 
 ## Closing, logout, leaving
 
@@ -68,5 +76,6 @@ opens, after `gui.ds` has finished (docs/autostart.md).
 
 - `kernel/src/console/term.rs`: the screens (collected output, size)
 - `kernel/src/shell/deskterm.rs`: the shells, power commands, letting go of a volume for the explorer
+- `kernel/src/files/shared.rs`: the volume the desktop shares with its terminals (owner, borrowers, its lock)
 - `kernel/src/gui/slots.rs`: opening, closing and ending terminals; `kernel/src/gui/termio.rs`: keys and output
 - regress group `gui-terminals`

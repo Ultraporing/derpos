@@ -2,8 +2,9 @@
 //! of the panes' range (`console::open_terminal`) and a shell thread there, like a mux pane: its own keys, `Files`,
 //! variables, `$?`, history, script and Ctrl+C state and mount claims. So built-in commands of several terminal
 //! windows run side by side, and a volume mounted read-write in one terminal is refused read-write in the others
-//! (`files/claims.rs`). Closing the window ends its programs, writes back and lets go of its volumes, and ends
-//! the thread; the slot is free again when the desktop has seen that (`release`).
+//! (`files/claims.rs`); the desktop's current volume is shared with each terminal (`files/shared.rs`). Closing the
+//! window ends its programs, writes back and lets go of its volumes, and ends the thread; the slot is free again
+//! when the desktop has seen that (`release`).
 
 use super::{execute, line, mux};
 use crate::console::{self, CONSOLES, PANES};
