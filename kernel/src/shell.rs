@@ -12,6 +12,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+mod candidates;
+mod complete;
+pub use complete::tab as complete_tab;
+
+/// The prompt of the shell, green on the text console.
+pub fn prompt() {
+    console::set_color(LIGHT_GREEN, BLACK);
+    print!("derp> ");
+    console::set_color(LIGHT_GREY, BLACK);
+}
+
 fn read_char(files: &mut Files) -> char {
     loop {
         if let Some(c) = input::script::next().or_else(|| input::next_char(input::Target::CONSOLE)) {
@@ -65,8 +76,16 @@ fn read_line(files: &mut Files) -> String {
     let mut line = String::new();
     // while browsing the history: the number of steps back
     let mut back = 0;
+    let mut tabbed = false; // the key before was a Tab: a second one lists the choices
     loop {
-        match read_char(files) {
+        let c = read_char(files);
+        if c == '\t' {
+            complete::tab(&mut line, tabbed, files, console::cols());
+            tabbed = true;
+            continue;
+        }
+        tabbed = false;
+        match c {
             text::UP => {
                 if let Some(old) = recall(back + 1) {
                     back += 1;
@@ -129,6 +148,7 @@ fn selftest() {
     results
         .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
     results.push(("luks: hostile headers and luks2 json", crate::luks::selftest()));
+    results.push(("shell: tab completion table and words", complete::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -799,9 +819,7 @@ pub fn run(runtime: &efi::RuntimeServices) -> ! {
         input::script::load(&text);
     }
     loop {
-        console::set_color(LIGHT_GREEN, BLACK);
-        print!("derp> ");
-        console::set_color(LIGHT_GREY, BLACK);
+        prompt();
         let line = read_line(&mut files);
         crate::testlog::flush(); // a command that hangs is then named in the log
         execute(&line, runtime, &mut files);

@@ -11,11 +11,13 @@ pub(super) struct Term {
     pub(super) back: usize,  // steps back in the history while browsing it
     pub(super) typed_ahead: VecDeque<char>,
     pub(super) job: Option<u32>, // a program this terminal runs: keys go to it
+    tabbed: bool,                // the key before was a Tab: a second one lists the choices
 }
 
 impl Term {
     pub(super) fn new() -> Term {
-        Term { terminal: Terminal::new(), line: String::new(), back: 0, typed_ahead: VecDeque::new(), job: None }
+        let (line, typed_ahead) = (String::new(), VecDeque::new());
+        Term { terminal: Terminal::new(), line, back: 0, typed_ahead, job: None, tabbed: false }
     }
 }
 
@@ -123,6 +125,17 @@ impl Desktop<'_> {
             self.collect_output(); // what is left belongs to the one before
             self.out = n;
         }
+        if c == '\t' {
+            let window = self.windows.iter().find(|w| w.app == App::Terminal(n));
+            let width = window.map_or(80, |w| Terminal::columns(w.content()));
+            // Sound: no command runs (checked above), so nothing else uses `files` meanwhile.
+            let files = unsafe { &mut *self.files };
+            let again = self.terms[n].tabbed;
+            shell::complete_tab(&mut self.terms[n].line, again, files, width);
+            self.terms[n].tabbed = true;
+            return;
+        }
+        self.terms[n].tabbed = false;
         match c {
             text::UP => {
                 if let Some(old) = shell::recall(self.terms[n].back + 1) {

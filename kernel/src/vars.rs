@@ -20,6 +20,11 @@ pub fn variable_set(name: &str, value: &str) {
     }
 }
 
+/// The names of the variables that are set (for Tab completion).
+pub fn variable_names() -> Vec<String> {
+    VARIABLES.lock().iter().map(|(n, _)| n.clone()).collect()
+}
+
 pub fn variable_unset(name: &str) {
     VARIABLES.lock().retain(|(n, _)| n != name);
 }

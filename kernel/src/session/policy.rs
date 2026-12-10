@@ -7,7 +7,7 @@ use crate::{println, script};
 use alloc::string::String;
 
 /// Commands that work without a session whatever their arguments: information, the login itself, power.
-const OPEN: &[&str] = &[
+pub const OPEN: &[&str] = &[
     "",
     "help",
     "lsblk",
