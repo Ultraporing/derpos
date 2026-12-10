@@ -20,6 +20,7 @@ mod zonedata;
 use super::draw::{Canvas, Rect};
 use super::trace;
 use super::widgets::{Button, Ev, Item, Label, ListBox, Ui, Widget};
+use crate::i18n::{T, tr};
 pub use host::setup_wanted;
 
 use about::About;
@@ -43,13 +44,13 @@ pub enum Pg {
 }
 
 /// The pages: sidebar text and the short name the trace uses.
-const PAGES: [(Pg, &str, &str); 6] = [
-    (Pg::Region, "Region & Language", "region"),
-    (Pg::Keyboard, "Keyboard", "keyboard"),
-    (Pg::DateTime, "Date & Time", "datetime"),
-    (Pg::Display, "Display", "display"),
-    (Pg::About, "About", "about"),
-    (Pg::Location, "Auto Localisation", "location"),
+const PAGES: [(Pg, T, &str); 6] = [
+    (Pg::Region, T::RegionLanguage, "region"),
+    (Pg::Keyboard, T::Keyboard, "keyboard"),
+    (Pg::DateTime, T::DateTime, "datetime"),
+    (Pg::Display, T::Display, "display"),
+    (Pg::About, T::About, "about"),
+    (Pg::Location, T::AutoLocalisation, "location"),
 ];
 
 /// Width of the sidebar and the margins.
@@ -149,7 +150,7 @@ fn page_name(page: Pg) -> &'static str {
 impl SettingsApp {
     pub fn new(page: Pg, setup: bool) -> SettingsApp {
         let mut sidebar = ListBox::new();
-        sidebar.items = PAGES.iter().map(|p| Item::new(p.1)).collect();
+        sidebar.items = PAGES.iter().map(|p| Item::new(tr(p.1))).collect();
         let mut app = SettingsApp {
             page,
             pages: Pages {
@@ -161,8 +162,8 @@ impl SettingsApp {
                 display: Display::new(),
             },
             sidebar,
-            reset: Button::new("Reset to defaults"),
-            done: Button::new("Done"),
+            reset: Button::new(tr(T::ResetDefaults)),
+            done: Button::new(tr(T::Done)),
             setup,
             finished: false,
             status: Label::new(""),
@@ -223,6 +224,12 @@ impl SettingsApp {
         if now != self.seen {
             self.seen = now;
             self.pages.get(self.page).sync();
+            // the language may have changed: the texts of the window follow at once
+            for (item, page) in self.sidebar.items.iter_mut().zip(PAGES.iter()) {
+                item.text = String::from(tr(page.1));
+            }
+            self.reset.text = String::from(tr(T::ResetDefaults));
+            self.done.text = String::from(tr(T::Done));
         }
     }
 

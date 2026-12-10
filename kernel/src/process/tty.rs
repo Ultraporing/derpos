@@ -17,6 +17,7 @@ const TCGETS: u64 = 0x5401;
 const TCSETS: u64 = 0x5402;
 const TCSETSF: u64 = 0x5404;
 const FIONREAD: u64 = 0x541B;
+const TIOCGWINSZ: u64 = 0x5413;
 const TERMIOS: usize = 36;
 const VMIN: usize = 6 + 17; // c_cc starts after four words and c_line
 const INPUT_LIMIT: usize = 1 << 16;
@@ -44,6 +45,11 @@ const DEFAULT_TERMIOS: [u8; TERMIOS] = {
 /// Programs that read the keys of a target, so that Ctrl+C there can interrupt them.
 static FOREGROUND: Lock<Vec<(Target, u8, Arc<Shared>)>> = Lock::new(Vec::new());
 
+/// Does a program read the keys of `target` now (for `tty`)?
+pub fn has_foreground(target: Target) -> bool {
+    FOREGROUND.lock().iter().any(|(t, _, _)| *t == target)
+}
+
 pub(super) fn set_foreground(target: Target, terminal: u8, shared: &Arc<Shared>) {
     FOREGROUND.lock().push((target, terminal, shared.clone()));
 }
@@ -65,7 +71,7 @@ pub fn interrupt(target: Target) -> bool {
     for (_, own) in shared.table.lock().iter() {
         own.pending.fetch_or(SIGINT_BIT, Ordering::AcqRel);
     }
-    console::print_for(terminal, "^C\n");
+    console::print_to(target.console_number(), terminal, "^C\n");
     task::wake(key(&shared.input));
     true
 }
@@ -153,7 +159,11 @@ impl Process {
         if let Some((which, _)) = self.device(descriptor) {
             return self.device_ioctl(which, request, argument);
         }
-        if descriptor != 0 || self.stdio[0].is_some() {
+        // the window size is asked on any of the three that is the terminal, the rest only on standard input
+        // standard output and error are also not a terminal while the shell collects them (`>`, a pipe)
+        let terminal = self.stdio.get(descriptor as usize).is_some_and(Option::is_none)
+            && (descriptor == 0 || crate::console::to_screen());
+        if !terminal || (descriptor != 0 && request != TIOCGWINSZ) {
             return ENOTTY;
         }
         match request {
@@ -187,7 +197,14 @@ impl Process {
                 unsafe { (argument as *mut u32).write_unaligned(waiting) }
                 0
             }
-            TCGETS | TCSETS..=TCSETSF | FIONREAD => EFAULT,
+            TIOCGWINSZ if self.accessible(argument, 8, true) => {
+                // the size of the screen the program prints on: its console, or its pane in a mux
+                let size = [crate::console::rows() as u16, crate::console::cols() as u16, 0, 0];
+                // SAFETY: `accessible` checked that the 8 bytes at `argument` are mapped and writable
+                unsafe { (argument as *mut [u16; 4]).write_unaligned(size) }
+                0
+            }
+            TCGETS | TCSETS..=TCSETSF | FIONREAD | TIOCGWINSZ => EFAULT,
             _ => ENOTTY,
         }
     }

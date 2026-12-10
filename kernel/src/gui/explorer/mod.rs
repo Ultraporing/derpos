@@ -1,11 +1,13 @@
 //! The file explorer: a places sidebar (volumes, mount and eject) and the folder listing with the buttons.
 //! Mounting is read-only unless "Mount read-write" is ticked: foreign disks are hostile input.
 
+mod alias;
 mod context;
 mod files;
 mod mounts;
 mod places;
 mod scroll;
+mod unlock;
 
 pub(super) use mounts::remount_writable;
 
@@ -15,6 +17,7 @@ use super::viewer::Viewer;
 use super::widgets::{BAR_WIDTH, Scrollbar};
 use crate::files::Files;
 use crate::fs::{DirEntry, Kind};
+use crate::i18n::{T, tr};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -70,7 +73,7 @@ pub struct Browser {
     pub notice: Option<(String, String)>, // a message box the desktop shows: title, text
     scroll: usize,
     bar: Scrollbar,
-    status: String,
+    pub(crate) status: String,
     selected: Option<usize>,
     armed: bool,                        // Delete was pressed once
     clipboard: Option<String>,          // the path that Copy took
@@ -79,6 +82,11 @@ pub struct Browser {
     pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
     open_on_release: bool,              // it was already selected: a click without dragging opens it
     menu: Option<context::Menu>,        // the right-click menu
+    unlock: Option<unlock::Dialog>,     // the passphrase box of a LUKS volume
+    alias: Option<alias::Dialog>,       // the alias box of a volume
+    pending: Option<context::Pending>,  // a change of a boot file, waiting for its confirmation
+    last: (i32, i32),                   // where the pointer was at the last click (a confirmation opens there)
+    screen: (i32, i32),                 // the usable screen, as the last menu saw it
 }
 
 impl Browser {
@@ -112,6 +120,11 @@ impl Browser {
             launch: None,
             open_on_release: false,
             menu: None,
+            unlock: None,
+            alias: None,
+            pending: None,
+            last: (0, 0),
+            screen: (1024, 768),
         }
     }
 
@@ -124,7 +137,7 @@ impl Browser {
         files.sync_volumes();
         // with a volume mounted the list stays as it is until it is unmounted (a probe would mount it a second time)
         if !self.mounted || !self.places.is_probed() {
-            self.places.probe(crate::block::generation(), || files.places());
+            self.places.probe(crate::files::volumes_generation(), || files.places());
         }
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
         self.writable = volume.as_ref().is_some_and(|v| v.1);
@@ -169,12 +182,19 @@ impl Browser {
         self.refresh(files);
     }
 
-    pub fn is_renaming(&self) -> bool {
-        self.renaming.is_some()
+    /// Is a name or a passphrase being typed? Then the keys go to `key`.
+    pub fn is_typing(&self) -> bool {
+        self.renaming.is_some() || self.unlock.is_some() || self.alias.is_some()
     }
 
-    /// A key while a name is typed: Enter renames, an empty name cancels.
+    /// A key while a name or a passphrase is typed: Enter renames, an empty name cancels.
     pub fn key(&mut self, files: &mut Files, c: char) {
+        if self.unlock.is_some() {
+            return self.unlock_key(files, c);
+        }
+        if self.alias.is_some() {
+            return self.alias_key(files, c);
+        }
         let Some((from, name)) = &mut self.renaming else { return };
         match c {
             '\r' | '\n' => {
@@ -189,6 +209,8 @@ impl Browser {
                     Err("a name cannot contain / or be . or ..")
                 } else if files.exists(&target) {
                     Err("that name is taken")
+                } else if files.is_guarded(&from, true) || files.is_guarded(&target, false) {
+                    return self.ask_boot(context::Pending::Move(from, target));
                 } else {
                     files.move_any(&from, &target)
                 };
@@ -208,6 +230,15 @@ impl Browser {
 
     /// Returns a viewer when the click opened a file.
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
+        self.last = (x, y);
+        if self.unlock.is_some() {
+            self.unlock_click(files, area, x, y);
+            return None;
+        }
+        if self.alias.is_some() {
+            self.alias_click(files, area, x, y);
+            return None;
+        }
         let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
         if side.contains(x, y) {
             self.renaming = None;
@@ -218,6 +249,12 @@ impl Browser {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
+        self.draw_window(canvas, area, pointer);
+        self.draw_unlock(canvas, area);
+        self.draw_alias(canvas, area);
+    }
+
+    fn draw_window(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
         let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
         let mounted = self.mounted_name.as_deref().map(|name| (name, self.writable));
         self.places.draw(canvas, side, mounted, pointer);
@@ -226,8 +263,8 @@ impl Browser {
         canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
         let [up, unmount] = buttons(area);
         canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), 0xD8D8D8);
-        canvas.button(up, "Up", 0xF0F0F0);
-        canvas.button(unmount, "Unmount", 0xF0F0F0);
+        canvas.button(up, tr(T::Up), 0xF0F0F0);
+        canvas.button(unmount, tr(T::Unmount), 0xF0F0F0);
         if self.mounted {
             let [new, delete, copy, paste, rename] = actions(area);
             // greyed on a read-only volume
@@ -250,7 +287,7 @@ impl Browser {
         } else if self.mounted {
             &self.path
         } else {
-            "Pick a place on the left"
+            tr(T::PickPlace)
         };
         canvas.label(area.x + 128, area.y + 5, title, (area.w - 128 - 56) / 8, BLACK);
 
@@ -280,7 +317,7 @@ impl Browser {
             canvas.label(right - 4 - size.len() as i32 * 8, y + 1, &size, 12, 0x606060);
         }
         if self.rows() == 0 {
-            let text = if self.mounted { "(empty)" } else { "(nothing mounted)" };
+            let text = if self.mounted { tr(T::Empty) } else { tr(T::NothingMounted) };
             canvas.label(list.x + 4, list.y + 1, text, columns, 0x606060);
         }
     }

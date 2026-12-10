@@ -66,10 +66,20 @@ impl Doorbells {
 /// Runs up to `BATCH` commands at once and waits for all of them. Err on a command that failed; a device that does
 /// not answer in time or answers with nonsense is reported and marked `dead`.
 pub fn run(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Command]) -> Result<()> {
+    match run_each(q, bells, dead, commands)? {
+        0 => Ok(()),
+        _ => Err("I/O error"),
+    }
+}
+
+/// Like `run`, but says which commands failed: bit `i` of the answer stands for `commands[i]`. Err only when the
+/// controller was given up (then none of the commands can still be running).
+pub fn run_each(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Command]) -> Result<u32> {
     if *dead {
         return Err("I/O error");
     }
-    debug_assert!(commands.len() <= BATCH);
+    assert!(commands.len() <= BATCH);
+    let first = q.tail;
     let mut outstanding = 0u32; // one bit per command id; the id is the submission slot
     for c in commands {
         let at = q.tail * 64;
@@ -94,7 +104,7 @@ pub fn run(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Command
     fence(Ordering::SeqCst);
     bells.ring(2 * q.id, q.tail);
 
-    let mut failed = false;
+    let mut failed = 0u32;
     while outstanding != 0 {
         let entry = q.complete.addr() as usize + q.head * 16;
         let phase = q.phase;
@@ -118,7 +128,7 @@ pub fn run(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Command
                 return give_up(bells, dead, "nvme: completion for an unknown command, controller disabled");
             }
             outstanding &= !(1 << cid);
-            failed |= dword3 >> 17 != 0;
+            failed |= ((dword3 >> 17 != 0) as u32) << ((cid + DEPTH - first) % DEPTH);
             q.head = (q.head + 1) % DEPTH;
             if q.head == 0 {
                 q.phase ^= 1;
@@ -130,12 +140,12 @@ pub fn run(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Command
         bells.ring(2 * q.id + 1, q.head);
     }
     fence(Ordering::SeqCst);
-    if failed { Err("I/O error") } else { Ok(()) }
+    Ok(failed)
 }
 
 /// Turns the controller off (CC.EN = 0 resets it and ends all of its DMA): a command that is still out could otherwise
 /// write into a buffer that its caller has given back by then.
-fn give_up(bells: Doorbells, dead: &mut bool, message: &str) -> Result<()> {
+fn give_up<T>(bells: Doorbells, dead: &mut bool, message: &str) -> Result<T> {
     *dead = true;
     let cc = (bells.base + 0x14) as *mut u32;
     unsafe { cc.write_volatile(cc.read_volatile() & !1) };

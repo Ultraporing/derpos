@@ -9,6 +9,7 @@ use core::sync::atomic::{AtomicU16, Ordering};
 pub(super) fn wait_for(port: u16, ms: u64, mut wanted: impl FnMut(&Ip, u16, &[u8]) -> bool) -> Option<(Ip, Vec<u8>)> {
     let end = cpu::Deadline::after_ms(ms);
     loop {
+        let seen = arrivals();
         {
             let mut guard = NET.lock();
             let net = guard.as_mut()?;
@@ -21,7 +22,7 @@ pub(super) fn wait_for(port: u16, ms: u64, mut wanted: impl FnMut(&Ip, u16, &[u8
         if end.expired() {
             return None;
         }
-        task::sleep(1);
+        pause(seen);
     }
 }
 

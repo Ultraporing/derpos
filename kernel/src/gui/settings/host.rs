@@ -72,7 +72,7 @@ impl SettingsApp {
     pub fn service(&mut self, can_save: bool) {
         if let Some(choice) = self.env.resolution.take() {
             let written = if can_save {
-                settings::write_boot_file(crate::resolution::FILE_NAME, &choice.text())
+                settings::boot::write_firmware_file(crate::resolution::FILE_NAME, &choice.text())
             } else {
                 Err("a volume is mounted or a command runs")
             };

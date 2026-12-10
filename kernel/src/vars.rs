@@ -1,18 +1,37 @@
 //! Shell variables: `set NAME=value`, `$NAME` expansion, `$?` and `$#`.
 
+use crate::console::SLOTS;
 use crate::{println, script};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-static VARIABLES: crate::sync::Lock<Vec<(String, String)>> = crate::sync::Lock::new(Vec::new());
+/// The variables of every console: each shell has its own.
+static VARIABLES: crate::sync::Lock<[Vec<(String, String)>; SLOTS]> =
+    crate::sync::Lock::new([const { Vec::new() }; SLOTS]);
+
+/// The variables of the caller's console.
+fn mine(all: &mut [Vec<(String, String)>; SLOTS]) -> &mut Vec<(String, String)> {
+    &mut all[(crate::task::console() as usize).min(SLOTS - 1)]
+}
+
+/// Forgets the variables of every console (the duress wipe).
+pub fn forget_all() {
+    VARIABLES.lock().iter_mut().for_each(Vec::clear);
+}
+
+/// Forgets the variables of the caller's screen (a mux pane that starts on a slot used before).
+pub fn forget_mine() {
+    mine(&mut VARIABLES.lock()).clear();
+}
 
 pub fn variable_get(name: &str) -> Option<String> {
-    VARIABLES.lock().iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
+    mine(&mut VARIABLES.lock()).iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
 }
 
 /// Sets a variable (silently ignored when 128 are in use).
 pub fn variable_set(name: &str, value: &str) {
-    let mut variables = VARIABLES.lock();
+    let mut all = VARIABLES.lock();
+    let variables = mine(&mut all);
     if let Some(entry) = variables.iter_mut().find(|(n, _)| n == name) {
         entry.1 = String::from(value);
     } else if variables.len() < 128 {
@@ -20,8 +39,13 @@ pub fn variable_set(name: &str, value: &str) {
     }
 }
 
+/// The names of the variables that are set (for Tab completion).
+pub fn variable_names() -> Vec<String> {
+    mine(&mut VARIABLES.lock()).iter().map(|(n, _)| n.clone()).collect()
+}
+
 pub fn variable_unset(name: &str) {
-    VARIABLES.lock().retain(|(n, _)| n != name);
+    mine(&mut VARIABLES.lock()).retain(|(n, _)| n != name);
 }
 
 /// Replaces `$NAME`, `${NAME}`, `$?` (status of the last command) and `$#` (script arguments) by their value
@@ -69,7 +93,7 @@ pub fn expand(line: &str) -> String {
 pub fn set_variable(args: &str) {
     let args = args.trim();
     if args.is_empty() {
-        for (name, value) in VARIABLES.lock().iter() {
+        for (name, value) in mine(&mut VARIABLES.lock()).iter() {
             println!("{name}={value}");
         }
         return;
@@ -84,7 +108,8 @@ pub fn set_variable(args: &str) {
         println!("set: a name has letters, digits and _");
         return;
     }
-    let mut variables = VARIABLES.lock();
+    let mut all = VARIABLES.lock();
+    let variables = mine(&mut all);
     if let Some(entry) = variables.iter_mut().find(|(n, _)| n == name) {
         entry.1 = String::from(value);
     } else if variables.len() < 128 {

@@ -3,7 +3,7 @@
 
 use super::draw::{Canvas, Rect};
 use super::widgets::{BAR_WIDTH as BAR, Scrollbar, View};
-use crate::text;
+use crate::{console, text};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
@@ -12,16 +12,22 @@ const MAX_LINE: usize = 1024;
 const MARKS: usize = 3; // combining marks kept per character
 /// The second column of a wide character.
 const CONTINUED: char = '\0';
+/// The color of a cell that has no color of its own.
+const DEFAULT: u8 = 255;
+const TEXT: u32 = 0xD0D0D0;
 
-/// One column: a character and its combining marks ('\0': none).
+/// One column: a character, its combining marks ('\0': none) and its color (`DEFAULT` or a palette index).
 #[derive(Clone, Copy)]
 struct Cell {
     c: char,
     marks: [char; MARKS],
+    color: u8,
 }
 
 pub struct Terminal {
     lines: VecDeque<Vec<Cell>>, // never empty
+    /// The color of what is printed now (`console::COLOR_BASE` marks change it).
+    pen: u8,
     /// Rows the view is scrolled up from the end.
     pub back: usize,
     bar: Scrollbar,
@@ -41,10 +47,15 @@ fn wrap(mut line: &[Cell], columns: usize) -> Vec<&[Cell]> {
 
 impl Terminal {
     pub fn new() -> Terminal {
-        Terminal { lines: VecDeque::from([Vec::new()]), back: 0, bar: Scrollbar::new() }
+        Terminal { lines: VecDeque::from([Vec::new()]), pen: DEFAULT, back: 0, bar: Scrollbar::new() }
     }
 
     pub fn feed(&mut self, c: char) {
+        let mark = (c as u32).wrapping_sub(console::COLOR_BASE);
+        if c as u32 == console::COLOR_RESET || mark < 16 {
+            self.pen = if mark < 16 { mark as u8 } else { DEFAULT };
+            return;
+        }
         match c {
             '\n' => self.lines.push_back(Vec::new()),
             // one column
@@ -73,9 +84,9 @@ impl Terminal {
                         *mark = c;
                     }
                 } else {
-                    line.push(Cell { c, marks: ['\0'; MARKS] });
+                    line.push(Cell { c, marks: ['\0'; MARKS], color: self.pen });
                     if width == 2 {
-                        line.push(Cell { c: CONTINUED, marks: ['\0'; MARKS] });
+                        line.push(Cell { c: CONTINUED, marks: ['\0'; MARKS], color: self.pen });
                     }
                 }
             }
@@ -88,6 +99,11 @@ impl Terminal {
     /// Columns and rows that fit; the scroll bar's room is always kept free, so that text does not rewrap.
     fn size(area: Rect) -> (usize, usize) {
         (((area.w - 8 - BAR) / 8).max(1) as usize, ((area.h - 4) / 16).max(1) as usize)
+    }
+
+    /// Columns and rows of text that fit (the size of the terminal's screen for its shell and programs).
+    pub fn cells(area: Rect) -> (usize, usize) {
+        Self::size(area)
     }
 
     /// All rows, long lines wrapped; one more when the cursor has wrapped.
@@ -154,11 +170,20 @@ impl Terminal {
         let end = all.len() - back;
         let shown = &all[end.saturating_sub(rows)..end];
         for (n, row) in shown.iter().enumerate() {
-            let characters = row
-                .iter()
-                .filter(|cell| cell.c != CONTINUED)
-                .flat_map(|cell| core::iter::once(cell.c).chain(cell.marks.into_iter().take_while(|&m| m != '\0')));
-            canvas.text(area.x + 4, area.y + 2 + n as i32 * 16, characters, columns as i32, 0xD0D0D0);
+            // runs of one color each
+            let mut start = 0;
+            while start < row.len() {
+                let color = row[start].color;
+                let end = row[start..].iter().position(|cell| cell.color != color).map_or(row.len(), |k| start + k);
+                let characters = row[start..end]
+                    .iter()
+                    .filter(|cell| cell.c != CONTINUED)
+                    .flat_map(|cell| core::iter::once(cell.c).chain(cell.marks.into_iter().take_while(|&m| m != '\0')));
+                let rgb = crate::highlight::PALETTE.get(color as usize).copied().unwrap_or(TEXT);
+                let (x, y) = (area.x + 4 + start as i32 * 8, area.y + 2 + n as i32 * 16);
+                canvas.text(x, y, characters, (columns - start) as i32, rgb);
+                start = end;
+            }
         }
         if let Some(newest) = shown.last().filter(|_| back == 0) {
             let (x, y) = (area.x + 4 + newest.len() as i32 * 8, area.y + 2 + shown.len() as i32 * 16);

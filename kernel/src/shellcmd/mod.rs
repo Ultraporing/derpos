@@ -2,6 +2,7 @@
 //! one dispatcher; it returns false for a command that is not one of these.
 
 mod acronyms;
+mod cal;
 mod date;
 mod display;
 mod dos;
@@ -25,6 +26,7 @@ mod virt;
 pub use display::display;
 pub use pager::show as page_text;
 pub use virt::virt;
+mod duress;
 mod user;
 
 use crate::efi;
@@ -100,6 +102,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
     match command {
         "date" => date::date(args),
         "uptime" => date::uptime(),
+        "cal" => cal::cal(args),
         "top" => top::top(args),
         "edit" => edit::edit(args, files),
         "less" | "more" => pager::pager(command, args, files),
@@ -116,6 +119,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "kbd" => kbd::kbd(args),
         "settings" => settings::settings(args, files),
         "user" => user::user(args, files),
+        "duress" => duress::duress(args, files),
         "passwd" => user::passwd(files),
         "login" => user::login(args, files),
         "logout" => user::logout(files),
@@ -133,6 +137,9 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
 pub fn load_boot_settings() {
     // the clock and the keyboard start from their own static values: make them follow the defaults first
     crate::settings::Settings::default().apply();
+    if let Some(line) = crate::settings::system::report() {
+        println!("{line}");
+    }
     match crate::settings::load_boot_volume() {
         Ok(Some(r)) => {
             println!("settings: derpos.conf loaded ({} lines used, {} ignored)", r.applied, r.ignored);

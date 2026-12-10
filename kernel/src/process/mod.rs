@@ -21,19 +21,22 @@ mod loader;
 mod memory;
 mod run;
 mod signals;
+mod stats;
 mod syscalls;
 mod threads;
 mod tty;
 mod winapi;
 
 pub use jobs::{
-    answer_background, background_key, end_all_jobs, job_info, job_list, kill_job, next_background_request,
-    start_background, start_interactive, take_finished,
+    answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,
+    job_info, job_list, kill_job, next_background_request, start_background, start_interactive, take_finished,
+    wake_background,
 };
 pub use run::run;
 use signals::killed_for;
+pub use stats::job_stats;
 pub use syscalls::syscall;
-pub use tty::{interrupt, kill};
+pub use tty::{has_foreground, interrupt, kill};
 
 use crate::cpu::Frame;
 use crate::mem::LOW_START;
@@ -44,7 +47,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 const PAGE: u64 = 4096;
 /// The user window: 1 GiB in PML4 slot 255.
@@ -217,6 +220,8 @@ struct Own {
     pending: AtomicU64,  // signals sent, not yet delivered (bit n-1 is signal n)
     blocked: AtomicU64,
     threads: Lock<Vec<task::Handle>>, // all but the first
+    pages: AtomicUsize,               // pages of memory it holds (its `pages`), for the task manager
+    address: AtomicUsize,             // where its `Process` lies: the `process` of its threads in `task::threads`
 }
 
 /// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.

@@ -76,6 +76,12 @@ impl Desktop<'_> {
             if window.app == App::Settings {
                 self.close_settings();
             }
+            if window.app == App::TaskManager {
+                self.close_task_manager();
+            }
+            if let App::Terminal(n) = window.app {
+                self.close_terminal(n); // its programs end, its volumes are written back and let go
+            }
             return;
         }
         let maximise = window.maximise_button().is_some_and(|b| b.contains(x, y));
@@ -110,6 +116,10 @@ impl Desktop<'_> {
                     app.press(content, x, y);
                     self.scrolling = true; // a list's thumb may follow the pointer
                 }
+            }
+            App::TaskManager => {
+                self.task_manager_press(x, y);
+                self.scrolling = true; // the table's thumb may follow the pointer
             }
             App::Native(id) => {
                 if let Some(point) = self.native_point(self.windows.last().unwrap()) {
@@ -149,15 +159,22 @@ impl Desktop<'_> {
     pub(super) fn right_press(&mut self) {
         let (x, y) = (self.x, self.y);
         self.browser.close_menu();
+        // the task manager does not use `files`: its menu works while a command runs
+        let tasks = self.windows.iter().rfind(|w| w.frame.contains(x, y)).is_some_and(|w| w.app == App::TaskManager);
         if self.login.is_some()
             || self.notice.is_some()
             || self.start.open
-            || self.running
+            || (self.running && !tasks)
             || y >= self.canvas.height - TASKBAR
         {
             return;
         }
         let Some(window) = self.windows.iter().rfind(|w| w.frame.contains(x, y)) else { return };
+        if window.app == App::TaskManager && window.content().contains(x, y) {
+            self.open(App::TaskManager); // raise it
+            self.task_manager_right_press(x, y);
+            return;
+        }
         if window.app != App::Files || !window.content().contains(x, y) {
             return;
         }

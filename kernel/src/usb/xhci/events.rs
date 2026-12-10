@@ -9,6 +9,14 @@ impl Controller {
         }
     }
 
+    /// After the input look: clears Event Handler Busy on every ring. An interrupt for events that were read before
+    /// it arrived leaves it set, and while it is set the interrupter sends no further message.
+    pub fn rearm(&self) {
+        if self.interrupt && !self.dead {
+            (0..self.rings.len()).for_each(|ring| self.acknowledge(ring));
+        }
+    }
+
     /// Tells the controller how far a ring has been read; bit 3 clears Event Handler Busy.
     fn acknowledge(&self, ring: usize) {
         let r = &self.rings[ring];

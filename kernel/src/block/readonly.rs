@@ -31,6 +31,10 @@ impl BlockDevice for ReadOnly {
         self.disk.read(lba, buf)
     }
 
+    fn read_many(&self, requests: &mut [super::Request<'_>]) {
+        self.disk.read_many(requests);
+    }
+
     fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         let (first, end) = *self.open.lock();
         let sectors = (buf.len() / self.disk.sector_size()) as u64;

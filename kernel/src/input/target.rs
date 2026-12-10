@@ -12,30 +12,49 @@ use core::sync::atomic::{AtomicU32, Ordering};
 pub struct Target(u32);
 
 impl Target {
-    /// The text console: the shell and the program it runs in the foreground.
+    /// Text console 1: its shell and the program it runs in the foreground. The serial port types here.
     pub const CONSOLE: Target = Target(0);
     pub const DESKTOP: Target = Target(1);
+    /// Text consoles 2 to 6 are `CONSOLE_BASE + 1` to `+ 5`, far from the job numbers.
+    const CONSOLE_BASE: u32 = 0x8000_0000;
 
     /// The program with this job number, running in a terminal window.
     pub fn job(id: u32) -> Target {
-        Target(id.saturating_add(2))
+        Target(id.saturating_add(2).min(Self::CONSOLE_BASE - 1))
+    }
+
+    /// Text console `vt` (0 is console 1).
+    pub fn console(vt: u8) -> Target {
+        if vt == 0 { Target::CONSOLE } else { Target(Self::CONSOLE_BASE + vt as u32) }
+    }
+
+    /// The number of the text console this target is (0 is console 1), if it is one.
+    pub fn console_number(self) -> Option<u8> {
+        match self.0 {
+            0 => Some(0),
+            n if n > Self::CONSOLE_BASE => u8::try_from(n - Self::CONSOLE_BASE).ok(),
+            _ => None,
+        }
     }
 
     fn is_job(self) -> bool {
-        self.0 >= 2
+        self.0 >= 2 && self.0 < Self::CONSOLE_BASE
     }
 
     pub fn name(self) -> alloc::string::String {
-        match self.0 {
-            0 => "console".into(),
-            1 => "desktop".into(),
-            n => alloc::format!("program {}", n - 2),
+        match (self.0, self.console_number()) {
+            (0, _) => "console".into(),
+            (_, Some(vt)) if (vt as usize) < crate::console::CONSOLES => alloc::format!("console {}", vt + 1),
+            (_, Some(vt)) if crate::console::is_terminal(vt) => alloc::format!("terminal window (screen {vt})"),
+            (_, Some(vt)) => alloc::format!("mux pane {}", vt as usize - crate::console::CONSOLES + 1),
+            (1, _) => "desktop".into(),
+            (n, _) => alloc::format!("program {}", n - 2),
         }
     }
 }
 
 /// Targets with a queue at the same time; more would only be a way to use up memory.
-const MAX_TARGETS: usize = 16;
+const MAX_TARGETS: usize = 36;
 
 static QUEUES: Lock<Vec<(Target, Queue)>> = Lock::new(Vec::new());
 static FOCUS: AtomicU32 = AtomicU32::new(0);
@@ -56,6 +75,17 @@ pub fn want_pointer(target: Target, on: bool) {
     } else {
         let _ = POINTER.compare_exchange(target.0, NO_POINTER, Ordering::AcqRel, Ordering::Acquire);
     }
+}
+
+/// Where the serial port types while a text console has the focus: console 1, or the focused pane of its mux.
+static SERIAL: AtomicU32 = AtomicU32::new(0);
+
+pub fn route_serial(target: Target) {
+    SERIAL.store(target.0, Ordering::Release);
+}
+
+pub(super) fn serial() -> Target {
+    Target(SERIAL.load(Ordering::Acquire))
 }
 
 pub fn focus() -> Target {

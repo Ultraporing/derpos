@@ -1,5 +1,6 @@
 //! The folder listing of the explorer: clicks on the buttons and rows, drag and drop, opening entries.
 
+use super::context::Pending;
 use super::{Browser, ROW, actions, browser_list, buttons, main_area, numbered, selected_index};
 use crate::files::Files;
 use crate::fs::Kind;
@@ -53,6 +54,10 @@ impl Browser {
                         self.armed = true;
                         Ok(String::from("press Delete again to remove it"))
                     }
+                    Some(path) if files.is_guarded(&path, true) => {
+                        self.ask_boot(Pending::Remove(path));
+                        return None;
+                    }
                     Some(path) => files.remove_all(&path).map(|()| String::from("deleted")),
                 }
             } else if copy.contains(x, y) {
@@ -75,6 +80,10 @@ impl Browser {
                         while files.exists(&target) {
                             n += 1;
                             target = format!("{dir}/{}", numbered(name, n));
+                        }
+                        if files.is_guarded(&target, false) {
+                            self.ask_boot(Pending::Copy(from, target));
+                            return None;
                         }
                         files.copy_any(&from, &target).map(|()| String::from("pasted"))
                     }
@@ -149,7 +158,12 @@ impl Browser {
                 return None;
             }
             let name = self.entries.get(from_row)?.name.clone();
-            let result = files.move_any(&format!("{dir}/{name}"), &format!("{}/{name}", target.trim_end_matches('/')));
+            let (from, to) = (format!("{dir}/{name}"), format!("{}/{name}", target.trim_end_matches('/')));
+            if files.is_guarded(&from, true) || files.is_guarded(&to, false) {
+                self.ask_boot(Pending::Move(from, to));
+                return None;
+            }
+            let result = files.move_any(&from, &to);
             self.refresh(files);
             self.selected = None;
             self.status = match result {
@@ -174,12 +188,8 @@ impl Browser {
                 self.refresh(files);
             }
             Kind::Symlink(_) => self.status = String::from("symbolic links are not followed"),
-            Kind::File
-                if {
-                    let n = entry.name.to_ascii_lowercase();
-                    n.ends_with(".exe") || n.ends_with(".elf")
-                } =>
-            {
+            // programs and DerpScript run, as Run in the right-click menu does
+            Kind::File if super::context::script_kind(&entry.name) == Some("") => {
                 self.status = format!("running {}", entry.name);
                 self.launch = Some(path);
             }

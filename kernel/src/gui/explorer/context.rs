@@ -28,7 +28,24 @@ enum Act {
     NewFolder,
     Remount,
     RemountYes,
+    /// the mounted (unlocked) volume
+    Lock,
+    /// the place the menu belongs to
+    LockPlace,
+    UnlockPlace,
+    MountPlace,
+    AliasPlace,
+    PlaceProperties,
+    /// the confirmed change of a boot file (`Browser::pending`)
+    BootYes,
     Cancel,
+}
+
+/// A change of a boot file of the volume the system started from (`files::guard`), done after a confirmation.
+pub(super) enum Pending {
+    Remove(String),
+    Move(String, String),
+    Copy(String, String),
 }
 
 struct Item {
@@ -60,7 +77,7 @@ fn runnable(e: &DirEntry) -> bool {
     matches!(e.kind, Kind::File) && script_kind(&e.name).is_some()
 }
 
-fn script_kind(name: &str) -> Option<&'static str> {
+pub(super) fn script_kind(name: &str) -> Option<&'static str> {
     let name = name.to_ascii_lowercase();
     match name.rsplit_once('.').map_or("", |(_, x)| x) {
         "exe" | "elf" | "ds" => Some(""),
@@ -89,6 +106,14 @@ impl Browser {
     pub fn open_menu(&mut self, area: Rect, x: i32, y: i32, screen: (i32, i32)) {
         self.menu = None;
         self.renaming = None;
+        (self.last, self.screen) = ((x, y), screen);
+        if self.unlock.is_some() || self.alias.is_some() {
+            return;
+        }
+        let side = Rect::new(area.x, area.y, super::SIDEBAR, area.h);
+        if side.contains(x, y) {
+            return self.open_place_menu(side, x, y, screen);
+        }
         let main = super::main_area(area);
         let list = super::browser_list(main);
         if !self.mounted || !list.contains(x, y) {
@@ -105,6 +130,9 @@ impl Browser {
         if !self.writable {
             items.push(Item { label: String::from("Remount read-write..."), act: Act::Remount, enabled: true });
         }
+        if let Some(name) = self.mounted_name.clone().filter(|n| self.place_encrypted(n) == Some(true)) {
+            items.push(Item { label: format!("Lock {name}"), act: Act::Lock, enabled: true });
+        }
         if trace::on() {
             let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
             let what =
@@ -112,6 +140,36 @@ impl Browser {
             trace::line(&format!("gui: context menu {what} {kind}: {}", list.join(", ")).replace("  ", " "));
         }
         self.open_items(x, y, screen, items, target.map(|e| e.name));
+    }
+
+    fn place_encrypted(&self, name: &str) -> Option<bool> {
+        self.places.list.iter().find(|p| p.name == name).and_then(|p| p.encrypted)
+    }
+
+    /// Right button on a place: LUKS volumes get Unlock... or Lock (and Mount when unlocked and not mounted) first,
+    /// every volume Set alias... and Properties.
+    fn open_place_menu(&mut self, side: Rect, x: i32, y: i32, screen: (i32, i32)) {
+        let Some(super::places::Hit::Place(n)) = self.places.hit(side, self.mounted_name.as_deref(), x, y) else {
+            return;
+        };
+        let Some(place) = self.places.list.get(n) else { return };
+        let name = place.name.clone();
+        let item = |label: &str, act| Item { label: String::from(label), act, enabled: true };
+        let mut items = match place.encrypted {
+            Some(false) => alloc::vec![item("Unlock...", Act::UnlockPlace)],
+            Some(true) if self.mounted_name.as_deref() == Some(name.as_str()) => {
+                alloc::vec![item("Lock", Act::LockPlace)]
+            }
+            Some(true) => alloc::vec![item("Mount", Act::MountPlace), item("Lock", Act::LockPlace)],
+            None => Vec::new(),
+        };
+        items.push(item("Set alias...", Act::AliasPlace));
+        items.push(item("Properties", Act::PlaceProperties));
+        if trace::on() {
+            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            trace::line(&format!("gui: place menu {name}: {}", list.join(", ")));
+        }
+        self.open_items(x, y, screen, items, Some(name));
     }
 
     fn open_items(&mut self, x: i32, y: i32, screen: (i32, i32), items: Vec<Item>, target: Option<String>) {
@@ -173,6 +231,11 @@ impl Browser {
         match act {
             Act::Delete => {
                 let name = target.clone().unwrap_or_default();
+                let path = self.entry_path(&name);
+                if files.is_guarded(&path, true) {
+                    self.ask_boot(Pending::Remove(path));
+                    return None;
+                }
                 trace::line("gui: context menu confirm: delete");
                 self.open_items(at.0, at.1, screen, confirm(format!("Yes, delete {name}"), Act::DeleteYes), target);
                 None
@@ -192,10 +255,26 @@ impl Browser {
         let entry = target.as_ref().and_then(|name| self.entries.iter().find(|e| &e.name == name)).cloned();
         let path = target.as_deref().map(|name| self.entry_path(name));
         match (act, entry, path) {
-            (Act::Cancel, ..) => {}
+            (Act::Cancel, ..) => self.pending = None,
+            (Act::BootYes, ..) => self.change_boot_file(files),
+            (Act::AliasPlace, ..) => self.ask_alias(&target.unwrap_or_default()),
+            (Act::PlaceProperties, ..) => self.place_properties(&target.unwrap_or_default()),
             (Act::NewFolder, ..) => self.new_folder(files),
             (Act::NewFile, ..) => return self.new_file(files),
             (Act::RemountYes, ..) => self.remount(files),
+            (Act::Lock, ..) => {
+                if let Some(name) = self.mounted_name.clone() {
+                    self.lock_place(files, &name);
+                }
+            }
+            (Act::LockPlace | Act::UnlockPlace | Act::MountPlace, ..) => {
+                let name = target.unwrap_or_default();
+                match act {
+                    Act::LockPlace => self.lock_place(files, &name),
+                    Act::UnlockPlace => self.ask_unlock(&name),
+                    _ => self.mount_place(files, &name),
+                }
+            }
             (Act::Rename, Some(e), Some(path)) if self.writable => self.renaming = Some((path, e.name)),
             (Act::DeleteYes, Some(_), Some(path)) if self.writable => {
                 let result = files.remove_all(&path);
@@ -261,7 +340,9 @@ impl Browser {
             Kind::File => format!("{} bytes", e.size),
             Kind::Symlink(_) => String::from("a link"),
         };
-        let volume = self.mounted_name.clone().unwrap_or_default();
+        let id = self.mounted_name.clone().unwrap_or_default();
+        let shown = files.display_name(&id);
+        let volume = if shown == id { id } else { format!("{shown} {id}") };
         let access = if self.writable { "read-write" } else { "read-only" };
         self.say(
             "Properties",
@@ -323,6 +404,40 @@ impl Browser {
             Err(e) => self.say("Cannot remount", e),
         }
         self.refresh(files);
+    }
+
+    /// A change of a boot file of the boot volume: asks first, at the place of the last click (`files::guard`).
+    pub(super) fn ask_boot(&mut self, pending: Pending) {
+        let path = match &pending {
+            Pending::Remove(p) | Pending::Move(p, _) => p.clone(),
+            Pending::Copy(_, p) => p.clone(),
+        };
+        let name = String::from(path.rsplit('/').next().unwrap_or(&path));
+        trace::line(&format!("gui: context menu confirm: boot file {path}"));
+        self.pending = Some(pending);
+        let items = alloc::vec![
+            Item { label: format!("Yes, change the boot file {name}"), act: Act::BootYes, enabled: true },
+            Item { label: String::from("(the system may not start any more)"), act: Act::Cancel, enabled: false },
+            Item { label: String::from("Cancel"), act: Act::Cancel, enabled: true },
+        ];
+        let (at, screen) = (self.last, self.screen);
+        self.open_items(at.0, at.1, screen, items, None);
+    }
+
+    /// The user confirmed: the waiting change is done with the guard open.
+    fn change_boot_file(&mut self, files: &mut Files) {
+        let Some(pending) = self.pending.take() else { return };
+        let result = files.forced(|f| match &pending {
+            Pending::Remove(path) => f.remove_all(path),
+            Pending::Move(from, to) => f.move_any(from, to),
+            Pending::Copy(from, to) => f.copy_any(from, to),
+        });
+        self.refresh(files);
+        self.status = match result {
+            Ok(()) => String::from("boot file changed"),
+            Err(e) => format!("error: {e}"),
+        };
+        trace::line(&format!("gui: explorer boot file: {}", self.status));
     }
 
     pub fn draw_menu(&self, canvas: &mut Canvas, pointer: (i32, i32)) {

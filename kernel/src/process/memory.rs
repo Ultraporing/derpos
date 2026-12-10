@@ -12,6 +12,7 @@ impl Process {
             return Err("out of memory");
         }
         self.pages.push(page);
+        self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         Ok(page)
     }
 

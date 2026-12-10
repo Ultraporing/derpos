@@ -2,21 +2,23 @@
 //!
 //!     bench disk <dX> [MiB]      reads only: sequential and random, straight from the driver and through the cache
 //!     bench disk write [MiB]     writes a temporary file on the mounted volume (file system and driver)
+//!     bench disk read <file>     reads a file of the mounted volume, whole and in pieces
 //!
 //! Disks are never written to directly: that could destroy data and would leave the cache stale.
 
 use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec;
+use core::sync::atomic::Ordering::Relaxed;
 
-use crate::block::{self, BlockDevice, Result};
+use crate::block::{self, BlockDevice, Request, Result};
 use crate::files::Files;
 use crate::{cpu, println, script};
 
 const PASSES: u64 = 3;
 const RANDOM_READS: u64 = 1000;
 const TEMP_FILE: &str = "derpbench.tmp";
-const USAGE: &str = "usage: bench disk <dX> [MiB] | bench disk write [MiB]";
+const USAGE: &str = "usage: bench disk <dX> [MiB] | bench disk write [MiB] | bench disk read <file>";
 
 fn fail(message: &str) {
     println!("{message}");
@@ -26,6 +28,16 @@ fn fail(message: &str) {
 pub fn run(args: &str, files: &mut Files) {
     let mut words = args.split_whitespace();
     let target = words.next().unwrap_or("");
+    if target == "read" {
+        let (Some(path), None) = (words.next(), words.next()) else { return fail(USAGE) };
+        if cpu::tsc_per_second() == 0 {
+            return fail("bench: the TSC is not calibrated on this machine");
+        }
+        if let Err(e) = files.stat(path).and_then(|entry| read_back(files, path, entry.size)) {
+            fail(&format!("bench disk: {e}"));
+        }
+        return;
+    }
     let mib = match words.next().map(str::parse::<u64>) {
         None => 16,
         Some(Ok(n)) if (1..=256).contains(&n) => n,
@@ -72,10 +84,26 @@ fn report(label: &str, bytes: u64, requests: u64, mut pass: impl FnMut() -> Resu
     Ok(())
 }
 
+/// Requests in flight at once in the batched row.
+const BATCH: usize = 16;
+/// The random places are the same in every pass and on every boot.
+const SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// The next random 4 KiB block (xorshift).
+fn place(state: &mut u64, blocks: u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state % blocks
+}
+
 fn read(cached: &Arc<dyn BlockDevice>, mib: u64) -> Result<()> {
     let sector = cached.sector_size() as u64;
     let size = (mib << 20).min(cached.sector_count().saturating_mul(sector));
     let raw = cached.raw().unwrap_or_else(|| cached.clone());
+    use crate::cache::{AHEAD, HITS, MISSES};
+    let counts = || (HITS.load(Relaxed), MISSES.load(Relaxed), AHEAD.load(Relaxed));
+    let before = counts();
     for (path, disk) in [("raw", &raw), ("cached", cached)] {
         for chunk in [4096, 65536, 1 << 20] {
             let requests = size / chunk;
@@ -93,13 +121,46 @@ fn read(cached: &Arc<dyn BlockDevice>, mib: u64) -> Result<()> {
         }
         let mut buf = vec![0; 4096];
         report(&format!("{path} random 4 KiB"), RANDOM_READS * 4096, RANDOM_READS, || {
-            let mut state = 0x9E37_79B9_7F4A_7C15u64; // the same places in every pass and on every boot
-            (0..RANDOM_READS).try_for_each(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                disk.read(state % blocks * (4096 / sector), &mut buf)
+            let mut state = SEED;
+            (0..RANDOM_READS).try_for_each(|_| disk.read(place(&mut state, blocks) * (4096 / sector), &mut buf))
+        })?;
+    }
+    let after = counts();
+    let (hits, misses, ahead) = (after.0 - before.0, after.1 - before.1, after.2 - before.2);
+    println!("cache: {hits} line hits, {misses} line misses, {ahead} lines read ahead");
+    // the same random places, BATCH requests in flight at once (`read_many`)
+    let blocks = raw.sector_count() / (4096 / sector);
+    if blocks >= BATCH as u64 {
+        let mut bufs = vec![[0u8; 4096]; BATCH];
+        let label = format!("raw random 4 KiB x{BATCH}");
+        let reads = RANDOM_READS / BATCH as u64 * BATCH as u64;
+        report(&label, reads * 4096, reads, || {
+            let mut state = SEED;
+            (0..RANDOM_READS / BATCH as u64).try_for_each(|_| {
+                let mut requests: alloc::vec::Vec<_> = bufs
+                    .iter_mut()
+                    .map(|b| Request::new(place(&mut state, blocks) * (4096 / sector), &mut b[..]))
+                    .collect();
+                raw.read_many(&mut requests);
+                block::first_error(&requests)
             })
+        })?;
+    }
+    Ok(())
+}
+
+/// Reads a file: whole (the file system's own multi-block read) and in 4 KiB, 64 KiB and 1 MiB pieces.
+/// A file larger than the cache (16 MiB) misses in every pass.
+fn read_back(files: &mut Files, path: &str, size: u64) -> Result<()> {
+    report("file read whole", size, 1, || {
+        let data = files.read(path)?;
+        if data.len() as u64 == size { Ok(()) } else { Err("the file read back has the wrong size") }
+    })?;
+    for chunk in [4096u64, 65536, 1 << 20] {
+        let mut buf = vec![0; chunk as usize];
+        let requests = size / chunk;
+        report(&format!("file read {} KiB", chunk / 1024), requests * chunk, requests, || {
+            (0..requests).try_for_each(|n| files.read_at(path, n * chunk, &mut buf).map(|_| ()))
         })?;
     }
     Ok(())

@@ -16,6 +16,7 @@ mod start;
 mod transfer;
 
 pub use descriptors::interfaces;
+pub use hub::selftest as hub_selftest;
 pub use start::start;
 
 const RING_TRBS: usize = 256; // one page; the last TRB links back
@@ -233,6 +234,18 @@ pub struct Controller {
     next_hub_look: u64,
     settle: [u64; 256],
     _tables: Vec<Dma>, // event ring segment table and scratchpad pages
+}
+
+impl Controller {
+    /// Events raise a message: nobody needs to look for them at every tick.
+    pub fn interrupt_driven(&self) -> bool {
+        self.interrupt || self.dead
+    }
+
+    /// The tick at which the root ports want their next look (hot plug); never for a controller given up.
+    pub fn next_look(&self) -> u64 {
+        if self.dead { u64::MAX } else { self.next_look }
+    }
 }
 
 fn dci(address: u8) -> usize {

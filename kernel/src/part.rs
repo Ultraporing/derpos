@@ -1,8 +1,8 @@
 //! GPT and MBR partition tables, also on disks with 4096-byte sectors.
 
 use crate::block::{self, BlockDevice, Result};
-use crate::println;
 use crate::sync::Mutex;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -17,6 +17,8 @@ pub struct Volume {
     pub kind: &'static str,
     /// GPT: the partition's unique GUID as stored; MBR: the 4 bytes of the disk signature, then zeros.
     pub unique: [u8; 16],
+    /// GPT only (`None` on MBR and on disks without a table): the partition name as stored, not yet checked.
+    pub gpt_name: Option<String>,
 }
 
 impl Volume {
@@ -68,6 +70,23 @@ impl Volume {
         self.check(lba, buf.len())?;
         self.device.read(self.start + lba, buf)
     }
+    /// Several reads at once (`BlockDevice::read_many`); sector numbers relative to the partition, each checked.
+    pub fn read_many(&self, requests: &mut [block::Request<'_>]) {
+        let mut inner = Vec::with_capacity(requests.len());
+        let mut placed = Vec::with_capacity(requests.len());
+        for (i, r) in requests.iter_mut().enumerate() {
+            r.result = self.check(r.lba, r.buf.len());
+            if r.result.is_ok() {
+                inner.push(block::Request::new(self.start + r.lba, core::mem::take(&mut r.buf)));
+                placed.push(i);
+            }
+        }
+        self.device.read_many(&mut inner);
+        for (r, i) in inner.into_iter().zip(placed) {
+            requests[i].result = r.result;
+            requests[i].buf = r.buf;
+        }
+    }
     pub fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
         self.device.write(self.start + lba, buf)
@@ -86,6 +105,12 @@ impl Volume {
             self.device.allow_writes(self.start + first, count);
         }
     }
+}
+
+/// `device` (sectors of 1, 2 or 4 KiB) seen with 512-byte sectors.
+pub fn as_512(device: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
+    let native = device.sector_size();
+    if native == 512 { device } else { Arc::new(Emulated { device, native, writing: Mutex::new(()) }) }
 }
 
 /// A disk with larger sectors as one with 512-byte sectors, so that the
@@ -163,11 +188,12 @@ fn add(
     sectors: u64,
     kind: &'static str,
     unique: [u8; 16],
+    gpt_name: Option<String>,
 ) {
     let (Some(start), Some(sectors)) = (start.checked_mul(ratio), sectors.checked_mul(ratio)) else { return };
     let total = view.sector_count();
     if start != 0 && sectors != 0 && start < total && sectors <= total - start {
-        out.push(Volume { device: view.clone(), start, sectors, disk, number, kind, unique });
+        out.push(Volume { device: view.clone(), start, sectors, disk, number, kind, unique, gpt_name });
     }
 }
 
@@ -201,7 +227,10 @@ fn scan_gpt(
         let (first, last) = (le64(e, 32), le64(e, 40));
         if last >= first && last < u64::MAX {
             let unique: [u8; 16] = e[16..32].try_into().unwrap_or([0; 16]);
-            add(out, view, ratio, disk, i + 1, first, last - first + 1, kind, unique);
+            // 36 UTF-16 code units; checked (`files::names`) before it is shown anywhere
+            let units = e[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0);
+            let name = char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+            add(out, view, ratio, disk, i + 1, first, last - first + 1, kind, unique, Some(name));
         }
     }
     Ok(())
@@ -255,6 +284,7 @@ pub fn scan() -> Vec<Volume> {
                 number: 1,
                 kind: "ISO 9660",
                 unique: [0; 16],
+                gpt_name: None,
             });
             continue;
         }
@@ -269,6 +299,7 @@ pub fn scan() -> Vec<Volume> {
                 number: 1,
                 kind: "FAT12/16",
                 unique: [0; 16],
+                gpt_name: None,
             });
             continue;
         }
@@ -293,33 +324,9 @@ pub fn scan() -> Vec<Volume> {
             if e[4] != 0 && (e[0] == 0 || e[0] == 0x80) {
                 let mut unique = [0u8; 16];
                 unique[..4].copy_from_slice(&mbr[440..444]);
-                add(&mut out, &view, ratio, disk, i + 1, le32(e, 8), le32(e, 12), kind, unique);
+                add(&mut out, &view, ratio, disk, i + 1, le32(e, 8), le32(e, 12), kind, unique, None);
             }
         }
     }
     out
-}
-
-pub fn list(volumes: &[Volume]) {
-    let devices = block::devices();
-    if devices.is_empty() {
-        println!("no disks found (SATA, NVMe and USB are supported)");
-    }
-    for (n, d) in devices.iter().enumerate() {
-        if !d.present() {
-            println!("d{n}  removed");
-            continue;
-        }
-        if d.sector_count() == 0 {
-            println!("d{n}  no medium");
-            continue;
-        }
-        println!("d{n}  {} MiB", d.sector_count() * d.sector_size() as u64 >> 20);
-        for v in volumes.iter().filter(|v| v.disk == n) {
-            match v.identify() {
-                Some(name) => println!("  d{n}p{}  {} MiB  {}  [{name}]", v.number, v.sectors / 2048, v.kind),
-                None => println!("  d{n}p{}  {} MiB  {}", v.number, v.sectors / 2048, v.kind),
-            }
-        }
-    }
 }

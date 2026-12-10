@@ -7,21 +7,21 @@ const PW2: &str = "newpass99";
 const BOB: &str = "bobsecret";
 const REFUSED: &str = "login required: login <name>";
 
-const LOGIN: &str = "Password: ";
-const NEW: &str = "New password: ";
-const AGAIN: &str = "Again: ";
-const CURRENT: &str = "Current password: ";
+pub const LOGIN: &str = "Password: ";
+pub const NEW: &str = "New password: ";
+pub const AGAIN: &str = "Again: ";
+pub const CURRENT: &str = "Current password: ";
 
 /// Steps with the index of their output, so that the checks need no counting by hand.
 #[derive(Default)]
-struct Steps {
-    list: Vec<Step>,
+pub struct Steps {
+    pub list: Vec<Step>,
     outputs: usize,
 }
 
 impl Steps {
     /// A command line; returns the index of its output.
-    fn c(&mut self, line: &str) -> usize {
+    pub fn c(&mut self, line: &str) -> usize {
         self.list.push(Step::from(line));
         self.outputs += 1;
         self.outputs - 1
@@ -30,7 +30,7 @@ impl Steps {
     /// A command that asks for passwords. They are not echoed, so the driver cannot wait for an echo: it types the
     /// answers after the prompts and waits for the next prompt. What the command printed is added to the output
     /// of the NEXT `c`, whose index is returned.
-    fn typed(&mut self, line: &str, answers: &[(&'static str, &str)]) -> usize {
+    pub fn typed(&mut self, line: &str, answers: &[(&'static str, &str)]) -> usize {
         self.list.push(Step::N(format!("{line}\r").into_bytes()));
         for (mark, text) in answers {
             self.list.push(Step::A(mark, 20.0));
@@ -41,7 +41,7 @@ impl Steps {
     }
 
     /// `typed`, followed by `whoami`; returns the index of that output (it holds both).
-    fn login(&mut self, name: &str, password: &str) -> usize {
+    pub fn login(&mut self, name: &str, password: &str) -> usize {
         let at = self.typed(&format!("login {name}"), &[(LOGIN, password)]);
         self.c("whoami");
         at
@@ -134,6 +134,8 @@ pub fn g_login(r: &mut R) {
     let list2 = s.c("user list");
     let pw_bad = s.typed("passwd", &[(CURRENT, "nope")]);
     s.c("echo -");
+    // a wrong current password delays the next try like a wrong login
+    s.c("sleep 2");
     let pw_ok = s.typed("passwd", &[(CURRENT, PW), (NEW, PW2), (AGAIN, PW2)]);
     s.c("logout");
     s.c("sleep 2");
@@ -141,6 +143,15 @@ pub fn g_login(r: &mut R) {
     s.c("sleep 2");
     let new = s.login("alice", PW2);
     let selftest = s.c("selftest");
+    // virtual consoles (#54): a login holds for its own console only; console 2 is typed on with PS/2 keys
+    s.list.extend([Step::M("sendkey alt-f2".into()), Step::W(2.0)]);
+    let vt_one = s.c("tty");
+    s.list.extend(super::consoles::keys("login alice"));
+    s.list.extend(super::consoles::keys(PW2));
+    s.list.extend([Step::W(2.0), Step::M("sendkey alt-f1".into()), Step::W(1.0)]);
+    s.c("logout");
+    let vt_after = s.c("tty");
+    let vt_refused = s.c("mount d0p1");
     let b1 = r.boot(disks.clone(), s.list);
 
     r.check("login: without an account everything works, mounting included", b1[open_mount].contains("mounted d0p1"));
@@ -206,6 +217,18 @@ pub fn g_login(r: &mut R) {
     r.check(
         "login: selftest covers the store parser, the command table and the backoff",
         b1[selftest].contains("passed") && !b1[selftest].contains("FAILED"),
+    );
+    let line_of =
+        |out: &str, tty: &str| out.lines().find(|l| l.trim_start().starts_with(tty)).unwrap_or("").to_string();
+    r.check(
+        "login: a login on console 1 does not log in console 2",
+        line_of(&b1[vt_one], "tty1 ").contains("alice") && line_of(&b1[vt_one], "tty2 ").contains("user -"),
+    );
+    r.check(
+        "login: a logout on console 1 leaves console 2 logged in, console 1 is locked again",
+        line_of(&b1[vt_after], "tty1 ").contains("user -")
+            && line_of(&b1[vt_after], "tty2 ").contains("alice")
+            && b1[vt_refused].contains(REFUSED),
     );
     let secrets = [PW, PW2, BOB, "wrongpass"];
     r.check(

@@ -25,8 +25,7 @@ fn show() {
 }
 
 fn weekday(s: &Settings) -> &'static str {
-    ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-        [s.region_for(Category::FirstWeekday).first_weekday as usize % 7]
+    crate::i18n::weekday(u32::from(s.region_for(Category::FirstWeekday).first_weekday), false)
 }
 
 fn list() {

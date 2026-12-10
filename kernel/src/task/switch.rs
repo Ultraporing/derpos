@@ -49,6 +49,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     t.frame = frame as usize;
     n.on_cpu.store(1, Ordering::Relaxed);
     rq.current = next;
+    HINTS[cpu].console.store(n.console, Ordering::Relaxed);
     let hint = &HINTS[cpu];
     hint.switches.store(hint.switches.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
     if let Some(user) = &mut t.user {

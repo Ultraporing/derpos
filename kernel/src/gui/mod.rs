@@ -14,12 +14,16 @@ mod native_keys;
 pub mod native_mouse;
 mod pointer;
 mod present;
+mod rat;
 mod render;
 mod scrollback;
 mod settings;
+mod slots;
 mod startmenu;
+mod taskmgr;
 mod terminal;
 mod termio;
+pub mod theme;
 mod trace;
 mod tray;
 mod viewer;
@@ -28,8 +32,7 @@ mod window;
 
 use crate::files::Files;
 use crate::input::{self, Target};
-use crate::{console, cpu, efi, print, println, process, shell, task, text, usb};
-use alloc::collections::VecDeque;
+use crate::{console, cpu, efi, println, process, shell, task, text, usb};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -44,7 +47,6 @@ use window::Window;
 
 const TITLE: i32 = 22;
 const TASKBAR: i32 = 30;
-const MAX_TERMINALS: usize = 4;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -54,24 +56,28 @@ enum App {
     Files,
     Viewer,
     Settings,
+    TaskManager,
     Native(u32), // a program's window
 }
 
 struct Desktop<'a> {
     canvas: Canvas,
-    files: *mut Files, // the running command's while `running`
+    files: *mut Files, // the desktop's own (the explorer's); the running command's while `running`
     runtime: &'a efi::RuntimeServices,
-    job: Option<task::Handle>, // the running command
+    job: Option<task::Handle>, // the desktop's running command (`gui.ds`); terminals run theirs in their shells
     running: bool,
-    windows: Vec<Window>,      // back to front; the last one has the keyboard
-    hidden: Vec<Window>,       // minimised
-    scrolling: bool,           // the left button is down after a press on a scroll bar or the settings
-    grip: Option<(u32, bool)>, // the program window that asked to hold the pointer, and whether it does
+    closing: Vec<u8>,            // screens of terminals whose shells were asked to end (slots.rs)
+    power: Option<&'static str>, // a restart or shutdown that waits for the terminals to end
+    windows: Vec<Window>,        // back to front; the last one has the keyboard
+    hidden: Vec<Window>,         // minimised
+    scrolling: bool,             // the left button is down after a press on a scroll bar or the settings
+    grip: Option<(u32, bool)>,   // the program window that asked to hold the pointer, and whether it does
     terms: Vec<Term>,
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
     viewer: Option<Viewer>,
     settings: Option<alloc::boxed::Box<settings::SettingsApp>>,
+    taskmgr: Option<alloc::boxed::Box<taskmgr::TaskManager>>,
     natives: Vec<(u32, String, i32, i32)>, // windows of programs
     native_version: u64,
     x: i32,
@@ -84,6 +90,7 @@ struct Desktop<'a> {
     tray: Tray,
     notice: Option<MessageBox>,        // a modal message box
     login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
+    wallpaper: rat::Wallpaper,
     quit: bool,
 }
 
@@ -113,6 +120,7 @@ impl Desktop<'_> {
             App::Files => (width - 616, 90, 608, 360),
             App::Viewer => (220, 180, 560, 360),
             App::Settings => (160, 40, 760, 540),
+            App::TaskManager => (180, 60, 780, 520),
             App::Native(id) => {
                 let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
@@ -128,12 +136,17 @@ impl Desktop<'_> {
     }
 
     fn title(&self, app: App) -> String {
+        use crate::i18n::{T, tr};
         String::from(match app {
-            App::Terminal(0) => "Terminal",
-            App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
-            App::Files => "Files",
-            App::Settings => "Settings",
-            App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
+            App::Terminal(0) => tr(T::Terminal),
+            App::Terminal(n) => return alloc::format!("{} {}", tr(T::Terminal), n + 1),
+            App::Files => tr(T::Files),
+            App::Settings => tr(T::Settings),
+            App::TaskManager => tr(T::TaskManager),
+            App::Viewer => self
+                .viewer
+                .as_ref()
+                .map_or(tr(T::Viewer), |v| if v.modified { tr(T::EditorChanged) } else { tr(T::Editor) }),
             App::Native(id) => {
                 return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone());
             }
@@ -143,6 +156,10 @@ impl Desktop<'_> {
     fn key(&mut self, c: char) {
         if self.login.is_some() {
             return self.login_key(c);
+        }
+        // the passphrase box of the explorer takes every key while it is open (nothing else sees the passphrase)
+        if self.browser.is_unlocking() && !self.running && self.windows.last().is_some_and(|w| w.app == App::Files) {
+            return self.browser.key(unsafe { &mut *self.files }, c);
         }
         if self.scroll_key(c) && !self.start.open {
             return;
@@ -154,9 +171,7 @@ impl Desktop<'_> {
         let content = window.content();
         match window.app {
             App::Terminal(n) => self.type_in_terminal(n, c),
-            App::Files if self.browser.is_renaming() && !self.running => {
-                self.browser.key(unsafe { &mut *self.files }, c)
-            }
+            App::Files if self.browser.is_typing() && !self.running => self.browser.key(unsafe { &mut *self.files }, c),
             App::Files if c == '\x08' && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
             App::Viewer => {
@@ -169,6 +184,7 @@ impl Desktop<'_> {
                 native::key_input(id, c);
             }
             App::Settings => self.settings_key(c),
+            App::TaskManager => self.task_manager_key(c),
         }
     }
 
@@ -215,6 +231,7 @@ impl Desktop<'_> {
             App::Files => (1, 0),
             App::Viewer => (2, 0),
             App::Settings => (2, 1),
+            App::TaskManager => (2, 2),
             App::Native(id) => (3, *id as usize),
         });
         // from the start button to the tray; the buttons shrink when there are many
@@ -252,18 +269,22 @@ impl Desktop<'_> {
         let mut last_render = 0;
         let mut turned = screen::generation();
         let mut disks = crate::block::generation();
-        // leaving waits for the running command
-        while !self.quit || self.running {
+        let mut unshown = false; // output that came after the last picture
+        // leaving waits for the running command and for the terminals' shells to end
+        while !self.quit || self.running || !self.closing.is_empty() || self.terms.iter().any(|t| t.slot.is_some()) {
             let mut input = false;
-            for (terminal, _, text) in process::take_finished() {
-                if let Some(term) = self.terms.get_mut(terminal as usize) {
-                    term.job = None;
-                }
-                console::print_for(terminal, &alloc::format!("{text}derp> "));
-            }
+            self.finish_programs();
             let finished = self.job.as_ref().is_some_and(task::Handle::finished);
             if finished {
                 self.finish_command();
+            }
+            if !self.running && crate::session::duress::pending() {
+                // a duress credential at the login screen: the wipe ends the desktop with all its windows
+                trace::line("gui: session wiped");
+                // SAFETY: no command is running, so nothing else uses `files`
+                crate::session::duress::finish(unsafe { &mut *self.files });
+                self.quit = true;
+                continue;
             }
             if !self.running {
                 self.sync_login();
@@ -271,6 +292,7 @@ impl Desktop<'_> {
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
+            self.poll_terminals();
             let disks_changed =
                 core::mem::replace(&mut disks, crate::block::generation()) != crate::block::generation();
             if disks_changed {
@@ -285,27 +307,28 @@ impl Desktop<'_> {
                 // programs in the background ask for files; no command uses them now
                 shell::serve_background(unsafe { &mut *self.files });
             }
-            let output = self.collect_output();
+            unshown |= self.collect_output();
             let now = cpu::ticks();
             if input {
                 last_input = now;
             }
-            // output of a running command redraws at most 20 times a second
+            // output alone (commands of the terminals running side by side) redraws at most 30 times a second
             let redraw = input
                 || rotated
                 || finished
                 || native_changed
                 || disks_changed
-                || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
+                || (unshown && now - last_render >= cpu::TIMER_HZ / 30);
             if redraw || now / cpu::TIMER_HZ != second {
                 second = now / cpu::TIMER_HZ;
                 last_render = now;
+                unshown = false;
                 self.render();
             } else if self.running {
                 task::yield_now();
-            } else if now - last_input < cpu::TIMER_HZ / 5 {
-                // The PS/2 controller holds one byte: keep draining while the
-                // mouse moves instead of sleeping until the next tick.
+            } else if now - last_input < cpu::TIMER_HZ / 5 && !crate::input::interrupt_driven() {
+                // The PS/2 controller holds one byte: without its interrupt keep draining
+                // while the mouse moves instead of sleeping until the next tick.
                 core::hint::spin_loop();
             } else {
                 // other threads get the CPU; an input event ends the wait early
@@ -348,15 +371,18 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 runtime,
                 job: None,
                 running: false,
+                closing: Vec::new(),
+                power: None,
                 windows: Vec::new(),
                 hidden: Vec::new(),
                 scrolling: false,
                 grip: None,
-                terms: alloc::vec![Term::new()],
+                terms: (0..shell::deskterm::MAX_TERMINALS).map(|_| Term::new()).collect(),
                 out: 0,
                 browser: Browser::new(),
                 viewer: None,
                 settings: None,
+                taskmgr: None,
                 natives: Vec::new(),
                 native_version: 0,
                 x: width as i32 / 2,
@@ -369,6 +395,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 tray: Tray::new(),
                 notice: None,
                 login: None,
+                wallpaper: rat::Wallpaper::new(),
                 quit: false,
             };
             println!("DerpOS terminal. Type 'help'. Ctrl+Alt+Q returns to text mode.");
@@ -382,9 +409,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             } else if setup {
                 desktop.open_setup();
             }
-            if !desktop.start_autostart(0, true) {
-                print!("derp> ");
-            }
+            desktop.start_autostart(); // the terminal's shell starts when `gui.ds` is done
             desktop.run();
             drop(keys);
             mouse::disable();

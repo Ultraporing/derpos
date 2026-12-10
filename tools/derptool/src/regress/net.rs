@@ -121,8 +121,9 @@ pub fn g_net_virtio(r: &mut R) {
     let web_port = r.web_port;
     let ov2 = r.boot(
         sv!["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"],
-        steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
+        steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt"), "irq"],
     );
+    r.check("virtio-net: received frames raise the interrupt", named_count(&ov2[4], "virtio-net") > 0);
     r.check(
         "virtio-net: found, address by DHCP",
         ov2[1].contains("virtio-net") && ov2[1].contains("link up") && ov2[1].contains("10.0.2.15"),

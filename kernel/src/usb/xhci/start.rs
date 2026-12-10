@@ -1,6 +1,12 @@
 //! Controller start: BIOS handover, reset and ring setup.
 
 use super::*;
+use crate::irq::{Claim, Handler};
+
+/// Interrupt moderation per interrupter, in 250 ns steps: at most one message per interval, the first one after a
+/// quiet time at once. Ring 0 (transfers a thread waits for): 40 us, like Linux; ring 1 (key and pointer reports): 1 ms,
+/// the fastest a full-speed device polls.
+const MODERATION: [u32; 2] = [160, 4000];
 
 /// BIOS handover and the USB major version of each port.
 fn extended_capabilities(cap: usize, hcc1: u32, port_major: &mut [u8; 256]) {
@@ -31,27 +37,42 @@ fn extended_capabilities(cap: usize, hcc1: u32, port_major: &mut [u8; 256]) {
 }
 
 // The handlers run in interrupt context: acknowledge and wake. `interrupter` is the register set of the message;
-// the events are read by whoever waits for them.
+// the events are read by whoever waits for them. Nothing the controller wrote is used here: a message vector belongs
+// to this controller alone, and one from an interrupter that is switched off (a controller given up) is not claimed.
+
+/// Clears the interrupter's pending flag; false if the interrupter is not enabled.
+fn acknowledge(interrupter: u64) -> bool {
+    let at = interrupter as usize;
+    if read32(at) & 2 == 0 {
+        return false;
+    }
+    write32(at, 3);
+    true
+}
 
 /// Message 0 with a second one beside it: only threads that wait for a transfer or a command.
-fn waited_for(interrupter: u64) -> bool {
-    write32(interrupter as usize, 3);
+fn waited_for(interrupter: u64) -> Claim {
+    if !acknowledge(interrupter) {
+        return Claim::NotMine;
+    }
     crate::task::wake(interrupter as usize - 0x20); // the key: the runtime registers
-    true
+    Claim::Woke
 }
 
 /// Message 1: a device sent something by itself.
-fn sent_by_device(interrupter: u64) -> bool {
-    write32(interrupter as usize, 3);
-    crate::task::wake(crate::task::INPUT_KEY);
-    true
+fn sent_by_device(interrupter: u64) -> Claim {
+    if !acknowledge(interrupter) {
+        return Claim::NotMine;
+    }
+    crate::input::kick()
 }
 
 /// Only one message: it may be either.
-fn either(interrupter: u64) -> bool {
-    waited_for(interrupter);
-    crate::task::wake(crate::task::INPUT_KEY);
-    true
+fn either(interrupter: u64) -> Claim {
+    match waited_for(interrupter) {
+        Claim::NotMine => Claim::NotMine,
+        _ => crate::input::kick(),
+    }
 }
 
 pub fn start(function: pci::Function) -> Option<Controller> {
@@ -124,12 +145,12 @@ pub fn start(function: pci::Function) -> Option<Controller> {
     // Two messages (and two rings) where the controller and its MSI-X table have them, else one; without MSI or
     // MSI-X everything stays polled.
     let second = if hcs1 >> 8 & 0x7FF >= 2 {
-        function.message_interrupt_at(1, sent_by_device, (runtime + 0x40) as u64).is_some()
+        function.message_interrupt_at(1, "xhci input", sent_by_device, (runtime + 0x40) as u64).is_some()
     } else {
         false
     };
-    let first: crate::irq::Handler = if second { waited_for } else { either };
-    let interrupt = function.message_interrupt(first, (runtime + 0x20) as u64).is_some();
+    let first: Handler = if second { waited_for } else { either };
+    let interrupt = function.message_interrupt("xhci", first, (runtime + 0x20) as u64).is_some();
     let mut rings = Vec::new();
     for n in 0..if second && interrupt { 2 } else { 1 } {
         let page = Dma::new(4096)?;
@@ -143,7 +164,7 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         write64(registers + 0x18, page.addr());
         write64(registers + 0x10, table.addr() + entry as u64);
         if interrupt {
-            write32(registers + 4, 0); // no moderation delay
+            write32(registers + 4, MODERATION[n]);
             write32(registers, 3); // clear pending, enable
         }
         rings.push(EventRing { page, index: 0, cycle: 1, registers });

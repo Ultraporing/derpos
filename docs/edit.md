@@ -4,6 +4,9 @@ Full-screen text programs for the text console (issue #60). The console has no c
 every key press draws the whole screen again (body, an inverse status line, a line for messages and questions) and
 puts the cursor in place with `console::goto`. The shared drawing code is `kernel/src/shellcmd/textui.rs`.
 
+All three highlight a file by its type (DerpScript, INI, JSON, Rust, C/C++, Markdown, shell); `edit` keeps the
+colors while you type. `Display.Colors no` or `NO_COLOR` turns this off, see [highlight.md](highlight.md).
+
 ## edit \<file\>
 
 A small editor in the style of nano. A file that does not exist is created by the first save ("new file").

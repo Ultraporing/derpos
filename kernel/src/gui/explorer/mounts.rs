@@ -22,9 +22,14 @@ impl Browser {
         );
     }
 
-    /// Eject: writes back what is cached and unmounts.
+    /// Eject: writes back what is cached and unmounts the volume shown; another mounted one takes its place.
     pub(super) fn eject(&mut self, files: &mut Files) {
-        if let Err(e) = files.unmount() {
+        let shown = files.mounted_volume().map(|(id, _)| String::from(id));
+        let result = match shown {
+            Some(id) => files.unmount_volume(&id),
+            None => Ok(()),
+        };
+        if let Err(e) = result {
             self.say("Eject failed", format!("could not write back the changes: {e}"));
         } else {
             trace::line("gui: explorer unmounted");
@@ -39,38 +44,60 @@ impl Browser {
             Some(Hit::Eject(_)) => self.eject(files),
             Some(Hit::Place(n)) => {
                 let Some(place) = self.places.list.get(n) else { return };
-                let (name, fs, refusal) = (place.name.clone(), place.fs, place.refusal);
+                let (name, fs, refusal, encrypted) = (place.name.clone(), place.fs, place.refusal, place.encrypted);
                 if self.mounted_name.as_deref() == Some(name.as_str()) {
                     self.path = String::from("/");
                     self.scroll = 0;
                     self.refresh(files);
+                } else if encrypted == Some(false) {
+                    self.ask_unlock(&name);
                 } else if let Some(reason) = refusal {
                     let text = if reason.starts_with(fs) { String::from(reason) } else { format!("{fs}: {reason}") };
                     self.say(&format!("Cannot open {name}"), text);
-                } else if crate::session::require(crate::session::Right::Mount).is_err() {
-                    self.say("Login required", String::from("Log in before mounting a volume."));
                 } else {
-                    // the tick box counts for one mount only: the next foreign disk is read-only again
-                    let writable = core::mem::take(&mut self.places.read_write);
-                    match files.mount_volume(&name, writable) {
-                        Ok(fs) => {
-                            trace::line(&format!(
-                                "gui: explorer mounted {name} {fs} {}",
-                                if writable { "rw" } else { "ro" }
-                            ));
-                            self.path = String::from("/");
-                            self.scroll = 0;
-                            self.refresh(files);
-                        }
-                        Err(e) => {
-                            self.refresh(files);
-                            self.say(&format!("Cannot mount {name}"), e.message());
-                        }
-                    }
+                    self.mount_place(files, &name);
                 }
             }
             None => {}
         }
+    }
+
+    /// Mounts a place: read-only unless the tick box is set (it counts for this one mount only).
+    pub(super) fn mount_place(&mut self, files: &mut Files, name: &str) {
+        if crate::session::require(crate::session::Right::Mount).is_err() {
+            return self.say("Login required", String::from("Log in before mounting a volume."));
+        }
+        // the tick box counts for one mount only: the next foreign disk is read-only again
+        let writable = core::mem::take(&mut self.places.read_write);
+        let mounted = if writable {
+            mount_writable(files, name)
+        } else {
+            files.mount_volume(name, false).map_err(|e| e.message())
+        };
+        match mounted {
+            Ok(fs) => {
+                trace::line(&format!("gui: explorer mounted {name} {fs} {}", if writable { "rw" } else { "ro" }));
+                self.path = String::from("/");
+                self.scroll = 0;
+                self.refresh(files);
+            }
+            Err(e) => {
+                self.refresh(files);
+                self.say(&format!("Cannot mount {name}"), e);
+            }
+        }
+    }
+}
+
+/// Mounts `name` read-write. The desktop's terminals get the desktop's volume read-only when they open, which
+/// stands in the way: once refused, the terminals at their prompt are asked to let it go, and it is tried again.
+fn mount_writable(files: &mut Files, name: &str) -> Result<&'static str, String> {
+    match files.mount_volume(name, true) {
+        Ok(fs) => Ok(fs),
+        Err(e) if e.reason.contains("another console") && crate::shell::deskterm::let_go(name) => {
+            files.mount_volume(name, true).map_err(|e| e.message())
+        }
+        Err(e) => Err(e.message()),
     }
 }
 
@@ -83,12 +110,12 @@ pub(in crate::gui) fn remount_writable(files: &mut Files) -> Result<String, Stri
     if crate::session::require(crate::session::Right::Mount).is_err() {
         return Err(String::from("Log in before mounting a volume."));
     }
-    files.unmount().map_err(|e| format!("could not write back the changes: {e}"))?;
-    match files.mount_volume(&name, true) {
+    // mount_volume writes back and replaces the current volume; others mounted in the background stay
+    match mount_writable(files, &name) {
         Ok(_) => Ok(name),
         Err(e) => {
             let _ = files.mount_volume(&name, false);
-            Err(e.message())
+            Err(e)
         }
     }
 }

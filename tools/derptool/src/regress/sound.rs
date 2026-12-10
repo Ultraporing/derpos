@@ -27,7 +27,8 @@ pub fn g_sound(r: &mut R) {
         &format!("beep: 1000 Hz for 0.3 s{}", fmt(&m)),
         m.map(|m| (m.0 - 1000.0).abs() < 60.0 && (m.1 - 0.3).abs() < 0.08 && m.2 > 6000).unwrap_or(false),
     );
-    let (so, m) = sound_boot(r, steps!["streamtone 1000 400"]);
+    let (so, m) = sound_boot(r, steps!["streamtone 1000 400", "irq"]);
+    r.check("sound: played buffers raise the completion interrupt", named_count(&so[1], "hda") > 0);
     let m = measure_first(&r.work.join("out.wav")).or(m);
     r.check(
         &format!("audio stream: 1000 Hz for 0.4 s through the ring buffer{}", fmt(&m)),

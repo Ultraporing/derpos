@@ -7,13 +7,15 @@ use crate::{println, script};
 use alloc::string::String;
 
 /// Commands that work without a session whatever their arguments: information, the login itself, power.
-const OPEN: &[&str] = &[
+pub const OPEN: &[&str] = &[
     "",
     "help",
     "lsblk",
     "login",
     "logout",
     "whoami",
+    "tty",
+    "chvt",
     "security",
     "secureboot",
     "cpus",
@@ -33,6 +35,7 @@ const OPEN: &[&str] = &[
     "sleep",
     "wait",
     "uptime",
+    "cal",
     "lspci",
     "lsusb",
     "irq",
@@ -68,14 +71,17 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "kbd" => matches!(first, "" | "list"),
         "settings" => matches!(first, "" | "get" | "list" | "path"),
         "display" => matches!(first, "" | "modes"),
+        "alias" => first.is_empty(),
         _ => false,
     };
     if read_only {
         return None;
     }
     Some(match command {
-        "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "display" | "int3" | "crash" => Right::Config,
-        "mount" | "mkfs" | "unlock" | "lock" | "eject" => Right::Mount,
+        "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "display" | "alias" | "int3" | "crash" => {
+            Right::Config
+        }
+        "mount" | "mkfs" | "fsck" | "unlock" | "lock" | "eject" => Right::Mount,
         "run" | "ps" | "jobs" | "kill" => Right::Run,
         "ds" | "source" => Right::Script,
         _ if script::is_script(command) => Right::Script,
@@ -83,7 +89,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "ntp" | "location" | "net" | "ping" | "dns" | "http" | "https" | "fetch" | "twoconn" | "trust" | "dhcp" => {
             Right::Network
         }
-        "user" | "passwd" => Right::Account,
+        "user" | "passwd" | "duress" => Right::Account,
         // everything else is a file command (or unknown): edit writes files, less and more read them, all need the file right
         _ => Right::Files,
     })
@@ -130,6 +136,8 @@ pub fn selftest() -> bool {
         && needs("tz", "set UTC") == Some(Right::Config)
         && needs("settings", "save") == Some(Right::Config)
         && needs("mount", "d0p1 -w") == Some(Right::Mount)
+        && needs("alias", "").is_none()
+        && needs("alias", "d0p1 Games") == Some(Right::Config)
         && needs("run", "x.exe") == Some(Right::Run)
         && needs("./x.ds", "") == Some(Right::Script)
         && needs("gui", "") == Some(Right::Desktop)
@@ -138,5 +146,6 @@ pub fn selftest() -> bool {
         && needs("less", "x.txt") == Some(Right::Files)
         && needs("more", "") == Some(Right::Files)
         && needs("nosuchcommand", "") == Some(Right::Files)
+        && needs("duress", "set") == Some(Right::Account)
         && needs("shutdown", "").is_none()
 }

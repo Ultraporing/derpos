@@ -1,0 +1,126 @@
+# Volumes: names, aliases and the boot volume
+
+Inside DerpOS every volume has an **id**: `dXpY`, partition Y of disk X (`d0p1`, `d1p2`). The id depends on the
+port a disk sits on and on the order the controllers are found, so it can change when a disk is plugged in
+elsewhere. People therefore see a **name**, and every command that takes a volume accepts the id, the alias or the
+name.
+
+![File explorer: the places with the aliases Docs and Archive, the id below each name, no Eject on the boot volume](screenshots/explorer-volumes.png)
+
+## Which name is shown
+
+The first that applies:
+
+1. the **alias** the user gave the volume (`alias`, or "Set alias..." in the explorer),
+2. the **label** of the file system (FAT12/16/32, ext2/3/4, XFS, btrfs, ISO 9660, LUKS2), else the **GPT partition
+   name**, unless it is one that tools write by themselves ("Basic data partition", "EFI system partition", ...),
+3. **`DBoot`** for the partition the system was started from (the firmware names it),
+4. the id.
+
+`DSystem` is the DerpFS system volume (#62, [install.md](install.md)): a partition of the disk the system started
+from with the GPT type DerpFS and the GPT name or DerpFS label `DSystem`, found and checked by the kernel at the
+start. It is called `DSystem` before any label rule, is marked `[system volume]` in `lsblk`, has no Eject, and
+removing its `derpos.conf`/`derpos.users` needs `-f` like the boot files. A label `DSystem` on any other volume is
+still dropped, so no foreign disk can take the name.
+NTFS, exFAT and HFS+ labels are not read yet (they sit in files or directory entries, not at a fixed place).
+
+The id stays visible: `lsblk` lists it first, the explorer shows it on the second line of each place, Properties
+shows label, alias, id and GPT GUID.
+
+```
+derp> lsblk
+d0  128 MiB
+  d0p1  64 MiB  Windows/basic data  Games (alias of DERPTEST)
+  d0p2  16 MiB  Linux filesystem
+d1  128 MiB
+  d1p1  64 MiB  Windows/basic data  DBoot  [started from here]
+```
+
+### Names from foreign disks
+
+A label or a partition name comes from the disk and is hostile input. Before it is shown anywhere it is cleaned:
+control characters (escape sequences, bell), characters that change the direction of text (U+202E turns
+`gpj.exe` around), zero-width and other invisible characters and private use characters are dropped, runs of
+spaces become one, and it is cut to 32 characters. A label that looks like an id (`d0p1`) or is `DBoot`/`DSystem`
+is ignored, so a USB stick cannot pretend to be the boot volume or another disk. When a typed name is looked up,
+the id wins over an alias and an alias over a label; a label that two volumes share is refused as ambiguous (use
+the id).
+
+## Aliases
+
+```
+alias                     list the aliases (and which volume each is on now)
+alias <volume> <name>     give a volume an alias (replaces its old one)
+alias -d <name|volume>    remove an alias
+```
+
+- An alias has 1 to 32 characters: letters A-Z and a-z, digits, space, `_`, `.` and `-` (not first, no double
+  spaces). It cannot look like an id or be `DBoot` or `DSystem`.
+- Names are unique and matched without case: an alias that another volume has as alias or label is refused.
+- An alias is shown **instead of** the label but changes nothing on the disk. That is why it is called alias and
+  not rename. Writing a label into the file system will be a separate, explicit action on a read-write mount.
+- Aliases live in `derpos.conf`, section `[Volumes]`, keyed by the volume's **GPT partition GUID** (`gpt-...`) or,
+  on disks without GPT, by the **serial number of its file system** (`fs-...`), never by the id. A volume with
+  neither (a disk without partition table and without serial) cannot get an alias.
+- `alias` changes the settings in memory; `settings save` writes them (the explorer saves at once when it can).
+  The section is always written as a whole, so a removed alias stays removed.
+- At most 32 aliases. A hand-edited line with a bad key, a bad name or a repeated one is reported by `settings
+  load` with its line number and ignored.
+
+```
+[Volumes]
+gpt-6f0e1c2a-4b1d-4e55-9f2a-0c8d7e6b5a49 = Games
+fs-fat-1234abcd = Old stick
+```
+
+`Storage.Mount` takes an alias too (`settings set Storage.Mount "Games -w"`), which, unlike the id, stays right when
+the disk moves to another port.
+
+## Several volumes at once (#38)
+
+`Storage.Mount` takes a list of up to 8 volumes separated by commas, each with its own `-w`:
+`settings set Storage.Mount "Games -w, Music, d2p1"`. At the start (with a login: after logging in) every volume
+of the list is mounted; the first becomes the **current** volume (paths, `ls`, `cd` and the explorer mean it), the
+others stay mounted in the background, each with its own driver, cache and claim (a read-write volume held on one
+console cannot be mounted on another). A volume that is missing or refused is reported and skipped.
+
+- `mount` without a name lists the mounted volumes, the current one marked `[current]`.
+- `mount <volume>` with a volume held in the background switches to it without reading the disk again (its folder
+  is kept); with another `-w` than it has, it is written back and mounted again. Any other volume replaces the
+  current one as before; the others stay.
+- `umount <volume>` writes back and unmounts one volume; if it was the current one, the next mounted volume becomes
+  current (`now on d1p1`). `umount` without a name unmounts all of them, and so do power off, `lock`, the duress
+  wipe and closing a mux pane.
+- A disc that is changed or taken out under the current volume unmounts it (nothing written) and also writes back
+  and unmounts the volumes held in the background: a command halfway through must not go on on another volume.
+- The explorer shows the current volume; clicking a place that is held switches to it, Eject unmounts only the
+  shown volume.
+- Rule kept for safety: while anything is mounted, one volume is current. Commands that write the boot partition
+  themselves (`settings save`, `user`, `drivers update`, saving an alias) still see "a volume is mounted" and refuse,
+  so the boot partition never has two writers.
+
+Still open: the list is one for the whole system (settings are not per account yet), and only the current volume
+is reachable by path (no `/mnt/<name>` tree that shows all of them at once).
+
+In the explorer, right-click a place: **Set alias...** opens a box for the alias (empty removes it), **Properties**
+shows name, alias, label, id, GUID, file system, size and partition type.
+
+## The boot volume (#61)
+
+The partition the system was started from (the EFI system partition with the kernel, `derpos.conf`,
+`derpos.users` and the autostart scripts) is used like any other volume: it is listed, can be mounted read-only or
+read-write (`mount DBoot -w`, or the explorer's "Remount read-write..."), and files can be created, edited and
+removed. Two things differ:
+
+- **No eject.** The explorer shows no Eject button for it, and `eject` refuses its drive. Unmounting (`umount`)
+  still works; saving settings needs it.
+- **Boot files need a second word.** These changes are refused unless the shell command has `-f`, and the explorer
+  asks "Yes, change the boot file ..." first:
+  - writing, removing or renaming an EFI program, `/EFI/**/*.efi`: the DerpOS kernel `EFI/BOOT/BOOTX64.EFI`, and
+    the boot managers of other systems on a shared partition,
+  - removing or renaming `/EFI` or anything in it,
+  - removing or renaming `derpos.conf` or `derpos.users` (writing them needs no `-f`, they stay editable).
+
+  `-f` is understood by `rm` (`rm -f`, `rm -rf`), `write -f`, `cp -f` and `mv -f`, and counts for that one command.
+  Programs, the DOS machine and the editor reach the files through the same place and are refused; they have no
+  `-f`. On a Secure Boot machine a replaced kernel must be signed again, see [secureboot.md](secureboot.md).

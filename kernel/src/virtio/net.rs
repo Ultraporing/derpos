@@ -1,9 +1,31 @@
-//! A driver for virtio network cards (QEMU's `virtio-net-pci`). Polled. One receive and one transmit queue, one
-//! buffer per descriptor.
+//! A driver for virtio network cards (QEMU's `virtio-net-pci`). One receive and one transmit queue, one buffer per
+//! descriptor. Received frames raise MSI-X entry 0 where the card has MSI-X; sending waits for the card briefly
+//! by looking (it takes a frame within microseconds), without an interrupt.
 
-use super::{Queue, Transport, read8};
+use super::{NO_VECTOR, Queue, Transport, read8, read16};
+use crate::irq::Claim;
 use crate::{cpu, pci};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+/// The receive queue's used ring, and the used index the interrupt handler saw last (for the one card in use).
+static RX_USED: AtomicUsize = AtomicUsize::new(0);
+static RX_SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// MSI-X handler: claims the message only if the card handed back buffers since the last one. Nothing else the
+/// card wrote is used here.
+fn received(_: u64) -> Claim {
+    let used = RX_USED.load(Ordering::Acquire);
+    if used == 0 {
+        return Claim::NotMine;
+    }
+    // SAFETY: the used ring stays allocated for good once the card runs
+    let index = unsafe { read16(used + 2) } as usize;
+    if RX_SEEN.swap(index, Ordering::AcqRel) == index {
+        return Claim::NotMine;
+    }
+    crate::net::arrived()
+}
 
 const QUEUE: usize = 32;
 const BUFFER: usize = 2048;
@@ -25,7 +47,10 @@ impl Net {
     pub fn start(f: pci::Function) -> Option<Net> {
         let t = Transport::find(f)?;
         t.begin(FEATURE_MAC)?;
-        let mut receive = Queue::new(&t, 0, QUEUE, BUFFER)?;
+        // queues name MSI-X entries only; plain MSI would not reach them
+        let message = f.capability(0x11).is_some() && f.message_interrupt("virtio-net", received, 0).is_some();
+        t.no_config_vector();
+        let (mut receive, signals) = Queue::with_vector(&t, 0, QUEUE, BUFFER, if message { 0 } else { NO_VECTOR })?;
         let transmit = Queue::new(&t, 1, QUEUE, BUFFER)?;
         for slot in 0..receive.size {
             receive.descriptor(slot, BUFFER, true, None);
@@ -37,7 +62,14 @@ impl Net {
         for (i, byte) in mac.iter_mut().enumerate() {
             *byte = unsafe { read8(t.device + i) };
         }
-        (mac != [0; 6]).then_some(Net { mac, receive, transmit })
+        if mac == [0; 6] {
+            return None;
+        }
+        // the card in use from now on (the rings stay allocated with it)
+        RX_SEEN.store(0, Ordering::Relaxed);
+        RX_USED.store(receive.used_ring(), Ordering::Release);
+        crate::net::set_interrupt(signals);
+        Some(Net { mac, receive, transmit })
     }
 
     pub fn send(&mut self, frame: &[u8]) -> bool {

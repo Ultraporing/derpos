@@ -4,13 +4,13 @@
 
 use super::xhci::{self, Controller};
 use crate::dma::Dma;
-use crate::input::{KeyEvent, Mods, Source};
+use crate::input::{self, KeyEvent, Mods, Source};
 use crate::{cpu, keymap, println, text};
 use alloc::collections::VecDeque;
 
-/// A key held down repeats after this many timer ticks, then every `REPEAT_TICKS`.
-const DELAY_TICKS: u64 = cpu::TIMER_HZ / 2;
-const REPEAT_TICKS: u64 = cpu::TIMER_HZ / 30;
+/// Repeats that are late (the look came late, timer ticks were lost) are caught up to this many at once; the rest
+/// are dropped rather than typed in a burst.
+const CATCH_UP: u32 = 4;
 
 pub struct Keyboard {
     pub controller: usize,
@@ -25,7 +25,8 @@ pub struct Keyboard {
     num_lock: bool,
     /// A dead key (accent) waiting for its letter.
     dead: Option<char>,
-    /// The key that repeats: usage, what it typed and the tick of its next repeat.
+    /// The key that repeats: usage, what it typed and the time stamp counter value of its next repeat. Timed by the
+    /// TSC, not by ticks: the delay and rate (`input::repeat`) stay right even when ticks are late.
     held: Option<(u8, char, u64)>,
     pub reports: u64,
 }
@@ -119,6 +120,29 @@ impl Keyboard {
         let _ = c.control(self.device, 0x21, 0x09, 0x0200, self.interface, &mut state);
     }
 
+    /// The tick of the next repeat of a held key: the device sends nothing while a key stays down.
+    pub fn next_repeat(&self) -> Option<u64> {
+        let (_, _, due) = self.held?;
+        let (now, second) = (cpu::rdtsc(), cpu::tsc_per_second().max(1));
+        Some(cpu::ticks() + due.saturating_sub(now).saturating_mul(cpu::TIMER_HZ).div_ceil(second))
+    }
+
+    /// Types the repeats of the held key that are due.
+    fn repeat(&mut self, typed: &mut VecDeque<KeyEvent>, event: impl Fn(u16, char, bool, bool, u8) -> KeyEvent) {
+        let Some((usage, key, mut due)) = self.held else { return };
+        let (now, period) = (cpu::rdtsc(), input::repeat::tsc_times().1.max(1));
+        let mut caught = 0;
+        while now >= due && caught < CATCH_UP && typed.len() < 64 {
+            typed.push_back(event(usage as u16, key, true, true, self.last[0]));
+            due += period;
+            caught += 1;
+        }
+        if now >= due {
+            due = now + period; // too late: the missed ones are not typed
+        }
+        self.held = Some((usage, key, due));
+    }
+
     pub fn poll(&mut self, c: &mut Controller, typed: &mut VecDeque<KeyEvent>) {
         if self.errors >= 3 {
             return;
@@ -138,12 +162,7 @@ impl Keyboard {
             repeat,
             mods: mods(m),
         };
-        if let Some((usage, key, next)) = self.held {
-            if cpu::ticks() >= next && typed.len() < 64 {
-                typed.push_back(event(usage as u16, key, true, true, self.last[0]));
-                self.held = Some((usage, key, cpu::ticks() + REPEAT_TICKS));
-            }
-        }
+        self.repeat(typed, event);
         match c.result(self.device, self.endpoint) {
             Ok(None) => return,
             Ok(Some(length)) => {
@@ -161,7 +180,8 @@ impl Keyboard {
                                 typed.push_back(event(0, first, true, true, r[0]));
                             }
                             typed.push_back(event(usage as u16, key, true, false, r[0]));
-                            self.held = (key != '\0').then(|| (usage, key, cpu::ticks() + DELAY_TICKS));
+                            let delay = input::repeat::tsc_times().0;
+                            self.held = (key != '\0').then(|| (usage, key, cpu::rdtsc() + delay));
                         }
                     }
                     for &usage in &self.last[2..] {

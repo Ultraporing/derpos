@@ -4,6 +4,7 @@
 //! The design and its limits are in docs/security.md.
 
 pub mod accounts;
+pub mod duress;
 pub mod hash;
 pub mod persist;
 pub mod policy;
@@ -11,12 +12,13 @@ pub mod prompt;
 pub mod secret;
 pub mod store;
 
+use crate::console::CONSOLES;
 use crate::cpu;
 use crate::sync::Lock;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use store::Account;
+use store::{Account, Duress};
 
 /// What a session is needed for. Today a session may do everything; the kinds are kept apart so that the rights
 /// of a guest identity can be put behind them later.
@@ -53,15 +55,40 @@ pub enum Gate {
 
 struct State {
     accounts: Vec<Account>,
+    /// The duress credentials, if they are set (`duress.rs`).
+    duress: Option<Duress>,
     damaged: bool,
-    user: Option<String>,
+    /// Who is logged in on each text console: a login holds for its own console only.
+    users: [Option<String>; CONSOLES],
     failures: u32,
     /// TSC value before which no attempt is checked.
     not_before: u64,
 }
 
-static STATE: Lock<State> =
-    Lock::new(State { accounts: Vec::new(), damaged: false, user: None, failures: 0, not_before: 0 });
+static STATE: Lock<State> = Lock::new(State {
+    accounts: Vec::new(),
+    duress: None,
+    damaged: false,
+    users: [const { None }; CONSOLES],
+    failures: 0,
+    not_before: 0,
+});
+
+impl State {
+    /// Who is logged in on the caller's console.
+    fn user(&self) -> &Option<String> {
+        &self.users[(crate::console::home(crate::task::console()) as usize).min(CONSOLES - 1)]
+    }
+
+    fn user_mut(&mut self) -> &mut Option<String> {
+        &mut self.users[(crate::console::home(crate::task::console()) as usize).min(CONSOLES - 1)]
+    }
+}
+
+/// Who is logged in on each console (None: nobody), for `tty` and `who`.
+pub fn users() -> [Option<String>; CONSOLES] {
+    STATE.lock().users.clone()
+}
 
 pub fn gate() -> Gate {
     let s = STATE.lock();
@@ -75,13 +102,13 @@ pub fn gate() -> Gate {
 }
 
 pub fn logged_in() -> Option<String> {
-    STATE.lock().user.clone()
+    STATE.lock().user().clone()
 }
 
 /// Is there a session, or is the gate open? What `require` checks.
 pub fn require(_right: Right) -> Result<(), Refusal> {
     let s = STATE.lock();
-    if s.user.is_some() || (!s.damaged && s.accounts.is_empty()) { Ok(()) } else { Err(Refusal) }
+    if s.user().is_some() || (!s.damaged && s.accounts.is_empty()) { Ok(()) } else { Err(Refusal) }
 }
 
 /// Does the desktop have to show the login screen?
@@ -96,9 +123,10 @@ pub fn load_boot() -> Option<String> {
     let mut s = STATE.lock();
     match loaded {
         persist::Loaded::Missing => None,
-        persist::Loaded::Accounts(list) => {
-            let count = list.len();
-            s.accounts = list;
+        persist::Loaded::Accounts(store) => {
+            let count = store.accounts.len();
+            s.accounts = store.accounts;
+            s.duress = store.duress;
             (count > 0).then(|| alloc::format!("login: {count} account(s), login required (login <name>)"))
         }
         persist::Loaded::Damaged(why) => {
@@ -135,9 +163,12 @@ pub fn delay_seconds(failures: u32) -> u64 {
     1u64.checked_shl(failures.saturating_sub(1)).unwrap_or(30).min(30)
 }
 
-/// Logs in. A wrong try (also an unknown name) delays the next ones; the delay is for all names together.
-pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
-    let (account, now) = {
+/// One try at a credential prompt of the login: the backoff, then `real` (the check of the real credential: one
+/// hash, also for an unknown name), then, only if that failed, the duress check (one more hash, also when duress is
+/// off). A duress credential wipes (`duress.rs`) and is answered as if there never was an account. The hashes run
+/// outside the lock (it keeps interrupts off).
+fn attempt(typed: &[u8], real: impl FnOnce() -> bool) -> Result<(), LoginError> {
+    let now = {
         let s = STATE.lock();
         if s.damaged {
             return Err(LoginError::Damaged);
@@ -150,38 +181,54 @@ pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
             let seconds = (s.not_before - now).div_ceil(cpu::tsc_per_second().max(1));
             return Err(LoginError::Wait(seconds.max(1)));
         }
-        (s.accounts.iter().find(|a| a.name == name).cloned(), now)
+        now
     };
-    let good = match &account {
-        Some(a) => hash::matches(a, password.as_bytes()),
-        None => {
-            hash::waste(password.as_bytes());
-            false
-        }
-    };
-    let mut s = STATE.lock();
-    if good {
-        s.user = Some(String::from(name));
+    if real() {
+        let mut s = STATE.lock();
         s.failures = 0;
         s.not_before = 0;
-        Ok(())
-    } else {
-        s.failures = s.failures.saturating_add(1);
-        let delay = delay_seconds(s.failures).saturating_mul(cpu::tsc_per_second());
-        s.not_before = now.saturating_add(delay);
-        Err(LoginError::Wrong)
+        return Ok(());
     }
+    if duress::check(typed) {
+        return Err(LoginError::NoAccounts);
+    }
+    let mut s = STATE.lock();
+    s.failures = s.failures.saturating_add(1);
+    let delay = delay_seconds(s.failures).saturating_mul(cpu::tsc_per_second());
+    s.not_before = now.saturating_add(delay);
+    Err(LoginError::Wrong)
+}
+
+/// Logs in. A wrong try (also an unknown name) delays the next ones; the delay is for all names together.
+pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
+    attempt(password.as_bytes(), || {
+        let account = STATE.lock().accounts.iter().find(|a| a.name == name).cloned();
+        match &account {
+            Some(a) => hash::matches(a, password.as_bytes()),
+            None => {
+                hash::waste(password.as_bytes());
+                false
+            }
+        }
+    })?;
+    *STATE.lock().user_mut() = Some(String::from(name));
+    Ok(())
+}
+
+/// Checks the logged in user's password again (`passwd`, `duress`): the same backoff and duress check as `login`.
+pub fn confirm(password: &secret::Secret) -> Result<(), LoginError> {
+    attempt(password.as_bytes(), || accounts::current_password_is(password))
 }
 
 /// Ends the session. True if there was one.
 pub fn logout() -> bool {
-    STATE.lock().user.take().is_some()
+    STATE.lock().user_mut().take().is_some()
 }
 
 /// The login state in words, for `security` and `whoami`.
 pub fn status_line() -> String {
     let s = STATE.lock();
-    match (&s.user, s.damaged, s.accounts.len()) {
+    match (s.user(), s.damaged, s.accounts.len()) {
         (_, true, _) => alloc::format!("DerpOS login: ON, but {} is damaged: nobody can log in", store::FILE_NAME),
         (Some(user), _, n) => alloc::format!("DerpOS login: on ({n} account(s)), logged in as {user}"),
         (None, _, 0) => String::from("DerpOS login: off (no account; user add <name> turns it on)"),

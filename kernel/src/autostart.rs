@@ -1,7 +1,8 @@
 //! Autostart scripts (docs/autostart.md): `boot.ds` runs after the start before the first prompt, `terminal.ds`
 //! whenever a terminal opens (the text console and every desktop terminal window), `gui.ds` when the desktop
-//! starts. They are read once from the root of the boot partition, next to `derpos.conf`, and never from a user
-//! volume. A script runs like a typed `ds` line: every command goes through the session's gate, a failure is
+//! starts. They are read once from the root of the volume with `derpos.conf` (DSystem or the boot partition), and
+//! never from a user volume.
+//! A script runs like a typed `ds` line: every command goes through the session's gate, a failure is
 //! reported and the start goes on, the step limit (`Autostart.Limit`) and Ctrl+C stop it, `Autostart.Enabled = no`
 //! skips all of them, and a script cannot start autostart again.
 
@@ -65,6 +66,11 @@ pub fn load() {
 /// Is there a script of this kind to run now?
 pub fn wanted(which: Which) -> bool {
     settings::autostart().0 && !RUNNING.load(Ordering::Relaxed) && TEXTS.lock()[which as usize].is_some()
+}
+
+/// Does an autostart script run now (the desktop terminals wait for `gui.ds` before they run `terminal.ds`)?
+pub fn busy() -> bool {
+    RUNNING.load(Ordering::Relaxed)
 }
 
 /// Runs the script if there is one. Errors are printed, never returned: the caller goes on either way.

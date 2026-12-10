@@ -40,9 +40,21 @@ pub struct Gpu {
     transport: Transport,
     control: Queue,
     scanout: u32,
+    /// Every screen (scanout) of the device as its display information gave it: size and whether the host has it
+    /// on. The ones that are on, besides `scanout`, show the same picture (mirrored).
+    pub monitors: [Monitor; MAX_SCANOUTS],
+    pub monitor_count: usize,
     /// The size the host would like, from its display information.
     pub preferred: (u32, u32),
     next_id: u32,
+}
+
+/// One screen of the device.
+#[derive(Clone, Copy, Default)]
+pub struct Monitor {
+    pub width: u32,
+    pub height: u32,
+    pub enabled: bool,
 }
 
 /// A request of the header and up to six more 32 bit words.
@@ -78,7 +90,15 @@ impl Gpu {
             transport.reset();
             return None;
         }
-        let mut gpu = Gpu { transport, control, scanout: 0, preferred: (1024, 768), next_id: 1 };
+        let mut gpu = Gpu {
+            transport,
+            control,
+            scanout: 0,
+            monitors: [Monitor::default(); MAX_SCANOUTS],
+            monitor_count: scanouts,
+            preferred: (1024, 768),
+            next_id: 1,
+        };
         match gpu.display_info(scanouts) {
             Some((scanout, size)) => {
                 gpu.scanout = scanout;
@@ -99,22 +119,29 @@ impl Gpu {
         self.transport.reset();
     }
 
-    /// The first enabled screen and its size (the first screen if none is enabled).
+    /// Notes every screen; returns the first enabled one and its size (the first screen if none is enabled).
     fn display_info(&mut self, scanouts: usize) -> Option<(u32, (u32, u32))> {
         let (data, length) = request(GET_DISPLAY_INFO, &[]);
         self.run(&[(&data[..length], DISPLAY_INFO, OK_DISPLAY_INFO)])?;
         let at = self.control.buffer(1);
         let word = |offset: usize| unsafe { (at.add(offset) as *const u32).read_unaligned() };
         let mut first = None;
-        for n in 0..scanouts {
+        let mut enabled_first = None;
+        for n in 0..scanouts.min(MAX_SCANOUTS) {
             let entry = HEADER + 24 * n;
-            let (width, height, enabled) = (word(entry + 8), word(entry + 12), word(entry + 16));
-            if enabled != 0 {
-                return Some((n as u32, (width, height)));
+            let (width, height, enabled) = (word(entry + 8), word(entry + 12), word(entry + 16) != 0);
+            self.monitors[n] = Monitor { width, height, enabled };
+            if enabled {
+                enabled_first.get_or_insert((n as u32, (width, height)));
             }
             first.get_or_insert((n as u32, (width, height)));
         }
-        first
+        enabled_first.or(first)
+    }
+
+    /// The screen the picture is made for.
+    pub fn primary(&self) -> u32 {
+        self.scanout
     }
 
     /// Sends the commands (request, answer length, answer type expected) together and waits for all of them.
@@ -190,6 +217,12 @@ impl Gpu {
             }
             let _ = self.simple(RESOURCE_UNREF, &[id, 0]);
             return None;
+        }
+        // the other screens that are on show the same picture; one that refuses stays as it was
+        for n in 0..self.monitor_count.min(MAX_SCANOUTS) as u32 {
+            if n != self.scanout && self.monitors[n as usize].enabled {
+                let _ = self.simple(SET_SCANOUT, &[0, 0, width, height, n, id]);
+            }
         }
         self.update(&picture, 0, 0, width, height)?;
         Some(picture)

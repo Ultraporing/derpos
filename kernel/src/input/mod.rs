@@ -14,30 +14,54 @@ mod event;
 pub mod hook;
 pub mod ps2;
 mod queue;
+pub mod repeat;
 pub mod script;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
-pub use target::{Target, close, focus, open, queues, set_focus, want_pointer};
+pub use target::{Target, close, focus, open, queues, route_serial, set_focus, want_pointer};
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static MOUSE_WANTED: AtomicBool = AtomicBool::new(false);
 static POLLING: AtomicBool = AtomicBool::new(false);
+/// A device that is there has no interrupt: the input thread looks at every tick.
+static TICK_POLL: AtomicBool = AtomicBool::new(false);
+/// A device interrupt came since the input thread last started to look.
+static KICKED: AtomicBool = AtomicBool::new(false);
+/// The longest the input thread sleeps when every device has an interrupt: a lost one costs at most this.
+const FALLBACK_TICKS: u64 = crate::cpu::TIMER_HZ / 4;
+
+/// Every input device that is there raises an interrupt: nobody needs to look for input in a busy loop.
+pub fn interrupt_driven() -> bool {
+    !TICK_POLL.load(Ordering::Relaxed)
+}
+
+/// Called by device interrupt handlers: there is input to read.
+pub fn kick() -> crate::irq::Claim {
+    KICKED.store(true, Ordering::Release);
+    crate::task::wake(crate::task::INPUT_KEY);
+    crate::irq::Claim::Woke
+}
 
 /// Keyboard, mouse and serial port tell the input thread that they have something; without an IOAPIC the tick does.
+/// Each handler first asks its device whether it has a byte (the status port only, nothing is read away).
 fn route_interrupts() {
-    let wake: crate::irq::Handler = |_| {
-        crate::task::wake(crate::task::INPUT_KEY);
-        true
-    };
+    use crate::irq::{Claim, Handler, route_isa};
+    let ps2: Handler = |_| if crate::cpu::inb(0x64) & 1 != 0 { kick() } else { Claim::NotMine };
+    let serial: Handler = |_| if crate::cpu::inb(0x3FD) & 1 != 0 { kick() } else { Claim::NotMine };
     if crate::keyboard::enable_interrupts() {
-        crate::irq::route_isa(1, wake, 0);
-        crate::irq::route_isa(12, wake, 0);
+        let keyboard = route_isa(1, "ps2 keyboard", ps2, 0).is_some();
+        let mouse = route_isa(12, "ps2 mouse", ps2, 0).is_some();
+        if !keyboard || !mouse {
+            TICK_POLL.store(true, Ordering::Relaxed);
+        }
     }
-    if crate::irq::route_isa(4, wake, 0).is_some() {
+    if route_isa(4, "com1", serial, 0).is_some() {
         crate::serial::enable_interrupt();
+    } else {
+        TICK_POLL.store(true, Ordering::Relaxed);
     }
 }
 
@@ -55,19 +79,40 @@ pub fn exclusive<R>(job: impl FnOnce() -> R) -> R {
 pub fn init() {
     builtin::register_all();
     route_interrupts();
-    // parked until a device interrupt wakes it; the tick covers a lost one and devices without
+    repeat::apply_ps2(); // the PS/2 keyboard repeats like the USB ones from the start
+    // parked until a device interrupt wakes it; a slow look covers a lost one, the tick devices without
     crate::task::spawn(|| {
         loop {
-            poll();
-            crate::task::wait(crate::task::INPUT_KEY, 1);
+            KICKED.store(false, Ordering::Release);
+            let due = poll();
+            let ticks = if TICK_POLL.load(Ordering::Relaxed) {
+                1
+            } else {
+                due.saturating_sub(crate::cpu::ticks()).clamp(1, FALLBACK_TICKS)
+            };
+            crate::irq::sleep_unless(crate::task::INPUT_KEY, ticks, || KICKED.load(Ordering::Acquire));
         }
     });
 }
 
+/// The keys of the caller's text console (its shell and the program it runs in the foreground).
+pub fn console_target() -> Target {
+    Target::console(crate::task::console())
+}
+
+/// Where a key goes: to the focused target, except that the serial port always types on console 1 while a text
+/// console is on the screen (the serial line belongs to console 1).
+pub fn key_target(key: &KeyEvent) -> Target {
+    match focus() {
+        target if key.source == Source::Serial && target.console_number().is_some() => target::serial(),
+        target => target,
+    }
+}
+
 /// Sends an event through the hooks to its queue: keys to the focused target, pointer reports to the desktop.
 pub fn submit(event: Event) {
-    let target = match event {
-        Event::Key(_) => focus(),
+    let target = match &event {
+        Event::Key(key) => key_target(key),
         Event::Mouse(_) if MOUSE_WANTED.load(Ordering::Relaxed) => Target::DESKTOP,
         // a program that reads the pointer itself gets it only while it has the focus
         Event::Mouse(_) => match target::pointer() {
@@ -80,6 +125,9 @@ pub fn submit(event: Event) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
         crate::task::wake(crate::task::DESKTOP_KEY);
+        if target.console_number().is_some() {
+            crate::process::wake_background(); // the idle shell
+        }
     }
 }
 
@@ -89,6 +137,9 @@ pub fn send_char(target: Target, c: char) {
     if target::deliver(target, Event::Key(key)) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
     }
+    if target.console_number().is_some() {
+        crate::process::wake_background();
+    }
 }
 
 /// Pointer reports are only kept while the desktop wants them.
@@ -97,16 +148,18 @@ pub fn wanted_mouse(wanted: bool) {
 }
 
 /// Reads what the devices have received and submits it. One reader at a time, so that events keep their order; a
-/// second caller returns at once and finds them in its queue a moment later.
-pub fn poll() {
+/// second caller returns at once and finds them in its queue a moment later. Returns the tick by which the devices
+/// want another look even without an interrupt.
+pub fn poll() -> u64 {
     if POLLING.swap(true, Ordering::Acquire) {
-        return;
+        return crate::cpu::ticks() + 1;
     }
     crate::keyboard::poll();
-    crate::usb::poll_input();
+    let due = crate::usb::poll_input();
     crate::block::poll_media();
     crate::serial::poll();
     POLLING.store(false, Ordering::Release);
+    due
 }
 
 /// The next event of `target`; looks at the hardware only when the queue is empty.

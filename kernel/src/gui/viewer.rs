@@ -7,6 +7,7 @@ use super::explorer::{BAR, ROW, list_area, remount_writable, visible_rows};
 use super::trace;
 use super::widgets::{BAR_WIDTH, Scrollbar, View};
 use crate::files::Files;
+use crate::highlight::{Lang::Plain, color_on_light};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -19,6 +20,8 @@ pub struct Viewer {
     path: String, // empty for a new text without a name
     folder: String,
     lines: Vec<Vec<char>>,
+    /// Highlighting: the state at the start of each line as far as known (cut back from the cursor on a key).
+    starts: core::cell::RefCell<Vec<crate::highlight::State>>,
     scroll: usize,
     bar: Scrollbar,
     row: usize,
@@ -73,6 +76,7 @@ impl Viewer {
             armed: false,
             done: false,
             touched: false,
+            starts: Default::default(),
         }
     }
 
@@ -295,6 +299,7 @@ impl Viewer {
             self.say(String::from("not saved: that file exists"));
         } else if self.write_to(files, &target) {
             self.name = String::from(name);
+            self.starts.borrow_mut().clear(); // another type maybe
             self.folder =
                 String::from(target.rsplit_once('/').map_or("/", |(f, _)| if f.is_empty() { "/" } else { f }));
             self.path = target;
@@ -343,6 +348,7 @@ impl Viewer {
             return;
         }
         self.status.clear();
+        self.starts.borrow_mut().truncate(self.row);
         let len = |lines: &Vec<Vec<char>>, row: usize| lines[row].len();
         match c {
             UP if self.row > 0 => {
@@ -460,9 +466,15 @@ impl Viewer {
         let view = self.view(area);
         // the scroll bar, when the text does not fit, takes the right edge
         let room = list.w - 8 - if view.scrollable() { BAR_WIDTH } else { 0 };
-        for (row, line) in self.lines.iter().skip(self.scroll).take((list.h / ROW) as usize).enumerate() {
+        let rows = (list.h / ROW) as usize;
+        let lang = if crate::highlight::enabled() { crate::highlight::lang_for(&self.name) } else { Plain };
+        let classes =
+            crate::highlight::classes_cached(lang, &self.lines, &mut self.starts.borrow_mut(), self.scroll, rows);
+        for (row, line) in self.lines.iter().skip(self.scroll).take(rows).enumerate() {
             let y = list.y + row as i32 * ROW;
-            canvas.text(list.x + 4, y + 1, line.iter().map(|&c| if c == '\t' { ' ' } else { c }), room / 8, BLACK);
+            let class = |k: usize| classes.get(row).and_then(|c| c.get(k)).map_or(BLACK, |&c| color_on_light(c));
+            let colored = line.iter().enumerate().map(|(k, &c)| (if c == '\t' { ' ' } else { c }, class(k)));
+            canvas.text_colored(list.x + 4, y + 1, colored, room / 8);
         }
         if self.editable && focus && (self.scroll..self.scroll + (list.h / ROW) as usize).contains(&self.row) {
             let y = list.y + (self.row - self.scroll) as i32 * ROW;

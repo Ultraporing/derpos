@@ -87,6 +87,14 @@ pub fn clock_steps() -> Vec<Step> {
         "tz dst maybe",
         "tz list Berlin",
         "tz set UTC",
+        // 44: names of days and months in the language of the settings (a Monday in March)
+        "date -u -s \"2026-03-02 10:00:00\"",
+        "locale language de",
+        "date +%A_%a_%B_%b",
+        "cal 3 2026",
+        "locale language en",
+        "date +%A_%b",
+        "cal 2 2026",
     ]
 }
 

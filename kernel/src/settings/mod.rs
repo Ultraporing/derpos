@@ -8,7 +8,10 @@ pub mod keys;
 mod regions;
 mod selftest;
 pub mod store;
+pub mod system;
+pub mod volumes;
 
+#[allow(unused_imports)] // write_boot_file: `drivers update` in builds with the driver layer
 pub use boot::{
     boot_partition, load_boot_volume, location, needs_first_setup, read_boot_file, save_boot_volume, write_boot_file,
 };
@@ -61,6 +64,10 @@ pub struct Settings {
     /// enabled ones that are missing follow in the order of the table).
     pub layout_order: alloc::vec::Vec<usize>,
     pub shortcut: keymap::Shortcut,
+    /// Key repeat of every keyboard: milliseconds before a held key repeats (one of `input::repeat::DELAYS`) and
+    /// repeats per second (`input::repeat::RATES`).
+    pub repeat_delay: u32,
+    pub repeat_rate: u32,
     /// Index into `clock::zones::ZONES`.
     pub zone: usize,
     /// The hardware clock keeps local time (Windows) instead of UTC (Linux).
@@ -80,7 +87,8 @@ pub struct Settings {
     pub auto_zone: bool,
     /// Follow the zone's daylight saving rule; off: the standard offset all year.
     pub dst_auto: bool,
-    /// The volume the shell mounts when it starts, as `mount` takes it (`d1p1` or `d1p1 -w`); empty: none.
+    /// The volumes the shell mounts when it starts, as `mount` takes them (`d1p1` or `home -w`), separated by
+    /// commas; the first becomes current. Empty: none.
     pub mount: String,
     /// Rotation and zoom of the picture on the screen.
     pub display: crate::screen::Mode,
@@ -88,6 +96,14 @@ pub struct Settings {
     pub autostart: bool,
     /// Steps one autostart script may run (the script engine's step budget).
     pub autostart_limit: u64,
+    /// Colored output in the shell and the editors (docs/highlight.md).
+    pub colors: bool,
+    /// Index into `highlight::THEMES`.
+    pub color_theme: u8,
+    /// Index into `gui::theme::THEMES`: the look of the desktop.
+    pub desktop_theme: u8,
+    /// Volume aliases: (stable key, name), see `volumes`.
+    pub aliases: Vec<(String, String)>,
 }
 
 impl Default for Settings {
@@ -100,6 +116,8 @@ impl Default for Settings {
             layouts: 1 << keymap::find(keymap::DEFAULT).unwrap_or(0),
             layout_order: alloc::vec::Vec::new(),
             shortcut: keymap::Shortcut::Both,
+            repeat_delay: crate::input::repeat::DEFAULT_DELAY,
+            repeat_rate: crate::input::repeat::DEFAULT_RATE,
             zone: clock::zones::find("Europe/Berlin").unwrap_or(clock::zones::UTC),
             rtc_local: false,
             hour24: None,
@@ -115,6 +133,10 @@ impl Default for Settings {
             display: crate::screen::Mode::PLAIN,
             autostart: true,
             autostart_limit: 100_000,
+            colors: true,
+            color_theme: 0,
+            desktop_theme: 0,
+            aliases: Vec::new(),
         }
     }
 }
@@ -144,10 +166,14 @@ impl Settings {
         keymap::set_enabled_mask(self.layouts); // after the layout: the old active one drops out of the list
         keymap::set_order(&self.layout_order);
         keymap::set_shortcut(self.shortcut);
+        crate::input::repeat::set(self.repeat_delay, self.repeat_rate);
         clock::local::set_zone(self.zone);
         clock::local::set_rtc_local(self.rtc_local);
         clock::local::set_dst_auto(self.dst_auto);
         crate::screen::set(self.display);
+        crate::highlight::configure(self.colors, self.color_theme);
+        crate::gui::theme::set(self.desktop_theme);
+        crate::i18n::set_language(LANGUAGES[self.language.min(LANGUAGES.len() - 1)].0);
     }
 }
 

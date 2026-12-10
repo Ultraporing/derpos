@@ -6,6 +6,7 @@ use super::super::draw::{BLACK, Canvas, Rect};
 use super::super::trace;
 use super::super::widgets::{Button, Ev, RadioGroup, Ui, Widget};
 use super::{Env, Page};
+use crate::i18n::{T, tr};
 use crate::resolution::{self, Choice, State};
 use crate::{console, display, screen, settings};
 use alloc::format;
@@ -27,6 +28,8 @@ pub struct Display {
     larger: Button,
     set: Button,
     keep_size: Button,
+    /// The desktop theme (`gui::theme`).
+    theme: RadioGroup,
     sizes: Vec<(u32, u32)>,
     /// 0: the firmware's own mode, else `sizes[size - 1]`.
     size: usize,
@@ -50,6 +53,7 @@ impl Display {
             larger: Button::new(">"),
             set: Button::new(if display::active() { "Set now" } else { "At next start" }),
             keep_size: Button::new("Keep resolution"),
+            theme: RadioGroup::new(&[tr(T::ThemeClassic), tr(T::ThemeRat)]),
             sizes: if display::active() {
                 display::modes()
             } else if cfg!(feature = "readonly") {
@@ -75,7 +79,7 @@ impl Display {
         self.larger.enabled = self.size < self.sizes.len();
         // a display device has no "firmware's" mode to go back to
         self.set.enabled = !self.sizes.is_empty() && (self.size > 0 || !display::active());
-        self.keep_size.enabled = resolution::on_trial();
+        self.keep_size.enabled = resolution::on_trial() || display::trial::seconds_left().is_some();
         let trial = screen::seconds_left().is_some();
         self.apply.enabled = !trial && self.chosen() != screen::mode();
         self.keep.enabled = trial;
@@ -100,6 +104,7 @@ impl Page for Display {
         self.larger.rect = Rect::new(area.x + 170, y + 56, 26, 26);
         self.set.rect = Rect::new(area.x + 204, y + 56, 120, 26);
         self.keep_size.rect = Rect::new(area.x + 8, y + 90, 140, 26);
+        self.theme.rect = Rect::new(area.x + 340, area.y + 78, 140, ROW * 2);
     }
 
     fn widgets(&mut self) -> Vec<&mut dyn Widget> {
@@ -113,6 +118,7 @@ impl Page for Display {
             &mut self.larger,
             &mut self.set,
             &mut self.keep_size,
+            &mut self.theme,
         ]
     }
 
@@ -133,14 +139,19 @@ impl Page for Display {
             6 if self.larger.enabled => self.size += 1,
             7 if self.set.enabled && display::active() => {
                 if let Some(&(width, height)) = self.size.checked_sub(1).and_then(|i| self.sizes.get(i)) {
-                    match display::set_mode(width, height) {
-                        Ok(()) => {
-                            trace::line(&format!("gui: display mode {width}x{height}"));
-                            // the firmware takes it at the next start too, if it offers it
-                            env.resolution = Some(Choice { width, height, state: State::Keep });
-                        }
+                    // on trial: without "Keep resolution" it goes back by itself
+                    match display::trial::try_mode(width, height) {
+                        Ok(()) => trace::line(&format!("gui: display mode {width}x{height} on trial")),
                         Err(e) => trace::line(&format!("gui: display mode failed: {e}")),
                     }
+                }
+            }
+            8 if self.keep_size.enabled && display::trial::seconds_left().is_some() => {
+                display::trial::keep();
+                if let Some((width, height)) = current() {
+                    trace::line(&format!("gui: display mode {width}x{height} kept"));
+                    // the firmware takes it at the next start too, if it offers it
+                    env.resolution = Some(Choice { width, height, state: State::Keep });
                 }
             }
             7 if self.set.enabled => {
@@ -155,6 +166,14 @@ impl Page for Display {
                     env.resolution = Some(Choice { width, height, state: State::Keep });
                 }
             }
+            9 => {
+                let theme = self.theme.selected.min(crate::gui::theme::THEMES.len() - 1) as u8;
+                if settings::get().desktop_theme != theme {
+                    settings::update(|s| s.desktop_theme = theme);
+                    env.changed();
+                    trace::line(&format!("gui: settings desktop theme: {}", crate::gui::theme::THEMES[theme as usize]));
+                }
+            }
             _ => {}
         }
         self.buttons();
@@ -165,6 +184,7 @@ impl Page for Display {
         self.rotation.selected = mode.turns as usize;
         self.zoom.selected = self.zooms.iter().position(|&z| z == mode.zoom).unwrap_or(0);
         self.seen = screen::generation();
+        self.theme.selected = settings::get().desktop_theme as usize;
         self.buttons();
     }
 
@@ -183,19 +203,30 @@ impl Page for Display {
         }
         c.label(a.x + 8, a.y + 58, "Rotation", 20, 0x404040);
         c.label(a.x + 224, a.y + 58, "Zoom", 10, 0x404040);
+        c.label(a.x + 340, a.y + 58, tr(T::Theme), 20, 0x404040);
         if let Some(seconds) = screen::seconds_left() {
             let text = format!("Keep this? Going back in {seconds} s");
             c.label(a.x + 8, a.y + 78 + ROW * 5 + 10, &text, 40, 0xA02000);
         }
         let y = a.y + 78 + ROW * 5 + 36;
-        let title = if resolution::on_trial() {
-            "Resolution on trial: keep it, or restart"
+        let size_trial = display::trial::seconds_left();
+        let title = if let Some(seconds) = size_trial {
+            format!("Keep this resolution? Going back in {seconds} s")
+        } else if resolution::on_trial() {
+            String::from("Resolution on trial: keep it, or restart")
         } else if display::active() {
-            "Resolution (virtio-gpu: changes at once)"
+            String::from("Resolution (virtio-gpu: changes at once)")
         } else {
-            "Resolution"
+            String::from("Resolution")
         };
-        c.label(a.x + 8, y + 36, title, 44, if resolution::on_trial() { 0xA02000 } else { 0x404040 });
+        let warn = resolution::on_trial() || size_trial.is_some();
+        c.label(a.x + 8, y + 36, &title, 44, if warn { 0xA02000 } else { 0x404040 });
+        let monitors = display::monitors();
+        if monitors.len() > 1 {
+            let on = monitors.iter().filter(|m| m.2).count();
+            let text = format!("Monitors: {} ({on} on, the others that are on mirror the first)", monitors.len());
+            c.label(a.x + 8, y + 124, &text, 64, 0x404040);
+        }
         let size = match self.size.checked_sub(1).and_then(|i| self.sizes.get(i)) {
             Some((width, height)) => format!("{width} x {height}"),
             None if display::active() => String::from("Choose one"),
@@ -205,7 +236,10 @@ impl Page for Display {
     }
 
     fn reset(&mut self, env: &mut Env) {
-        settings::update(|s| s.display = screen::Mode::PLAIN);
+        settings::update(|s| {
+            s.display = screen::Mode::PLAIN;
+            s.desktop_theme = 0;
+        });
         env.resolution = Some(Choice { width: 0, height: 0, state: State::Off });
         env.changed();
     }

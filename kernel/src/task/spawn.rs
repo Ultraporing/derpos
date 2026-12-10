@@ -73,11 +73,13 @@ fn placement() -> (usize, bool) {
 
 /// Gives a ready thread to a CPU's queue; `fill` sets it up first, under the lock that protects it.
 fn start_thread(t: *mut Thread, fill: impl FnOnce(&mut Thread)) {
+    let console = super::console(); // a new thread works for the console of its parent
     let (cpu, message) = placement();
     {
         let mut rq = RQ[cpu].0.lock();
         let th = unsafe { &mut *t };
         fill(th);
+        th.console = console;
         th.priority.lift();
         (th.state, th.key, th.until_tsc, th.pin, th.idle, th.ticks) = (State::Ready, 0, 0, None, false, 0);
         th.link = Link::None;

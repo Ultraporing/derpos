@@ -1,6 +1,6 @@
 //! Draws the desktop: windows, taskbar, menus, message box, pointer.
 
-use super::draw::{BLACK, Rect, WHITE};
+use super::draw::{BLACK, Rect};
 use super::tray::{self, Tray};
 use super::widgets::Ui;
 use super::{App, Desktop, TASKBAR, native, trace, window};
@@ -12,6 +12,7 @@ impl Desktop<'_> {
     pub(super) fn render(&mut self) {
         self.take_notice();
         self.settings_service();
+        self.task_manager_service();
         if !self.running && self.viewer.is_some() {
             // the editor needs to know whether the volume takes writes (its Save and Remount buttons)
             let writable = unsafe { &*self.files }.mounted_volume().is_some_and(|v| v.1);
@@ -21,21 +22,25 @@ impl Desktop<'_> {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
         }
         let (width, height) = (self.canvas.width, self.canvas.height);
-        self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.17", 11, 0x9CC0D8);
+        if let Some(name) = super::theme::changed() {
+            trace::line(&format!("gui: theme {name}"));
+        }
+        let theme = super::theme::palette();
+        super::theme::paint_desktop(&mut self.canvas, &mut self.wallpaper);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.22", 11, theme.desktop_text);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);
             let canvas = &mut self.canvas;
-            canvas.fill(window.frame, 0xC0C0C0);
-            canvas.frame(window.frame, 0x202020);
-            canvas.fill(window.title_bar(), if focused { 0x1C3F94 } else { 0x707880 });
-            canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 76) / 8, WHITE);
-            canvas.button(window.minimise_button(), "_", 0xE0E0E0);
+            canvas.fill(window.frame, theme.window);
+            canvas.frame(window.frame, theme.window_edge);
+            canvas.fill(window.title_bar(), if focused { theme.title_active } else { theme.title_inactive });
+            canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 76) / 8, theme.title_text);
+            canvas.button(window.minimise_button(), "_", theme.face);
             if let Some(button) = window.maximise_button() {
-                canvas.button(button, if window.restore.is_some() { "\u{2750}" } else { "\u{25A1}" }, 0xE0E0E0);
+                canvas.button(button, if window.restore.is_some() { "\u{2750}" } else { "\u{25A1}" }, theme.face);
             }
-            canvas.button(window.close_button(), "x", 0xE08080);
+            canvas.button(window.close_button(), "x", theme.close);
             if let Some(grip) = window.grip() {
                 for k in [4, 8, 12] {
                     canvas.fill(Rect::new(grip.x + grip.w - k, grip.y + grip.h - 2, k, 1), 0x606060);
@@ -58,6 +63,12 @@ impl Desktop<'_> {
                     if let Some(app) = self.settings.as_mut() {
                         let ui = Ui { pointer: (self.x, self.y), down: self.buttons & 1 != 0 };
                         app.draw(canvas, content, &ui, cpu::ticks());
+                    }
+                }
+                App::TaskManager => {
+                    if let Some(app) = self.taskmgr.as_mut() {
+                        let ui = Ui { pointer: (self.x, self.y), down: self.buttons & 1 != 0 };
+                        app.draw(canvas, content, &ui);
                     }
                 }
                 App::Native(id) => {
@@ -102,12 +113,12 @@ impl Desktop<'_> {
 
         self.browser.draw_menu(&mut self.canvas, (self.x, self.y));
         let bar = Rect::new(0, height - TASKBAR, width, TASKBAR);
-        self.canvas.fill(bar, 0xC0C0C0);
-        self.canvas.fill(Rect::new(0, bar.y, width, 1), WHITE);
+        self.canvas.fill(bar, theme.taskbar);
+        self.canvas.fill(Rect::new(0, bar.y, width, 1), theme.taskbar_edge);
         self.start.draw_button(&mut self.canvas, bar.y);
         let top = self.windows.last().map(|w| w.app);
         for (app, r) in self.task_buttons() {
-            let color = if top == Some(app) { 0x90A8D0 } else { 0xE0E0E0 };
+            let color = if top == Some(app) { theme.face_on } else { theme.face };
             let title = self.title(app);
             self.canvas.button(r, &title, color);
         }
@@ -116,8 +127,9 @@ impl Desktop<'_> {
         let clock = Tray::clock_button(bar).contains(pointer.0, pointer.1);
         self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.buttons & 1 != 0);
         if self.running {
-            let busy = "working...";
-            self.canvas.label(width - tray::WIDTH - 8 - busy.len() as i32 * 8, bar.y + 7, busy, 10, BLACK);
+            let busy = crate::i18n::tr(crate::i18n::T::Working);
+            let cols = crate::text::columns(busy) as i32;
+            self.canvas.label(width - tray::WIDTH - 8 - cols * 8, bar.y + 7, busy, cols, BLACK);
         }
         self.start.draw(&mut self.canvas, bar.y, pointer, self.buttons & 1 != 0);
         if let Some(notice) = &self.notice {

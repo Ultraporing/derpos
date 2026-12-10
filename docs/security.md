@@ -138,6 +138,52 @@ Out of scope for now: physical attacks, side channels between processes on one C
     the kernel was started from, or the first FAT32 with `/EFI` if the firmware does not say); the gate is DerpOS's own and does not unlock encrypted volumes (they still need their key);
     Secure Boot protects the image, not the account file; background programs and program windows keep running
     after `logout` (known gap); the backoff counter resets at reboot; there is no remote access and none was added.
+- **Duress credentials** (issue #44, modelled on GrapheneOS): opt-in, off by default. `duress set` asks for the
+  account password, then a duress PIN (4 to 16 digits) and a duress password (at least 4 characters), each twice;
+  it refuses if either is the account password or both are the same. `duress off` removes them (account password
+  again). `duress` alone says on or off; all three need a session, and nothing before the login shows whether
+  duress is set. Details (`session/duress.rs`):
+  - *Store*: one line `duress=<rounds>:<salt>:<PIN hash>:<password hash>` in `derpos.users`, PBKDF2-HMAC-SHA256
+    with the same round bounds as the accounts, one salt for both so that a check costs one hash; at most one such
+    line, and none without an account (`user del` of the last account removes it). `derpos.users` is now changed
+    in place (the same clusters overwritten) instead of written anew, so no old copy with hashes is left in free
+    clusters; the price is that a power cut during a save (`user`, `passwd`, `duress`) leaves a damaged store,
+    which keeps the system locked (fail closed). A save is checked to read back as written before and after.
+    `passwd` and `user add` do not refuse a new password that is a duress credential: such a check would let
+    anyone with a session test guesses against the duress credentials without the wipe; the real password simply
+    wins (that duress credential then no longer works at that account's prompts).
+  - *Where it works*: every prompt that checks a credential: `login` at the text console, the desktop's login
+    screen, `passwd` (current password), `duress set`/`duress off` (account password) and `unlock` (LUKS
+    passphrase). The real credential is always checked first; only if it fails is the duress check made, so the
+    real one wins if they were ever equal. Not a verification prompt and therefore not covered: `user add`.
+  - *Timing*: after a failed real check exactly one more hash is done, against the duress hashes if they are set,
+    a throw-away hash of the same cost if not. A wrong credential takes the same time, gets the same answer and the
+    same backoff whether duress is set or not. During the backoff nothing is checked, duress included. `passwd`
+    and `duress` use the login's backoff (before this, `passwd` had none).
+  - *The wipe*, without a reboot, reading no input, so Ctrl+C or other keys cannot stop it (keys typed meanwhile
+    are thrown away): in memory at once the account hashes and duress hashes are zeroed and dropped, the session
+    ends, the backoff and the command history are cleared, all programs are ended; then the mounted volume is
+    let go and every unlocked LUKS volume forgotten (its AES-XTS key schedules are zeroed when dropped);
+    `derpos.users` and `derpos.conf` on the boot volume are overwritten with zeros in place and removed (on the
+    DerpFS system volume DSystem, #62, they are only removed: DerpFS is copy-on-write and has no in-place write,
+    so older copies of both files stay in freed blocks until new writes reuse them; a gap to close with a scrub of
+    freed blocks); the settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
+    its windows. The answer at the prompt is the one for "there is no account" (at `unlock`: "wrong
+    passphrase"); the system then looks like one on which no account was ever made (open, like a fresh start).
+  - *Never touched*: no disk is written raw or formatted, no volume other than DerpOS's own boot volume is
+    written, and there only `derpos.users` and `derpos.conf`. User files, foreign volumes and the encrypted
+    volumes themselves stay as they are (locked again, they still need their passphrase).
+  - *Not reachable by programs*: no system call leads to it; only the kernel's own prompts call the check.
+  - *Limits, honestly*: an observer who reads the stick sees a `duress=` line (that duress is set, not the
+    credentials). Overwriting in place is no guarantee on flash media (wear levelling may keep old blocks), and
+    copies written by DerpOS versions before 0.18 (which wrote `derpos.users` anew each time) or by `settings save`
+    (which writes `derpos.conf` anew) may remain in free clusters. If the boot volume cannot be written the wipe
+    clears the memory only and the accounts are back at the next start. Whoever has an account password can switch
+    duress off (`duress off`) or see that it is on (`duress`). The duress credentials are system wide:
+    any logged in account can set them. After the wipe the system is open (no account), which gives the same
+    access as booting any other system from a stick: unencrypted foreign disks are readable, so data that must
+    stay secret belongs on encrypted volumes. Power can still be cut during the wipe; of the files, `derpos.users`
+    is wiped first.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
@@ -160,7 +206,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
 5. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file
    access added for big files need an audit for confused-deputy cases (a program naming another program's path).
 6. **Interrupt handlers and DMA**: devices can write anywhere in memory (no IOMMU use). Needs VT-d/AMD-Vi
-   (not usable on the development PC: virtualization is off there) or bounce buffers only.
+   (not usable on the development PC: virtualization is off there) or bounce buffers only. The handlers themselves
+   (`irq`, #9) use nothing a device wrote except one status register or ring index to decide whether the message
+   is theirs; a device that sends messages without cause only costs wake-ups and shows up as "not claimed" in `irq`
+   (no storm protection yet: a flood of messages is not masked).
 7. **No code signing of programs, and no privilege levels between programs** (see "Guests keep working": they
    must follow the guest's own permissions, not a DerpOS invention).
 8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,
@@ -197,13 +246,72 @@ to the program; that is planned, and it must default to what the guest configure
 - User pointers only through the checked copy functions.
 - A new feature is off or read-only until it has a test; a short threat note goes into the commit message.
 
-## Encrypted volumes (LUKS1)
+## Encrypted volumes (LUKS1 and LUKS2)
 
 `unlock d0p1` asks for the passphrase on the text console (not echoed) and shows the volume decrypted; `mount` then
-works as usual. Read-only. Only LUKS1 with aes-xts-plain64 and sha256 (LUKS2, the default of today's `cryptsetup`,
-needs Argon2id and is not supported yet). The header is treated as hostile: sizes, offsets, stripe and iteration
-counts are checked before use. `lock` and `logout` forget the keys of that shell; passphrase and derived keys are
-overwritten after use. The keys of an unlocked volume stay in memory while it is unlocked.
+works as usual: read-only, or read-write with `mount d0p1 -w` (`unlock d0p1 -w` does both). LUKS1 with
+aes-xts-plain64 and sha256, and LUKS2 as `cryptsetup luksFormat --type luks2` writes it (the default of today's
+`cryptsetup`): one data segment with aes-xts-plain64 and 512 to 4096-byte sectors, key slots with argon2id, argon2i
+or pbkdf2-sha256, the anti-forensic split with sha256 and a pbkdf2-sha256 digest. `lock` and `logout` forget the
+keys of that shell (`lock d0p1` only those of one volume); passphrase, derived keys, the Argon2 memory and the
+merged key material are overwritten after use (also after a wrong passphrase). The keys of an unlocked volume stay
+in memory while it is unlocked; the duress wipe forgets them like LUKS1 keys.
+
+In the desktop's file explorer a locked LUKS volume is not greyed: a click (or Unlock... in its right-click menu)
+opens a passphrase box. The passphrase is kept only in a `Secret`, shown as stars, never written to the trace or the
+serial log, and wiped right after the try, whatever the result. The check is the shell's (`Files::unlock_volume`):
+the login gate first, then the real passphrase, and only if that fails the duress check (one hash either way). The
+decrypted view is then mounted like any volume, read-only unless "Mount read-write" is ticked. Lock (right-click on
+the volume, or in the list's menu while it is mounted) unmounts it, writing back, and forgets the key. There is no
+extra backoff for wrong passphrases: the key slot's KDF is the cost of each try, and anybody who has the disk can
+try passphrases offline anyway.
+
+Writing (`kernel/src/luks/mod.rs`, `Decrypted::write`): every write is whole encryption sectors (the 512-byte view
+of a 4096-byte-sector volume reads, changes and rewrites the sectors around a smaller write under a lock), each
+encrypted with aes-xts and the same plain64 tweak as reading (the 512-byte unit where the sector starts, counted
+from the data segment). The access is checked against the end of the data segment, and the data segment starts
+after the header copies and the key slot areas (checked when the header is parsed), so no write can reach the
+header or the key slots; `flush` goes through to the disk. The rules of plain volumes apply unchanged: nothing is
+written unless the volume is mounted with `-w` or the tick box, and a driver that refuses writes (dirty NTFS, ...)
+says so.
+
+Checked once against the real tools (Alpine VM, cryptsetup 2.8.8, e2fsprogs 1.47.4, dosfstools 4.2): cryptsetup made
+a LUKS2 container (4096-byte sectors, pbkdf2) with ext4 and a LUKS1 container with FAT32 and wrote a file into each;
+DerpOS unlocked both with `unlock d0p1 -w`, wrote a new file, appended to Linux's file, made a folder with a file in
+it; then cryptsetup opened both again, `e2fsck -fn` and `fsck.vfat -n` found no errors (fsck.vfat only noted that
+the free cluster count in FSInfo is unset, which the FAT specification allows) and Linux read all files with the
+right contents. DerpOS's ext4 writes its 1 KiB superblock at byte 1024, inside the first 4096-byte sector, so
+that run also covered the read-modify-write of partial sectors through LUKS2. The regress group `luks-write`
+repeats the DerpOS side on every run: LUKS1 with FAT32 and the LUKS2 fixture padded to 4 MiB and formatted as
+DerpFS through the decrypted view (whole, aligned 4096-byte sectors); each file is read back after `lock` and a new
+`unlock`, the header and key slot bytes are compared before and after, and the written text must not appear in
+plain form in the image. The desktop side is the group `gui-unlock`.
+
+The header is treated as hostile (`kernel/src/luks/`):
+
+- LUKS1: sizes, offsets, stripe and iteration counts are checked before use.
+- LUKS2 binary header: both copies are read; a copy counts only if its magic, version, size (16 KiB to 4 MiB), own
+  offset, checksum algorithm (sha256) and SHA-256 over binary part and JSON are right. The newer valid copy is used,
+  so a damaged primary still opens through the secondary copy; both damaged is refused.
+- LUKS2 JSON: an own strict parser (`json.rs`), bounded in nesting (12), values (4096) and members (256); whole
+  numbers only, printable ASCII strings, no `\u`, no repeated keys, only NUL bytes after the object; 64-bit values
+  as decimal strings with checked arithmetic, salts and digests in canonical base64. Unknown fields are refused.
+- Refused, after the CVE records of this area: any cipher other than aes-xts-plain64, above all `cipher_null`
+  (CVE-2025-59054, CVE-2025-58356: a crafted volume that only looks encrypted); integrity segments, more than one
+  segment, a non-zero `iv_tweak`, mandatory requirements and `reencrypt` slots (CVE-2021-4122: a crafted header
+  started a re-encryption recovery that removed the encryption); offsets and sizes whose sums overflow or leave the
+  key slot area or the volume (CVE-2020-14382: an overflow in the segment checks of cryptsetup). DerpOS never writes
+  to the header.
+- KDF limits: pbkdf2 at most 20 million iterations, Argon2 at most 1000 passes, 64 lanes and 4 GiB. Argon2 memory
+  comes from the header, so a slot that needs more than half of the free memory is not tried: `unlock` says how many
+  MiB it needs and how many can be spared, instead of running out of memory. The block count is checked against
+  overflow before the allocation (the 2026 Argon2 CVEs of pymonocypher were a block count times 1024 that wrapped)
+  and the allocation fails cleanly.
+- Argon2 (RFC 9106) and BLAKE2b (RFC 7693) are checked with the RFC vectors in `selftest`; the lanes run one after
+  the other (same result as parallel). SHA-256 and AES use SHA-NI and AES-NI when the CPU has them; Argon2's
+  compression has no vector version yet.
+- Tests: the regress group `luks2` opens containers made by the real `cryptsetup` 2.8.8 (`tools/fixtures`, the
+  commands are in `tools/derptool/src/regress/luks2.rs`) and variants of them with damaged or hostile headers.
 
 ## USB devices (hostile input)
 
@@ -220,9 +328,13 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
 - A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
   or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
+- The hub descriptor is checked before use: the bytes really sent, its length field, type 0x29/0x2A and at least one
+  port (`selftest` feeds hostile ones). A slot whose memory cannot be allocated is disabled again (the slot the command
+  gave, Linux CVE-2026-142988).
 - Hot plug follows the same rules: root ports are looked at four times a second, hub ports once a second, a port is
   set up at most once a second (root) and at most two hub ports per look (a change that is not handled stays flagged),
   and a removed device's memory stays until its slot is reused, so a late transfer never writes into freed memory.
+  A pulled disk changes its medium number, so a volume mounted from it is dropped without another write.
 
 ## DOS guest
 

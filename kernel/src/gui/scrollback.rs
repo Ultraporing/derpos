@@ -42,6 +42,7 @@ impl Desktop<'_> {
                     app.wheel(content, x, y, steps);
                 }
             }
+            App::TaskManager => self.task_manager_wheel(steps),
             _ => {}
         }
         self.report("wheel", app, content);
@@ -111,6 +112,10 @@ impl Desktop<'_> {
                 }
                 false
             }
+            App::TaskManager => {
+                self.task_manager_drag(y);
+                false
+            }
             _ => false,
         };
         if moved {
@@ -128,6 +133,9 @@ impl Desktop<'_> {
             v.release_bar();
         }
         if let Some(app) = self.settings.as_mut() {
+            app.release();
+        }
+        if let Some(app) = self.taskmgr.as_mut() {
             app.release();
         }
     }

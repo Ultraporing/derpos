@@ -29,6 +29,11 @@ pub(super) fn super_valid(b: &[u8], slot: usize, max_blocks: u64) -> bool {
 
 /// Ok(None) means "this is not DerpFS".
 pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSystem>>> {
+    Ok(open(volume, writable)?.map(|fs| fs as Box<dyn FileSystem>))
+}
+
+/// Mounts as `mount`, keeping the concrete type (the checker needs it).
+pub(super) fn open(volume: &Volume, writable: bool) -> Result<Option<Box<DerpFs>>> {
     if volume.sectors < 64 * SPB {
         return Ok(None);
     }

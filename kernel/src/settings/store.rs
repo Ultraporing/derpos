@@ -10,6 +10,7 @@
 //! write is the one that cannot leave settings half saved.
 
 use super::keys::{self, CATEGORY_NAMES, Key};
+use super::volumes;
 use super::{CATEGORIES, Settings, find_language, find_region};
 use crate::{clock, keymap};
 use alloc::format;
@@ -42,7 +43,7 @@ pub fn to_text(s: &Settings) -> String {
             out += &format!("{} = {value}\n", key.name);
         }
     }
-    out
+    out + &volumes::section_text(&s.aliases)
 }
 
 /// The text of `old` with the values of the known keys replaced by the current ones: comments, blank lines and
@@ -53,11 +54,19 @@ pub fn merge_text(old: &str, s: &Settings) -> String {
     let mut seen: Vec<&str> = Vec::new();
     let mut out: Vec<String> = Vec::new();
     let mut section: Option<&str> = None;
+    // the aliases are written as a whole at the end: the old lines go, so a removed alias does not come back
+    let mut in_volumes = false;
     for line in old.lines() {
         let trimmed = line.trim();
         if let Some(name) = trimmed.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            in_volumes = name.trim().eq_ignore_ascii_case(volumes::SECTION);
             section = keys::category(name);
-            out.push(String::from(line));
+            if !in_volumes {
+                out.push(String::from(line));
+            }
+            continue;
+        }
+        if in_volumes {
             continue;
         }
         let key =
@@ -98,7 +107,7 @@ pub fn merge_text(old: &str, s: &Settings) -> String {
         }
     }
     let mut text = out.join("\n");
-    text.push('\n');
+    text = String::from(text.trim_end()) + "\n" + &volumes::section_text(&s.aliases);
     if text.len() > MAX_BYTES - 256 || !old.contains('=') { to_text(s) } else { text }
 }
 
@@ -125,15 +134,19 @@ fn servers(value: &str) -> Option<Vec<String>> {
     fine.then(|| list.iter().map(|s| String::from(*s)).collect())
 }
 
-/// `none`, `dXpY` or `dXpY -w`, nothing else: the value is handed to `mount`.
+/// `none`, or up to 8 volumes separated by commas: each a volume id `dXpY` or an alias, then optionally ` -w`,
+/// nothing else (an alias cannot hold a comma). Each is handed to `mount`; the first becomes the current volume.
+/// An alias is the stable choice: `dXpY` changes with the port a disk is on.
 fn mount_target(value: &str) -> Option<String> {
-    if value == "none" {
+    if value.eq_ignore_ascii_case("none") {
         return Some(String::new());
     }
-    let name = value.strip_suffix(" -w").unwrap_or(value);
-    let (disk, part) = name.strip_prefix('d')?.split_once('p')?;
-    let number = |s: &str| !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit());
-    (number(disk) && number(part)).then(|| String::from(value))
+    let entries: Vec<&str> = value.split(',').map(str::trim).collect();
+    let fine = |entry: &&str| {
+        let name = entry.strip_suffix(" -w").unwrap_or(entry);
+        volumes::is_id(name) || volumes::check_name(name).is_ok()
+    };
+    (entries.len() <= 8 && entries.iter().all(|e| fine(e))).then(|| entries.join(", "))
 }
 
 /// Sets the key; false if the value is not valid for it.
@@ -189,12 +202,27 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
             let zoom = lower.parse().ok().filter(|z| crate::screen::ZOOMS.contains(z));
             zoom.map(|v| s.display.zoom = v).is_some()
         }
+        "display.colors" => flag(value).map(|v| s.colors = v).is_some(),
+        "display.theme" => {
+            let theme =
+                crate::highlight::THEMES.iter().position(|t| *t == lower || (lower == "high" && t.starts_with("high")));
+            theme.map(|v| s.color_theme = v as u8).is_some()
+        }
+        "display.desktop" => crate::gui::theme::find(&lower).map(|v| s.desktop_theme = v).is_some(),
+        "keyboard.repeat_delay" => {
+            let ms = lower.trim_end_matches("ms").trim().parse::<u32>().ok().filter(|ms| (100..=2000).contains(ms));
+            ms.map(|v| s.repeat_delay = crate::input::repeat::round_delay(v)).is_some()
+        }
+        "keyboard.repeat_rate" => {
+            let rate = lower.parse::<u32>().ok().filter(|r| crate::input::repeat::RATES.contains(r));
+            rate.map(|v| s.repeat_rate = v).is_some()
+        }
         "autostart.enabled" => flag(value).map(|v| s.autostart = v).is_some(),
         "autostart.limit" => {
             let steps = lower.parse::<u64>().ok().filter(|n| (1..=1_000_000).contains(n));
             steps.map(|v| s.autostart_limit = v).is_some()
         }
-        "storage.mount" => mount_target(&lower).map(|v| s.mount = v).is_some(),
+        "storage.mount" => mount_target(value).map(|v| s.mount = v).is_some(),
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");
             let Some((category, _)) = CATEGORIES.iter().find(|(_, n)| *n == name) else { return false };
@@ -233,6 +261,8 @@ pub fn parse(text: &[u8], s: &mut Settings) -> Result<Report, &'static str> {
     let mut report = Report { applied: 0, ignored: 0, problems: Vec::new(), keys: Vec::new() };
     let mut section: Option<&str> = None;
     let mut unknown_section = false;
+    // a `[Volumes]` section replaces the aliases as a whole
+    let (mut in_volumes, mut aliases) = (false, None::<Vec<(String, String)>>);
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
@@ -250,8 +280,12 @@ pub fn parse(text: &[u8], s: &mut Settings) -> Result<Report, &'static str> {
             continue;
         }
         if let Some(name) = line.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            in_volumes = name.trim().eq_ignore_ascii_case(volumes::SECTION);
+            if in_volumes {
+                aliases.get_or_insert_with(Vec::new);
+            }
             section = keys::category(name);
-            unknown_section = section.is_none();
+            unknown_section = section.is_none() && !in_volumes;
             if unknown_section {
                 problem(&mut report, "unknown category, its lines are ignored", name);
             }
@@ -263,6 +297,13 @@ pub fn parse(text: &[u8], s: &mut Settings) -> Result<Report, &'static str> {
         };
         if unknown_section {
             report.ignored += 1;
+            continue;
+        }
+        if let (true, Some(list)) = (in_volumes, aliases.as_mut()) {
+            match volumes::read_line(list, &key.trim().to_ascii_lowercase(), value.trim()) {
+                Ok(()) => report.applied += 1,
+                Err(reason) => problem(&mut report, reason, key.trim()),
+            }
             continue;
         }
         // 0.14 wrote `time.auto=no` into every flat file because it was the default then, not a choice
@@ -280,6 +321,9 @@ pub fn parse(text: &[u8], s: &mut Settings) -> Result<Report, &'static str> {
                 problem(&mut report, if reason == "unknown key" { "unknown key" } else { "invalid value" }, key.trim())
             }
         }
+    }
+    if let Some(list) = aliases {
+        s.aliases = list;
     }
     Ok(report)
 }

@@ -37,11 +37,31 @@ impl Places {
         self.probed.is_some()
     }
 
+    /// The list is out of date (a volume was unlocked or locked): the next `probe` looks again.
+    pub fn forget(&mut self) {
+        self.probed = None;
+    }
+
     /// Looks at the volumes again when a disk came or went (`generation`).
     pub fn probe(&mut self, generation: u32, list: impl FnOnce() -> Vec<Place>) {
         if self.probed != Some(generation) {
             self.probed = Some(generation);
             self.list = list();
+            if crate::gui::trace::on() {
+                let shown: Vec<String> = self
+                    .list
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{}={}{}",
+                            p.name,
+                            p.title,
+                            if p.ident.holds_system() { " (boot, no eject)" } else { "" }
+                        )
+                    })
+                    .collect();
+                crate::gui::trace::line(&format!("gui: places {}", shown.join(", ")));
+            }
         }
     }
 
@@ -118,7 +138,9 @@ impl Places {
         let (rows, top) = (self.inner(side), self.top(side));
         for n in top..(top + Self::visible(side)).min(self.list.len()) {
             let shown = n - top;
-            if mounted == Some(self.list[n].name.as_str()) && Self::eject(rows, shown).contains(x, y) {
+            // the volume the system started from has no Eject
+            let ejectable = mounted == Some(self.list[n].name.as_str()) && !self.list[n].ident.holds_system();
+            if ejectable && Self::eject(rows, shown).contains(x, y) {
                 return Some(Hit::Eject(n));
             }
             if Self::row(rows, shown).contains(x, y) {
@@ -137,7 +159,7 @@ impl Places {
         canvas.fill(side, 0xE6E9EE);
         canvas.fill(Rect::new(side.x + side.w - 1, side.y, 1, side.h), 0x808080);
         canvas.fill(Rect::new(side.x, side.y, side.w - 1, HEAD), 0xD8D8D8);
-        canvas.label(side.x + 6, side.y + 3, "Places", 10, BLACK);
+        canvas.label(side.x + 6, side.y + 3, crate::i18n::tr(crate::i18n::T::Places), 10, BLACK);
         if self.list.is_empty() {
             canvas.label(side.x + 6, side.y + HEAD + 4, "no volumes found", 23, 0x606060);
         }
@@ -145,7 +167,8 @@ impl Places {
         for n in top..(top + Self::visible(side)).min(self.list.len()) {
             let (place, r) = (&self.list[n], Self::row(rows, n - top));
             let is_mounted = mounted.is_some_and(|m| m.0 == place.name);
-            let locked = place.refusal.is_some();
+            // a locked LUKS volume is not greyed: a click asks for its passphrase
+            let locked = place.refusal.is_some() && place.encrypted.is_none();
             let hover = r.contains(pointer.0, pointer.1) && !locked;
             canvas.fill(
                 Rect::new(r.x, r.y, r.w - 1, r.h),
@@ -158,19 +181,35 @@ impl Places {
                 },
             );
             let ink = if locked { 0x909090 } else { BLACK };
-            let head = format!("{} {}", place.name, place.fs);
-            let cols = if is_mounted { (r.w - 60) / 8 } else { (r.w - 12) / 8 };
+            let ejectable = is_mounted && !place.ident.holds_system();
+            let head = format!("{} {}", place.title, place.fs);
+            let cols = if ejectable { (r.w - 60) / 8 } else { (r.w - 12) / 8 };
             canvas.label(r.x + 6, r.y + 2, &head, cols, ink);
-            let size = Self::size(place.mib);
-            let note = match (is_mounted, &place.refusal) {
+            // the id stays visible: the second line starts with it when the name is another
+            let id = if place.title == place.name { String::new() } else { format!("{} ", place.name) };
+            let state = match (is_mounted, &place.refusal) {
                 (true, _) => {
-                    format!("{size} {}", if mounted.is_some_and(|m| m.1) { "read-write" } else { "read-only" })
+                    if mounted.is_some_and(|m| m.1) {
+                        "read-write"
+                    } else {
+                        "read-only"
+                    }
                 }
-                (false, Some(reason)) => String::from(*reason),
-                (false, None) => format!("{size}  unmounted"),
+                (false, _) if place.encrypted == Some(false) => "locked",
+                (false, Some(reason)) => reason,
+                (false, None) if place.encrypted == Some(true) => "unlocked",
+                (false, None) => "unmounted",
             };
-            canvas.label(r.x + 6, r.y + 18, &note, (r.w - 12) / 8, if locked { 0xA08080 } else { 0x606060 });
-            if is_mounted {
+            let room = ((r.w - 12) / 8) as usize;
+            // id, size and state; the size goes first when they do not fit (Properties shows it), a reason has no size
+            let with_size = format!("{id}{} {state}", Self::size(place.mib));
+            let note = if place.refusal.is_none() && with_size.chars().count() <= room {
+                with_size
+            } else {
+                format!("{id}{state}")
+            };
+            canvas.label(r.x + 6, r.y + 18, &note, room as i32, if locked { 0xA08080 } else { 0x606060 });
+            if ejectable {
                 canvas.button(Self::eject(rows, n - top), "Eject", 0xF0F0F0);
             }
         }
@@ -185,6 +224,12 @@ impl Places {
         if self.read_write {
             canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0xC02020);
         }
-        canvas.label(b.x + 20, foot.y + 5, "Mount read-write", 22, if self.read_write { 0xC02020 } else { BLACK });
+        canvas.label(
+            b.x + 20,
+            foot.y + 5,
+            crate::i18n::tr(crate::i18n::T::MountReadWrite),
+            22,
+            if self.read_write { 0xC02020 } else { BLACK },
+        );
     }
 }

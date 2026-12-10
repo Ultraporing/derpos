@@ -76,13 +76,16 @@ pub fn init() {
     }
 }
 
-/// Reads the USB keyboards and mice and submits what they reported to the input layer.
-pub fn poll_input() {
-    let (keys, moves, disks) = {
-        // during a disk transfer the next look is soon enough: waiting here would slow the transfer down
-        let Some(mut usb) = USB.try_lock() else { return };
+/// Reads the USB keyboards and mice and submits what they reported to the input layer. Returns the tick by which
+/// it wants to be called again even without an interrupt: at once when it could not look (or a controller has no
+/// interrupt), at a held key's next repeat, at the next hot plug look; `u64::MAX` without controllers.
+pub fn poll_input() -> u64 {
+    let now = cpu::ticks();
+    let (keys, moves, disks, due) = {
+        // during a disk transfer the next tick is soon enough: waiting here would slow the transfer down
+        let Some(mut usb) = USB.try_lock() else { return now + 1 };
         if usb.controllers.is_empty() {
-            return;
+            return u64::MAX;
         }
         let Usb { controllers, keyboards, typed, mice, moved } = &mut *usb;
         let mut disks = Vec::new();
@@ -90,6 +93,7 @@ pub fn poll_input() {
             c.poll_ports();
             // the class drivers of devices that were unplugged, before their entries are reused
             for gone in core::mem::take(&mut c.removed) {
+                storage::unplugged(index, gone); // a volume mounted from a pulled stick is dropped
                 block::changed(); // a pulled stick leaves the list of disks
                 keyboards.retain(|k| !k.is(index, gone));
                 mice.retain(|m| !m.is(index, gone));
@@ -107,18 +111,32 @@ pub fn poll_input() {
                 c.describe_new(device);
             }
         }
-        for k in keyboards {
+        for k in keyboards.iter_mut() {
             k.poll(&mut controllers[k.controller], typed);
         }
-        for m in mice {
+        for m in mice.iter_mut() {
             m.poll(&mut controllers[m.controller], moved);
         }
-        (core::mem::take(typed), core::mem::take(moved), disks)
+        let mut due = u64::MAX;
+        for c in controllers.iter() {
+            c.rearm();
+            due = due.min(if c.interrupt_driven() { c.next_look() } else { now + 1 });
+        }
+        for k in keyboards.iter() {
+            due = due.min(k.next_repeat().unwrap_or(u64::MAX));
+        }
+        (core::mem::take(typed), core::mem::take(moved), disks, due)
     };
     disks.into_iter().for_each(|d| block::register(Arc::new(d)));
     // the hooks run outside the lock
     keys.into_iter().for_each(|k| input::submit(input::Event::Key(k)));
     moves.into_iter().for_each(|m| input::submit(input::Event::Mouse(m)));
+    due
+}
+
+/// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors.
+pub fn selftest() -> bool {
+    hid::selftest() && xhci::hub_selftest()
 }
 
 pub fn has_mouse() -> bool {

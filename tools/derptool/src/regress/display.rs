@@ -47,6 +47,7 @@ pub fn g_display_virtio(r: &mut R) {
             "key:down",
             "key:down",
             "key:down",
+            "key:down",
             "key:ret",
             "expect:gui: settings opened",
             "move:200,146",
@@ -60,8 +61,31 @@ pub fn g_display_virtio(r: &mut R) {
             "expect:gui: display mode 1024x768",
             "wait:2",
             &format!("screen:settings:1024x768:{DESKTOP}"),
+            // not kept: back to the size before after 15 s
+            "wait:15",
+            "expect:display: back to 1280x800",
+            "wait:2",
+            &format!("screen:reverted:1280x800:{DESKTOP}"),
+            // again, and Keep resolution
+            "move:596,367",
+            "click",
+            "expect:gui: display mode 1024x768 on trial",
+            "wait:1",
+            "move:409,401",
+            "click",
+            "expect:gui: display mode 1024x768 kept",
+            "wait:17",
             "key:ctrl-alt-q",
+            "wait:2",
+            "cmd:display",
         ],
+    );
+    let kept = out.find("display mode 1024x768 kept").map_or("", |at| &out[at..]);
+    r.check(
+        "virtio-gpu: a size from Settings goes back after 15 s unless Keep resolution is clicked",
+        ok && out.contains("screen reverted: 1280x800")
+            && !kept.contains("display: back to")
+            && kept.contains("display: virtio-gpu 1024x768"),
     );
     r.check(
         "virtio-gpu: starts without a firmware framebuffer (virtio-gpu-pci) and shows the desktop",
@@ -71,6 +95,10 @@ pub fn g_display_virtio(r: &mut R) {
         "virtio-gpu: Settings > Display sets another size at once",
         ok && out.contains("gui: display mode 1024x768") && out.contains("screen settings: 1024x768"),
     );
+    // two screens (max_outputs=2): both are listed; headless QEMU has only the first on
+    let (ok, out) =
+        r.gui_with("heads", None, &["--gpu", "virtio-gpu-pci,max_outputs=2"], &["cmd:display", "expect:monitors: 2"]);
+    r.check("virtio-gpu: every screen of the device is listed (max_outputs=2)", ok && out.contains("1: 1280x800 main"));
     // no device: the firmware's framebuffer, and no mode change at run time
     let (ok, out) = r.gui(
         "gop",

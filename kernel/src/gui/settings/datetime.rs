@@ -146,7 +146,7 @@ impl DateTime {
             }
             None => {
                 self.big = String::from("--:--:--");
-                self.day_line = String::from("the clock does not work");
+                self.day_line = String::from(crate::i18n::tr(crate::i18n::T::ClockBroken));
             }
         }
     }

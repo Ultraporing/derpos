@@ -97,8 +97,13 @@ impl Canvas {
 
     /// Text with transparent background, cut off after `max` columns.
     pub fn text(&mut self, x: i32, y: i32, text: impl IntoIterator<Item = char>, max: i32, color: u32) {
+        self.text_colored(x, y, text.into_iter().map(|c| (c, color)), max);
+    }
+
+    /// Text with a color per character (highlighted text), transparent background, cut off after `max` columns.
+    pub fn text_colored(&mut self, x: i32, y: i32, text: impl IntoIterator<Item = (char, u32)>, max: i32) {
         let mut column = 0;
-        for c in text {
+        for (c, color) in text {
             let g = text::glyph(c);
             if column + g.cells as i32 > max {
                 break;
@@ -136,10 +141,17 @@ impl Canvas {
         for (row, line) in CURSOR.iter().enumerate() {
             for (column, &c) in line.iter().enumerate() {
                 if c != b' ' {
-                    self.pixel(x + column as i32, y + row as i32, if c == b'#' { BLACK } else { WHITE });
+                    let fill = super::theme::palette().pointer;
+                    self.pixel(x + column as i32, y + row as i32, if c == b'#' { BLACK } else { fill });
                 }
             }
         }
+    }
+
+    /// The whole picture from `pixels` (as many as fit; a wallpaper of the canvas size).
+    pub fn copy_all(&mut self, pixels: &[u32]) {
+        let n = pixels.len().min(self.back.len());
+        self.back[..n].copy_from_slice(&pixels[..n]);
     }
 
     /// One row of a program's window.

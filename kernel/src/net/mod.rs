@@ -1,7 +1,10 @@
 //! Networking: drivers for the Intel e1000 (the network card QEMU emulates by
 //! default) and virtio-net, Ethernet, ARP, IPv4, ICMP echo, UDP, a DHCP client, a DNS resolver
-//! and TCP with one connection at a time (stop and wait, no window scaling). Polled, no interrupts. If DHCP gets no answer the address of QEMU's
-//! user network is used.
+//! and TCP with one connection at a time (stop and wait, no window scaling). If DHCP gets no answer the address of
+//! QEMU's user network is used.
+//!
+//! A card with a receive interrupt (virtio-net through MSI-X) wakes the threads that wait for an answer; the others
+//! (the e1000 has no message interrupt) are looked at every timer tick.
 
 use crate::dma::Dma;
 use crate::sync::Mutex;
@@ -9,6 +12,52 @@ use crate::{cpu, pci, println, task};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+/// Receive interrupts so far, and whether the card has them.
+static ARRIVALS: AtomicU64 = AtomicU64::new(0);
+static INTERRUPT: AtomicBool = AtomicBool::new(false);
+/// Bytes of the frames received and sent since boot, for the task manager. One relaxed add per frame.
+static RECEIVED_BYTES: AtomicU64 = AtomicU64::new(0);
+static SENT_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// (bytes received, bytes sent) since boot.
+pub fn traffic() -> (u64, u64) {
+    (RECEIVED_BYTES.load(Ordering::Relaxed), SENT_BYTES.load(Ordering::Relaxed))
+}
+
+/// How long a waiter sleeps when the card has an interrupt: covers a lost one.
+const FALLBACK_TICKS: u64 = 5;
+
+fn wait_key() -> usize {
+    &ARRIVALS as *const AtomicU64 as usize
+}
+
+/// Called by the card's interrupt handler: frames have arrived.
+pub(crate) fn arrived() -> crate::irq::Claim {
+    ARRIVALS.fetch_add(1, Ordering::Release);
+    crate::task::wake(wait_key());
+    crate::irq::Claim::Woke
+}
+
+/// The card raises an interrupt for received frames.
+pub(crate) fn set_interrupt(on: bool) {
+    INTERRUPT.store(on, Ordering::Relaxed);
+}
+
+/// Taken before looking at the card; `pause` then sleeps only if nothing has arrived since.
+fn arrivals() -> u64 {
+    ARRIVALS.load(Ordering::Acquire)
+}
+
+/// Waits for the next received frame after `seen`, or a tick on a card without interrupt.
+fn pause(seen: u64) {
+    if INTERRUPT.load(Ordering::Relaxed) {
+        crate::irq::sleep_unless(wait_key(), FALLBACK_TICKS, || arrivals() != seen);
+    } else {
+        task::sleep(1);
+    }
+}
 
 mod api;
 mod dhcp;

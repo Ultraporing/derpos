@@ -1,99 +1,27 @@
 //! The interactive shell. Input comes from a keyboard or COM1.
 
-use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY};
+use crate::console;
 use crate::files::Files;
 use crate::sync::Mutex;
 use crate::{
     acpi, cache, clock, cpu, crypto, efi, gui, hda, input, keymap, mem, net, print, println, process, script, settings,
-    shellcmd, task, text, usb, vars,
+    shellcmd, task, usb, vars,
 };
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-fn read_char(files: &mut Files) -> char {
-    loop {
-        if let Some(c) = input::script::next().or_else(|| input::next_char(input::Target::CONSOLE)) {
-            return c;
-        }
-        serve_background(files);
-        task::wait(process::background_key(), 1);
-    }
-}
-
-static HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// Remembers a command line (not an empty one, not the same twice in a row).
-pub fn remember(line: &str) {
-    if line.trim().is_empty() {
-        return;
-    }
-    let mut history = HISTORY.lock();
-    if history.last().map(String::as_str) != Some(line) {
-        history.push(String::from(line));
-        if history.len() > 50 {
-            history.remove(0);
-        }
-    }
-}
-
-/// The command `back` steps ago (1 is the last).
-pub fn recall(back: usize) -> Option<String> {
-    let history = HISTORY.lock();
-    back.checked_sub(1).and_then(|n| history.len().checked_sub(n + 1)).map(|i| history[i].clone())
-}
-
-/// Shows `new` in place of what is typed so far.
-pub fn replace_line(line: &mut String, new: &str) {
-    while !line.is_empty() {
-        console::erase(text::erase_char(line));
-    }
-    for c in new.chars() {
-        if text::type_char(line, c) {
-            console::put(c);
-        }
-    }
-}
-
-fn read_line(files: &mut Files) -> String {
-    let mut line = String::new();
-    // while browsing the history: the number of steps back
-    let mut back = 0;
-    loop {
-        match read_char(files) {
-            text::UP => {
-                if let Some(old) = recall(back + 1) {
-                    back += 1;
-                    replace_line(&mut line, &old);
-                }
-            }
-            text::DOWN => {
-                if back > 0 {
-                    back -= 1;
-                    replace_line(&mut line, &recall(back).unwrap_or_default());
-                }
-            }
-            '\r' | '\n' => break,
-            // Ctrl+C gives up the line
-            '\x03' => {
-                console::put('^');
-                console::put('C');
-                line.clear();
-                break;
-            }
-            '\x08' | '\x7F' => console::erase(text::erase_char(&mut line)),
-            c => {
-                if text::type_char(&mut line, c) {
-                    console::put(c);
-                }
-            }
-        }
-    }
-    console::put('\n');
-    remember(&line);
-    line
-}
+mod candidates;
+mod complete;
+pub mod deskterm;
+mod line;
+mod mux;
+mod vt;
+pub use candidates::{COMMANDS, UNLISTED};
+pub use line::{forget_history, prompt};
+pub use mux::{end_mine as end_mux, hook as mux_hook, in_pane as in_mux_pane};
+pub use vt::switch_console;
 
 fn memtest() -> bool {
     let before = mem::stats().0;
@@ -114,14 +42,21 @@ fn selftest() {
     results.extend(keymap::selftest());
     results.extend(settings::selftest());
     results.push(("login: store, rights, backoff", crate::session::selftest()));
-    results.push(("usb: report descriptor of a tablet", crate::usb::hid::selftest()));
+    results.push(("usb: report descriptor of a tablet, hostile hub descriptors", crate::usb::selftest()));
     results.push(("display: the file of the resolution", crate::resolution::selftest()));
     #[cfg(feature = "linux-drivers")]
     results.push(("drivers: matching of device names", crate::lx::selftest()));
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push(("web: redirects keep encryption", crate::web::selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
-    results.push(("luks: hostile headers", crate::luks::header::selftest()));
+    results
+        .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
+    results.push(("luks: hostile headers and luks2 json", crate::luks::selftest()));
+    results.push(("shell: tab completion table and words", complete::selftest()));
+    results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
+    results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
+    results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
+    results.push(("i18n texts in en and de, desktop themes", crate::i18n::selftest() && crate::gui::theme::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -331,9 +266,9 @@ fn ping(args: &str) {
     let mut answered = 0;
     for sequence in 1..=4 {
         match net::ping(ip, sequence) {
-            Ok(ticks) => {
+            Ok(us) => {
                 answered += 1;
-                println!("reply from {}: seq={sequence} time={} ms", net::ip_text(ip), ticks * 1000 / cpu::TIMER_HZ);
+                println!("reply from {}: seq={sequence} time={}.{:03} ms", net::ip_text(ip), us / 1000, us % 1000);
             }
             Err(e) => println!("seq={sequence}: {e}"),
         }
@@ -392,7 +327,8 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         shellcmd::run_script_command(path, &owned[1..], runtime, files);
         return;
     }
-    let foreground = !console::capturing();
+    // a desktop terminal collects its output too, but its keys reach the program (its own slot)
+    let foreground = !console::capturing() || console::in_terminal();
     if words.last() == Some(&"&") {
         let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
         match files.read(path) {
@@ -412,7 +348,7 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     }
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| serve_request(files, request);
-        let keys = foreground.then_some(input::Target::CONSOLE);
+        let keys = foreground.then_some(input::console_target());
         process::run(&file, &words, serve, keys)
     });
     match result {
@@ -425,7 +361,7 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     }
 }
 
-const HELP: &str = "help      this text
+const HELP: &str = "help      this text (keys: Up/Down history, Tab completes commands, files, volumes, settings; Tab twice lists)
 gui       graphical desktop (Ctrl+Alt+Q returns)
 clear     clear the screen
 echo ..   print text
@@ -438,6 +374,7 @@ schedbench  context switches and wake-ups per second
 top       live CPU load, memory, threads and programs (q ends, s sorts; top -n 1: one frame)
 date      local date and time; date -u, date +FORMAT, date -s \"YYYY-MM-DD HH:MM[:SS]\"
 uptime    time since boot
+cal       a month as a calendar in the language of the settings: cal [month [year]]
 backdoor  BACKDOOR: Boot Address, Core Kernel Data: Origin, Operating-system, Release (prints the version; a joke name)
 callccp   CCP: Core Count and Parallelism (prints the core count; a joke name)
 callyahu  YAHU: Yield And Halt Until (yields, sleeps to the next interrupt; a joke name)
@@ -453,7 +390,7 @@ reboot    restart the machine
 shutdown  power off
 secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
-irq       device interrupts per vector
+irq       device interrupts per vector and source (not claimed: the device had nothing)
 security  which CPU protections are on
 bench     bench [-n N] <command>: time a command; bench list | bench algos [filter]: micro benchmarks
 peek      peek <file> <offset> [length]: hex dump of a range
@@ -464,11 +401,14 @@ lspci     PCI devices
 display   screen driver and size; display modes, display mode <W>x<H> (virtio-gpu: at once)
 lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
+chvt <1-6>  switch to another text console (also Alt+F1..F6; Shift+PgUp scrolls back); tty lists them, who shows logins
+mux [attach|ls]  terminal multiplexer: panes and windows; Ctrl+B then % or \" split, arrows, x, z, c, n, p, d detach (docs/mux.md)
 lsblk     disks and partitions
-mount <v> [-w]  mount a volume (read-only unless -w), umount
+mount <v> [-w]  mount a volume (read-only unless -w; v: id, alias or name from lsblk), umount
+alias [<v> <name> | -d <name>]  names of your choice for volumes, kept by `settings save` (docs/volumes.md)
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
-unlock <v>  open a LUKS1 volume (read-only), lock forgets the keys
-mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
+unlock <v> [-w]  open a LUKS1 or LUKS2 volume (-w: mount it read-write), lock [<v>] forgets the keys
+mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe); fsck <v> checks a whole DerpFS volume
 net       network card and address
 ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page
@@ -492,7 +432,8 @@ cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
 find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>, reg <hive> [key]
 selftest  check checksum, compression and TLS crypto code
-user add|list|del <name>, passwd, login <name>, logout, whoami  the DerpOS login (off until the first account; docs/security.md)";
+user add|list|del <name>, passwd, login <name>, logout, whoami  the DerpOS login (off until the first account; docs/security.md)
+duress [set|off]  opt-in duress PIN and password: typed at any credential prompt they wipe the accounts, settings and keys";
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let expanded;
@@ -502,12 +443,18 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     } else {
         line
     };
-    execute_expanded(line, runtime, files)
+    execute_expanded(line, runtime, files);
+    // a wipe started inside the line (the desktop's login screen) is finished before the next prompt
+    crate::session::duress::finish(files);
 }
 
 /// The dispatcher for a line whose `$` variables are already replaced (scripts expand a line themselves).
 /// Every command, typed or from a script, goes through here.
 pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    // a duress wipe that is not finished yet comes first, and the line (of a script) does not run
+    if crate::session::duress::finish(files) {
+        return;
+    }
     let segments = crate::pipe::split_pipeline(line);
     if !crate::session::policy::allow_line(&segments) {
         return; // the DerpOS login: nothing of the line runs without the right (docs/security.md)
@@ -553,7 +500,7 @@ pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut 
         } else {
             let mut read = |name: &str| files.read(name).map(|d| console::text_from_bytes(&d));
             match crate::pipe::filter(command, args, &input, &mut read, &mut tee) {
-                Ok(text) => print!("{text}"),
+                Ok(text) => crate::highlight::out::print_filtered(command, args, &text, collect),
                 Err(e) => println!("{command}: {e}"),
             }
         }
@@ -587,8 +534,12 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     if shellcmd::run(command, args, runtime, files) {
         return;
     }
+    if vt::command(command, args) {
+        return;
+    }
     match command {
         "" => {}
+        "gui" if !vt::may_start_desktop() => {}
         "gui" => {
             gui::set_trace(args.trim() == "trace");
             gui::run(runtime, files)
@@ -622,7 +573,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "lsusb" => usb::list(),
         "input" => input::report(),
         "help" => println!("{HELP}"),
-        "clear" => console::CONSOLE.lock().clear(),
+        "clear" => console::clear(),
         "echo" => println!("{}", crate::pipe::words(args).join(" ")),
         "mem" => {
             let (free, total) = mem::stats();
@@ -773,7 +724,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     }
 }
 
-pub fn run(runtime: &efi::RuntimeServices) -> ! {
+pub fn run(runtime: &'static efi::RuntimeServices) -> ! {
+    deskterm::set_runtime(runtime); // `boot.ds` may start the desktop, whose terminals need it
     let mut files = Files::new();
     shellcmd::load_boot_settings();
     crate::autostart::load();
@@ -784,13 +736,5 @@ pub fn run(runtime: &efi::RuntimeServices) -> ! {
     if let Some(text) = crate::settings::read_boot_file("autorun.txt") {
         input::script::load(&text);
     }
-    loop {
-        console::set_color(LIGHT_GREEN, BLACK);
-        print!("derp> ");
-        console::set_color(LIGHT_GREY, BLACK);
-        let line = read_line(&mut files);
-        crate::testlog::flush(); // a command that hangs is then named in the log
-        execute(&line, runtime, &mut files);
-        crate::testlog::flush();
-    }
+    vt::interact(runtime, &mut files)
 }

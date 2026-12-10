@@ -40,6 +40,7 @@ pub(super) fn run_with(
     let own = process.own.clone();
     // from here until the thread has ended, only it touches `process`
     let pointer = &mut *process as *mut Process;
+    own.address.store(pointer as usize, Ordering::Relaxed);
     own.live.store(1, Ordering::Release);
     shared.table.lock().push((process.id, own.clone()));
     if let Some(target) = keys {

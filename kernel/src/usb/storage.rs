@@ -10,9 +10,24 @@ use crate::sync::Mutex;
 use crate::task;
 use crate::{block, println};
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 const BOUNCE: usize = 65536;
+
+/// The disks that are plugged in, by controller and device entry: what `unplugged` reaches when one is pulled out.
+static PLUGGED: crate::sync::Lock<Vec<(usize, usize, Arc<Shared>)>> = crate::sync::Lock::new(Vec::new());
+
+/// The device was pulled out: whoever holds data of its disk (cache, mounted volume) sees a new medium number.
+pub fn unplugged(controller: usize, device: usize) {
+    PLUGGED.lock().retain(|(c, d, shared)| {
+        let gone = (*c, *d) == (controller, device);
+        if gone {
+            shared.epoch.fetch_add(1, Ordering::SeqCst);
+        }
+        !gone
+    });
+}
 
 /// What the disk and its driver state both look at: the size of the medium in the drive and how often it changed.
 struct Shared {
@@ -271,8 +286,10 @@ impl BlockDevice for Disk {
     fn sector_count(&self) -> u64 {
         self.shared.sectors.load(Ordering::SeqCst)
     }
+    /// Every USB disk has a number that changes when it is pulled out (a stick has no medium to change, but it can
+    /// go): a volume mounted from it is then dropped at once instead of failing at every access.
     fn medium(&self) -> Option<u32> {
-        self.removable.then(|| self.shared.epoch.load(Ordering::SeqCst))
+        Some(self.shared.epoch.load(Ordering::SeqCst))
     }
     fn poll_medium(&self) {
         if !self.removable {
@@ -424,6 +441,7 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
     shared.block.store(block as usize, Ordering::SeqCst);
     shared.sectors.store(sectors, Ordering::SeqCst);
     let removable = s.removable;
+    PLUGGED.lock().push((controller, device, shared.clone()));
     c.devices[device].drivers.push("usb-storage");
     println!("usb-storage: {} MiB, {block} byte blocks", sectors * block as u64 >> 20);
     Some(Disk { stick: Mutex::new(s), shared, removable })

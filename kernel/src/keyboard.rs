@@ -97,6 +97,42 @@ pub fn byte(byte: u8) {
     crate::input::ps2::feed(byte, c, mods);
 }
 
+/// Sends one byte to the keyboard and waits for its ACK; other bytes that arrive meanwhile go where they belong.
+/// Only inside `input::exclusive` (nobody else reads the port then).
+fn send(value: u8) -> bool {
+    let free = crate::cpu::Deadline::after_ms(100);
+    while inb(0x64) & 2 != 0 {
+        if free.expired() {
+            return false;
+        }
+        core::hint::spin_loop();
+    }
+    crate::cpu::outb(0x60, value);
+    let end = crate::cpu::Deadline::after_ms(100);
+    while !end.expired() {
+        let status = inb(0x64);
+        if status & 1 == 0 {
+            core::hint::spin_loop();
+            continue;
+        }
+        let data = inb(0x60);
+        match (status & 0x20 != 0, data) {
+            (true, _) => crate::gui::mouse::ps2_byte(data),
+            (false, 0xFA) => return true,
+            (false, 0xFE) => return false, // resend: the keyboard did not take it
+            (false, _) => byte(data),
+        }
+    }
+    false
+}
+
+/// Sets the keyboard's own key repeat (command 0xF3, `input::repeat::ps2_byte`). Nothing without a controller.
+pub fn typematic(value: u8) {
+    if inb(0x64) != 0xFF && send(0xF3) {
+        send(value);
+    }
+}
+
 /// Lets the controller raise its two interrupts (bit 0: keyboard, bit 1: mouse). False without a controller.
 pub fn enable_interrupts() -> bool {
     crate::gui::mouse::configure(|config| config | 0x03)
