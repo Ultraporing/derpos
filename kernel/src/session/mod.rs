@@ -77,11 +77,11 @@ static STATE: Lock<State> = Lock::new(State {
 impl State {
     /// Who is logged in on the caller's console.
     fn user(&self) -> &Option<String> {
-        &self.users[(crate::task::console() as usize).min(CONSOLES - 1)]
+        &self.users[(crate::console::home(crate::task::console()) as usize).min(CONSOLES - 1)]
     }
 
     fn user_mut(&mut self) -> &mut Option<String> {
-        &mut self.users[(crate::task::console() as usize).min(CONSOLES - 1)]
+        &mut self.users[(crate::console::home(crate::task::console()) as usize).min(CONSOLES - 1)]
     }
 }
 

@@ -233,8 +233,15 @@ pub fn end_all_jobs() {
     end_jobs(|_| true);
 }
 
-/// Ends the programs started on the caller's console (on logout: they belong to its session).
+/// Ends the programs started on the caller's console and on its mux panes (on logout: they belong to its session).
 pub fn end_console_jobs() {
+    let vt = task::console();
+    let home = crate::console::home(vt);
+    end_jobs(|job| crate::console::home(job.console) == home);
+}
+
+/// Ends the programs started on the caller's own screen only (a mux pane that closes).
+pub fn end_screen_jobs() {
     let vt = task::console();
     end_jobs(|job| job.console == vt);
 }

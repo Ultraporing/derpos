@@ -1,22 +1,27 @@
 //! Shell variables: `set NAME=value`, `$NAME` expansion, `$?` and `$#`.
 
-use crate::console::CONSOLES;
+use crate::console::SLOTS;
 use crate::{println, script};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The variables of every console: each shell has its own.
-static VARIABLES: crate::sync::Lock<[Vec<(String, String)>; CONSOLES]> =
-    crate::sync::Lock::new([const { Vec::new() }; CONSOLES]);
+static VARIABLES: crate::sync::Lock<[Vec<(String, String)>; SLOTS]> =
+    crate::sync::Lock::new([const { Vec::new() }; SLOTS]);
 
 /// The variables of the caller's console.
-fn mine(all: &mut [Vec<(String, String)>; CONSOLES]) -> &mut Vec<(String, String)> {
-    &mut all[(crate::task::console() as usize).min(CONSOLES - 1)]
+fn mine(all: &mut [Vec<(String, String)>; SLOTS]) -> &mut Vec<(String, String)> {
+    &mut all[(crate::task::console() as usize).min(SLOTS - 1)]
 }
 
 /// Forgets the variables of every console (the duress wipe).
 pub fn forget_all() {
     VARIABLES.lock().iter_mut().for_each(Vec::clear);
+}
+
+/// Forgets the variables of the caller's screen (a mux pane that starts on a slot used before).
+pub fn forget_mine() {
+    mine(&mut VARIABLES.lock()).clear();
 }
 
 pub fn variable_get(name: &str) -> Option<String> {

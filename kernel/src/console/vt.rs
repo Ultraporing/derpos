@@ -12,12 +12,23 @@ use core::mem::swap;
 
 /// Text consoles there can be (Alt+F1 to Alt+F6).
 pub const CONSOLES: usize = 6;
+/// Panes of the terminal multiplexer (`mux`, docs/mux.md): screens of their own after the consoles.
+pub const PANES: usize = 12;
+/// Consoles and panes: every one has its own screen, keys, shell, history and variables.
+pub const SLOTS: usize = CONSOLES + PANES;
 /// Lines of a console that scrolled off the top and can be scrolled back to (Shift+PgUp).
 const KEEP_LINES: usize = 500;
 
 /// What a console has of its own while another one is on the screen.
 pub(super) struct Vt {
-    shadow: Vec<u32>,
+    /// A pane: the size of its picture in pixels, (0, 0) for a console.
+    pub(super) size: (usize, usize),
+    /// A pane: where its picture sits in the picture of its console's mux screen (None: not shown there).
+    pub(super) place: Option<(usize, usize)>,
+    /// A console with a mux attached: the picture of its panes, shown instead of its own.
+    pub(super) board: Option<Vec<u32>>,
+    pane_view: usize,
+    pub(super) shadow: Vec<u32>,
     cx: usize,
     cy: usize,
     row_end: [u16; MAX_ROWS],
@@ -32,7 +43,7 @@ pub(super) struct Vt {
 }
 
 impl Console {
-    fn exchange(&mut self, vt: &mut Vt) {
+    pub(super) fn exchange(&mut self, vt: &mut Vt) {
         swap(&mut self.shadow, &mut vt.shadow);
         swap(&mut self.cx, &mut vt.cx);
         swap(&mut self.cy, &mut vt.cy);
@@ -45,11 +56,17 @@ impl Console {
         swap(&mut self.last_tag, &mut vt.last_tag);
         swap(&mut self.text, &mut vt.text);
         swap(&mut self.back, &mut vt.back);
+        swap(&mut self.board, &mut vt.board);
+        swap(&mut self.pane_view, &mut vt.pane_view);
     }
 
     /// An empty screen for a console that starts now.
-    fn fresh(&self) -> Vt {
+    pub(super) fn fresh(&self) -> Vt {
         Vt {
+            size: (0, 0),
+            place: None,
+            board: None,
+            pane_view: 0,
             shadow: Vec::new(),
             cx: 0,
             cy: 0,
@@ -85,6 +102,9 @@ impl Console {
     /// state swapped in, with drawing going to its picture only.
     pub(super) fn on<R>(&mut self, vt: u8, job: impl FnOnce(&mut Console) -> R) -> R {
         let at = vt as usize;
+        if (CONSOLES..SLOTS).contains(&at) && !self.offscreen() {
+            return self.on_pane(vt, job);
+        }
         if vt == self.shown || at >= CONSOLES || self.offscreen() {
             return job(self);
         }
@@ -123,8 +143,13 @@ impl Console {
     /// Another orientation or zoom for every console: the one on the screen and the waiting ones.
     pub(super) fn lay_out_all(&mut self, mode: screen::Mode, old_pitch: usize) {
         let old = (self.width, self.height);
+        let attached = self.board.take().is_some(); // the mux draws its screen again for the new size
         self.lay_out(mode, old_pitch);
         let new = (self.width, self.height);
+        if attached {
+            self.board = Some(alloc::vec![self.pixel(BLACK); self.pitch() * self.height]);
+            self.show(self.height);
+        }
         for at in 0..CONSOLES {
             let Some(mut vt) = self.vts[at].take() else { continue };
             self.exchange(&mut vt);
@@ -132,10 +157,14 @@ impl Console {
             (self.width, self.height) = old;
             self.lay_out(self.mode, old_pitch);
             (self.width, self.height) = new;
+            if self.board.is_some() {
+                self.board = Some(alloc::vec![self.pixel(BLACK); self.pitch() * self.height]);
+            }
             self.drawing = self.shown;
             self.exchange(&mut vt);
             self.vts[at] = Some(vt);
         }
+        super::pane::moved();
     }
 
     /// The pixels of the waiting consoles are kept in the order of the screen: another screen may want the other.
@@ -183,16 +212,25 @@ impl Console {
         if self.shadow.is_empty() || self.fb.is_null() || self.capture.is_some() || self.offscreen() {
             return;
         }
+        if self.board.is_some() {
+            return; // a mux is attached: Shift+PgUp scrolls its pane (pane::scroll)
+        }
         let view = (self.view as isize).saturating_add(lines).clamp(0, self.back.len() as isize) as usize;
         if view == self.view {
             return;
         }
         self.view = view;
+        self.show_back(view);
+    }
+
+    /// Shows the screen `view` lines back in the scrollback (0: the live screen).
+    pub(super) fn show_back(&mut self, view: usize) {
         if view == 0 {
             self.show(self.height);
             return;
         }
         let (rows, line) = (self.height / 16, 16 * self.pitch());
+        let view = view.min(self.back.len());
         let old_lines = view.min(rows);
         let live_rows = rows - old_lines;
         let mut picture = alloc::vec![self.pixel(BLACK); self.shadow.len()];
@@ -221,6 +259,10 @@ impl Console {
 
     /// New output on the screen while it is scrolled back: the live screen comes back first.
     pub(super) fn end_view(&mut self) {
+        if self.pane && self.pane_view > 0 {
+            self.pane_view = 0;
+            self.show(self.height);
+        }
         if self.view > 0 && !self.offscreen() {
             self.view = 0;
             self.show(self.height);
