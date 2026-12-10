@@ -157,6 +157,17 @@ pub fn g_system(r: &mut R) {
         );
     }
 
+    // the explorer names it and offers no Eject (a fresh disk: no account, but a settings file)
+    let gui_img = r.work.join("sysgui.img");
+    let _ = fs::remove_file(&gui_img);
+    r.tool_ok("sysdisk", &[s_(&gui_img), s_(&efi), format!("{}=/derpos.conf", s_(&conf))]);
+    let (ok, _) = r.gui(
+        "system-gui",
+        Some(&gui_img),
+        &["--boot-disk", "type:gui trace", "wait:2", "expect:d0p2=DSystem (boot, no eject)"],
+    );
+    r.check("system: the explorer shows DSystem without Eject", ok);
+
     // 4. hostile DerpFS volumes on other disks: fsck and mount refuse or work, the kernel stays up
     let mut disks = Vec::new();
     let mut steps = Vec::new();

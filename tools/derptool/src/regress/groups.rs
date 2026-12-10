@@ -970,6 +970,7 @@ pub const GROUPS: &[Group] = &[
             "system: settings and accounts on DSystem survive a restart",
             "system: a damaged DSystem (superblocks) leaves the system read-only and closed, with a message",
             "system: a damaged DSystem (root node) leaves the system read-only and closed, with a message",
+            "system: the explorer shows DSystem without Eject",
             "system: corrupted DerpFS volumes are refused or read without bringing the kernel down",
         ],
         run: g_system,
