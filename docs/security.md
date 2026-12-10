@@ -166,7 +166,7 @@ Out of scope for now: physical attacks, side channels between processes on one C
     let go and every unlocked LUKS volume forgotten (its AES-XTS key schedules are zeroed when dropped);
     `derpos.users` and `derpos.conf` on the boot volume are overwritten with zeros in place and removed; the
     settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
-    its windows. The answer at the prompt is the one for "there is no account": the system then looks like one on
+    its windows. The answer at the prompt is the one for "there is no account" (at `unlock`: "wrong passphrase"): the system then looks like one on
     which no account was ever made (open, like a fresh start).
   - *Never touched*: no disk is written raw or formatted, no volume other than DerpOS's own boot volume is
     written, and there only `derpos.users` and `derpos.conf`. User files, foreign volumes and the encrypted

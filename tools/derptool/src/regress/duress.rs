@@ -152,7 +152,7 @@ pub fn g_duress(r: &mut R) {
         "duress: the duress PIN at the unlock prompt wipes: accounts, programs and derpos.users gone, LUKS locked",
         o[unlocked].contains("unlocked d2p1")
             && o[unlocked].contains("unlocked LUKS")
-            && o[wipe].contains("there is no account")
+            && o[wipe].contains("wrong passphrase")
             && o[who].contains("no login")
             && !o[users].contains("alice")
             && o[blk].contains("LUKS")
