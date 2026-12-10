@@ -53,6 +53,8 @@ pub struct Doorbells {
     pub stride: usize,
     /// completions raise an interrupt (wake key `base`), so a long wait sleeps instead of spinning
     pub msi: bool,
+    /// the PCI function, to switch off bus mastering when the controller is given up
+    pub function: crate::pci::Function,
 }
 
 impl Doorbells {
@@ -141,6 +143,9 @@ fn give_up(bells: Doorbells, dead: &mut bool, message: &str) -> Result<()> {
     while unsafe { ((bells.base + 0x1C) as *const u32).read_volatile() } & 1 != 0 && !end.expired() {
         core::hint::spin_loop();
     }
+    // no more DMA even if the controller ignored the reset (only the command half; the status half is write-1-clear)
+    let command = bells.function.read(0x04) & 0xFFFF;
+    bells.function.write(0x04, command & !0x4);
     println!("{message}");
     Err("I/O error")
 }
