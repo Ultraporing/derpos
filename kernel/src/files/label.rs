@@ -97,7 +97,8 @@ pub fn probe(v: &Volume) -> Found {
     if let Some(s) = sectors(v, 2, 1).filter(|s| s[0x38..0x3A] == [0x53, 0xEF]) {
         return Found { label: Some(utf8(&s[0x78..0x88])), serial: Some(format!("ext-{}", hex(&s[0x68..0x78]))) };
     }
-    if let Some(s) = sectors(v, 64, 1).filter(|s| &s[1..6] == b"CD001" && s[0] == 1) {
+    // the whole 2048-byte descriptor: the creation time is at byte 813
+    if let Some(s) = sectors(v, 64, 4).filter(|s| &s[1..6] == b"CD001" && s[0] == 1) {
         // no serial: the creation time is the closest thing
         let label = ascii(&s[40..72]);
         return Found { label: Some(label), serial: Some(format!("iso-{}", ascii(&s[813..829]))) };
