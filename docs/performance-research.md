@@ -178,6 +178,44 @@ the cache. With commands capped at 4 KiB (a test build, so that every request be
 the data checks of `fs-nvme` pass and 64 KiB / 1 MiB reads reach 458 / 453 MB/s, half of the old single 64 KiB command:
 queueing helps, but fewer and larger commands help more.
 
+### Read-ahead, batched requests, AHCI queueing (2026-12-10, #67, `bench-controllers`, QEMU TCG on Windows)
+
+What changed: the block cache follows one sequential stream per disk and reads the lines after a sequential miss in
+the same request (window 64 KiB, doubling up to 1 MiB, back to one line on a random miss, dropped on a medium change);
+`BlockDevice::read_many` takes several reads at once (NVMe: the commands of all requests behind one doorbell, 8 at a
+time; AHCI: up to 8 command slots, reads as READ FPDMA QUEUED when CAP.SNCQ and IDENTIFY word 76 say so; USB and the
+rest: one after the other); FAT32 `read_file` and `read_at` send all runs of a file as one batch, and follow the
+cluster chain with the FAT sector kept (it was read again for every cluster) and from the last position of a
+read in pieces (it walked from the first cluster every time). AHCI now moves data straight to and from heap buffers
+(one PRDT entry, commands up to 1 MiB) instead of through a 64 KiB bounce buffer.
+
+`bench disk d0 32` (twice the cache, so every pass misses) and `bench disk read big.bin` (a contiguous 32 MiB file on
+the FAT32 test disk, 512-byte clusters), MB/s (random: IOPS). "Before" is the old block layer and drivers with the
+walk fix already in; one run each, so a few percent are noise:
+
+| | NVMe before | NVMe after | AHCI before | AHCI after | USB before | USB after |
+|---|---|---|---|---|---|---|
+| raw seq 64 KiB | 1070 | 1077 | 1387 | 1985 | 1098 | 1148 |
+| raw seq 1 MiB | 2078 | 2033 | 1381 | 9027 | 1116 | 1117 |
+| raw random 4 KiB | 27590 | 26370-26688 | 34838 | 33178-35368 | 26588 | 26589-26605 |
+| raw random 4 KiB, 16 per batch | - | 80801-85092 | - | 102301-103156 | - | 26157-26274 |
+| cached seq 4 KiB | 446 | 663 | 514 | 857 | 433 | 473 |
+| cached random 4 KiB | 20250 | 16657-19902 | 23573 | 22928-27146 | 19224 | 16804-18797 |
+| file read whole | 139 | 906 | 148 | 2295 | 140 | 767 |
+| file read in 4 KiB pieces | 97 | 111 | 103 | 106 | 97 | 109 |
+| file read in 64 KiB pieces | 235 | 624 | 254 | 796 | 238 | 645 |
+| file read in 1 MiB pieces | 313 | 1356 | 294 | 2932 | 278 | 927 |
+
+Cache lines in the `bench disk` run: 5540 misses before, 2572 misses plus 3053 lines read ahead after. Random 4 KiB
+reads with 16 in flight reach 3x the single ones on NVMe and AHCI; USB has no queue (one command at a time) and stays
+where it was. The first "after" run lost 10-20 % on cached random 4 KiB: every single line was copied once more out
+of the read buffer; now a single line keeps the buffer it was read into and the second run is back at the old figures
+(the remaining spread is the same as between earlier runs). The big gains of the file reads come mostly from
+FAT32 itself (with 512-byte clusters the chain was the cost, not the disk) and from the batch going to the driver as
+a few large commands; reads in 4 KiB pieces are bound by the work per call (path lookup, chain step), not by the
+disk. QEMU's AHCI turns one 1 MiB command into one host read, hence the 9 GB/s (TCG memory, not a disk speed).
+Not measured: real hardware, fragmented files (the test file is contiguous), ext4 and DerpFS (they still read block by block through the cache; read-ahead helps them, batches not).
+
 ### Desktop frames: firmware framebuffer and virtio-gpu (2026-12-10, `display` after the same desktop steps)
 
 The render thread times each frame that changed something (comparing and copying the changed spans, rep movsd) and,
