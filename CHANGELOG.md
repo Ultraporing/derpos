@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.16.0
 - Desktop: one shared scroll bar widget (`gui/widgets/scrollbar.rs`) replaces the two arrow buttons in the terminal, file explorer (list and places), text editor and the settings lists: dark track, small arrow button at each end, lighter thumb sized to the visible part (minimum size), dragging the thumb, a click on the track pages up or down, hidden when everything fits. The mouse wheel scrolls the window under the pointer (3 rows a notch), also in the editor and the settings lists. PS/2 mice now switch on the wheel (IntelliMouse handshake). `derptool drive` got the step `wheel:<n>`; new regression group `gui-scrollbar` (#63).
 - Desktop explorer: right-click context menu (Run/Open, Edit, Rename, Delete with confirmation, Properties; New file, New folder on empty space), changing entries greyed on read-only volumes with a confirmed "Remount read-write..." (#58).
 - Text mode: `edit <file>` (nano-like editor: cursor keys, Ctrl+S/O/W/G/X, 1 MiB limit, read-only volumes never written, non-text files view only), `less` and `more` (pager, also at the end of a pipe); not usable in desktop terminals, see `docs/edit.md` (#60).
