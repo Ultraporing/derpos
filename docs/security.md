@@ -241,13 +241,41 @@ to the program; that is planned, and it must default to what the guest configure
 - User pointers only through the checked copy functions.
 - A new feature is off or read-only until it has a test; a short threat note goes into the commit message.
 
-## Encrypted volumes (LUKS1)
+## Encrypted volumes (LUKS1 and LUKS2)
 
 `unlock d0p1` asks for the passphrase on the text console (not echoed) and shows the volume decrypted; `mount` then
-works as usual. Read-only. Only LUKS1 with aes-xts-plain64 and sha256 (LUKS2, the default of today's `cryptsetup`,
-needs Argon2id and is not supported yet). The header is treated as hostile: sizes, offsets, stripe and iteration
-counts are checked before use. `lock` and `logout` forget the keys of that shell; passphrase and derived keys are
-overwritten after use. The keys of an unlocked volume stay in memory while it is unlocked.
+works as usual. Read-only. LUKS1 with aes-xts-plain64 and sha256, and LUKS2 as `cryptsetup luksFormat --type luks2`
+writes it (the default of today's `cryptsetup`): one data segment with aes-xts-plain64 and 512 to 4096-byte
+sectors, key slots with argon2id, argon2i or pbkdf2-sha256, the anti-forensic split with sha256 and a pbkdf2-sha256
+digest. `lock` and `logout` forget the keys of that shell; passphrase, derived keys, the Argon2 memory and the merged
+key material are overwritten after use (also after a wrong passphrase). The keys of an unlocked volume stay in memory
+while it is unlocked; the duress wipe forgets them like LUKS1 keys.
+
+The header is treated as hostile (`kernel/src/luks/`):
+
+- LUKS1: sizes, offsets, stripe and iteration counts are checked before use.
+- LUKS2 binary header: both copies are read; a copy counts only if its magic, version, size (16 KiB to 4 MiB), own
+  offset, checksum algorithm (sha256) and SHA-256 over binary part and JSON are right. The newer valid copy is used,
+  so a damaged primary still opens through the secondary copy; both damaged is refused.
+- LUKS2 JSON: an own strict parser (`json.rs`), bounded in nesting (12), values (4096) and members (256); whole
+  numbers only, printable ASCII strings, no `\u`, no repeated keys, only NUL bytes after the object; 64-bit values
+  as decimal strings with checked arithmetic, salts and digests in canonical base64. Unknown fields are refused.
+- Refused, after the CVE records of this area: any cipher other than aes-xts-plain64, above all `cipher_null`
+  (CVE-2025-59054, CVE-2025-58356: a crafted volume that only looks encrypted); integrity segments, more than one
+  segment, a non-zero `iv_tweak`, mandatory requirements and `reencrypt` slots (CVE-2021-4122: a crafted header
+  started a re-encryption recovery that removed the encryption); offsets and sizes whose sums overflow or leave the
+  key slot area or the volume (CVE-2020-14382: an overflow in the segment checks of cryptsetup). DerpOS never writes
+  to the header.
+- KDF limits: pbkdf2 at most 20 million iterations, Argon2 at most 1000 passes, 64 lanes and 4 GiB. Argon2 memory
+  comes from the header, so a slot that needs more than half of the free memory is not tried: `unlock` says how many
+  MiB it needs and how many can be spared, instead of running out of memory. The block count is checked against
+  overflow before the allocation (the 2026 Argon2 CVEs of pymonocypher were a block count times 1024 that wrapped)
+  and the allocation fails cleanly.
+- Argon2 (RFC 9106) and BLAKE2b (RFC 7693) are checked with the RFC vectors in `selftest`; the lanes run one after
+  the other (same result as parallel). SHA-256 and AES use SHA-NI and AES-NI when the CPU has them; Argon2's
+  compression has no vector version yet.
+- Tests: the regress group `luks2` opens containers made by the real `cryptsetup` 2.8.8 (`tools/fixtures`, the
+  commands are in `tools/derptool/src/regress/luks2.rs`) and variants of them with damaged or hostile headers.
 
 ## USB devices (hostile input)
 
