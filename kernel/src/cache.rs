@@ -136,8 +136,12 @@ impl Cached {
         }
         state.window = if sequential { (state.window * 2).min(MAX_WINDOW) } else { MIN_WINDOW };
         AHEAD.fetch_add(count - 1, Ordering::Relaxed);
-        for (i, line) in data.chunks(LINE).enumerate() {
-            state.insert(number + i as u64, line.into());
+        if count == 1 {
+            state.insert(number, data.into_boxed_slice()); // no copy for the common single line
+        } else {
+            for (i, line) in data.chunks(LINE).enumerate() {
+                state.insert(number + i as u64, line.into());
+            }
         }
         state.touch(number); // the line asked for is the most recent, whatever the read-ahead pushed out
         Ok(())

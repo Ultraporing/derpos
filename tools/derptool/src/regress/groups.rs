@@ -242,7 +242,10 @@ pub const GROUPS: &[Group] = &[
         needs: 0,
         heavy: true,
         weight: 15,
-        checks: &["bench-controllers: bench disk on NVMe, AHCI and USB"],
+        checks: &[
+            "bench-controllers: bench disk on NVMe, AHCI and USB",
+            "bench-controllers: a 32 MiB file reads back unchanged on each controller",
+        ],
         run: g_bench_controllers,
     },
     Group {
