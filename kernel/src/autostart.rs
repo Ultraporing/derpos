@@ -1,7 +1,8 @@
 //! Autostart scripts (docs/autostart.md): `boot.ds` runs after the start before the first prompt, `terminal.ds`
 //! whenever a terminal opens (the text console and every desktop terminal window), `gui.ds` when the desktop
-//! starts. They are read once from the root of the boot partition, next to `derpos.conf`, and never from a user
-//! volume. A script runs like a typed `ds` line: every command goes through the session's gate, a failure is
+//! starts. They are read once from the root of the volume with `derpos.conf` (DSystem or the boot partition), and
+//! never from a user volume.
+//! A script runs like a typed `ds` line: every command goes through the session's gate, a failure is
 //! reported and the start goes on, the step limit (`Autostart.Limit`) and Ctrl+C stop it, `Autostart.Enabled = no`
 //! skips all of them, and a script cannot start autostart again.
 

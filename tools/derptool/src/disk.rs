@@ -8,6 +8,7 @@ mod mkderpfs;
 mod mkdisk;
 mod mkext4;
 mod roots;
+mod system;
 mod unicat;
 mod unifont;
 
@@ -15,6 +16,7 @@ pub fn run(tool: &str, args: &[String]) -> i32 {
     let r = match tool {
         "mkdisk" => mkdisk::run(args),
         "bootstick" => bootstick::run(args),
+        "sysdisk" => system::run(args),
         "mkext4" => mkext4::run(args),
         "mkderpfs" => mkderpfs::run(args),
         "mk4k" => mk4k::run(args),

@@ -4,6 +4,10 @@
 //! An existing store is changed in place (the same clusters are overwritten), not written anew: a new copy would
 //! leave the old one, with its hashes, in the freed clusters, where a duress wipe could not find it. The price: a
 //! power cut during the write leaves a damaged store, which keeps the system locked (fail closed).
+//!
+//! On the system volume DSystem (DerpFS, copy-on-write, #62) nothing is changed in place: every write is one
+//! transaction, so a power cut leaves the old or the new store, never a damaged one. The price there: older copies
+//! stay in freed blocks until they are used again, where a duress wipe cannot reach them (docs/security.md).
 
 use super::store::{self, Store};
 use crate::fs::FileSystem;
@@ -26,6 +30,10 @@ fn path() -> String {
 
 /// Reads the store (read only). Call it while the shell has no volume mounted.
 pub fn load() -> Loaded {
+    // fail closed: damaging the system volume must not turn the login off
+    if crate::settings::system::damaged() {
+        return Loaded::Damaged("the system volume DSystem is damaged");
+    }
     let Ok((mut fs, _)) = boot_volume(false) else { return Loaded::Missing };
     let path = path();
     match fs.stat(&path) {
@@ -66,6 +74,7 @@ pub fn save(store: &Store) -> Result<(), String> {
     let cannot = |why: &str| {
         format!("the boot volume cannot be written ({why}), so the account would be lost at the next start")
     };
+    let _turn = crate::settings::boot::writing().map_err(|e| cannot(e))?;
     let (mut fs, _) = boot_volume(true).map_err(|e| cannot(e))?;
     write_in_place(fs.as_mut(), &path(), text.as_bytes()).map_err(|e| cannot(e))?;
     fs.sync().map_err(|e| cannot(e))?;
@@ -81,6 +90,7 @@ pub fn save(store: &Store) -> Result<(), String> {
 /// Overwrites a file of the boot volume's root with zeros in place, then removes it. Only DerpOS's own files are
 /// given here; nothing else of any disk is touched. True if the file is gone (or was never there).
 pub fn scrub(name: &str) -> bool {
+    let Ok(_turn) = crate::settings::boot::writing() else { return false };
     let Ok((mut fs, _)) = boot_volume(true) else { return false };
     let path = format!("/{name}");
     let Ok(entry) = fs.stat(&path) else { return true };

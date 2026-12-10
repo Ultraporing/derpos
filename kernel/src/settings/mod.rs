@@ -8,8 +8,10 @@ pub mod keys;
 mod regions;
 mod selftest;
 pub mod store;
+pub mod system;
 pub mod volumes;
 
+#[allow(unused_imports)] // write_boot_file: `drivers update` in builds with the driver layer
 pub use boot::{
     boot_partition, load_boot_volume, location, needs_first_setup, read_boot_file, save_boot_volume, write_boot_file,
 };

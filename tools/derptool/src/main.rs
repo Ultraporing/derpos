@@ -26,8 +26,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
         Some("drive") => driver::run(&args[1..]),
-        Some("mkdisk") | Some("bootstick") | Some("mkext4") | Some("mkderpfs") | Some("mk4k") | Some("make-roots")
-        | Some("mkunifont") => disk::run(&args[0], &args[1..]),
+        Some("mkdisk") | Some("bootstick") | Some("sysdisk") | Some("mkext4") | Some("mkderpfs") | Some("mk4k")
+        | Some("make-roots") | Some("mkunifont") => disk::run(&args[0], &args[1..]),
         Some("ntfs-check") | Some("sign-efi") | Some("sbtest") | Some("varstore") => check::run(&args[0], &args[1..]),
         Some("doom") => {
             let out = args.get(1).map_or("user-doom/target/DOOM.EXE", String::as_str);
@@ -53,7 +53,7 @@ fn main() {
         Some("drivers") => drivers::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|drivers> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|drivers> [args]"
             );
             2
         }

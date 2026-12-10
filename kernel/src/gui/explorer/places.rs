@@ -51,7 +51,14 @@ impl Places {
                 let shown: Vec<String> = self
                     .list
                     .iter()
-                    .map(|p| format!("{}={}{}", p.name, p.title, if p.ident.boot { " (boot, no eject)" } else { "" }))
+                    .map(|p| {
+                        format!(
+                            "{}={}{}",
+                            p.name,
+                            p.title,
+                            if p.ident.holds_system() { " (boot, no eject)" } else { "" }
+                        )
+                    })
                     .collect();
                 crate::gui::trace::line(&format!("gui: places {}", shown.join(", ")));
             }
@@ -132,7 +139,7 @@ impl Places {
         for n in top..(top + Self::visible(side)).min(self.list.len()) {
             let shown = n - top;
             // the volume the system started from has no Eject
-            let ejectable = mounted == Some(self.list[n].name.as_str()) && !self.list[n].ident.boot;
+            let ejectable = mounted == Some(self.list[n].name.as_str()) && !self.list[n].ident.holds_system();
             if ejectable && Self::eject(rows, shown).contains(x, y) {
                 return Some(Hit::Eject(n));
             }
@@ -174,7 +181,7 @@ impl Places {
                 },
             );
             let ink = if locked { 0x909090 } else { BLACK };
-            let ejectable = is_mounted && !place.ident.boot;
+            let ejectable = is_mounted && !place.ident.holds_system();
             let head = format!("{} {}", place.title, place.fs);
             let cols = if ejectable { (r.w - 60) / 8 } else { (r.w - 12) / 8 };
             canvas.label(r.x + 6, r.y + 2, &head, cols, ink);

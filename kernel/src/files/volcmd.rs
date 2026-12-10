@@ -75,6 +75,11 @@ impl Files {
             return Ok(());
         };
         let name = format!("d{}p{}", volume.disk, volume.number);
+        if self.find_volume(&name).ok().and_then(|at| self.idents().get(at)).is_some_and(|i| i.holds_system()) {
+            println!("refusing: {name} holds the system (boot partition or DSystem); formatting it would lose it");
+            crate::script::fail();
+            return Ok(());
+        }
         let force = flag == "--force";
         if self.mounted.is_some() {
             self.unmount()?;
@@ -97,6 +102,36 @@ impl Files {
         println!("erasing {name} and creating DerpFS...");
         derpfs::format(&volume)?;
         println!("done. mount {name} -w");
+        Ok(())
+    }
+
+    /// `fsck <volume>`: checks a whole DerpFS volume read-only (derpfs/check.rs). It must not be mounted anywhere,
+    /// so that nothing changes it during the walk.
+    pub(super) fn fsck(&mut self, mut args: &str) -> Result<()> {
+        let name = word(&mut args);
+        let Some(volume) = self.find_volume(name).ok().map(|at| self.volumes[at].clone()) else {
+            println!("usage: fsck <DerpFS volume from lsblk>");
+            crate::script::fail();
+            return Ok(());
+        };
+        let id = format!("d{}p{}", volume.disk, volume.number);
+        if super::volume_in_use(&id) {
+            return Err("mounted: unmount it first (on every console)");
+        }
+        match derpfs::check(&volume) {
+            Ok(Some(c)) => println!(
+                "{id}: DerpFS clean, label {:?}, {} tree nodes, {} blocks in use, {} leaked",
+                c.label, c.nodes, c.blocks, c.leaked
+            ),
+            Ok(None) => {
+                println!("{id}: not DerpFS");
+                crate::script::fail();
+            }
+            Err(e) => {
+                println!("{id}: {e}");
+                crate::script::fail();
+            }
+        }
         Ok(())
     }
 
@@ -126,6 +161,9 @@ impl Files {
                 }
                 if ident.boot {
                     name += "  [started from here]";
+                }
+                if ident.system {
+                    name += "  [system volume]";
                 }
                 let what = v.identify().map(|w| format!("  [{w}]")).unwrap_or_default();
                 println!("  {}  {} MiB  {}  {name}{what}", ident.id, v.sectors / 2048, v.kind);

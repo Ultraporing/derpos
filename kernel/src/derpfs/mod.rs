@@ -16,6 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 mod blocks;
+mod check;
 mod fs_impl;
 mod io;
 mod layout;
@@ -26,6 +27,7 @@ mod objects;
 mod tree;
 mod txn;
 
+pub use check::{check, label};
 use layout::*;
 use mount::super_valid;
 pub use mount::{format, mount};

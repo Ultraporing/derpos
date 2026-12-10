@@ -1,6 +1,6 @@
 # Autostart scripts
 
-Three DerpScript files in the root of the boot partition (the EFI system partition, next to `derpos.conf`) run
+Three DerpScript files in the root of the system volume DSystem, or of the boot partition on installs without one (next to `derpos.conf`, see install.md), run
 by themselves (issue #53):
 
 | File | Runs |
