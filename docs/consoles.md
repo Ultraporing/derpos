@@ -4,7 +4,7 @@ DerpOS has up to six text consoles, like the virtual terminals of Linux (issue #
 with its own screen. Only one console is on the screen at a time. The others keep running, and their output is
 kept until you switch back.
 
-![Console 2 next to the running console 1: its own prompt, variables and `tty`](screenshots/consoles.png)
+![Console 2: its own prompt, a variable of its own and the `tty` list](screenshots/consoles.png)
 
 ## Switching
 
