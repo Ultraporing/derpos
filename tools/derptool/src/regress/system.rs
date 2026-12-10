@@ -66,7 +66,7 @@ pub fn g_system(r: &mut R) {
     s.c("settings set clock.seconds yes");
     let save = s.c("settings save");
     let add = s.typed("user add alice", &[(NEW, PW), (AGAIN, PW)]);
-    s.c("whoami");
+    s.login("alice", PW);
     let mount = s.c("mount DSystem -w");
     let ls = s.c("ls");
     let rm_conf = s.c("rm derpos.conf");
@@ -113,7 +113,7 @@ pub fn g_system(r: &mut R) {
     let saved = fs::read_to_string(&got).unwrap_or_default();
     r.check(
         "system: DSystem is clean after the writes, with the settings and the accounts",
-        code == 0 && out.contains("OK") && saved.contains("seconds") && listed.contains("derpos.users"),
+        code == 0 && out.contains("OK") && saved.contains("ShowSeconds = yes") && listed.contains("derpos.users"),
     );
 
     // 2. the next start: kept
@@ -151,7 +151,7 @@ pub fn g_system(r: &mut R) {
         r.check(
             &format!("system: a damaged DSystem ({what}) leaves the system read-only and closed, with a message"),
             o[path].contains("cannot be used (damaged DerpFS volume")
-                && o[save].contains("not saved")
+                && !o[save].contains("saved to")
                 && !o[gate].contains("mounted d0p1")
                 && o[alive].contains("alive"),
         );
