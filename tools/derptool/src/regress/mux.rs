@@ -65,6 +65,17 @@ pub fn g_mux(r: &mut R) {
     s.extend([Step::U("[mux ended]", 10.0)]);
     s.extend(steps!["mux ls", "mux attach"]);
     let end = p.add(s);
+    // Ctrl+B x on the last pane: its late end message must not touch the next mux
+    let mut s = vec![Step::N(b"mux\r".to_vec()), Step::W(3.0)];
+    s.extend(prefix("x"));
+    s.extend([Step::U("[mux ended]", 10.0), Step::W(2.0), Step::N(b"mux\r".to_vec()), Step::W(3.0)]);
+    s.extend(steps!["echo again"]);
+    s.extend(prefix("d"));
+    s.extend(steps!["mux ls"]);
+    s.extend([Step::N(b"mux attach\r".to_vec()), Step::W(3.0), Step::N(b"exit\r".to_vec())]);
+    s.extend([Step::U("[mux ended]", 10.0)]);
+    s.extend(steps!["echo host"]);
+    let reuse = p.add(s);
     let all = r.boot(r.u(), p.steps);
 
     let o = all.seg(split);
@@ -108,5 +119,10 @@ pub fn g_mux(r: &mut R) {
     r.check(
         "exit in the last pane ends the mux",
         o[0].contains("no mux runs") && o[1].contains("no mux on this console"),
+    );
+    let o = all.seg(reuse);
+    r.check(
+        "a pane closed with Ctrl+B x does not end the next mux",
+        o[0].contains("again") && o[1].matches(" at the prompt").count() == 1 && o[2].contains("[mux ended]"),
     );
 }

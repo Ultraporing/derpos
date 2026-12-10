@@ -40,7 +40,7 @@ status line says so). There are 12 panes at most on all consoles together.
 
 A pane is a screen like a console (docs/consoles.md). It has its own picture, cursor, colours, 500-line scrollback,
 keys, shell, history, variables, `$?`, script state, current folder, mounted volume, and foreground and background
-programs. It shares the login of its console: `logout` there also ends the programs of its panes. A volume mounted
+programs. It shares the login of its console: `logout` on the console ends its mux (every pane's programs end, its volume and keys are let go); `logout` in a pane is refused. A volume mounted
 read-write in one pane cannot be mounted in another pane or console.
 
 - **Output stays inside the pane.** A pane draws only into its own picture, which has the size of its part of the

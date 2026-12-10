@@ -923,6 +923,7 @@ pub const GROUPS: &[Group] = &[
             "Ctrl+B x closes a pane: one window with a single pane left",
             "Ctrl+B c opens a window and Ctrl+B - splits it one above the other",
             "exit in the last pane ends the mux",
+            "a pane closed with Ctrl+B x does not end the next mux",
         ],
         run: g_mux,
     },

@@ -20,7 +20,7 @@ mod vt;
 pub use candidates::{COMMANDS, UNLISTED};
 pub use complete::tab as complete_tab;
 pub use line::{forget_history, prompt, recall, remember, replace_line};
-pub use mux::hook as mux_hook;
+pub use mux::{end_mine as end_mux, hook as mux_hook, in_pane as in_mux_pane};
 pub use vt::switch_console;
 
 fn memtest() -> bool {

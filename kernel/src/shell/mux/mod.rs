@@ -10,7 +10,7 @@ mod layout;
 mod panes;
 
 pub use keys::{hook, target_of};
-pub use panes::closing;
+pub use panes::{closing, in_pane};
 
 use crate::console::{self, CONSOLES};
 use crate::input::{self, Target};
@@ -45,6 +45,18 @@ enum Outcome {
 static SESSIONS: Lock<[Option<Session>; CONSOLES]> = Lock::new([const { None }; CONSOLES]);
 
 const HELP: &str = "% | split  \" - split  arrows,o focus  x close  z zoom  c new  n p 0-9 window  d detach";
+
+/// Ends the mux of the caller's console (on logout): the shell of every pane ends and lets its volume go. The slots
+/// come free when the next mux of this console takes their end messages.
+pub fn end_mine() {
+    let host = task::console();
+    if host as usize >= CONSOLES {
+        return;
+    }
+    let ids = all_panes(host);
+    SESSIONS.lock()[host as usize] = None;
+    ids.iter().for_each(|&id| panes::close(id));
+}
 
 pub fn selftest() -> bool {
     layout::selftest()
@@ -236,7 +248,10 @@ fn handle(host: u8, cmd: Cmd) -> Outcome {
     };
     s.note = None;
     let outcome = match cmd {
-        Cmd::Exited(id) => remove(s, id),
+        Cmd::Exited(id) => {
+            panes::release(id); // only now: a closed pane's number stays taken until its shell has ended
+            remove(s, id)
+        }
         Cmd::Key(key) => command_key(s, host, key, area),
     };
     drop(sessions);
@@ -264,7 +279,6 @@ fn remove(s: &mut Session, id: u8) -> Outcome {
         }
     }
     s.windows.retain(|w| w.focus != u8::MAX);
-    panes::release(id);
     if s.windows.is_empty() {
         return Outcome::Ended;
     }
