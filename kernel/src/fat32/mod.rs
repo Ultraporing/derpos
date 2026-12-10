@@ -17,6 +17,9 @@ pub use extent::contiguous_file;
 
 use name::*;
 
+/// Counts the writes into every FAT32 table (`fat_set`); a walk cursor taken before a write is not used.
+static FAT_WRITES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
 fn max_file() -> u64 {
     crate::mem::file_limit()
 }
@@ -39,8 +42,9 @@ struct Fat32 {
     root: u32,
     info_sector: u64,
     /// The last `walk`: first cluster, links followed, cluster reached. Reading a file in pieces goes on from there
-    /// instead of from the start of the chain; any change of the table (`fat_set`) forgets it.
-    cursor: core::cell::Cell<(u32, u64, u32)>,
+    /// instead of from the start of the chain. The last number is `FAT_WRITES` then: a change of any table by any
+    /// instance (another mount of the same volume too) makes it stale.
+    cursor: core::cell::Cell<(u32, u64, u32, u64)>,
 }
 
 struct Entry {
@@ -110,7 +114,7 @@ fn open(volume: &Volume, writable: bool) -> Result<Option<Fat32>> {
         clusters,
         root: rd32(&s, 44),
         info_sector: if info < reserved { info } else { 0 },
-        cursor: core::cell::Cell::new((0, 0, 0)),
+        cursor: core::cell::Cell::new((0, 0, 0, 0)),
     };
     if !fat.valid(fat.root) {
         return Err("damaged FAT32 volume");

@@ -213,8 +213,9 @@ of the read buffer; now a single line keeps the buffer it was read into and the 
 (the remaining spread is the same as between earlier runs). The big gains of the file reads come mostly from
 FAT32 itself (with 512-byte clusters the chain was the cost, not the disk) and from the batch going to the driver as
 a few large commands; reads in 4 KiB pieces are bound by the work per call (path lookup, chain step), not by the
-disk. QEMU's AHCI turns one 1 MiB command into one host read, hence the 9 GB/s (TCG memory, not a disk speed).
-Not measured: real hardware, fragmented files (the test file is contiguous), ext4 and DerpFS (they still read block by block through the cache; read-ahead helps them, batches not).
+disk. QEMU's AHCI likely turns one 1 MiB command into one host read, which would explain the 9 GB/s (TCG memory,
+not a disk speed). Not measured: real hardware, fragmented files (the test file is contiguous), ext4 and DerpFS (they
+still read block by block through the cache; read-ahead applies to them, batches not).
 
 ### Desktop frames: firmware framebuffer and virtio-gpu (2026-12-10, `display` after the same desktop steps)
 

@@ -23,8 +23,9 @@ impl Fat32 {
     /// link (a seek far into a big file follows tens of thousands).
     pub(super) fn walk(&self, first: u32, n: u64) -> Result<u32> {
         let (mut c, mut from) = (first, 0);
-        let (known, links, reached) = self.cursor.get();
-        if known == first && known != 0 && links <= n {
+        let writes = FAT_WRITES.load(core::sync::atomic::Ordering::Acquire);
+        let (known, links, reached, seen) = self.cursor.get();
+        if known == first && known != 0 && links <= n && seen == writes {
             (c, from) = (reached, links);
         }
         let mut held = (u64::MAX, [0u8; 512]);
@@ -41,7 +42,7 @@ impl Fat32 {
         if !self.valid(c) {
             return Err("damaged cluster chain");
         }
-        self.cursor.set((first, n, c));
+        self.cursor.set((first, n, c, writes)); // a write during the walk has counted past `writes`
         Ok(c)
     }
 

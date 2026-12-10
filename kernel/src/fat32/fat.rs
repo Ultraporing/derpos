@@ -35,15 +35,15 @@ impl Fat32 {
         if !self.valid(c) {
             return Err("damaged cluster chain");
         }
-        self.cursor.set((0, 0, 0)); // a chain may change: no shortcut into it any more
         let mut s = self.sector(self.fat_start + c as u64 / 128)?;
         let at = (c % 128) as usize * 4;
         let old = rd32(&s, at);
         wr32(&mut s, at, old & 0xF000_0000 | value);
-        for f in 0..self.fats {
-            self.put(self.fat_start + f * self.fat_sectors + c as u64 / 128, &s)?;
-        }
-        Ok(())
+        let result =
+            (0..self.fats).try_for_each(|f| self.put(self.fat_start + f * self.fat_sectors + c as u64 / 128, &s));
+        // a chain may have changed (also when a copy failed): no walk cursor taken before is used again
+        FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        result
     }
 
     /// The free cluster count is only a hint: mark it unknown.
