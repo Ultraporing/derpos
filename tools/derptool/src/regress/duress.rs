@@ -25,6 +25,19 @@ fn found(disk: &[u8], text: &str) -> bool {
     disk.windows(text.len()).any(|w| w == text.as_bytes())
 }
 
+/// A stored duress line: `duress=` with a round count and a salt in hex (the kernel image on the stick has the bare
+/// word in its self test, so that alone does not count).
+fn duress_line(disk: &[u8]) -> bool {
+    disk.windows(7).enumerate().filter(|(_, w)| *w == b"duress=").any(|(at, _)| {
+        let rest = &disk[at + 7..];
+        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        digits > 0
+            && rest.get(digits) == Some(&b':')
+            && rest.len() > digits + 33
+            && rest[digits + 1..digits + 33].iter().all(u8::is_ascii_hexdigit)
+    })
+}
+
 pub fn g_duress(r: &mut R) {
     let stick = r.boot_stick("duress.img", CONF);
     let luks = luks_disk(r, "dluks.img");
@@ -62,6 +75,8 @@ pub fn g_duress(r: &mut R) {
     s.c("run musl.elf sleep 60 &");
     s.typed("unlock d2p1", &[("Passphrase: ", super::luks::PASS)]);
     let unlocked = s.c("lsblk");
+    // `passwd` needs the boot volume for itself
+    s.c("umount");
     let wipe = s.typed("passwd", &[(CURRENT, PIN)]);
     let who = s.c("whoami");
     let users = s.c("user list");
@@ -74,6 +89,8 @@ pub fn g_duress(r: &mut R) {
     s.c("umount");
     let o = r.boot(disks.clone(), s.list);
     let stick_after = fs::read(&stick).unwrap_or_default();
+    // the outputs are kept for a look after a failure
+    let _ = fs::write(r.work.join("boot1.out.txt"), o.0.join("\n----\n"));
 
     // 2. the next start: no account; then the duress password at the login prompt
     let mut s = Steps::default();
@@ -93,6 +110,7 @@ pub fn g_duress(r: &mut R) {
     let open = s.c("mount d0p1");
     let p = r.boot(disks, s.list);
     let stick_end = fs::read(&stick).unwrap_or_default();
+    let _ = fs::write(r.work.join("boot2.out.txt"), p.0.join("\n----\n"));
 
     r.check(
         "duress: off by default, and the command needs a login",
@@ -126,8 +144,9 @@ pub fn g_duress(r: &mut R) {
     r.check(
         "duress: the store and the settings are overwritten on the stick, no hash is left",
         !stick_after.is_empty()
+            && duress_line(b"duress=10000:0123456789abcdef0123456789abcdef:")
             && !found(&stick_after, "user=alice:")
-            && !found(&stick_after, "duress=")
+            && !duress_line(&stick_after)
             && !found(&stick_after, CONF),
     );
     r.check(
@@ -151,7 +170,7 @@ pub fn g_duress(r: &mut R) {
             && p[who_gone].contains("no login")
             && p[open].contains("mounted d0p1")
             && !found(&stick_end, "user=bob:")
-            && !found(&stick_end, "duress="),
+            && !duress_line(&stick_end),
     );
     let secrets = [PW, PIN, DPW, PIN2, DPW2];
     r.check(
