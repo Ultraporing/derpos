@@ -98,13 +98,8 @@ fn chvt(args: &str) {
 
 /// One line per started console: shown or not, who is logged in, programs.
 fn tty() {
-    let mine = task::console();
-    println!(
-        "console {} of {CONSOLES} (/dev/tty{}), console {} is on the screen",
-        mine + 1,
-        mine + 1,
-        console::shown() + 1
-    );
+    let (mine, on_screen, back) = (task::console(), console::shown(), console::scrollback_lines());
+    println!("console {} of {CONSOLES} (/dev/tty{}), console {} is on the screen", mine + 1, mine + 1, on_screen + 1);
     let users = session::users();
     for vt in 0..CONSOLES as u8 {
         if !console::started(vt) && STARTED.load(Ordering::Acquire) & (1 << vt) == 0 {
@@ -116,7 +111,7 @@ fn tty() {
         let background = process::job_count(vt);
         println!("  tty{}  {shown}  user {user:<12} {busy}, {background} in the background", vt + 1);
     }
-    println!("scrollback of this console: {} lines (Shift+PgUp, Shift+PgDn)", console::scrollback_lines());
+    println!("scrollback of this console: {back} lines (Shift+PgUp, Shift+PgDn)");
 }
 
 /// Who is logged in on which console.

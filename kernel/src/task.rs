@@ -141,6 +141,9 @@ pub fn current_cpu() -> usize {
 /// The text console (0 to 5) the running thread belongs to: where its output goes and whose keys it reads. Takes
 /// no lock, so that it works in the panic path.
 pub fn console() -> u8 {
+    if !running() {
+        return 0; // early boot: no local APIC to ask yet, and only console 1
+    }
     let was_on = cpu::interrupts_enabled();
     cpu::cli(); // the thread must not move to another CPU between the two reads
     let console = HINTS[rq::this_cpu(count())].console.load(Ordering::Relaxed);

@@ -149,6 +149,9 @@ impl Console {
 
     /// Remembers the character drawn at the cursor, for the scrollback.
     pub(super) fn note(&mut self, c: char, cells: usize) {
+        if self.shadow.is_empty() {
+            return; // early boot: no heap yet
+        }
         let (cx, cy) = (self.cx, self.cy);
         if self.text.len() <= cy {
             self.text.resize(cy + 1, Vec::new());
