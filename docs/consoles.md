@@ -65,7 +65,7 @@ on the serial port from any console, and its console is put on the screen.
 | Part | File |
 |---|---|
 | A console per thread (`task::console`, inherited at spawn, read without a lock) | `kernel/src/task.rs`, `kernel/src/task/spawn.rs`, `kernel/src/task/switch.rs` |
-| Screens, switching, scrollback | `kernel/src/console/mod.rs`, `kernel/src/console/vt.rs` |
+| Screens, switching, scrollback | `kernel/src/console/mod.rs`, `kernel/src/console/vt.rs`, `kernel/src/console/api.rs` |
 | Input targets of the consoles, serial routing, Alt+Fn and Shift+PgUp hooks | `kernel/src/input/target.rs`, `kernel/src/input/mod.rs`, `kernel/src/input/builtin.rs` |
 | A shell per console, `chvt`, `tty`, `who` | `kernel/src/shell/vt.rs`, `kernel/src/shell/line.rs` |
 | Mount claims between consoles | `kernel/src/files/claims.rs` |
