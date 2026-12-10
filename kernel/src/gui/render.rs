@@ -22,7 +22,7 @@ impl Desktop<'_> {
         }
         let (width, height) = (self.canvas.width, self.canvas.height);
         self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.15", 11, 0x9CC0D8);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.16", 11, 0x9CC0D8);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);
@@ -44,14 +44,14 @@ impl Desktop<'_> {
             }
             let content = window.content();
             match window.app {
-                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content),
+                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content, (self.x, self.y)),
                 App::Files => {
                     self.browser.draw(canvas, content, (self.x, self.y));
-                    self.browser.draw_bar(canvas, content);
+                    self.browser.draw_bar(canvas, content, (self.x, self.y));
                 }
                 App::Viewer => {
                     if let Some(v) = &self.viewer {
-                        v.draw(canvas, content, n + 1 == self.windows.len());
+                        v.draw(canvas, content, n + 1 == self.windows.len(), (self.x, self.y));
                     }
                 }
                 App::Settings => {

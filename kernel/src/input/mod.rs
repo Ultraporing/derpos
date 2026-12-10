@@ -99,6 +99,7 @@ pub fn poll() {
     }
     crate::keyboard::poll();
     crate::usb::poll_input();
+    crate::block::poll_media();
     crate::serial::poll();
     POLLING.store(false, Ordering::Release);
 }

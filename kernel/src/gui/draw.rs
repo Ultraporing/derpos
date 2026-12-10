@@ -132,12 +132,6 @@ impl Canvas {
         self.label(r.x + (r.w - length * 8) / 2, r.y + (r.h - 16) / 2, text, length, BLACK);
     }
 
-    /// A button showing one narrow character (arrows).
-    pub fn glyph_button(&mut self, r: Rect, glyph: char) {
-        self.button(r, "", 0xF0F0F0);
-        self.text(r.x + (r.w - 8) / 2, r.y + (r.h - 16) / 2, [glyph], 1, BLACK);
-    }
-
     pub fn cursor(&mut self, x: i32, y: i32) {
         for (row, line) in CURSOR.iter().enumerate() {
             for (column, &c) in line.iter().enumerate() {

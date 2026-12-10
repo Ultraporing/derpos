@@ -465,6 +465,7 @@ lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
+eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
 unlock <v>  open a LUKS1 volume (read-only), lock forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
@@ -482,6 +483,7 @@ dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
 ps, kill <number>  programs in the background (their files are served at the prompt)
+edit <file>  text editor (Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G help, Ctrl+X exit); less <file>, more <file>  page through a text (also after a pipe)
 ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
 write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH
 cut <file> <offset> <length>  remove a range and close the gap (insert and cut are not atomic)
@@ -521,8 +523,24 @@ pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut 
         let command_line = command_line.trim();
         let (command, args) = command_line.split_once(' ').unwrap_or((command_line, ""));
         let (collect, mut tee) = (n + 1 < segments.len() || redirect.is_some() || command == "tee", None);
-        if n > 0 && !crate::pipe::is_filter(command) {
-            println!("{command}: cannot read from a pipe (use grep, sort, uniq, wc, head, tail, cat, rev, tee)");
+        // `less` and `more` at the end of a pipeline show what came in (a screen of their own: no redirect after them)
+        let pager = n > 0 && n + 1 == segments.len() && redirect.is_none() && matches!(command, "less" | "more");
+        if n > 0 && !pager && !crate::pipe::is_filter(command) {
+            println!(
+                "{command}: cannot read from a pipe (use grep, sort, uniq, wc, head, tail, cat, rev, tee, less, more)"
+            );
+            return;
+        }
+        if collect && !pager && matches!(command, "edit" | "less" | "more") {
+            println!("{command}: needs the screen, its output cannot go into a pipe or a file");
+            return;
+        }
+        if pager {
+            if !crate::pipe::words(args).is_empty() {
+                println!("{command}: after a pipe it takes no file name");
+                return;
+            }
+            shellcmd::page_text(command, "(input)", &input, "");
             return;
         }
         if collect {

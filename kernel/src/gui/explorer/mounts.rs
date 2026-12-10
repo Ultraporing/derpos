@@ -35,7 +35,6 @@ impl Browser {
 
     pub(super) fn click_side(&mut self, files: &mut Files, side: Rect, x: i32, y: i32) {
         match self.places.hit(side, self.mounted_name.as_deref(), x, y) {
-            Some(Hit::Scroll(down)) => self.places.scroll(side, down),
             Some(Hit::ReadWrite) => self.places.read_write = !self.places.read_write,
             Some(Hit::Eject(_)) => self.eject(files),
             Some(Hit::Place(n)) => {

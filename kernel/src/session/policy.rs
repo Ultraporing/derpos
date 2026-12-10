@@ -74,7 +74,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
     }
     Some(match command {
         "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "int3" | "crash" => Right::Config,
-        "mount" | "mkfs" | "unlock" | "lock" => Right::Mount,
+        "mount" | "mkfs" | "unlock" | "lock" | "eject" => Right::Mount,
         "run" | "ps" | "jobs" | "kill" => Right::Run,
         "ds" | "source" => Right::Script,
         _ if script::is_script(command) => Right::Script,
@@ -83,7 +83,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
             Right::Network
         }
         "user" | "passwd" => Right::Account,
-        // everything else is a file command (or unknown)
+        // everything else is a file command (or unknown): edit writes files, less and more read them, all need the file right
         _ => Right::Files,
     })
 }
@@ -133,6 +133,9 @@ pub fn selftest() -> bool {
         && needs("./x.ds", "") == Some(Right::Script)
         && needs("gui", "") == Some(Right::Desktop)
         && needs("ls", "") == Some(Right::Files)
+        && needs("edit", "x.txt") == Some(Right::Files)
+        && needs("less", "x.txt") == Some(Right::Files)
+        && needs("more", "") == Some(Right::Files)
         && needs("nosuchcommand", "") == Some(Right::Files)
         && needs("shutdown", "").is_none()
 }

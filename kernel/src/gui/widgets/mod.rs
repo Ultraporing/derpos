@@ -12,6 +12,7 @@ mod dropdown;
 mod label;
 mod listbox;
 mod radio;
+mod scrollbar;
 mod segmented;
 mod spin;
 mod textfield;
@@ -24,6 +25,7 @@ pub use dropdown::Dropdown;
 pub use label::{Label, big_text};
 pub use listbox::{Item, ListBox};
 pub use radio::RadioGroup;
+pub use scrollbar::{Scrollbar, View, WHEEL_ROWS, WIDTH as BAR_WIDTH};
 pub use segmented::Segmented;
 pub use spin::SpinButton;
 pub use textfield::TextField;
@@ -94,6 +96,14 @@ pub trait Widget {
     }
     fn key(&mut self, _c: char) -> Ev {
         Ev::None
+    }
+    /// The pointer moved with the left button held after a press (dragging a scroll bar thumb).
+    fn drag(&mut self, _x: i32, _y: i32) {}
+    /// The left button went up.
+    fn release(&mut self) {}
+    /// Wheel steps over the widget, positive towards the start: true if it scrolled.
+    fn wheel(&mut self, _steps: i32) -> bool {
+        false
     }
     /// Focus left the widget: close a popup, finish an entry.
     fn blur(&mut self) {}

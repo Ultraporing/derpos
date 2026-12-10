@@ -27,8 +27,10 @@ data you care about.
 | ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
-| **Text editor** | |
-| ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | |
+| **Text editor (desktop)** | **`edit` (text mode)** |
+| ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![edit in text mode: nano-like editor with status line and key help](docs/screenshots/edit.png) |
+| **Scroll bar** | |
+| ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) | |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -95,7 +97,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
   AltGr+E types the euro sign (no dead keys yet)
 - PS/2 and USB keyboard (all layouts, USB key repeat and LEDs; USB hubs), PS/2 and USB mouse
-- A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), right-click menu in the explorer
+- A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), right-click menu in the explorer, one shared scroll bar in all of them (dark track, arrow at each end, draggable thumb, click on the track pages, the mouse wheel scrolls the window under the pointer)
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
@@ -137,9 +139,11 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
+| `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]` | disk throughput (reads only on the disk; writes go to a temporary file) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
+| `edit <file>`, `less <file>`, `more <file>` | text mode editor (arrows, Home/End/PgUp/PgDn, Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G keys, Ctrl+X exit with a question about unsaved changes; 1 MiB limit; no write on a read-only volume, hint `mount <v> -w`; not-text files view only) and pagers (Space/b, arrows, `/` search, `q`; also after a pipe: `ls \| less`); not in desktop terminals, see `docs/edit.md` |
 | `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |
 | `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |

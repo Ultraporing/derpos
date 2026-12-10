@@ -34,6 +34,7 @@ pub struct Files {
     volumes: Vec<Volume>,
     mounted: Option<Box<dyn FileSystem>>,
     mounted_volume: Option<(String, bool)>, // name and writable of the mounted volume
+    medium: Option<(usize, u32)>,           // disk and medium number of a mounted volume on a removable drive
     cwd: String,
     blocks: u32, // block::generation() when the volumes were looked for
 }
@@ -57,6 +58,7 @@ impl Files {
             volumes: part::scan(),
             mounted: None,
             mounted_volume: None,
+            medium: None,
             cwd: String::from("/"),
             blocks: crate::block::generation(),
         }
@@ -65,6 +67,7 @@ impl Files {
     /// Looks for the volumes again if a disk came or went (USB sticks) and nothing is mounted (a mounted volume
     /// keeps its place in the list). An unlocked LUKS volume stays unlocked. True if the list was read again.
     pub fn sync_volumes(&mut self) -> bool {
+        self.drop_stale();
         let now = crate::block::generation();
         if now == self.blocks || self.mounted.is_some() {
             return false;
@@ -213,6 +216,7 @@ impl Files {
     }
 
     fn fs(&mut self) -> Result<&mut Box<dyn FileSystem>> {
+        self.drop_stale();
         self.mounted.as_mut().ok_or("nothing mounted")
     }
 
@@ -370,6 +374,7 @@ impl Files {
     pub fn unmount(&mut self) -> Result<()> {
         self.cwd = String::from("/");
         self.mounted_volume = None;
+        self.medium = None;
         match self.mounted.take() {
             Some(mut fs) => fs.sync(),
             None => Ok(()),
@@ -461,6 +466,15 @@ impl Files {
             "lock" => self.lock()?,
             "mkfs" => self.mkfs(args)?,
             "umount" => self.unmount()?,
+            "eject" => {
+                let drive = word(&mut args);
+                if drive.is_empty() {
+                    println!("usage: eject <drive from lsblk, e.g. d1>");
+                    crate::script::fail();
+                } else {
+                    self.eject(drive)?
+                }
+            }
             "pwd" => println!("{}", self.cwd),
             "find" => {
                 let first = word(&mut args);

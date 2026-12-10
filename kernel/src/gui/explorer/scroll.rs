@@ -1,39 +1,64 @@
-//! The file list's scroll bar and wheel.
+//! The file list's scroll bar and wheel (the places sidebar has its own in `places.rs`).
 
+use super::places::SIDEBAR;
 use super::{Browser, ROW, browser_list, main_area};
 use crate::gui::draw::{Canvas, Rect};
-use crate::gui::scrollback::{self, BAR};
+use crate::gui::widgets::{Scrollbar, View};
 
 impl Browser {
-    /// Rows in view and the furthest the list can scroll.
-    fn extent(&self, list: Rect) -> (usize, usize) {
-        let rows = (list.h / ROW).max(1) as usize;
-        (rows, self.rows().saturating_sub(rows))
+    /// The list's area and what shows of it.
+    pub(in crate::gui) fn list_view(&self, content: Rect) -> (Rect, View) {
+        let list = browser_list(main_area(content));
+        (list, View::new(self.rows(), (list.h / ROW).max(1) as usize, self.scroll))
     }
 
-    pub fn draw_bar(&self, canvas: &mut Canvas, content: Rect) {
-        let list = browser_list(main_area(content));
-        let (rows, limit) = self.extent(list);
-        if limit > 0 {
-            scrollback::draw_bar(canvas, list, self.rows(), rows, limit.saturating_sub(self.scroll));
+    fn side(content: Rect) -> Rect {
+        Rect::new(content.x, content.y, SIDEBAR, content.h)
+    }
+
+    pub fn draw_bar(&self, canvas: &mut Canvas, content: Rect, pointer: (i32, i32)) {
+        let (list, view) = self.list_view(content);
+        if view.scrollable() {
+            self.bar.draw(canvas, Scrollbar::window_edge(list), view, pointer);
         }
     }
 
-    pub fn on_bar(&self, content: Rect, x: i32, y: i32) -> bool {
-        let list = browser_list(main_area(content));
-        self.extent(list).1 > 0 && list.contains(x, y) && x >= list.x + list.w - BAR
+    /// A press on a scroll bar of the explorer (the list's or the places'): true if it hit one.
+    pub fn press_bar(&mut self, content: Rect, x: i32, y: i32) -> bool {
+        if self.places.press_bar(Self::side(content), x, y) {
+            return true;
+        }
+        let (list, view) = self.list_view(content);
+        match self.bar.press(Scrollbar::window_edge(list), view, x, y) {
+            Some(top) => {
+                self.scroll = top;
+                true
+            }
+            None => false,
+        }
     }
 
-    /// Positive: towards the start of the list.
-    pub fn wheel(&mut self, rows: i32, content: Rect) {
-        let limit = self.extent(browser_list(main_area(content))).1;
-        self.scroll = self.scroll.saturating_add_signed(-(rows as isize)).min(limit);
+    /// The pointer moved with a thumb held.
+    pub fn drag_bar(&mut self, content: Rect, y: i32) -> bool {
+        let places = self.places.drag_bar(Self::side(content), y);
+        let (list, view) = self.list_view(content);
+        let Some(top) = self.bar.drag(Scrollbar::window_edge(list), view, y) else { return places };
+        self.scroll = top;
+        true
     }
 
-    /// The bar dragged to the screen row `y`.
-    pub fn drag_bar(&mut self, content: Rect, y: i32) {
-        let list = browser_list(main_area(content));
-        let share = (y - list.y).clamp(0, list.h) as usize;
-        self.scroll = self.extent(list).1 * share / list.h.max(1) as usize;
+    pub fn release_bar(&mut self) {
+        self.bar.release();
+        self.places.release_bar();
+    }
+
+    /// Wheel steps at (`x`, `y`): positive towards the start of the list under the pointer.
+    pub fn wheel(&mut self, steps: i32, content: Rect, x: i32, y: i32) {
+        let side = Self::side(content);
+        if side.contains(x, y) {
+            self.places.wheel(side, steps);
+        } else {
+            self.scroll = self.list_view(content).1.wheel(steps);
+        }
     }
 }

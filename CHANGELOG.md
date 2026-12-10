@@ -2,14 +2,21 @@
 
 ## Unreleased
 - Scheduler: a run queue per CPU (own cache lines, own short-held lock, no allocation in the interrupt path) instead of one queue and one lock for all; a woken thread stays on the CPU it ran on last unless an idle CPU can take it, idle CPUs steal from the busiest queue, MLFQ levels, aging, key based wait/wake and sub-tick sleeps as before. `cpus` shows stolen threads, `threads` the last CPU, new command `schedbench` (yields and wake-up round trips per second) (#40).
+
+## 0.16.0
+- Desktop: one shared scroll bar widget (`gui/widgets/scrollbar.rs`) replaces the two arrow buttons in the terminal, file explorer (list and places), text editor and the settings lists: dark track, small arrow button at each end, lighter thumb sized to the visible part (minimum size), dragging the thumb, a click on the track pages up or down, hidden when everything fits. The mouse wheel scrolls the window under the pointer (3 rows a notch), also in the editor and the settings lists. PS/2 mice now switch on the wheel (IntelliMouse handshake). `derptool drive` got the step `wheel:<n>`; new regression group `gui-scrollbar` (#63).
 - Desktop explorer: right-click context menu (Run/Open, Edit, Rename, Delete with confirmation, Properties; New file, New folder on empty space), changing entries greyed on read-only volumes with a confirmed "Remount read-write..." (#58).
+- Text mode: `edit <file>` (nano-like editor: cursor keys, Ctrl+S/O/W/G/X, 1 MiB limit, read-only volumes never written, non-text files view only), `less` and `more` (pager, also at the end of a pipe); not usable in desktop terminals, see `docs/edit.md` (#60).
 - Desktop text editor: Save and Save As always visible, read-only volumes reported in the status line with a confirmed Remount button, question about unsaved changes on close, new start menu entry "Text editor" for an empty text (#59). `derptool drive` got the step `rclick`.
 - Autostart scripts (#53): `boot.ds` after the start, `terminal.ds` for every terminal, `gui.ds` when the desktop starts, read from the boot partition only (64 KiB cap, step limit `Autostart.Limit`, off with `Autostart.Enabled = no`); see `docs/autostart.md`.
+- USB storage: medium change detection (#46): TEST UNIT READY once a second on removable drives, UNIT ATTENTION and MEDIUM NOT PRESENT answers on access; the capacity is read again, the cache is dropped, and a mounted volume of the drive is unmounted with a message and never written to the new medium (a volume is bound to its medium). New shell command `eject <drive>` (PREVENT ALLOW MEDIUM REMOVAL, START STOP UNIT); `lsblk` shows `no medium`. Regress group `media` (QEMU monitor step `Step::M`).
 - USB storage: optical drives (2048 byte blocks, read only) and USB floppy drives (UFI, 12 byte command blocks).
 - Scheduler: CPU time per thread, shown by the new `threads` command (#40).
 - Shell: new `top` command, a live htop-like screen with the load of every CPU (busy and idle ticks counted per CPU by the scheduler), memory, uptime, threads (state, level, CPU % and CPU time) and programs in the background; `q`, Ctrl+C, `s` sorts, `top -n 1` prints one frame (#51).
 - DOS machine: OPL2 tremolo, vibrato and key scale level.
 - DOS machine: DPMI 0.9 host, stages 1-2 (`dos -p`, with DOS memory and real-mode interrupt calls): protected mode switch, descriptors, INT 31h basics, INT 21h from protected mode.
+- DOS machine: the DPMI host turns the environment segment of the PSP into a selector (as the DPMI 0.9 spec requires); DJGPP programs now start (tested with DOjS 1.14, which runs and prints its usage).
+- DOS machine: INT 21h AH=71h (long file names) answers AX=7100h with carry, so DJGPP programs fall back to short names instead of failing to open files; a DOjS script draws in graphics mode.
 - DOS machine: interrupt controller closer to the hardware (in-service register, vector base remapped by ICW1-4, slave mask) so DOOM with Sound Blaster runs.
 - DOS machine: Sound Blaster 2.0 (DSP, 8237 DMA, IRQ 7) with 8-bit playback in the audio stream.
 - DOS machine: AdLib (OPL2) tone generator (9 channels, FM) in the audio stream.
@@ -82,8 +89,7 @@
 - Renaming on FAT32 only changes the directory entry (it copied the whole file; a 12 MB file took very long).
 - Windows programs may import up to 16384 functions (was 256) and DLLs may export 65536 (was 4096).
 - Security: `fetch` no longer follows a redirect from HTTPS to unencrypted HTTP.
-- Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet.
-- A DOS program is now called that (it was "damaged PE file").
+- Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet.- A DOS program is now called that (it was "damaged PE file").
 - Doom: id's released source builds as a program for DerpOS (`user-doom`, `derptool doom`); bring your own game data.
 - Windows programs: `StretchDIBits` (32 bit), `SetFilePointer`, `WM_KEYUP` and key down for Shift, Ctrl and Alt.
 - Auto localisation, only on demand: `location update [zone,region,language,keyboard]` and the Settings page "Auto Localisation" take these from ip-info.com over HTTPS (no redirects, 4 KiB limit, only values known to DerpOS); it says that the public IP goes to that service.

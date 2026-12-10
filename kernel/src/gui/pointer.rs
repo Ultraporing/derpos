@@ -103,11 +103,12 @@ impl Desktop<'_> {
         }
         match app {
             App::Terminal(_) => {
-                self.drag_bar(true);
+                self.scrolling = self.press_bar();
             }
             App::Settings => {
                 if let Some(app) = self.settings.as_mut() {
                     app.press(content, x, y);
+                    self.scrolling = true; // a list's thumb may follow the pointer
                 }
             }
             App::Native(id) => {
@@ -116,12 +117,13 @@ impl Desktop<'_> {
                 }
             }
             App::Files if self.running => {}
-            App::Files if self.browser.on_bar(content, x, y) => self.scrolling = true,
+            App::Files if self.press_bar() => self.scrolling = true,
             App::Files => {
                 self.collect_output();
                 let viewer = self.browser.click(unsafe { &mut *self.files }, content, x, y);
                 self.after_browser(viewer);
             }
+            App::Viewer if self.press_bar() => self.scrolling = true,
             App::Viewer => {
                 if let Some(v) = &mut self.viewer {
                     v.click(unsafe { &mut *self.files }, content, x, y);
@@ -219,7 +221,9 @@ impl Desktop<'_> {
         if !left {
             self.drag = None;
             self.sizing = false;
-            self.scrolling = false;
+            if core::mem::take(&mut self.scrolling) {
+                self.release_bars();
+            }
             if was_down && self.browser.holding() {
                 self.drop();
             }
@@ -228,7 +232,7 @@ impl Desktop<'_> {
             self.wheel(event.wheel);
         }
         if self.scrolling {
-            self.drag_bar(false);
+            self.drag_bar();
         }
         if self.sizing {
             let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);

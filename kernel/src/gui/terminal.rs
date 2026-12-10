@@ -2,7 +2,7 @@
 //! shows exactly what the shell does.
 
 use super::draw::{Canvas, Rect};
-use super::scrollback::{self, BAR};
+use super::widgets::{BAR_WIDTH as BAR, Scrollbar, View};
 use crate::text;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -24,6 +24,7 @@ pub struct Terminal {
     lines: VecDeque<Vec<Cell>>, // never empty
     /// Rows the view is scrolled up from the end.
     pub back: usize,
+    bar: Scrollbar,
 }
 
 /// Splits a line into rows of `columns`, not cutting wide characters.
@@ -40,7 +41,7 @@ fn wrap(mut line: &[Cell], columns: usize) -> Vec<&[Cell]> {
 
 impl Terminal {
     pub fn new() -> Terminal {
-        Terminal { lines: VecDeque::from([Vec::new()]), back: 0 }
+        Terminal { lines: VecDeque::from([Vec::new()]), back: 0, bar: Scrollbar::new() }
     }
 
     pub fn feed(&mut self, c: char) {
@@ -109,14 +110,43 @@ impl Terminal {
         self.back = self.back.saturating_add_signed(rows as isize).min(self.limit(area));
     }
 
-    /// Shows the place `share` of `of` from the top.
-    pub fn scroll_to(&mut self, share: i64, of: i64, area: Rect) {
-        let limit = self.limit(area) as i64;
-        self.back = (limit - limit * share.clamp(0, of) / of) as usize;
+    /// The scroll bar's view: all rows, the rows that fit, the first row in view.
+    pub(super) fn view(&self, area: Rect) -> View {
+        let (columns, rows) = Self::size(area);
+        let total = self.wrapped(columns).len();
+        View::new(total, rows, total.saturating_sub(rows).saturating_sub(self.back))
+    }
+
+    /// Shows the row `top` (counted from the oldest) at the top.
+    fn show_from(&mut self, top: usize, area: Rect) {
+        self.back = self.limit(area).saturating_sub(top);
+    }
+
+    /// A press on the bar (arrows, track, thumb): true if the point was on it.
+    pub fn press_bar(&mut self, area: Rect, x: i32, y: i32) -> bool {
+        let view = self.view(area);
+        match self.bar.press(Scrollbar::window_edge(area), view, x, y) {
+            Some(top) => {
+                self.show_from(top, area);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The pointer moved while the thumb is held.
+    pub fn drag_bar(&mut self, area: Rect, y: i32) -> bool {
+        let Some(top) = self.bar.drag(Scrollbar::window_edge(area), self.view(area), y) else { return false };
+        self.show_from(top, area);
+        true
+    }
+
+    pub fn release_bar(&mut self) {
+        self.bar.release();
     }
 
     /// The rows in view, with a cursor at the end and a scroll bar when there is more than fits.
-    pub fn draw(&self, canvas: &mut Canvas, area: Rect) {
+    pub fn draw(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
         canvas.fill(area, 0x101010);
         let (columns, rows) = Self::size(area);
         let all = self.wrapped(columns);
@@ -134,8 +164,9 @@ impl Terminal {
             let (x, y) = (area.x + 4 + newest.len() as i32 * 8, area.y + 2 + shown.len() as i32 * 16);
             canvas.fill(Rect::new(x, y - 3, 8, 2), 0x55FF55);
         }
-        if all.len() > rows {
-            scrollback::draw_bar(canvas, area, all.len(), rows, back);
+        let view = View::new(all.len(), rows, all.len().saturating_sub(rows).saturating_sub(back));
+        if view.scrollable() {
+            self.bar.draw(canvas, Scrollbar::window_edge(area), view, pointer);
         }
     }
 }

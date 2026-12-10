@@ -93,7 +93,7 @@ fn floppy_image(name: &[u8; 11], data: &[u8]) -> Vec<u8> {
 }
 
 /// A tiny ISO 9660 image (no Joliet): HELLO.TXT in the root directory.
-fn iso_image(data: &[u8]) -> Vec<u8> {
+pub fn iso_image(data: &[u8]) -> Vec<u8> {
     let mut img = vec![0u8; 2048 * 24];
     let both32 = |img: &mut [u8], at: usize, v: u32| {
         img[at..at + 4].copy_from_slice(&v.to_le_bytes());

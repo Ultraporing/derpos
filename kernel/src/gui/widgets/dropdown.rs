@@ -172,7 +172,22 @@ impl Widget for Dropdown {
         }
     }
 
+    fn drag(&mut self, x: i32, y: i32) {
+        if self.open {
+            self.list.drag(x, y);
+        }
+    }
+
+    fn release(&mut self) {
+        self.list.release();
+    }
+
+    fn wheel(&mut self, steps: i32) -> bool {
+        self.open && self.list.wheel(steps)
+    }
+
     fn blur(&mut self) {
         self.open = false;
+        self.list.release();
     }
 }
