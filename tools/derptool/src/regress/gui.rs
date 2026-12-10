@@ -378,6 +378,7 @@ pub fn g_gui_start(r: &mut R) {
             "key:down",
             "key:down",
             "key:down",
+            "key:down",
             "key:ret",
             "expect:gui: power menu open: Shell, Restart, Shut down",
             "key:esc",

@@ -81,7 +81,8 @@ pub fn draw(c: &mut Canvas, area: Rect, s: &Sampler) {
     let gap = 8;
     let cpus = s.cpu.len();
     let count = cpus + 1; // all CPUs, then each
-    let columns = count.clamp(1, 4) as i32;
+    // up to six graphs in one row, more in rows of at most eight
+    let columns = if count <= 6 { count } else { count.div_ceil(2).min(8) } as i32;
     let rows = count.div_ceil(columns as usize).max(1) as i32;
     let upper_h = area.h * 3 / 5;
     let cell_w = (area.w - (columns - 1) * gap) / columns;

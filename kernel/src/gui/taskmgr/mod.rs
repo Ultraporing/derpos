@@ -100,9 +100,10 @@ impl TaskManager {
         let body = self.layout(content);
         self.tabs.draw(c, ui, false);
         let s = &self.sampler;
+        let programs = self.table.rows.iter().filter(|r| !r.kernel).count();
         let status = alloc::format!(
-            "{} programs   CPU {}   memory {}",
-            self.table.rows.iter().filter(|r| !r.kernel).count(),
+            "{programs} program{}   CPU {}   memory {}",
+            if programs == 1 { "" } else { "s" },
             sample::percent(s.total.last()),
             sample::percent(s.memory.last())
         );
