@@ -660,7 +660,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "lsusb" => usb::list(),
         "input" => input::report(),
         "help" => println!("{HELP}"),
-        "clear" => console::CONSOLE.lock().clear(),
+        "clear" => console::clear(),
         "echo" => println!("{}", crate::pipe::words(args).join(" ")),
         "mem" => {
             let (free, total) = mem::stats();

@@ -94,7 +94,7 @@ pub fn finish(files: &mut Files) -> bool {
     // keys typed during the wipe (Ctrl+C and the like) go nowhere
     while crate::input::next_char(crate::input::Target::CONSOLE).is_some() {}
     while crate::input::next_char(crate::input::Target::DESKTOP).is_some() {}
-    crate::console::CONSOLE.lock().clear();
+    crate::console::clear();
     // a script that asked for the credential stops here
     crate::script::fail();
     true

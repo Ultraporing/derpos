@@ -1,10 +1,20 @@
-//! Framebuffer text console, mirrored to COM1. Draws into a RAM shadow buffer
-//! (once the heap exists) so video memory is never read. Text is Unicode.
+//! Framebuffer text console; console 1 is mirrored to COM1. Draws into a RAM shadow buffer (once the heap exists)
+//! so video memory is never read. Text is Unicode. There are up to six consoles (`vt`): output goes to the console
+//! of the thread that prints (`task::console`), only the one on the screen is drawn into video memory.
+
+mod bytes;
+mod vt;
+
+pub use bytes::{text_from_bytes, text_to_bytes};
+pub use vt::CONSOLES;
 
 use crate::screen;
 use crate::sync::Lock;
 use crate::text::{self, Glyph};
+use alloc::collections::VecDeque;
+use alloc::string::String;
 use alloc::vec::Vec;
+use bytes::RAW_BASE;
 use core::fmt;
 
 pub const LIGHT_GREY: u32 = 0xAAAAAA;
@@ -35,14 +45,24 @@ pub struct Console {
     bg: u32,
     /// While the desktop runs: output is collected here instead of drawn.
     capture: Option<Vec<char>>,
-    redirect: Option<alloc::string::String>, // a shell pipe or `>` collects the output here
+    redirect: Option<String>, // a shell pipe or `>` collects the output here
     /// Which desktop terminal the output being printed belongs to (NO_TERMINAL: the one in use).
     tag: u8,
     last_tag: u8,
-    /// Rows of the screen written since 	ake_dirty: the first and one past the last.
+    /// The characters of the screen rows, and the lines that scrolled off the top.
+    text: Vec<Vec<char>>,
+    back: VecDeque<String>,
+    /// Rows of the screen written since `take_dirty`: the first and one past the last.
     dirty: (usize, usize),
     /// The firmware's framebuffer (address, width, height, stride, BGR), for going back to it.
     firmware: (*mut u32, usize, usize, usize, bool),
+    /// The consoles that are not on the screen (None: not started).
+    vts: [Option<vt::Vt>; CONSOLES],
+    /// The console on the screen, and the one whose state the fields above hold.
+    shown: u8,
+    drawing: u8,
+    /// Lines the screen is scrolled back (Shift+PgUp).
+    view: usize,
 }
 
 unsafe impl Send for Console {}
@@ -65,8 +85,14 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     redirect: None,
     tag: NO_TERMINAL,
     last_tag: NO_TERMINAL,
+    text: Vec::new(),
+    back: VecDeque::new(),
     dirty: (usize::MAX, 0),
     firmware: (core::ptr::null_mut(), 0, 0, 0, true),
+    vts: [const { None }; CONSOLES],
+    shown: 0,
+    drawing: 0,
+    view: 0,
 });
 
 impl Console {
@@ -78,6 +104,9 @@ impl Console {
         let at = y * self.pitch() + x;
         if let Some(p) = self.shadow.get_mut(at) {
             *p = value;
+        }
+        if self.offscreen() {
+            return;
         }
         let (fb, stride) = (self.fb, self.stride);
         let (mut top, mut bottom) = self.dirty;
@@ -95,6 +124,9 @@ impl Console {
     /// Copies the first `rows` rows of the shadow to the screen (all of them when the picture is turned or zoomed, so
     /// that video memory is still written in its own order).
     fn show(&mut self, rows: usize) {
+        if self.offscreen() || self.fb.is_null() {
+            return;
+        }
         self.dirty = (0, self.screen.1);
         if self.mode == screen::Mode::PLAIN {
             let count = (rows * self.stride).min(self.shadow.len());
@@ -130,10 +162,11 @@ impl Console {
             let count = width.min(old_width);
             self.shadow[y * pitch..y * pitch + count].copy_from_slice(&old[from..from + count]);
         }
+        self.scrolled(skipped);
         self.cy -= skipped;
         self.cx = self.cx.min(width / 8 - 1);
         self.row_end = [0; MAX_ROWS];
-        if self.capture.is_none() && !self.fb.is_null() {
+        if self.capture.is_none() && !self.fb.is_null() && !self.offscreen() {
             for at in 0..self.stride * self.screen.1 {
                 unsafe { self.fb.add(at).write_volatile(background) }
             }
@@ -149,6 +182,7 @@ impl Console {
             for p in &mut self.shadow {
                 *p = (*p & 0xFF) << 16 | (*p & 0xFF00) | (*p >> 16 & 0xFF);
             }
+            self.swap_colors_waiting();
         }
         (self.fb, self.screen, self.stride, self.bgr) = (fb, (width, height), stride, bgr);
         if fb.is_null() {
@@ -164,8 +198,9 @@ impl Console {
             }
             return;
         }
-        self.lay_out(self.mode, old_pitch);
+        self.lay_out_all(self.mode, old_pitch);
     }
+
     fn fill(&mut self, y0: usize, y1: usize) {
         let value = self.pixel(self.bg);
         for y in y0..y1 {
@@ -222,6 +257,7 @@ impl Console {
 
     fn restore(&mut self) {
         if !self.shadow.is_empty() {
+            self.view = 0;
             self.show(self.height);
         }
     }
@@ -243,6 +279,7 @@ impl Console {
             self.fill(0, self.height);
             return;
         }
+        self.scrolled(1);
         self.shadow.copy_within(line..rows * line, 0);
         self.row_end.copy_within(1.., 0);
         self.show((rows - 1) * 16);
@@ -262,12 +299,14 @@ impl Console {
         true
     }
 
-    pub fn clear(&mut self) {
+    fn clear_screen(&mut self) {
         if self.collect('\x0C') {
             return;
         }
+        self.end_view();
         self.cx = 0;
         self.cy = 0;
+        self.text.clear();
         if !self.fb.is_null() {
             self.fill(0, self.height);
             self.blank(true);
@@ -275,7 +314,7 @@ impl Console {
     }
 
     /// Prints one character. '\x08' erases one column.
-    pub fn put(&mut self, c: char) {
+    fn put(&mut self, c: char) {
         // a raw byte: kept as it is when output is collected for `>` or a pipe, else shown as its meaning
         let c = match c as u32 {
             RAW_BASE..=0xF7FF if self.redirect.is_some() => {
@@ -304,18 +343,24 @@ impl Console {
             }
             return;
         }
-        match c {
-            '\n' => {
-                crate::serial::put(b'\r');
-                crate::serial::put(b'\n');
+        // the serial port and the test log belong to console 1; a crash is mirrored from any console
+        if self.drawing == 0 || self.bg == RED {
+            match c {
+                '\n' => {
+                    crate::serial::put(b'\r');
+                    crate::serial::put(b'\n');
+                }
+                '\x08' => [8, b' ', 8].into_iter().for_each(crate::serial::put),
+                c => crate::serial::put_char(c),
             }
-            '\x08' => [8, b' ', 8].into_iter().for_each(crate::serial::put),
-            c => crate::serial::put_char(c),
         }
-        crate::testlog::record(c);
+        if self.drawing == 0 {
+            crate::testlog::record(c);
+        }
         if self.collect(c) || self.fb.is_null() {
             return;
         }
+        self.end_view();
         self.blank(false); // remove cursor
         match c {
             '\n' => self.newline(),
@@ -326,6 +371,7 @@ impl Console {
                     self.cy -= 1;
                     self.cx = self.end_of_row(self.cy).saturating_sub(1);
                 }
+                self.note(' ', 1);
             }
             _ => {
                 let g = text::glyph(c);
@@ -336,6 +382,7 @@ impl Console {
                         self.newline(); // a wide character in the last column
                     }
                     self.draw(&g, false);
+                    self.note(c, g.cells);
                     self.cx += g.cells;
                     if self.cx >= self.width / 8 {
                         self.newline();
@@ -347,11 +394,18 @@ impl Console {
     }
 }
 
+/// `print!` writes here: to the console of the thread that prints.
 impl fmt::Write for Console {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        s.chars().for_each(|c| self.put(c));
+        self.on(crate::task::console(), |c| s.chars().for_each(|ch| c.put(ch)));
         Ok(())
     }
+}
+
+/// Runs `job` on the state of the caller's console.
+fn mine<R>(job: impl FnOnce(&mut Console) -> R) -> R {
+    let mut c = CONSOLE.lock();
+    c.on(crate::task::console(), job)
 }
 
 pub fn init(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) {
@@ -363,7 +417,7 @@ pub fn init(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool)
     c.stride = stride;
     c.bgr = bgr;
     c.firmware = (fb, width, height, stride, bgr);
-    c.clear();
+    c.clear_screen();
 }
 
 /// Call once the heap works: allocates the shadow buffer and clears the screen.
@@ -371,7 +425,7 @@ pub fn enable_shadow() {
     let mut c = CONSOLE.lock();
     let size = c.stride * c.height;
     c.shadow = alloc::vec![0; size];
-    c.clear();
+    c.clear_screen();
 }
 
 pub fn print_str(text: &str) {
@@ -379,22 +433,36 @@ pub fn print_str(text: &str) {
     let _ = CONSOLE.lock().write_str(text);
 }
 
+/// Clears the screen of the caller's console.
+pub fn clear() {
+    mine(Console::clear_screen);
+}
+
 pub fn set_color(fg: u32, bg: u32) {
     let mut c = CONSOLE.lock();
-    c.fg = fg;
-    c.bg = bg;
-    // A red background announces a panic or fatal exception: it must be seen.
-    if bg == RED && c.capture.is_some() {
-        core::mem::forget(c.capture.take()); // the heap may be what failed
-        c.restore();
+    let vt = crate::task::console();
+    // A red background announces a panic or fatal exception: it must be seen, on whichever console it happened.
+    if bg == RED && vt != c.shown && !c.offscreen() {
+        if c.capture.is_some() {
+            core::mem::forget(c.capture.take()); // the heap may be what failed
+        }
+        c.show_vt(vt);
     }
+    c.on(vt, |c| {
+        c.fg = fg;
+        c.bg = bg;
+        if bg == RED && c.capture.is_some() {
+            core::mem::forget(c.capture.take());
+            c.restore();
+        }
+    });
 }
 
 /// For `screen::set`.
 pub fn lay_out(mode: screen::Mode) {
     let mut c = CONSOLE.lock();
     let pitch = c.pitch();
-    c.lay_out(mode, pitch);
+    c.lay_out_all(mode, pitch);
 }
 
 /// Moves the console to other video memory (a display device's picture, or another size of it), keeping the text.
@@ -427,27 +495,28 @@ pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
 
 /// From now on output is collected as text instead of shown, until `redirect_end`.
 pub fn redirect_start() {
-    CONSOLE.lock().redirect = Some(alloc::string::String::new());
+    mine(|c| c.redirect = Some(String::new()));
 }
 
-pub fn redirect_end() -> alloc::string::String {
-    CONSOLE.lock().redirect.take().unwrap_or_default()
+pub fn redirect_end() -> String {
+    mine(|c| c.redirect.take().unwrap_or_default())
 }
 
 pub fn capturing() -> bool {
-    CONSOLE.lock().capture.is_some()
+    mine(|c| c.capture.is_some())
 }
 
 /// Stops drawing text (the serial mirror continues) until `end_capture`.
 pub fn start_capture() {
-    CONSOLE.lock().capture = Some(Vec::new());
+    mine(|c| c.capture = Some(Vec::new()));
 }
 
 /// Output since the last call; '\x0C' means "clear".
 pub fn take_capture() -> Vec<char> {
-    let mut c = CONSOLE.lock();
-    c.last_tag = NO_TERMINAL; // every chunk starts at the terminal in use
-    c.capture.as_mut().map(core::mem::take).unwrap_or_default()
+    mine(|c| {
+        c.last_tag = NO_TERMINAL; // every chunk starts at the terminal in use
+        c.capture.as_mut().map(core::mem::take).unwrap_or_default()
+    })
 }
 
 /// Text rows of the screen.
@@ -463,19 +532,20 @@ pub fn cols() -> usize {
 /// Moves the cursor to a cell for a full-screen program (`edit`, `less`): the underline is drawn over what is
 /// there. The cell the cursor leaves must be an empty one (the program draws a whole screen first).
 pub fn goto(col: usize, row: usize) {
-    let mut c = CONSOLE.lock();
-    if c.fb.is_null() || c.shadow.is_empty() || c.capture.is_some() {
-        return;
-    }
-    c.blank(false);
-    c.cx = col.min((c.width / 8).saturating_sub(1));
-    c.cy = row.min((c.height / 16).saturating_sub(1));
-    let (fg, x0, y0) = (c.pixel(c.fg), c.cx * 8, c.cy * 16);
-    for y in 14..16 {
-        for x in 0..8 {
-            c.set(x0 + x, y0 + y, fg);
+    mine(|c| {
+        if c.fb.is_null() || c.shadow.is_empty() || c.capture.is_some() {
+            return;
         }
-    }
+        c.blank(false);
+        c.cx = col.min((c.width / 8).saturating_sub(1));
+        c.cy = row.min((c.height / 16).saturating_sub(1));
+        let (fg, x0, y0) = (c.pixel(c.fg), c.cx * 8, c.cy * 16);
+        for y in 14..16 {
+            for x in 0..8 {
+                c.set(x0 + x, y0 + y, fg);
+            }
+        }
+    });
 }
 
 /// No particular terminal.
@@ -496,27 +566,73 @@ pub fn origin() -> u8 {
 
 /// Prints text that belongs to a desktop terminal (the output of a background program).
 pub fn print_for(terminal: u8, text: &str) {
-    use fmt::Write;
+    print_to(None, terminal, text);
+}
+
+/// Prints text for console `vt` (None: the caller's), or for a desktop terminal: that goes to the desktop, which
+/// runs on the console on the screen. For output made by a thread of another console (the input thread's `^C`).
+pub fn print_to(vt: Option<u8>, terminal: u8, text: &str) {
     let mut c = CONSOLE.lock();
-    c.tag = terminal;
-    let _ = c.write_str(text);
-    c.tag = NO_TERMINAL;
+    let vt = match vt {
+        _ if terminal != NO_TERMINAL && c.capture.is_some() => c.shown,
+        Some(vt) => vt,
+        None => crate::task::console(),
+    };
+    c.on(vt, |c| {
+        c.tag = terminal;
+        text.chars().for_each(|ch| c.put(ch));
+        c.tag = NO_TERMINAL;
+    });
 }
 
 /// Back to text mode: shows the screen as it was.
 pub fn end_capture() {
-    let mut c = CONSOLE.lock();
-    c.capture = None;
-    c.restore();
+    mine(|c| {
+        c.capture = None;
+        c.restore();
+    });
 }
 
 pub fn put(c: char) {
-    CONSOLE.lock().put(c);
+    mine(|console| console.put(c));
 }
 
 /// Erases a character that took `cells` columns.
 pub fn erase(cells: usize) {
     (0..cells).for_each(|_| put('\x08'));
+}
+
+/// The console on the screen (0 is console 1).
+pub fn shown() -> u8 {
+    CONSOLE.lock().shown
+}
+
+/// Has console `vt` been started (it has a screen of its own)?
+pub fn started(vt: u8) -> bool {
+    CONSOLE.lock().started(vt)
+}
+
+/// Puts console `vt` on the screen. Not while a desktop runs: it owns the screen until Ctrl+Alt+Q.
+pub fn switch_to(vt: u8) -> Result<(), &'static str> {
+    let mut c = CONSOLE.lock();
+    if vt as usize >= CONSOLES {
+        return Err("there are consoles 1 to 6");
+    }
+    if c.capture.is_some() {
+        return Err("the desktop runs on this console: Ctrl+Alt+Q first");
+    }
+    c.show_vt(vt);
+    Ok(())
+}
+
+/// Scrolls the screen back (`lines` > 0) or forward through the lines that went off the top.
+pub fn scroll(lines: isize) {
+    CONSOLE.lock().scroll_view(lines);
+}
+
+/// Text rows of the screen of the caller's console that scrolled back, for `tty`.
+pub fn scrollback_lines() -> usize {
+    mine(|c| c.back.len())
 }
 
 #[macro_export]
@@ -530,57 +646,4 @@ macro_rules! print {
 #[macro_export]
 macro_rules! println {
     ($($arg:tt)*) => { $crate::print!("{}\n", format_args!($($arg)*)) };
-}
-
-/// Raw bytes that are not UTF-8 travel through captured text as characters in the private use
-/// area U+F700..U+F7FF, so that a program's binary output survives pipes and `>` unchanged.
-const RAW_BASE: u32 = 0xF700;
-
-/// Bytes to text: valid UTF-8 as it is, every other byte as a raw character.
-pub fn text_from_bytes(mut bytes: &[u8]) -> alloc::string::String {
-    let mut out = alloc::string::String::new();
-    loop {
-        match core::str::from_utf8(bytes) {
-            Ok(valid) => {
-                push_text(&mut out, valid);
-                return out;
-            }
-            Err(e) => {
-                let (valid, rest) = bytes.split_at(e.valid_up_to());
-                push_text(&mut out, unsafe { core::str::from_utf8_unchecked(valid) });
-                let bad = e.error_len().unwrap_or(rest.len());
-                for &b in &rest[..bad] {
-                    out.push(char::from_u32(RAW_BASE + b as u32).unwrap_or('?'));
-                }
-                bytes = &rest[bad..];
-            }
-        }
-    }
-}
-
-/// Text, except that control characters (other than a line end) become raw bytes: they must not act on the screen.
-fn push_text(out: &mut alloc::string::String, text: &str) {
-    let mut buffer = [0u8; 4];
-    for c in text.chars() {
-        if c.is_control() && c != '\n' {
-            for &b in c.encode_utf8(&mut buffer).as_bytes() {
-                out.push(char::from_u32(RAW_BASE + b as u32).unwrap_or('?'));
-            }
-        } else {
-            out.push(c);
-        }
-    }
-}
-
-/// Text back to bytes: raw characters become the byte they stand for.
-pub fn text_to_bytes(text: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut buffer = [0u8; 4];
-    for c in text.chars() {
-        match c as u32 {
-            n @ RAW_BASE..=0xF7FF => out.push((n - RAW_BASE) as u8),
-            _ => out.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes()),
-        }
-    }
-    out
 }

@@ -137,3 +137,23 @@ pub fn cpus() -> Vec<(u32, u64)> {
 pub fn current_cpu() -> usize {
     rq::with_local(|_, cpu| cpu).unwrap_or(0)
 }
+
+/// The text console (0 to 5) the running thread belongs to: where its output goes and whose keys it reads. Takes
+/// no lock, so that it works in the panic path.
+pub fn console() -> u8 {
+    let was_on = cpu::interrupts_enabled();
+    cpu::cli(); // the thread must not move to another CPU between the two reads
+    let console = HINTS[rq::this_cpu(count())].console.load(Ordering::Relaxed);
+    if was_on {
+        cpu::sti();
+    }
+    console
+}
+
+/// Makes the running thread (and the threads it starts from now on) belong to `console`.
+pub fn set_console(console: u8) {
+    rq::with_local(|rq, cpu| {
+        unsafe { (*rq.current).console = console };
+        HINTS[cpu].console.store(console, Ordering::Relaxed);
+    });
+}

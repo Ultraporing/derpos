@@ -9,7 +9,7 @@ use super::thread::{Link, Thread};
 use crate::cpu;
 use crate::sync::Lock;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 /// What other CPUs may read without the lock (and so may be a little stale), on a line of their own.
 #[repr(align(128))]
@@ -19,6 +19,8 @@ pub(super) struct Hint {
     pub apic: AtomicU32,
     pub switches: AtomicU64,
     pub steals: AtomicU64,
+    /// The console of the thread that runs now (`task::console`), readable without the lock.
+    pub console: AtomicU8,
 }
 
 pub(super) static HINTS: [Hint; MAX_CPUS] = [const {
@@ -28,6 +30,7 @@ pub(super) static HINTS: [Hint; MAX_CPUS] = [const {
         apic: AtomicU32::new(0),
         switches: AtomicU64::new(0),
         steals: AtomicU64::new(0),
+        console: AtomicU8::new(0),
     }
 }; MAX_CPUS];
 

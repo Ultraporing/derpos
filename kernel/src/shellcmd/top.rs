@@ -172,7 +172,7 @@ pub fn top(args: &str) {
     let mut sorted_now = false;
     loop {
         if interactive {
-            console::CONSOLE.lock().clear();
+            console::clear();
         }
         let current = frame(&previous, sort, lines, interactive);
         if !sorted_now {
