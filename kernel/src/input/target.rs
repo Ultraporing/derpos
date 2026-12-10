@@ -45,6 +45,7 @@ impl Target {
         match (self.0, self.console_number()) {
             (0, _) => "console".into(),
             (_, Some(vt)) if (vt as usize) < crate::console::CONSOLES => alloc::format!("console {}", vt + 1),
+            (_, Some(vt)) if crate::console::is_terminal(vt) => alloc::format!("terminal window (screen {vt})"),
             (_, Some(vt)) => alloc::format!("mux pane {}", vt as usize - crate::console::CONSOLES + 1),
             (1, _) => "desktop".into(),
             (n, _) => alloc::format!("program {}", n - 2),

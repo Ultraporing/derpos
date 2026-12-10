@@ -1,28 +1,30 @@
-//! The terminal windows side of the desktop: their line editing, the commands they start on the worker task and
-//! the text the kernel prints for them.
+//! The terminal windows side of the desktop: the keys typed into them, the text they show. Every terminal window
+//! has a screen and a shell of its own (`slots.rs`, `shell/deskterm.rs`): its keys go to that shell, which edits
+//! the line and runs the commands, and what that screen prints is shown in that window only. The desktop's own
+//! worker runs `gui.ds` and the power commands; what the desktop's console prints goes to the terminal in use.
 
 use super::terminal::Terminal;
 use super::*;
 
-/// One terminal window's text, the line being typed and what was typed during a command.
+/// One terminal window's text, its screen and a program the file explorer started in it.
 pub(super) struct Term {
     pub(super) terminal: Terminal,
-    pub(super) line: String, // command being typed
-    pub(super) back: usize,  // steps back in the history while browsing it
-    pub(super) typed_ahead: VecDeque<char>,
-    pub(super) job: Option<u32>, // a program this terminal runs: keys go to it
-    tabbed: bool,                // the key before was a Tab: a second one lists the choices
+    /// Its screen with its own shell (None: not started, or ended).
+    pub(super) slot: Option<u8>,
+    /// A program started from the file explorer: keys go to it.
+    pub(super) job: Option<u32>,
+    /// The size its screen was given (columns, rows).
+    pub(super) size: (usize, usize),
 }
 
 impl Term {
     pub(super) fn new() -> Term {
-        let (line, typed_ahead) = (String::new(), VecDeque::new());
-        Term { terminal: Terminal::new(), line, back: 0, typed_ahead, job: None, tabbed: false }
+        Term { terminal: Terminal::new(), slot: None, job: None, size: (0, 0) }
     }
 }
 
 impl Desktop<'_> {
-    /// Runs a command line on the worker task.
+    /// Runs a command line of the desktop itself on the worker task (`reboot` and `shutdown` on the desktop's CPU).
     pub(super) fn start_command(&mut self, line: String) {
         let (files, runtime) = (self.files as usize, self.runtime as *const efi::RuntimeServices as usize);
         // firmware runtime calls stay on the boot CPU, where the desktop runs
@@ -35,58 +37,40 @@ impl Desktop<'_> {
         };
         if inline {
             job();
-            print!("derp> ");
         } else {
             self.job = Some(task::spawn(job));
             self.running = true;
         }
     }
 
-    /// A terminal that opens runs `terminal.ds` (and `gui.ds` first when the desktop starts) on the worker task, so
-    /// the desktop stays alive meanwhile; the prompt follows when it is done. False: nothing to run (or a command
-    /// runs), the caller prints the prompt.
-    pub(super) fn start_autostart(&mut self, n: usize, gui: bool) -> bool {
+    /// `gui.ds` runs on the worker task with the desktop's files when the desktop starts; the terminals start
+    /// their shells (and `terminal.ds`) when it is done.
+    pub(super) fn start_autostart(&mut self) {
         use crate::autostart::{Which, run, wanted};
-        let gui = gui && wanted(Which::Gui);
-        if self.running || !(gui || wanted(Which::Terminal)) {
-            return false;
+        if self.running || !wanted(Which::Gui) {
+            return;
         }
-        if self.out != n {
-            self.collect_output();
-            self.out = n;
-        }
-        console::set_origin(n as u8);
+        console::set_origin(0);
         let (files, runtime) = (self.files as usize, self.runtime as *const efi::RuntimeServices as usize);
         self.job = Some(task::spawn(move || {
             // Sound for the same reason as in `start_command`.
             let (files, runtime) = unsafe { (&mut *(files as *mut Files), &*(runtime as *const efi::RuntimeServices)) };
-            if gui {
-                run(Which::Gui, runtime, files);
-            }
-            run(Which::Terminal, runtime, files);
+            run(Which::Gui, runtime, files);
         }));
         self.running = true;
-        true
     }
 
-    /// The command is done: prompt, new listing, keys typed meanwhile.
+    /// The desktop's command is done: the new listing.
     pub(super) fn finish_command(&mut self) {
         self.running = false;
         self.job = None;
         self.collect_output();
-        print!("derp> ");
         if self.windows.iter().any(|w| w.app == App::Files) {
             self.refresh_browser();
         }
-        for n in 0..self.terms.len() {
-            while !self.running {
-                let Some(c) = self.terms[n].typed_ahead.pop_front() else { break };
-                self.type_in_terminal(n, c);
-            }
-        }
     }
 
-    /// Hands printed text to the terminals: a tag character says which one the rest is for.
+    /// Hands what the desktop's console printed to the terminals: a tag character says which one the rest is for.
     pub(super) fn feed(&mut self, text: &[char]) {
         let mut target = self.out;
         for &c in text {
@@ -99,15 +83,26 @@ impl Desktop<'_> {
         }
     }
 
-    /// Moves what the kernel printed into the terminal window.
+    /// Moves what was printed into the terminal windows: the desktop's own output and every terminal's screen.
     pub(super) fn collect_output(&mut self) -> bool {
         let output = console::take_capture();
         self.feed(&output);
-        !output.is_empty()
+        let mut any = !output.is_empty();
+        for term in self.terms.iter_mut() {
+            let Some(id) = term.slot else { continue };
+            let text = console::take_terminal_output(id);
+            any |= !text.is_empty();
+            // a screen of its own: no tags are needed (and none is taken from it)
+            text.into_iter().filter(|&c| (c as u32).wrapping_sub(console::TAG_BASE) >= 256).for_each(|c| {
+                term.terminal.feed(c);
+            });
+        }
+        any
     }
 
-    /// A key for terminal `n`. While a command runs (in any terminal) it is kept for later.
+    /// A key for terminal `n`: to the program the explorer started there, else to the terminal's shell.
     pub(super) fn type_in_terminal(&mut self, n: usize, c: char) {
+        self.out = n;
         if let Some(id) = self.terms[n].job {
             // normally the keys of a window with a program go to the program directly (sync_focus)
             if c != '\x03' || !process::interrupt(Target::job(id)) {
@@ -115,90 +110,32 @@ impl Desktop<'_> {
             }
             return;
         }
-        if self.running {
-            if self.terms[n].typed_ahead.len() < 256 {
-                self.terms[n].typed_ahead.push_back(c);
+        let Some(slot) = self.terms[n].slot else { return };
+        let target = Target::console(slot);
+        // Ctrl+C as the input hooks do it for a text console: the program, else the script, else the line editor
+        if c == '\x03' {
+            if process::interrupt(target) {
+                return;
             }
-            return;
-        }
-        if self.out != n {
-            self.collect_output(); // what is left belongs to the one before
-            self.out = n;
-        }
-        if c == '\t' {
-            let window = self.windows.iter().find(|w| w.app == App::Terminal(n));
-            let width = window.map_or(80, |w| Terminal::columns(w.content()));
-            // Sound: no command runs (checked above), so nothing else uses `files` meanwhile.
-            let files = unsafe { &mut *self.files };
-            let again = self.terms[n].tabbed;
-            shell::complete_tab(&mut self.terms[n].line, again, files, width);
-            self.terms[n].tabbed = true;
-            return;
-        }
-        self.terms[n].tabbed = false;
-        match c {
-            text::UP => {
-                if let Some(old) = shell::recall(self.terms[n].back + 1) {
-                    self.terms[n].back += 1;
-                    shell::replace_line(&mut self.terms[n].line, &old);
-                }
-            }
-            text::DOWN => {
-                if self.terms[n].back > 0 {
-                    self.terms[n].back -= 1;
-                    let back = self.terms[n].back;
-                    shell::replace_line(&mut self.terms[n].line, &shell::recall(back).unwrap_or_default());
-                }
-            }
-            '\r' | '\n' => {
-                console::put('\n');
-                let line = core::mem::take(&mut self.terms[n].line);
-                shell::remember(&line);
-                self.terms[n].back = 0;
-                self.collect_output();
-                console::set_origin(n as u8);
-                let words = crate::pipe::words(line.trim());
-                // a program with nothing piped or redirected has its own thread: terminals run them side by side
-                if words.first().map(String::as_str) == Some("run")
-                    && crate::session::require(crate::session::Right::Run).is_ok()
-                    && words.len() > 1
-                    && !crate::script::is_script(&words[1]) // a script runs in the shell, as `run` there does
-                    && words.last().map(String::as_str) != Some("&")
-                    && !line.contains(['|', '>'])
-                {
-                    match process::start_interactive(words[1..].to_vec(), n as u8) {
-                        Ok(id) => self.terms[n].job = Some(id),
-                        Err(e) => print!("error: {e}\nderp> "),
-                    }
-                } else {
-                    self.start_command(line);
-                }
-            }
-            // Ctrl+C gives up the line
-            '\x03' => {
-                self.terms[n].line.clear();
-                self.terms[n].back = 0;
-                print!("^C\nderp> ");
-            }
-            '\x08' | '\x7F' => console::erase(text::erase_char(&mut self.terms[n].line)),
-            c => {
-                if text::type_char(&mut self.terms[n].line, c) {
-                    console::put(c);
-                }
+            if crate::script::running_on(slot) {
+                crate::script::request_interrupt_on(slot);
+                return;
             }
         }
+        input::send_char(target, c);
     }
 
-    /// A program opened in the file browser runs in the topmost terminal, as if its path was typed after `run`.
+    /// A program opened in the file browser runs in the topmost terminal window, on a thread of its own; its file
+    /// requests are served with the desktop's files (the explorer's volume), its output goes to that window.
     pub(super) fn launch_program(&mut self) {
         let Some(path) = self.browser.launch.take() else { return };
-        // the path is typed as a command line: a name from a foreign disk with a quote or a control character
-        // could end the quoted word and add a redirect or a second line, a `$` would be replaced by a variable
-        // (the same names Tab completion leaves out)
-        if path.chars().any(|c| c == '"' || c == '$' || c.is_control()) {
-            self.browser.status =
-                alloc::string::String::from("cannot run: the name holds a quote, $ or control character");
-            trace::line("gui: launch refused: quote, $ or control character in the name");
+        if path.chars().any(char::is_control) {
+            self.browser.status = alloc::string::String::from("cannot run: the name holds a control character");
+            trace::line("gui: launch refused: control character in the name");
+            return;
+        }
+        if let Err(e) = crate::session::require(crate::session::Right::Run) {
+            self.browser.status = alloc::format!("cannot run: {e}");
             return;
         }
         trace::line(&alloc::format!("gui: launch {path}"));
@@ -208,14 +145,40 @@ impl Desktop<'_> {
             self.open(App::Terminal(0)); // the program needs a terminal to run in
             terminal = Some(0);
         }
-        if let Some(n) = terminal {
-            for c in alloc::format!(
-                "run \"{path}\"
-"
-            )
-            .chars()
-            {
-                self.type_in_terminal(n, c);
+        let Some(n) = terminal else { return };
+        if crate::script::is_script(&path) {
+            // a script runs on the desktop's worker with the explorer's files, its output goes to the terminal;
+            // it is run as the line `run "path"`: a quote or `$` in a name from a foreign disk could end the quoted
+            // word or be replaced by a variable
+            if path.contains(['"', '$']) || self.running {
+                self.browser.status = alloc::string::String::from("cannot run: a command runs, or a quote or $");
+                return;
+            }
+            self.out = n;
+            console::set_origin(n as u8);
+            self.start_command(alloc::format!("run \"{path}\""));
+            return;
+        }
+        if self.terms[n].job.is_some() {
+            self.browser.status = alloc::string::String::from("cannot run: the terminal runs a program already");
+            return;
+        }
+        // the desktop's console asks for the files: the desktop serves them (`serve_background`)
+        match process::start_interactive(alloc::vec![path], n as u8) {
+            Ok(id) => self.terms[n].job = Some(id),
+            Err(e) => console::print_for(n as u8, &alloc::format!("error: {e}\n")),
+        }
+    }
+
+    /// Programs the explorer started that have ended: their last words, and a new prompt of the terminal's shell.
+    pub(super) fn finish_programs(&mut self) {
+        for (terminal, _, text) in process::take_finished() {
+            console::print_for(terminal, &text);
+            if let Some(term) = self.terms.get_mut(terminal as usize) {
+                term.job = None;
+                if let Some(slot) = term.slot {
+                    input::send_char(Target::console(slot), '\r');
+                }
             }
         }
     }

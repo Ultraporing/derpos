@@ -26,14 +26,14 @@ pub fn closing() -> bool {
     slot(task::console()).is_some_and(|at| CLOSING[at].load(Ordering::Acquire))
 }
 
-/// Is the caller (a shell or a program) in a pane?
+/// Is the caller (a shell or a program) in a pane of a mux (not in a desktop terminal, which uses a slot too)?
 pub fn in_pane() -> bool {
-    slot(task::console()).is_some()
+    slot(task::console()).is_some() && !console::in_terminal()
 }
 
-/// Opens a pane of `cols` x `rows` cells for console `host` and starts its shell. None if all slots are used.
-pub fn spawn(host: u8, cols: usize, rows: usize) -> Option<u8> {
-    vt::runtime()?; // the shell of console 1 runs
+/// Takes a free slot for a screen with a shell (a mux pane or a desktop terminal): both bits are set, the shell
+/// clears its own (`shell_ended`) when it ends, the owner the other one (`release`). None if all are used.
+pub(in crate::shell) fn claim() -> Option<u8> {
     let at = loop {
         let used = USED.load(Ordering::Acquire);
         let both = |at: usize| 1u32 << at | 1 << (at + LAYOUT);
@@ -42,8 +42,26 @@ pub fn spawn(host: u8, cols: usize, rows: usize) -> Option<u8> {
             break at;
         }
     };
-    let id = (CONSOLES + at) as u8;
     CLOSING[at].store(false, Ordering::Release);
+    Some((CONSOLES + at) as u8)
+}
+
+/// The shell of slot `id` has ended: its part of the slot is free.
+pub(in crate::shell) fn shell_ended(id: u8) {
+    if let Some(at) = slot(id) {
+        USED.fetch_and(!(1 << at), Ordering::AcqRel);
+    }
+}
+
+/// Does the shell of slot `id` still run?
+pub(in crate::shell) fn shell_runs(id: u8) -> bool {
+    slot(id).is_some_and(|at| USED.load(Ordering::Acquire) & 1 << at != 0)
+}
+
+/// Opens a pane of `cols` x `rows` cells for console `host` and starts its shell. None if all slots are used.
+pub fn spawn(host: u8, cols: usize, rows: usize) -> Option<u8> {
+    vt::runtime()?; // the shell of console 1 runs
+    let id = claim()?;
     console::open_pane(id, host, cols, rows);
     task::spawn(move || {
         task::set_console(id);
@@ -66,7 +84,7 @@ pub fn spawn(host: u8, cols: usize, rows: usize) -> Option<u8> {
         let _ = files.unmount();
         input::close(Target::console(id));
         console::close_pane(id);
-        USED.fetch_and(!(1 << at), Ordering::AcqRel);
+        shell_ended(id);
         keys::push(host, Cmd::Exited(id));
     });
     Some(id)

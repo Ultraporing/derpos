@@ -18,6 +18,7 @@ mod rat;
 mod render;
 mod scrollback;
 mod settings;
+mod slots;
 mod startmenu;
 mod taskmgr;
 mod terminal;
@@ -31,8 +32,7 @@ mod window;
 
 use crate::files::Files;
 use crate::input::{self, Target};
-use crate::{console, cpu, efi, print, println, process, shell, task, text, usb};
-use alloc::collections::VecDeque;
+use crate::{console, cpu, efi, println, process, shell, task, text, usb};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -47,7 +47,6 @@ use window::Window;
 
 const TITLE: i32 = 22;
 const TASKBAR: i32 = 30;
-const MAX_TERMINALS: usize = 4;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -63,14 +62,16 @@ enum App {
 
 struct Desktop<'a> {
     canvas: Canvas,
-    files: *mut Files, // the running command's while `running`
+    files: *mut Files, // the desktop's own (the explorer's); the running command's while `running`
     runtime: &'a efi::RuntimeServices,
-    job: Option<task::Handle>, // the running command
+    job: Option<task::Handle>, // the desktop's running command (`gui.ds`); terminals run theirs in their shells
     running: bool,
-    windows: Vec<Window>,      // back to front; the last one has the keyboard
-    hidden: Vec<Window>,       // minimised
-    scrolling: bool,           // the left button is down after a press on a scroll bar or the settings
-    grip: Option<(u32, bool)>, // the program window that asked to hold the pointer, and whether it does
+    closing: Vec<u8>,            // screens of terminals whose shells were asked to end (slots.rs)
+    power: Option<&'static str>, // a restart or shutdown that waits for the terminals to end
+    windows: Vec<Window>,        // back to front; the last one has the keyboard
+    hidden: Vec<Window>,         // minimised
+    scrolling: bool,             // the left button is down after a press on a scroll bar or the settings
+    grip: Option<(u32, bool)>,   // the program window that asked to hold the pointer, and whether it does
     terms: Vec<Term>,
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
@@ -268,15 +269,11 @@ impl Desktop<'_> {
         let mut last_render = 0;
         let mut turned = screen::generation();
         let mut disks = crate::block::generation();
-        // leaving waits for the running command
-        while !self.quit || self.running {
+        let mut unshown = false; // output that came after the last picture
+        // leaving waits for the running command and for the terminals' shells to end
+        while !self.quit || self.running || !self.closing.is_empty() || self.terms.iter().any(|t| t.slot.is_some()) {
             let mut input = false;
-            for (terminal, _, text) in process::take_finished() {
-                if let Some(term) = self.terms.get_mut(terminal as usize) {
-                    term.job = None;
-                }
-                console::print_for(terminal, &alloc::format!("{text}derp> "));
-            }
+            self.finish_programs();
             let finished = self.job.as_ref().is_some_and(task::Handle::finished);
             if finished {
                 self.finish_command();
@@ -295,6 +292,7 @@ impl Desktop<'_> {
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
+            self.poll_terminals();
             let disks_changed =
                 core::mem::replace(&mut disks, crate::block::generation()) != crate::block::generation();
             if disks_changed {
@@ -309,21 +307,22 @@ impl Desktop<'_> {
                 // programs in the background ask for files; no command uses them now
                 shell::serve_background(unsafe { &mut *self.files });
             }
-            let output = self.collect_output();
+            unshown |= self.collect_output();
             let now = cpu::ticks();
             if input {
                 last_input = now;
             }
-            // output of a running command redraws at most 20 times a second
+            // output alone (commands of the terminals running side by side) redraws at most 30 times a second
             let redraw = input
                 || rotated
                 || finished
                 || native_changed
                 || disks_changed
-                || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
+                || (unshown && now - last_render >= cpu::TIMER_HZ / 30);
             if redraw || now / cpu::TIMER_HZ != second {
                 second = now / cpu::TIMER_HZ;
                 last_render = now;
+                unshown = false;
                 self.render();
             } else if self.running {
                 task::yield_now();
@@ -372,11 +371,13 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 runtime,
                 job: None,
                 running: false,
+                closing: Vec::new(),
+                power: None,
                 windows: Vec::new(),
                 hidden: Vec::new(),
                 scrolling: false,
                 grip: None,
-                terms: alloc::vec![Term::new()],
+                terms: (0..shell::deskterm::MAX_TERMINALS).map(|_| Term::new()).collect(),
                 out: 0,
                 browser: Browser::new(),
                 viewer: None,
@@ -408,9 +409,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             } else if setup {
                 desktop.open_setup();
             }
-            if !desktop.start_autostart(0, true) {
-                print!("derp> ");
-            }
+            desktop.start_autostart(); // the terminal's shell starts when `gui.ds` is done
             desktop.run();
             drop(keys);
             mouse::disable();

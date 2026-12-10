@@ -51,7 +51,8 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
         });
     }
     let label = String::from(name);
-    let owner = console::origin();
+    // a desktop terminal has its own screen: the output goes there through the thread's console, not a tag
+    let owner = if console::in_terminal() { console::NO_TERMINAL } else { console::origin() };
     task::spawn(move || {
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let serve = |request| {
@@ -214,11 +215,17 @@ pub fn job_count(vt: u8) -> usize {
     JOBS.lock().iter().filter(|j| j.console == vt && j.exit.is_none()).count()
 }
 
+/// Is a program started on console `owner` one of console `vt`'s? Its own, and for the desktop's console also
+/// those of the desktop's terminal windows (the Task Manager lists and ends them).
+pub(super) fn seen_from(owner: u8, vt: u8) -> bool {
+    owner == vt || (console::is_terminal(owner) && console::home(owner) == vt)
+}
+
 /// Asks a background program of the caller's console to end (like Ctrl+C).
 pub fn kill_job(id: u32) -> Result<(), &'static str> {
     let vt = task::console();
     let jobs = JOBS.lock();
-    let job = jobs.iter().find(|j| j.id == id && j.console == vt).ok_or("no such program")?;
+    let job = jobs.iter().find(|j| j.id == id && seen_from(j.console, vt)).ok_or("no such program")?;
     if job.exit.is_some() {
         return Err("it has finished already");
     }

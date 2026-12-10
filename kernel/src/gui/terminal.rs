@@ -101,9 +101,9 @@ impl Terminal {
         (((area.w - 8 - BAR) / 8).max(1) as usize, ((area.h - 4) / 16).max(1) as usize)
     }
 
-    /// Columns of text that fit (for the columns of a Tab listing).
-    pub fn columns(area: Rect) -> usize {
-        Self::size(area).0
+    /// Columns and rows of text that fit (the size of the terminal's screen for its shell and programs).
+    pub fn cells(area: Rect) -> (usize, usize) {
+        Self::size(area)
     }
 
     /// All rows, long lines wrapped; one more when the cursor has wrapped.

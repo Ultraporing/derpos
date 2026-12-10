@@ -20,7 +20,10 @@ pub fn wipe() {
 
 pub fn set_color(fg: u32, bg: u32) {
     let mut c = CONSOLE.lock();
-    let vt = crate::task::console();
+    let mut vt = crate::task::console();
+    if bg == RED && super::is_terminal(vt) {
+        vt = pane::home(vt); // a desktop terminal has no picture: the crash shows as one of the desktop's own
+    }
     // A red background announces a panic or fatal exception: it must be seen, on whichever console it happened.
     let home = pane::home(vt);
     if bg == RED && home != c.shown && !c.offscreen() {

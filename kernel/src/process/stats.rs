@@ -29,7 +29,7 @@ pub fn job_stats() -> Vec<JobStats> {
     let vt = task::console();
     let jobs = JOBS.lock();
     jobs.iter()
-        .filter(|j| j.console == vt)
+        .filter(|j| super::jobs::seen_from(j.console, vt))
         .map(|j| {
             let (mut threads, mut pages, mut addresses) = (0, 0, Vec::new());
             if let Some(shared) = j.shared.as_ref().filter(|_| j.exit.is_none()) {

@@ -32,6 +32,7 @@ fn read_char(files: &mut Files) -> char {
             return c;
         }
         serve_background(files);
+        super::deskterm::serve(files); // a desktop terminal lets go of a volume the explorer wants read-write
         crate::session::duress::finish(files); // a wipe on another console: this one lets its volumes go too
         crate::irq::sleep_unless(process::background_key(), IDLE_TICKS, || process::background_events() != seen);
     }

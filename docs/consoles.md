@@ -22,7 +22,8 @@ mounted there, and it starts in `/`.
 
 The desktop owns the screen while it runs. Alt+Fn and Ctrl+Alt+Fn keep their desktop meanings there (Alt+F4 closes
 a window), and `chvt` refuses. `gui` starts the desktop only from the console on the screen. Ctrl+Alt+Q returns to
-that console.
+that console. Every terminal window of the desktop has a screen and shell of its own from the same slots as the mux
+panes; see [terminals.md](terminals.md).
 
 ## What each console has of its own
 

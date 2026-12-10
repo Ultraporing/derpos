@@ -988,4 +988,18 @@ pub const GROUPS: &[Group] = &[
         ],
         run: g_system,
     },
+    Group {
+        name: "gui-terminals",
+        needs: PROGS | COPY,
+        heavy: false,
+        weight: 200,
+        checks: &[
+            "desktop terminals: built-ins run side by side, each terminal has its own variables",
+            "desktop terminals: Ctrl+C stops the program of its own terminal only",
+            "desktop terminals: a volume mounted read-write in one terminal is refused in another",
+            "desktop terminals: closing a terminal lets its volume go",
+            "desktop terminals: closing a terminal frees its screen (14 opened and ended one after the other)",
+        ],
+        run: g_gui_terminals,
+    },
 ];
