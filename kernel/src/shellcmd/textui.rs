@@ -3,6 +3,7 @@
 //! line for messages and questions) and then puts the cursor where it belongs (`console::goto`). A desktop terminal
 //! has no cursor addressing: these programs need the text console there (`available`).
 
+use crate::highlight::Class;
 use crate::{console, input, print, println, script, task, text};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -47,22 +48,36 @@ pub fn column(line: &[char], upto: usize) -> usize {
 
 /// The columns `from..from + width` of a line, tabs as spaces.
 pub fn window(line: &[char], from: usize, width: usize) -> String {
-    let (mut out, mut column) = (String::new(), 0);
-    for &c in line {
+    window_classes(line, &[], from, width).0
+}
+
+/// `window` with the class of each character of the line (`classes` may be empty: no classes).
+pub fn window_classes(line: &[char], classes: &[Class], from: usize, width: usize) -> (String, Vec<Class>) {
+    let (mut out, mut shown, mut column) = (String::new(), Vec::new(), 0);
+    for (k, &c) in line.iter().enumerate() {
         let start = column;
         column = advance(column, c);
         if column > from + width {
             break;
         }
-        if start < from {
-            out.extend(core::iter::repeat_n(' ', column.saturating_sub(from))); // a wide character cut in two
+        let added = if start < from {
+            column.saturating_sub(from) // a wide character cut in two
         } else if c == '\t' {
-            out.extend(core::iter::repeat_n(' ', column - start));
+            column - start
         } else {
+            0
+        };
+        if added == 0 && start >= from {
             out.push(safe(c));
+        } else {
+            out.extend(core::iter::repeat_n(' ', added));
+        }
+        if !classes.is_empty() {
+            let class = classes.get(k).copied().unwrap_or(Class::Plain);
+            shown.extend(core::iter::repeat_n(class, if added == 0 && start >= from { 1 } else { added }));
         }
     }
-    out
+    (out, shown)
 }
 
 /// `text` cut to `width` columns (a plain text without tabs) and filled with spaces up to there.
@@ -77,15 +92,27 @@ pub fn fit(text: &str, width: usize) -> String {
 /// Draws the whole screen: `body` rows (one less than the room are used by the caller), the inverse `status` line,
 /// the `bottom` line, and puts the cursor at `cursor` (column, row).
 pub fn paint(body: &[String], status: &str, bottom: &str, cursor: (usize, usize)) {
+    paint_colored(body, &[], status, bottom, cursor);
+}
+
+/// `paint` with the classes of the body's characters (row by row; none: plain).
+pub fn paint_colored(body: &[String], classes: &[Vec<Class>], status: &str, bottom: &str, cursor: (usize, usize)) {
     let cols = console::cols();
-    let mut out = String::new();
-    for row in body {
-        out += row;
-        out.push('\n');
-    }
     console::set_color(console::LIGHT_GREY, console::BLACK);
     console::clear();
-    print!("{out}");
+    if classes.is_empty() {
+        let mut out = String::new();
+        for row in body {
+            out += row;
+            out.push('\n');
+        }
+        print!("{out}");
+    } else {
+        for (n, row) in body.iter().enumerate() {
+            let chars: Vec<char> = row.chars().chain(core::iter::once('\n')).collect();
+            crate::highlight::out::print_classes(&chars, classes.get(n).map_or(&[], Vec::as_slice));
+        }
+    }
     console::set_color(console::BLACK, console::LIGHT_GREY);
     print!("{}", fit(status, cols - 1));
     console::set_color(console::LIGHT_GREY, console::BLACK);

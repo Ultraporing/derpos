@@ -3,6 +3,7 @@
 use super::{complete, serve_background};
 use crate::console::{self, BLACK, CONSOLES, LIGHT_GREEN, LIGHT_GREY};
 use crate::files::Files;
+use crate::highlight::input::show_change;
 use crate::sync::Mutex;
 use crate::{input, print, process, text};
 use alloc::string::String;
@@ -72,10 +73,9 @@ pub fn replace_line(line: &mut String, new: &str) {
         console::erase(text::erase_char(line));
     }
     for c in new.chars() {
-        if text::type_char(line, c) {
-            console::put(c);
-        }
+        text::type_char(line, c);
     }
+    show_change("", line);
 }
 
 pub(super) fn read_line(files: &mut Files) -> String {
@@ -112,10 +112,15 @@ pub(super) fn read_line(files: &mut Files) -> String {
                 line.clear();
                 break;
             }
-            '\x08' | '\x7F' => console::erase(text::erase_char(&mut line)),
+            '\x08' | '\x7F' => {
+                let old = line.clone();
+                text::erase_char(&mut line);
+                show_change(&old, &line);
+            }
             c => {
+                let old = line.clone();
                 if text::type_char(&mut line, c) {
-                    console::put(c);
+                    show_change(&old, &line);
                 }
             }
         }

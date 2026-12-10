@@ -12,7 +12,7 @@ use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{btrfs, console, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, pci, print, println, xfs};
+use crate::{btrfs, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, pci, print, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -598,25 +598,25 @@ impl Files {
             "ls" => {
                 let arg = word(&mut args);
                 let path = self.absolute(arg);
+                use crate::highlight::{Class, file_class, out::ls_entry};
+                let colors = crate::highlight::out::active();
                 for e in self.list_dir(&path)? {
                     match e.kind {
-                        Kind::Directory => println!("     <DIR>  {}", e.name),
-                        Kind::Symlink(target) => println!("     <LNK>  {} -> {target}", e.name),
-                        Kind::File => println!("{}  {}", e.size, e.name),
+                        Kind::Directory => ls_entry("     <DIR>  ", &e.name, Class::Directory, "", colors),
+                        Kind::Symlink(target) => {
+                            ls_entry("     <LNK>  ", &e.name, Class::Symlink, &format!(" -> {target}"), colors)
+                        }
+                        Kind::File => {
+                            let class = file_class(&e.name, false, false);
+                            ls_entry(&format!("{}  ", e.size), &e.name, class, "", colors)
+                        }
                     }
                 }
             }
             "cat" => {
                 let path = self.absolute(word(&mut args));
                 let data = self.read_abs(&path)?;
-                for c in String::from_utf8_lossy(&data).chars() {
-                    if c == '\n' || !c.is_control() {
-                        console::put(c);
-                    }
-                }
-                if data.last().is_some_and(|&b| b != b'\n') {
-                    print!("\n");
-                }
+                crate::highlight::out::cat(&path, &data);
             }
             "sum" => {
                 let path = self.absolute(word(&mut args));

@@ -7,6 +7,7 @@ use super::explorer::{BAR, ROW, list_area, remount_writable, visible_rows};
 use super::trace;
 use super::widgets::{BAR_WIDTH, Scrollbar, View};
 use crate::files::Files;
+use crate::highlight::{Lang::Plain, color_on_light};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -460,9 +461,14 @@ impl Viewer {
         let view = self.view(area);
         // the scroll bar, when the text does not fit, takes the right edge
         let room = list.w - 8 - if view.scrollable() { BAR_WIDTH } else { 0 };
-        for (row, line) in self.lines.iter().skip(self.scroll).take((list.h / ROW) as usize).enumerate() {
+        let rows = (list.h / ROW) as usize;
+        let lang = if crate::highlight::enabled() { crate::highlight::lang_for(&self.name) } else { Plain };
+        let classes = crate::highlight::classes_from(lang, &self.lines, self.scroll, rows);
+        for (row, line) in self.lines.iter().skip(self.scroll).take(rows).enumerate() {
             let y = list.y + row as i32 * ROW;
-            canvas.text(list.x + 4, y + 1, line.iter().map(|&c| if c == '\t' { ' ' } else { c }), room / 8, BLACK);
+            let class = |k: usize| classes.get(row).and_then(|c| c.get(k)).map_or(BLACK, |&c| color_on_light(c));
+            let colored = line.iter().enumerate().map(|(k, &c)| (if c == '\t' { ' ' } else { c }, class(k)));
+            canvas.text_colored(list.x + 4, y + 1, colored, room / 8);
         }
         if self.editable && focus && (self.scroll..self.scroll + (list.h / ROW) as usize).contains(&self.row) {
             let y = list.y + (self.row - self.scroll) as i32 * ROW;

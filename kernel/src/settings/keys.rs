@@ -70,6 +70,8 @@ pub const KEYS: &[Key] = &[
     k("Clock", "ShowWeek", "clock.week", "week", "yes or no: the ISO week number in the taskbar clock"),
     k("Display", "Rotation", "display.rotation", "rotation", "0, 90, 180 or 270: the picture turned clockwise"),
     k("Display", "Zoom", "display.zoom", "zoom", "100, 125, 150, 175 or 200 percent, as far as the screen has room"),
+    k("Display", "Colors", "display.colors", "colors", "yes or no: colored ls, grep, command line and file views"),
+    k("Display", "ColorTheme", "display.theme", "color_theme", "default or high-contrast: the colors of highlighting"),
     k("Storage", "Mount", "storage.mount", "mount", "a volume as `mount` takes it (d1p1, or d1p1 -w), or none"),
     k(
         "Autostart",
@@ -149,6 +151,8 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "clock.week" => yes_no(s.show_week),
         "display.rotation" => format!("{}", u32::from(s.display.turns) * 90),
         "display.zoom" => format!("{}", s.display.zoom),
+        "display.colors" => yes_no(s.colors),
+        "display.theme" => String::from(crate::highlight::THEMES[(s.color_theme as usize).min(1)]),
         "autostart.enabled" => yes_no(s.autostart),
         "autostart.limit" => format!("{}", s.autostart_limit),
         "storage.mount" => String::from(if s.mount.is_empty() { "none" } else { &s.mount }),

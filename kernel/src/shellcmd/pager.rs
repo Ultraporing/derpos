@@ -3,8 +3,9 @@
 //! G the start and the end, `/` searches, n repeats it, q ends. `more` ends by itself when the end was shown and a
 //! key asks for more. The text is never changed; control characters and bytes that are not UTF-8 show as U+FFFD.
 
-use super::textui::{self, ask, end_of_bottom, paint};
+use super::textui::{self, ask, end_of_bottom, paint_colored};
 use crate::files::Files;
+use crate::highlight::{self, Class, Lang, State};
 use crate::{console, fs, print, println, script, text};
 use alloc::format;
 use alloc::string::String;
@@ -15,20 +16,30 @@ const LIMIT: usize = 8 << 20;
 
 const KEYS: &str = "q quit  Space next page  b previous  Enter line  / search  n again  g start  G end";
 
-/// The screen rows of `text`: long lines wrap at `width` columns, tabs become spaces.
-fn wrap(text: &str, width: usize) -> Vec<Vec<char>> {
-    let mut rows = Vec::new();
+/// The screen rows of `text`: long lines wrap at `width` columns, tabs become spaces. With a language, also the
+/// class of every character of the rows (classified line by line before wrapping).
+fn wrap(text: &str, width: usize, lang: Lang) -> (Vec<Vec<char>>, Vec<Vec<Class>>) {
+    let (mut rows, mut row_classes) = (Vec::new(), Vec::new());
     if text.is_empty() {
-        return rows;
+        return (rows, row_classes);
     }
+    let colored = lang != Lang::Plain;
+    let (mut state, mut classes, mut chars) = (State::default(), Vec::new(), Vec::new());
     for line in text.split('\n') {
-        let (mut row, mut column) = (Vec::new(), 0);
-        for c in line.chars() {
+        chars.clear();
+        chars.extend(line.chars());
+        if colored {
+            highlight::classify(lang, &mut state, &chars, &mut classes);
+        }
+        let (mut row, mut row_class, mut column) = (Vec::new(), Vec::new(), 0);
+        for (k, &c) in chars.iter().enumerate() {
             let next = textui::advance(column, c);
             if next > width {
                 rows.push(core::mem::take(&mut row));
+                row_classes.push(core::mem::take(&mut row_class));
                 column = 0;
             }
+            let before = row.len();
             if c == '\t' {
                 let stop = textui::advance(column, c);
                 row.extend(core::iter::repeat_n(' ', stop - column));
@@ -37,18 +48,28 @@ fn wrap(text: &str, width: usize) -> Vec<Vec<char>> {
                 row.push(textui::safe(c));
                 column = textui::advance(column, c);
             }
+            if colored {
+                row_class.extend(core::iter::repeat_n(classes[k], row.len() - before));
+            }
         }
         rows.push(row);
+        row_classes.push(row_class);
     }
     if text.ends_with('\n') {
         rows.pop(); // the empty row after the last line end
+        row_classes.pop();
     }
-    rows
+    if !colored {
+        row_classes.clear();
+    }
+    (rows, row_classes)
 }
 
 struct Pager {
     name: String,
     rows: Vec<Vec<char>>,
+    /// The classes of the characters of `rows` (empty: no colors).
+    classes: Vec<Vec<Class>>,
     top: usize,
     room: usize,
     screen_rows: usize,
@@ -78,7 +99,11 @@ impl Pager {
             Some(p) => (end_of_bottom(p), self.screen_rows - 1),
             None => (0, self.screen_rows - 1),
         };
-        paint(&body, &status, bottom, cursor);
+        let classes: Vec<Vec<Class>> = match self.classes.is_empty() {
+            true => Vec::new(),
+            false => (0..self.room).map(|n| self.classes.get(self.top + n).cloned().unwrap_or_default()).collect(),
+        };
+        paint_colored(&body, &classes, &status, bottom, cursor);
     }
 
     fn find_next(&mut self, from: usize) {
@@ -144,9 +169,13 @@ pub fn show(command: &str, name: &str, text: &str, note: &str) {
         return;
     }
     let Some((screen_rows, cols)) = textui::available(command) else { return };
+    // a pipe's text has no file type; a file is highlighted by its name
+    let lang = if highlight::enabled() && name != "(input)" { highlight::lang_for(name) } else { Lang::Plain };
+    let (rows, classes) = wrap(text, cols - 1, lang);
     let mut pager = Pager {
         name: String::from(name),
-        rows: wrap(text, cols - 1),
+        rows,
+        classes,
         top: 0,
         room: screen_rows - 2,
         screen_rows,
