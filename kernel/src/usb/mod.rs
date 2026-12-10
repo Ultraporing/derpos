@@ -118,6 +118,7 @@ pub fn poll_input() -> u64 {
         }
         let mut due = u64::MAX;
         for c in controllers.iter() {
+            c.rearm();
             due = due.min(if c.interrupt_driven() { c.next_look() } else { now + 1 });
         }
         for k in keyboards.iter() {
