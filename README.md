@@ -28,11 +28,11 @@ data you care about.
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
 | **Text editor (desktop)** | **`edit` (text mode)** |
-| ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![edit in text mode: nano-like editor with status line and key help](docs/screenshots/edit.png) |
+| ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![edit in text mode: nano-like editor with status line, key help and Markdown highlighting](docs/screenshots/edit.png) |
 | **Scroll bar** | **Unlocking a LUKS volume** |
 | ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) | ![File explorer: a locked LUKS volume asks for its passphrase, shown as stars](docs/screenshots/explorer-unlock.png) |
-| **Virtual consoles** | |
-| ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | |
+| **Virtual consoles** | **Colored output** |
+| ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | ![ls, cat of a DerpScript and an INI file, grep and the command line in color](docs/screenshots/highlight.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
