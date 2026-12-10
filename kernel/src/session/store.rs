@@ -1,7 +1,8 @@
-//! The account store `derpos.users`: one line `user=<name>:<rounds>:<salt hex>:<hash hex>` per account, comments with
-//! `#`. Only hashes are stored. The file comes from the boot volume, so it is read like hostile input: size and
-//! line limits, strict syntax, and anything wrong refuses the whole file (the caller then keeps the login locked
-//! instead of opening the system). Nothing here can panic.
+//! The account store `derpos.users`: one line `user=<name>:<rounds>:<salt hex>:<hash hex>` per account, at most one
+//! line `duress=<rounds>:<salt hex>:<PIN hash hex>:<password hash hex>` (the opt-in duress credentials, see
+//! `duress.rs`), comments with `#`. Only hashes are stored. The file comes from the boot volume, so it is read like
+//! hostile input: size and line limits, strict syntax, and anything wrong refuses the whole file (the caller then
+//! keeps the login locked instead of opening the system). Nothing here can panic.
 
 use super::hash::{MAX_ITERATIONS, MIN_ITERATIONS};
 use alloc::format;
@@ -20,6 +21,23 @@ pub struct Account {
     pub iterations: u32,
     pub salt: [u8; 16],
     pub hash: [u8; 32],
+}
+
+/// The duress PIN and the duress password: one salt and one round count for both, so that checking a typed
+/// credential against them costs one hash, the same as checking a password.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Duress {
+    pub iterations: u32,
+    pub salt: [u8; 16],
+    pub pin: [u8; 32],
+    pub password: [u8; 32],
+}
+
+/// The whole content of `derpos.users`.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Store {
+    pub accounts: Vec<Account>,
+    pub duress: Option<Duress>,
 }
 
 /// A user name: 1 to 32 letters, digits, `_`, `-` or `.`.
@@ -44,61 +62,100 @@ fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
-pub fn to_text(accounts: &[Account]) -> String {
+pub fn to_text(store: &Store) -> String {
     let mut out = String::from("# DerpOS accounts: password hashes only (PBKDF2-HMAC-SHA256). Written by `user`.\n");
-    for a in accounts {
+    for a in &store.accounts {
         out += &format!("user={}:{}:{}:{}\n", a.name, a.iterations, hex(&a.salt), hex(&a.hash));
     }
+    if let Some(d) = &store.duress {
+        out += &format!("duress={}:{}:{}:{}\n", d.iterations, hex(&d.salt), hex(&d.pin), hex(&d.password));
+    }
     out
+}
+
+fn rounds(text: &str) -> Option<u32> {
+    let n: u32 = text.parse().ok()?;
+    (MIN_ITERATIONS..=MAX_ITERATIONS).contains(&n).then_some(n)
 }
 
 fn parse_line(rest: &str) -> Option<Account> {
     let mut fields = rest.split(':');
     let name = fields.next().filter(|n| valid_name(n))?;
-    let iterations: u32 = fields.next()?.parse().ok()?;
+    let iterations = rounds(fields.next()?)?;
     let salt = unhex::<16>(fields.next()?)?;
     let hash = unhex::<32>(fields.next()?)?;
-    if fields.next().is_some() || !(MIN_ITERATIONS..=MAX_ITERATIONS).contains(&iterations) {
+    if fields.next().is_some() {
         return None;
     }
     Some(Account { name: String::from(name), iterations, salt, hash })
 }
 
+fn parse_duress(rest: &str) -> Option<Duress> {
+    let mut fields = rest.split(':');
+    let iterations = rounds(fields.next()?)?;
+    let salt = unhex::<16>(fields.next()?)?;
+    let pin = unhex::<32>(fields.next()?)?;
+    let password = unhex::<32>(fields.next()?)?;
+    if fields.next().is_some() {
+        return None;
+    }
+    Some(Duress { iterations, salt, pin, password })
+}
+
 /// Reads the text of a store. Any error refuses the whole file.
-pub fn parse(data: &[u8]) -> Result<Vec<Account>, &'static str> {
+pub fn parse(data: &[u8]) -> Result<Store, &'static str> {
     if data.len() > MAX_BYTES {
         return Err("too large");
     }
     let text = core::str::from_utf8(data).map_err(|_| "not text")?;
-    let mut accounts: Vec<Account> = Vec::new();
+    let mut store = Store::default();
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        if n >= MAX_LINES || accounts.len() >= MAX_ACCOUNTS {
+        if n >= MAX_LINES || store.accounts.len() >= MAX_ACCOUNTS {
             return Err("too many lines");
         }
+        if let Some(rest) = line.strip_prefix("duress=") {
+            if store.duress.is_some() {
+                return Err("two duress lines");
+            }
+            store.duress = Some(parse_duress(rest).ok_or("a line is not valid")?);
+            continue;
+        }
         let account = line.strip_prefix("user=").and_then(parse_line).ok_or("a line is not valid")?;
-        if accounts.iter().any(|a| a.name == account.name) {
+        if store.accounts.iter().any(|a| a.name == account.name) {
             return Err("a name is used twice");
         }
-        accounts.push(account);
+        store.accounts.push(account);
     }
-    Ok(accounts)
+    if store.duress.is_some() && store.accounts.is_empty() {
+        return Err("duress credentials without an account");
+    }
+    Ok(store)
 }
 
 /// Checks of the parser and the writer, for `selftest`.
 pub fn selftest() -> bool {
     let sample = Account { name: String::from("alice"), iterations: MIN_ITERATIONS, salt: [7; 16], hash: [9; 32] };
-    let text = to_text(core::slice::from_ref(&sample));
-    let good = parse(text.as_bytes()).is_ok_and(|v| v == [sample.clone()]);
+    let duress = Duress { iterations: MIN_ITERATIONS, salt: [1; 16], pin: [2; 32], password: [3; 32] };
+    let full = Store { accounts: alloc::vec![sample.clone()], duress: Some(duress) };
+    let text = to_text(&Store { accounts: alloc::vec![sample.clone()], duress: None });
+    let good = parse(text.as_bytes()).is_ok_and(|s| s.accounts == [sample.clone()] && s.duress.is_none());
+    let full_text = to_text(&full);
+    let duress_line = full_text.lines().nth(2).unwrap_or("");
     let line = text.lines().nth(1).unwrap_or("");
     let bad = |s: &str| parse(s.as_bytes()).is_err();
-    good && parse(b"").is_ok_and(|v| v.is_empty())
+    good && parse(full_text.as_bytes()).is_ok_and(|s| s == full)
+        && parse(b"").is_ok_and(|s| s == Store::default())
         && bad(&line.replace(":10000:", ":9:"))
         && bad(&line.replace(":10000:", ":4000000000:"))
         && bad(&format!("{line}\n{line}\n"))
+        && bad(&format!("{full_text}{duress_line}\n"))
+        && bad(duress_line)
+        && bad(&duress_line.replace("duress=10000:", "duress=9:"))
+        && bad(&format!("{line}\n{duress_line}:00"))
         && bad("user=alice")
         && bad("user=:10000::")
         && bad("user=a b:10000:00:00")

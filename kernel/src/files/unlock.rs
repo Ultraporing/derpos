@@ -2,7 +2,7 @@
 //! that `mount` works on it. `lock` (and logging out) forgets the keys again.
 
 use super::Files;
-use crate::session::prompt;
+use crate::session::{self, prompt};
 use crate::{luks, part, println, script};
 use alloc::format;
 
@@ -19,7 +19,17 @@ impl Files {
         }
         let Some(passphrase) = prompt::read("Passphrase: ", self) else { return Ok(()) };
         let volume = self.volumes[at].clone();
-        let device = luks::unlock(&volume, passphrase.as_bytes())?;
+        let device = match luks::unlock(&volume, passphrase.as_bytes()) {
+            Ok(device) => device,
+            // the real passphrase is tried first; only a refused one can be a duress credential
+            Err(e) => {
+                if session::duress::check(passphrase.as_bytes()) {
+                    drop(passphrase);
+                    session::duress::finish(self);
+                }
+                return Err(e);
+            }
+        };
         self.volumes[at] = volume.viewed_through(device, "unlocked LUKS");
         println!("unlocked {name} (read-only). mount {name}");
         Ok(())
@@ -30,5 +40,13 @@ impl Files {
         self.unmount()?;
         self.volumes = part::scan();
         Ok(())
+    }
+
+    /// The duress wipe: lets the mounted volume go and forgets every unlocked volume even if writing back fails,
+    /// so that no LUKS key stays in memory (the decrypting devices zero their keys when they are dropped).
+    pub fn forget_all(&mut self) {
+        let _ = self.unmount();
+        self.volumes = part::scan();
+        self.blocks = crate::block::generation();
     }
 }

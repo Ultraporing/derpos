@@ -83,7 +83,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "ntp" | "location" | "net" | "ping" | "dns" | "http" | "https" | "fetch" | "twoconn" | "trust" | "dhcp" => {
             Right::Network
         }
-        "user" | "passwd" => Right::Account,
+        "user" | "passwd" | "duress" => Right::Account,
         // everything else is a file command (or unknown): edit writes files, less and more read them, all need the file right
         _ => Right::Files,
     })
@@ -138,5 +138,6 @@ pub fn selftest() -> bool {
         && needs("less", "x.txt") == Some(Right::Files)
         && needs("more", "") == Some(Right::Files)
         && needs("nosuchcommand", "") == Some(Right::Files)
+        && needs("duress", "set") == Some(Right::Account)
         && needs("shutdown", "").is_none()
 }

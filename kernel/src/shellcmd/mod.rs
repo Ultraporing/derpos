@@ -25,6 +25,7 @@ mod virt;
 pub use display::display;
 pub use pager::show as page_text;
 pub use virt::virt;
+mod duress;
 mod user;
 
 use crate::efi;
@@ -116,6 +117,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "kbd" => kbd::kbd(args),
         "settings" => settings::settings(args, files),
         "user" => user::user(args, files),
+        "duress" => duress::duress(args, files),
         "passwd" => user::passwd(files),
         "login" => user::login(args, files),
         "logout" => user::logout(files),

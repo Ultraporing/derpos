@@ -38,6 +38,11 @@ pub fn remember(line: &str) {
     }
 }
 
+/// Forgets every remembered command line (the duress wipe).
+pub fn forget_history() {
+    HISTORY.lock().clear();
+}
+
 /// The command `back` steps ago (1 is the last).
 pub fn recall(back: usize) -> Option<String> {
     let history = HISTORY.lock();
@@ -492,7 +497,8 @@ cp [-r] <from> <to>, mv <from> <to>, rm [-r] <path>  (to a folder: into it)
 crc32 sha256 sha512 <file>
 find [folder] <part of a name>, du [folder], stat <path>, hexdump <file> [bytes], cmp <a> <b>, reg <hive> [key]
 selftest  check checksum, compression and TLS crypto code
-user add|list|del <name>, passwd, login <name>, logout, whoami  the DerpOS login (off until the first account; docs/security.md)";
+user add|list|del <name>, passwd, login <name>, logout, whoami  the DerpOS login (off until the first account; docs/security.md)
+duress [set|off]  opt-in duress PIN and password: typed at any credential prompt they wipe the accounts, settings and keys";
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let expanded;
@@ -502,12 +508,18 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     } else {
         line
     };
-    execute_expanded(line, runtime, files)
+    execute_expanded(line, runtime, files);
+    // a wipe started inside the line (the desktop's login screen) is finished before the next prompt
+    crate::session::duress::finish(files);
 }
 
 /// The dispatcher for a line whose `$` variables are already replaced (scripts expand a line themselves).
 /// Every command, typed or from a script, goes through here.
 pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    // a duress wipe that is not finished yet comes first, and the line (of a script) does not run
+    if crate::session::duress::finish(files) {
+        return;
+    }
     let segments = crate::pipe::split_pipeline(line);
     if !crate::session::policy::allow_line(&segments) {
         return; // the DerpOS login: nothing of the line runs without the right (docs/security.md)
