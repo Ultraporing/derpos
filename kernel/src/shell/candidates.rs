@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 /// Every command of the shell, the names `help` explains and the policy table decides on (`selftest` checks both).
 pub const COMMANDS: &[&str] = &[
     "acpi",
+    "alias",
     "backdoor",
     "beep",
     "bench",
@@ -236,6 +237,10 @@ pub fn arguments(files: &Files, command: &str, before: &[String], part: &str) ->
             COMMANDS.iter().filter(|c| allowed(c)).for_each(|c| found.offer(part, c, false));
         }
         "bench" if first == "disk" => volumes(files, &mut found, part),
+        "alias" if index == 0 && !part.starts_with('-') || index == 1 && first == "-d" => {
+            volumes(files, &mut found, part)
+        }
+        "alias" => return Some(Found::new(true)),
         "settings" if index == 1 && matches!(first, "get" | "set") => {
             for key in crate::settings::keys::KEYS {
                 found.offer(part, &alloc::format!("{}.{}", key.category, key.name), false);

@@ -79,6 +79,22 @@ fn merge() -> bool {
     migrated && kept && found
 }
 
+/// Aliases: read back, a removed one does not survive a merge, bad lines are refused one by one.
+fn aliases() -> bool {
+    let mut s = Settings::default();
+    s.aliases = alloc::vec![(String::from("gpt-0123abcd-0000"), String::from("Games"))];
+    let mut back = Settings::default();
+    let read = parse(to_text(&s).as_bytes(), &mut back).is_ok() && back.aliases == s.aliases;
+    let old = "[Region]\nRegion = de_DE\n[Volumes]\ngpt-0123abcd-0000 = Games\nfs-fat-1234abcd = Old\n";
+    let merged = store::merge_text(old, &s);
+    let removed = !merged.contains("Old") && merged.matches("[Volumes]").count() == 1 && merged.contains("= Games");
+    let mut checked = Settings::default();
+    let text = b"[Volumes]\nd0p1 = A\ngpt-0123abcd-0000 = B/C\ngpt-0123abcd-0000 = Fine\nfs-fat-1234abcd = fine\n";
+    let report = parse(text, &mut checked);
+    let refused = report.is_ok_and(|r| r.ignored == 3 && r.applied == 1) && checked.aliases.len() == 1;
+    read && removed && refused && volumes::selftest()
+}
+
 const MAX_LINES_BYTES: usize = store::MAX_BYTES;
 
 fn formats() -> bool {
@@ -103,5 +119,5 @@ fn formats() -> bool {
 }
 
 pub fn selftest() -> Vec<(&'static str, bool)> {
-    alloc::vec![("settings file and formats", round_trip() && hostile() && formats() && merge())]
+    alloc::vec![("settings file and formats", round_trip() && hostile() && formats() && merge() && aliases())]
 }

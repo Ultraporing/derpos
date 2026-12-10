@@ -20,6 +20,11 @@ fn is_boot_partition(v: &Volume, p: &crate::efi::BootPart) -> bool {
     v.number as u64 == p.number as u64 && start_ok && signature_ok
 }
 
+/// Is `v` the partition the kernel was started from? False when the firmware did not say.
+pub fn is_boot(v: &Volume) -> bool {
+    crate::efi::BOOT_PART.lock().is_some_and(|boot| is_boot_partition(v, &boot))
+}
+
 /// The partition the kernel was started from, if the firmware named it and it is found again.
 pub fn boot_partition() -> Option<Volume> {
     let boot = (*crate::efi::BOOT_PART.lock())?;

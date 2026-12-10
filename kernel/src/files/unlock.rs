@@ -24,8 +24,8 @@ pub fn volumes_generation() -> u32 {
 }
 
 impl Files {
-    fn volume_index(&self, name: &str) -> Option<usize> {
-        self.volumes.iter().position(|v| format!("d{}p{}", v.disk, v.number) == name)
+    fn volume_index(&mut self, name: &str) -> Option<usize> {
+        self.find_volume(name).ok()
     }
 
     /// Unlocks `name` with `passphrase`: the one path of the shell and the desktop. The real passphrase is tried
@@ -70,7 +70,7 @@ impl Files {
         result?;
         if flag == "-w" {
             println!("unlocked {name}");
-            return self.mount(&format!("{name} -w"));
+            return self.mount(&format!("\"{name}\" -w"));
         }
         println!("unlocked {name}. mount {name} (read-only) or mount {name} -w (read-write)");
         Ok(())
@@ -94,7 +94,8 @@ impl Files {
         if self.volumes[at].kind != UNLOCKED {
             return Err("this volume is not unlocked");
         }
-        if self.mounted_volume().is_some_and(|(mounted, _)| mounted == name) {
+        let id = format!("d{}p{}", self.volumes[at].disk, self.volumes[at].number);
+        if self.mounted_volume().is_some_and(|(mounted, _)| mounted == id) {
             self.unmount()?;
         }
         let (disk, number) = (self.volumes[at].disk, self.volumes[at].number);

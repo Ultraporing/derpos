@@ -29,7 +29,11 @@ impl MountError {
 
 /// What a volume looks like to the file explorer.
 pub struct Place {
+    /// The id (`d1p2`): what the explorer passes to `mount_volume` and the traces show.
     pub name: String,
+    /// The name people see (alias, label, DBoot or the id) and where it comes from.
+    pub title: String,
+    pub ident: super::names::Ident,
     pub mib: u64,
     pub kind: &'static str,
     /// The file system (or container) found, "unknown" if nothing.
@@ -55,6 +59,7 @@ impl Files {
         }
         let (name, writable) = self.mounted_volume.take().unwrap_or_default();
         self.mounted = None;
+        self.mounted_boot = false;
         self.medium = None;
         self.cwd = String::from("/");
         println!(
@@ -64,10 +69,19 @@ impl Files {
         true
     }
 
-    /// Ejects the medium of a drive (`eject d1`): a volume mounted from it is unmounted first.
+    /// Ejects the medium of a drive (`eject d1`, or a volume's name): a volume mounted from it is unmounted first.
+    /// The drive the system started from is refused.
     pub fn eject(&mut self, drive: &str) -> Result<(), &'static str> {
-        let number = drive.strip_prefix('d').and_then(|r| r.split('p').next()).and_then(|n| n.parse::<usize>().ok());
+        let by_name = self.find_volume(drive).ok().map(|at| self.volumes[at].disk);
+        let number = by_name.or_else(|| {
+            drive.strip_prefix('d').and_then(|r| r.split('p').next()).and_then(|n| n.parse::<usize>().ok())
+        });
         let device = number.and_then(|n| crate::block::devices().get(n).cloned()).ok_or("no such drive (see lsblk)")?;
+        let boot = self.idents().iter().map(|i| i.boot).collect::<alloc::vec::Vec<bool>>();
+        let boot_disk = boot.iter().zip(&self.volumes).any(|(b, v)| *b && Some(v.disk) == number);
+        if boot_disk {
+            return Err("the system was started from this drive: it cannot be ejected");
+        }
         let on_it = self.medium.is_some_and(|(disk, _)| Some(disk) == number);
         if on_it {
             self.unmount()?;
@@ -81,9 +95,9 @@ impl Files {
     /// and the explorer both go through here.
     pub fn mount_volume(&mut self, name: &str, writable: bool) -> Result<&'static str, MountError> {
         let known = |reason| MountError { driver: None, identified: None, reason };
-        let Some(volume) = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned() else {
-            return Err(known("no such volume"));
-        };
+        let at = self.find_volume(name).map_err(known)?;
+        let (volume, boot) = (self.volumes[at].clone(), self.idents().get(at).is_some_and(|i| i.boot));
+        let name = format!("d{}p{}", volume.disk, volume.number);
         // an encrypted or foreign container is never handed to a driver, even if its first sectors look like one
         if let Some(what) = volume.identify() {
             return Err(MountError {
@@ -103,7 +117,8 @@ impl Files {
                 Ok(Some(fs)) => {
                     let fs_name = fs.name();
                     self.mounted = Some(fs);
-                    self.mounted_volume = Some((String::from(name), writable));
+                    self.mounted_volume = Some((name, writable));
+                    self.mounted_boot = boot;
                     self.medium =
                         crate::block::devices().get(volume.disk).and_then(|d| d.medium()).map(|m| (volume.disk, m));
                     return Ok(fs_name);
@@ -122,14 +137,14 @@ impl Files {
     /// A volume of `lsblk` by name, for raw sector access.
     pub fn volume_named(&mut self, name: &str) -> Option<crate::part::Volume> {
         self.sync_volumes();
-        self.volumes.iter().find(|v| alloc::format!("d{}p{}", v.disk, v.number) == name).cloned()
+        self.find_volume(name).ok().map(|at| self.volumes[at].clone())
     }
 
     /// Opens a volume of `lsblk` read-only next to the mounted one (the DOS machine's drive A:). Nothing is mounted.
     pub fn open_read_only(&mut self, name: &str) -> Result<alloc::boxed::Box<dyn crate::fs::FileSystem>, &'static str> {
         self.sync_volumes();
-        let volume = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned();
-        let volume = volume.ok_or("no such volume")?;
+        let at = self.find_volume(name)?;
+        let volume = self.volumes[at].clone();
         if volume.identify().is_some() {
             return Err("no supported filesystem");
         }
@@ -153,10 +168,12 @@ impl Files {
     }
 
     /// Every volume with its file system, found by trying the drivers read-only (nothing stays mounted).
-    pub fn places(&self) -> Vec<Place> {
+    pub fn places(&mut self) -> Vec<Place> {
+        let (aliases, idents) = (super::names::aliases(), self.idents().to_vec());
         self.volumes
             .iter()
-            .map(|v| {
+            .zip(idents)
+            .map(|(v, ident)| {
                 let mut found: (&'static str, Option<&'static str>) = ("unknown", None);
                 let identified = v.identify();
                 let mut seen = identified.is_some();
@@ -182,7 +199,9 @@ impl Files {
                     found = ("unknown", Some("no supported file system"));
                 }
                 Place {
-                    name: format!("d{}p{}", v.disk, v.number),
+                    name: ident.id.clone(),
+                    title: ident.display(&aliases),
+                    ident,
                     mib: v.sectors / 2048,
                     kind: v.kind,
                     fs: found.0,

@@ -4,7 +4,7 @@ use super::{Files, range, word};
 use crate::block::Result;
 use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::Kind;
-use crate::{console, part, pci, print, println};
+use crate::{console, pci, print, println};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -15,7 +15,7 @@ impl Files {
             "lspci" => pci::list(),
             "lsblk" => {
                 self.sync_volumes();
-                part::list(&self.volumes)
+                self.lsblk()
             }
             "mount" => {
                 self.sync_volumes();
@@ -24,6 +24,7 @@ impl Files {
             "unlock" => self.unlock(args)?,
             "lock" => self.lock_command(args)?,
             "mkfs" => self.mkfs(args)?,
+            "alias" => self.alias_command(args)?,
             "umount" => self.unmount()?,
             "eject" => {
                 let drive = word(&mut args);
@@ -196,14 +197,13 @@ impl Files {
             "write" => self.write_command(args)?,
             "cut" => self.cut_command(args),
             "cp" | "mv" => {
-                let mut first = word(&mut args);
-                let recursive = command == "cp" && first == "-r";
-                if recursive {
-                    first = word(&mut args);
-                }
+                let (recursive, first) = self.options(&mut args, if command == "cp" { "rf" } else { "f" });
                 let to = word(&mut args);
                 if first.is_empty() || to.is_empty() {
-                    println!("usage: {command} {}<from> <to or folder>", if command == "cp" { "[-r] " } else { "" });
+                    println!(
+                        "usage: {command} {}<from> <to or folder>",
+                        if command == "cp" { "[-r] [-f] " } else { "[-f] " }
+                    );
                     crate::script::fail();
                 } else {
                     let from = self.absolute(first);
@@ -213,6 +213,10 @@ impl Files {
                         let name = from.rsplit('/').next().unwrap_or("");
                         to = self.absolute(&format!("{}/{name}", to.trim_end_matches('/')));
                     }
+                    if command == "mv" {
+                        self.guard(&from, true)?;
+                    }
+                    self.guard(&to, false)?;
                     if from == to || to.starts_with(&format!("{}/", from.trim_end_matches('/'))) {
                         println!("{command}: cannot copy a file onto itself or a folder into itself");
                     } else if self.is_dir(&from) {
@@ -245,6 +249,7 @@ impl Files {
                 } else {
                     let path = self.absolute(name);
                     if self.read_abs(&path).is_err() {
+                        self.guard(&path, false)?;
                         self.fs()?.write_file(&path, &[])?;
                     }
                 }
@@ -279,15 +284,12 @@ impl Files {
                 self.fs()?.mkdir(&path)?;
             }
             "rm" => {
-                let mut name = word(&mut args);
-                let recursive = name == "-r";
-                if recursive {
-                    name = word(&mut args);
-                }
+                let (recursive, name) = self.options(&mut args, "rf");
                 let path = self.absolute(name);
                 if path == "/" {
                     return Err("rm: refusing to remove the root");
                 }
+                self.guard(&path, true)?;
                 if recursive {
                     self.remove_tree(&path)?;
                 } else {
@@ -300,5 +302,18 @@ impl Files {
             }
         }
         Ok(())
+    }
+
+    /// The options before the names: `-r`, `-f` or both in one word, only the letters in `allowed`. `-f` opens the
+    /// boot file guard (guard.rs) for this one command. Returns whether `-r` was given and the first other word.
+    fn options<'a>(&mut self, args: &mut &'a str, allowed: &str) -> (bool, &'a str) {
+        let mut recursive = false;
+        loop {
+            let w = word(args);
+            let letters = w.strip_prefix('-').filter(|l| !l.is_empty() && l.chars().all(|c| allowed.contains(c)));
+            let Some(letters) = letters else { return (recursive, w) };
+            recursive |= letters.contains('r');
+            self.force |= letters.contains('f');
+        }
     }
 }

@@ -8,6 +8,7 @@ pub mod keys;
 mod regions;
 mod selftest;
 pub mod store;
+pub mod volumes;
 
 pub use boot::{
     boot_partition, load_boot_volume, location, needs_first_setup, read_boot_file, save_boot_volume, write_boot_file,
@@ -88,6 +89,8 @@ pub struct Settings {
     pub autostart: bool,
     /// Steps one autostart script may run (the script engine's step budget).
     pub autostart_limit: u64,
+    /// Volume aliases: (stable key, name), see `volumes`.
+    pub aliases: Vec<(String, String)>,
 }
 
 impl Default for Settings {
@@ -115,6 +118,7 @@ impl Default for Settings {
             display: crate::screen::Mode::PLAIN,
             autostart: true,
             autostart_limit: 100_000,
+            aliases: Vec::new(),
         }
     }
 }

@@ -1,6 +1,10 @@
 //! Shell commands for disks and files.
 
+mod alias;
 mod commands;
+mod guard;
+mod label;
+pub mod names;
 mod places;
 pub use places::Place;
 mod range;
@@ -10,7 +14,6 @@ mod volcmd;
 mod write;
 
 use crate::block::Result;
-
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
 use crate::{btrfs, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, println, xfs};
@@ -39,7 +42,10 @@ pub struct Files {
     mounted_volume: Option<(String, bool)>, // name and writable of the mounted volume
     medium: Option<(usize, u32)>,           // disk and medium number of a mounted volume on a removable drive
     cwd: String,
-    blocks: u32, // block::generation() when the volumes were looked for
+    blocks: u32,                             // block::generation() when the volumes were looked for
+    names: Option<(u32, Vec<names::Ident>)>, // the names of `volumes` and the volumes_generation() they belong to
+    mounted_boot: bool,                      // the mounted volume is the one the system started from
+    force: bool,                             // the shell's -f for this one command: boot files may be changed
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -64,7 +70,38 @@ impl Files {
             medium: None,
             cwd: String::from("/"),
             blocks: crate::block::generation(),
+            names: None,
+            mounted_boot: false,
+            force: false,
         }
+    }
+
+    /// The names of the volumes, in the order of `volumes` (looked up again when the list changed).
+    pub fn idents(&mut self) -> &[names::Ident] {
+        let now = volumes_generation();
+        let fresh = self.names.as_ref().is_some_and(|(at, list)| *at == now && list.len() == self.volumes.len());
+        if !fresh {
+            let list = self.volumes.iter().map(|v| names::Ident::new(v, crate::settings::boot::is_boot(v))).collect();
+            self.names = Some((now, list));
+        }
+        self.names.as_ref().map_or(&[], |(_, list)| list.as_slice())
+    }
+
+    /// The index of the volume a typed name means: id, alias or label (`names::resolve`).
+    fn find_volume(&mut self, name: &str) -> Result<usize> {
+        names::resolve(self.idents(), name)
+    }
+
+    /// The id (`d1p2`) of the volume a typed name means.
+    pub fn volume_id(&mut self, name: &str) -> Result<String> {
+        let at = self.find_volume(name)?;
+        Ok(format!("d{}p{}", self.volumes[at].disk, self.volumes[at].number))
+    }
+
+    /// The name people see for a volume id (the id itself if it is unknown).
+    pub fn display_name(&mut self, id: &str) -> String {
+        let aliases = names::aliases();
+        self.idents().iter().find(|i| i.id == id).map_or_else(|| String::from(id), |i| i.display(&aliases))
     }
 
     /// Looks for the volumes again if a disk came or went (USB sticks) and nothing is mounted (a mounted volume
@@ -90,16 +127,21 @@ impl Files {
         self.mounted.as_ref().map(|fs| fs.name())
     }
 
-    /// (name for `mount`, description) of every volume.
+    /// The names `mount` takes for every volume (the id, and the name people see when it differs), each with a
+    /// description. Reads no disk: names that were not looked up yet are left out.
     pub fn volume_list(&self) -> Vec<(String, String)> {
-        self.volumes
-            .iter()
-            .map(|v| {
-                let name = format!("d{}p{}", v.disk, v.number);
-                let text = format!("{name}  {} MiB  {}", v.sectors / 2048, v.kind);
-                (name, text)
-            })
-            .collect()
+        let aliases = names::aliases();
+        let idents = self.names.as_ref().map_or(&[][..], |(_, list)| list.as_slice());
+        let mut out = Vec::new();
+        for (n, v) in self.volumes.iter().enumerate() {
+            let id = format!("d{}p{}", v.disk, v.number);
+            let text = format!("{id}  {} MiB  {}", v.sectors / 2048, v.kind);
+            if let Some(shown) = idents.get(n).map(|i| i.display(&aliases)).filter(|s| *s != id) {
+                out.push((shown, text.clone()));
+            }
+            out.push((id, text));
+        }
+        out
     }
 
     /// `path` must be absolute and normalized.
@@ -157,6 +199,7 @@ impl Files {
     /// Writes at `offset`, growing the file if needed.
     pub fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
         let path = self.absolute(path);
+        self.guard(&path, false)?;
         let path = self.resolve(&path)?;
         self.fs()?.write_at(&path, offset, data)
     }
@@ -164,6 +207,7 @@ impl Files {
     /// Cuts or extends a file.
     pub fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
         let path = self.absolute(path);
+        self.guard(&path, false)?;
         let path = self.resolve(&path)?;
         self.fs()?.set_len(&path, len)
     }
@@ -199,6 +243,7 @@ impl Files {
     /// Creates or replaces a file.
     pub fn write(&mut self, path: &str, data: &[u8]) -> Result<()> {
         let path = self.absolute(path);
+        self.guard(&path, false)?;
         self.fs()?.write_file(&path, data)
     }
 
@@ -234,6 +279,7 @@ impl Files {
         if path == "/" {
             return Err("refusing to remove the root");
         }
+        self.guard(&path, true)?;
         self.fs()?.remove(&path)
     }
 
@@ -243,6 +289,7 @@ impl Files {
         if path == "/" {
             return Err("refusing to remove the root");
         }
+        self.guard(&path, true)?;
         self.remove_tree(&path)
     }
 
@@ -255,6 +302,7 @@ impl Files {
         if self.exists(&to) {
             return Err("the target exists");
         }
+        self.guard(&to, false)?;
         if self.is_dir(&from) {
             self.copy_tree(&from, &to)
         } else {
@@ -268,6 +316,8 @@ impl Files {
     pub fn move_any(&mut self, from: &str, to: &str) -> Result<()> {
         let (from, to) = (self.absolute(from), self.absolute(to));
         let inside = to.starts_with(&format!("{}/", from.trim_end_matches('/')));
+        self.guard(&from, true)?;
+        self.guard(&to, false)?;
         if from != "/" && !inside && self.fs()?.rename(&from, &to)? {
             return Ok(());
         }
@@ -348,6 +398,7 @@ impl Files {
                 Kind::Directory => self.copy_tree(&source, &target)?,
                 Kind::File => {
                     let data = self.read_abs(&source)?;
+                    self.guard(&target, false)?;
                     self.fs()?.write_file(&target, &data)?;
                 }
                 Kind::Symlink(_) => println!("skipping the link {source}"),
@@ -377,6 +428,7 @@ impl Files {
     pub fn unmount(&mut self) -> Result<()> {
         self.cwd = String::from("/");
         self.mounted_volume = None;
+        self.mounted_boot = false;
         self.medium = None;
         match self.mounted.take() {
             Some(mut fs) => fs.sync(),
@@ -385,9 +437,16 @@ impl Files {
     }
 
     pub fn execute(&mut self, command: &str, args: &str) {
-        if let Err(e) = self.run(command, args) {
+        let result = self.run(command, args);
+        self.force = false; // -f counts for one command
+        if let Err(e) = result {
             println!("error: {e}");
             crate::script::fail();
         }
     }
+}
+
+/// Checks of the volume names and of the boot file guard, for `selftest`.
+pub fn selftest() -> bool {
+    guard::selftest() && names::selftest()
 }

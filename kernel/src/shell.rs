@@ -153,6 +153,7 @@ fn selftest() {
         .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
     results.push(("luks: hostile headers and luks2 json", crate::luks::selftest()));
     results.push(("shell: tab completion table and words", complete::selftest()));
+    results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -496,7 +497,8 @@ display   screen driver and size; display modes, display mode <W>x<H> (virtio-gp
 lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
-mount <v> [-w]  mount a volume (read-only unless -w), umount
+mount <v> [-w]  mount a volume (read-only unless -w; v: id, alias or name from lsblk), umount
+alias [<v> <name> | -d <name>]  names of your choice for volumes, kept by `settings save` (docs/volumes.md)
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
 unlock <v> [-w]  open a LUKS1 or LUKS2 volume (-w: mount it read-write), lock [<v>] forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
