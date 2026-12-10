@@ -39,9 +39,21 @@ impl FileSystem for Fat32 {
             return Err("damaged cluster chain");
         }
         let mut data = alloc::vec![0u8; count * bytes];
-        for (c, out) in chain.into_iter().zip(data.chunks_mut(bytes)) {
-            self.volume.read(self.cluster_sector(c), out)?;
+        // one request per run of clusters that follow each other, all of them as one batch
+        let mut requests = Vec::new();
+        let (mut rest, mut i) = (&mut data[..], 0);
+        while i < chain.len() {
+            let mut j = i + 1;
+            while j < chain.len() && chain[j] == chain[j - 1].wrapping_add(1) {
+                j += 1;
+            }
+            let (run, tail) = core::mem::take(&mut rest).split_at_mut((j - i) * bytes);
+            requests.push(crate::block::Request::new(self.cluster_sector(chain[i]), run));
+            (rest, i) = (tail, j);
         }
+        self.volume.read_many(&mut requests);
+        crate::block::first_error(&requests)?;
+        drop(requests);
         data.truncate(e.size as usize);
         Ok(data)
     }
@@ -111,8 +123,10 @@ impl FileSystem for Fat32 {
         let cb = self.cluster_bytes();
         let mut c = self.walk(e.cluster, offset / cb)?;
         let (mut a, mut done) = ((offset % cb) as usize, 0);
+        // Clusters that follow each other are read in one go, the whole sectors of all runs as one batch.
+        let mut requests = Vec::new();
+        let mut rest = &mut out[..n];
         while done < n {
-            // Clusters that follow each other are read in one go.
             let (mut last, mut avail, mut next) = (c, cb as usize - a, 0);
             while done + avail < n {
                 next = self.step(last)?;
@@ -122,10 +136,18 @@ impl FileSystem for Fat32 {
                 (last, avail) = (next, avail + cb as usize);
             }
             let len = avail.min(n - done);
-            self.read_seg(c, a, &mut out[done..done + len])?;
+            let (piece, tail) = core::mem::take(&mut rest).split_at_mut(len);
+            if a % 512 == 0 && len % 512 == 0 {
+                requests.push(crate::block::Request::new(self.cluster_sector(c) + (a / 512) as u64, piece));
+            } else {
+                self.read_seg(c, a, piece)?;
+            }
+            rest = tail;
             done += len;
             (c, a) = (next, 0);
         }
+        self.volume.read_many(&mut requests);
+        crate::block::first_error(&requests)?;
         Ok(n)
     }
 

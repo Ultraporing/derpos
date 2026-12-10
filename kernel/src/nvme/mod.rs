@@ -115,6 +115,16 @@ impl Namespace {
         let command = self.command(opcode, lba, len, queue::prps(c.bounce.addr(), len, list));
         queue::run(&mut c.io, c.bells, &mut c.dead, &[command])
     }
+
+    fn read_bounced(&self, c: &mut Controller, mut lba: u64, buf: &mut [u8]) -> Result<()> {
+        let step = c.max_bytes.min(BOUNCE);
+        for chunk in buf.chunks_mut(step) {
+            self.bounced(c, 2, lba, chunk.len())?;
+            chunk.copy_from_slice(&c.bounce.bytes()[..chunk.len()]);
+            lba += (chunk.len() / self.sector) as u64;
+        }
+        Ok(())
+    }
 }
 
 /// Can the device move data straight to and from this buffer?
@@ -129,20 +139,51 @@ impl BlockDevice for Namespace {
     fn sector_count(&self) -> u64 {
         self.sectors
     }
-    fn read(&self, mut lba: u64, buf: &mut [u8]) -> Result<()> {
+    fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
         self.check(lba, buf.len())?;
         let mut guard = self.controller.lock();
         let c = &mut *guard;
         if reachable(buf) {
             return self.direct(c, 2, lba, buf.as_mut_ptr() as u64, buf.len());
         }
-        let step = c.max_bytes.min(BOUNCE);
-        for chunk in buf.chunks_mut(step) {
-            self.bounced(c, 2, lba, chunk.len())?;
-            chunk.copy_from_slice(&c.bounce.bytes()[..chunk.len()]);
-            lba += (chunk.len() / self.sector) as u64;
+        self.read_bounced(c, lba, buf)
+    }
+    /// The commands of all requests go out `BATCH` at a time behind one doorbell, whichever request they belong to;
+    /// a command that fails fails only its own request.
+    fn read_many(&self, requests: &mut [block::Request<'_>]) {
+        let mut guard = self.controller.lock();
+        let c = &mut *guard;
+        let max = c.max_bytes;
+        let mut pieces = Vec::new(); // (request, lba, address, bytes): one command each
+        for (i, r) in requests.iter_mut().enumerate() {
+            r.result = self.check(r.lba, r.buf.len());
+            if r.result.is_err() {
+                continue;
+            }
+            if !reachable(r.buf) {
+                r.result = self.read_bounced(c, r.lba, r.buf);
+                continue;
+            }
+            let (start, len) = (r.buf.as_mut_ptr() as u64, r.buf.len());
+            for done in (0..len).step_by(max) {
+                pieces.push((i, r.lba + (done / self.sector) as u64, start + done as u64, max.min(len - done)));
+            }
         }
-        Ok(())
+        for group in pieces.chunks(BATCH) {
+            let mut batch = [Command::default(); BATCH];
+            for (n, &(_, lba, start, len)) in group.iter().enumerate() {
+                let list = &mut c.prp_lists.bytes()[n * 4096..(n + 1) * 4096];
+                batch[n] = self.command(2, lba, len, queue::prps(start, len, list));
+            }
+            let failed = queue::run_each(&mut c.io, c.bells, &mut c.dead, &batch[..group.len()]);
+            for (n, &(i, ..)) in group.iter().enumerate() {
+                match failed {
+                    Err(e) => requests[i].result = Err(e),
+                    Ok(mask) if mask & 1 << n != 0 => requests[i].result = Err("I/O error"),
+                    Ok(_) => {}
+                }
+            }
+        }
     }
     fn write(&self, mut lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
