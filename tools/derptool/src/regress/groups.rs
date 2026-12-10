@@ -999,6 +999,8 @@ pub const GROUPS: &[Group] = &[
             "desktop terminals: a volume mounted read-write in one terminal is refused in another",
             "desktop terminals: closing a terminal lets its volume go",
             "desktop terminals: closing a terminal frees its screen (14 opened and ended one after the other)",
+            "desktop terminals: a volume mounted read-write before gui is read-write in two terminals",
+            "desktop terminals: the explorer and the console see what the terminals wrote to the shared volume",
         ],
         run: g_gui_terminals,
     },

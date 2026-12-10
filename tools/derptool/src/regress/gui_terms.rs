@@ -76,4 +76,36 @@ pub fn g_gui_terminals(r: &mut R) {
     if !ok {
         r.say(last_chars(&out, 1500).to_string());
     }
+    shared_volume(r);
+}
+
+/// A volume mounted read-write on the console before `gui` is shared by the explorer and every terminal: the same
+/// driver and cache, read-write in each (the CI step "DerpOS runs the same programs" needs it).
+fn shared_volume(r: &mut R) {
+    let udisk = r.udisk.clone();
+    let mut steps = vec!["cmd:mount d0p1 -w", "type:gui trace", "wait:3", "expect:gui: terminal 1 opened"];
+    steps.extend(["type:write Shared_note.txt alpha", "wait:1"]);
+    steps.extend(NEW_TERMINAL);
+    steps.extend(["wait:2", "expect:gui: terminal 2 opened", "type:set Q=two", "type:mkdir Folder_$Q"]);
+    steps.extend(["type:write -a Shared_note.txt -beta", "type:cat Shared_note.txt", "expect:alpha-beta"]);
+    steps.extend(["type:run winstd.exe size Shared_note.txt", "expect: is 10 bytes"]);
+    // back in terminal 1: it sees what terminal 2 wrote and writes too
+    steps.extend(["move:140,785", "click", "wait:1", "type:write -a Shared_note.txt -gamma"]);
+    steps.extend(["type:cat Shared_note.txt", "expect:alpha-beta-gamma"]);
+    // the explorer lists the folder terminal 2 made; the console has everything after the desktop ends
+    steps.extend(["move:740,150", "click", "wait:1", "expect:Folder_two", "key:ctrl-alt-q", "wait:2"]);
+    steps.extend(["cmd:run winstd.exe size Shared_note.txt", "expect: is 16 bytes", "cmd:umount"]);
+    let (ok, out) = r.gui("gui", Some(&udisk), &steps);
+    let refused = out.contains("is not mounted here") || out.contains("nothing mounted");
+    r.check(
+        "desktop terminals: a volume mounted read-write before gui is read-write in two terminals",
+        ok && !refused && out.contains("alpha-beta-gamma"),
+    );
+    r.check(
+        "desktop terminals: the explorer and the console see what the terminals wrote to the shared volume",
+        ok && out.contains("explorer dir /:") && out.contains(" is 16 bytes"),
+    );
+    if !ok {
+        r.say(last_chars(&out, 1500).to_string());
+    }
 }
