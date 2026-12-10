@@ -8,25 +8,36 @@ use alloc::format;
 use alloc::string::String;
 
 impl Files {
-    /// Mounts the volume of the setting `Storage.Mount`, if one is set and nothing is mounted. With a login this
-    /// happens when somebody has logged in.
+    /// Mounts the volumes of the setting `Storage.Mount`, if it names any and nothing is mounted: the first becomes
+    /// the current one, the others stay mounted in the background (`held`). With a login this happens when
+    /// somebody has logged in. A volume that is missing or refused is reported and skipped.
     pub fn mount_at_start(&mut self) {
         let target = crate::settings::get().mount;
         let allowed = crate::session::gate() == crate::session::Gate::Open || crate::session::logged_in().is_some();
-        if !target.is_empty() && allowed && self.mounted.is_none() {
-            // the value is `name` or `name -w`; an alias may contain spaces
-            let (name, writable) = match target.strip_suffix(" -w") {
-                Some(name) => (name, true),
-                None => (target.as_str(), false),
+        if target.is_empty() || !allowed || self.mounted.is_some() {
+            return;
+        }
+        // the last first, so that the first one of the list ends up current
+        for entry in target.split(',').map(str::trim).filter(|e| !e.is_empty()).rev() {
+            // `name` or `name -w`; an alias may contain spaces
+            let (name, writable) = match entry.strip_suffix(" -w") {
+                Some(name) => (name.trim(), true),
+                None => (entry, false),
             };
-            if let Err(e) = self.mount_named(name.trim(), writable) {
-                println!("mount at start ({target}): {e}");
+            let held = self.hold_current().and_then(|_| self.mount_named(name, writable));
+            if let Err(e) = held {
+                println!("mount at start ({entry}): {e}");
+                self.promote();
             }
         }
     }
 
     pub(super) fn mount(&mut self, mut args: &str) -> Result<()> {
         let (name, flag) = (word(&mut args), word(&mut args));
+        if name.is_empty() && flag.is_empty() {
+            self.list_mounted();
+            return Ok(());
+        }
         if name.is_empty() || !matches!(flag, "" | "-w") {
             println!("usage: mount <volume from lsblk: id, alias or name> [-w]");
             crate::script::fail();

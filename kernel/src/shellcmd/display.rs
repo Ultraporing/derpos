@@ -10,6 +10,28 @@ pub fn display(args: &str) {
             let size = console::framebuffer()
                 .map_or(alloc::string::String::from("none"), |f| alloc::format!("{}x{}", f.1, f.2));
             println!("display: {} {size}", display::driver());
+            let monitors = display::monitors();
+            if !monitors.is_empty() {
+                let on = monitors.iter().filter(|m| m.2).count();
+                let list: alloc::vec::Vec<_> = monitors
+                    .iter()
+                    .enumerate()
+                    .map(|(n, m)| {
+                        let state = if m.3 {
+                            "main"
+                        } else if m.2 {
+                            "mirror"
+                        } else {
+                            "off"
+                        };
+                        alloc::format!("{}: {}x{} {state}", n + 1, m.0, m.1)
+                    })
+                    .collect();
+                println!("monitors: {} ({on} on) {}", monitors.len(), list.join(", "));
+            }
+            if let Some(seconds) = display::trial::seconds_left() {
+                println!("the size is on trial: back in {seconds} s unless kept in Settings > Display");
+            }
             let (frames, copy, send, pixels) = display::frame_cost();
             if frames > 0 {
                 println!(

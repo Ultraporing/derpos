@@ -22,9 +22,14 @@ impl Browser {
         );
     }
 
-    /// Eject: writes back what is cached and unmounts.
+    /// Eject: writes back what is cached and unmounts the volume shown; another mounted one takes its place.
     pub(super) fn eject(&mut self, files: &mut Files) {
-        if let Err(e) = files.unmount() {
+        let shown = files.mounted_volume().map(|(id, _)| String::from(id));
+        let result = match shown {
+            Some(id) => files.unmount_volume(&id),
+            None => Ok(()),
+        };
+        if let Err(e) = result {
             self.say("Eject failed", format!("could not write back the changes: {e}"));
         } else {
             trace::line("gui: explorer unmounted");
@@ -88,7 +93,7 @@ pub(in crate::gui) fn remount_writable(files: &mut Files) -> Result<String, Stri
     if crate::session::require(crate::session::Right::Mount).is_err() {
         return Err(String::from("Log in before mounting a volume."));
     }
-    files.unmount().map_err(|e| format!("could not write back the changes: {e}"))?;
+    // mount_volume writes back and replaces the current volume; others mounted in the background stay
     match files.mount_volume(&name, true) {
         Ok(_) => Ok(name),
         Err(e) => {

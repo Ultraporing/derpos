@@ -162,6 +162,7 @@ impl Desktop<'_> {
                 if words.first().map(String::as_str) == Some("run")
                     && crate::session::require(crate::session::Right::Run).is_ok()
                     && words.len() > 1
+                    && !crate::script::is_script(&words[1]) // a script runs in the shell, as `run` there does
                     && words.last().map(String::as_str) != Some("&")
                     && !line.contains(['|', '>'])
                 {
@@ -191,6 +192,16 @@ impl Desktop<'_> {
     /// A program opened in the file browser runs in the topmost terminal, as if its path was typed after `run`.
     pub(super) fn launch_program(&mut self) {
         let Some(path) = self.browser.launch.take() else { return };
+        // the path is typed as a command line: a name from a foreign disk with a quote or a control character
+        // could end the quoted word and add a redirect or a second line, a `$` would be replaced by a variable
+        // (the same names Tab completion leaves out)
+        if path.chars().any(|c| c == '"' || c == '$' || c.is_control()) {
+            self.browser.status =
+                alloc::string::String::from("cannot run: the name holds a quote, $ or control character");
+            trace::line("gui: launch refused: quote, $ or control character in the name");
+            return;
+        }
+        trace::line(&alloc::format!("gui: launch {path}"));
         let mut terminal =
             self.windows.iter().rev().find_map(|w| if let App::Terminal(n) = w.app { Some(n) } else { None });
         if terminal.is_none() {

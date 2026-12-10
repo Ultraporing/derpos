@@ -4,6 +4,8 @@
 //! mode can then change at any time (`set_mode`). Without a device, or after any error of it, the firmware's
 //! framebuffer is used as before and nothing here costs more than one load.
 
+pub mod trial;
+
 use crate::sync::Mutex;
 use crate::virtio::gpu::{self, Gpu, Picture};
 use crate::{console, cpu, pci, println, screen, task};
@@ -108,6 +110,7 @@ pub fn damage_all() {
 fn flusher() {
     loop {
         task::wait(FLUSHER, 1);
+        trial::expire(); // here, so that a size on trial also goes back when the desktop was left
         let rows = DAMAGE.swap(EMPTY, Ordering::AcqRel);
         let (text_top, text_bottom) = console::take_dirty();
         let top = (rows >> 32).min(text_top.min(u32::MAX as usize) as u64) as u32;
@@ -165,6 +168,19 @@ pub fn modes() -> Vec<(u32, u32)> {
     list.sort_unstable();
     list.dedup();
     list
+}
+
+/// The screens of the display device as the host reported them at the start: (width, height, on, the one the
+/// picture is made for). Empty without a device. The others that are on mirror the picture.
+pub fn monitors() -> Vec<(u32, u32, bool, bool)> {
+    let device = DEVICE.lock();
+    let Some(d) = device.as_ref() else { return Vec::new() };
+    let primary = d.gpu.primary() as usize;
+    d.gpu.monitors[..d.gpu.monitor_count]
+        .iter()
+        .enumerate()
+        .map(|(n, m)| (m.width, m.height, m.enabled, n == primary))
+        .collect()
 }
 
 /// Shows the screen at another size now. Only with a display device.

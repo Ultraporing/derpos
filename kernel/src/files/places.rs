@@ -59,7 +59,7 @@ impl Files {
         }
         let (name, writable) = self.mounted_volume.take().unwrap_or_default();
         self.mounted = None;
-        super::claims::release();
+        super::claims::release_one(&name);
         self.mounted_boot = false;
         self.medium = None;
         self.cwd = String::from("/");
@@ -67,6 +67,14 @@ impl Files {
             "{name}: the medium was changed or removed, unmounted{}",
             if writable { " (unwritten data is lost)" } else { "" }
         );
+        // a command may be halfway through: it must not go on on another volume, so the volumes held in the
+        // background are written back and unmounted too instead of one taking over
+        if !self.held.is_empty() {
+            match self.unmount_held() {
+                Ok(()) => println!("the other mounted volumes were written back and unmounted"),
+                Err(e) => println!("the other mounted volumes were unmounted; writing back failed: {e}"),
+            }
+        }
         true
     }
 
@@ -83,7 +91,9 @@ impl Files {
         if boot_disk {
             return Err("the system was started from this drive: it cannot be ejected");
         }
-        let on_it = self.medium.is_some_and(|(disk, _)| Some(disk) == number);
+        // a volume of the drive mounted anywhere on this console: everything is written back and unmounted
+        let on_disk = |id: &String| id.strip_prefix('d').and_then(|r| r.split('p').next()?.parse::<usize>().ok());
+        let on_it = self.mounted_list().iter().any(|(id, ..)| on_disk(id) == number);
         if on_it {
             self.unmount()?;
         }
@@ -92,10 +102,22 @@ impl Files {
         Ok(())
     }
 
-    /// Mounts a volume of `lsblk` (replacing the mounted one) and returns the file system's name. Shell `mount`
-    /// and the explorer both go through here.
+    /// Mounts a volume of `lsblk` (replacing the current one; one held in the background becomes current without
+    /// a new mount) and returns the file system's name. Shell `mount` and the explorer both go through here.
     pub fn mount_volume(&mut self, name: &str, writable: bool) -> Result<&'static str, MountError> {
+        let result = self.mount_replacing(name, writable);
+        if result.is_err() {
+            self.promote(); // the current one may be gone: another mounted volume takes over
+        }
+        result
+    }
+
+    fn mount_replacing(&mut self, name: &str, writable: bool) -> Result<&'static str, MountError> {
         let known = |reason| MountError { driver: None, identified: None, reason };
+        let id = self.volume_id(name).map_err(known)?;
+        if let Some(switched) = self.switch_to(&id, writable) {
+            return switched.map_err(known);
+        }
         let at = self.find_volume(name).map_err(known)?;
         let (volume, boot) = (self.volumes[at].clone(), self.idents().get(at).is_some_and(|i| i.boot));
         let name = format!("d{}p{}", volume.disk, volume.number);
@@ -107,7 +129,7 @@ impl Files {
                 reason: "no supported filesystem (DerpFS, FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+)",
             });
         }
-        self.unmount().map_err(|reason| MountError { driver: None, identified: None, reason })?;
+        self.unmount_current_only().map_err(known)?;
         super::claims::claim(&name, writable).map_err(known)?;
         let mut error = MountError {
             driver: None,
@@ -130,7 +152,7 @@ impl Files {
                 Err(reason) => error = MountError { driver: Some(driver), identified: None, reason },
             }
         }
-        super::claims::release();
+        super::claims::release_one(&name);
         if error.driver.is_none() {
             error.identified = volume.identify();
         }

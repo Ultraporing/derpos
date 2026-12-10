@@ -77,7 +77,7 @@ pub const KEYS: &[Key] = &[
         "Mount",
         "storage.mount",
         "mount",
-        "a volume as `mount` takes it (an alias, or d1p1; then -w for read-write), or none",
+        "volumes as `mount` takes them (an alias, or d1p1; then -w for read-write), up to 8 separated by commas, or none",
     ),
     k(
         "Autostart",

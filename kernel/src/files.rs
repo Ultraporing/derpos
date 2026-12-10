@@ -4,6 +4,7 @@ mod alias;
 mod claims;
 mod commands;
 mod guard;
+mod held;
 mod label;
 pub mod names;
 mod places;
@@ -47,6 +48,7 @@ pub struct Files {
     names: Option<(u32, Vec<names::Ident>)>, // the names of `volumes` and the volumes_generation() they belong to
     mounted_boot: bool,                      // the mounted volume is the one the system started from
     force: bool,                             // the shell's -f for this one command: boot files may be changed
+    held: Vec<held::Held>,                   // mounted volumes besides the current one (held.rs)
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -74,6 +76,7 @@ impl Files {
             names: None,
             mounted_boot: false,
             force: false,
+            held: Vec::new(),
         };
         files.idents(); // read once here, so that Tab completion has the names without reading a disk
         files
@@ -429,16 +432,19 @@ impl Files {
         self.fs()?.remove(path)
     }
 
+    /// Writes back and unmounts every mounted volume, the current one and those in the background.
     pub fn unmount(&mut self) -> Result<()> {
+        let held = self.unmount_held();
         claims::release();
         self.cwd = String::from("/");
         self.mounted_volume = None;
         self.mounted_boot = false;
         self.medium = None;
-        match self.mounted.take() {
+        let current = match self.mounted.take() {
             Some(mut fs) => fs.sync(),
             None => Ok(()),
-        }
+        };
+        current.and(held)
     }
 
     pub fn execute(&mut self, command: &str, args: &str) {

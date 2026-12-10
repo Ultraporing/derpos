@@ -25,7 +25,10 @@ impl Files {
             "lock" => self.lock_command(args)?,
             "mkfs" => self.mkfs(args)?,
             "alias" => self.alias_command(args)?,
-            "umount" => self.unmount()?,
+            "umount" => match word(&mut args) {
+                "" => self.unmount()?,
+                name => self.unmount_volume(name)?,
+            },
             "eject" => {
                 let drive = word(&mut args);
                 if drive.is_empty() {

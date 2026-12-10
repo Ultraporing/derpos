@@ -72,6 +72,32 @@ fs-fat-1234abcd = Old stick
 `Storage.Mount` takes an alias too (`settings set Storage.Mount "Games -w"`), which, unlike the id, stays right when
 the disk moves to another port.
 
+## Several volumes at once (#38)
+
+`Storage.Mount` takes a list of up to 8 volumes separated by commas, each with its own `-w`:
+`settings set Storage.Mount "Games -w, Music, d2p1"`. At the start (with a login: after logging in) every volume
+of the list is mounted; the first becomes the **current** volume (paths, `ls`, `cd` and the explorer mean it), the
+others stay mounted in the background, each with its own driver, cache and claim (a read-write volume held on one
+console cannot be mounted on another). A volume that is missing or refused is reported and skipped.
+
+- `mount` without a name lists the mounted volumes, the current one marked `[current]`.
+- `mount <volume>` with a volume held in the background switches to it without reading the disk again (its folder
+  is kept); with another `-w` than it has, it is written back and mounted again. Any other volume replaces the
+  current one as before; the others stay.
+- `umount <volume>` writes back and unmounts one volume; if it was the current one, the next mounted volume becomes
+  current (`now on d1p1`). `umount` without a name unmounts all of them, and so do power off, `lock`, the duress
+  wipe and closing a mux pane.
+- A disc that is changed or taken out under the current volume unmounts it (nothing written) and also writes back
+  and unmounts the volumes held in the background: a command halfway through must not go on on another volume.
+- The explorer shows the current volume; clicking a place that is held switches to it, Eject unmounts only the
+  shown volume.
+- Rule kept for safety: while anything is mounted, one volume is current. Commands that write the boot partition
+  themselves (`settings save`, `user`, `drivers update`, saving an alias) still see "a volume is mounted" and refuse,
+  so the boot partition never has two writers.
+
+Still open: the list is one for the whole system (settings are not per account yet), and only the current volume
+is reachable by path (no `/mnt/<name>` tree that shows all of them at once).
+
 In the explorer, right-click a place: **Set alias...** opens a box for the alias (empty removes it), **Properties**
 shows name, alias, label, id, GUID, file system, size and partition type.
 

@@ -81,7 +81,8 @@ pub struct Settings {
     pub auto_zone: bool,
     /// Follow the zone's daylight saving rule; off: the standard offset all year.
     pub dst_auto: bool,
-    /// The volume the shell mounts when it starts, as `mount` takes it (`d1p1` or `d1p1 -w`); empty: none.
+    /// The volumes the shell mounts when it starts, as `mount` takes them (`d1p1` or `home -w`), separated by
+    /// commas; the first becomes current. Empty: none.
     pub mount: String,
     /// Rotation and zoom of the picture on the screen.
     pub display: crate::screen::Mode,

@@ -95,8 +95,8 @@ impl Files {
             return Err("this volume is not unlocked");
         }
         let id = format!("d{}p{}", self.volumes[at].disk, self.volumes[at].number);
-        if self.mounted_volume().is_some_and(|(mounted, _)| mounted == id) {
-            self.unmount()?;
+        if self.is_mounted(&id) {
+            self.unmount_volume(&id)?;
         }
         let (disk, number) = (self.volumes[at].disk, self.volumes[at].number);
         let fresh = part::scan().into_iter().find(|v| v.disk == disk && v.number == number);
