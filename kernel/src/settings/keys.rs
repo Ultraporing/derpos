@@ -89,6 +89,14 @@ pub const KEYS: &[Key] = &[
         "volumes as `mount` takes them (an alias, or d1p1; then -w for read-write), up to 8 separated by commas, or none",
     ),
     k(
+        "Storage",
+        "SecureDelete",
+        "storage.secure_delete",
+        "secure_delete",
+        "up to 8 paths of DerpFS volumes (/keys or /notes/diary.txt) separated by commas, or none: what is \
+         rewritten or removed there is erased (derpos.users and derpos.conf always are)",
+    ),
+    k(
         "Autostart",
         "Enabled",
         "autostart.enabled",
@@ -174,6 +182,13 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "autostart.enabled" => yes_no(s.autostart),
         "autostart.limit" => format!("{}", s.autostart_limit),
         "storage.mount" => String::from(if s.mount.is_empty() { "none" } else { &s.mount }),
+        "storage.secure_delete" => {
+            if s.secure_delete.is_empty() {
+                String::from("none")
+            } else {
+                s.secure_delete.join(",")
+            }
+        }
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");
             match CATEGORIES.iter().find(|(_, n)| *n == name) {
