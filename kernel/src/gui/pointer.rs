@@ -76,6 +76,9 @@ impl Desktop<'_> {
             if window.app == App::Settings {
                 self.close_settings();
             }
+            if window.app == App::TaskManager {
+                self.close_task_manager();
+            }
             return;
         }
         let maximise = window.maximise_button().is_some_and(|b| b.contains(x, y));
@@ -110,6 +113,10 @@ impl Desktop<'_> {
                     app.press(content, x, y);
                     self.scrolling = true; // a list's thumb may follow the pointer
                 }
+            }
+            App::TaskManager => {
+                self.task_manager_press(x, y);
+                self.scrolling = true; // the table's thumb may follow the pointer
             }
             App::Native(id) => {
                 if let Some(point) = self.native_point(self.windows.last().unwrap()) {
@@ -158,6 +165,11 @@ impl Desktop<'_> {
             return;
         }
         let Some(window) = self.windows.iter().rfind(|w| w.frame.contains(x, y)) else { return };
+        if window.app == App::TaskManager && window.content().contains(x, y) {
+            self.open(App::TaskManager); // raise it
+            self.task_manager_right_press(x, y);
+            return;
+        }
         if window.app != App::Files || !window.content().contains(x, y) {
             return;
         }

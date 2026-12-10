@@ -12,6 +12,7 @@ impl Desktop<'_> {
     pub(super) fn render(&mut self) {
         self.take_notice();
         self.settings_service();
+        self.task_manager_service();
         if !self.running && self.viewer.is_some() {
             // the editor needs to know whether the volume takes writes (its Save and Remount buttons)
             let writable = unsafe { &*self.files }.mounted_volume().is_some_and(|v| v.1);
@@ -58,6 +59,12 @@ impl Desktop<'_> {
                     if let Some(app) = self.settings.as_mut() {
                         let ui = Ui { pointer: (self.x, self.y), down: self.buttons & 1 != 0 };
                         app.draw(canvas, content, &ui, cpu::ticks());
+                    }
+                }
+                App::TaskManager => {
+                    if let Some(app) = self.taskmgr.as_mut() {
+                        let ui = Ui { pointer: (self.x, self.y), down: self.buttons & 1 != 0 };
+                        app.draw(canvas, content, &ui);
                     }
                 }
                 App::Native(id) => {

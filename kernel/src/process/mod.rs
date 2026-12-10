@@ -33,7 +33,7 @@ pub use jobs::{
 };
 pub use run::run;
 use signals::killed_for;
-pub use stats::{JobStats, job_stats};
+pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
 

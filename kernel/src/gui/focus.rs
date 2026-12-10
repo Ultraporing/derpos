@@ -12,6 +12,8 @@ const Q_USB: u16 = 0x14;
 
 static LEAVE: AtomicBool = AtomicBool::new(false);
 static SWITCH: AtomicBool = AtomicBool::new(false);
+/// Ctrl+Shift+Esc: the Task Manager, also when a program in a window has the keys.
+static TASKS: AtomicBool = AtomicBool::new(false);
 const TAB_PS2: u16 = 0x0F;
 const TAB_USB: u16 = 0x2B;
 
@@ -25,6 +27,11 @@ fn desktop_keys(event: &Event) -> Action {
     match event {
         Event::Key(key) if key.chord(LEAVE_MODS, Q_PS2, Q_USB) => {
             LEAVE.store(true, Ordering::Release);
+            Action::Consume
+        }
+        // before Ctrl+Esc, which it contains
+        Event::Key(key) if !key.repeat && key.chord(Mods::CTRL | Mods::SHIFT, ESC_PS2, ESC_USB) => {
+            TASKS.store(true, Ordering::Release);
             Action::Consume
         }
         Event::Key(key)
@@ -52,6 +59,7 @@ pub(super) struct Input {
 impl Input {
     pub(super) fn take() -> Input {
         LEAVE.store(false, Ordering::Release);
+        TASKS.store(false, Ordering::Release);
         input::wanted_mouse(true);
         input::set_focus(Target::DESKTOP);
         Input { hook: hook::register(desktop_keys) }
@@ -114,6 +122,11 @@ impl Desktop<'_> {
                     break;
                 }
             }
+        }
+        if TASKS.swap(false, Ordering::AcqRel) {
+            self.start.close();
+            self.open_task_manager();
+            any = true;
         }
         if SWITCH.swap(false, Ordering::AcqRel) {
             self.switch_window();
