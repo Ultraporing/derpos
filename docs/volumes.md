@@ -87,6 +87,8 @@ console cannot be mounted on another). A volume that is missing or refused is re
 - `umount <volume>` writes back and unmounts one volume; if it was the current one, the next mounted volume becomes
   current (`now on d1p1`). `umount` without a name unmounts all of them, and so do power off, `lock`, the duress
   wipe and closing a mux pane.
+- A disc that is changed or taken out under the current volume unmounts it (nothing written) and also writes back
+  and unmounts the volumes held in the background: a command halfway through must not go on on another volume.
 - The explorer shows the current volume; clicking a place that is held switches to it, Eject unmounts only the
   shown volume.
 - Rule kept for safety: while anything is mounted, one volume is current. Commands that write the boot partition

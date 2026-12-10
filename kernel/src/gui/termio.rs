@@ -193,11 +193,12 @@ impl Desktop<'_> {
     pub(super) fn launch_program(&mut self) {
         let Some(path) = self.browser.launch.take() else { return };
         // the path is typed as a command line: a name from a foreign disk with a quote or a control character
-        // could end the quoted word and add a redirect or a second line
-        if path.chars().any(|c| c == '"' || c.is_control()) {
+        // could end the quoted word and add a redirect or a second line, a `$` would be replaced by a variable
+        // (the same names Tab completion leaves out)
+        if path.chars().any(|c| c == '"' || c == '$' || c.is_control()) {
             self.browser.status =
-                alloc::string::String::from("cannot run: the name holds a quote or control character");
-            trace::line("gui: launch refused: quote or control character in the name");
+                alloc::string::String::from("cannot run: the name holds a quote, $ or control character");
+            trace::line("gui: launch refused: quote, $ or control character in the name");
             return;
         }
         trace::line(&alloc::format!("gui: launch {path}"));

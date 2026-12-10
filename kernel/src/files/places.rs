@@ -67,7 +67,14 @@ impl Files {
             "{name}: the medium was changed or removed, unmounted{}",
             if writable { " (unwritten data is lost)" } else { "" }
         );
-        self.promote();
+        // a command may be halfway through: it must not go on on another volume, so the volumes held in the
+        // background are written back and unmounted too instead of one taking over
+        if !self.held.is_empty() {
+            match self.unmount_held() {
+                Ok(()) => println!("the other mounted volumes were written back and unmounted"),
+                Err(e) => println!("the other mounted volumes were unmounted; writing back failed: {e}"),
+            }
+        }
         true
     }
 
