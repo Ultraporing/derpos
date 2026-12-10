@@ -65,6 +65,36 @@ terminal window on top (`gui/focus.rs`), so that program reads its keys directly
 
 The desktop receives translated characters plus the `text::UP/DOWN/LEFT/RIGHT/HOME/END/PAGE_UP/PAGE_DOWN/DELETE` constants; a window of native widgets (the Settings app) gets them through `native::key_input`. Tab (`'\t'`) moves the focus, Space and Enter activate, an open drop-down list captures the keys until Esc or a choice.
 
+## Press and release events for programs
+
+A program can read the events of its keys itself instead of (or besides) the characters of its terminal. The events
+come from the program's own target (`process/run.rs`), so it sees only what was typed while it had the focus, never
+the keys of another program, the shell or a login; every queue is bounded (512 records, the oldest is dropped).
+
+- **Linux: event devices** (`process/evdev.rs`). `/dev/input/event0` is the keyboard, `event1` the mouse (listed in
+  `/dev/input`). `read` gives whole `struct input_event` records (24 bytes: timeval, type, code, value): `EV_KEY` with
+  the Linux `KEY_*` code and value 0 release, 1 press, 2 repeat, then `EV_SYN`/`SYN_REPORT`; the mouse gives
+  `BTN_LEFT/RIGHT/MIDDLE`, `EV_REL` (`REL_X`, `REL_Y`, `REL_WHEEL`) and, from a tablet, `EV_ABS` (`ABS_X`, `ABS_Y`,
+  0 to 0xFFFF). A read waits for one record unless the descriptor is `O_NONBLOCK` (then EAGAIN; `fcntl F_SETFL` sets
+  it too); `poll` says `POLLIN` when a record waits and now also waits up to its timeout. ioctls: `EVIOCGVERSION`,
+  `EVIOCGID`, `EVIOCGNAME`, `EVIOCGPHYS`, `EVIOCGBIT`, `EVIOCGPROP`, `EVIOCGKEY` (all up), `EVIOCGABS` and
+  `EVIOCGRAB`: a grabbed keyboard's keys reach only the device, not the terminal, until the last descriptor is
+  closed. Records only collect while the device is open. Writing events (injecting input) is refused. The queue is
+  per program, not per descriptor: two descriptors of the same device share it.
+- **Windows: console input records** (`process/winapi/coninput.rs`). `ReadConsoleInputW/A` (waits for one record),
+  `PeekConsoleInputW/A`, `GetNumberOfConsoleInputEvents` and `FlushConsoleInputBuffer` (also drops what was typed for
+  `ReadFile`) on the standard input. `KEY_EVENT_RECORD` has the virtual key code, the scan code (set 1 make code),
+  the character (also in the key up record) and `dwControlKeyState` (Shift, left Ctrl, left Alt, AltGr as right Alt
+  with left Ctrl, `ENHANCED_KEY` for the 0xE0 keys). `SetConsoleMode` with `ENABLE_MOUSE_INPUT` (0x10) adds
+  `MOUSE_EVENT_RECORD`s (position in 80 by 25 cells, buttons, `MOUSE_MOVED`, `MOUSE_WHEELED`);
+  `ENABLE_WINDOW_INPUT` is accepted (the size never changes). The records do not take the characters away from
+  `ReadFile`: a program that reads both gets a key twice.
+- Key codes (`input/codes.rs`): the physical key becomes a set 1 code (PS/2 as it is, USB HID usages by a table, a
+  serial terminal's character by the US layout, with a press and a release), and from that the Linux code and the
+  Windows virtual key.
+- The pointer: while a program reads it (an open `event1`, `ENABLE_MOUSE_INPUT`) and has the focus, pointer reports
+  go to its target (`input::want_pointer`) instead of being thrown away; the desktop keeps them while it runs.
+
 ## Ctrl+C, Esc, Ctrl+D
 
 - **Esc kills nothing.** It is an ordinary key (0x1B).
@@ -98,13 +128,13 @@ The line discipline sits between the focused target and the program's standard i
 
 | | Windows | Linux | DerpOS |
 |---|---|---|---|
-| Source of events | raw input, then the window manager | evdev (`/dev/input/event*`): `struct input_event` with type, code, value (0 release, 1 press, 2 repeat) | one `Event` per press or release with `repeat` |
+| Source of events | raw input, then the window manager | evdev (`/dev/input/event*`): `struct input_event` with type, code, value (0 release, 1 press, 2 repeat) | one `Event` per press or release with `repeat`; programs get evdev records or console input records made from it |
 | Looking at all input | hooks: `WH_KEYBOARD_LL` / `WH_MOUSE_LL` | evdev grabs; the kernel's input handlers | kernel hooks (`input::hook`) |
 | Text keys | `WM_CHAR` after translation, console input records | the keymap makes characters; the tty reads them | `KeyEvent::key` is already translated; `code` is the physical key |
 | Terminal | console: `SetConsoleMode`, `ReadConsoleInput`, `SetConsoleCtrlHandler` | tty line discipline: termios (ICANON, ECHO, ISIG, VMIN), SIGINT | the same flags, emulated for programs of both kinds |
 | Ctrl+C | CTRL_C_EVENT to the console's processes | SIGINT to the foreground process group | SIGINT to the foreground program (all its processes) |
 
-Gaps: programs cannot read press and release events themselves (an evdev style device, Windows console input
-records, `ReadConsoleW` with `GetConsoleMode` on the input handle), `ConsoleCtrlHandler` functions are not called,
-Ctrl+Z and job control are missing, `TIOCGWINSZ` is not answered, and a
-USB keyboard reports no events for the modifier keys alone.
+Gaps: `ReadConsoleW` with `GetConsoleMode` on the input handle (GetConsoleMode still says no handle is a console),
+`ConsoleCtrlHandler` functions are not called, Ctrl+Z and job control are missing, `TIOCGWINSZ` is not answered, a
+USB keyboard reports no events for the modifier keys alone, and the pointer does not reach event devices or console
+records of a program in a desktop terminal window (the desktop keeps it).
