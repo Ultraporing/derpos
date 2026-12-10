@@ -236,6 +236,14 @@ pub const GROUPS: &[Group] = &[
         run: g_disk_bench,
     },
     Group {
+        name: "bench-controllers",
+        needs: 0,
+        heavy: true,
+        weight: 15,
+        checks: &["bench-controllers: bench disk on NVMe, AHCI and USB"],
+        run: g_bench_controllers,
+    },
+    Group {
         name: "automount",
         needs: PROGS | COPY,
         heavy: false,
