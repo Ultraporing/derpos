@@ -22,7 +22,7 @@ impl Desktop<'_> {
         }
         let (width, height) = (self.canvas.width, self.canvas.height);
         self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.15", 11, 0x9CC0D8);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.16", 11, 0x9CC0D8);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);
