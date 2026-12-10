@@ -40,7 +40,8 @@ pub fn g_scrub(r: &mut R) {
     // DSystem: the sysdisk layout, with a marker in its derpos.conf
     let efi = r.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
     let conf = r.work.join("derpos.conf");
-    let _ = fs::write(&conf, format!("# {CONF}\n"));
+    // a key in it: a file of comments only is written anew by `settings save` (and the marker would go)
+    let _ = fs::write(&conf, format!("# {CONF}\n[Clock]\nShowSeconds = no\n"));
     let sys = r.work.join("scrubsys.img");
     let _ = fs::remove_file(&sys);
     r.tool_ok("sysdisk", &[s_(&sys), s_(&efi), format!("{}=/derpos.conf", s_(&conf))]);
@@ -93,13 +94,13 @@ pub fn g_scrub(r: &mut R) {
 
     // 2. the plain volume scrubbed; on DSystem the duress password at the login prompt
     let mut s = Steps::default();
+    s.login("zqmarkuser", PW);
     let refused = s.c("scrub d0p1");
     let scrub = s.c("scrub d1p2");
     s.c("mount d1p2");
     let kept = s.c("sum keep.bin");
     let note = s.c("cat secret/note.txt");
     s.c("umount");
-    s.login("zqmarkuser", PW);
     let set = s.typed(
         "duress set",
         &[("Account password: ", PW), ("Duress PIN: ", PIN), (AGAIN, PIN), ("Duress password: ", DPW), (AGAIN, DPW)],
@@ -119,6 +120,11 @@ pub fn g_scrub(r: &mut R) {
     let keep_sum = format!("{} bytes, sum {}", keep_data.len(), keep_data.iter().map(|&b| b as u32).sum::<u32>());
     // DSystem only: the kernel on the ESP has the bare word `duress=` in it
     let system_part = sys2.get(SYSTEM_AT..).unwrap_or_default();
+    r.say(format!(
+        "scrub: after the rewrites {} account and {} settings copies on DSystem",
+        count(&sys1, USER),
+        count(&sys1, CONF)
+    ));
 
     r.check(
         "scrub: rewriting derpos.users and derpos.conf on DSystem leaves only the live copy",
