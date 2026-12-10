@@ -35,9 +35,11 @@ pub fn g_bench_controllers(r: &mut R) {
     let mut all = true;
     for kind in ["nvme", "ahci", "usb"] {
         let disk = r.new_disk(&format!("{kind}.img"));
-        let o = r.boot(r.attach(kind, &s_(&disk)), steps!["bench disk d0 16"]);
+        // 32 MiB: twice the cache, so read-ahead shows in every pass, not only the first
+        let o = r.boot(r.attach(kind, &s_(&disk)), steps!["bench disk d0 32", "mount d0p1 -w", "bench disk write 32"]);
         all &= o[0].contains("raw random 4 KiB") && !o[0].contains("bench disk:");
-        r.say(format!("{kind}:\n{}", o[0].trim_end()));
+        all &= o[2].contains("file read whole") && !o[2].contains("bench disk:");
+        r.say(format!("{kind}:\n{}\n{}", o[0].trim_end(), o[2].trim_end()));
     }
     r.check("bench-controllers: bench disk on NVMe, AHCI and USB", all);
 }

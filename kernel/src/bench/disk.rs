@@ -8,6 +8,7 @@
 use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec;
+use core::sync::atomic::Ordering::Relaxed;
 
 use crate::block::{self, BlockDevice, Result};
 use crate::files::Files;
@@ -76,6 +77,8 @@ fn read(cached: &Arc<dyn BlockDevice>, mib: u64) -> Result<()> {
     let sector = cached.sector_size() as u64;
     let size = (mib << 20).min(cached.sector_count().saturating_mul(sector));
     let raw = cached.raw().unwrap_or_else(|| cached.clone());
+    let counts = || (crate::cache::HITS.load(Relaxed), crate::cache::MISSES.load(Relaxed));
+    let before = counts();
     for (path, disk) in [("raw", &raw), ("cached", cached)] {
         for chunk in [4096, 65536, 1 << 20] {
             let requests = size / chunk;
@@ -102,6 +105,25 @@ fn read(cached: &Arc<dyn BlockDevice>, mib: u64) -> Result<()> {
             })
         })?;
     }
+    let after = counts();
+    println!("cache: {} line hits, {} line misses", after.0 - before.0, after.1 - before.1);
+    Ok(())
+}
+
+/// Reads the file just written: whole (the file system's own multi-block read) and in 64 KiB and 1 MiB pieces.
+/// A file larger than the cache (16 MiB) misses in every pass.
+fn read_back(files: &mut Files, size: u64) -> Result<()> {
+    report("file read whole", size, 1, || {
+        let data = files.read(TEMP_FILE)?;
+        if data.len() as u64 == size { Ok(()) } else { Err("the file read back has the wrong size") }
+    })?;
+    for chunk in [65536u64, 1 << 20] {
+        let mut buf = vec![0; chunk as usize];
+        let requests = size / chunk;
+        report(&format!("file read {} KiB", chunk / 1024), requests * chunk, requests, || {
+            (0..requests).try_for_each(|n| files.read_at(TEMP_FILE, n * chunk, &mut buf).map(|_| ()))
+        })?;
+    }
     Ok(())
 }
 
@@ -116,6 +138,7 @@ fn write(files: &mut Files, mib: u64) -> Result<()> {
         files.set_len(TEMP_FILE, 0)?;
         (0..chunks).try_for_each(|n| files.write_at(TEMP_FILE, n * data.len() as u64, &data))
     });
+    let result = result.and_then(|()| read_back(files, chunks * data.len() as u64));
     let removed = files.remove_entry(TEMP_FILE);
     result.and(removed)
 }
