@@ -34,13 +34,13 @@ fn runtime() -> Option<&'static efi::RuntimeServices> {
     unsafe { RUNTIME.load(Ordering::Acquire).as_ref() }
 }
 
-/// What a terminal starts with: the volume the desktop has mounted now (it is mounted read-only in the terminal,
-/// if no one holds it read-write).
+/// What a terminal starts with: the volume the desktop has mounted now, shared with it (same driver and cache, same
+/// mount mode: `files/shared.rs`).
 pub struct Start {
     pub home: u8,
     pub cols: usize,
     pub rows: usize,
-    pub volume: Option<String>,
+    pub volume: Option<crate::files::Shared>,
 }
 
 /// Opens the screen of a terminal window and starts its shell. Err: why not (no free slot).
@@ -60,8 +60,8 @@ pub fn open(start: Start) -> Result<u8, &'static str> {
         script::clear_interrupt();
         while input::next_char(Target::console(id)).is_some() {}
         let mut files = Files::new();
-        if let Some(name) = volume {
-            inherit(&mut files, &name);
+        if let Some(shared) = volume {
+            files.adopt(shared);
         }
         autostart_terminal(runtime, &mut files);
         while !mux::closing() {
@@ -89,13 +89,6 @@ pub fn open(start: Start) -> Result<u8, &'static str> {
         mux::shell_ended(id);
     });
     Ok(id)
-}
-
-/// Mounts the desktop's volume read-only, as the terminal's current volume.
-fn inherit(files: &mut Files, name: &str) {
-    if let Err(e) = files.mount_volume(name, false) {
-        println!("{name} is not mounted here: {} (mount it in this terminal when it is free)", e.message());
-    }
 }
 
 /// `terminal.ds` runs in every terminal that opens, after `gui.ds` of the desktop has finished.

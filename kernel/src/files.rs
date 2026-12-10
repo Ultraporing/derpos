@@ -10,6 +10,8 @@ pub mod names;
 mod places;
 pub use places::Place;
 mod range;
+mod shared;
+pub use shared::Shared;
 mod unlock;
 pub use unlock::volumes_generation;
 mod volcmd;
@@ -40,9 +42,9 @@ const DRIVERS: [(&str, Mounter); 10] = [
 
 pub struct Files {
     volumes: Vec<Volume>,
-    mounted: Option<Box<dyn FileSystem>>,
+    mounted: Option<shared::Handle>, // the current volume, maybe shared with the desktop's terminals (shared.rs)
     mounted_volume: Option<(String, bool)>, // name and writable of the mounted volume
-    medium: Option<(usize, u32)>,           // disk and medium number of a mounted volume on a removable drive
+    medium: Option<(usize, u32)>,    // disk and medium number of a mounted volume on a removable drive
     cwd: String,
     blocks: u32,                             // block::generation() when the volumes were looked for
     names: Option<(u32, Vec<names::Ident>)>, // the names of `volumes` and the volumes_generation() they belong to
@@ -163,7 +165,8 @@ impl Files {
 
     /// `path` must be absolute and normalized.
     pub fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>> {
-        match self.fs()?.list(path) {
+        let first = self.fs()?.list(path);
+        match first {
             Err(e) => match self.resolve(path)? {
                 resolved if resolved != path => self.fs()?.list(&resolved),
                 _ => Err(e),
@@ -185,7 +188,8 @@ impl Files {
 
     /// Reads an absolute path, following symbolic links.
     fn read_abs(&mut self, path: &str) -> Result<Vec<u8>> {
-        match self.fs()?.read_file(path) {
+        let first = self.fs()?.read_file(path);
+        match first {
             Err(e) => match self.resolve(path)? {
                 resolved if resolved != path => self.fs()?.read_file(&resolved),
                 _ => Err(e),
@@ -197,7 +201,8 @@ impl Files {
     /// Size and kind of a path (symbolic links followed), without reading the file.
     pub fn stat(&mut self, path: &str) -> Result<DirEntry> {
         let path = self.absolute(path);
-        match self.fs()?.stat(&path) {
+        let first = self.fs()?.stat(&path);
+        match first {
             Err(e) => match self.resolve(&path)? {
                 resolved if resolved != path => self.fs()?.stat(&resolved),
                 _ => Err(e),
@@ -280,9 +285,11 @@ impl Files {
         format!("/{}", parts.join("/"))
     }
 
-    fn fs(&mut self) -> Result<&mut Box<dyn FileSystem>> {
+    /// The current file system for one call, under its volume's lock (shared.rs): no other call of this `Files`
+    /// can run while it is held.
+    fn fs(&mut self) -> Result<crate::sync::MutexGuard<'_, Box<dyn FileSystem>>> {
         self.drop_stale();
-        self.mounted.as_mut().ok_or("nothing mounted")
+        self.mounted.as_ref().ok_or("nothing mounted")?.lock()
     }
 
     pub fn make_dir(&mut self, path: &str) -> Result<()> {
@@ -348,13 +355,13 @@ impl Files {
 
     pub fn exists(&mut self, path: &str) -> bool {
         let path = self.absolute(path);
-        self.fs().is_ok_and(|fs| fs.stat(&path).is_ok())
+        self.fs().is_ok_and(|mut fs| fs.stat(&path).is_ok())
             || self.is_dir(&path)
-            || self.fs().is_ok_and(|fs| fs.read_file(&path).is_ok())
+            || self.fs().is_ok_and(|mut fs| fs.read_file(&path).is_ok())
     }
 
     fn is_dir(&mut self, path: &str) -> bool {
-        self.fs().is_ok_and(|fs| fs.list(path).is_ok())
+        self.fs().is_ok_and(|mut fs| fs.list(path).is_ok())
     }
 
     /// Prints the paths below `dir` whose names contain `pattern`.
@@ -445,15 +452,16 @@ impl Files {
     /// Writes back and unmounts every mounted volume, the current one and those in the background.
     pub fn unmount(&mut self) -> Result<()> {
         let held = self.unmount_held();
-        claims::release();
         self.cwd = String::from("/");
         self.mounted_volume = None;
         self.mounted_boot = false;
         self.medium = None;
         let current = match self.mounted.take() {
-            Some(mut fs) => fs.sync(),
+            Some(fs) => fs.close(true),
             None => Ok(()),
         };
+        // only after writing back: the volumes this console mounted (not those it borrowed) are free again
+        claims::release();
         current.and(held)
     }
 

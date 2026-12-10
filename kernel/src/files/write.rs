@@ -109,7 +109,8 @@ impl Files {
             return self.fs()?.write_file(&path, &data);
         }
         let path = self.resolve(&path)?;
-        match self.fs()?.stat(&path) {
+        let found = self.fs()?.stat(&path);
+        match found {
             Ok(entry) => self.fs()?.write_at(&path, entry.size, &data),
             Err(_) => self.fs()?.write_file(&path, &data), // not there yet: create it
         }
