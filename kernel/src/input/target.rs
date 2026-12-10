@@ -44,7 +44,8 @@ impl Target {
     pub fn name(self) -> alloc::string::String {
         match (self.0, self.console_number()) {
             (0, _) => "console".into(),
-            (_, Some(vt)) => alloc::format!("console {}", vt + 1),
+            (_, Some(vt)) if (vt as usize) < crate::console::CONSOLES => alloc::format!("console {}", vt + 1),
+            (_, Some(vt)) => alloc::format!("mux pane {}", vt as usize - crate::console::CONSOLES + 1),
             (1, _) => "desktop".into(),
             (n, _) => alloc::format!("program {}", n - 2),
         }
@@ -52,7 +53,7 @@ impl Target {
 }
 
 /// Targets with a queue at the same time; more would only be a way to use up memory.
-const MAX_TARGETS: usize = 24;
+const MAX_TARGETS: usize = 36;
 
 static QUEUES: Lock<Vec<(Target, Queue)>> = Lock::new(Vec::new());
 static FOCUS: AtomicU32 = AtomicU32::new(0);
@@ -73,6 +74,17 @@ pub fn want_pointer(target: Target, on: bool) {
     } else {
         let _ = POINTER.compare_exchange(target.0, NO_POINTER, Ordering::AcqRel, Ordering::Acquire);
     }
+}
+
+/// Where the serial port types while a text console has the focus: console 1, or the focused pane of its mux.
+static SERIAL: AtomicU32 = AtomicU32::new(0);
+
+pub fn route_serial(target: Target) {
+    SERIAL.store(target.0, Ordering::Release);
+}
+
+pub(super) fn serial() -> Target {
+    Target(SERIAL.load(Ordering::Acquire))
 }
 
 pub fn focus() -> Target {

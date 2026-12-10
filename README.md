@@ -33,10 +33,10 @@ data you care about.
 | ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) | ![File explorer: a locked LUKS volume asks for its passphrase, shown as stars](docs/screenshots/explorer-unlock.png) |
 | **Virtual consoles** | **Colored output** |
 | ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | ![ls, cat of a DerpScript and an INI file, grep and the command line in color](docs/screenshots/highlight.png) |
-| **Volume names and aliases** | **Task Manager: processes** |
-| ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | ![Task Manager: programs with PID, owner, CPU, memory, threads and state, End task](docs/screenshots/taskmgr-processes.png) |
-| **Task Manager: performance** | |
-| ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) | |
+| **Volume names and aliases** | **Terminal multiplexer (`mux`)** |
+| ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | ![mux: three panes with their own shells, borders and the status line](docs/screenshots/mux.png) |
+| **Task Manager: processes** | **Task Manager: performance** |
+| ![Task Manager: programs with PID, owner, CPU, memory, threads and state, End task](docs/screenshots/taskmgr-processes.png) | ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -107,6 +107,9 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Virtual consoles: six text consoles (Alt+F1 to Alt+F6, also Ctrl+Alt+Fn, or `chvt <n>`). Each has its own shell,
   screen with scrollback (Shift+PgUp), history, variables, current folder, mounted volume, foreground program and
   login. `tty` and `who` show them. See [docs/consoles.md](docs/consoles.md)
+- Terminal multiplexer `mux` (like tmux): splits a console into panes side by side or one above the other, each with
+  its own shell and its own part of the screen (output is clipped to it), windows, zoom, a status line, Ctrl+B keys,
+  detach and `mux attach` (programs keep running). See [docs/mux.md](docs/mux.md)
 - Shell: Tab completion in text mode and in desktop terminals: the first Tab completes as far as all choices agree,
   the second lists them in columns and shows the line again. It completes command names (commands the session may
   not run are left out), file and folder names of the mounted volume (folders get `/`, names with spaces are quoted,
@@ -165,6 +168,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
+| `mux`, `mux attach`, `mux ls` | terminal multiplexer: panes and windows on a console; Ctrl+B then `%` or `"` split, arrows focus, `x` close, `z` zoom, `c` new window, `n`/`p` change, `d` detach (see [docs/mux.md](docs/mux.md)) |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`; the volume by id `d1p2`, alias or label, the boot partition also as `DBoot`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |

@@ -3,7 +3,7 @@
 
 use super::parse::{self, Command, Node};
 use super::{interrupt, set_status, status};
-use crate::console::CONSOLES;
+use crate::console::SLOTS;
 use crate::files::Files;
 use crate::{efi, println, shell};
 use alloc::string::String;
@@ -17,9 +17,9 @@ const MAX_REPEAT: u64 = 1_000_000;
 const MAX_FILE: usize = 256 * 1024;
 
 // per console: scripts on two consoles run side by side
-static DEPTH: [AtomicU32; CONSOLES] = [const { AtomicU32::new(0) }; CONSOLES];
-static STEPS: [AtomicU64; CONSOLES] = [const { AtomicU64::new(0) }; CONSOLES];
-static LIMIT: [AtomicU64; CONSOLES] = [const { AtomicU64::new(MAX_STEPS) }; CONSOLES];
+static DEPTH: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+static STEPS: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
+static LIMIT: [AtomicU64; SLOTS] = [const { AtomicU64::new(MAX_STEPS) }; SLOTS];
 
 #[derive(Clone, Copy)]
 pub struct Options {

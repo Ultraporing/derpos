@@ -13,7 +13,7 @@
 
 use super::secret::{Secret, wipe};
 use super::{STATE, hash, persist, store};
-use crate::console::CONSOLES;
+use crate::console::SLOTS;
 use crate::files::Files;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -26,7 +26,7 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 /// Wipes so far, and the last one each console's shell has done for its own volumes: every console has its own
 /// mounted and unlocked volumes, and every one of them must let them go.
 static WIPES: AtomicU32 = AtomicU32::new(0);
-static WIPED: [AtomicU32; CONSOLES] = [const { AtomicU32::new(0) }; CONSOLES];
+static WIPED: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
 
 pub fn pending() -> bool {
     PENDING.load(Ordering::Acquire)
@@ -91,7 +91,7 @@ fn wipe_memory() {
 /// let go by its own shell.
 pub fn finish(files: &mut Files) -> bool {
     let wipes = WIPES.load(Ordering::Acquire);
-    let vt = (crate::task::console() as usize).min(CONSOLES - 1);
+    let vt = (crate::task::console() as usize).min(SLOTS - 1);
     let mine = WIPED[vt].swap(wipes, Ordering::AcqRel) != wipes;
     let shared = PENDING.swap(false, Ordering::AcqRel);
     if !mine && !shared {
@@ -118,7 +118,7 @@ pub fn finish(files: &mut Files) -> bool {
 
 /// A console that starts now has nothing of an earlier wipe to let go.
 pub fn adopt() {
-    let vt = (crate::task::console() as usize).min(CONSOLES - 1);
+    let vt = (crate::task::console() as usize).min(SLOTS - 1);
     WIPED[vt].store(WIPES.load(Ordering::Acquire), Ordering::Release);
 }
 

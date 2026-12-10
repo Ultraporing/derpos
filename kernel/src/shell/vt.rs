@@ -30,6 +30,12 @@ pub(super) fn interact(runtime: &'static efi::RuntimeServices, files: &mut Files
     }
 }
 
+/// The firmware's runtime services, once the shell of console 1 runs (for the shells of mux panes).
+pub(super) fn runtime() -> Option<&'static efi::RuntimeServices> {
+    // SAFETY: set only from a `&'static` in `interact`
+    unsafe { RUNTIME.load(Ordering::Acquire).as_ref() }
+}
+
 /// Puts console `vt` (0 is console 1) on the screen and gives it the keys; its shell starts the first time.
 /// Nothing happens while a desktop runs: it owns the screen until Ctrl+Alt+Q.
 pub fn switch_console(vt: u8) {
@@ -38,7 +44,7 @@ pub fn switch_console(vt: u8) {
 
 fn switch(vt: u8) -> Result<(), &'static str> {
     console::switch_to(vt)?;
-    input::set_focus(Target::console(vt));
+    input::set_focus(super::mux::target_of(vt)); // the focused pane while a mux is attached there
     start(vt);
     process::wake_background(); // the shell of the console shown now looks at its keys
     Ok(())
@@ -79,6 +85,7 @@ pub(super) fn command(command: &str, args: &str) -> bool {
         "chvt" => chvt(args),
         "tty" => tty(),
         "who" => who(),
+        "mux" => super::mux::command(args),
         _ => return false,
     }
     true
@@ -99,6 +106,10 @@ fn chvt(args: &str) {
 /// One line per started console: shown or not, who is logged in, programs.
 fn tty() {
     let (mine, on_screen, back) = (task::console(), console::shown(), console::scrollback_lines());
+    if mine as usize >= CONSOLES {
+        println!("a mux pane of console {} (mux ls lists them)", console::home(mine) + 1);
+    }
+    let mine = console::home(mine);
     println!("console {} of {CONSOLES} (/dev/tty{}), console {} is on the screen", mine + 1, mine + 1, on_screen + 1);
     let users = session::users();
     for vt in 0..CONSOLES as u8 {

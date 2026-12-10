@@ -13,15 +13,15 @@ pub use exec::{Options, run_file, run_text, running, running_on};
 #[allow(unused_imports)] // called by the input layer for Ctrl+C
 pub use interrupt::{interrupted, request_interrupt, request_interrupt_on};
 
-use crate::console::CONSOLES;
+use crate::console::SLOTS;
 use core::sync::atomic::{AtomicI32, Ordering};
 
 /// `$?` of every console.
-static STATUS: [AtomicI32; CONSOLES] = [const { AtomicI32::new(0) }; CONSOLES];
+static STATUS: [AtomicI32; SLOTS] = [const { AtomicI32::new(0) }; SLOTS];
 
 /// The console of the caller, as an index.
 fn vt() -> usize {
-    (crate::task::console() as usize).min(CONSOLES - 1)
+    (crate::task::console() as usize).min(SLOTS - 1)
 }
 
 /// The exit status of the last command: 0 is success. Commands that print an error call `fail`.

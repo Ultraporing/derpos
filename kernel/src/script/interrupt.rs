@@ -3,10 +3,10 @@
 //! script engine asks `interrupted()` before every step and while it sleeps, and that also reads the input devices
 //! now and then (nothing else does while a script loops). Every console has its own request.
 
-use crate::console::CONSOLES;
+use crate::console::SLOTS;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-static REQUESTED: [AtomicBool; CONSOLES] = [const { AtomicBool::new(false) }; CONSOLES];
+static REQUESTED: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
 static CALLS: AtomicU32 = AtomicU32::new(0);
 
 /// Asks the script running on the caller's console to stop at the next step.

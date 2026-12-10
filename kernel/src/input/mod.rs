@@ -18,7 +18,7 @@ pub mod script;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
-pub use target::{Target, close, focus, open, queues, set_focus, want_pointer};
+pub use target::{Target, close, focus, open, queues, route_serial, set_focus, want_pointer};
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -102,7 +102,7 @@ pub fn console_target() -> Target {
 /// console is on the screen (the serial line belongs to console 1).
 pub fn key_target(key: &KeyEvent) -> Target {
     match focus() {
-        target if key.source == Source::Serial && target.console_number().is_some() => Target::CONSOLE,
+        target if key.source == Source::Serial && target.console_number().is_some() => target::serial(),
         target => target,
     }
 }

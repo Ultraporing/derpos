@@ -153,6 +153,10 @@ pub fn logout(files: &mut Files) {
     if session::gate() == session::Gate::Open {
         return fail("logout: there is no login");
     }
+    if crate::shell::in_mux_pane() {
+        return fail("logout: this is a mux pane: detach (Ctrl+B d), then logout on the console");
+    }
+    crate::shell::end_mux(); // the panes' shells end and let their volumes and keys go
     crate::process::end_console_jobs();
     if let Err(e) = files.lock() {
         println!("logout: could not write back the volume: {e}");

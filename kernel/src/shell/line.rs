@@ -1,7 +1,7 @@
 //! The shell's line editor: the prompt, keys of the caller's console, the command history (one per console).
 
 use super::{complete, serve_background};
-use crate::console::{self, BLACK, CONSOLES, LIGHT_GREEN, LIGHT_GREY};
+use crate::console::{self, BLACK, LIGHT_GREEN, LIGHT_GREY, SLOTS};
 use crate::files::Files;
 use crate::highlight::input::show_change;
 use crate::sync::Mutex;
@@ -22,6 +22,9 @@ pub fn prompt() {
 fn read_char(files: &mut Files) -> char {
     let vt = crate::task::console();
     loop {
+        if super::mux::closing() {
+            return '\x03'; // the pane is closed: the line is given up and its shell ends
+        }
         let seen = process::background_events();
         // the keys of autorun.txt are typed on console 1
         let scripted = if vt == 0 { input::script::next() } else { None };
@@ -34,10 +37,10 @@ fn read_char(files: &mut Files) -> char {
     }
 }
 
-static HISTORY: Mutex<[Vec<String>; CONSOLES]> = Mutex::new([const { Vec::new() }; CONSOLES]);
+static HISTORY: Mutex<[Vec<String>; SLOTS]> = Mutex::new([const { Vec::new() }; SLOTS]);
 
-fn mine(all: &mut [Vec<String>; CONSOLES]) -> &mut Vec<String> {
-    &mut all[(crate::task::console() as usize).min(CONSOLES - 1)]
+fn mine(all: &mut [Vec<String>; SLOTS]) -> &mut Vec<String> {
+    &mut all[(crate::task::console() as usize).min(SLOTS - 1)]
 }
 
 /// Remembers a command line (not an empty one, not the same twice in a row) in the history of the caller's console.
@@ -58,6 +61,11 @@ pub fn remember(line: &str) {
 /// Forgets every remembered command line of every console (the duress wipe).
 pub fn forget_history() {
     HISTORY.lock().iter_mut().for_each(Vec::clear);
+}
+
+/// Forgets the history of the caller's screen (a mux pane that starts on a slot used before).
+pub fn forget_mine() {
+    mine(&mut HISTORY.lock()).clear();
 }
 
 /// The command `back` steps ago (1 is the last).
