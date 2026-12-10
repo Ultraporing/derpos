@@ -183,7 +183,8 @@ queueing helps, but fewer and larger commands help more.
 What changed: the block cache follows one sequential stream per disk and reads the lines after a sequential miss in
 the same request (window 64 KiB, doubling up to 1 MiB, back to one line on a random miss, dropped on a medium change);
 `BlockDevice::read_many` takes several reads at once (NVMe: the commands of all requests behind one doorbell, 8 at a
-time; AHCI: up to 8 command slots, reads as READ FPDMA QUEUED when CAP.SNCQ and IDENTIFY word 76 say so; USB and the
+time; AHCI: up to 8 command slots, reads as READ FPDMA QUEUED when CAP.SNCQ and IDENTIFY word 76 say so (QEMU: yes,
+8 slots, seen in a boot log); USB and the
 rest: one after the other); FAT32 `read_file` and `read_at` send all runs of a file as one batch, and follow the
 cluster chain with the FAT sector kept (it was read again for every cluster) and from the last position of a
 read in pieces (it walked from the first cluster every time). AHCI now moves data straight to and from heap buffers
