@@ -14,6 +14,7 @@ mod native_keys;
 pub mod native_mouse;
 mod pointer;
 mod present;
+mod rat;
 mod render;
 mod scrollback;
 mod settings;
@@ -21,6 +22,7 @@ mod startmenu;
 mod taskmgr;
 mod terminal;
 mod termio;
+pub mod theme;
 mod trace;
 mod tray;
 mod viewer;
@@ -87,6 +89,7 @@ struct Desktop<'a> {
     tray: Tray,
     notice: Option<MessageBox>,        // a modal message box
     login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
+    wallpaper: rat::Wallpaper,
     quit: bool,
 }
 
@@ -132,13 +135,17 @@ impl Desktop<'_> {
     }
 
     fn title(&self, app: App) -> String {
+        use crate::i18n::{T, tr};
         String::from(match app {
-            App::Terminal(0) => "Terminal",
-            App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
-            App::Files => "Files",
-            App::Settings => "Settings",
-            App::TaskManager => "Task Manager",
-            App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
+            App::Terminal(0) => tr(T::Terminal),
+            App::Terminal(n) => return alloc::format!("{} {}", tr(T::Terminal), n + 1),
+            App::Files => tr(T::Files),
+            App::Settings => tr(T::Settings),
+            App::TaskManager => tr(T::TaskManager),
+            App::Viewer => self
+                .viewer
+                .as_ref()
+                .map_or(tr(T::Viewer), |v| if v.modified { tr(T::EditorChanged) } else { tr(T::Editor) }),
             App::Native(id) => {
                 return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone());
             }
@@ -387,6 +394,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 tray: Tray::new(),
                 notice: None,
                 login: None,
+                wallpaper: rat::Wallpaper::new(),
                 quit: false,
             };
             println!("DerpOS terminal. Type 'help'. Ctrl+Alt+Q returns to text mode.");

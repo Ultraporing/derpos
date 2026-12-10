@@ -90,7 +90,7 @@ which 0.14 wrote by default, is not taken over: automatic time is on).
 
 | Category.Key | Values (default) |
 |---|---|
-| Region.Language | language code (en) |
+| Region.Language | language code (en); `de` translates day and month names (`date`, `cal`, taskbar clock) and the desktop's main texts, other languages fall back to English (`kernel/src/i18n/`) |
 | Region.Region | `de_DE` ... (de_DE) |
 | Region.Numbers, Dates, Time, Currency, Units, FirstWeekday | a region or `default` (default) |
 | Keyboard.Layout | layout code (de) |
@@ -104,6 +104,7 @@ which 0.14 wrote by default, is not taken over: automatic time is on).
 | DateTime.TimeServers | up to 4 `name[:port]`, or `default` (time.cloudflare.com, pool.ntp.org, time.windows.com, time.google.com) |
 | DateTime.Hour24 | yes, no, auto (auto) |
 | Clock.ShowWeekday, ShowDate, ShowSeconds, ShowWeek | yes/no (yes, yes, no, no) |
+| Display.DesktopTheme | `classic` or `rat`: the colours of the desktop, window frames, taskbar and start menu; `rat` adds its wallpaper, start button and pointer (classic) |
 | Autostart.Enabled / Autostart.Limit | `yes`/`no`, and 1 to 1000000: run `boot.ds`, `terminal.ds`, `gui.ds` of the boot partition, and the step limit of each (`docs/autostart.md`) |
 | Storage.Mount | `d1p1`, `Games -w` (in the shell in quotes), a list of up to 8 separated by commas (`"Games -w, Music"`; the first becomes current, the others stay mounted in the background, `docs/volumes.md`) or `none`: mounted when the shell starts, with a login after logging in. An alias is the stable choice: disk numbers can change when disks are added or removed (none) |
 

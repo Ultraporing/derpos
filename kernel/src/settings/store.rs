@@ -208,6 +208,7 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
                 crate::highlight::THEMES.iter().position(|t| *t == lower || (lower == "high" && t.starts_with("high")));
             theme.map(|v| s.color_theme = v as u8).is_some()
         }
+        "display.desktop" => crate::gui::theme::find(&lower).map(|v| s.desktop_theme = v).is_some(),
         "autostart.enabled" => flag(value).map(|v| s.autostart = v).is_some(),
         "autostart.limit" => {
             let steps = lower.parse::<u64>().ok().filter(|n| (1..=1_000_000).contains(n));

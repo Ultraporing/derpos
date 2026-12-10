@@ -72,17 +72,18 @@ impl Tray {
 
     pub fn draw(&self, canvas: &mut Canvas, bar: Rect, hover: bool, clock_hover: bool, pressed: bool) {
         let button = Self::layout_button(bar);
+        let theme = super::theme::palette();
         let color = if pressed && hover {
-            0x90A8D0
+            theme.face_on
         } else if hover {
-            0xF4F4F4
+            theme.face_hover
         } else {
-            0xE0E0E0
+            theme.face
         };
         canvas.button(button, layout_code(), color);
         let clock = Self::clock_button(bar);
         if clock_hover {
-            canvas.fill(clock, if pressed { 0x90A8D0 } else { 0xD8E4F4 });
+            canvas.fill(clock, if pressed { theme.face_on } else { theme.tint });
         }
         // both texts end at the right edge of their slot: a shorter one leaves the gap on its left
         let y = bar.y + (bar.h - 16) / 2 + 1;

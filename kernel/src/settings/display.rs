@@ -3,7 +3,7 @@
 use super::regions::DateOrder;
 use super::{Category, Settings, get};
 use crate::clock::civil::{self, Civil};
-use crate::clock::format::WEEKDAYS;
+use crate::i18n;
 use alloc::format;
 use alloc::string::String;
 
@@ -43,8 +43,8 @@ pub fn iso_week(c: &Civil) -> u32 {
 pub fn date_line(settings: &Settings, c: &Civil) -> String {
     let mut parts = alloc::vec::Vec::new();
     if settings.show_weekday {
-        let wd = crate::clock::format::weekday(c) as usize;
-        parts.push(String::from(WEEKDAYS.get(wd).map_or("", |d| d.get(..3).unwrap_or(""))));
+        let wd = crate::clock::format::weekday(c);
+        parts.push(String::from(i18n::weekday(wd, true)));
     }
     if settings.show_date {
         parts.push(date_text(settings, c));

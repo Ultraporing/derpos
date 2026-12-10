@@ -152,7 +152,7 @@ impl Places {
         canvas.fill(side, 0xE6E9EE);
         canvas.fill(Rect::new(side.x + side.w - 1, side.y, 1, side.h), 0x808080);
         canvas.fill(Rect::new(side.x, side.y, side.w - 1, HEAD), 0xD8D8D8);
-        canvas.label(side.x + 6, side.y + 3, "Places", 10, BLACK);
+        canvas.label(side.x + 6, side.y + 3, crate::i18n::tr(crate::i18n::T::Places), 10, BLACK);
         if self.list.is_empty() {
             canvas.label(side.x + 6, side.y + HEAD + 4, "no volumes found", 23, 0x606060);
         }
@@ -217,6 +217,12 @@ impl Places {
         if self.read_write {
             canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0xC02020);
         }
-        canvas.label(b.x + 20, foot.y + 5, "Mount read-write", 22, if self.read_write { 0xC02020 } else { BLACK });
+        canvas.label(
+            b.x + 20,
+            foot.y + 5,
+            crate::i18n::tr(crate::i18n::T::MountReadWrite),
+            22,
+            if self.read_write { 0xC02020 } else { BLACK },
+        );
     }
 }

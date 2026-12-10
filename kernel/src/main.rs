@@ -33,6 +33,7 @@ mod hda;
 mod hfsplus;
 mod highlight;
 mod hw;
+mod i18n;
 mod input;
 mod irq;
 mod iso9660;

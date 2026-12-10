@@ -72,6 +72,7 @@ pub const KEYS: &[Key] = &[
     k("Display", "Zoom", "display.zoom", "zoom", "100, 125, 150, 175 or 200 percent, as far as the screen has room"),
     k("Display", "Colors", "display.colors", "colors", "yes or no: colored ls, grep, command line and file views"),
     k("Display", "ColorTheme", "display.theme", "color_theme", "default or high-contrast: the colors of highlighting"),
+    k("Display", "DesktopTheme", "display.desktop", "desktop_theme", "classic or rat: the look of the desktop"),
     k(
         "Storage",
         "Mount",
@@ -159,6 +160,7 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "display.zoom" => format!("{}", s.display.zoom),
         "display.colors" => yes_no(s.colors),
         "display.theme" => String::from(crate::highlight::THEMES[(s.color_theme as usize).min(1)]),
+        "display.desktop" => String::from(crate::gui::theme::THEMES[(s.desktop_theme as usize).min(1)]),
         "autostart.enabled" => yes_no(s.autostart),
         "autostart.limit" => format!("{}", s.autostart_limit),
         "storage.mount" => String::from(if s.mount.is_empty() { "none" } else { &s.mount }),

@@ -56,6 +56,7 @@ fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
+    results.push(("i18n texts in en and de, desktop themes", crate::i18n::selftest() && crate::gui::theme::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -372,6 +373,7 @@ schedbench  context switches and wake-ups per second
 top       live CPU load, memory, threads and programs (q ends, s sorts; top -n 1: one frame)
 date      local date and time; date -u, date +FORMAT, date -s \"YYYY-MM-DD HH:MM[:SS]\"
 uptime    time since boot
+cal       a month as a calendar in the language of the settings: cal [month [year]]
 backdoor  BACKDOOR: Boot Address, Core Kernel Data: Origin, Operating-system, Release (prints the version; a joke name)
 callccp   CCP: Core Count and Parallelism (prints the core count; a joke name)
 callyahu  YAHU: Yield And Halt Until (yields, sleeps to the next interrupt; a joke name)

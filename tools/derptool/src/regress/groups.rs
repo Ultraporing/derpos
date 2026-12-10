@@ -182,6 +182,8 @@ pub const GROUPS: &[Group] = &[
             "tz status: label, offset and daylight saving",
             "tz dst off uses the standard offset in summer, on restores it",
             "tz list shows the Windows style label",
+            "locale language de: German day and month names in date and cal (#22)",
+            "locale language en: English names again, cal of a short month",
             "settings get: a table with category, key, value and source",
             "settings set by Category.Key and alias, bad values name the allowed ones, reset",
             "settings: a hand edited file applies, the bad line is reported with its number",
@@ -878,6 +880,17 @@ pub const GROUPS: &[Group] = &[
             "desktop: scroll bar thumb drag, track click and arrows",
         ],
         run: g_gui_scrollbar,
+    },
+    Group {
+        name: "gui-theme",
+        needs: 0,
+        heavy: false,
+        weight: 30,
+        checks: &[
+            "desktop theme: the rat theme is drawn at once and classic comes back (#29)",
+            "desktop theme: an unknown theme is refused and the value stays classic",
+        ],
+        run: g_gui_theme,
     },
     Group {
         name: "gui-editor-new",
