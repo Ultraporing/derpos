@@ -23,7 +23,7 @@ use super::*;
 const HEADER: usize = 16384;
 const HELLO: &str = "Hello from LUKS2!";
 
-fn fixture(name: &str) -> Vec<u8> {
+pub(super) fn fixture(name: &str) -> Vec<u8> {
     let path = project_root().join("tools").join("fixtures").join(name);
     fs::read(&path).unwrap_or_else(|e| fatal(&format!("cannot read {}: {e}", path.display())))
 }
@@ -48,7 +48,7 @@ fn patch_json(img: &mut [u8], from: &str, to: &str) {
 }
 
 /// A disk image `name` with an MBR and the container as partition 1.
-fn disk(r: &R, name: &str, container: &[u8]) -> PathBuf {
+pub(super) fn disk(r: &R, name: &str, container: &[u8]) -> PathBuf {
     let (raw, disk) = (r.work.join(format!("{name}.luks")), r.work.join(format!("{name}.img")));
     let _ = fs::remove_file(&disk);
     if let Err(e) = fs::write(&raw, container) {
@@ -58,7 +58,7 @@ fn disk(r: &R, name: &str, container: &[u8]) -> PathBuf {
     disk
 }
 
-fn unlock(volume: &str, password: &str) -> Vec<Step> {
+pub(super) fn unlock(volume: &str, password: &str) -> Vec<Step> {
     vec![
         Step::N(format!("unlock {volume}\r").into_bytes()),
         Step::A("Passphrase: ", 20.0),
