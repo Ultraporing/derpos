@@ -180,17 +180,28 @@ impl Places {
             canvas.label(r.x + 6, r.y + 2, &head, cols, ink);
             // the id stays visible: the second line starts with it when the name is another
             let id = if place.title == place.name { String::new() } else { format!("{} ", place.name) };
-            let size = format!("{id}{}", Self::size(place.mib));
-            let note = match (is_mounted, &place.refusal) {
+            let state = match (is_mounted, &place.refusal) {
                 (true, _) => {
-                    format!("{size} {}", if mounted.is_some_and(|m| m.1) { "read-write" } else { "read-only" })
+                    if mounted.is_some_and(|m| m.1) {
+                        "read-write"
+                    } else {
+                        "read-only"
+                    }
                 }
-                (false, _) if place.encrypted == Some(false) => format!("{size}  locked"),
-                (false, Some(reason)) => format!("{id}{reason}"),
-                (false, None) if place.encrypted == Some(true) => format!("{size}  unlocked"),
-                (false, None) => format!("{size}  unmounted"),
+                (false, _) if place.encrypted == Some(false) => "locked",
+                (false, Some(reason)) => reason,
+                (false, None) if place.encrypted == Some(true) => "unlocked",
+                (false, None) => "unmounted",
             };
-            canvas.label(r.x + 6, r.y + 18, &note, (r.w - 12) / 8, if locked { 0xA08080 } else { 0x606060 });
+            let room = ((r.w - 12) / 8) as usize;
+            // id, size and state; the size goes first when they do not fit (Properties shows it), a reason has no size
+            let with_size = format!("{id}{} {state}", Self::size(place.mib));
+            let note = if place.refusal.is_none() && with_size.chars().count() <= room {
+                with_size
+            } else {
+                format!("{id}{state}")
+            };
+            canvas.label(r.x + 6, r.y + 18, &note, room as i32, if locked { 0xA08080 } else { 0x606060 });
             if ejectable {
                 canvas.button(Self::eject(rows, n - top), "Eject", 0xF0F0F0);
             }
