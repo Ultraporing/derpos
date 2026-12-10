@@ -52,10 +52,14 @@ impl Controller {
                     break;
                 }
                 let Ok(status) = self.port_status(hub, port) else { break };
-                if !status.changed || (status.connected && budget == 0) {
+                // every change bit is cleared, the connection change only when it is handled now
+                let deferred = status.changed && status.connected && budget == 0;
+                if status.changes != 0 {
+                    self.clear_changes(hub, port, status.changes, deferred);
+                }
+                if !status.changed || deferred {
                     continue;
                 }
-                let _ = self.hub_request(hub, 0x23, 1, 16, port, &mut []); // clear C_PORT_CONNECTION
                 self.remove_below(hub, port);
                 if status.connected {
                     budget -= 1;

@@ -102,7 +102,12 @@ fn selection_ok() -> bool {
 
 pub fn selftest() -> Vec<(&'static str, bool)> {
     alloc::vec![(
-        "keymap layouts",
-        tables_ok() && typing_ok() && control_and_usage_ok() && switching_ok() && selection_ok()
+        "keymap layouts, key repeat values",
+        tables_ok()
+            && typing_ok()
+            && control_and_usage_ok()
+            && switching_ok()
+            && selection_ok()
+            && crate::input::repeat::selftest()
     )]
 }

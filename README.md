@@ -131,7 +131,8 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
   AltGr+E types the euro sign (no dead keys yet)
-- PS/2 and USB keyboard (all layouts, USB key repeat and LEDs; USB hubs), PS/2 and USB mouse
+- PS/2 and USB keyboard (all layouts, key repeat with a set delay and rate, USB LEDs), PS/2 and USB mouse; USB hubs
+  (also behind hubs) and hot plug of keyboards, mice and sticks ([docs/usb.md](docs/usb.md))
 - A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), Task Manager (Ctrl+Shift+Esc: processes with CPU, memory, threads and End task; graphs of every CPU, memory, disk and network over the last minute; [docs/taskmanager.md](docs/taskmanager.md)), right-click menu in the explorer, one shared scroll bar in all of them (dark track, arrow at each end, draggable thumb, click on the track pages, the mouse wheel scrolls the window under the pointer)
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
@@ -215,8 +216,8 @@ id Software's released Doom runs on DerpOS as a program you build yourself; brin
   replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
   their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
   be cancelled; the file browser ignores input while it runs
-- USB: no isochronous devices (audio, video), no hub status-change endpoint (hub ports are read once a second), a
-  pulled USB stick is shown as removed and fails at once
+- USB: no isochronous devices (audio, video), no hub status-change endpoint (hub ports are read once a second); a
+  pulled USB stick is shown as removed and a volume mounted from it is unmounted (unwritten data is lost)
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - The kernel occupies the low addresses of every address space; ACPI tables are read (no AML), so PCI
   pin interrupts (INTx) are not routed: the e1000 is polled every tick; the other devices use MSI/MSI-X

@@ -16,6 +16,7 @@ mod start;
 mod transfer;
 
 pub use descriptors::interfaces;
+pub use hub::selftest as hub_selftest;
 pub use start::start;
 
 const RING_TRBS: usize = 256; // one page; the last TRB links back

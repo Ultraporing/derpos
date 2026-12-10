@@ -14,6 +14,7 @@ mod event;
 pub mod hook;
 pub mod ps2;
 mod queue;
+pub mod repeat;
 pub mod script;
 mod target;
 
@@ -78,6 +79,7 @@ pub fn exclusive<R>(job: impl FnOnce() -> R) -> R {
 pub fn init() {
     builtin::register_all();
     route_interrupts();
+    repeat::apply_ps2(); // the PS/2 keyboard repeats like the USB ones from the start
     // parked until a device interrupt wakes it; a slow look covers a lost one, the tick devices without
     crate::task::spawn(|| {
         loop {

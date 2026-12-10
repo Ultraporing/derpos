@@ -96,6 +96,8 @@ which 0.14 wrote by default, is not taken over: automatic time is on).
 | Keyboard.Layout | layout code (de) |
 | Keyboard.Layouts | comma list of layouts the shortcut switches between (de) |
 | Keyboard.SwitchShortcut | altshift, supspace, both, none (both) |
+| Keyboard.RepeatDelay | 250, 500, 750 or 1000: ms before a held key repeats, PS/2 and USB (500) |
+| Keyboard.RepeatRate | 2 to 30: repeats per second of a held key (30) |
 | DateTime.Timezone | zone name (Europe/Berlin) |
 | DateTime.AutoZone | yes/no, stored only (no) |
 | DateTime.DstAuto | yes/no (yes) |

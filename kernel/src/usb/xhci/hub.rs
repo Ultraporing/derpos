@@ -14,7 +14,15 @@ pub(super) struct PortStatus {
     pub enabled: bool,
     reset: bool,
     pub speed: u32,
+    /// All change bits (wPortChange): each has to be cleared, or the hub keeps reporting the port
+    pub changes: u16,
 }
+
+/// The port features that clear the change bits 0..=7 of wPortChange: USB 2 hubs (C_PORT_CONNECTION, _ENABLE,
+/// _SUSPEND, _OVER_CURRENT, _RESET) and USB 3 hubs (C_PORT_CONNECTION, _OVER_CURRENT, _RESET, C_BH_PORT_RESET,
+/// C_PORT_LINK_STATE, C_PORT_CONFIG_ERROR); 0: no such bit.
+const CLEAR_USB2: [u16; 8] = [16, 17, 18, 19, 20, 0, 0, 0];
+const CLEAR_USB3: [u16; 8] = [16, 0, 0, 19, 20, 29, 25, 26];
 
 impl Controller {
     pub(super) fn hub_request(
@@ -37,6 +45,7 @@ impl Controller {
         Ok(PortStatus {
             connected: status & 1 != 0,
             changed: status & 1 << 16 != 0,
+            changes: (status >> 16) as u16,
             enabled: status & 2 != 0,
             reset: status & 1 << 4 != 0,
             speed: match (super_speed, status >> 9 & 3) {
@@ -46,6 +55,17 @@ impl Controller {
                 _ => 1,
             },
         })
+    }
+
+    /// Clears the change bits a port reported (`changes`), except the connection change when `keep_connection`
+    /// (a plug that is handled at a later look).
+    pub(super) fn clear_changes(&mut self, hub: usize, port: u16, changes: u16, keep_connection: bool) {
+        let table = if self.devices[hub].speed >= 4 { CLEAR_USB3 } else { CLEAR_USB2 };
+        for (bit, &feature) in table.iter().enumerate() {
+            if changes & 1 << bit != 0 && feature != 0 && !(keep_connection && bit == 0) {
+                let _ = self.hub_request(hub, 0x23, 1, feature, port, &mut []);
+            }
+        }
     }
 
     /// Takes the ports of a hub that was just addressed, and the devices behind them.
@@ -60,20 +80,27 @@ impl Controller {
         };
         let Some(&configuration) = self.devices[hub].config.get(5) else { return };
         let speed = self.devices[hub].speed;
-        let mut descriptor = [0u8; 12];
+        let mut buffer = [0u8; 12];
         let kind = if speed >= 4 { 0x2A00 } else { 0x2900 };
-        if self.control(hub, 0x00, 9, configuration as u16, 0, &mut []).is_err()
-            || self.hub_request(hub, 0xA0, 6, kind, 0, &mut descriptor).is_err()
-        {
+        let got = match self.control(hub, 0x00, 9, configuration as u16, 0, &mut []) {
+            Ok(_) => self.hub_request(hub, 0xA0, 6, kind, 0, &mut buffer),
+            Err(e) => Err(e),
+        };
+        let Ok(got) = got else {
             println!("usb: hub does not answer");
             return;
-        }
-        let ports = descriptor[2].min(15);
-        if ports == 0 {
+        };
+        // only what the hub really sent counts, and only if it is a hub descriptor of the right kind
+        let Some(descriptor) = parse_descriptor(&buffer[..got.min(buffer.len())], speed >= 4) else {
+            println!(
+                "usb: port {}: bad hub descriptor, hub ignored",
+                path(self.devices[hub].port, self.devices[hub].route)
+            );
             return;
-        }
+        };
+        let ports = descriptor.ports;
         self.devices[hub].hub_ports = ports;
-        self.devices[hub].hub_ttt = (u16::from_le_bytes([descriptor[3], descriptor[4]]) >> 5 & 3) as u32;
+        self.devices[hub].hub_ttt = descriptor.think_time;
         self.devices[hub].hub_multi = interface.class[2] == 2;
         if self.configure(hub, &interface).is_err() {
             println!("usb: hub configuration failed");
@@ -82,7 +109,7 @@ impl Controller {
         if speed >= 4 {
             let _ = self.hub_request(hub, 0x20, 12, depth as u16, 0, &mut []); // SET_HUB_DEPTH
         }
-        let power_wait = (descriptor[5] as u64 * 2).max(100);
+        let power_wait = descriptor.power_ms;
         for port in 1..=ports as u16 {
             let _ = self.hub_request(hub, 0x23, 3, 8, port, &mut []); // PORT_POWER
         }
@@ -127,6 +154,51 @@ impl Controller {
             }
         }
     }
+}
+
+/// What a hub descriptor says, checked.
+#[derive(Debug, PartialEq)]
+pub(super) struct HubDescriptor {
+    /// 1..=15: a route string has a nibble per hub, so ports above 15 cannot be reached and are left out
+    pub ports: u8,
+    /// TT think time (USB 2 high speed hubs), 0..=3
+    pub think_time: u32,
+    /// How long the ports need after power is switched on, 100 ms at least and at most 510 + 100
+    pub power_ms: u64,
+}
+
+/// Checks the bytes a hub sent as its descriptor (hostile input): long enough for the fields that are read, with
+/// its own length field agreeing, the descriptor type of a USB 2 (0x29) or USB 3 (0x2A) hub, at least one port.
+pub(super) fn parse_descriptor(bytes: &[u8], super_speed: bool) -> Option<HubDescriptor> {
+    let (kind, least) = if super_speed { (0x2A, 12) } else { (0x29, 7) };
+    if bytes.len() < least || (bytes[0] as usize) < least || bytes[1] != kind || bytes[2] == 0 {
+        return None;
+    }
+    let think_time = if super_speed { 0 } else { (u16::from_le_bytes([bytes[3], bytes[4]]) >> 5 & 3) as u32 };
+    Some(HubDescriptor { ports: bytes[2].min(15), think_time, power_ms: (bytes[5] as u64 * 2).max(100) })
+}
+
+/// Hostile hub descriptors: short, lying about their length, of another type, without ports, too many ports.
+pub fn selftest() -> bool {
+    let usb2 = [9u8, 0x29, 4, 0x40, 0, 50, 0, 0, 0xFF];
+    let usb3 = [12u8, 0x2A, 4, 0x60, 0, 10, 0, 0, 0, 0, 0, 0];
+    let good = parse_descriptor(&usb2, false) == Some(HubDescriptor { ports: 4, think_time: 2, power_ms: 100 })
+        && parse_descriptor(&usb3, true) == Some(HubDescriptor { ports: 4, think_time: 0, power_ms: 100 })
+        && parse_descriptor(&[7, 0x29, 2, 0, 0, 200, 0], false).is_some_and(|d| d.power_ms == 400);
+    let mut many = usb2;
+    many[2] = 255;
+    let (mut zero, mut wrong, mut liar) = (usb2, usb2, usb3);
+    zero[2] = 0;
+    wrong[1] = 0x2A;
+    liar[0] = 7;
+    let refused = (0..7).all(|n| parse_descriptor(&usb2[..n], false).is_none())
+        && (0..12).all(|n| parse_descriptor(&usb3[..n], true).is_none())
+        && parse_descriptor(&zero, false).is_none()
+        && parse_descriptor(&wrong, false).is_none()
+        && parse_descriptor(&usb2, true).is_none()
+        && parse_descriptor(&liar, true).is_none()
+        && parse_descriptor(&[2, 0x29, 4, 0, 0, 0, 0], false).is_none();
+    good && refused && parse_descriptor(&many, false).is_some_and(|d| d.ports == 15)
 }
 
 /// How many hubs a route string goes through.

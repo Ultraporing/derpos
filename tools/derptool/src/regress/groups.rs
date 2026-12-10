@@ -283,6 +283,21 @@ pub const GROUPS: &[Group] = &[
         run: g_media,
     },
     Group {
+        name: "usb",
+        needs: 0,
+        heavy: false,
+        weight: 35,
+        checks: &[
+            "usb: keyboard, stick and a mouse behind two hubs are found",
+            "usb: the stick behind the hub is a disk",
+            "usb: a held key repeats on the keyboard behind the hub (N times)",
+            "usb: a stick plugged in while running appears and mounts",
+            "usb: a stick pulled out under its mounted volume unmounts it, the shell goes on",
+            "usb: another stick in the same port mounts",
+        ],
+        run: g_usb,
+    },
+    Group {
         name: "text-edit",
         needs: PROGS | COPY,
         heavy: false,

@@ -64,6 +64,10 @@ pub struct Settings {
     /// enabled ones that are missing follow in the order of the table).
     pub layout_order: alloc::vec::Vec<usize>,
     pub shortcut: keymap::Shortcut,
+    /// Key repeat of every keyboard: milliseconds before a held key repeats (one of `input::repeat::DELAYS`) and
+    /// repeats per second (`input::repeat::RATES`).
+    pub repeat_delay: u32,
+    pub repeat_rate: u32,
     /// Index into `clock::zones::ZONES`.
     pub zone: usize,
     /// The hardware clock keeps local time (Windows) instead of UTC (Linux).
@@ -112,6 +116,8 @@ impl Default for Settings {
             layouts: 1 << keymap::find(keymap::DEFAULT).unwrap_or(0),
             layout_order: alloc::vec::Vec::new(),
             shortcut: keymap::Shortcut::Both,
+            repeat_delay: crate::input::repeat::DEFAULT_DELAY,
+            repeat_rate: crate::input::repeat::DEFAULT_RATE,
             zone: clock::zones::find("Europe/Berlin").unwrap_or(clock::zones::UTC),
             rtc_local: false,
             hour24: None,
@@ -160,6 +166,7 @@ impl Settings {
         keymap::set_enabled_mask(self.layouts); // after the layout: the old active one drops out of the list
         keymap::set_order(&self.layout_order);
         keymap::set_shortcut(self.shortcut);
+        crate::input::repeat::set(self.repeat_delay, self.repeat_rate);
         clock::local::set_zone(self.zone);
         clock::local::set_rtc_local(self.rtc_local);
         clock::local::set_dst_auto(self.dst_auto);
