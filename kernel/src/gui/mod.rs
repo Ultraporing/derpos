@@ -265,6 +265,14 @@ impl Desktop<'_> {
             if finished {
                 self.finish_command();
             }
+            if !self.running && crate::session::duress::pending() {
+                // a duress credential at the login screen: the wipe ends the desktop with all its windows
+                trace::line("gui: session wiped");
+                // SAFETY: no command is running, so nothing else uses `files`
+                crate::session::duress::finish(unsafe { &mut *self.files });
+                self.quit = true;
+                continue;
+            }
             if !self.running {
                 self.sync_login();
             }

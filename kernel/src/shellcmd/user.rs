@@ -8,15 +8,15 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const MIN_LENGTH: usize = 4;
+pub(super) const MIN_LENGTH: usize = 4;
 
-fn fail(message: &str) {
+pub(super) fn fail(message: &str) {
     println!("{message}");
     script::fail();
 }
 
 /// The saving of accounts needs the boot volume for itself.
-fn boot_volume_free(files: &Files) -> bool {
+pub(super) fn boot_volume_free(files: &Files) -> bool {
     let free = files.mounted_name().is_none();
     if !free {
         fail("user: a volume is mounted; umount it first (the account file lives on the boot volume)");
@@ -39,7 +39,7 @@ fn new_password(files: &mut Files) -> Option<Box<Secret>> {
     Some(first)
 }
 
-fn no_prompt() -> bool {
+pub(super) fn no_prompt() -> bool {
     let unavailable = prompt::unavailable();
     if unavailable {
         fail("passwords cannot be typed in a desktop terminal: use the text console (Ctrl+Alt+Q), or the login screen");
@@ -83,15 +83,32 @@ pub fn user(args: &str, files: &mut Files) {
     }
 }
 
+/// Asks for the logged in user's password and checks it like a login (backoff, duress). True if it was right.
+pub fn confirm(command: &str, prompt_text: &str, files: &mut Files) -> bool {
+    let Some(typed) = prompt::read(prompt_text, files) else { return false };
+    let result = session::confirm(&typed);
+    drop(typed);
+    session::duress::finish(files);
+    match result {
+        Ok(()) => true,
+        Err(LoginError::Wrong) => {
+            fail(&alloc::format!("{command}: wrong password"));
+            false
+        }
+        Err(e) => {
+            fail(&alloc::format!("{command}: {e}"));
+            false
+        }
+    }
+}
+
 pub fn passwd(files: &mut Files) {
     if no_prompt() || !boot_volume_free(files) {
         return;
     }
-    let Some(old) = prompt::read("Current password: ", files) else { return };
-    if !accounts::current_password_is(&old) {
-        return fail("passwd: wrong password");
+    if !confirm("passwd", "Current password: ", files) {
+        return;
     }
-    drop(old);
     let Some(new) = new_password(files) else { return };
     match accounts::change_password(&new) {
         Ok(()) => println!("password changed"),
@@ -114,7 +131,10 @@ pub fn login(args: &str, files: &mut Files) {
         return;
     }
     let Some(password) = prompt::read("Password: ", files) else { return };
-    match session::login(name, &password) {
+    let result = session::login(name, &password);
+    drop(password);
+    session::duress::finish(files);
+    match result {
         Ok(()) => {
             println!("logged in as {name}");
             files.mount_at_start();

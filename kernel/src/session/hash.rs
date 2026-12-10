@@ -2,7 +2,7 @@
 //! so that one guess costs about 100 ms on this machine, and is stored with every account.
 
 use super::secret::wipe;
-use super::store::Account;
+use super::store::{Account, Duress};
 use crate::crypto::pbkdf2::pbkdf2_hmac_sha256;
 use crate::{cpu, rng};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -74,4 +74,20 @@ pub fn matches(account: &Account, password: &[u8]) -> bool {
 pub fn waste(password: &[u8]) {
     let mut key = derive(password, &rng::bytes::<16>(), iterations());
     wipe(&mut key);
+}
+
+/// New duress credentials: one fresh salt for both, so that a check costs one hash like a password check.
+pub fn new_duress(pin: &[u8], password: &[u8]) -> Duress {
+    let salt = rng::bytes::<16>();
+    let iterations = iterations();
+    Duress { iterations, salt, pin: derive(pin, &salt, iterations), password: derive(password, &salt, iterations) }
+}
+
+/// Is `typed` the duress PIN or the duress password? One hash; both are compared, the second also when the first
+/// matched, so the time does not tell which.
+pub fn matches_duress(duress: &Duress, typed: &[u8]) -> bool {
+    let mut key = derive(typed, &duress.salt, duress.iterations.clamp(MIN_ITERATIONS, MAX_ITERATIONS));
+    let same = equal(&key, &duress.pin) | equal(&key, &duress.password);
+    wipe(&mut key);
+    same
 }

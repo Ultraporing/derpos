@@ -4,6 +4,7 @@
 //! The design and its limits are in docs/security.md.
 
 pub mod accounts;
+pub mod duress;
 pub mod hash;
 pub mod persist;
 pub mod policy;
@@ -16,7 +17,7 @@ use crate::sync::Lock;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
-use store::Account;
+use store::{Account, Duress};
 
 /// What a session is needed for. Today a session may do everything; the kinds are kept apart so that the rights
 /// of a guest identity can be put behind them later.
@@ -53,6 +54,8 @@ pub enum Gate {
 
 struct State {
     accounts: Vec<Account>,
+    /// The duress credentials, if they are set (`duress.rs`).
+    duress: Option<Duress>,
     damaged: bool,
     user: Option<String>,
     failures: u32,
@@ -61,7 +64,7 @@ struct State {
 }
 
 static STATE: Lock<State> =
-    Lock::new(State { accounts: Vec::new(), damaged: false, user: None, failures: 0, not_before: 0 });
+    Lock::new(State { accounts: Vec::new(), duress: None, damaged: false, user: None, failures: 0, not_before: 0 });
 
 pub fn gate() -> Gate {
     let s = STATE.lock();
@@ -96,9 +99,10 @@ pub fn load_boot() -> Option<String> {
     let mut s = STATE.lock();
     match loaded {
         persist::Loaded::Missing => None,
-        persist::Loaded::Accounts(list) => {
-            let count = list.len();
-            s.accounts = list;
+        persist::Loaded::Accounts(store) => {
+            let count = store.accounts.len();
+            s.accounts = store.accounts;
+            s.duress = store.duress;
             (count > 0).then(|| alloc::format!("login: {count} account(s), login required (login <name>)"))
         }
         persist::Loaded::Damaged(why) => {
@@ -135,9 +139,12 @@ pub fn delay_seconds(failures: u32) -> u64 {
     1u64.checked_shl(failures.saturating_sub(1)).unwrap_or(30).min(30)
 }
 
-/// Logs in. A wrong try (also an unknown name) delays the next ones; the delay is for all names together.
-pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
-    let (account, now) = {
+/// One try at a credential prompt of the login: the backoff, then `real` (the check of the real credential: one
+/// hash, also for an unknown name), then, only if that failed, the duress check (one more hash, also when duress is
+/// off). A duress credential wipes (`duress.rs`) and is answered as if there never was an account. The hashes run
+/// outside the lock (it keeps interrupts off).
+fn attempt(typed: &[u8], real: impl FnOnce() -> bool) -> Result<(), LoginError> {
+    let now = {
         let s = STATE.lock();
         if s.damaged {
             return Err(LoginError::Damaged);
@@ -150,27 +157,43 @@ pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
             let seconds = (s.not_before - now).div_ceil(cpu::tsc_per_second().max(1));
             return Err(LoginError::Wait(seconds.max(1)));
         }
-        (s.accounts.iter().find(|a| a.name == name).cloned(), now)
+        now
     };
-    let good = match &account {
-        Some(a) => hash::matches(a, password.as_bytes()),
-        None => {
-            hash::waste(password.as_bytes());
-            false
-        }
-    };
-    let mut s = STATE.lock();
-    if good {
-        s.user = Some(String::from(name));
+    if real() {
+        let mut s = STATE.lock();
         s.failures = 0;
         s.not_before = 0;
-        Ok(())
-    } else {
-        s.failures = s.failures.saturating_add(1);
-        let delay = delay_seconds(s.failures).saturating_mul(cpu::tsc_per_second());
-        s.not_before = now.saturating_add(delay);
-        Err(LoginError::Wrong)
+        return Ok(());
     }
+    if duress::check(typed) {
+        return Err(LoginError::NoAccounts);
+    }
+    let mut s = STATE.lock();
+    s.failures = s.failures.saturating_add(1);
+    let delay = delay_seconds(s.failures).saturating_mul(cpu::tsc_per_second());
+    s.not_before = now.saturating_add(delay);
+    Err(LoginError::Wrong)
+}
+
+/// Logs in. A wrong try (also an unknown name) delays the next ones; the delay is for all names together.
+pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
+    attempt(password.as_bytes(), || {
+        let account = STATE.lock().accounts.iter().find(|a| a.name == name).cloned();
+        match &account {
+            Some(a) => hash::matches(a, password.as_bytes()),
+            None => {
+                hash::waste(password.as_bytes());
+                false
+            }
+        }
+    })?;
+    STATE.lock().user = Some(String::from(name));
+    Ok(())
+}
+
+/// Checks the logged in user's password again (`passwd`, `duress`): the same backoff and duress check as `login`.
+pub fn confirm(password: &secret::Secret) -> Result<(), LoginError> {
+    attempt(password.as_bytes(), || accounts::current_password_is(password))
 }
 
 /// Ends the session. True if there was one.
