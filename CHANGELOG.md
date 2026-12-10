@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- NVMe throughput (#36): reads and writes go straight between the device and the caller's buffer when it is heap memory (no bounce copy), one command per MDTS (up to 1 MiB) instead of 64 KiB, up to 8 commands in flight behind one doorbell; completions are checked against the queue (command id, submission queue head) and a timeout or a wrong completion turns the controller off. QEMU: 1 MiB reads about 2.2x, 64 KiB 1.2x; numbers in `docs/performance-research.md`. New heavy regress group `bench-controllers` (`bench disk` on NVMe, AHCI and USB, numbers reported).
 - Scheduler: a run queue per CPU (own cache lines, own short-held lock, no allocation in the interrupt path) instead of one queue and one lock for all; a woken thread stays on the CPU it ran on last unless an idle CPU can take it, idle CPUs steal from the busiest queue, MLFQ levels, aging, key based wait/wake and sub-tick sleeps as before. `cpus` shows stolen threads, `threads` the last CPU, new command `schedbench` (yields and wake-up round trips per second) (#40).
 
 ## 0.16.0
