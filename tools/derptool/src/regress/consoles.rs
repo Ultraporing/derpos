@@ -40,8 +40,8 @@ fn dump(r: &R, name: &str) -> Option<(usize, usize, Vec<u8>)> {
 pub fn g_consoles(r: &mut R) {
     let disk = r.new_disk("vt.img");
     let mut p = Plan::default();
-    let setup = p.add(steps!["kbd set us", "set CV=one", "echo vt1-last"]);
-    // console 1 runs a program; console 2 starts, mounts the second partition and writes its variable
+    let setup = p.add(steps!["kbd set us", "set CV=one", "echo vt1-last", "mount d0p1"]);
+    // console 1 runs a program; console 2 starts, mounts the first partition of the second disk and writes its variable
     let mut first = vec![
         Step::N(b"run demo.elf spin\r".to_vec()),
         Step::A("spinning", 30.0),
@@ -53,7 +53,7 @@ pub fn g_consoles(r: &mut R) {
         Step::M("screendump vt2.ppm".into()),
         Step::W(1.0),
     ];
-    first.extend(keys("mount d0p2 -w"));
+    first.extend(keys("mount d1p1 -w"));
     first.push(Step::W(2.0));
     first.extend(keys("set CV=two"));
     first.extend(keys("echo $CV > c2.txt"));
@@ -65,7 +65,7 @@ pub fn g_consoles(r: &mut R) {
         Step::W(1.0),
         Step::N(vec![3]),
         Step::A("exit code 130", 20.0),
-        Step::from("mount d0p2 -w"),
+        Step::from("mount d1p1 -w"),
     ]);
     let round1 = p.add(first);
     let back = p.add(steps!["echo [$CV]", "tty", "echo vt1-last"]);
@@ -76,8 +76,10 @@ pub fn g_consoles(r: &mut R) {
     second.extend(keys("umount"));
     second.extend([Step::M("sendkey alt-f1".into()), Step::W(2.0), Step::U("vt2-only", 2.0), Step::from(b"\x1b[A")]);
     let hist = p.add(second);
-    let fin = p.add(steps!["mount d0p2", "cat c2.txt", "cat c2b.txt", "chvt 7", "who"]);
-    let all = r.boot(r.ide(&s_(&disk), false), p.steps);
+    let fin = p.add(steps!["mount d1p1", "cat c2.txt", "cat c2b.txt", "chvt 7", "who"]);
+    let mut extra = r.u(); // d0: demo.elf, d1: an empty FAT32 disk
+    extra.extend(r.ide_n(&s_(&disk), "d1", 2, false));
+    let all = r.boot(extra, p.steps);
 
     let o = all.seg(setup);
     if !o[2].contains("vt1-last") {
@@ -87,7 +89,7 @@ pub fn g_consoles(r: &mut R) {
     r.check("a program on console 1 keeps running while console 2 is used", o[0].contains("exit code 130"));
     r.check(
         "a volume mounted read-write on console 2 cannot be mounted on console 1",
-        o[0].contains("another console") && !o[0].contains("mounted d0p2"),
+        o[0].contains("another console") && !o[0].contains("mounted d1p1"),
     );
     let (a, b, c) = (dump(r, "vt1a.ppm"), dump(r, "vt2.ppm"), dump(r, "vt1c.ppm"));
     r.check("the screen of console 2 is its own", a.is_some() && b.is_some() && a != b);

@@ -840,7 +840,7 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         name: "consoles",
-        needs: 0,
+        needs: PROGS | COPY,
         heavy: false,
         weight: 80,
         checks: &[
