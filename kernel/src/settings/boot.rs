@@ -93,8 +93,10 @@ pub fn location() -> String {
         system::State::Ready(v, _) => {
             return format!("/{FILE_NAME} on the system volume DSystem (d{}p{})", v.disk, v.number);
         }
-        system::State::Damaged(id, _) => {
-            return format!("nowhere: the system volume DSystem ({id}) is damaged; read from the boot partition");
+        system::State::Damaged(id, why) => {
+            return format!(
+                "nowhere: the system volume DSystem ({id}) cannot be used ({why}); read from the boot partition, not saved"
+            );
         }
         system::State::Absent => {}
     }
