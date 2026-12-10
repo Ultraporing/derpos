@@ -452,7 +452,7 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     }
 }
 
-const HELP: &str = "help      this text
+const HELP: &str = "help      this text (keys: Up/Down history, Tab completes commands, files, volumes, settings; Tab twice lists)
 gui       graphical desktop (Ctrl+Alt+Q returns)
 clear     clear the screen
 echo ..   print text
