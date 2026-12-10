@@ -3,7 +3,7 @@
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
-//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
+//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
 //!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller)
 //! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
@@ -88,6 +88,8 @@ pub struct VmConfig {
     pub boot_disk: bool,
     pub net: bool,
     pub nic: String,
+    /// A display device instead of the standard VGA card, for example `virtio-vga` or `virtio-gpu-pci`.
+    pub gpu: Option<String>,
     /// A USB pointer on its own controller: `usb-mouse` or `usb-tablet`.
     pub pointer: Option<String>,
     pub port: u16,
@@ -109,6 +111,7 @@ impl VmConfig {
             boot_disk: false,
             net: false,
             nic: "e1000".into(),
+            gpu: None,
             pointer: None,
             port: 0,
         }
@@ -247,6 +250,9 @@ impl Vm {
                 let bus = if device.contains("bus=") { "" } else { ",bus=pointers.0" };
                 a.extend(["-device".into(), format!("{device}{bus}")]);
             }
+        }
+        if let Some(gpu) = &cfg.gpu {
+            a.extend(["-vga".into(), "none".into(), "-device".into(), format!("{gpu},id=gpu0")]);
         }
         a.extend(["-display".into(), "none".into()]);
         if let Some(g) = cfg.gdb {
@@ -551,7 +557,7 @@ pub fn write_png(path: &Path, w: usize, h: usize, rgb: &[u8]) -> std::io::Result
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
     eprintln!(
-        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--pointer usb-mouse|usb-tablet] [--port P] step..."
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--gpu virtio-vga|virtio-gpu-pci] [--pointer usb-mouse|usb-tablet] [--port P] step..."
     );
     2
 }
@@ -598,6 +604,7 @@ pub fn run(args: &[String]) -> i32 {
                 "cpu" => cfg.cpu = Some(value),
                 "sound" => cfg.sound = Some(value.into()),
                 "nic" => cfg.nic = value,
+                "gpu" => cfg.gpu = Some(value),
                 "pointer" => cfg.pointer = Some(value),
                 "gdb" => match value.parse() {
                     Ok(p) => cfg.gdb = Some(p),
