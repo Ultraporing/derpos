@@ -232,6 +232,9 @@ impl Process {
     /// `follow`: stat, not lstat: a symbolic link shows what it points to.
     pub(super) fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
         let Some(path) = self.path(path) else { return EFAULT };
+        if evdev::is_device(&path) {
+            return self.fill_stat(address, 0o020640, 0); // an event device
+        }
         let mut found = self.lookup(&path);
         if follow && matches!(found, Ok((b'l', _))) {
             // a folder if it can be listed, else a file of the size it has when read

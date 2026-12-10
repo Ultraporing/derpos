@@ -45,6 +45,11 @@ fn device_of(path: &str) -> Option<usize> {
     }
 }
 
+/// Is `path` an event device (for stat)?
+pub(super) fn is_device(path: &str) -> bool {
+    device_of(path).is_some()
+}
+
 /// The names in /dev/input, for a program that looks for devices.
 pub(super) fn listing(path: &str) -> Option<Vec<(String, u8, u64)>> {
     (path.trim_end_matches('/') == "/dev/input")
@@ -93,16 +98,19 @@ impl Process {
         self.file(descriptor).and_then(|f| f.device.as_ref()).map(|d| (d.which, d.nonblock))
     }
 
-    /// fcntl F_SETFL: only O_NONBLOCK of an event device is looked at.
+    /// fcntl F_SETFL: only O_NONBLOCK of an event device is looked at; for everything else it means nothing here.
     pub(super) fn set_status_flags(&mut self, descriptor: u64, flags: u64) -> i64 {
-        match self.file(descriptor) {
-            Some(file) => {
-                if let Some(device) = file.device.as_mut() {
-                    device.nonblock = flags & O_NONBLOCK != 0;
-                }
-                0
-            }
-            None => EBADF,
+        if let Some(device) = self.file(descriptor).and_then(|f| f.device.as_mut()) {
+            device.nonblock = flags & O_NONBLOCK != 0;
+        }
+        0
+    }
+
+    /// fcntl F_GETFL: O_NONBLOCK of an event device, else 0 (read only).
+    pub(super) fn status_flags(&mut self, descriptor: u64) -> i64 {
+        match self.device(descriptor) {
+            Some((_, true)) => O_NONBLOCK as i64,
+            _ => 0,
         }
     }
 

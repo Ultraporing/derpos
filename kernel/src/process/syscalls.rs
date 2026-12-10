@@ -59,7 +59,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // fcntl: duplicate, and flags that mean nothing here
         72 => match b {
             0 | 1030 => process.duplicate(a, None),
-            1 | 3 => 0,
+            1 => 0,
+            3 => process.status_flags(a),
             2 => 0,
             4 => process.set_status_flags(a, c),
             _ => EINVAL,
@@ -73,7 +74,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         4 => process.stat_path(a, b, true),
         6 => process.stat_path(a, b, false),
         262 => process.stat_path(b, c, d & 0x100 == 0), // AT_SYMLINK_NOFOLLOW
-        21 => match process.path(a).map(|p| process.lookup(&p)) {
+        21 => match process.path(a).map(|p| if evdev::is_device(&p) { Ok((b'f', 0)) } else { process.lookup(&p) }) {
             Some(Ok(_)) => 0,
             Some(Err(e)) => e,
             None => EFAULT,

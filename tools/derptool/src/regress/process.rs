@@ -121,7 +121,7 @@ fn input_steps() -> Vec<Step> {
         Step::A("code 30 value 0", 20.0),
         Step::M("sendkey up".into()),
         Step::A("code 103 value 0", 20.0),
-        Step::M("sendkey q".into()),
+        Step::N(b"q".to_vec()), // from the serial terminal: a press and a release made of the character
         Step::U("derp> ", 30.0),
         Step::from("echo five"),
         line("run win.exe keys"),
@@ -130,7 +130,7 @@ fn input_steps() -> Vec<Step> {
         Step::A("key down 0 vk 42", 20.0),
         Step::M("sendkey up".into()),
         Step::A("state 100", 20.0),
-        Step::M("sendkey q".into()),
+        Step::N(b"q".to_vec()),
         Step::U("derp> ", 30.0),
         Step::from("echo six"),
     ]
