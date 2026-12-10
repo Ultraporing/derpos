@@ -127,7 +127,7 @@ impl Browser {
         files.sync_volumes();
         // with a volume mounted the list stays as it is until it is unmounted (a probe would mount it a second time)
         if !self.mounted || !self.places.is_probed() {
-            self.places.probe(crate::block::generation(), || files.places());
+            self.places.probe(crate::files::volumes_generation(), || files.places());
         }
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
         self.writable = volume.as_ref().is_some_and(|v| v.1);

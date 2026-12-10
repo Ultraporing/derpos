@@ -1,7 +1,7 @@
 //! luks-write: writing through unlocked LUKS volumes. A LUKS1 container made by qemu-img around a FAT32 (512-byte
 //! sectors) and the cryptsetup-made LUKS2 argon2id fixture (4096-byte sectors) padded to 4 MiB (its data segment
-//! is "dynamic": it grows with the volume) and formatted as DerpFS through the decrypted view, whose blocks start
-//! one 512-byte sector in, so most writes cover parts of a 4096-byte sector (read, change, encrypt, write).
+//! is "dynamic": it grows with the volume) and formatted as DerpFS through the decrypted view (DerpFS writes whole,
+//! aligned 4 KiB blocks; the read-modify-write of smaller writes was checked once with ext4 in the Alpine VM).
 //! Each file is read back after `lock` and a new `unlock`, so it comes from the disk through the decryption that
 //! is checked against cryptsetup. Afterwards, from outside: the header and the key slots are byte for byte the
 //! same, and the written text is nowhere in the image in plain form.
@@ -75,7 +75,7 @@ pub fn g_luks_write(r: &mut R) {
     );
     r.check("luks-write: LUKS1: the files that were there stay readable", o[6].contains("Hello from FAT32!"));
     r.check(
-        "luks-write: LUKS2 (4096-byte sectors, partial sectors): mkfs, write, read back after lock and unlock",
+        "luks-write: LUKS2 (4096-byte sectors): mkfs, write, read back after lock and unlock",
         o[8].contains("unlocked d1p1") && o[9].contains("read-write") && o[14].contains(TEXT2),
     );
     r.check(

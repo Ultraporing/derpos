@@ -275,11 +275,12 @@ a LUKS2 container (4096-byte sectors, pbkdf2) with ext4 and a LUKS1 container wi
 DerpOS unlocked both with `unlock d0p1 -w`, wrote a new file, appended to Linux's file, made a folder with a file in
 it; then cryptsetup opened both again, `e2fsck -fn` and `fsck.vfat -n` found no errors (fsck.vfat only noted that
 the free cluster count in FSInfo is unset, which the FAT specification allows) and Linux read all files with the
-right contents. The regress group `luks-write` repeats the DerpOS side on every run: LUKS1 with FAT32 and the LUKS2
-fixture padded to 4 MiB and formatted as DerpFS through the decrypted view (its blocks start 512 bytes in, so most
-writes cover parts of 4096-byte sectors); each file is read back after `lock` and a new `unlock`, the header and key
-slot bytes are compared before and after, and the written text must not appear in plain form in the image. The
-desktop side is the group `gui-unlock`.
+right contents. DerpOS's ext4 writes its 1 KiB superblock at byte 1024, inside the first 4096-byte sector, so
+that run also covered the read-modify-write of partial sectors through LUKS2. The regress group `luks-write`
+repeats the DerpOS side on every run: LUKS1 with FAT32 and the LUKS2 fixture padded to 4 MiB and formatted as
+DerpFS through the decrypted view (whole, aligned 4096-byte sectors); each file is read back after `lock` and a new
+`unlock`, the header and key slot bytes are compared before and after, and the written text must not appear in
+plain form in the image. The desktop side is the group `gui-unlock`.
 
 The header is treated as hostile (`kernel/src/luks/`):
 

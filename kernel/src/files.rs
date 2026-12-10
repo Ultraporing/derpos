@@ -4,6 +4,7 @@ mod places;
 pub use places::Place;
 mod range;
 mod unlock;
+pub use unlock::volumes_generation;
 mod write;
 
 use crate::block::Result;

@@ -114,6 +114,7 @@ impl Desktop<'_> {
             self.login = Some(LoginScreen::new());
             // nothing of the closed session stays on the screen
             self.viewer = None;
+            self.browser.cancel_unlock(); // a half-typed passphrase is wiped, not left for the next user
             self.windows.retain(|w| w.app != super::App::Viewer);
             self.start.open = false;
             trace::line("gui: login screen shown");

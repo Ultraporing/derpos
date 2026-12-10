@@ -349,7 +349,7 @@ pub const GROUPS: &[Group] = &[
             "luks-write: unlock -w mounts the decrypted LUKS1 volume read-write",
             "luks-write: LUKS1 (512-byte sectors): a written file reads back after lock and unlock",
             "luks-write: LUKS1: the files that were there stay readable",
-            "luks-write: LUKS2 (4096-byte sectors, partial sectors): mkfs, write, read back after lock and unlock",
+            "luks-write: LUKS2 (4096-byte sectors): mkfs, write, read back after lock and unlock",
             "luks-write: the LUKS1 and LUKS2 headers and key slots are unchanged",
             "luks-write: the data areas changed, the written text is not on the disk in plain form",
         ],

@@ -6,9 +6,22 @@ use super::Files;
 use crate::session::{self, prompt, secret::Secret};
 use crate::{luks, part, println, script};
 use alloc::format;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 /// What the list calls a decrypted view (`sync_volumes` keeps these across rescans).
 pub const UNLOCKED: &str = "unlocked LUKS";
+
+/// Counts unlocks and locks, so that a list of the volumes (the explorer's places) knows it is out of date.
+static CHANGES: AtomicU32 = AtomicU32::new(0);
+
+fn changed() {
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Changes when a disk comes or goes (`block::generation`) and when a volume is unlocked or locked.
+pub fn volumes_generation() -> u32 {
+    crate::block::generation() ^ CHANGES.load(Ordering::Relaxed).rotate_left(16)
+}
 
 impl Files {
     fn volume_index(&self, name: &str) -> Option<usize> {
@@ -29,6 +42,7 @@ impl Files {
         match luks::unlock(&volume, passphrase.as_bytes()) {
             Ok(device) => {
                 self.volumes[at] = volume.viewed_through(device, UNLOCKED);
+                changed();
                 Ok(())
             }
             Err(e) => {
@@ -91,6 +105,7 @@ impl Files {
                 self.volumes.remove(at);
             }
         }
+        changed();
         Ok(())
     }
 
@@ -98,6 +113,7 @@ impl Files {
     pub fn lock(&mut self) -> crate::block::Result<()> {
         self.unmount()?;
         self.volumes = part::scan();
+        changed();
         Ok(())
     }
 
@@ -106,6 +122,7 @@ impl Files {
     pub fn forget_all(&mut self) {
         let _ = self.unmount();
         self.volumes = part::scan();
+        changed();
         self.blocks = crate::block::generation();
     }
 }

@@ -38,6 +38,11 @@ impl Browser {
         self.unlock.is_some()
     }
 
+    /// Closes the passphrase box (its `Secret` is wiped as it is dropped).
+    pub fn cancel_unlock(&mut self) {
+        self.unlock = None;
+    }
+
     /// Asks for the passphrase of `volume`.
     pub(super) fn ask_unlock(&mut self, volume: &str) {
         if crate::session::require(crate::session::Right::Mount).is_err() {
@@ -87,7 +92,7 @@ impl Browser {
                 self.unlock = None;
                 trace::line(&format!("gui: explorer unlocked {volume}"));
                 self.places.forget();
-                self.places.probe(crate::block::generation(), || files.places());
+                self.places.probe(crate::files::volumes_generation(), || files.places());
                 self.mount_place(files, &volume);
             }
             Err(e) => {
