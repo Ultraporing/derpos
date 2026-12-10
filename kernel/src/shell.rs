@@ -15,10 +15,12 @@ use core::sync::atomic::{AtomicU64, Ordering};
 mod candidates;
 mod complete;
 mod line;
+mod mux;
 mod vt;
 pub use candidates::{COMMANDS, UNLISTED};
 pub use complete::tab as complete_tab;
 pub use line::{forget_history, prompt, recall, remember, replace_line};
+pub use mux::{end_mine as end_mux, hook as mux_hook, in_pane as in_mux_pane};
 pub use vt::switch_console;
 
 fn memtest() -> bool {
@@ -53,6 +55,7 @@ fn selftest() {
     results.push(("shell: tab completion table and words", complete::selftest()));
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
+    results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -396,6 +399,7 @@ display   screen driver and size; display modes, display mode <W>x<H> (virtio-gp
 lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 chvt <1-6>  switch to another text console (also Alt+F1..F6; Shift+PgUp scrolls back); tty lists them, who shows logins
+mux [attach|ls]  terminal multiplexer: panes and windows; Ctrl+B then % or \" split, arrows, x, z, c, n, p, d detach (docs/mux.md)
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w; v: id, alias or name from lsblk), umount
 alias [<v> <name> | -d <name>]  names of your choice for volumes, kept by `settings save` (docs/volumes.md)

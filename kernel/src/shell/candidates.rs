@@ -73,6 +73,7 @@ pub const COMMANDS: &[&str] = &[
     "mkfs",
     "more",
     "mount",
+    "mux",
     "mv",
     "net",
     "ntp",

@@ -50,14 +50,22 @@ fn console_keys(event: &Event) -> Action {
     }
     let page = crate::console::rows().max(2) as isize / 2;
     if key.chord(Mods::SHIFT, 0x149, 0x4B) {
-        crate::console::scroll(page);
+        scroll(page);
         return Action::Consume;
     }
     if key.chord(Mods::SHIFT, 0x151, 0x4E) {
-        crate::console::scroll(-page);
+        scroll(-page);
         return Action::Consume;
     }
     Action::Pass
+}
+
+/// Scrolls the console on the screen back, or the focused pane while a mux is attached there.
+fn scroll(lines: isize) {
+    match focus().console_number() {
+        Some(pane) if pane as usize >= crate::console::CONSOLES => crate::console::scroll_pane(pane, lines),
+        _ => crate::console::scroll(lines),
+    }
 }
 
 /// Alt+Shift or Super+Space: the next keyboard layout. Only PS/2 reports the modifier keys alone. The
@@ -84,4 +92,5 @@ pub(super) fn register_all() {
     register(layout_switch);
     register(emergency);
     register(console_keys);
+    register(crate::shell::mux_hook);
 }

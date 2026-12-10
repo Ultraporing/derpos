@@ -5,12 +5,14 @@
 mod api;
 mod bytes;
 mod color;
+mod pane;
 mod vt;
 
 pub use api::*;
 pub use bytes::{text_from_bytes, text_to_bytes};
 pub use color::{COLOR_BASE, COLOR_RESET, print_colored, repaint_tail, to_screen};
-pub use vt::CONSOLES;
+pub use pane::*;
+pub use vt::{CONSOLES, PANES, SLOTS};
 
 use crate::screen;
 use crate::sync::Lock;
@@ -60,13 +62,23 @@ pub struct Console {
     dirty: (usize, usize),
     /// The firmware's framebuffer (address, width, height, stride, BGR), for going back to it.
     firmware: (*mut u32, usize, usize, usize, bool),
-    /// The consoles that are not on the screen (None: not started).
-    vts: [Option<vt::Vt>; CONSOLES],
+    /// The consoles that are not on the screen and the panes (None: not started).
+    vts: [Option<vt::Vt>; SLOTS],
     /// The console on the screen, and the one whose state the fields above hold.
     shown: u8,
     drawing: u8,
     /// Lines the screen is scrolled back (Shift+PgUp).
     view: usize,
+    /// A console with a mux attached: the picture of its panes, on the screen instead of `shadow`.
+    board: Option<Vec<u32>>,
+    /// The fields hold a pane: its picture is `width` pixels a row, `window` is where it is on the screen now.
+    pane: bool,
+    window: Option<pane::Window>,
+    /// Rows of the pane's picture written while it was drawn (first, one past the last).
+    touched: (usize, usize),
+    /// Lines the pane is scrolled back; its output also goes to the serial port (console 1's focused pane).
+    pane_view: usize,
+    mirror: bool,
 }
 
 unsafe impl Send for Console {}
@@ -93,10 +105,16 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     back: VecDeque::new(),
     dirty: (usize::MAX, 0),
     firmware: (core::ptr::null_mut(), 0, 0, 0, true),
-    vts: [const { None }; CONSOLES],
+    vts: [const { None }; SLOTS],
     shown: 0,
     drawing: 0,
     view: 0,
+    board: None,
+    pane: false,
+    window: None,
+    touched: (usize::MAX, 0),
+    pane_view: 0,
+    mirror: false,
 });
 
 impl Console {
@@ -109,7 +127,10 @@ impl Console {
         if let Some(p) = self.shadow.get_mut(at) {
             *p = value;
         }
-        if self.offscreen() {
+        if self.offscreen() || self.board.is_some() {
+            if self.pane {
+                self.through(x, y, value);
+            }
             return;
         }
         let (fb, stride) = (self.fb, self.stride);
@@ -122,13 +143,25 @@ impl Console {
     }
 
     fn pitch(&self) -> usize {
-        if self.mode == screen::Mode::PLAIN { self.stride } else { self.width }
+        if self.mode == screen::Mode::PLAIN && !self.pane { self.stride } else { self.width }
     }
 
     /// Copies the first `rows` rows of the shadow to the screen (all of them when the picture is turned or zoomed, so
     /// that video memory is still written in its own order).
     fn show(&mut self, rows: usize) {
         if self.offscreen() || self.fb.is_null() {
+            if self.pane && !self.fb.is_null() {
+                self.show_window(rows);
+            }
+            return;
+        }
+        if let Some(mut board) = self.board.take() {
+            // a mux is attached: its panes are on the screen, not the console's own picture
+            core::mem::swap(&mut self.shadow, &mut board);
+            self.board = None;
+            self.show(self.height);
+            core::mem::swap(&mut self.shadow, &mut board);
+            self.board = Some(board);
             return;
         }
         self.dirty = (0, self.screen.1);
@@ -348,7 +381,7 @@ impl Console {
             return;
         }
         // the serial port and the test log belong to console 1; a crash is mirrored from any console
-        if self.drawing == 0 || self.bg == RED {
+        if self.drawing == 0 || self.bg == RED || self.mirror {
             match c {
                 '\n' => {
                     crate::serial::put(b'\r');
@@ -358,7 +391,7 @@ impl Console {
                 c => crate::serial::put_char(c),
             }
         }
-        if self.drawing == 0 {
+        if self.drawing == 0 || self.mirror {
             crate::testlog::record(c);
         }
         if self.collect(c) || self.fb.is_null() {
@@ -435,58 +468,6 @@ pub fn enable_shadow() {
 pub fn print_str(text: &str) {
     use fmt::Write;
     let _ = CONSOLE.lock().write_str(text);
-}
-
-/// Clears the screen of the caller's console.
-pub fn clear() {
-    mine(Console::clear_screen);
-}
-
-/// Clears the screen of the caller's console and forgets its scrollback (the duress wipe).
-pub fn wipe() {
-    mine(|c| {
-        c.clear_screen();
-        c.back.clear();
-    });
-}
-
-pub fn set_color(fg: u32, bg: u32) {
-    let mut c = CONSOLE.lock();
-    let vt = crate::task::console();
-    // A red background announces a panic or fatal exception: it must be seen, on whichever console it happened.
-    if bg == RED && vt != c.shown && !c.offscreen() {
-        if c.capture.is_some() {
-            core::mem::forget(c.capture.take()); // the heap may be what failed
-        }
-        c.show_vt(vt);
-    }
-    c.on(vt, |c| {
-        c.fg = fg;
-        c.bg = bg;
-        if bg == RED && c.capture.is_some() {
-            core::mem::forget(c.capture.take());
-            c.restore();
-        }
-    });
-}
-
-/// For `screen::set`.
-pub fn lay_out(mode: screen::Mode) {
-    let mut c = CONSOLE.lock();
-    let pitch = c.pitch();
-    c.lay_out_all(mode, pitch);
-}
-
-/// Moves the console to other video memory (a display device's picture, or another size of it), keeping the text.
-pub fn use_framebuffer(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) {
-    CONSOLE.lock().switch(fb, width, height, stride, bgr);
-}
-
-/// Back to the firmware's framebuffer (after a display device failed).
-pub fn use_firmware_framebuffer() {
-    let mut c = CONSOLE.lock();
-    let (fb, width, height, stride, bgr) = c.firmware;
-    c.switch(fb, width, height, stride, bgr);
 }
 
 #[macro_export]

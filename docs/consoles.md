@@ -71,3 +71,5 @@ on the serial port from any console, and its console is put on the screen.
 | Mount claims between consoles | `kernel/src/files/claims.rs` |
 | Login per console | `kernel/src/session/mod.rs` |
 | Regress group `consoles` | `tools/derptool/src/regress/consoles.rs` |
+
+A console can also be split into panes with shells of their own: see [docs/mux.md](mux.md).

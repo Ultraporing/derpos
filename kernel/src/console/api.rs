@@ -1,9 +1,65 @@
 //! The console's functions for the rest of the kernel that do not draw: capture, redirection, the cursor of
-//! full-screen programs, desktop terminals, switching consoles.
+//! full-screen programs, desktop terminals, switching consoles, colours, other video memory.
 
-use super::{CONSOLE, CONSOLES, mine};
+use super::{CONSOLE, CONSOLES, Console, RED, mine, pane, screen};
 use alloc::string::String;
 use alloc::vec::Vec;
+
+/// Clears the screen of the caller's console.
+pub fn clear() {
+    mine(Console::clear_screen);
+}
+
+/// Clears the screen of the caller's console and forgets its scrollback (the duress wipe).
+pub fn wipe() {
+    mine(|c| {
+        c.clear_screen();
+        c.back.clear();
+    });
+}
+
+pub fn set_color(fg: u32, bg: u32) {
+    let mut c = CONSOLE.lock();
+    let vt = crate::task::console();
+    // A red background announces a panic or fatal exception: it must be seen, on whichever console it happened.
+    let home = pane::home(vt);
+    if bg == RED && home != c.shown && !c.offscreen() {
+        if c.capture.is_some() {
+            core::mem::forget(c.capture.take()); // the heap may be what failed
+        }
+        c.show_vt(home);
+    }
+    if bg == RED && home != vt {
+        c.crashed(vt);
+    }
+    c.on(vt, |c| {
+        c.fg = fg;
+        c.bg = bg;
+        if bg == RED && c.capture.is_some() {
+            core::mem::forget(c.capture.take());
+            c.restore();
+        }
+    });
+}
+
+/// For `screen::set`.
+pub fn lay_out(mode: screen::Mode) {
+    let mut c = CONSOLE.lock();
+    let pitch = c.pitch();
+    c.lay_out_all(mode, pitch);
+}
+
+/// Moves the console to other video memory (a display device's picture, or another size of it), keeping the text.
+pub fn use_framebuffer(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) {
+    CONSOLE.lock().switch(fb, width, height, stride, bgr);
+}
+
+/// Back to the firmware's framebuffer (after a display device failed).
+pub fn use_firmware_framebuffer() {
+    let mut c = CONSOLE.lock();
+    let (fb, width, height, stride, bgr) = c.firmware;
+    c.switch(fb, width, height, stride, bgr);
+}
 
 /// The rows of the screen written since the last call (first, one past the last); empty if none.
 pub fn take_dirty() -> (usize, usize) {
@@ -47,14 +103,14 @@ pub fn take_capture() -> Vec<char> {
     })
 }
 
-/// Text rows of the screen.
+/// Text rows of the caller's screen (of its pane in a mux).
 pub fn rows() -> usize {
-    CONSOLE.lock().height / 16
+    mine(|c| c.height / 16)
 }
 
-/// Text columns of the screen.
+/// Text columns of the caller's screen (of its pane in a mux).
 pub fn cols() -> usize {
-    CONSOLE.lock().width / 8
+    mine(|c| c.width / 8)
 }
 
 /// Moves the cursor to a cell for a full-screen program (`edit`, `less`): the underline is drawn over what is
