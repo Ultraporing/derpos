@@ -75,7 +75,7 @@ impl Display {
         self.larger.enabled = self.size < self.sizes.len();
         // a display device has no "firmware's" mode to go back to
         self.set.enabled = !self.sizes.is_empty() && (self.size > 0 || !display::active());
-        self.keep_size.enabled = resolution::on_trial();
+        self.keep_size.enabled = resolution::on_trial() || display::trial::seconds_left().is_some();
         let trial = screen::seconds_left().is_some();
         self.apply.enabled = !trial && self.chosen() != screen::mode();
         self.keep.enabled = trial;
@@ -133,14 +133,19 @@ impl Page for Display {
             6 if self.larger.enabled => self.size += 1,
             7 if self.set.enabled && display::active() => {
                 if let Some(&(width, height)) = self.size.checked_sub(1).and_then(|i| self.sizes.get(i)) {
-                    match display::set_mode(width, height) {
-                        Ok(()) => {
-                            trace::line(&format!("gui: display mode {width}x{height}"));
-                            // the firmware takes it at the next start too, if it offers it
-                            env.resolution = Some(Choice { width, height, state: State::Keep });
-                        }
+                    // on trial: without "Keep resolution" it goes back by itself
+                    match display::trial::try_mode(width, height) {
+                        Ok(()) => trace::line(&format!("gui: display mode {width}x{height} on trial")),
                         Err(e) => trace::line(&format!("gui: display mode failed: {e}")),
                     }
+                }
+            }
+            8 if self.keep_size.enabled && display::trial::seconds_left().is_some() => {
+                display::trial::keep();
+                if let Some((width, height)) = current() {
+                    trace::line(&format!("gui: display mode {width}x{height} kept"));
+                    // the firmware takes it at the next start too, if it offers it
+                    env.resolution = Some(Choice { width, height, state: State::Keep });
                 }
             }
             7 if self.set.enabled => {
@@ -188,14 +193,24 @@ impl Page for Display {
             c.label(a.x + 8, a.y + 78 + ROW * 5 + 10, &text, 40, 0xA02000);
         }
         let y = a.y + 78 + ROW * 5 + 36;
-        let title = if resolution::on_trial() {
-            "Resolution on trial: keep it, or restart"
+        let size_trial = display::trial::seconds_left();
+        let title = if let Some(seconds) = size_trial {
+            format!("Keep this resolution? Going back in {seconds} s")
+        } else if resolution::on_trial() {
+            String::from("Resolution on trial: keep it, or restart")
         } else if display::active() {
-            "Resolution (virtio-gpu: changes at once)"
+            String::from("Resolution (virtio-gpu: changes at once)")
         } else {
-            "Resolution"
+            String::from("Resolution")
         };
-        c.label(a.x + 8, y + 36, title, 44, if resolution::on_trial() { 0xA02000 } else { 0x404040 });
+        let warn = resolution::on_trial() || size_trial.is_some();
+        c.label(a.x + 8, y + 36, &title, 44, if warn { 0xA02000 } else { 0x404040 });
+        let monitors = display::monitors();
+        if monitors.len() > 1 {
+            let on = monitors.iter().filter(|m| m.2).count();
+            let text = format!("Monitors: {} ({on} on, the others that are on mirror the first)", monitors.len());
+            c.label(a.x + 8, y + 124, &text, 64, 0x404040);
+        }
         let size = match self.size.checked_sub(1).and_then(|i| self.sizes.get(i)) {
             Some((width, height)) => format!("{width} x {height}"),
             None if display::active() => String::from("Choose one"),
