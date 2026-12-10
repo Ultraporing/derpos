@@ -77,6 +77,11 @@ pub fn g_duress(r: &mut R) {
     s.c("echo -");
     let real2 = s.typed("passwd", &[(CURRENT, DPW), (NEW, PW), (AGAIN, PW)]);
     let still = s.c("whoami");
+    // settings saved more than once: on FAT they are written in place, no old copy stays in freed clusters (#70)
+    for value in ["yes", "no"] {
+        s.c(&format!("settings set clock.seconds {value}"));
+        s.c("settings save");
+    }
     s.typed("unlock d2p1", &[("Passphrase: ", super::luks::PASS)]);
     let unlocked = s.c("lsblk");
     s.c("mount d0p1 -w");

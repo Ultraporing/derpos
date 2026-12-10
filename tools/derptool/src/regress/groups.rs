@@ -417,6 +417,20 @@ pub const GROUPS: &[Group] = &[
         run: g_duress,
     },
     Group {
+        name: "scrub",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "scrub: rewriting derpos.users and derpos.conf on DSystem leaves only the live copy",
+            "scrub: an ordinary file removed from DSystem and on a plain volume stays in the freed blocks",
+            "scrub: Storage.SecureDelete takes absolute paths and erases the old copy of a file under them",
+            "scrub: scrub <volume> erases the free space of DerpFS, refuses others, the files stay",
+            "scrub: the duress wipe erases all old copies on DSystem, which stays clean",
+        ],
+        run: g_scrub,
+    },
+    Group {
         name: "login",
         needs: PROGS | COPY,
         heavy: false,
