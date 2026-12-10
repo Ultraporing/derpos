@@ -94,7 +94,9 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - GUI context menu (right click in the explorer): on a file Run (ELF, EXE, `.ds`, which also run with a double click, in a terminal window; `.sh`, `.bat` and `.ps1` say that they cannot run yet) or Open first, then Edit, Rename, Delete (asks again) and Properties; on a folder Open, Rename, Delete, Properties; on empty space New file (opens in the editor) and New folder. On a read-only volume the changing entries are greyed ("(read-only)") and "Remount read-write..." offers write access after a confirmation, never silently
 - GUI text editor: Save and Save As are always in the bar (Save As takes a name or a path, never replaces another file); on a read-only volume the status line says so and a Remount button (pressed twice) offers write access; closing with unsaved changes asks Save, Discard or Cancel; "Text editor" in the start menu opens an empty text that asks for a name on the first save
 - GUI file browser: select, open, New folder, Rename, Copy, Paste, Delete (asks twice); needs a volume mounted read-write
-- GUI terminal: command history with Up and Down, shared with text mode
+- GUI terminal windows: each has its own shell, history (Up and Down), variables, Ctrl+C and mounted volume, so
+  commands run side by side in several windows; a new window gets the explorer's volume read-only. See
+  [docs/terminals.md](docs/terminals.md)
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
 - Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`); autostart scripts `boot.ds`, `terminal.ds`, `gui.ds` on the boot partition (`docs/autostart.md`, `Autostart.Enabled`)

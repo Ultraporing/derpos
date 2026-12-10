@@ -106,7 +106,9 @@ fn chvt(args: &str) {
 /// One line per started console: shown or not, who is logged in, programs.
 fn tty() {
     let (mine, on_screen, back) = (task::console(), console::shown(), console::scrollback_lines());
-    if mine as usize >= CONSOLES {
+    if console::is_terminal(mine) {
+        println!("a terminal window of the desktop on console {}", console::home(mine) + 1);
+    } else if mine as usize >= CONSOLES {
         println!("a mux pane of console {} (mux ls lists them)", console::home(mine) + 1);
     }
     let mine = console::home(mine);
