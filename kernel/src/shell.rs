@@ -126,7 +126,9 @@ fn selftest() {
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push(("web: redirects keep encryption", crate::web::selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
-    results.push(("luks: hostile headers", crate::luks::header::selftest()));
+    results
+        .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
+    results.push(("luks: hostile headers and luks2 json", crate::luks::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
     }
@@ -472,7 +474,7 @@ input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
-unlock <v>  open a LUKS1 volume (read-only), lock forgets the keys
+unlock <v>  open a LUKS1 or LUKS2 volume (read-only), lock forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests

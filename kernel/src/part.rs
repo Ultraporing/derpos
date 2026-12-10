@@ -88,6 +88,12 @@ impl Volume {
     }
 }
 
+/// `device` (sectors of 1, 2 or 4 KiB) seen with 512-byte sectors.
+pub fn as_512(device: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
+    let native = device.sector_size();
+    if native == 512 { device } else { Arc::new(Emulated { device, native, writing: Mutex::new(()) }) }
+}
+
 /// A disk with larger sectors as one with 512-byte sectors, so that the
 /// filesystems need not care. Writes read and rewrite the sectors around them.
 struct Emulated {
