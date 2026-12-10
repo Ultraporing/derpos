@@ -45,8 +45,8 @@ script, else gives up the line.
   takes that volume's own lock, so terminals and the explorer take turns on it; other volumes are not held up.
 - `umount` (or closing the window) in a terminal only lets go of its share: it writes back what is cached and the
   volume stays mounted for the explorer and the other terminals. When the explorer unmounts, ejects or remounts the
-  volume, it is gone from the terminals too: their next file access says `d0p1: unmounted by the desktop`, and they
-  can mount a volume of their own.
+  volume, or opens another place (which unmounts the current volume), it is gone from the terminals too: their next
+  file access says `d0p1: unmounted by the desktop`, and they can mount it (or another volume) themselves.
 - A volume a terminal mounts itself (`mount` in the terminal) is its own, with its own claim. The mount claims
   (`kernel/src/files/claims.rs`) hold between terminals as between consoles: a volume mounted read-write in one
   terminal cannot be mounted in another, and one mounted anywhere cannot be mounted read-write in another.
