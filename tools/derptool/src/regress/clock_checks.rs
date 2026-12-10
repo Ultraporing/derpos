@@ -73,6 +73,17 @@ fn clock_checks(r: &mut R, o: &Outs) {
             && o[41].contains("usage: tz dst"),
     );
     r.check("tz list shows the Windows style label", o[42].contains("(UTC+01:00) Berlin"));
+    r.check(
+        "locale language de: German day and month names in date and cal (#22)",
+        o[46].contains("Montag_Mo_März_Mär") && o[47].contains("März 2026") && has_all(&o[47], &["Mo", "Di", "31"]),
+    );
+    r.check(
+        "locale language en: English names again, cal of a short month",
+        o[49].contains("Monday_Mar")
+            && o[50].contains("February 2026")
+            && o[50].contains("28")
+            && !o[50].contains("29"),
+    );
 }
 
 fn settings_checks(r: &mut R, o: &Outs) {
