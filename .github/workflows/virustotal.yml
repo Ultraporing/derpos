@@ -1,0 +1,65 @@
+# Uploads the release binary to VirusTotal and links the reports in the release text.
+# The key lives only in the `release` environment (secret VT_API_KEY), so no other workflow can read it.
+# Free public API: 4 requests a minute, 500 a day; one file per release stays far below that.
+name: virustotal
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to scan (e.g. v0.17.0), or 'all' for every release"
+        required: true
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  releases:
+    runs-on: ubuntu-latest
+    outputs:
+      ids: ${{ steps.list.outputs.ids }}
+    steps:
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [ "$TAG" = "all" ]; then
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[].id]')
+          else
+            case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '[.id]')
+          fi
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+
+  scan:
+    needs: releases
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # the report links are written into the release text
+    strategy:
+      max-parallel: 1 # one after the other: the free API allows 4 requests a minute
+      fail-fast: false
+      matrix:
+        id: ${{ fromJson(needs.releases.outputs.ids) }}
+    steps:
+      - id: key
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: |
+          if [ -z "$VT_API_KEY" ]; then echo "no VT_API_KEY in the release environment, skipping"; else echo "ok=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.key.outputs.ok == '1'
+        # pinned to the commit of v5.1.0, not the movable tag
+        uses: crazy-max/ghaction-virustotal@f1336121fcf007c1be06694d681d6ed959ed2ac4
+        with:
+          vt_api_key: ${{ secrets.VT_API_KEY }}
+          github_token: ${{ github.token }}
+          release_id: ${{ matrix.id }}
+          files: ^BOOTX64\.EFI$
+          request_rate: 4
+          reuse_existing_report: true
+          update_release_body: true
