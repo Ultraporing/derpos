@@ -156,10 +156,12 @@ impl Desktop<'_> {
     pub(super) fn right_press(&mut self) {
         let (x, y) = (self.x, self.y);
         self.browser.close_menu();
+        // the task manager does not use `files`: its menu works while a command runs
+        let tasks = self.windows.iter().rfind(|w| w.frame.contains(x, y)).is_some_and(|w| w.app == App::TaskManager);
         if self.login.is_some()
             || self.notice.is_some()
             || self.start.open
-            || self.running
+            || (self.running && !tasks)
             || y >= self.canvas.height - TASKBAR
         {
             return;
