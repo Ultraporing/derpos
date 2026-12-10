@@ -1,27 +1,20 @@
-//! AHCI (SATA): one command at a time, through a bounce buffer. Completions arrive as an MSI message when the
-//! controller has one (the thread sleeps meanwhile), else the command is polled.
+//! AHCI (SATA). Several commands go out at once (`port.rs`): the pieces of a large request, or the requests of a
+//! batch (`read_many`), with native command queueing for reads where the drive has it. Completions arrive as an MSI
+//! message when the controller has one (the thread sleeps meanwhile), else the commands are polled.
 
-use crate::block::{self, BlockDevice, Result};
+mod port;
+
+use crate::block::{self, BlockDevice, Request, Result};
 use crate::dma::Dma;
 use crate::sync::Mutex;
-use crate::{cpu, irq, pci, println};
+use crate::{cpu, pci, println};
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
+use port::*;
 
-const BOUNCE: usize = 64 * 1024;
-
-// port registers (byte offsets)
-const CLB: usize = 0x00;
-const FB: usize = 0x08;
-const IS: usize = 0x10;
-const CMD: usize = 0x18;
-const TFD: usize = 0x20;
-const SIG: usize = 0x24;
-const SSTS: usize = 0x28;
-const SERR: usize = 0x30;
-const CI: usize = 0x38;
-const IE: usize = 0x14;
-const PORT_EVENTS: u32 = 0x7800_0001; // D2H register FIS (a command is done) and the error interrupts
+/// D2H register FIS (a command is done), Set Device Bits FIS (a queued command is done) and the error interrupts.
+const PORT_EVENTS: u32 = 0x7800_0009;
 
 /// What the interrupt handler needs: the HBA registers and, per port, the interrupt status it has collected.
 struct Hba {
@@ -72,62 +65,19 @@ impl Regs {
     }
 }
 
-struct Port {
-    regs: Regs,
-    page: Dma, // +0 command list, +1024 received FIS, +2048 command table
-    bounce: Dma,
-    dead: bool,
-    irq: Option<(&'static Hba, usize)>, // completions by interrupt
-}
-
-impl Port {
-    fn command(&mut self, cmd: u8, lba: u64, count: u16, bytes: usize, write: bool) -> Result<()> {
-        // After a timeout the controller may still own the buffers.
-        if self.dead || !self.regs.wait_clear(TFD, 0x88, 5) {
-            return Err("I/O error");
-        }
-        let (table, buffer) = (self.page.addr() + 2048, self.bounce.addr());
-        let fis = &mut self.page.bytes()[2048..2048 + 256];
-        fis.fill(0);
-        let l = lba.to_le_bytes();
-        let c = count.to_le_bytes();
-        fis[..14].copy_from_slice(&[0x27, 0x80, cmd, 0, l[0], l[1], l[2], 0x40, l[3], l[4], l[5], 0, c[0], c[1]]);
-        self.page.write32(2048 + 0x80, buffer as u32);
-        self.page.write32(2048 + 0x84, (buffer >> 32) as u32);
-        self.page.write32(2048 + 0x8C, bytes.saturating_sub(1) as u32);
-        self.page.write32(0, 5 | (write as u32) << 6 | ((bytes != 0) as u32) << 16);
-        self.page.write32(4, 0);
-        self.page.write32(8, table as u32);
-        self.page.write32(12, (table >> 32) as u32);
-
-        self.regs.write(IS, u32::MAX);
-        if let Some((hba, n)) = self.irq {
-            hba.pending[n].store(0, Ordering::Release);
-        }
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        self.regs.write(CI, 1);
-        let regs = self.regs;
-        let status = || self.irq.map_or(0, |(hba, n)| hba.pending[n].load(Ordering::Acquire));
-        let key = self.irq.map_or(0, |(hba, _)| hba as *const Hba as usize);
-        irq::wait_for(key, 10_000, self.irq.is_some(), || {
-            regs.read(CI) & 1 == 0 || (regs.read(IS) | status()) & 0x4000_0000 != 0
-        });
-        if self.regs.read(CI) & 1 != 0
-            || self.regs.read(TFD) & 0x21 != 0
-            || (self.regs.read(IS) | status()) & 0x7800_0000 != 0
-        {
-            self.dead = true;
-            println!("ahci: command {cmd:x} failed at LBA {lba}, drive disabled");
-            return Err("I/O error");
-        }
-        core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 struct Drive {
     port: Mutex<Port>,
     sectors: u64,
+}
+
+/// A piece of a request that one command moves: (request, lba, address, bytes).
+type Piece = (usize, u64, u64, usize);
+
+/// Cuts `len` bytes at `address` (sector `lba`) into commands of at most `MAX_BYTES`.
+fn pieces(out: &mut Vec<Piece>, request: usize, lba: u64, address: u64, len: usize) {
+    for done in (0..len).step_by(MAX_BYTES) {
+        out.push((request, lba + (done / 512) as u64, address + done as u64, MAX_BYTES.min(len - done)));
+    }
 }
 
 impl Drive {
@@ -135,6 +85,45 @@ impl Drive {
         let count = (len / 512) as u64;
         if len % 512 != 0 || lba >= self.sectors || count > self.sectors - lba {
             return Err("access past the end of the disk");
+        }
+        Ok(())
+    }
+
+    /// Runs the pieces, as many at once as the port has slots; `failed` hears of every request with a piece that
+    /// did not work.
+    fn run(port: &mut Port, command: u8, list: &[Piece], write: bool, mut failed: impl FnMut(usize, &'static str)) {
+        for group in list.chunks(port.slots) {
+            let mut commands = [Command::default(); SLOTS];
+            for (n, &(_, lba, buffer, bytes)) in group.iter().enumerate() {
+                commands[n] = Command { command, lba, sectors: (bytes / 512) as u32, buffer, bytes };
+            }
+            match port.run(&commands[..group.len()], write) {
+                Err(e) => group.iter().for_each(|p| failed(p.0, e)),
+                Ok(mask) => group
+                    .iter()
+                    .enumerate()
+                    .filter(|(n, _)| mask & 1 << n != 0)
+                    .for_each(|(_, p)| failed(p.0, "I/O error")),
+            }
+        }
+    }
+
+    /// Straight into `buf` if the controller can reach it, else through the bounce buffer.
+    fn read_into(&self, port: &mut Port, mut lba: u64, buf: &mut [u8]) -> Result<()> {
+        let address = buf.as_mut_ptr() as u64;
+        if port.reachable(address, buf.len()) {
+            let mut list = Vec::new();
+            pieces(&mut list, 0, lba, address, buf.len());
+            let mut result = Ok(());
+            Self::run(port, READ_DMA_EXT, &list, false, |_, e| result = Err(e));
+            return result;
+        }
+        let bounce = port.bounce.addr();
+        for chunk in buf.chunks_mut(BOUNCE) {
+            let (sectors, bytes) = ((chunk.len() / 512) as u32, chunk.len());
+            port.one(Command { command: READ_DMA_EXT, lba, sectors, buffer: bounce, bytes }, false)?;
+            chunk.copy_from_slice(&port.bounce.bytes()[..chunk.len()]);
+            lba += sectors as u64;
         }
         Ok(())
     }
@@ -147,32 +136,56 @@ impl BlockDevice for Drive {
     fn sector_count(&self) -> u64 {
         self.sectors
     }
-    fn read(&self, mut lba: u64, buf: &mut [u8]) -> Result<()> {
+    fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
         self.check(lba, buf.len())?;
+        self.read_into(&mut self.port.lock(), lba, buf)
+    }
+    /// The commands of all requests go out together (queued, where the drive has it); a command that fails fails only
+    /// its own request (and gives up the drive, so the rest fail too).
+    fn read_many(&self, requests: &mut [Request<'_>]) {
         let mut port = self.port.lock();
-        for chunk in buf.chunks_mut(BOUNCE) {
-            port.command(0x25, lba, (chunk.len() / 512) as u16, chunk.len(), false)?;
-            chunk.copy_from_slice(&port.bounce.bytes()[..chunk.len()]);
-            lba += (chunk.len() / 512) as u64;
+        let mut list = Vec::new();
+        for (i, r) in requests.iter_mut().enumerate() {
+            r.result = self.check(r.lba, r.buf.len());
+            if r.result.is_err() {
+                continue;
+            }
+            let address = r.buf.as_mut_ptr() as u64;
+            if port.reachable(address, r.buf.len()) {
+                pieces(&mut list, i, r.lba, address, r.buf.len());
+            } else {
+                r.result = self.read_into(&mut port, r.lba, r.buf);
+            }
         }
-        Ok(())
+        Self::run(&mut port, READ_DMA_EXT, &list, false, |i, e| requests[i].result = Err(e));
     }
     fn write(&self, mut lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
         let mut port = self.port.lock();
+        let address = buf.as_ptr() as u64;
+        if port.reachable(address, buf.len()) {
+            let mut list = Vec::new();
+            pieces(&mut list, 0, lba, address, buf.len());
+            let mut result = Ok(());
+            Self::run(&mut port, WRITE_DMA_EXT, &list, true, |_, e| result = Err(e));
+            return result;
+        }
+        let bounce = port.bounce.addr();
         for chunk in buf.chunks(BOUNCE) {
             port.bounce.bytes()[..chunk.len()].copy_from_slice(chunk);
-            port.command(0x35, lba, (chunk.len() / 512) as u16, chunk.len(), true)?;
-            lba += (chunk.len() / 512) as u64;
+            let (sectors, bytes) = ((chunk.len() / 512) as u32, chunk.len());
+            port.one(Command { command: WRITE_DMA_EXT, lba, sectors, buffer: bounce, bytes }, true)?;
+            lba += sectors as u64;
         }
         Ok(())
     }
     fn flush(&self) -> Result<()> {
-        self.port.lock().command(0xEA, 0, 0, 0, false)
+        self.port.lock().one(Command { command: FLUSH_CACHE_EXT, ..Default::default() }, false)
     }
 }
 
-fn port_init(regs: Regs, wide: bool, hba: Option<(&'static Hba, usize)>) {
+fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'static Hba, usize)>) {
+    let wide = cap >> 31 != 0;
     if regs.read(SSTS) & 0xF != 3 {
         return;
     }
@@ -201,8 +214,9 @@ fn port_init(regs: Regs, wide: bool, hba: Option<(&'static Hba, usize)>) {
     while (regs.read(SIG) == u32::MAX || regs.read(TFD) & 0x80 != 0) && !end.expired() {
         core::hint::spin_loop();
     }
-    let mut port = Port { regs, page, bounce, dead: false, irq: hba };
-    let usable = regs.read(SIG) == 0x101 && port.command(0xEC, 0, 0, 512, false).is_ok();
+    let mut port = Port { regs, page, bounce, dead: false, irq: hba, function, wide, slots: 1, ncq: false };
+    let identify = Command { command: IDENTIFY, buffer: port.bounce.addr(), bytes: 512, ..Default::default() };
+    let usable = regs.read(SIG) == 0x101 && port.one(identify, false).is_ok();
     let mut sectors = 0;
     if usable {
         let id = port.bounce.bytes();
@@ -212,6 +226,11 @@ fn port_init(regs: Regs, wide: bool, hba: Option<(&'static Hba, usize)>) {
         } else if word(83) & 0x400 != 0 {
             sectors = u64::from_le_bytes(id[200..208].try_into().unwrap());
         }
+        // command slots of the controller (CAP.NCS); queueing needs CAP.SNCQ and the drive's word 76 bit 8
+        let slots = ((cap >> 8 & 0x1F) + 1) as usize;
+        port.ncq = cap & 1 << 30 != 0 && word(76) & 1 << 8 != 0;
+        let depth = if port.ncq { (word(75) & 0x1F) as usize + 1 } else { SLOTS };
+        port.slots = slots.min(depth).min(SLOTS);
     }
     if sectors == 0 {
         regs.write(CMD, regs.read(CMD) & !0x11);
@@ -228,7 +247,7 @@ fn port_init(regs: Regs, wide: bool, hba: Option<(&'static Hba, usize)>) {
 }
 
 pub fn init() {
-    let mut controllers = alloc::vec::Vec::new();
+    let mut controllers = Vec::new();
     pci::for_each(|f| {
         if f.class() == 0x010601 {
             controllers.push(f);
@@ -246,7 +265,7 @@ pub fn init() {
             hba.write(0x28, hba.read(0x28) | 2); // take over from firmware
             hba.wait_clear(0x28, 1, 2);
         }
-        let (implemented, wide) = (hba.read(0x0C), hba.read(0) >> 31 != 0);
+        let (implemented, cap) = (hba.read(0x0C), hba.read(0));
         // one MSI message for the whole controller; the structure stays for good (the controller keeps its pointers)
         let shared: &'static Hba = alloc::boxed::Box::leak(alloc::boxed::Box::new(Hba {
             regs: hba,
@@ -255,7 +274,7 @@ pub fn init() {
         let message = f.message_interrupt("ahci", interrupt, shared as *const Hba as u64).is_some();
         for i in 0..32 {
             if implemented & (1 << i) != 0 {
-                port_init(Regs(bar as usize + 0x100 + i * 0x80), wide, message.then_some((shared, i)));
+                port_init(Regs(bar as usize + 0x100 + i * 0x80), cap, f, message.then_some((shared, i)));
             }
         }
         if message {

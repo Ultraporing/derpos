@@ -68,6 +68,23 @@ impl Volume {
         self.check(lba, buf.len())?;
         self.device.read(self.start + lba, buf)
     }
+    /// Several reads at once (`BlockDevice::read_many`); sector numbers relative to the partition, each checked.
+    pub fn read_many(&self, requests: &mut [block::Request<'_>]) {
+        let mut inner = Vec::with_capacity(requests.len());
+        let mut placed = Vec::with_capacity(requests.len());
+        for (i, r) in requests.iter_mut().enumerate() {
+            r.result = self.check(r.lba, r.buf.len());
+            if r.result.is_ok() {
+                inner.push(block::Request::new(self.start + r.lba, core::mem::take(&mut r.buf)));
+                placed.push(i);
+            }
+        }
+        self.device.read_many(&mut inner);
+        for (r, i) in inner.into_iter().zip(placed) {
+            requests[i].result = r.result;
+            requests[i].buf = r.buf;
+        }
+    }
     pub fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
         self.device.write(self.start + lba, buf)

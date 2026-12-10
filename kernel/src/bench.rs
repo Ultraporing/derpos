@@ -207,7 +207,10 @@ pub fn run(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (word, rest) = args.split_once(' ').unwrap_or((args, ""));
     match word {
         "" => {
-            println!("usage: bench [-n N] <command> | bench list | bench algos [filter] | bench disk <dX|write> [MiB]")
+            println!(concat!(
+                "usage: bench [-n N] <command> | bench list | bench algos [filter]",
+                " | bench disk <dX|write> [MiB] | bench disk read <file>"
+            ))
         }
         "list" => list(),
         "algos" => algos(rest.trim()),

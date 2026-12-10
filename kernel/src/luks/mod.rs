@@ -56,6 +56,25 @@ impl BlockDevice for Decrypted {
         decrypt(&self.xts, at - self.first, buf, self.sector);
         Ok(())
     }
+    /// One batch on the volume below, then each request that arrived is decrypted.
+    fn read_many(&self, requests: &mut [crate::block::Request<'_>]) {
+        let mut inner = Vec::with_capacity(requests.len());
+        let mut placed = Vec::with_capacity(requests.len());
+        for (i, r) in requests.iter_mut().enumerate() {
+            r.result = self.place(r.lba, r.buf.len()).map(|at| {
+                inner.push(crate::block::Request::new(at, core::mem::take(&mut r.buf)));
+                placed.push(i);
+            });
+        }
+        self.volume.read_many(&mut inner);
+        for (r, i) in inner.into_iter().zip(placed) {
+            if r.result.is_ok() {
+                decrypt(&self.xts, r.lba - self.first, r.buf, self.sector);
+            }
+            requests[i].result = r.result;
+            requests[i].buf = r.buf;
+        }
+    }
     /// Whole sectors only (`as_512` reads and rewrites the sectors around a smaller write). The header and the key
     /// slots lie before `first` (the parsers make sure of that), so nothing written here can reach them.
     fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {

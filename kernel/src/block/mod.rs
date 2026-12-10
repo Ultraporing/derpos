@@ -10,6 +10,31 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 pub type Result<T> = core::result::Result<T, &'static str>;
 
+/// One read of a batch (`read_many`): `buf.len()` is a multiple of the sector size; `result` is set per request.
+pub struct Request<'a> {
+    pub lba: u64,
+    pub buf: &'a mut [u8],
+    pub result: Result<()>,
+}
+
+impl<'a> Request<'a> {
+    pub fn new(lba: u64, buf: &'a mut [u8]) -> Request<'a> {
+        Request { lba, buf, result: Err("not read") }
+    }
+}
+
+/// Runs a batch through `read`, one request after the other: the way of devices that cannot queue.
+pub fn read_each(device: &(impl BlockDevice + ?Sized), requests: &mut [Request<'_>]) {
+    for r in requests {
+        r.result = device.read(r.lba, r.buf);
+    }
+}
+
+/// The first error of a batch, if any.
+pub fn first_error(requests: &[Request<'_>]) -> Result<()> {
+    requests.iter().map(|r| r.result).find(|r| r.is_err()).unwrap_or(Ok(()))
+}
+
 pub trait BlockDevice: Send + Sync {
     /// Logical sector size in bytes (512 or 4096).
     fn sector_size(&self) -> usize;
@@ -18,6 +43,13 @@ pub trait BlockDevice: Send + Sync {
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()>;
     fn write(&self, lba: u64, buf: &[u8]) -> Result<()>;
     fn flush(&self) -> Result<()>;
+    /// Several reads at once: a driver that can queue puts them all in flight before it waits, and each request
+    /// gets its own result. The buffers stay borrowed until the call returns, and it returns only when every command
+    /// is complete or its device was stopped, so no DMA can land in memory that was given back. Reads only: writes
+    /// go one by one through `write` and are done before it returns, so a read never overtakes an earlier write.
+    fn read_many(&self, requests: &mut [Request<'_>]) {
+        read_each(self, requests);
+    }
     /// False once a removable device (USB stick) was pulled out: every access fails at once, the entry stays so
     /// that the numbers of the other disks do not change.
     fn present(&self) -> bool {
@@ -110,6 +142,12 @@ impl BlockDevice for Guarded {
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
         self.check()?;
         self.device.read(lba, buf)
+    }
+    fn read_many(&self, requests: &mut [Request<'_>]) {
+        match self.check() {
+            Ok(()) => self.device.read_many(requests),
+            Err(e) => requests.iter_mut().for_each(|r| r.result = Err(e)),
+        }
     }
     fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         self.check()?;

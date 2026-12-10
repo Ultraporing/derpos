@@ -1,0 +1,157 @@
+//! One AHCI port: commands in several command slots at once, behind one write of the command issue register.
+//! Reads use native command queueing (READ FPDMA QUEUED, a tag per slot) when the controller and the drive have it;
+//! otherwise, and for writes, the slots hold ordinary DMA commands that the controller runs one after the other.
+//! The device moves the data straight to and from the caller's buffer when it is heap memory (identity mapped) that
+//! the controller can address; other buffers go through the bounce buffer.
+
+use super::{Hba, Regs};
+use crate::block::Result;
+use crate::dma::Dma;
+use crate::{irq, pci, println};
+use core::sync::atomic::{Ordering, fence};
+
+pub const BOUNCE: usize = 64 * 1024;
+/// Command slots used at once: each has a 256-byte command table in the port's page.
+pub const SLOTS: usize = 8;
+/// The most one command moves (one PRDT entry, which may hold up to 4 MiB).
+pub const MAX_BYTES: usize = 1 << 20;
+
+// port registers (byte offsets)
+pub const CLB: usize = 0x00;
+pub const FB: usize = 0x08;
+pub const IS: usize = 0x10;
+pub const IE: usize = 0x14;
+pub const CMD: usize = 0x18;
+pub const TFD: usize = 0x20;
+pub const SIG: usize = 0x24;
+pub const SSTS: usize = 0x28;
+pub const SERR: usize = 0x30;
+const SACT: usize = 0x34;
+const CI: usize = 0x38;
+/// Interface, host bus data and fatal, task file errors.
+const ERRORS: u32 = 0x7800_0000;
+
+pub const READ_DMA_EXT: u8 = 0x25;
+pub const WRITE_DMA_EXT: u8 = 0x35;
+const READ_FPDMA_QUEUED: u8 = 0x60;
+pub const FLUSH_CACHE_EXT: u8 = 0xEA;
+pub const IDENTIFY: u8 = 0xEC;
+
+/// One command: `bytes` at the address `buffer` (0 bytes: no data).
+#[derive(Clone, Copy, Default)]
+pub struct Command {
+    pub command: u8,
+    pub lba: u64,
+    pub sectors: u32,
+    pub buffer: u64,
+    pub bytes: usize,
+}
+
+pub struct Port {
+    pub regs: Regs,
+    pub page: Dma, // +0 command list, +1024 received FIS, +2048 command tables (SLOTS x 256 bytes)
+    pub bounce: Dma,
+    pub dead: bool,
+    pub irq: Option<(&'static Hba, usize)>, // completions by interrupt
+    pub function: pci::Function,
+    /// 64-bit addresses (CAP.S64A); otherwise every buffer must lie below 4 GiB.
+    pub wide: bool,
+    /// command slots this port uses (at most `SLOTS`)
+    pub slots: usize,
+    /// reads go out as queued commands
+    pub ncq: bool,
+}
+
+impl Port {
+    /// Can the controller move data straight to and from this buffer?
+    pub fn reachable(&self, address: u64, len: usize) -> bool {
+        address % 2 == 0
+            && crate::mem::is_heap(address, len)
+            && (self.wide || address.checked_add(len as u64).is_some_and(|end| end <= 1 << 32))
+    }
+
+    fn prepare(&mut self, slot: usize, c: &Command, write: bool, queued: bool) {
+        let table = self.page.addr() + 2048 + slot as u64 * 256;
+        let at = 2048 + slot * 256;
+        let fis = &mut self.page.bytes()[at..at + 256];
+        fis.fill(0);
+        let l = c.lba.to_le_bytes();
+        let n = (c.sectors as u16).to_le_bytes(); // 65536 sectors are written as 0
+        let header = if queued {
+            // the sector count goes into the features field, the tag into the count field
+            [0x27, 0x80, READ_FPDMA_QUEUED, n[0], l[0], l[1], l[2], 0x40, l[3], l[4], l[5], n[1], (slot as u8) << 3, 0]
+        } else {
+            [0x27, 0x80, c.command, 0, l[0], l[1], l[2], 0x40, l[3], l[4], l[5], 0, n[0], n[1]]
+        };
+        fis[..14].copy_from_slice(&header);
+        self.page.write32(at + 0x80, c.buffer as u32);
+        self.page.write32(at + 0x84, (c.buffer >> 32) as u32);
+        self.page.write32(at + 0x8C, c.bytes.saturating_sub(1) as u32);
+        let entry = slot * 32;
+        self.page.write32(entry, 5 | (write as u32) << 6 | ((c.bytes != 0) as u32) << 16);
+        self.page.write32(entry + 4, 0);
+        self.page.write32(entry + 8, table as u32);
+        self.page.write32(entry + 12, (table >> 32) as u32);
+    }
+
+    /// Runs up to `slots` commands at once and waits for all of them. The answer has bit `i` set for each
+    /// `commands[i]` that did not complete; after any failure the port is stopped (no DMA is left running into the
+    /// callers' buffers) and the drive is given up. Err when it was given up before.
+    pub fn run(&mut self, commands: &[Command], write: bool) -> Result<u32> {
+        // After a timeout the controller may still own the buffers.
+        if self.dead || !self.regs.wait_clear(TFD, 0x88, 5) {
+            return Err("I/O error");
+        }
+        assert!(commands.len() <= self.slots);
+        let queued = self.ncq && !write && commands.iter().all(|c| c.command == READ_DMA_EXT);
+        let mut mask = 0u32;
+        for (slot, c) in commands.iter().enumerate() {
+            self.prepare(slot, c, write, queued);
+            mask |= 1 << slot;
+        }
+        self.regs.write(IS, u32::MAX);
+        if let Some((hba, n)) = self.irq {
+            hba.pending[n].store(0, Ordering::Release);
+        }
+        fence(Ordering::SeqCst);
+        if queued {
+            self.regs.write(SACT, mask);
+        }
+        self.regs.write(CI, mask);
+        let regs = self.regs;
+        let msi = self.irq;
+        let status = || msi.map_or(0, |(hba, n)| hba.pending[n].load(Ordering::Acquire));
+        let key = msi.map_or(0, |(hba, _)| hba as *const Hba as usize);
+        irq::wait_for(key, 10_000, msi.is_some(), || {
+            (regs.read(CI) | regs.read(SACT)) & mask == 0 || (regs.read(IS) | status()) & ERRORS != 0
+        });
+        let left = (regs.read(CI) | regs.read(SACT)) & mask;
+        if left != 0 || regs.read(TFD) & 0x21 != 0 || (regs.read(IS) | status()) & ERRORS != 0 {
+            let first = commands[left.trailing_zeros().min(commands.len() as u32 - 1) as usize];
+            self.give_up(first.command, first.lba);
+            return Ok(if left != 0 { left } else { mask });
+        }
+        fence(Ordering::SeqCst);
+        Ok(0)
+    }
+
+    /// One command, Err if it failed.
+    pub fn one(&mut self, command: Command, write: bool) -> Result<()> {
+        match self.run(&[command], write)? {
+            0 => Ok(()),
+            _ => Err("I/O error"),
+        }
+    }
+
+    /// Stops the port's command engine, so nothing still queued can reach memory that its owner gives back; if the
+    /// controller does not stop, its bus mastering is switched off (that ends the DMA of all of its ports).
+    fn give_up(&mut self, command: u8, lba: u64) {
+        self.dead = true;
+        self.regs.write(CMD, self.regs.read(CMD) & !1);
+        if !self.regs.wait_clear(CMD, 0x8000, 1) {
+            let pci = self.function.read(0x04) & 0xFFFF;
+            self.function.write(0x04, pci & !0x4);
+        }
+        println!("ahci: command {command:x} failed at LBA {lba}, drive disabled");
+    }
+}
