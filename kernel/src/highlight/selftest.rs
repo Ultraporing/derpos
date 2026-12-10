@@ -71,7 +71,7 @@ fn languages() -> bool {
         && has(Lang::Json, &json, 0, "-12.5", Class::Number)
         && has(Lang::Json, &json, 0, "true", Class::Constant)
         && has(Lang::Markdown, &md, 0, "# Title", Class::Heading)
-        && has(Lang::Markdown, &md, 1, "- ", Class::Keyword)
+        && has(Lang::Markdown, &md, 1, "-", Class::Keyword)
         && has(Lang::Markdown, &md, 1, "`code`", Class::Code)
         && has(Lang::Markdown, &md, 1, "**bold**", Class::Emphasis)
         && has(Lang::Markdown, &md, 1, "[a](b)", Class::Link)
