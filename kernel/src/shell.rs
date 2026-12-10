@@ -392,6 +392,7 @@ lspci     PCI devices
 display   screen driver and size; display modes, display mode <W>x<H> (virtio-gpu: at once)
 lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
+chvt <1-6>  switch to another text console (also Alt+F1..F6; Shift+PgUp scrolls back); tty lists them, who shows logins
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)

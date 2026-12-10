@@ -838,4 +838,23 @@ pub const GROUPS: &[Group] = &[
         ],
         run: g_tab_complete,
     },
+    Group {
+        name: "consoles",
+        needs: 0,
+        heavy: false,
+        weight: 80,
+        checks: &[
+            "a program on console 1 keeps running while console 2 is used",
+            "a volume mounted read-write on console 2 cannot be mounted on console 1",
+            "the screen of console 2 is its own",
+            "console 1's screen is unchanged after Alt+F2 and Ctrl+Alt+F1",
+            "console 1 keeps its own variables",
+            "tty lists console 1 on the screen and console 2",
+            "console 1's history is its own and console 2's output stays off the serial line",
+            "console 2 ran its commands (a file written there)",
+            "console 2 keeps its variables between switches",
+            "chvt refuses a console that does not exist",
+        ],
+        run: g_consoles,
+    },
 ];

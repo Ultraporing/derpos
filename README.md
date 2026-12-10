@@ -31,6 +31,8 @@ data you care about.
 | ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![edit in text mode: nano-like editor with status line and key help](docs/screenshots/edit.png) |
 | **Scroll bar** | **Unlocking a LUKS volume** |
 | ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) | ![File explorer: a locked LUKS volume asks for its passphrase, shown as stars](docs/screenshots/explorer-unlock.png) |
+| **Virtual consoles** | |
+| ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -94,6 +96,9 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
 - Shell: command history with the Up and Down keys (PS/2, USB and serial)
+- Virtual consoles: six text consoles (Alt+F1 to Alt+F6, also Ctrl+Alt+Fn, or `chvt <n>`). Each has its own shell,
+  screen with scrollback (Shift+PgUp), history, variables, current folder, mounted volume, foreground program and
+  login. `tty` and `who` show them. See [docs/consoles.md](docs/consoles.md)
 - Shell: Tab completion in text mode and in desktop terminals: the first Tab completes as far as all choices agree,
   the second lists them in columns and shows the line again. It completes command names (commands the session may
   not run are left out), file and folder names of the mounted volume (folders get `/`, names with spaces are quoted,
@@ -150,6 +155,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
 | `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
+| `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]` | disk throughput (reads only on the disk; writes go to a temporary file) |
