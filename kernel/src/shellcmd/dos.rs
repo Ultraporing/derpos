@@ -77,7 +77,7 @@ impl Host for Shell<'_> {
         loop {
             let event = input::script::next()
                 .map(|c| input::Event::Key(typed_key(c)))
-                .or_else(|| input::next_event(input::Target::CONSOLE))?;
+                .or_else(|| input::next_event(input::console_target()))?;
             let key = match event {
                 input::Event::Key(key) => key,
                 input::Event::Mouse(report) => {

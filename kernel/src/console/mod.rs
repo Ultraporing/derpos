@@ -438,6 +438,14 @@ pub fn clear() {
     mine(Console::clear_screen);
 }
 
+/// Clears the screen of the caller's console and forgets its scrollback (the duress wipe).
+pub fn wipe() {
+    mine(|c| {
+        c.clear_screen();
+        c.back.clear();
+    });
+}
+
 pub fn set_color(fg: u32, bg: u32) {
     let mut c = CONSOLE.lock();
     let vt = crate::task::console();

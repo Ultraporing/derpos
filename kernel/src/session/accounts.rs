@@ -56,8 +56,8 @@ pub fn remove(name: &str) -> Result<(), String> {
     }
     commit(new)?;
     let mut s = STATE.lock();
-    if s.user.as_deref() == Some(name) {
-        s.user = None;
+    for user in s.users.iter_mut().filter(|u| u.as_deref() == Some(name)) {
+        *user = None; // a removed account is logged out on every console
     }
     Ok(())
 }
@@ -65,7 +65,7 @@ pub fn remove(name: &str) -> Result<(), String> {
 /// The logged in user's account.
 fn current() -> Option<Account> {
     let s = STATE.lock();
-    s.user.as_ref().and_then(|u| s.accounts.iter().find(|a| &a.name == u).cloned())
+    s.user().as_ref().and_then(|u| s.accounts.iter().find(|a| &a.name == u).cloned())
 }
 
 /// Is `password` the one of the logged in user? One hash (also without an account, so the time is the same).

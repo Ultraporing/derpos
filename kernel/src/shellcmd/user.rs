@@ -153,7 +153,7 @@ pub fn logout(files: &mut Files) {
     if session::gate() == session::Gate::Open {
         return fail("logout: there is no login");
     }
-    crate::process::end_all_jobs();
+    crate::process::end_console_jobs();
     if let Err(e) = files.lock() {
         println!("logout: could not write back the volume: {e}");
     }

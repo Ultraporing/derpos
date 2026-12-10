@@ -65,7 +65,7 @@ pub fn interrupt(target: Target) -> bool {
     for (_, own) in shared.table.lock().iter() {
         own.pending.fetch_or(SIGINT_BIT, Ordering::AcqRel);
     }
-    console::print_for(terminal, "^C\n");
+    console::print_to(target.console_number(), terminal, "^C\n");
     task::wake(key(&shared.input));
     true
 }

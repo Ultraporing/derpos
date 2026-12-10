@@ -29,7 +29,7 @@ pub fn prompt() {
 fn read_char(files: &mut Files) -> char {
     loop {
         let seen = process::background_events();
-        if let Some(c) = input::script::next().or_else(|| input::next_char(input::Target::CONSOLE)) {
+        if let Some(c) = input::script::next().or_else(|| input::next_char(input::console_target())) {
             return c;
         }
         serve_background(files);
@@ -443,7 +443,7 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     }
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| serve_request(files, request);
-        let keys = foreground.then_some(input::Target::CONSOLE);
+        let keys = foreground.then_some(input::console_target());
         process::run(&file, &words, serve, keys)
     });
     match result {

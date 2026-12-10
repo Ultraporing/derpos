@@ -12,6 +12,7 @@ pub mod prompt;
 pub mod secret;
 pub mod store;
 
+use crate::console::CONSOLES;
 use crate::cpu;
 use crate::sync::Lock;
 use alloc::string::String;
@@ -57,14 +58,37 @@ struct State {
     /// The duress credentials, if they are set (`duress.rs`).
     duress: Option<Duress>,
     damaged: bool,
-    user: Option<String>,
+    /// Who is logged in on each text console: a login holds for its own console only.
+    users: [Option<String>; CONSOLES],
     failures: u32,
     /// TSC value before which no attempt is checked.
     not_before: u64,
 }
 
-static STATE: Lock<State> =
-    Lock::new(State { accounts: Vec::new(), duress: None, damaged: false, user: None, failures: 0, not_before: 0 });
+static STATE: Lock<State> = Lock::new(State {
+    accounts: Vec::new(),
+    duress: None,
+    damaged: false,
+    users: [const { None }; CONSOLES],
+    failures: 0,
+    not_before: 0,
+});
+
+impl State {
+    /// Who is logged in on the caller's console.
+    fn user(&self) -> &Option<String> {
+        &self.users[(crate::task::console() as usize).min(CONSOLES - 1)]
+    }
+
+    fn user_mut(&mut self) -> &mut Option<String> {
+        &mut self.users[(crate::task::console() as usize).min(CONSOLES - 1)]
+    }
+}
+
+/// Who is logged in on each console (None: nobody), for `tty` and `who`.
+pub fn users() -> [Option<String>; CONSOLES] {
+    STATE.lock().users.clone()
+}
 
 pub fn gate() -> Gate {
     let s = STATE.lock();
@@ -78,13 +102,13 @@ pub fn gate() -> Gate {
 }
 
 pub fn logged_in() -> Option<String> {
-    STATE.lock().user.clone()
+    STATE.lock().user().clone()
 }
 
 /// Is there a session, or is the gate open? What `require` checks.
 pub fn require(_right: Right) -> Result<(), Refusal> {
     let s = STATE.lock();
-    if s.user.is_some() || (!s.damaged && s.accounts.is_empty()) { Ok(()) } else { Err(Refusal) }
+    if s.user().is_some() || (!s.damaged && s.accounts.is_empty()) { Ok(()) } else { Err(Refusal) }
 }
 
 /// Does the desktop have to show the login screen?
@@ -187,7 +211,7 @@ pub fn login(name: &str, password: &secret::Secret) -> Result<(), LoginError> {
             }
         }
     })?;
-    STATE.lock().user = Some(String::from(name));
+    *STATE.lock().user_mut() = Some(String::from(name));
     Ok(())
 }
 
@@ -198,13 +222,13 @@ pub fn confirm(password: &secret::Secret) -> Result<(), LoginError> {
 
 /// Ends the session. True if there was one.
 pub fn logout() -> bool {
-    STATE.lock().user.take().is_some()
+    STATE.lock().user_mut().take().is_some()
 }
 
 /// The login state in words, for `security` and `whoami`.
 pub fn status_line() -> String {
     let s = STATE.lock();
-    match (&s.user, s.damaged, s.accounts.len()) {
+    match (s.user(), s.damaged, s.accounts.len()) {
         (_, true, _) => alloc::format!("DerpOS login: ON, but {} is damaged: nobody can log in", store::FILE_NAME),
         (Some(user), _, n) => alloc::format!("DerpOS login: on ({n} account(s)), logged in as {user}"),
         (None, _, 0) => String::from("DerpOS login: off (no account; user add <name> turns it on)"),

@@ -188,7 +188,7 @@ pub fn top(args: &str) {
             if script::interrupted() {
                 return;
             }
-            match input::next_char(input::Target::CONSOLE) {
+            match input::next_char(input::console_target()) {
                 Some('q' | 'Q' | '\x03') => return,
                 Some('s' | 'S') => {
                     sort = sort.next();

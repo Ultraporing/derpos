@@ -102,7 +102,7 @@ pub fn leave() {
 /// The next key; waits for it. Ctrl+C is left to the program (it is a key like the others here).
 pub fn key() -> char {
     loop {
-        if let Some(c) = input::next_char(input::Target::CONSOLE) {
+        if let Some(c) = input::next_char(input::console_target()) {
             return c;
         }
         task::sleep(1);
