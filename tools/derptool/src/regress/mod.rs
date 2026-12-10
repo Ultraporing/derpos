@@ -60,6 +60,7 @@ mod sound;
 mod system;
 mod tab_complete;
 mod textedit;
+mod usb;
 mod volumes;
 mod web;
 
@@ -116,6 +117,7 @@ use sound::*;
 use system::*;
 use tab_complete::*;
 use textedit::*;
+use usb::*;
 use util::*;
 use volumes::*;
 use web::*;
