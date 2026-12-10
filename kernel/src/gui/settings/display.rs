@@ -1,13 +1,13 @@
 //! Display: rotation and zoom of the picture, and the resolution. "Apply" changes the picture on trial; without
 //! "Keep" it goes back by itself, so that a choice that cannot be used does no harm. A resolution counts from the
-//! next start and is on trial there (`resolution`).
+//! next start and is on trial there (`resolution`); with a display device (virtio-gpu) it changes at once.
 
 use super::super::draw::{BLACK, Canvas, Rect};
 use super::super::trace;
 use super::super::widgets::{Button, Ev, RadioGroup, Ui, Widget};
 use super::{Env, Page};
 use crate::resolution::{self, Choice, State};
-use crate::{console, screen, settings};
+use crate::{console, display, screen, settings};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -48,9 +48,15 @@ impl Display {
             revert: Button::new("Revert"),
             smaller: Button::new("<"),
             larger: Button::new(">"),
-            set: Button::new("At next start"),
+            set: Button::new(if display::active() { "Set now" } else { "At next start" }),
             keep_size: Button::new("Keep resolution"),
-            sizes: if cfg!(feature = "readonly") { Vec::new() } else { resolution::modes() },
+            sizes: if display::active() {
+                display::modes()
+            } else if cfg!(feature = "readonly") {
+                Vec::new()
+            } else {
+                resolution::modes()
+            },
             size: 0,
             seen: 0,
         };
@@ -67,7 +73,8 @@ impl Display {
     fn buttons(&mut self) {
         self.smaller.enabled = self.size > 0;
         self.larger.enabled = self.size < self.sizes.len();
-        self.set.enabled = !self.sizes.is_empty();
+        // a display device has no "firmware's" mode to go back to
+        self.set.enabled = !self.sizes.is_empty() && (self.size > 0 || !display::active());
         self.keep_size.enabled = resolution::on_trial();
         let trial = screen::seconds_left().is_some();
         self.apply.enabled = !trial && self.chosen() != screen::mode();
@@ -124,6 +131,18 @@ impl Page for Display {
             4 if self.revert.enabled => screen::revert(),
             5 if self.smaller.enabled => self.size -= 1,
             6 if self.larger.enabled => self.size += 1,
+            7 if self.set.enabled && display::active() => {
+                if let Some(&(width, height)) = self.size.checked_sub(1).and_then(|i| self.sizes.get(i)) {
+                    match display::set_mode(width, height) {
+                        Ok(()) => {
+                            trace::line(&format!("gui: display mode {width}x{height}"));
+                            // the firmware takes it at the next start too, if it offers it
+                            env.resolution = Some(Choice { width, height, state: State::Keep });
+                        }
+                        Err(e) => trace::line(&format!("gui: display mode failed: {e}")),
+                    }
+                }
+            }
             7 if self.set.enabled => {
                 let chosen = self.size.checked_sub(1).and_then(|i| self.sizes.get(i));
                 env.resolution = Some(match chosen {
@@ -169,10 +188,17 @@ impl Page for Display {
             c.label(a.x + 8, a.y + 78 + ROW * 5 + 10, &text, 40, 0xA02000);
         }
         let y = a.y + 78 + ROW * 5 + 36;
-        let title = if resolution::on_trial() { "Resolution on trial: keep it, or restart" } else { "Resolution" };
+        let title = if resolution::on_trial() {
+            "Resolution on trial: keep it, or restart"
+        } else if display::active() {
+            "Resolution (virtio-gpu: changes at once)"
+        } else {
+            "Resolution"
+        };
         c.label(a.x + 8, y + 36, title, 44, if resolution::on_trial() { 0xA02000 } else { 0x404040 });
         let size = match self.size.checked_sub(1).and_then(|i| self.sizes.get(i)) {
             Some((width, height)) => format!("{width} x {height}"),
+            None if display::active() => String::from("Choose one"),
             None => String::from("Firmware's"),
         };
         c.label(a.x + 48, y + 61, &size, 16, BLACK);

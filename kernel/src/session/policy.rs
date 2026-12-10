@@ -67,13 +67,14 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "locale" => matches!(first, "" | "show" | "list"),
         "kbd" => matches!(first, "" | "list"),
         "settings" => matches!(first, "" | "get" | "list" | "path"),
+        "display" => matches!(first, "" | "modes"),
         _ => false,
     };
     if read_only {
         return None;
     }
     Some(match command {
-        "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "int3" | "crash" => Right::Config,
+        "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "display" | "int3" | "crash" => Right::Config,
         "mount" | "mkfs" | "unlock" | "lock" | "eject" => Right::Mount,
         "run" | "ps" | "jobs" | "kill" => Right::Run,
         "ds" | "source" => Right::Script,

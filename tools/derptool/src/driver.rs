@@ -3,8 +3,9 @@
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
-//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
+//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
+//!            screen:<name>:<W>x<H>:<RRGGBB> (a screenshot of that size showing that color, see shotcheck.rs)
 //!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller)
 //! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
@@ -22,7 +23,7 @@
 //!   `vm.until(mark, secs) -> bool`       reads serial until `mark` shows up in new output
 //!   `vm.monitor(command, wait_secs)`     sends a QEMU monitor command, drains the reply
 //!   `vm.monitor_output(command, secs)`   same, but returns the reply text
-//!   `vm.screenshot(name) -> Result<(w,h,path)>` screendump -> PNG in the shots dir
+//!   `vm.screenshot(name) -> Result<(w,h,path)>` screendump -> PNG in the shots dir (`screenshot_rgb`: with pixels)
 //!   `vm.key(name)`, `vm.click()`, `vm.button(down)`, `vm.move_mouse(x, y)`
 //!   `vm.log_text() -> String`            whole serial log so far (CRs removed)
 //!   `vm.kill()`                          kills exactly the QEMU child we started (also done on Drop)
@@ -88,6 +89,8 @@ pub struct VmConfig {
     pub boot_disk: bool,
     pub net: bool,
     pub nic: String,
+    /// A display device instead of the standard VGA card, for example `virtio-vga` or `virtio-gpu-pci`.
+    pub gpu: Option<String>,
     /// A USB pointer on its own controller: `usb-mouse` or `usb-tablet`.
     pub pointer: Option<String>,
     pub port: u16,
@@ -109,6 +112,7 @@ impl VmConfig {
             boot_disk: false,
             net: false,
             nic: "e1000".into(),
+            gpu: None,
             pointer: None,
             port: 0,
         }
@@ -248,6 +252,9 @@ impl Vm {
                 a.extend(["-device".into(), format!("{device}{bus}")]);
             }
         }
+        if let Some(gpu) = &cfg.gpu {
+            a.extend(["-vga".into(), "none".into(), "-device".into(), format!("{gpu},id=gpu0")]);
+        }
         a.extend(["-display".into(), "none".into()]);
         if let Some(g) = cfg.gdb {
             a.extend(["-gdb".into(), format!("tcp:127.0.0.1:{g}")]);
@@ -379,6 +386,11 @@ impl Vm {
 
     /// Screendump through the monitor, written as PNG to `<shots>/<name>.png`. Returns (w, h, path).
     pub fn screenshot(&mut self, name: &str) -> Res<(usize, usize, PathBuf)> {
+        self.screenshot_rgb(name).map(|s| (s.0, s.1, s.2))
+    }
+
+    /// Like `screenshot`, with the pixels (RGB, row by row).
+    pub fn screenshot_rgb(&mut self, name: &str) -> Res<(usize, usize, PathBuf, Vec<u8>)> {
         let ppm = self.work.join("shot.ppm");
         let _ = fs::remove_file(&ppm);
         self.monitor("screendump shot.ppm", 1.0);
@@ -397,7 +409,7 @@ impl Vm {
         let path = self.shots.join(format!("{name}.png"));
         write_png(&path, w, h, &rgb).map_err(|e| format!("png {}: {e}", path.display()))?;
         println!("screenshot {}", path.display());
-        Ok((w, h, path))
+        Ok((w, h, path, rgb))
     }
 
     pub fn key(&mut self, name: &str) {
@@ -551,7 +563,7 @@ pub fn write_png(path: &Path, w: usize, h: usize, rgb: &[u8]) -> std::io::Result
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
     eprintln!(
-        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--pointer usb-mouse|usb-tablet] [--port P] step..."
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--gpu virtio-vga|virtio-gpu-pci] [--pointer usb-mouse|usb-tablet] [--port P] step..."
     );
     2
 }
@@ -598,6 +610,7 @@ pub fn run(args: &[String]) -> i32 {
                 "cpu" => cfg.cpu = Some(value),
                 "sound" => cfg.sound = Some(value.into()),
                 "nic" => cfg.nic = value,
+                "gpu" => cfg.gpu = Some(value),
                 "pointer" => cfg.pointer = Some(value),
                 "gdb" => match value.parse() {
                     Ok(p) => cfg.gdb = Some(p),
@@ -656,6 +669,11 @@ pub fn run(args: &[String]) -> i32 {
             }
             "shot" => {
                 if let Err(e) = vm.screenshot(value) {
+                    failed = Some(e);
+                }
+            }
+            "screen" => {
+                if let Err(e) = crate::shotcheck::step(&mut vm, value) {
                     failed = Some(e);
                 }
             }

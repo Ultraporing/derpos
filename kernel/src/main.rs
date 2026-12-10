@@ -19,6 +19,7 @@ mod cpu;
 mod crc32c;
 mod crypto;
 mod derpfs;
+mod display;
 mod dma;
 mod efi;
 mod exfat;
@@ -104,9 +105,10 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     resolution::at_boot(boot, image, gop as *mut efi::Gop);
     let mode = unsafe { &*(*(gop as *const efi::Gop)).mode };
     let info = unsafe { &*mode.info };
-    if info.pixel_format > 1 {
-        return 1 << 63 | 3; // unsupported
-    }
+    // a picture only through the firmware's calls (virtio-gpu-pci in QEMU): no framebuffer until a display driver
+    // brings one, the serial port until then
+    let linear = info.pixel_format <= 1;
+    let (fb_base, fb_size) = if linear { (mode.fb_base, mode.fb_size as u64) } else { (0, 0) };
 
     efi::find_boot_partition(boot, image);
 
@@ -141,18 +143,19 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     // From here on the machine is ours.
     cpu::cli();
     serial::init();
+    let shown = |n: u32| if linear { n as usize } else { 0 };
     console::init(
-        mode.fb_base as *mut u32,
-        info.width as usize,
-        info.height as usize,
-        info.stride as usize,
-        info.pixel_format == 1,
+        fb_base as *mut u32,
+        shown(info.width),
+        shown(info.height),
+        shown(info.stride),
+        info.pixel_format != 0,
     );
     cpu::init(tsc_per_second);
     println!("Vector units: {}", cpu::vector_text());
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
-    paging::init(memory, descriptor_size, mode.fb_base, mode.fb_size as u64);
+    paging::init(memory, descriptor_size, fb_base, fb_size);
     // Copies what it needs before boot services memory is reclaimed.
     acpi::init(rsdp, memory, descriptor_size);
 
@@ -193,6 +196,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     hda::init();
     usb::init();
     input::init();
+    display::init();
 
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.16 (x86-64, UEFI, Rust) ");
@@ -219,5 +223,6 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     console::CONSOLE.force_unlock();
     console::set_color(console::WHITE, console::RED);
     println!("\nkernel panic: {info}");
+    display::panic_flush();
     cpu::halt_forever()
 }

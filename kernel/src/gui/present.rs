@@ -88,12 +88,16 @@ fn run(screen: Screen, shared: &Shared) {
         let stop = shared.stop.load(Ordering::Acquire);
         if shared.fresh.swap(false, Ordering::AcqRel) {
             core::mem::swap(&mut *shared.next.lock(), &mut work);
-            if plain {
-                screen.copy(&work, &mut front);
+            let start = crate::cpu::rdtsc();
+            let changed = if plain {
+                screen.copy(&work, &mut front)
             } else {
                 screen.lay_out(&work, &mut turned);
-                screen.copy(&turned, &mut front);
-            }
+                screen.copy(&turned, &mut front)
+            };
+            let took = crate::cpu::rdtsc() - start;
+            let (x0, y0, x1, y1, pixels) = changed;
+            crate::display::flush(screen.fb, x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0), took, pixels);
         } else if stop {
             return;
         } else {
@@ -113,8 +117,10 @@ impl Screen {
         }
     }
 
-    /// Writes what differs from `front`, each changed stretch of a row in one go.
-    fn copy(&self, frame: &[u32], front: &mut [u32]) {
+    /// Writes what differs from `front`, each changed stretch of a row in one go. Returns the rectangle around all
+    /// of it (left, top, right, bottom; empty when nothing changed) and the pixels written.
+    fn copy(&self, frame: &[u32], front: &mut [u32]) -> (usize, usize, usize, usize, usize) {
+        let (mut left, mut top, mut right, mut bottom, mut pixels) = (usize::MAX, usize::MAX, 0, 0, 0);
         let rows = frame.chunks_exact(self.width).zip(front.chunks_exact_mut(self.width));
         for (y, (new, old)) in rows.enumerate().take(self.height) {
             if new == old {
@@ -125,10 +131,13 @@ impl Screen {
                 let from = x + skip;
                 let length = new[from..].iter().zip(&old[from..]).take_while(|(a, b)| a != b).count();
                 self.write(y * self.stride + from, &new[from..from + length]);
+                (left, right, pixels) = (left.min(from), right.max(from + length), pixels + length);
                 x = from + length;
             }
+            (top, bottom) = (top.min(y), y + 1);
             old.copy_from_slice(new);
         }
+        (left.min(right), top.min(bottom), right, bottom, pixels)
     }
 
     fn write(&self, at: usize, pixels: &[u32]) {

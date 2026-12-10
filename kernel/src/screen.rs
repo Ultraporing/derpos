@@ -97,6 +97,14 @@ pub fn set(new: Mode) {
     }
 }
 
+/// The screen changed its size: the zoom is checked again and whoever holds a canvas makes a new one.
+pub fn resized() {
+    let now = mode();
+    if !zooms().any(|z| z == now.zoom) {
+        set(Mode { zoom: 100, ..now });
+    }
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
 /// Changes the picture for a while.
 pub fn try_out(new: Mode) {
     let before = if seconds_left().is_some() { Mode::unpack(BEFORE.load(Ordering::Relaxed)) } else { mode() };

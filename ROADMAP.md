@@ -17,6 +17,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | Secure Boot (own key, or shim with MOK) | works in QEMU; open on real PCs |
 | Own page tables and stack, heap over all RAM | done (tested up to 48 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
+| Display | firmware framebuffer (changed spans only, write-combining); virtio-gpu 2D with mode change at run time (QEMU only); open: real GPUs, vsync (#37) |
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
 | Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | `e1000`, `e1000e`, `igb` of Linux 6.18 run unchanged, polled (QEMU only); `igc` loads, untested; next: interrupts, more drivers (`igc`) |

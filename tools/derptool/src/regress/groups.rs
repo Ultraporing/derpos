@@ -651,6 +651,21 @@ pub const GROUPS: &[Group] = &[
         run: g_gui_settings_all,
     },
     Group {
+        name: "display-virtio",
+        needs: 0,
+        heavy: false,
+        weight: 40,
+        checks: &[
+            "virtio-gpu: the driver takes the screen from the firmware",
+            "virtio-gpu: the desktop renders through it and changes to 1024x768 at run time",
+            "virtio-gpu: text mode after the desktop keeps the new size",
+            "virtio-gpu: starts without a firmware framebuffer (virtio-gpu-pci) and shows the desktop",
+            "virtio-gpu: Settings > Display sets another size at once",
+            "virtio-gpu: without the device the firmware framebuffer is used and the mode stays",
+        ],
+        run: g_display_virtio,
+    },
+    Group {
         name: "gui-start",
         needs: 0,
         heavy: false,
