@@ -77,7 +77,7 @@ fn runnable(e: &DirEntry) -> bool {
     matches!(e.kind, Kind::File) && script_kind(&e.name).is_some()
 }
 
-fn script_kind(name: &str) -> Option<&'static str> {
+pub(super) fn script_kind(name: &str) -> Option<&'static str> {
     let name = name.to_ascii_lowercase();
     match name.rsplit_once('.').map_or("", |(_, x)| x) {
         "exe" | "elf" | "ds" => Some(""),

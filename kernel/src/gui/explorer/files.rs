@@ -188,12 +188,8 @@ impl Browser {
                 self.refresh(files);
             }
             Kind::Symlink(_) => self.status = String::from("symbolic links are not followed"),
-            Kind::File
-                if {
-                    let n = entry.name.to_ascii_lowercase();
-                    n.ends_with(".exe") || n.ends_with(".elf")
-                } =>
-            {
+            // programs and DerpScript run, as Run in the right-click menu does
+            Kind::File if super::context::script_kind(&entry.name) == Some("") => {
                 self.status = format!("running {}", entry.name);
                 self.launch = Some(path);
             }

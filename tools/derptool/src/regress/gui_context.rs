@@ -47,6 +47,37 @@ pub fn g_gui_context(r: &mut R) {
     );
 }
 
+pub fn g_gui_run_script(r: &mut R) {
+    // a DerpScript runs in a terminal from Run in the right-click menu and from a double click (#23); its output
+    // is a line of its own, the command line that wrote the script has more on it
+    let (ok, out) = r.gui(
+        "gui",
+        None,
+        &[
+            "cmd:mount d0p1 -w",
+            "cmd:write note.ds echo ran-from-explorer",
+            "type:gui trace",
+            "wait:2",
+            "move:850,210",
+            "rclick",
+            "expect:gui: context menu file note.ds: Run, Edit, Rename, Delete, Properties",
+            "move:860,222", // Run
+            "click",
+            "expect:gui: launch /note.ds",
+            "wait:2",
+            "move:850,210",
+            "click",
+            "wait:1",
+            "click",
+            "wait:3",
+        ],
+    );
+    let runs = out.lines().filter(|l| l.trim() == "ran-from-explorer").count();
+    let launches = out.matches("gui: launch /note.ds").count();
+    r.check("desktop explorer: Run in the right-click menu runs a .ds script in a terminal", ok && runs >= 1);
+    r.check("desktop explorer: a double click runs a .ds script too", ok && launches >= 2 && runs >= 2);
+}
+
 pub fn g_gui_context_ro(r: &mut R) {
     // a volume mounted read-only: the changing entries are greyed, Remount asks, then it works
     let (ok, _) = r.gui(

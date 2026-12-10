@@ -800,6 +800,17 @@ pub const GROUPS: &[Group] = &[
         run: g_gui_context,
     },
     Group {
+        name: "gui-run-script",
+        needs: 0,
+        heavy: false,
+        weight: 40,
+        checks: &[
+            "desktop explorer: Run in the right-click menu runs a .ds script in a terminal",
+            "desktop explorer: a double click runs a .ds script too",
+        ],
+        run: g_gui_run_script,
+    },
+    Group {
         name: "gui-unlock",
         needs: 0,
         heavy: false,

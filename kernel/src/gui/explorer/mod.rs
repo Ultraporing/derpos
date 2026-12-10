@@ -72,7 +72,7 @@ pub struct Browser {
     pub notice: Option<(String, String)>, // a message box the desktop shows: title, text
     scroll: usize,
     bar: Scrollbar,
-    status: String,
+    pub(crate) status: String,
     selected: Option<usize>,
     armed: bool,                        // Delete was pressed once
     clipboard: Option<String>,          // the path that Copy took
