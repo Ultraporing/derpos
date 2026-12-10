@@ -30,8 +30,8 @@ impl Drop for Key {
 }
 
 /// The decrypting view of the data area. `sector` is the size of the encryption sectors (512 to 4096 bytes): it
-/// is also this device's sector size, and the tweak of each is its number (LUKS2 counts large sectors, as
-/// dm-crypt's `iv_large_sectors`).
+/// is also this device's sector size. The tweak counts 512-byte units even for larger sectors (cryptsetup uses
+/// `iv_large_sectors` only in plain mode, not for LUKS2): checked against volumes made by cryptsetup.
 struct Decrypted {
     volume: Volume,
     /// first 512-byte sector of the data
@@ -52,7 +52,7 @@ impl BlockDevice for Decrypted {
         let ratio = (self.sector / SECTOR) as u64;
         let at = lba.checked_mul(ratio).and_then(|n| n.checked_add(self.first)).ok_or("read beyond the volume")?;
         self.volume.read(at, buf)?;
-        decrypt(&self.xts, lba, buf, self.sector);
+        decrypt(&self.xts, at - self.first, buf, self.sector);
         Ok(())
     }
     fn write(&self, _lba: u64, _buf: &[u8]) -> Result<()> {
@@ -63,10 +63,11 @@ impl BlockDevice for Decrypted {
     }
 }
 
-/// plain64: the tweak is the sector number, counted from the start of the encrypted area.
+/// plain64: the tweak is the number of the 512-byte unit where each sector starts, counted from the start of the
+/// encrypted area; `first` is that of the first sector.
 fn decrypt(xts: &Xts, first: u64, data: &mut [u8], sector: usize) {
     for (n, s) in data.chunks_mut(sector).enumerate() {
-        xts.decrypt(u128::from(first + n as u64), s);
+        xts.decrypt(u128::from(first + (n * sector / SECTOR) as u64), s);
     }
 }
 

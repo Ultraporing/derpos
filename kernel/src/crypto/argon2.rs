@@ -254,15 +254,17 @@ pub fn hash(p: &Params, password: &[u8], salt: &[u8], secret: &[u8], ad: &[u8], 
 
 /// RFC 9106 section 5: the three kinds with 32 KiB, 3 passes, 4 lanes, secret and associated data.
 pub fn selftest() -> bool {
-    let expected: [(Kind, [u8; 32]); 3] = [
-        (Kind::D, *b"\x51\x2b\x39\x1b\x6f\x11\x62\x97\x53\x71\xd3\x09\x19\x73\x42\x94\xf8\x68\xe3\xbe\x39\x84\xf3\xc1\xa1\x3a\x4d\xb9\xfa\xbe\x4a\xcb"),
-        (Kind::I, *b"\xc8\x14\xd9\xd1\xdc\x7f\x37\xaa\x13\xf0\xd7\x7f\x24\x94\xbd\xa1\xc8\xde\x6b\x01\x6d\xd3\x88\xd2\x99\x52\xa4\xc4\x67\x2b\x6c\xe8"),
-        (Kind::Id, *b"\x0d\x64\x0d\xf5\x8d\x78\x76\x6c\x08\xc0\x37\xa3\x4a\x8b\x53\xc9\xd0\x1e\xf0\x45\x2d\x75\xb6\x5e\xb5\x25\x20\xe9\x6b\x01\xe6\x59"),
+    let expected: [(Kind, u128, u128); 3] = [
+        (Kind::D, 0x512b391b6f1162975371d30919734294, 0xf868e3be3984f3c1a13a4db9fabe4acb),
+        (Kind::I, 0xc814d9d1dc7f37aa13f0d77f2494bda1, 0xc8de6b016dd388d29952a4c4672b6ce8),
+        (Kind::Id, 0x0d640df58d78766c08c037a34a8b53c9, 0xd01ef0452d75b65eb52520e96b01e659),
     ];
-    let known = expected.iter().all(|(kind, tag)| {
-        let p = Params { kind: *kind, time: 3, memory: 32, lanes: 4 };
+    let known = expected.iter().all(|&(kind, high, low)| {
+        let p = Params { kind, time: 3, memory: 32, lanes: 4 };
         let mut out = [0u8; 32];
-        hash(&p, &[1; 32], &[2; 16], &[3; 8], &[4; 12], &mut out).is_ok() && out == *tag
+        hash(&p, &[1; 32], &[2; 16], &[3; 8], &[4; 12], &mut out).is_ok()
+            && out[..16] == high.to_be_bytes()
+            && out[16..] == low.to_be_bytes()
     });
     let bad = Params { kind: Kind::Id, time: 1, memory: 7, lanes: 1 };
     known && hash(&bad, b"x", &[0; 16], &[], &[], &mut [0; 32]).is_err()

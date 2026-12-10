@@ -87,6 +87,7 @@ impl Volume {
         }
     }
 }
+
 /// `device` (sectors of 1, 2 or 4 KiB) seen with 512-byte sectors.
 pub fn as_512(device: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
     let native = device.sector_size();

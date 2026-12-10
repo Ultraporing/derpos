@@ -238,7 +238,12 @@ pub fn parse(area: &[u8]) -> R<Value> {
     Ok(v)
 }
 
-const SAMPLE: &[u8] = br#"{"keyslots":{"0":{"type":"luks2","key_size":64,"af":{"type":"luks1","stripes":4000},"kdf":{"salt":"psKnCvCDMIwGCSyITVfZ9wwmLcGmQb30Muns2mQKrGg="}}},"tokens":{},"list":["0",true,false,null],"s":"a\/b\n","config":{"json_size":"12288"}}"#;
+const SAMPLE: &[u8] = concat!(
+    r#"{"keyslots":{"0":{"type":"luks2","key_size":64,"af":{"type":"luks1","stripes":4000},"#,
+    r#""kdf":{"salt":"psKnCvCDMIwGCSyITVfZ9wwmLcGmQb30Muns2mQKrGg="}}},"tokens":{},"#,
+    r#""list":["0",true,false,null],"s":"a\/b\n","config":{"json_size":"12288"}}"#
+)
+.as_bytes();
 
 /// The sample parses; each of the forbidden forms is refused; no damaged byte or truncation panics.
 pub fn selftest() -> bool {
@@ -255,7 +260,7 @@ pub fn selftest() -> bool {
         br#"{"a":1.5}"#,
         br#"{"a":-1}"#,
         br#"{"a":1e3}"#,
-        br#"{"a":"A"}"#,
+        b"{\"a\":\"\\u0041\"}",
         br#"{"a":18446744073709551616}"#,
         br#"{"a":1,}"#,
         br#"{"a":1} x"#,
