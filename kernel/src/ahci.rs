@@ -31,9 +31,12 @@ struct Hba {
 
 /// MSI handler: moves each port's interrupt status into `pending` and acknowledges it, so that the controller
 /// (level triggered inside) can raise the next message.
-fn interrupt(data: u64) -> bool {
+fn interrupt(data: u64) -> crate::irq::Claim {
     let hba = unsafe { &*(data as *const Hba) };
     let status = hba.regs.read(0x08);
+    if status == 0 {
+        return crate::irq::Claim::NotMine;
+    }
     for i in 0..32 {
         if status & (1 << i) != 0 {
             let port = Regs(hba.regs.0 + 0x100 + i * 0x80);
@@ -44,7 +47,7 @@ fn interrupt(data: u64) -> bool {
     }
     hba.regs.write(0x08, status);
     crate::task::wake(hba as *const Hba as usize); // the thread that waits on this controller
-    true
+    crate::irq::Claim::Woke
 }
 
 #[derive(Clone, Copy)]
@@ -249,7 +252,7 @@ pub fn init() {
             regs: hba,
             pending: [const { AtomicU32::new(0) }; 32],
         }));
-        let message = f.message_interrupt(interrupt, shared as *const Hba as u64).is_some();
+        let message = f.message_interrupt("ahci", interrupt, shared as *const Hba as u64).is_some();
         for i in 0..32 {
             if implemented & (1 << i) != 0 {
                 port_init(Regs(bar as usize + 0x100 + i * 0x80), wide, message.then_some((shared, i)));

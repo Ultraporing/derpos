@@ -12,13 +12,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+/// Console input and background programs' requests wake the idle shell; a lost wake-up costs at most this long.
+const IDLE_TICKS: u64 = cpu::TIMER_HZ / 4;
+
 fn read_char(files: &mut Files) -> char {
     loop {
+        let seen = process::background_events();
         if let Some(c) = input::script::next().or_else(|| input::next_char(input::Target::CONSOLE)) {
             return c;
         }
         serve_background(files);
-        task::wait(process::background_key(), 1);
+        crate::irq::sleep_unless(process::background_key(), IDLE_TICKS, || process::background_events() != seen);
     }
 }
 
@@ -338,9 +342,9 @@ fn ping(args: &str) {
     let mut answered = 0;
     for sequence in 1..=4 {
         match net::ping(ip, sequence) {
-            Ok(ticks) => {
+            Ok(us) => {
                 answered += 1;
-                println!("reply from {}: seq={sequence} time={} ms", net::ip_text(ip), ticks * 1000 / cpu::TIMER_HZ);
+                println!("reply from {}: seq={sequence} time={}.{:03} ms", net::ip_text(ip), us / 1000, us % 1000);
             }
             Err(e) => println!("seq={sequence}: {e}"),
         }
@@ -460,7 +464,7 @@ reboot    restart the machine
 shutdown  power off
 secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
-irq       device interrupts per vector
+irq       device interrupts per vector and source (not claimed: the device had nothing)
 security  which CPU protections are on
 bench     bench [-n N] <command>: time a command; bench list | bench algos [filter]: micro benchmarks
 peek      peek <file> <offset> [length]: hex dump of a range

@@ -313,9 +313,9 @@ impl Desktop<'_> {
                 self.render();
             } else if self.running {
                 task::yield_now();
-            } else if now - last_input < cpu::TIMER_HZ / 5 {
-                // The PS/2 controller holds one byte: keep draining while the
-                // mouse moves instead of sleeping until the next tick.
+            } else if now - last_input < cpu::TIMER_HZ / 5 && !crate::input::interrupt_driven() {
+                // The PS/2 controller holds one byte: without its interrupt keep draining
+                // while the mouse moves instead of sleeping until the next tick.
                 core::hint::spin_loop();
             } else {
                 // other threads get the CPU; an input event ends the wait early

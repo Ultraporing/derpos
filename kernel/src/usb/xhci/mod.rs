@@ -235,6 +235,18 @@ pub struct Controller {
     _tables: Vec<Dma>, // event ring segment table and scratchpad pages
 }
 
+impl Controller {
+    /// Events raise a message: nobody needs to look for them at every tick.
+    pub fn interrupt_driven(&self) -> bool {
+        self.interrupt || self.dead
+    }
+
+    /// The tick at which the root ports want their next look (hot plug); never for a controller given up.
+    pub fn next_look(&self) -> u64 {
+        if self.dead { u64::MAX } else { self.next_look }
+    }
+}
+
 fn dci(address: u8) -> usize {
     (address & 15) as usize * 2 + (address >> 7) as usize
 }

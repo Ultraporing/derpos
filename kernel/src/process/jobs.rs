@@ -45,7 +45,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let serve = |request| {
             BG_REQUESTS.lock().push((id, request));
-            task::wake(key(&BG_REQUESTS));
+            wake_background();
             loop {
                 let mut responses = BG_RESPONSES.lock();
                 if let Some(at) = responses.iter().position(|(i, _)| *i == id) {
@@ -102,7 +102,7 @@ pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, St
     task::spawn(move || {
         let serve = |request| {
             BG_REQUESTS.lock().push((id, request));
-            task::wake(key(&BG_REQUESTS));
+            wake_background();
             loop {
                 let mut responses = BG_RESPONSES.lock();
                 if let Some(at) = responses.iter().position(|(i, _)| *i == id) {
@@ -136,9 +136,22 @@ pub fn take_finished() -> Vec<(u8, u32, String)> {
     core::mem::take(&mut *FINISHED.lock())
 }
 
-/// What the shell waits on while it is idle: woken by a request of a background program.
+/// What the shell waits on while it is idle: woken by a request of a background program and by console input.
 pub fn background_key() -> usize {
     key(&BG_REQUESTS)
+}
+
+static BG_EVENTS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Wakes whoever waits on `background_key`; counted, so that a waiter can tell it came before its sleep.
+pub fn wake_background() {
+    BG_EVENTS.fetch_add(1, Ordering::Release);
+    task::wake(key(&BG_REQUESTS));
+}
+
+/// How often `wake_background` was called: taken before looking, compared again after announcing the sleep.
+pub fn background_events() -> u64 {
+    BG_EVENTS.load(Ordering::Acquire)
 }
 
 /// The next file request of a background program, if one waits.

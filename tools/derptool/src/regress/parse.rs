@@ -2,24 +2,32 @@
 
 use super::*;
 
-/// The numbers N of every "vector 0x..: N interrupts".
-pub fn vector_counts(text: &str) -> Vec<u64> {
+/// The source name and the number N of every "vector 0x.. <name>: N interrupts" line of `irq` (the name may be
+/// empty).
+pub fn vector_lines(text: &str) -> Vec<(String, u64)> {
     let mut out = Vec::new();
-    for (i, _) in text.match_indices("vector 0x") {
-        let rest = &text[i + 9..];
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("vector 0x") else { continue };
         let hex = rest.chars().take_while(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()).count();
-        if hex == 0 || !rest[hex..].starts_with(": ") {
-            continue;
-        }
-        let r2 = &rest[hex + 2..];
-        let digits: String = r2.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !digits.is_empty() && r2[digits.len()..].starts_with(" interrupts") {
+        let Some((name, count)) = rest[hex..].split_once(": ") else { continue };
+        let digits: String = count.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if hex > 0 && !digits.is_empty() && count[digits.len()..].starts_with(" interrupts") {
             if let Ok(n) = digits.parse() {
-                out.push(n);
+                out.push((name.trim().to_string(), n));
             }
         }
     }
     out
+}
+
+/// The numbers N of every "vector 0x..: N interrupts".
+pub fn vector_counts(text: &str) -> Vec<u64> {
+    vector_lines(text).into_iter().map(|(_, n)| n).collect()
+}
+
+/// The interrupts counted for the source called `name` (summed over its vectors).
+pub fn named_count(text: &str, name: &str) -> u64 {
+    vector_lines(text).into_iter().filter(|(n, _)| n == name).map(|(_, c)| c).sum()
 }
 
 /// "YYYY-MM-DD HH:MM:SS UTC" -> seconds since the epoch.

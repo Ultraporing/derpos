@@ -192,7 +192,7 @@ fn start(function: pci::Function, base: usize) -> Option<()> {
     c.write64(0x28, c.admin.submit_addr());
     c.write64(0x30, c.admin.complete_addr());
     // completions as MSI-X or MSI messages when the device has them (vector 0 for both queues)
-    c.bells.msi = function.message_interrupt(irq::wake_key, base as u64).is_some();
+    c.bells.msi = function.message_interrupt("nvme", irq::wake_key, base as u64).is_some();
     c.write32(0x14, 4 << 20 | 6 << 16 | 1);
     if !c.wait_ready(1, timeout) {
         core::mem::forget(c);
