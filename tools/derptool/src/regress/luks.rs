@@ -4,7 +4,7 @@
 use super::*;
 use std::io::{Read, Seek, SeekFrom};
 
-const PASS: &str = "derp-pass";
+pub const PASS: &str = "derp-pass";
 
 /// The bytes of partition 1 of a GPT disk image.
 fn first_partition(disk: &Path) -> std::io::Result<Vec<u8>> {
@@ -21,25 +21,7 @@ fn first_partition(disk: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 pub fn g_luks(r: &mut R) {
-    let source = r.new_disk("plain.img");
-    let plain = r.work.join("plain.fat");
-    let container = r.work.join("secret.luks");
-    let disk = r.work.join("luks.img");
-    let _ = fs::remove_file(&disk);
-    let written = first_partition(&source).and_then(|data| fs::write(&plain, data));
-    let qemu_img = r.qemu_dir.join(if cfg!(windows) { "qemu-img.exe" } else { "qemu-img" });
-    // an installed qemu-img when the QEMU directory has none (Linux packages)
-    let qemu_img = if qemu_img.is_file() { qemu_img } else { PathBuf::from("qemu-img") };
-    let made = r
-        .cmd(&qemu_img)
-        .args(["convert", "--object", &format!("secret,id=s,data={PASS}"), "-f", "raw", "-O", "luks"])
-        .args(["-o", "key-secret=s,iter-time=10", &s_(&plain), &s_(&container)])
-        .status();
-    if written.is_err() || !made.is_ok_and(|s| s.success()) {
-        r.say("luks: cannot make the container with qemu-img".to_string());
-    }
-    r.tool_ok("mbrwrap", &[s_(&container), s_(&disk)]);
-
+    let disk = luks_disk(r, "luks.img");
     let unlock = |password: &str| {
         vec![
             Step::N(b"unlock d0p1\r".to_vec()),
@@ -65,4 +47,28 @@ pub fn g_luks(r: &mut R) {
         "luks: lock forgets the keys",
         all.rfind("[LUKS").is_some_and(|at| at > all.find("unlocked d0p1").unwrap_or(0)),
     );
+}
+
+/// A disk image `name` in the work folder: an MBR with one partition holding a LUKS1 container (passphrase `PASS`)
+/// around the FAT32 partition of a fresh test disk (it has `hello.txt`).
+pub fn luks_disk(r: &mut R, name: &str) -> PathBuf {
+    let source = r.new_disk(&format!("plain-{name}"));
+    let plain = r.work.join(format!("plain-{name}.fat"));
+    let container = r.work.join(format!("secret-{name}.luks"));
+    let disk = r.work.join(name);
+    let _ = fs::remove_file(&disk);
+    let written = first_partition(&source).and_then(|data| fs::write(&plain, data));
+    let qemu_img = r.qemu_dir.join(if cfg!(windows) { "qemu-img.exe" } else { "qemu-img" });
+    // an installed qemu-img when the QEMU directory has none (Linux packages)
+    let qemu_img = if qemu_img.is_file() { qemu_img } else { PathBuf::from("qemu-img") };
+    let made = r
+        .cmd(&qemu_img)
+        .args(["convert", "--object", &format!("secret,id=s,data={PASS}"), "-f", "raw", "-O", "luks"])
+        .args(["-o", "key-secret=s,iter-time=10", &s_(&plain), &s_(&container)])
+        .status();
+    if written.is_err() || !made.is_ok_and(|s| s.success()) {
+        r.say("luks: cannot make the container with qemu-img".to_string());
+    }
+    r.tool_ok("mbrwrap", &[s_(&container), s_(&disk)]);
+    disk
 }
