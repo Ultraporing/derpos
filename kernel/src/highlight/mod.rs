@@ -137,22 +137,37 @@ pub fn classify_text(lang: Lang, text: &[char]) -> Vec<Class> {
     all
 }
 
-/// The classes of the lines `first..first + count` of a text held as lines (the lines before are classified only
-/// for their state). Empty for `Lang::Plain`.
-pub fn classes_from(lang: Lang, lines: &[Vec<char>], first: usize, count: usize) -> Vec<Vec<Class>> {
+/// The classes of the lines `first..first + count` of a text held as lines (empty for `Lang::Plain`). `starts`
+/// keeps the state at the start of each line as far as known (an editor truncates it to `row + 1` when line `row`
+/// changes; empty means nothing known), so a redraw classifies only the lines on the screen and those after a change.
+pub fn classes_cached(
+    lang: Lang,
+    lines: &[Vec<char>],
+    starts: &mut Vec<State>,
+    first: usize,
+    count: usize,
+) -> Vec<Vec<Class>> {
     if lang == Lang::Plain {
         return Vec::new();
     }
-    let (mut state, mut scratch) = (State::default(), Vec::new());
-    for line in lines.iter().take(first) {
-        classify(lang, &mut state, line, &mut scratch);
+    if starts.is_empty() {
+        starts.push(State::default());
     }
-    let mut out = Vec::new();
-    for line in lines.iter().skip(first).take(count) {
-        classify(lang, &mut state, line, &mut scratch);
-        out.push(scratch.clone());
+    let mut scratch = Vec::new();
+    let end = (first + count).min(lines.len());
+    while starts.len() <= end {
+        let row = starts.len() - 1;
+        let mut state = starts[row];
+        classify(lang, &mut state, lines.get(row).map_or(&[], Vec::as_slice), &mut scratch);
+        starts.push(state);
     }
-    out
+    (first..end)
+        .map(|row| {
+            let mut out = Vec::new();
+            classify(lang, &mut starts[row].clone(), &lines[row], &mut out);
+            out
+        })
+        .collect()
 }
 
 /// Classes of a file listing entry, by kind and name: what `ls` colors.

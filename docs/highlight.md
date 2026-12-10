@@ -1,8 +1,9 @@
 # Syntax highlighting and colored output
 
 DerpOS colors its output like a Linux console does: `ls` by kind of entry, `grep` matches, the command line while
-it is typed, and files by their type in `cat`, `less`, `more`, `edit` and the desktop text editor. Screenshot:
-[docs/screenshots/highlight.png](screenshots/highlight.png).
+it is typed, and files by their type in `cat`, `less`, `more`, `edit` and the desktop text editor. Screenshots:
+[highlight.png](screenshots/highlight.png) (text mode), [terminal-colors.png](screenshots/terminal-colors.png) (a desktop
+terminal window), [text-editor-highlight.png](screenshots/text-editor-highlight.png) (the desktop editor with Markdown).
 
 ## Where colors appear
 

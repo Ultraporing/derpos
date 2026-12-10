@@ -5,7 +5,7 @@
 
 use super::textui::{self, ask, column, end_of_bottom, find_in, key, paint, paint_colored};
 use crate::files::Files;
-use crate::highlight::{self, Class, Lang, State};
+use crate::highlight::{self, Class, Lang};
 use crate::{fs, println, script, text};
 use alloc::format;
 use alloc::string::String;
@@ -52,7 +52,7 @@ struct Editor {
     message: String,
     search: String,
     /// Highlighting: the state at the start of each line, as far as it is known (cut back by every change).
-    starts: RefCell<Vec<State>>,
+    starts: RefCell<Vec<highlight::State>>,
 }
 
 impl Editor {
@@ -86,7 +86,7 @@ impl Editor {
             bytes: data.len(),
             message: String::new(),
             search: String::new(),
-            starts: RefCell::new(alloc::vec![State::default()]),
+            starts: RefCell::new(Vec::new()),
         }
     }
 
@@ -125,22 +125,7 @@ impl Editor {
         if lang == Lang::Plain || !highlight::enabled() {
             return Vec::new();
         }
-        let mut starts = self.starts.borrow_mut();
-        let mut scratch = Vec::new();
-        let end = (self.top + count).min(self.lines.len());
-        while starts.len() <= end {
-            let row = starts.len() - 1;
-            let mut state = starts[row];
-            highlight::classify(lang, &mut state, self.lines.get(row).map_or(&[], Vec::as_slice), &mut scratch);
-            starts.push(state);
-        }
-        (self.top..end)
-            .map(|row| {
-                let mut out = Vec::new();
-                highlight::classify(lang, &mut starts[row].clone(), &self.lines[row], &mut out);
-                out
-            })
-            .collect()
+        highlight::classes_cached(lang, &self.lines, &mut self.starts.borrow_mut(), self.top, count)
     }
 
     /// Draws the screen; with `prompt` the cursor is at the end of that bottom line.

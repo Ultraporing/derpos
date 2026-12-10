@@ -20,6 +20,8 @@ pub struct Viewer {
     path: String, // empty for a new text without a name
     folder: String,
     lines: Vec<Vec<char>>,
+    /// Highlighting: the state at the start of each line as far as known (cut back from the cursor on a key).
+    starts: core::cell::RefCell<Vec<crate::highlight::State>>,
     scroll: usize,
     bar: Scrollbar,
     row: usize,
@@ -74,6 +76,7 @@ impl Viewer {
             armed: false,
             done: false,
             touched: false,
+            starts: Default::default(),
         }
     }
 
@@ -296,6 +299,7 @@ impl Viewer {
             self.say(String::from("not saved: that file exists"));
         } else if self.write_to(files, &target) {
             self.name = String::from(name);
+            self.starts.borrow_mut().clear(); // another type maybe
             self.folder =
                 String::from(target.rsplit_once('/').map_or("/", |(f, _)| if f.is_empty() { "/" } else { f }));
             self.path = target;
@@ -344,6 +348,7 @@ impl Viewer {
             return;
         }
         self.status.clear();
+        self.starts.borrow_mut().truncate(self.row);
         let len = |lines: &Vec<Vec<char>>, row: usize| lines[row].len();
         match c {
             UP if self.row > 0 => {
@@ -463,7 +468,8 @@ impl Viewer {
         let room = list.w - 8 - if view.scrollable() { BAR_WIDTH } else { 0 };
         let rows = (list.h / ROW) as usize;
         let lang = if crate::highlight::enabled() { crate::highlight::lang_for(&self.name) } else { Plain };
-        let classes = crate::highlight::classes_from(lang, &self.lines, self.scroll, rows);
+        let classes =
+            crate::highlight::classes_cached(lang, &self.lines, &mut self.starts.borrow_mut(), self.scroll, rows);
         for (row, line) in self.lines.iter().skip(self.scroll).take(rows).enumerate() {
             let y = list.y + row as i32 * ROW;
             let class = |k: usize| classes.get(row).and_then(|c| c.get(k)).map_or(BLACK, |&c| color_on_light(c));
