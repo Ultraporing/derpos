@@ -29,9 +29,9 @@ pub fn guarded(path: &str, removal: bool) -> bool {
 }
 
 impl Files {
-    /// Is the mounted volume the one the system started from?
+    /// Is the volume the system started from mounted on this console (current or in the background)?
     pub fn is_boot_mounted(&self) -> bool {
-        self.mounted_boot
+        self.boot_mounted_anywhere()
     }
 
     /// Would changing `path` (relative or absolute) touch a boot file of the boot volume?

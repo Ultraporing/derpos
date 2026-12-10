@@ -20,9 +20,16 @@ pub fn claim(name: &str, writable: bool) -> Result<(), &'static str> {
             "mounted read-write on another console (tty shows them): unmount it there first"
         });
     }
-    claims.retain(|(_, owner, _)| *owner != vt);
+    // a console may hold several volumes (files/held.rs): only an older claim of the same volume is replaced
+    claims.retain(|(n, owner, _)| *owner != vt || n != name);
     claims.push((String::from(name), vt, writable));
     Ok(())
+}
+
+/// The caller's console let go of one volume.
+pub fn release_one(name: &str) {
+    let vt = crate::task::console();
+    CLAIMS.lock().retain(|(n, owner, _)| *owner != vt || n != name);
 }
 
 /// The caller's console has nothing mounted any more.
