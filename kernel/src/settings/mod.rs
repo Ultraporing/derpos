@@ -160,6 +160,7 @@ impl Settings {
         clock::local::set_dst_auto(self.dst_auto);
         crate::screen::set(self.display);
         crate::highlight::configure(self.colors, self.color_theme);
+        crate::i18n::set_language(LANGUAGES[self.language.min(LANGUAGES.len() - 1)].0);
     }
 }
 

@@ -132,13 +132,17 @@ impl Desktop<'_> {
     }
 
     fn title(&self, app: App) -> String {
+        use crate::i18n::{T, tr};
         String::from(match app {
-            App::Terminal(0) => "Terminal",
-            App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
-            App::Files => "Files",
-            App::Settings => "Settings",
-            App::TaskManager => "Task Manager",
-            App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
+            App::Terminal(0) => tr(T::Terminal),
+            App::Terminal(n) => return alloc::format!("{} {}", tr(T::Terminal), n + 1),
+            App::Files => tr(T::Files),
+            App::Settings => tr(T::Settings),
+            App::TaskManager => tr(T::TaskManager),
+            App::Viewer => self
+                .viewer
+                .as_ref()
+                .map_or(tr(T::Viewer), |v| if v.modified { tr(T::EditorChanged) } else { tr(T::Editor) }),
             App::Native(id) => {
                 return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone());
             }

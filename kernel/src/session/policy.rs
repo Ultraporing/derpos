@@ -35,6 +35,7 @@ pub const OPEN: &[&str] = &[
     "sleep",
     "wait",
     "uptime",
+    "cal",
     "lspci",
     "lsusb",
     "irq",

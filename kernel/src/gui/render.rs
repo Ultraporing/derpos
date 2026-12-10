@@ -123,8 +123,9 @@ impl Desktop<'_> {
         let clock = Tray::clock_button(bar).contains(pointer.0, pointer.1);
         self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.buttons & 1 != 0);
         if self.running {
-            let busy = "working...";
-            self.canvas.label(width - tray::WIDTH - 8 - busy.len() as i32 * 8, bar.y + 7, busy, 10, BLACK);
+            let busy = crate::i18n::tr(crate::i18n::T::Working);
+            let cols = crate::text::columns(busy) as i32;
+            self.canvas.label(width - tray::WIDTH - 8 - cols * 8, bar.y + 7, busy, cols, BLACK);
         }
         self.start.draw(&mut self.canvas, bar.y, pointer, self.buttons & 1 != 0);
         if let Some(notice) = &self.notice {

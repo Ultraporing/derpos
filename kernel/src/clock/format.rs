@@ -1,26 +1,11 @@
-//! `strftime`-like formatting of a time. Names of days and months are English (a localized name table
-//! is not part of the compact locale support).
+//! `strftime`-like formatting of a time. Names of days and months follow the language setting (`i18n`: English,
+//! German; other languages get the English names).
 
 use super::civil::{self, Civil};
 use super::local::Offset;
+use crate::i18n;
 use alloc::format;
 use alloc::string::String;
-
-pub const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-pub const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
 
 pub fn weekday(c: &Civil) -> u32 {
     civil::weekday_of_days(civil::days_from_civil(c.year, c.month, c.day).unwrap_or(0))
@@ -61,10 +46,10 @@ pub fn format(pattern: &str, c: &Civil, offset: &Offset, utc: i64) -> String {
             'M' => format!("{:02}", c.minute),
             'S' => format!("{:02}", c.second),
             'p' => String::from(if c.hour < 12 { "AM" } else { "PM" }),
-            'a' => String::from(&WEEKDAYS[wd][..3]),
-            'A' => String::from(WEEKDAYS[wd]),
-            'b' | 'h' => String::from(&MONTHS[(c.month as usize).clamp(1, 12) - 1][..3]),
-            'B' => String::from(MONTHS[(c.month as usize).clamp(1, 12) - 1]),
+            'a' => String::from(i18n::weekday(wd as u32, true)),
+            'A' => String::from(i18n::weekday(wd as u32, false)),
+            'b' | 'h' => String::from(i18n::month(c.month, true)),
+            'B' => String::from(i18n::month(c.month, false)),
             'j' => format!("{:03}", civil::day_of_year(c.year, c.month, c.day)),
             'u' => format!("{}", if wd == 0 { 7 } else { wd }),
             'w' => format!("{wd}"),

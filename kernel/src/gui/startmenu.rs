@@ -4,6 +4,7 @@
 use super::TASKBAR;
 use super::draw::{BLACK, Canvas, Rect, WHITE};
 use super::trace;
+use crate::i18n::{T, tr};
 use crate::text;
 use alloc::format;
 
@@ -33,6 +34,22 @@ pub enum Action {
 const APP_ACTIONS: [Action; 6] =
     [Action::TaskManager, Action::Terminal, Action::NewTerminal, Action::Explorer, Action::Settings, Action::Editor];
 const POWER_ACTIONS: [Action; 3] = [Action::Shell, Action::Restart, Action::Shutdown];
+
+/// The text an entry shows (in the language of the settings; `APPS` and `POWER` are the English names the trace
+/// reports).
+fn text_of(action: Action) -> T {
+    match action {
+        Action::TaskManager => T::TaskManager,
+        Action::Terminal => T::Terminal,
+        Action::NewTerminal => T::NewTerminal,
+        Action::Explorer => T::FileExplorer,
+        Action::Settings => T::Settings,
+        Action::Editor => T::TextEditor,
+        Action::Shell => T::Shell,
+        Action::Restart => T::Restart,
+        Action::Shutdown => T::ShutDown,
+    }
+}
 
 #[derive(Default)]
 pub struct Start {
@@ -206,7 +223,7 @@ impl Start {
         let r = button(bar_y);
         canvas.button(r, "", if self.open { 0x90A8D0 } else { 0xE0E0E0 });
         logo(canvas, r.x + 6, r.y + 3);
-        canvas.label(r.x + 30, r.y + (r.h - 16) / 2, "Start", 7, BLACK);
+        canvas.label(r.x + 30, r.y + (r.h - 16) / 2, tr(T::Start), 7, BLACK);
     }
 
     pub fn draw(&self, canvas: &mut Canvas, bar_y: i32, pointer: (i32, i32), pressed: bool) {
@@ -224,7 +241,7 @@ impl Start {
             (true, _) => 0x90A8D0,
             _ => 0xE8E8E8,
         };
-        for (n, name) in APPS.iter().enumerate() {
+        for n in 0..APPS.len() {
             let r = item(bar_y, n);
             let hover = r.contains(pointer.0, pointer.1);
             canvas.fill(r, shade(self.selected == n, hover));
@@ -262,7 +279,7 @@ impl Start {
                     canvas.frame(Rect::new(icon.x, icon.y + 4, 20, 14), 0x806000);
                 }
             }
-            canvas.label(r.x + 38, r.y + 9, name, 22, BLACK);
+            canvas.label(r.x + 38, r.y + 9, tr(text_of(APP_ACTIONS[n])), 22, BLACK);
         }
         let foot = Rect::new(p.x + 1, p.y + PANEL - FOOT, p.w - 2, FOOT - 1);
         canvas.fill(foot, 0xD0D0D0);
@@ -271,17 +288,17 @@ impl Start {
         let hover = b.contains(pointer.0, pointer.1);
         canvas.fill(b, if self.power { 0x6080B8 } else { shade(self.selected == APPS.len(), hover) });
         power_icon(canvas, b.x + 8, b.y + 8, 0xC02020);
-        canvas.label(b.x + 34, b.y + 8, "Power", 10, BLACK);
+        canvas.label(b.x + 34, b.y + 8, tr(T::Power), 11, BLACK);
         if self.power {
             let first = power_item(bar_y, 0);
             let menu = Rect::new(first.x, first.y - 2, first.w, PITEM * POWER.len() as i32 + 4);
             canvas.fill(menu, 0xE8E8E8);
             canvas.frame(menu, 0x202020);
-            for (n, name) in POWER.iter().enumerate() {
+            for n in 0..POWER.len() {
                 let r = power_item(bar_y, n);
                 let hover = r.contains(pointer.0, pointer.1);
                 canvas.fill(Rect::new(r.x + 2, r.y, r.w - 4, r.h), shade(self.chosen == n, hover));
-                canvas.label(r.x + 14, r.y + 7, name, 16, BLACK);
+                canvas.label(r.x + 14, r.y + 7, tr(text_of(POWER_ACTIONS[n])), 16, BLACK);
             }
         }
     }

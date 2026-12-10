@@ -2,6 +2,7 @@
 //! one dispatcher; it returns false for a command that is not one of these.
 
 mod acronyms;
+mod cal;
 mod date;
 mod display;
 mod dos;
@@ -101,6 +102,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
     match command {
         "date" => date::date(args),
         "uptime" => date::uptime(),
+        "cal" => cal::cal(args),
         "top" => top::top(args),
         "edit" => edit::edit(args, files),
         "less" | "more" => pager::pager(command, args, files),

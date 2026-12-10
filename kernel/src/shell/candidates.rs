@@ -15,6 +15,7 @@ pub const COMMANDS: &[&str] = &[
     "backdoor",
     "beep",
     "bench",
+    "cal",
     "callccp",
     "callyahu",
     "cat",
