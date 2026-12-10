@@ -177,3 +177,20 @@ and QEMU variance rather than the driver. More needs read-ahead or an asynchrono
 the cache. With commands capped at 4 KiB (a test build, so that every request becomes many commands in batches of 8)
 the data checks of `fs-nvme` pass and 64 KiB / 1 MiB reads reach 458 / 453 MB/s, half of the old single 64 KiB command:
 queueing helps, but fewer and larger commands help more.
+
+### Desktop frames: firmware framebuffer and virtio-gpu (2026-12-10, `display` after the same desktop steps)
+
+The render thread times each frame that changed something (comparing and copying the changed spans, rep movsd) and,
+with virtio-gpu, the device's work for the rectangle around them (`TRANSFER_TO_HOST_2D` and `RESOURCE_FLUSH` sent
+together, waited for). Same steps each run (desktop start, four pointer moves, `ls`, `help`), 31 frames, about 34000
+changed pixels a frame on average, 1280x800:
+
+| Screen | QEMU TCG: write | TCG: device | WHPX: write | WHPX: device |
+|---|---|---|---|---|
+| firmware framebuffer (standard VGA) | 1829 us | - | 174 us | - |
+| virtio-gpu (`virtio-vga`) | 1768 us | 140 us | 183 us | 66 us |
+
+In QEMU the firmware's framebuffer is itself RAM of the emulator, so writing into the virtio-gpu's RAM picture costs
+the same; the device adds its copy into the host's surface. What virtio-gpu brings is the mode change at run time and
+a screen when the firmware has no framebuffer (`virtio-gpu-pci`), not speed. On a real PC the firmware framebuffer is
+video memory behind PCIe, so writing only the changed spans (step 1 of #37) is what counts there.

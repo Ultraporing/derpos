@@ -55,6 +55,8 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - Boots with Secure Boot enabled once your key is trusted; signing tool included
   (tested in QEMU only), see [docs/secureboot.md](docs/secureboot.md)
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
+- Display: the firmware's framebuffer, or the virtio-gpu (QEMU `virtio-vga`/`virtio-gpu-pci`) with only changed
+  rectangles sent and the resolution changed at run time (`display mode 1024x768`, Settings > Display)
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 48 GiB)
@@ -137,6 +139,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `location update [zone,region,language,keyboard]` | take these from your public IP address (asks ip-info.com over HTTPS, only when you run it; also a Settings page) |
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
+| `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`); a changed or removed disc is noticed within a second, its volumes are unmounted |
