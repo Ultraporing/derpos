@@ -74,6 +74,7 @@ pub fn save(store: &Store) -> Result<(), String> {
     let cannot = |why: &str| {
         format!("the boot volume cannot be written ({why}), so the account would be lost at the next start")
     };
+    let _turn = crate::settings::boot::writing().map_err(|e| cannot(e))?;
     let (mut fs, _) = boot_volume(true).map_err(|e| cannot(e))?;
     write_in_place(fs.as_mut(), &path(), text.as_bytes()).map_err(|e| cannot(e))?;
     fs.sync().map_err(|e| cannot(e))?;
@@ -89,6 +90,7 @@ pub fn save(store: &Store) -> Result<(), String> {
 /// Overwrites a file of the boot volume's root with zeros in place, then removes it. Only DerpOS's own files are
 /// given here; nothing else of any disk is touched. True if the file is gone (or was never there).
 pub fn scrub(name: &str) -> bool {
+    let Ok(_turn) = crate::settings::boot::writing() else { return false };
     let Ok((mut fs, _)) = boot_volume(true) else { return false };
     let path = format!("/{name}");
     let Ok(entry) = fs.stat(&path) else { return true };

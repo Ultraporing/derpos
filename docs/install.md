@@ -5,8 +5,8 @@ the ESP small and puts everything else on its own file system (issue #62):
 
 | Partition | GPT type | Name | Holds |
 |---|---|---|---|
-| 1 | EFI system partition | `DBoot` (unless it has a label) | the loader `EFI/BOOT/BOOTX64.EFI` (signed for Secure Boot), nothing else of DerpOS |
-| 2 | DerpFS (`2B19E5D2-438F-4091-BCD7-4EAB682C685D`) | `DSystem` (GPT name and DerpFS label) | `derpos.conf`, `derpos.users`, `drivers/`, start scripts (`boot.ds`, `terminal.ds`), `autorun.txt`, the stored resolution, user data |
+| 1 | EFI system partition | `DBoot` (unless it has a label) | the loader `EFI/BOOT/BOOTX64.EFI` (signed for Secure Boot) and `derpos.res`, the screen size the firmware stage reads (it can only read FAT) |
+| 2 | DerpFS (`2B19E5D2-438F-4091-BCD7-4EAB682C685D`) | `DSystem` (GPT name and DerpFS label) | `derpos.conf`, `derpos.users`, `drivers/`, start scripts (`boot.ds`, `terminal.ds`), `autorun.txt`, user data |
 
 ## Making a disk
 
@@ -37,7 +37,7 @@ it, because only the boot disk is looked at. Then:
 - **None**: everything stays on the boot partition, as in older installs. Nothing changes for them.
 - **Damaged, or more than one**: the start says why (`system: DSystem (d0p2) cannot be used: ...`), and so does
   `settings path`. The system starts from the boot partition **read-only**: its `derpos.conf` is read if it has one,
-  nothing is saved (settings, accounts, resolution), and the login stays closed ("nobody can log in"), so damaging
+  nothing is saved (settings, accounts), and the login stays closed ("nobody can log in"), so damaging
   the disk cannot turn the login off. Repair the volume on another machine (`derptool mkderpfs check`), or make it
   again.
 

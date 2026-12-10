@@ -45,14 +45,17 @@ fn candidate(v: &Volume) -> bool {
             || crate::derpfs::label(v).is_some_and(|l| l.eq_ignore_ascii_case(NAME)))
 }
 
-fn detect() -> State {
-    let Some(boot) = boot_partition() else { return State::Absent };
+fn detect() -> Option<State> {
+    let Some(boot) = boot_partition() else {
+        // the firmware named a boot partition that is not found yet (a USB disk still coming up): ask again later
+        return if crate::efi::BOOT_PART.lock().is_some() { None } else { Some(State::Absent) };
+    };
     let found: Vec<Volume> =
         part::scan().into_iter().filter(|v| v.disk == boot.disk && v.number != boot.number && candidate(v)).collect();
-    match found.as_slice() {
+    Some(match found.as_slice() {
         [] => State::Absent,
         [v] => match crate::derpfs::check(v) {
-            Ok(Some(c)) if c.label.eq_ignore_ascii_case(NAME) || v.gpt_name.is_some() => {
+            Ok(Some(c)) => {
                 let leaked = if c.leaked > 0 { format!(", {} blocks leaked", c.leaked) } else { String::new() };
                 State::Ready(v.clone(), format!("{} tree nodes, {} blocks in use{leaked}", c.nodes, c.blocks))
             }
@@ -60,16 +63,19 @@ fn detect() -> State {
             Err(e) => State::Damaged(id(v), e),
         },
         [first, ..] => State::Damaged(id(first), "more than one DSystem partition on the boot disk"),
-    }
+    })
 }
 
-/// The system volume, found and checked once (the check runs without a lock held).
+/// The system volume, found and checked once (the check runs without a lock held). While the boot partition the
+/// firmware named is not found yet, nothing is kept and the answer is `Absent` for now.
 pub fn state() -> State {
     if let Some(s) = STATE.lock().clone() {
         return s;
     }
-    let s = detect();
-    STATE.lock().get_or_insert(s).clone()
+    match detect() {
+        Some(s) => STATE.lock().get_or_insert(s).clone(),
+        None => State::Absent,
+    }
 }
 
 /// Is `v` the system volume in use?

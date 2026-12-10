@@ -33,6 +33,27 @@ pub fn boot_partition() -> Option<Volume> {
     part::scan().into_iter().find(|v| is_boot_partition(v, &boot))
 }
 
+static WRITING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// One writer of the system files at a time (two consoles, or the desktop and a console): each would mount the
+/// volume with its own cache and free space map. Held while a writer mounts, writes and syncs; dropped at the end.
+pub(crate) struct Writing;
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        WRITING.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Takes the writer's turn, or says that another write runs (no waiting across disk I/O).
+pub(crate) fn writing() -> Result<Writing, &'static str> {
+    use core::sync::atomic::Ordering;
+    match WRITING.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed) {
+        Ok(_) => Ok(Writing),
+        Err(_) => Err("another save is being written, try again"),
+    }
+}
+
 /// The volume with the settings file and how it was found: the system volume if there is one, else the boot
 /// partition. A damaged system volume leaves the boot partition read-only. Writing is refused while a console has
 /// the volume mounted (two drivers with two caches on one volume would destroy it).
@@ -124,7 +145,20 @@ pub fn read_boot_file(name: &str) -> Option<alloc::vec::Vec<u8>> {
 
 /// Writes a small file to the boot volume. The same conditions as for `save_boot_volume`.
 pub fn write_boot_file(name: &str, data: &[u8]) -> Result<(), &'static str> {
+    let _turn = writing()?;
     let (mut fs, _) = boot_volume(true)?;
+    fs.write_file(&format!("/{name}"), data)?;
+    fs.sync()
+}
+
+/// Writes a small file that the firmware stage reads (the stored resolution): it can only read the boot partition,
+/// so this goes there also when the system volume DSystem holds everything else.
+pub fn write_firmware_file(name: &str, data: &[u8]) -> Result<(), &'static str> {
+    if boot_partition().is_some_and(|v| crate::files::volume_in_use(&format!("d{}p{}", v.disk, v.number))) {
+        return Err("the boot partition is mounted (shell or explorer): unmount it first");
+    }
+    let _turn = writing()?;
+    let (mut fs, _) = esp_volume(true)?;
     fs.write_file(&format!("/{name}"), data)?;
     fs.sync()
 }
@@ -133,6 +167,7 @@ pub fn write_boot_file(name: &str, data: &[u8]) -> Result<(), &'static str> {
 /// that is there. Needs a writable volume and none mounted by the shell (two mounts of one volume would corrupt
 /// it): the caller checks that. Returns where it was written.
 pub fn save_boot_volume() -> Result<&'static str, &'static str> {
+    let _turn = writing()?;
     let (mut fs, how) = boot_volume(true)?;
     let path = format!("/{FILE_NAME}");
     let old = fs.read_file(&path).ok().filter(|d| d.len() <= store::MAX_BYTES);
