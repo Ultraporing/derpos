@@ -660,6 +660,7 @@ pub const GROUPS: &[Group] = &[
             "virtio-gpu: the desktop renders through it and changes to 1024x768 at run time",
             "virtio-gpu: text mode after the desktop keeps the new size",
             "virtio-gpu: starts without a firmware framebuffer (virtio-gpu-pci) and shows the desktop",
+            "virtio-gpu: Settings > Display sets another size at once",
             "virtio-gpu: without the device the firmware framebuffer is used and the mode stays",
         ],
         run: g_display_virtio,

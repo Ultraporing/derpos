@@ -37,11 +37,39 @@ pub fn g_display_virtio(r: &mut R) {
         "pci",
         None,
         &["--gpu", "virtio-gpu-pci"],
-        &["cmd:display", "type:gui", "wait:4", &format!("screen:desktop:1280x800:{DESKTOP}"), "key:ctrl-alt-q"],
+        &[
+            "cmd:display",
+            "type:gui trace",
+            "wait:4",
+            &format!("screen:desktop:1280x800:{DESKTOP}"),
+            // Settings > Display: two sizes smaller (1280x720, 1024x768), Set now
+            "key:meta_l",
+            "key:down",
+            "key:down",
+            "key:down",
+            "key:ret",
+            "expect:gui: settings opened",
+            "move:200,146",
+            "click",
+            "expect:gui: settings page: display",
+            "move:352,367",
+            "click",
+            "click",
+            "move:596,367",
+            "click",
+            "expect:gui: display mode 1024x768",
+            "wait:2",
+            &format!("screen:settings:1024x768:{DESKTOP}"),
+            "key:ctrl-alt-q",
+        ],
     );
     r.check(
         "virtio-gpu: starts without a firmware framebuffer (virtio-gpu-pci) and shows the desktop",
-        ok && out.contains("display: virtio-gpu 1280x800"),
+        out.contains("display: virtio-gpu 1280x800") && out.contains("screen desktop: 1280x800"),
+    );
+    r.check(
+        "virtio-gpu: Settings > Display sets another size at once",
+        ok && out.contains("gui: display mode 1024x768") && out.contains("screen settings: 1024x768"),
     );
     // no device: the firmware's framebuffer, and no mode change at run time
     let (ok, out) = r.gui(
