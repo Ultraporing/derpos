@@ -171,5 +171,9 @@ Raw reads in MB/s (random: IOPS), range over 2-3 runs; AHCI and USB unchanged, f
 | AHCI | 156-159 | 1427-1475 | 1388-1472 | 36453-37468 | 24720-24897 |
 | USB (xHCI) | 117-118 | 1176-1185 | 1162-1211 | 27449-28429 | 20452-20535 |
 
-Single 4 KiB requests cannot gain from queueing (the block interface waits for every request); raw random 4 KiB stays
-within the noise of QEMU TCG. More needs read-ahead or an asynchronous interface in the block layer and the cache.
+Single 4 KiB requests cannot gain from queueing (the block interface waits for every request). Raw random 4 KiB was
+2-6 % lower in these runs, but sequential 4 KiB takes the same path per command and rose, so the drop points to host
+and QEMU variance rather than the driver. More needs read-ahead or an asynchronous interface in the block layer and
+the cache. With commands capped at 4 KiB (a test build, so that every request becomes many commands in batches of 8)
+the data checks of `fs-nvme` pass and 64 KiB / 1 MiB reads reach 458 / 453 MB/s, half of the old single 64 KiB command:
+queueing helps, but fewer and larger commands help more.
