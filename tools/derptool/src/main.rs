@@ -21,6 +21,7 @@ mod ntpd;
 mod regress;
 mod serve;
 mod shotcheck;
+mod sparse;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,10 +51,11 @@ fn main() {
         Some("serve") => serve::run(&args[1..]),
         Some("ntpd") => ntpd::run(&args[1..]),
         Some("cvescan") => cvescan::run(&args[1..]),
+        Some("sparse") | Some("unsparse") => sparse::run(&args[0], &args[1..]),
         Some("drivers") => drivers::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|drivers> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers> [args]"
             );
             2
         }

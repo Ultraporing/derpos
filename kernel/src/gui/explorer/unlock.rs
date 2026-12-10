@@ -1,4 +1,4 @@
-//! Unlocking a LUKS volume from the explorer: a click on a locked volume (or "Unlock..." in its menu) asks for the
+//! Unlocking a LUKS or BitLocker volume from the explorer: a click on a locked volume (or "Unlock..." in its menu) asks for the
 //! passphrase in a small box. The passphrase lives only in a `Secret`, is shown as stars, never goes to the trace
 //! and is wiped right after the try. The check is `Files::unlock_volume`, the same as the shell's `unlock`
 //! (duress check after a refused passphrase). Then the decrypted view is mounted like any volume: read-only unless
@@ -88,7 +88,7 @@ impl Browser {
         let result = files.unlock_volume(&volume, &password);
         drop(password);
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 self.unlock = None;
                 trace::line(&format!("gui: explorer unlocked {volume}"));
                 self.places.forget();

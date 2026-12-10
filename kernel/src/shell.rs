@@ -52,6 +52,7 @@ fn selftest() {
     results
         .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
     results.push(("luks: hostile headers and luks2 json", crate::luks::selftest()));
+    results.push(("bitlocker: aes-ccm, recovery keys, sector ciphers, hostile metadata", crate::bitlocker::selftest()));
     results.push(("shell: tab completion table and words", complete::selftest()));
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
@@ -407,7 +408,7 @@ lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w; v: id, alias or name from lsblk), umount
 alias [<v> <name> | -d <name>]  names of your choice for volumes, kept by `settings save` (docs/volumes.md)
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
-unlock <v> [-w]  open a LUKS1 or LUKS2 volume (-w: mount it read-write), lock [<v>] forgets the keys
+unlock <v> [-w]  open a LUKS1, LUKS2 or BitLocker volume (password or 48-digit recovery password; -w: mount it read-write), lock [<v>] forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe); fsck <v> checks a whole DerpFS volume
 net       network card and address
 ping <name|a.b.c.d>  send echo requests

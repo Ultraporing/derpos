@@ -15,7 +15,8 @@ pub(crate) const K: [u32; 64] = [
 ];
 
 /// The same for the square roots of the first 8 primes.
-const H: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+pub(crate) const H: [u32; 8] =
+    [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
 
 pub(crate) fn compress_soft(state: &mut [u32; 8], block: &[u8; BLOCK]) {
     let mut w = [0 as u32; 64];

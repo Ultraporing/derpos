@@ -11,6 +11,7 @@ pub mod aes;
 pub mod argon2;
 pub mod bignum;
 pub mod blake2b;
+pub mod ccm;
 pub mod chacha20poly1305;
 mod compare;
 pub mod crc32;
