@@ -119,6 +119,11 @@ impl Keyboard {
         let _ = c.control(self.device, 0x21, 0x09, 0x0200, self.interface, &mut state);
     }
 
+    /// The tick of the next repeat of a held key: the device sends nothing while a key stays down.
+    pub fn next_repeat(&self) -> Option<u64> {
+        self.held.map(|h| h.2)
+    }
+
     pub fn poll(&mut self, c: &mut Controller, typed: &mut VecDeque<KeyEvent>) {
         if self.errors >= 3 {
             return;

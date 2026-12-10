@@ -104,7 +104,7 @@ pub fn status() -> Option<String> {
     ))
 }
 
-/// Sends one echo request and waits for the answer. Returns the time in ticks.
+/// Sends one echo request and waits for the answer. Returns the round trip time in microseconds.
 pub fn ping(destination: Ip, sequence: u16) -> Result<u64, &'static str> {
     let mut guard = NET.lock();
     let net = guard.as_mut().ok_or("no network card")?;
@@ -117,17 +117,21 @@ pub fn ping(destination: Ip, sequence: u16) -> Result<u64, &'static str> {
     echo.extend_from_slice(b"DerpOS ping data");
     let sum = checksum(&echo);
     echo[2..4].copy_from_slice(&sum.to_be_bytes());
-    let start = cpu::ticks();
     net.replies.clear();
+    let mut seen = arrivals();
+    let start = cpu::rdtsc();
     if !net.ipv4(mac, destination, 1, &echo) {
         return Err("could not send");
     }
-    while cpu::ticks() - start < 2 * cpu::TIMER_HZ {
+    let end = cpu::Deadline::after_ms(2000);
+    while !end.expired() {
         net.poll();
         if net.replies.iter().any(|r| r.0 == id && r.1 == sequence && r.2 == destination) {
-            return Ok(cpu::ticks() - start);
+            let elapsed = cpu::rdtsc().wrapping_sub(start) as u128;
+            return Ok((elapsed * 1_000_000 / u128::from(cpu::tsc_per_second().max(1))) as u64);
         }
-        task::sleep(1);
+        pause(seen);
+        seen = arrivals();
     }
     Err("timed out")
 }

@@ -49,6 +49,7 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
         with_conn(socket, |net, at| net.tcp_segment(at, 0x02, &[], &[2, 4, 0x05, 0xB4]))?; // SYN, maximum segment size 1460
         let end = cpu::Deadline::after_ms(1000);
         while !end.expired() {
+            let seen = arrivals();
             let state = with_conn(socket, |net, _| {
                 net.poll();
                 net.conns.iter().find(|c| c.id == id).map_or(0, |c| c.state)
@@ -60,7 +61,7 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
                 forget(id);
                 return Err("connection refused");
             }
-            task::sleep(1);
+            pause(seen);
         }
     }
     forget(id);
@@ -82,6 +83,7 @@ pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
             with_conn(socket, |net, at| net.tcp_segment(at, 0x18, chunk, &[]))?; // push, ack
             let end = cpu::Deadline::after_ms(500);
             while !end.expired() {
+                let seen = arrivals();
                 let state = with_conn(socket, |net, _| {
                     net.poll();
                     let c = net.conns.iter().find(|c| c.id == socket.0);
@@ -96,7 +98,7 @@ pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
                     }
                     _ => return Err("connection lost"),
                 }
-                task::sleep(1);
+                pause(seen);
             }
             if acknowledged {
                 break;
@@ -115,6 +117,7 @@ pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
 pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static str> {
     let end = cpu::Deadline::after_ms(ms);
     loop {
+        let seen = arrivals();
         let got = with_conn(socket, |net, _| {
             net.poll();
             let c = net.conns.iter_mut().find(|c| c.id == socket.0)?;
@@ -132,7 +135,7 @@ pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static 
         if end.expired() {
             return Err("timed out");
         }
-        task::sleep(1);
+        pause(seen);
     }
 }
 
@@ -150,6 +153,7 @@ pub fn tcp_close(socket: Socket) {
     if let Ok(Some(target)) = open {
         let end = cpu::Deadline::after_ms(1000);
         while !end.expired() {
+            let seen = arrivals();
             let waiting = with_conn(socket, |net, _| {
                 net.poll();
                 net.conns.iter().any(|c| c.id == socket.0 && c.state == 2 && c.una != target)
@@ -157,7 +161,7 @@ pub fn tcp_close(socket: Socket) {
             if waiting != Ok(true) {
                 break;
             }
-            task::sleep(1);
+            pause(seen);
         }
     }
     forget(socket.0);

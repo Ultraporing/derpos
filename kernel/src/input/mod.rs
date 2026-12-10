@@ -25,19 +25,37 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static MOUSE_WANTED: AtomicBool = AtomicBool::new(false);
 static POLLING: AtomicBool = AtomicBool::new(false);
+/// A device that is there has no interrupt: the input thread looks at every tick.
+static TICK_POLL: AtomicBool = AtomicBool::new(false);
+/// A device interrupt came since the input thread last started to look.
+static KICKED: AtomicBool = AtomicBool::new(false);
+/// The longest the input thread sleeps when every device has an interrupt: a lost one costs at most this.
+const FALLBACK_TICKS: u64 = crate::cpu::TIMER_HZ / 4;
+
+/// Called by device interrupt handlers: there is input to read.
+pub fn kick() -> crate::irq::Claim {
+    KICKED.store(true, Ordering::Release);
+    crate::task::wake(crate::task::INPUT_KEY);
+    crate::irq::Claim::Woke
+}
 
 /// Keyboard, mouse and serial port tell the input thread that they have something; without an IOAPIC the tick does.
+/// Each handler first asks its device whether it has a byte (the status port only, nothing is read away).
 fn route_interrupts() {
-    let wake: crate::irq::Handler = |_| {
-        crate::task::wake(crate::task::INPUT_KEY);
-        true
-    };
+    use crate::irq::{Claim, Handler, route_isa};
+    let ps2: Handler = |_| if crate::cpu::inb(0x64) & 1 != 0 { kick() } else { Claim::NotMine };
+    let serial: Handler = |_| if crate::cpu::inb(0x3FD) & 1 != 0 { kick() } else { Claim::NotMine };
     if crate::keyboard::enable_interrupts() {
-        crate::irq::route_isa(1, wake, 0);
-        crate::irq::route_isa(12, wake, 0);
+        let keyboard = route_isa(1, "ps2 keyboard", ps2, 0).is_some();
+        let mouse = route_isa(12, "ps2 mouse", ps2, 0).is_some();
+        if !keyboard || !mouse {
+            TICK_POLL.store(true, Ordering::Relaxed);
+        }
     }
-    if crate::irq::route_isa(4, wake, 0).is_some() {
+    if route_isa(4, "com1", serial, 0).is_some() {
         crate::serial::enable_interrupt();
+    } else {
+        TICK_POLL.store(true, Ordering::Relaxed);
     }
 }
 
@@ -55,11 +73,17 @@ pub fn exclusive<R>(job: impl FnOnce() -> R) -> R {
 pub fn init() {
     builtin::register_all();
     route_interrupts();
-    // parked until a device interrupt wakes it; the tick covers a lost one and devices without
+    // parked until a device interrupt wakes it; a slow look covers a lost one, the tick devices without
     crate::task::spawn(|| {
         loop {
-            poll();
-            crate::task::wait(crate::task::INPUT_KEY, 1);
+            KICKED.store(false, Ordering::Release);
+            let due = poll();
+            let ticks = if TICK_POLL.load(Ordering::Relaxed) {
+                1
+            } else {
+                due.saturating_sub(crate::cpu::ticks()).clamp(1, FALLBACK_TICKS)
+            };
+            crate::irq::sleep_unless(crate::task::INPUT_KEY, ticks, || KICKED.load(Ordering::Acquire));
         }
     });
 }
@@ -97,16 +121,18 @@ pub fn wanted_mouse(wanted: bool) {
 }
 
 /// Reads what the devices have received and submits it. One reader at a time, so that events keep their order; a
-/// second caller returns at once and finds them in its queue a moment later.
-pub fn poll() {
+/// second caller returns at once and finds them in its queue a moment later. Returns the tick by which the devices
+/// want another look even without an interrupt.
+pub fn poll() -> u64 {
     if POLLING.swap(true, Ordering::Acquire) {
-        return;
+        return crate::cpu::ticks() + 1;
     }
     crate::keyboard::poll();
-    crate::usb::poll_input();
+    let due = crate::usb::poll_input();
     crate::block::poll_media();
     crate::serial::poll();
     POLLING.store(false, Ordering::Release);
+    due
 }
 
 /// The next event of `target`; looks at the hardware only when the queue is empty.

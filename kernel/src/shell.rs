@@ -338,9 +338,9 @@ fn ping(args: &str) {
     let mut answered = 0;
     for sequence in 1..=4 {
         match net::ping(ip, sequence) {
-            Ok(ticks) => {
+            Ok(us) => {
                 answered += 1;
-                println!("reply from {}: seq={sequence} time={} ms", net::ip_text(ip), ticks * 1000 / cpu::TIMER_HZ);
+                println!("reply from {}: seq={sequence} time={}.{:03} ms", net::ip_text(ip), us / 1000, us % 1000);
             }
             Err(e) => println!("seq={sequence}: {e}"),
         }

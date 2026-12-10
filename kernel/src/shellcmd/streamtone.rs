@@ -1,6 +1,6 @@
 //! `streamtone [hertz] [milliseconds]`: plays a tone through the continuous audio stream (a test of `hda::stream_*`).
 
-use crate::{hda, println, script, task};
+use crate::{hda, println, script};
 
 pub fn streamtone(args: &str) {
     let mut numbers = args.split_whitespace().map(|w| w.parse::<u32>());
@@ -26,12 +26,12 @@ pub fn streamtone(args: &str) {
     while at < samples.len() && !deadline.expired() {
         let taken = hda::stream_push(&samples[at..]);
         at += taken * 2;
-        task::sleep(2);
+        hda::stream_wait(2);
     }
     // let the last frames play; pushing nothing still clears what has been played
     for _ in 0..4 {
         hda::stream_push(&[]);
-        task::sleep(2);
+        hda::stream_wait(2);
     }
     hda::stream_stop();
 }

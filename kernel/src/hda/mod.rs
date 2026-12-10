@@ -1,12 +1,14 @@
 //! Sound: an Intel High Definition Audio controller and its codec, playing 16-bit
-//! stereo at 48 kHz (other rates are converted). Polled, no interrupts. The codec's
+//! stereo at 48 kHz (other rates are converted). Played buffers raise an MSI message
+//! (`interrupt`), so the players sleep until then; without MSI they look every tick. The codec's
 //! widgets are walked to find an output pin and the converter behind it; every
 //! output pin that is connected gets switched on.
 
+mod interrupt;
 mod stream;
 mod wav;
 
-pub use stream::{stream_drain, stream_push, stream_room, stream_start, stream_stop};
+pub use stream::{stream_drain, stream_push, stream_room, stream_start, stream_stop, stream_wait};
 pub use wav::{parse_wav, tone};
 
 use crate::dma::Dma;
@@ -280,17 +282,11 @@ impl Hda {
         self.w32(sd + SD_BDLPL, list.addr() as u32);
         self.w32(sd + SD_BDLPU, (list.addr() >> 32) as u32);
         self.verb16(self.dac, 0x2, 0x0011);
-        self.w8(sd + SD_CTL, 2); // run
+        let seen = interrupt::completions();
+        self.w8(sd + SD_CTL, 2 | (interrupt::on() as u8) << 2); // run, interrupt on completion
         let milliseconds = (total as u64) / (48 * 4) + 500;
-        let end = cpu::Deadline::after_ms(milliseconds);
-        let mut done = false;
-        while !end.expired() {
-            if self.r8(sd + SD_STS) & 4 != 0 {
-                done = true;
-                break;
-            }
-            task::sleep(1);
-        }
+        // the last entry completes: the handler counts it (and clears the flag), or the flag is seen here
+        let done = interrupt::wait_until(seen, milliseconds, || self.r8(sd + SD_STS) & 4 != 0);
         self.w8(sd + SD_CTL, 0);
         self.w8(sd + SD_STS, 0x1C);
         if done { Ok(()) } else { Err("the sound did not finish (no output?)") }
@@ -312,6 +308,8 @@ pub fn init() {
         f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
         match Hda::start(base) {
             Some(hda) => {
+                let index = (hda.output_stream - 0x80) / 0x20;
+                interrupt::enable(f, base, hda.output_stream, index);
                 *HDA.lock() = Some(hda);
                 return;
             }
@@ -345,4 +343,3 @@ pub fn play(samples: &[i16], rate: u32) -> Result<(), &'static str> {
     }
     hda.play(&converted)
 }
-

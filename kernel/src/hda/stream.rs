@@ -2,8 +2,9 @@
 
 use super::*;
 
-const RING_ENTRIES: usize = 4;
-const RING_CHUNK: usize = 16 << 10;
+/// Sixteen entries of 4 KiB (21 ms each): a completion interrupt every 21 ms paces the writer, well inside `AHEAD`.
+const RING_ENTRIES: usize = 16;
+const RING_CHUNK: usize = 4 << 10;
 /// How far ahead of the playing position the writer may fill the ring: about 80 ms at 48 kHz stereo 16 bit.
 const AHEAD: u64 = 48 * 4 * 80;
 
@@ -21,7 +22,7 @@ impl Hda {
             list.write32(i * 16, address as u32);
             list.write32(i * 16 + 4, (address >> 32) as u32);
             list.write32(i * 16 + 8, RING_CHUNK as u32);
-            list.write32(i * 16 + 12, 0);
+            list.write32(i * 16 + 12, 1); // interrupt on completion
         }
         let sd = self.output_stream;
         self.w8(sd + SD_CTL, 0);
@@ -41,7 +42,7 @@ impl Hda {
         self.w32(sd + SD_BDLPL, list.addr() as u32);
         self.w32(sd + SD_BDLPU, (list.addr() >> 32) as u32);
         self.verb16(self.dac, 0x2, 0x0011);
-        self.w8(sd + SD_CTL, 2);
+        self.w8(sd + SD_CTL, 2 | (interrupt::on() as u8) << 2); // run, interrupt on completion
         self.ring = Some(Ring { data, bytes, played: 0, last: 0, written: 0, cleared: 0, _list: list });
         Ok(())
     }
@@ -120,6 +121,7 @@ pub fn stream_room() -> usize {
 pub fn stream_drain() {
     let end = cpu::Deadline::after_ms(300);
     while !end.expired() {
+        let seen = interrupt::completions();
         let done = {
             let mut guard = HDA.lock();
             match guard.as_mut() {
@@ -133,8 +135,14 @@ pub fn stream_drain() {
         if done {
             break;
         }
-        task::sleep(1);
+        interrupt::wait(seen, 1);
     }
+}
+
+/// Waits until the stream has played another buffer (about 21 ms), at most `ticks` timer ticks: then there is room
+/// for `stream_push` again. Without the interrupt it sleeps the whole time.
+pub fn stream_wait(ticks: u64) {
+    interrupt::wait(interrupt::completions(), ticks);
 }
 
 pub fn stream_stop() {

@@ -134,12 +134,18 @@ impl Function {
 
     /// Routes the device's interrupt to `handler` through MSI-X or MSI (one message, vector 0 of the device) and
     /// turns the pin interrupt off. Returns the vector, or None if the device cannot send messages.
-    pub fn message_interrupt(self, handler: crate::irq::Handler, data: u64) -> Option<u32> {
-        self.message_interrupt_at(0, handler, data)
+    pub fn message_interrupt(self, name: &'static str, handler: crate::irq::Handler, data: u64) -> Option<u32> {
+        self.message_interrupt_at(0, name, handler, data)
     }
 
     /// The same for message `index` of the device; every index above 0 needs an MSI-X table that has it.
-    pub fn message_interrupt_at(self, index: u32, handler: crate::irq::Handler, data: u64) -> Option<u32> {
+    pub fn message_interrupt_at(
+        self,
+        index: u32,
+        name: &'static str,
+        handler: crate::irq::Handler,
+        data: u64,
+    ) -> Option<u32> {
         let destination = crate::cpu::message_destination()?;
         let address = 0xFEE0_0000 | destination << 12;
         let msix = self.capability(0x11);
@@ -151,7 +157,7 @@ impl Function {
         if msix.is_none() && msi.is_none() {
             return None;
         }
-        let vector = crate::irq::register(handler, data)?;
+        let vector = crate::irq::register(name, handler, data)?;
         if let Some(cap) = msix {
             // the table lies in a memory BAR
             let table = self.read(cap + 4);

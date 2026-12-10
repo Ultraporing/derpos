@@ -22,6 +22,7 @@ impl Net {
     ) -> Option<(Ip, Vec<u8>)> {
         let end = cpu::Deadline::after_ms(ms);
         loop {
+            let seen = arrivals();
             self.poll();
             if let Some(at) = self.udp.iter().position(|d| d.0 == port && wanted(&d.1, &d.3)) {
                 let datagram = self.udp.remove(at);
@@ -30,7 +31,7 @@ impl Net {
             if end.expired() {
                 return None;
             }
-            task::sleep(1);
+            pause(seen);
         }
     }
 
@@ -83,9 +84,13 @@ impl Net {
             if let Some(entry) = self.arp.iter().find(|e| e.0 == hop) {
                 return Some(entry.1);
             }
+            let mut seen = arrivals();
             self.arp_packet(1, [0; 6], hop, BROADCAST);
-            for _ in 0..40 {
-                task::sleep(1);
+            // about 400 ms; an answer ends the wait at once
+            let end = cpu::Deadline::after_ms(400);
+            while !end.expired() {
+                pause(seen);
+                seen = arrivals();
                 self.poll();
                 if self.arp.iter().any(|e| e.0 == hop) {
                     break;

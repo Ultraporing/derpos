@@ -1,6 +1,7 @@
 //! Virtio devices on PCI, through the modern interface (also found on "transitional" devices): finding the
-//! configuration structures, the start-up handshake and split virtqueues. Polled. The network card (`net`) and the
-//! display (`gpu`) build on it.
+//! configuration structures, the start-up handshake and split virtqueues. A queue can signal through an MSI-X entry
+//! (the network card's receive queue does); the display's control queue is polled, its answers come within
+//! microseconds. The network card (`net`) and the display (`gpu`) build on it.
 
 pub mod gpu;
 pub mod net;
@@ -15,6 +16,9 @@ const STATUS_ACK: u8 = 1;
 const STATUS_DRIVER: u8 = 2;
 const STATUS_DRIVER_OK: u8 = 4;
 const STATUS_FEATURES_OK: u8 = 8;
+
+/// "No MSI-X entry" for a queue or the configuration.
+pub const NO_VECTOR: u16 = 0xFFFF;
 
 /// Descriptor flags.
 const NEXT: u16 = 1;
@@ -143,6 +147,11 @@ impl Transport {
         }
     }
 
+    /// Configuration changes raise no interrupt (msix_config); only queues do, where they were given an entry.
+    pub fn no_config_vector(&self) {
+        unsafe { write16(self.common + 16, NO_VECTOR) }
+    }
+
     /// The queues are set up: the device may work.
     pub fn ready(&self) {
         unsafe { write8(self.common + 20, STATUS_ACK | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK) }
@@ -166,9 +175,23 @@ pub struct Queue {
 impl Queue {
     /// Queue `index` with `size` entries (a power of two), fewer if the device offers fewer.
     pub fn new(t: &Transport, index: u16, size: usize, buffer_size: usize) -> Option<Queue> {
+        Queue::with_vector(t, index, size, buffer_size, NO_VECTOR).map(|q| q.0)
+    }
+
+    /// The same, and the queue signals used buffers through entry `vector` of the device's MSI-X table (which the
+    /// caller has enabled). The second value is false if the device refused the entry: the queue is then polled.
+    pub fn with_vector(
+        t: &Transport,
+        index: u16,
+        size: usize,
+        buffer_size: usize,
+        vector: u16,
+    ) -> Option<(Queue, bool)> {
         let common = t.common;
         unsafe {
             write16(common + 22, index); // queue_select
+            write16(common + 26, vector); // queue_msix_vector, before the queue is enabled
+            let signals = vector != NO_VECTOR && read16(common + 26) == vector;
             let offered = read16(common + 24) as usize;
             if offered == 0 {
                 return None;
@@ -193,8 +216,13 @@ impl Queue {
             write64(common + 40, queue.available.addr());
             write64(common + 48, queue.used.addr());
             write16(common + 28, 1); // queue_enable
-            Some(queue)
+            Some((queue, signals))
         }
+    }
+
+    /// Where the device's used ring lies: its index (offset 2) grows with every buffer the device hands back.
+    pub fn used_ring(&self) -> usize {
+        self.used.addr() as usize
     }
 
     pub fn buffer(&self, slot: usize) -> *mut u8 {
