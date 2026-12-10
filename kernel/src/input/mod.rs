@@ -8,6 +8,7 @@
 //! and counted.
 
 mod builtin;
+pub mod codes;
 pub mod encode;
 mod event;
 pub mod hook;
@@ -17,7 +18,7 @@ pub mod script;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
-pub use target::{Target, close, focus, open, queues, set_focus};
+pub use target::{Target, close, focus, open, queues, set_focus, want_pointer};
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -67,8 +68,12 @@ pub fn init() {
 pub fn submit(event: Event) {
     let target = match event {
         Event::Key(_) => focus(),
-        Event::Mouse(_) if !MOUSE_WANTED.load(Ordering::Relaxed) => return,
-        Event::Mouse(_) => Target::DESKTOP,
+        Event::Mouse(_) if MOUSE_WANTED.load(Ordering::Relaxed) => Target::DESKTOP,
+        // a program that reads the pointer itself gets it only while it has the focus
+        Event::Mouse(_) => match target::pointer() {
+            Some(program) if program == focus() => program,
+            _ => return,
+        },
     };
     if hook::run(&event) {
         if target::deliver(target, event) {

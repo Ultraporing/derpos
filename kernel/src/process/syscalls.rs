@@ -60,7 +60,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
         72 => match b {
             0 | 1030 => process.duplicate(a, None),
             1 | 3 => 0,
-            2 | 4 => 0,
+            2 => 0,
+            4 => process.set_status_flags(a, c),
             _ => EINVAL,
         },
         5 => process.fstat(a, b),
@@ -81,21 +82,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
         217 => process.getdents(a, b, c),
         19 => process.vectored(false, a, b, c),
         20 => process.vectored(true, a, b, c),
-        // poll: standard descriptors and open files are ready
-        7 if b <= 16 && process.accessible(a, b * 8, true) => {
-            let mut ready = 0;
-            for i in 0..b {
-                let entry = (a + i * 8) as *mut u8;
-                let (descriptor, events) =
-                    unsafe { ((entry as *const i32).read_unaligned(), (entry.add(4) as *const i16).read_unaligned()) };
-                let valid =
-                    (0..=2).contains(&descriptor) || (descriptor >= 3 && process.file(descriptor as u64).is_some());
-                let revents: i16 = if valid { events & 5 } else { 0x20 };
-                unsafe { (entry.add(6) as *mut i16).write_unaligned(revents) }
-                ready += (revents != 0) as i64;
-            }
-            ready
-        }
+        // poll: event devices are ready when an event waits; terminals, pipes and files always are (evdev.rs)
+        7 if b <= 16 => process.poll(a, b, c as i32),
         12 => process.set_brk(a),
         // mprotect and munmap are accepted and ignored: pages stay as they are
         10 => process.protect(a, b, c),
