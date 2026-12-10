@@ -109,7 +109,7 @@ impl Files {
             }
             println!("d{n}  {} MiB", d.sector_count() * d.sector_size() as u64 >> 20);
             for (v, ident) in self.volumes.iter().zip(&idents).filter(|(v, _)| v.disk == n) {
-                let mut name = ident.display(&aliases);
+                let mut name = Some(ident.display(&aliases)).filter(|n| *n != ident.id).unwrap_or_default();
                 if ident.alias(&aliases).is_some() {
                     name += &format!(" (alias of {})", ident.base_name());
                 }
