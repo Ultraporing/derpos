@@ -45,10 +45,18 @@ pub fn g_fs_nvme(r: &mut R) {
     fat_basic_checks(r, "nvme", &o, &disk);
 }
 
+/// The stick shares its controller with a keyboard: a Shift press (no character) must come as the controller's
+/// input interrupt, the stick's transfers as its transfer interrupt.
 pub fn g_fs_usb(r: &mut R) {
     let disk = r.new_disk("usb.img");
-    let o = r.boot(r.attach("usb", &base(&disk)), fat_basic_steps(0));
+    let mut extra = r.attach("usb", &base(&disk));
+    extra.extend(sv!["-device", "usb-kbd,bus=x.0"]);
+    let mut steps = fat_basic_steps(0);
+    steps.extend([Step::M("sendkey shift".into()), Step::W(0.5), Step::C("irq".into())]);
+    let o = r.boot(extra, steps);
     fat_basic_checks(r, "usb", &o, &disk);
+    r.check("usb: transfer interrupts arrive", named_count(&o[12], "xhci") > 10);
+    r.check("usb: a key press raises the input interrupt", named_count(&o[13], "xhci input") > 0);
 }
 
 /// Everything that runs on a stick on the AHCI controller shares one boot, each test with a disk of its own (the

@@ -28,10 +28,7 @@ pub fn streamtone(args: &str) {
         at += taken * 2;
         hda::stream_wait(2);
     }
-    // let the last frames play; pushing nothing still clears what has been played
-    for _ in 0..4 {
-        hda::stream_push(&[]);
-        hda::stream_wait(2);
-    }
+    // let the last frames play (this also clears what has been played)
+    hda::stream_drain();
     hda::stream_stop();
 }

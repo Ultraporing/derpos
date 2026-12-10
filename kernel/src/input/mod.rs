@@ -104,6 +104,9 @@ pub fn submit(event: Event) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
         crate::task::wake(crate::task::DESKTOP_KEY);
+        if target == Target::CONSOLE {
+            crate::process::wake_background(); // the idle shell
+        }
     }
 }
 
@@ -112,6 +115,9 @@ pub fn send_char(target: Target, c: char) {
     let key = KeyEvent { source: Source::Serial, code: 0, key: c, pressed: true, repeat: false, mods: Mods::NONE };
     if target::deliver(target, Event::Key(key)) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
+    if target == Target::CONSOLE {
+        crate::process::wake_background();
     }
 }
 

@@ -12,13 +12,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+/// Console input and background programs' requests wake the idle shell; a lost wake-up costs at most this long.
+const IDLE_TICKS: u64 = cpu::TIMER_HZ / 4;
+
 fn read_char(files: &mut Files) -> char {
     loop {
+        let seen = process::background_events();
         if let Some(c) = input::script::next().or_else(|| input::next_char(input::Target::CONSOLE)) {
             return c;
         }
         serve_background(files);
-        task::wait(process::background_key(), 1);
+        crate::irq::sleep_unless(process::background_key(), IDLE_TICKS, || process::background_events() != seen);
     }
 }
 

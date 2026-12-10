@@ -459,7 +459,12 @@ pub const GROUPS: &[Group] = &[
         needs: 0,
         heavy: false,
         weight: 8,
-        checks: &["usb: FAT32 write and re-read", "usb: FAT32 structure"],
+        checks: &[
+            "usb: FAT32 write and re-read",
+            "usb: FAT32 structure",
+            "usb: transfer interrupts arrive",
+            "usb: a key press raises the input interrupt",
+        ],
         run: g_fs_usb,
     },
     Group {
@@ -520,6 +525,7 @@ pub const GROUPS: &[Group] = &[
         checks: &[
             "sound card found",
             "beep: 1000 Hz for 0.3 s (N Hz, N s)",
+            "sound: played buffers raise the completion interrupt",
             "audio stream: 1000 Hz for 0.4 s through the ring buffer (N Hz, N s)",
             "bad beep arguments are reported",
             "play: WAV file (22.05 kHz mono) at 800 Hz for 0.4 s (N Hz, N s)",
@@ -575,7 +581,11 @@ pub const GROUPS: &[Group] = &[
         needs: WEB,
         heavy: false,
         weight: 14,
-        checks: &["virtio-net: found, address by DHCP", "virtio-net: ping and a 60 KB page over TCP"],
+        checks: &[
+            "virtio-net: received frames raise the interrupt",
+            "virtio-net: found, address by DHCP",
+            "virtio-net: ping and a 60 KB page over TCP",
+        ],
         run: g_net_virtio,
     },
     Group {
