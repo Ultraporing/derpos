@@ -150,6 +150,9 @@ impl Process {
     /// ioctl on the terminal: termios and the number of bytes waiting. Only the standard input of a program
     /// that has not redirected it is a terminal.
     pub(super) fn ioctl(&mut self, descriptor: u64, request: u64, argument: u64) -> i64 {
+        if let Some((which, _)) = self.device(descriptor) {
+            return self.device_ioctl(which, request, argument);
+        }
         if descriptor != 0 || self.stdio[0].is_some() {
             return ENOTTY;
         }
@@ -190,8 +193,10 @@ impl Process {
     }
 
     /// SetConsoleMode for the standard input of a Windows program: ENABLE_PROCESSED_INPUT (1) is Ctrl+C
-    /// as an interrupt, ENABLE_LINE_INPUT (2) cooked mode, ENABLE_ECHO_INPUT (4) echo.
+    /// as an interrupt, ENABLE_LINE_INPUT (2) cooked mode, ENABLE_ECHO_INPUT (4) echo, ENABLE_MOUSE_INPUT
+    /// (0x10) mouse records besides the key records (ENABLE_WINDOW_INPUT is accepted: the size never changes).
     pub(super) fn set_console_mode(&mut self, mode: u32) {
+        self.shared.events.console_mouse(mode & 0x10 != 0);
         let lflag = (mode & 1 != 0) as u32 * ISIG | (mode & 2 != 0) as u32 * ICANON | (mode & 4 != 0) as u32 * ECHO;
         self.shared.tty_off.store(off_from_lflag(lflag), Ordering::Release);
         self.shared.tty_nowait.store(false, Ordering::Release);

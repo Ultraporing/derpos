@@ -11,6 +11,8 @@
 //! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
 //! program's private page tables map its pages there in place of the identity map.
 
+mod evdev;
+mod events;
 mod family;
 mod files;
 mod io;
@@ -143,6 +145,7 @@ impl Drop for PipeEnd {
 #[derive(Clone)]
 struct OpenFile {
     pipe: Option<PipeEnd>,
+    device: Option<evdev::Device>, // an event device (evdev.rs)
     path: String,
     data: Vec<u8>,
     at: usize,
@@ -201,6 +204,7 @@ struct Shared {
     asking: AtomicBool,                // one request at a time, from any process
     family: Lock<Vec<Child>>,          // everything started with fork
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
+    events: Arc<events::Events>,       // press and release events for event devices and console records
 }
 
 /// What belongs to one process (the first and the ones made by fork).

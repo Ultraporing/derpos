@@ -24,7 +24,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | Device interrupts | MSI/MSI-X: NVMe and AHCI done; USB, virtio, PS/2, serial, HDA still polled, no IOAPIC |
-| PS/2 and USB keyboard and mouse | done, as events with hooks and per-target queues (docs/input.md); hubs and hot plug on root ports done; later: evdev style event device for programs, Windows console input records |
+| PS/2 and USB keyboard and mouse | done, as events with hooks and per-target queues (docs/input.md); hubs and hot plug on root ports done; event devices for Linux programs and Windows console input records done (#25) |
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |

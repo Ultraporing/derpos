@@ -1,0 +1,159 @@
+//! Key codes for programs: the physical key of an event as a PS/2 set 1 make code (0x100 added for the 0xE0
+//! keys), and from it the Linux `KEY_*` code (evdev) and the Windows virtual key and scan code (console input
+//! records). A key from a serial terminal has no code; the US layout gives one for its character.
+
+use super::event::{KeyEvent, Source};
+use crate::text;
+
+/// Set 1 make codes of the HID usages 0x04 (A) to 0x65 (Application), 0 where there is none.
+const USB_TO_SET1: [u8; 0x62] = [
+    0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, // a..p
+    0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C, // q..z
+    0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, // 1..0
+    0x1C, 0x01, 0x0E, 0x0F, 0x39, 0x0C, 0x0D, 0x1A, 0x1B, 0x2B, 0x2B, 0x27, 0x28, 0x29, 0x33, 0x34, 0x35, 0x3A, 0x3B,
+    0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x57, 0x58, // F1..F12
+    0x00, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // print .. up: extended, below
+    0x45, 0x00, 0x37, 0x4A, 0x4E, 0x00, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49, 0x52, 0x53, 0x56, 0x00,
+];
+
+/// The physical key as a set 1 code, or 0 if it is not known.
+pub fn set1(key: &KeyEvent) -> u16 {
+    match key.source {
+        Source::Ps2 => key.code,
+        Source::Usb => usb_set1(key.code),
+        Source::Serial => char_set1(key.key).0,
+    }
+}
+
+fn usb_set1(usage: u16) -> u16 {
+    match usage {
+        0x46 => 0x137,
+        0x49 => 0x152,
+        0x4A => 0x147,
+        0x4B => 0x149,
+        0x4C => 0x153,
+        0x4D => 0x14F,
+        0x4E => 0x151,
+        0x4F => 0x14D,
+        0x50 => 0x14B,
+        0x51 => 0x150,
+        0x52 => 0x148,
+        0x54 => 0x135,
+        0x58 => 0x11C,
+        0x65 => 0x15D,
+        0xE0 => 0x1D,
+        0xE1 => 0x2A,
+        0xE2 => 0x38,
+        0xE3 => 0x15B,
+        0xE4 => 0x11D,
+        0xE5 => 0x36,
+        0xE6 => 0x138,
+        0xE7 => 0x15C,
+        0x04..=0x65 => USB_TO_SET1[(usage - 4) as usize] as u16,
+        _ => 0,
+    }
+}
+
+/// The set 1 code a US keyboard types `c` with, and whether Shift is needed for it.
+pub fn char_set1(c: char) -> (u16, bool) {
+    const ROWS: [(&str, &str, u16); 4] = [
+        ("1234567890-=", "!@#$%^&*()_+", 0x02),
+        ("qwertyuiop[]", "QWERTYUIOP{}", 0x10),
+        ("asdfghjkl;'`", "ASDFGHJKL:\"~", 0x1E),
+        ("zxcvbnm,./", "ZXCVBNM<>?", 0x2C),
+    ];
+    for (plain, shifted, first) in ROWS {
+        if let Some(i) = plain.chars().position(|x| x == c) {
+            return (first + i as u16, false);
+        }
+        if let Some(i) = shifted.chars().position(|x| x == c) {
+            return (first + i as u16, true);
+        }
+    }
+    let code = match c {
+        '\\' => 0x2B,
+        '|' => return (0x2B, true),
+        ' ' => 0x39,
+        '\r' | '\n' => 0x1C,
+        '\x1b' => 0x01,
+        '\x08' | '\x7f' => 0x0E,
+        '\t' => 0x0F,
+        // Ctrl with a letter
+        '\x01'..='\x1a' => return char_set1((b'a' + c as u8 - 1) as char),
+        text::UP => 0x148,
+        text::DOWN => 0x150,
+        text::LEFT => 0x14B,
+        text::RIGHT => 0x14D,
+        text::HOME => 0x147,
+        text::END => 0x14F,
+        text::INSERT => 0x152,
+        text::DELETE => 0x153,
+        text::PAGE_UP => 0x149,
+        text::PAGE_DOWN => 0x151,
+        _ => 0,
+    };
+    (code, false)
+}
+
+/// The Linux `KEY_*` code of a set 1 code: the same number for the keys without prefix.
+pub fn linux(set1: u16) -> u16 {
+    match set1 {
+        0x01..=0x58 => set1,
+        0x11C => 96,  // KEY_KPENTER
+        0x11D => 97,  // KEY_RIGHTCTRL
+        0x135 => 98,  // KEY_KPSLASH
+        0x137 => 99,  // KEY_SYSRQ
+        0x138 => 100, // KEY_RIGHTALT
+        0x147 => 102, // KEY_HOME
+        0x148 => 103, // KEY_UP
+        0x149 => 104, // KEY_PAGEUP
+        0x14B => 105, // KEY_LEFT
+        0x14D => 106, // KEY_RIGHT
+        0x14F => 107, // KEY_END
+        0x150 => 108, // KEY_DOWN
+        0x151 => 109, // KEY_PAGEDOWN
+        0x152 => 110, // KEY_INSERT
+        0x153 => 111, // KEY_DELETE
+        0x15B => 125, // KEY_LEFTMETA
+        0x15C => 126, // KEY_RIGHTMETA
+        0x15D => 127, // KEY_COMPOSE
+        _ => 0,
+    }
+}
+
+/// Windows virtual key codes of the set 1 codes 0x00 to 0x58.
+const VK: [u8; 0x59] = [
+    0x00, 0x1B, b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'0', 0xBD, 0xBB, 0x08, 0x09, // .. Tab
+    b'Q', b'W', b'E', b'R', b'T', b'Y', b'U', b'I', b'O', b'P', 0xDB, 0xDD, 0x0D, 0x11, // .. Ctrl
+    b'A', b'S', b'D', b'F', b'G', b'H', b'J', b'K', b'L', 0xBA, 0xDE, 0xC0, 0x10, 0xDC, // .. backslash
+    b'Z', b'X', b'C', b'V', b'B', b'N', b'M', 0xBC, 0xBE, 0xBF, 0x10, 0x6A, 0x12, 0x20, 0x14, // .. CapsLock
+    0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x90, 0x91, // F1..F10, NumLock, ScrollLock
+    0x67, 0x68, 0x69, 0x6D, 0x64, 0x65, 0x66, 0x6B, 0x61, 0x62, 0x63, 0x60, 0x6E, // keypad
+    0x00, 0x00, 0xE2, 0x7A, 0x7B,
+];
+
+/// The Windows virtual key code of a set 1 code.
+pub fn virtual_key(set1: u16) -> u8 {
+    match set1 {
+        0x00..=0x58 => VK[set1 as usize],
+        0x11C => 0x0D,
+        0x11D => 0x11,
+        0x135 => 0x6F,
+        0x137 => 0x2C,
+        0x138 => 0x12,
+        0x147 => 0x24,
+        0x148 => 0x26,
+        0x149 => 0x21,
+        0x14B => 0x25,
+        0x14D => 0x27,
+        0x14F => 0x23,
+        0x150 => 0x28,
+        0x151 => 0x22,
+        0x152 => 0x2D,
+        0x153 => 0x2E,
+        0x15B => 0x5B,
+        0x15C => 0x5C,
+        0x15D => 0x5D,
+        _ => 0,
+    }
+}

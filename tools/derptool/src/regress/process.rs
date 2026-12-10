@@ -114,6 +114,25 @@ fn input_steps() -> Vec<Step> {
         Step::N(vec![3]),
         Step::U("derp> ", 30.0),
         Step::from("echo four"),
+        // the keyboard (PS/2, through the QEMU monitor) as an event device and as console input records
+        line("run demo.elf evdev"),
+        Step::A("evdev ready", 30.0),
+        Step::M("sendkey a".into()),
+        Step::A("code 30 value 0", 20.0),
+        Step::M("sendkey up".into()),
+        Step::A("code 103 value 0", 20.0),
+        Step::N(b"q".to_vec()), // from the serial terminal: a press and a release made of the character
+        Step::U("derp> ", 30.0),
+        Step::from("echo five"),
+        line("run win.exe keys"),
+        Step::A("console input", 30.0),
+        Step::M("sendkey shift-b".into()),
+        Step::A("key down 0 vk 42", 20.0),
+        Step::M("sendkey up".into()),
+        Step::A("state 100", 20.0),
+        Step::N(b"q".to_vec()),
+        Step::U("derp> ", 30.0),
+        Step::from("echo six"),
     ]
 }
 
@@ -131,6 +150,42 @@ fn input_checks(r: &mut R, o: &Outs) {
         has_all(&o[3], &["raw mode", "key 03", "bye", "three"]) && !o[3].contains("exit code"),
     );
     r.check("Ctrl+C at the prompt gives up the line", has_all(&o[4], &["^C", "four"]) && !o[4].contains("\ntyped\n"));
+    if !o[5].contains("bye") || !o[6].contains("bye") {
+        r.say(format!("event device output: {:?}\nconsole records output: {:?}", o[5], o[6]));
+    }
+    r.check(
+        "event device: a Linux program reads presses and releases with KEY_ codes",
+        has_all(
+            &o[5],
+            &[
+                "device DerpOS keyboard, version 65537, types 3, poll 0",
+                "code 30 value 1",
+                "code 30 value 0",
+                "code 103 value 1",
+                "code 103 value 0",
+                "code 16 value 0",
+                "bye",
+                "five",
+            ],
+        ),
+    );
+    r.check(
+        "console input records: a Windows program reads key records with ReadConsoleInputW",
+        has_all(
+            &o[6],
+            &[
+                "console input",
+                "peek same",
+                "key down 1 vk 10 scan 2a",
+                "key down 1 vk 42 scan 30 char 42 state 10",
+                "key down 0 vk 42",
+                "key down 1 vk 26 scan 48 char 0 state 100",
+                "key down 0 vk 51 scan 10 char 71",
+                "bye",
+                "six",
+            ],
+        ),
+    );
 }
 
 fn nopie_steps() -> Vec<Step> {

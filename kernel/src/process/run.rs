@@ -46,6 +46,7 @@ pub(super) fn run_with(
         input::open(target);
         tty::set_foreground(target, output_terminal, &shared);
     }
+    shared.events.start(keys, process.windows);
     let handle = task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base);
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
@@ -60,12 +61,19 @@ pub(super) fn run_with(
     };
     while !over() {
         let mut typed = false;
-        while let Some(c) = keys.and_then(input::next_char) {
+        while let Some(event) = keys.and_then(input::next_event) {
             typed = true;
-            tty::feed(&shared, output_terminal, &mut line, c);
+            // the press and release events first (event devices, console records), then the terminal
+            if shared.events.push(&event)
+                && let input::Event::Key(k) = event
+                && let Some(c) = k.typed()
+            {
+                tty::feed(&shared, output_terminal, &mut line, c);
+            }
         }
         if typed {
             task::wake(key(&shared.input)); // also for the end of input
+            task::wake(key(&*shared.events));
         }
         let request = shared.request.lock().take();
         if let Some(request) = request {
@@ -77,6 +85,7 @@ pub(super) fn run_with(
         task::wait(key(&shared.request), 1);
     }
     tty::clear_foreground(&shared);
+    shared.events.end();
     shared.table.lock().clear();
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);

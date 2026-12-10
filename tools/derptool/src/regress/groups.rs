@@ -165,6 +165,8 @@ pub const GROUPS: &[Group] = &[
             "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
             "raw mode without ISIG: Ctrl+C is read as byte 3",
             "Ctrl+C at the prompt gives up the line",
+            "event device: a Linux program reads presses and releases with KEY_ codes",
+            "console input records: a Windows program reads key records with ReadConsoleInputW",
             "lsblk names BitLocker and APFS",
             "mount explains an unsupported volume",
         ],
