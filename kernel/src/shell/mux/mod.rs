@@ -10,6 +10,7 @@ mod layout;
 mod panes;
 
 pub use keys::{hook, target_of};
+pub(super) use panes::{claim as claim_slot, close as close_slot, release as release_slot, shell_ended, shell_runs};
 pub use panes::{closing, in_pane};
 
 use crate::console::{self, CONSOLES};
@@ -65,6 +66,10 @@ pub fn selftest() -> bool {
 /// `mux`, `mux attach`, `mux ls`.
 pub fn command(args: &str) {
     let host = task::console();
+    if console::in_terminal() {
+        println!("mux: not in a desktop terminal window (open another terminal window instead)");
+        return script::fail();
+    }
     if host as usize >= CONSOLES {
         println!("mux: this is a pane of a mux already (Ctrl+B d detaches it)");
         return script::fail();

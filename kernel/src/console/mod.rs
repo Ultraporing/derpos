@@ -6,12 +6,14 @@ mod api;
 mod bytes;
 mod color;
 mod pane;
+mod term;
 mod vt;
 
 pub use api::*;
 pub use bytes::{text_from_bytes, text_to_bytes};
 pub use color::{COLOR_BASE, COLOR_RESET, print_colored, repaint_tail, to_screen};
 pub use pane::*;
+pub use term::{in_terminal, is_terminal, open_terminal, resize_terminal, take_terminal_output};
 pub use vt::{CONSOLES, PANES, SLOTS};
 
 use crate::screen;

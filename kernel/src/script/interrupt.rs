@@ -30,6 +30,6 @@ pub fn interrupted() -> bool {
 }
 
 /// Forgets a request (a new script run starts clean).
-pub(super) fn clear() {
+pub fn clear() {
     REQUESTED[super::vt()].store(false, Ordering::Relaxed);
 }

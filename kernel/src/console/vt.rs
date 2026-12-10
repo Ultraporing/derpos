@@ -42,6 +42,18 @@ pub(super) struct Vt {
     back: VecDeque<String>,
 }
 
+impl Vt {
+    /// From now on its output is collected as text (a desktop terminal), never drawn.
+    pub(super) fn collect(&mut self) {
+        self.capture = Some(Vec::new());
+    }
+
+    /// What it printed since the last call.
+    pub(super) fn take_capture(&mut self) -> Vec<char> {
+        self.capture.as_mut().map(core::mem::take).unwrap_or_default()
+    }
+}
+
 impl Console {
     pub(super) fn exchange(&mut self, vt: &mut Vt) {
         swap(&mut self.shadow, &mut vt.shadow);

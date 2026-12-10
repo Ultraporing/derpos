@@ -79,6 +79,9 @@ impl Desktop<'_> {
             if window.app == App::TaskManager {
                 self.close_task_manager();
             }
+            if let App::Terminal(n) = window.app {
+                self.close_terminal(n); // its programs end, its volumes are written back and let go
+            }
             return;
         }
         let maximise = window.maximise_button().is_some_and(|b| b.contains(x, y));

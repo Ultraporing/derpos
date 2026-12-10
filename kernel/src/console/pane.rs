@@ -18,7 +18,7 @@ pub(super) struct Window {
 }
 
 /// The console each pane belongs to.
-static HOME: [AtomicU8; PANES] = [const { AtomicU8::new(0) }; PANES];
+pub(super) static HOME: [AtomicU8; PANES] = [const { AtomicU8::new(0) }; PANES];
 /// The pane whose output also goes to the serial port (the focused pane of a mux on console 1).
 static MIRRORED: AtomicU8 = AtomicU8::new(u8::MAX);
 /// Counts changes of the screen's size or orientation: the mux lays its panes out again.
@@ -101,7 +101,8 @@ impl Console {
         if saved.size.0 < 8 || saved.size.1 < 16 {
             saved.size = (self.width.max(8), self.height.max(16));
         }
-        if saved.shadow.len() != saved.size.0 * saved.size.1 {
+        // a desktop terminal's output is only collected (`term.rs`): it never needs a picture
+        if saved.shadow.len() != saved.size.0 * saved.size.1 && !super::term::is_terminal(vt) {
             saved.shadow = alloc::vec![self.pixel(BLACK); saved.size.0 * saved.size.1];
         }
         let live = host == self.shown && self.capture.is_none() && self.view == 0 && self.board.is_some();
@@ -111,7 +112,8 @@ impl Console {
         self.exchange(&mut saved);
         (self.width, self.height, self.pane, self.window) = (size.0, size.1, true, window);
         self.touched = (usize::MAX, 0);
-        self.mirror = host == 0 && MIRRORED.load(Ordering::Relaxed) == vt;
+        // the desktop's terminals on console 1 go to the serial port as the desktop's own output does
+        self.mirror = host == 0 && (MIRRORED.load(Ordering::Relaxed) == vt || super::term::is_terminal(vt));
         self.drawing = vt;
         let result = job(self);
         self.drawing = self.shown;
@@ -206,6 +208,7 @@ pub fn open_pane(id: u8, home: u8, cols: usize, rows: usize) {
 pub fn close_pane(id: u8) {
     if is_pane(id) {
         CONSOLE.lock().vts[id as usize] = None;
+        super::term::forget(id);
         let _ = MIRRORED.compare_exchange(id, u8::MAX, Ordering::Relaxed, Ordering::Relaxed);
     }
 }

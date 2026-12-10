@@ -14,12 +14,12 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 mod candidates;
 mod complete;
+pub mod deskterm;
 mod line;
 mod mux;
 mod vt;
 pub use candidates::{COMMANDS, UNLISTED};
-pub use complete::tab as complete_tab;
-pub use line::{forget_history, prompt, recall, remember, replace_line};
+pub use line::{forget_history, prompt};
 pub use mux::{end_mine as end_mux, hook as mux_hook, in_pane as in_mux_pane};
 pub use vt::switch_console;
 
@@ -327,7 +327,8 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         shellcmd::run_script_command(path, &owned[1..], runtime, files);
         return;
     }
-    let foreground = !console::capturing();
+    // a desktop terminal collects its output too, but its keys reach the program (its own slot)
+    let foreground = !console::capturing() || console::in_terminal();
     if words.last() == Some(&"&") {
         let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
         match files.read(path) {
@@ -724,6 +725,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 }
 
 pub fn run(runtime: &'static efi::RuntimeServices) -> ! {
+    deskterm::set_runtime(runtime); // `boot.ds` may start the desktop, whose terminals need it
     let mut files = Files::new();
     shellcmd::load_boot_settings();
     crate::autostart::load();

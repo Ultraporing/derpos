@@ -67,6 +67,11 @@ pub fn wanted(which: Which) -> bool {
     settings::autostart().0 && !RUNNING.load(Ordering::Relaxed) && TEXTS.lock()[which as usize].is_some()
 }
 
+/// Does an autostart script run now (the desktop terminals wait for `gui.ds` before they run `terminal.ds`)?
+pub fn busy() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
+
 /// Runs the script if there is one. Errors are printed, never returned: the caller goes on either way.
 pub fn run(which: Which, runtime: &efi::RuntimeServices, files: &mut Files) {
     let (enabled, limit) = settings::autostart();

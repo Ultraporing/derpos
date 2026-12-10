@@ -2,7 +2,7 @@
 //! message. Kept apart from the window code in `mod.rs`.
 
 use super::startmenu::Action;
-use super::{App, Desktop, MAX_TERMINALS, MessageBox, Term, Viewer, trace};
+use super::{App, Desktop, MessageBox, Viewer, trace};
 use crate::console;
 use crate::files::Files;
 use crate::text;
@@ -39,10 +39,7 @@ impl Desktop<'_> {
             self.terms[n].terminal.feed('\n');
             self.feed(&output);
             // not via the console: serial has had its prompt already
-            let line = self.terms[n].line.clone();
-            for c in "derp> ".chars().chain(line.chars()) {
-                self.terms[n].terminal.feed(c);
-            }
+            "derp> ".chars().for_each(|c| self.terms[n].terminal.feed(c));
         }
         if let Some(viewer) = viewer {
             self.show_viewer(viewer);
@@ -120,26 +117,11 @@ impl Desktop<'_> {
             return;
         }
         match action {
-            Action::Terminal => self.open(App::Terminal(0)),
-            Action::NewTerminal => {
-                if self.terms.len() < MAX_TERMINALS {
-                    let mut term = Term::new();
-                    let scripted = !self.running && crate::autostart::wanted(crate::autostart::Which::Terminal);
-                    if !scripted {
-                        for c in "derp> ".chars() {
-                            term.terminal.feed(c);
-                        }
-                    }
-                    self.terms.push(term);
-                    let n = self.terms.len() - 1;
-                    self.open(App::Terminal(n));
-                    if scripted {
-                        self.start_autostart(n, false);
-                    }
-                } else {
-                    self.notify("Terminals", "All four terminal windows are open.");
-                }
+            Action::Terminal => {
+                self.open(App::Terminal(0));
+                self.start_terminals();
             }
+            Action::NewTerminal => self.new_terminal(),
             Action::Explorer => self.open(App::Files),
             Action::Settings => self.open_settings(super::settings::Pg::Region),
             Action::TaskManager => self.open_task_manager(),
@@ -150,12 +132,19 @@ impl Desktop<'_> {
         }
     }
 
-    /// Writes back the mounted file system, then runs `reboot` or `shutdown` as the shell would.
-    fn power(&mut self, command: &str) {
+    /// `reboot` or `shutdown` (from the start menu or typed in a terminal): the terminals end and write back their
+    /// volumes first (`slots.rs`), then `power_now` follows.
+    pub(super) fn power(&mut self, command: &'static str) {
         if self.running {
             self.notify("Busy", "A command is still running. Wait until it has finished.");
             return;
         }
+        self.power = Some(command);
+        self.end_terminals();
+    }
+
+    /// Writes back the desktop's mounted file system, then runs `reboot` or `shutdown` as the shell would.
+    pub(super) fn power_now(&mut self, command: &str) {
         // SAFETY: no command runs (`running` is false), so the desktop is the only user of `files`.
         let files: &mut Files = unsafe { &mut *self.files };
         if let Err(e) = files.unmount() {

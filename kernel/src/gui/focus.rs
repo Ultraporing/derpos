@@ -72,6 +72,7 @@ impl Drop for Input {
             hook::unregister(id);
         }
         input::wanted_mouse(false);
+        input::route_serial(Target::CONSOLE); // a terminal's program may have had it
         input::set_focus(Target::console(crate::console::shown()));
         input::close(Target::DESKTOP);
     }
@@ -86,7 +87,16 @@ impl Desktop<'_> {
             .map(|w| w.app)
             .filter(|_| !self.start.open && self.notice.is_none() && self.login.is_none())
         {
-            Some(App::Terminal(n)) => self.terms.get(n).and_then(|t| t.job).map_or(Target::DESKTOP, Target::job),
+            Some(App::Terminal(n)) => match self.terms.get(n) {
+                Some(Term { job: Some(id), .. }) => Target::job(*id),
+                // a program of the terminal's shell reads the keys of its screen: they go there directly (also
+                // the serial port's), so that it sees every key event; at the prompt the desktop hands them over
+                Some(Term { slot: Some(slot), .. }) if process::has_foreground(Target::console(*slot)) => {
+                    input::route_serial(Target::console(*slot));
+                    Target::console(*slot)
+                }
+                _ => Target::DESKTOP,
+            },
             _ => Target::DESKTOP,
         };
         input::set_focus(target);
