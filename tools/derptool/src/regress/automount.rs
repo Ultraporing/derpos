@@ -18,7 +18,7 @@ pub fn g_automount(r: &mut R) {
 
     r.boot_stick("auto.img", "[Storage]\\nMount = d0p1 -w\\n");
     let o = r.boot(
-        disks,
+        disks.clone(),
         steps![
             "mkdir AUTO",
             "ls",
@@ -33,4 +33,42 @@ pub fn g_automount(r: &mut R) {
     );
     let written = o[1].contains("AUTO");
     r.check("automount: -w mounts read-write and survives save and load", written && o[8].contains("d0p1 -w"));
+
+    // a list (#38): every volume is mounted, the first is current, `mount <name>` switches without a new mount
+    r.boot_stick("auto.img", "[Storage]\\nMount = d0p1 -w, d1p1\\n");
+    let o = r.boot(
+        disks,
+        steps![
+            "mount",
+            "ls",
+            "mount d1p1",
+            "ls",
+            "mount d0p1 -w",
+            "ls",
+            "umount d0p1",
+            "mount",
+            "settings set Storage.Mount \"a, b -w, d0p2\"",
+            "settings get Storage.Mount",
+            "settings set Storage.Mount \"a;b\"",
+            "settings get Storage.Mount"
+        ],
+    );
+    let lines = |s: &str| s.lines().filter(|l| l.contains("read-")).count();
+    let hello = |s: &str| s.to_lowercase().contains("hello");
+    r.check(
+        "automount: a list mounts every volume, the first is current",
+        o[0].contains("d0p1") && o[0].contains("[current]") && lines(&o[0]) == 2 && hello(&o[1]),
+    );
+    r.check(
+        "automount: mount switches to a volume held in the background and back",
+        o[3].contains("derpos.conf") && !o[3].contains("DEMO.ELF") && o[5].contains("DEMO.ELF"),
+    );
+    r.check(
+        "automount: umount <volume> lets one go and the next one becomes current",
+        o[6].contains("now on d1p1") && lines(&o[7]) == 1 && o[7].contains("d1p1") && o[7].contains("[current]"),
+    );
+    r.check(
+        "automount: a list of up to 8 is accepted, another separator is not",
+        o[9].contains("a, b -w, d0p2") && o[11].contains("a, b -w, d0p2"),
+    );
 }
