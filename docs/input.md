@@ -21,9 +21,12 @@ COM1 terminal    ┘  usb/, serial.rs                                  (keys: fo
 - Queues are bounded (256 events). When one is full the oldest event is dropped and counted, so a program that never
   reads or a hostile device cannot use up memory. There are at most 16 queues. The shell command `input` shows the
   focus, the length and dropped count of each queue and the number of hooks.
-- The input thread reads the devices: it is parked until a device interrupt (PS/2, COM1, xHCI) wakes it, and also looks once a tick
-  in case an interrupt gets lost or a machine has no IOAPIC. `next_event(target)` still reads the hardware itself when
-  its queue is empty. Hooks run in whichever of the two reads.
+- The input thread reads the devices: it is parked until a device interrupt (PS/2, COM1, xHCI) wakes it. When every
+  device that is there has its interrupt it looks by itself only when something is due (a held USB key's next repeat,
+  the hot plug look 4 times a second) and at the latest every 250 ms, in case an interrupt gets lost; a device without
+  interrupt (no IOAPIC, an xHCI without MSI) brings back the look at every tick. `next_event(target)` still reads the
+  hardware itself when its queue is empty. Hooks run in whichever of the two reads. Keys for the console wake the idle
+  shell at once (`process::wake_background`).
 
 ## Program windows
 

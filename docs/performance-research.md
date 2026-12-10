@@ -194,3 +194,37 @@ In QEMU the firmware's framebuffer is itself RAM of the emulator, so writing int
 the same; the device adds its copy into the host's surface. What virtio-gpu brings is the mode change at run time and
 a screen when the firmware has no framebuffer (`virtio-gpu-pci`), not speed. On a real PC the firmware framebuffer is
 video memory behind PCIe, so writing only the changed spans (step 1 of #37) is what counts there.
+
+### Device interrupts instead of the tick (2026-12-10, #9, QEMU TCG on Windows, 4 CPUs)
+
+xHCI, HDA and virtio-net now raise MSI/MSI-X messages (`irq` shows each source by name), the input thread and the
+idle shell sleep until an interrupt or a console key wakes them, and the network waits sleep until a frame arrives.
+Same `derptool drive` steps before and after (virtio-net, `usb-kbd` and `usb-mouse` on a `qemu-xhci`, shell idle at
+the prompt, two `cpus` about 6 s apart):
+
+| | context switches in the idle interval (all CPUs) | per second | `ping 10.0.2.2` (QEMU's user network) |
+|---|---|---|---|
+| before | 1796 | about 300 | "0 ms" (tick resolution: below 10 ms) |
+| after | 103 | about 17 | 0.05 to 0.27 ms (now measured with the TSC) |
+
+Before, the input thread and the shell each woke at every tick (100 Hz), on two CPUs; now the idle CPUs stay halted
+(`cpus`: CPU 2 and 3 at 0 switches) and what is left is the shell's 250 ms fallback, CPU 0's timer and `cpus` itself.
+`top -n 1` shows about 3 % on CPU 0 in both cases: that is `top` itself. A ping now waits for the receive interrupt
+instead of the next tick; with the old one-tick sleep a reply that came just after a look waited up to 10 ms.
+
+xHCI interrupt moderation (IMOD): 40 us on the transfer ring (like Linux), 1 ms on the ring for key and pointer
+reports. `bench disk d0 16` on a USB stick, raw MB/s (random: IOPS):
+
+| IMOD on ring 0 | seq 4 KiB | seq 64 KiB | seq 1 MiB | random 4 KiB |
+|---|---|---|---|---|
+| 0 (two runs) | 103-104 | 1123-1155 | 1152-1207 | 24526-26318 |
+| 40 us | 108 | 1114 | 1129 | 26494 |
+
+No difference beyond QEMU's spread: a single outstanding transfer gets its message at once (moderation only spaces
+messages that follow each other closely), and `irq::wait_for` looks for 50 us before it sleeps.
+
+The HDA ring buffer now has 16 entries of 4 KiB (21 ms each) instead of 4 of 16 KiB, each with an interrupt on
+completion: the writer (`streamtone`, `stream_drain`) sleeps until the next one instead of a fixed 10-20 ms.
+
+Not measured: USB key-to-screen latency (no tool for it yet). By construction it was up to two ticks (the input
+thread's look, then the shell's) and is now the interrupt path plus at most the 1 ms moderation of the report ring.

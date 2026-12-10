@@ -464,7 +464,7 @@ reboot    restart the machine
 shutdown  power off
 secureboot  UEFI Secure Boot state
 acpi      ACPI tables, processors, IOAPIC
-irq       device interrupts per vector
+irq       device interrupts per vector and source (not claimed: the device had nothing)
 security  which CPU protections are on
 bench     bench [-n N] <command>: time a command; bench list | bench algos [filter]: micro benchmarks
 peek      peek <file> <offset> [length]: hex dump of a range

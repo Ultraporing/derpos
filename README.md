@@ -179,8 +179,8 @@ id Software's released Doom runs on DerpOS as a program you build yourself; brin
 - USB: no isochronous devices (audio, video), no hub status-change endpoint (hub ports are read once a second), a
   pulled USB stick is shown as removed and fails at once
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
-- The kernel occupies the low addresses of every address space; ACPI tables are read, but the
-  IOAPIC is not used yet
+- The kernel occupies the low addresses of every address space; ACPI tables are read (no AML), so PCI
+  pin interrupts (INTx) are not routed: the e1000 is polled every tick; the other devices use MSI/MSI-X
 - With Secure Boot on, a signed build and an enrolled key (or shim with MOK) are needed;
   not yet tried on a real PC
 

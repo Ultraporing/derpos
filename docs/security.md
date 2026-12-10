@@ -204,7 +204,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
 5. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file
    access added for big files need an audit for confused-deputy cases (a program naming another program's path).
 6. **Interrupt handlers and DMA**: devices can write anywhere in memory (no IOMMU use). Needs VT-d/AMD-Vi
-   (not usable on the development PC: virtualization is off there) or bounce buffers only.
+   (not usable on the development PC: virtualization is off there) or bounce buffers only. The handlers themselves
+   (`irq`, #9) use nothing a device wrote except one status register or ring index to decide whether the message
+   is theirs; a device that sends messages without cause only costs wake-ups and shows up as "not claimed" in `irq`
+   (no storm protection yet: a flood of messages is not masked).
 7. **No code signing of programs, and no privilege levels between programs** (see "Guests keep working": they
    must follow the guest's own permissions, not a DerpOS invention).
 8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,

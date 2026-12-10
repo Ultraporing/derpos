@@ -23,8 +23,8 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | `e1000`, `e1000e`, `igb` of Linux 6.18 run unchanged, polled (QEMU only); `igc` loads, untested; next: interrupts, more drivers (`igc`) |
 | User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control) |
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
-| IOAPIC / MSI device interrupts | open (devices are polled) |
-| Device interrupts | MSI/MSI-X: NVMe and AHCI done; USB, virtio, PS/2, serial, HDA still polled, no IOAPIC |
+| IOAPIC / MSI device interrupts | done: MSI/MSI-X for NVMe, AHCI, xHCI, HDA, virtio-net; IOAPIC (MADT overrides) for PS/2 and COM1; e1000 still polled (no MSI, INTx needs _PRT) |
+| Device interrupts | done for all built-in devices except the e1000 (tick polled) and the virtio-gpu control queue (answers within microseconds); `irq` counts per source; a slow look stays as fallback |
 | PS/2 and USB keyboard and mouse | done, as events with hooks and per-target queues (docs/input.md); hubs and hot plug on root ports done; event devices for Linux programs and Windows console input records done (#25) |
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
