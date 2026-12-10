@@ -37,6 +37,7 @@ impl Gfx {
         for row in 0..height {
             unsafe { core::slice::from_raw_parts_mut(fb.add(row * stride), stride).fill(0) };
         }
+        crate::display::damage_all();
         self.console = true;
         Ok(())
     }
@@ -84,6 +85,7 @@ impl Gfx {
                 }
             }
         }
+        crate::display::damage(y0, y0 + height * scale);
     }
 
     /// Movement and buttons since the last look, if anything happened.

@@ -406,6 +406,12 @@ pub(super) const API: &[&str] = &[
     "RegisterRawInputDevices",
     "GetRawInputData",
     "ClipCursor",
+    "ReadConsoleInputW",
+    "ReadConsoleInputA",
+    "PeekConsoleInputW",
+    "PeekConsoleInputA",
+    "GetNumberOfConsoleInputEvents",
+    "FlushConsoleInputBuffer",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 pub(super) const UNKNOWN: u64 = 1000;

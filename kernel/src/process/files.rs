@@ -49,7 +49,8 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
-            let Ok(listing) = procfs::list(&path).map_or_else(|| self.list(&path), Ok) else { return ENOENT };
+            let listing = procfs::list(&path).or_else(|| evdev::listing(&path));
+            let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
                 data.extend_from_slice(&[b'd', 0, 0, 0, 0, 0, 0, 0, 0, dot.len() as u8, 0]);
@@ -61,8 +62,12 @@ impl Process {
                 data.extend_from_slice(&(name.len() as u16).to_le_bytes());
                 data.extend_from_slice(name.as_bytes());
             }
-            let file = Some(OpenFile { pipe: None, path, data, at: 0, writing: false, dir: true, ranged: None });
+            let file =
+                Some(OpenFile { pipe: None, device: None, path, data, at: 0, writing: false, dir: true, ranged: None });
             return self.add_file(file, free);
+        }
+        if let Some(result) = self.open_device(&path, flags, free) {
+            return result;
         }
         // reading, or writing a whole file (O_WRONLY, with O_CREAT, O_EXCL, O_TRUNC, O_APPEND)
         let writing = match flags & 3 {
@@ -83,6 +88,7 @@ impl Process {
                     return self.add_file(
                         Some(OpenFile {
                             pipe: None,
+                            device: None,
                             path,
                             data: Vec::new(),
                             at,
@@ -125,7 +131,10 @@ impl Process {
             }
         };
         let at = if writing && flags & 0x400 != 0 { data.len() } else { 0 };
-        self.add_file(Some(OpenFile { pipe: None, path, data, at, writing, dir: false, ranged: None }), free)
+        self.add_file(
+            Some(OpenFile { pipe: None, device: None, path, data, at, writing, dir: false, ranged: None }),
+            free,
+        )
     }
 
     pub(super) fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
@@ -223,6 +232,9 @@ impl Process {
     /// `follow`: stat, not lstat: a symbolic link shows what it points to.
     pub(super) fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
         let Some(path) = self.path(path) else { return EFAULT };
+        if evdev::is_device(&path) {
+            return self.fill_stat(address, 0o020640, 0); // an event device
+        }
         let mut found = self.lookup(&path);
         if follow && matches!(found, Ok((b'l', _))) {
             // a folder if it can be listed, else a file of the size it has when read
@@ -367,6 +379,8 @@ impl Process {
     pub(super) fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
         let (mode, size) = if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
             (0o020620u32, 0u64) // a terminal
+        } else if self.device(descriptor).is_some() {
+            (0o020640, 0) // an event device
         } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
             (0o010600, 0) // a pipe
         } else if let Some(file) = self.file(descriptor) {

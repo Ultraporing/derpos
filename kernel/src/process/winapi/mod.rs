@@ -62,6 +62,7 @@ pub(super) struct Dll {
 }
 
 mod blit;
+mod coninput;
 mod dll;
 mod files;
 mod gdi;
@@ -180,8 +181,17 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 8] =
-    [runtime::call, files::call, window::call, gdi::call, threads::call, registry::call, dll::call, system::call];
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 9] = [
+    runtime::call,
+    files::call,
+    coninput::call,
+    window::call,
+    gdi::call,
+    threads::call,
+    registry::call,
+    dll::call,
+    system::call,
+];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
     if id >= UNKNOWN {

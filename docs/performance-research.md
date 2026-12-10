@@ -145,3 +145,52 @@ thread slept. Fixed the same day (`irq::wait_for`):
 
 With 50 us of looking before the sleep and xHCI interrupts (4 KiB sequential MB/s, random IOPS): AHCI 146 / 36833,
 NVMe 129 / 29034, USB 116 / 27821 (USB polled was 141 / 33648, but kept a CPU busy while it waited).
+
+### NVMe throughput (2026-12-10, regress group `bench-controllers`: `bench disk d0 16`, one boot per controller)
+
+The 1 ms per command of the baseline is gone since `irq::wait_for` (above). Counters in the completion wait, taken
+before the change: a 4 KiB read waited about 32 us for its completion (found while looking; the sleep was rarely
+reached), a 64 KiB read 54 us plus about 16 us for the copy out of the bounce buffer. The remaining distance to AHCI
+at 4 KiB is QEMU's NVMe model (doorbell, a bottom half for the submission queue, the block request, a bottom half for
+the completion queue), not the driver's wait.
+
+What changed (`kernel/src/nvme/`): the device reads and writes the caller's buffer itself when it is heap memory
+(identity mapped in every address space, `mem::is_heap`) and dword aligned, so the bounce copy is gone; one command
+moves up to MDTS (QEMU: 512 KiB; at most 1 MiB) instead of 64 KiB; the commands of one request (up to 8) go out behind
+one doorbell and their completions are collected with one head doorbell. Completions are checked (command id and
+submission queue head inside the queue, the id of a command that is out); a timeout or a wrong completion turns the
+controller off (CC.EN = 0, so no DMA lands in a buffer that was given back) with a message. Other buffers still go
+through the bounce buffer, one command at a time.
+
+Raw reads in MB/s (random: IOPS), range over 2-3 runs; AHCI and USB unchanged, for comparison:
+
+| Controller | seq 4 KiB | seq 64 KiB | seq 1 MiB | random 4 KiB | cached random 4 KiB |
+|---|---|---|---|---|---|
+| NVMe before | 115-121 | 937-958 | 948-959 | 29380-29946 | 17561-17673 |
+| NVMe after | 121-122 | 1141-1192 | 2082-2147 | 27639-28867 | 20397-21396 |
+| AHCI | 156-159 | 1427-1475 | 1388-1472 | 36453-37468 | 24720-24897 |
+| USB (xHCI) | 117-118 | 1176-1185 | 1162-1211 | 27449-28429 | 20452-20535 |
+
+Single 4 KiB requests cannot gain from queueing (the block interface waits for every request). Raw random 4 KiB was
+2-6 % lower in these runs, but sequential 4 KiB takes the same path per command and rose, so the drop points to host
+and QEMU variance rather than the driver. More needs read-ahead or an asynchronous interface in the block layer and
+the cache. With commands capped at 4 KiB (a test build, so that every request becomes many commands in batches of 8)
+the data checks of `fs-nvme` pass and 64 KiB / 1 MiB reads reach 458 / 453 MB/s, half of the old single 64 KiB command:
+queueing helps, but fewer and larger commands help more.
+
+### Desktop frames: firmware framebuffer and virtio-gpu (2026-12-10, `display` after the same desktop steps)
+
+The render thread times each frame that changed something (comparing and copying the changed spans, rep movsd) and,
+with virtio-gpu, the device's work for the rectangle around them (`TRANSFER_TO_HOST_2D` and `RESOURCE_FLUSH` sent
+together, waited for). Same steps each run (desktop start, four pointer moves, `ls`, `help`), 31 frames, about 34000
+changed pixels a frame on average, 1280x800:
+
+| Screen | QEMU TCG: write | TCG: device | WHPX: write | WHPX: device |
+|---|---|---|---|---|
+| firmware framebuffer (standard VGA) | 1829 us | - | 174 us | - |
+| virtio-gpu (`virtio-vga`) | 1768 us | 140 us | 183 us | 66 us |
+
+In QEMU the firmware's framebuffer is itself RAM of the emulator, so writing into the virtio-gpu's RAM picture costs
+the same; the device adds its copy into the host's surface. What virtio-gpu brings is the mode change at run time and
+a screen when the firmware has no framebuffer (`virtio-gpu-pci`), not speed. On a real PC the firmware framebuffer is
+video memory behind PCIe, so writing only the changed spans (step 1 of #37) is what counts there.

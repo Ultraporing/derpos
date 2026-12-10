@@ -5,6 +5,7 @@
 //! as soon as they are woken. Once a second everybody is lifted back up, so nothing starves.
 
 /// Ticks a thread may use on a level before it moves down; the last level keeps it.
+pub const LEVELS: usize = ALLOTMENT.len();
 const ALLOTMENT: [u8; 3] = [2, 8, u8::MAX];
 /// Ticks between two lifts.
 pub const BOOST_TICKS: u64 = 100;
@@ -24,7 +25,7 @@ impl Priority {
     /// The thread was running when the timer ticked.
     pub fn charge(&mut self) {
         self.used = self.used.saturating_add(1);
-        if self.used >= ALLOTMENT[self.level as usize] && (self.level as usize) < ALLOTMENT.len() - 1 {
+        if self.used >= ALLOTMENT[self.level as usize] && (self.level as usize) < LEVELS - 1 {
             *self = Priority { level: self.level + 1, used: 0 };
         }
     }

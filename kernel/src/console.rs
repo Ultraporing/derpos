@@ -39,6 +39,10 @@ pub struct Console {
     /// Which desktop terminal the output being printed belongs to (NO_TERMINAL: the one in use).
     tag: u8,
     last_tag: u8,
+    /// Rows of the screen written since 	ake_dirty: the first and one past the last.
+    dirty: (usize, usize),
+    /// The firmware's framebuffer (address, width, height, stride, BGR), for going back to it.
+    firmware: (*mut u32, usize, usize, usize, bool),
 }
 
 unsafe impl Send for Console {}
@@ -61,6 +65,8 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     redirect: None,
     tag: NO_TERMINAL,
     last_tag: NO_TERMINAL,
+    dirty: (usize::MAX, 0),
+    firmware: (core::ptr::null_mut(), 0, 0, 0, true),
 });
 
 impl Console {
@@ -74,9 +80,12 @@ impl Console {
             *p = value;
         }
         let (fb, stride) = (self.fb, self.stride);
-        self.mode.cover(x, y, self.screen.0, self.screen.1, |px, py| unsafe {
-            fb.add(py * stride + px).write_volatile(value)
+        let (mut top, mut bottom) = self.dirty;
+        self.mode.cover(x, y, self.screen.0, self.screen.1, |px, py| {
+            unsafe { fb.add(py * stride + px).write_volatile(value) };
+            (top, bottom) = (top.min(py), bottom.max(py + 1));
         });
+        self.dirty = (top, bottom);
     }
 
     fn pitch(&self) -> usize {
@@ -86,6 +95,7 @@ impl Console {
     /// Copies the first `rows` rows of the shadow to the screen (all of them when the picture is turned or zoomed, so
     /// that video memory is still written in its own order).
     fn show(&mut self, rows: usize) {
+        self.dirty = (0, self.screen.1);
         if self.mode == screen::Mode::PLAIN {
             let count = (rows * self.stride).min(self.shadow.len());
             unsafe { core::ptr::copy_nonoverlapping(self.shadow.as_ptr(), self.fb, count) }
@@ -102,12 +112,13 @@ impl Console {
     }
 
     /// Lays the text out for another orientation or zoom, keeping what fits and the line of the cursor.
-    fn lay_out(&mut self, mode: screen::Mode) {
+    /// `old_pitch`: of the shadow as it is.
+    fn lay_out(&mut self, mode: screen::Mode, old_pitch: usize) {
         let (width, height) = mode.picture(self.screen.0, self.screen.1);
         if self.shadow.is_empty() || width < 8 || height < 16 {
             return;
         }
-        let (old_pitch, old_width, old_height) = (self.pitch(), self.width, self.height);
+        let (old_width, old_height) = (self.width, self.height);
         let old = core::mem::take(&mut self.shadow);
         (self.mode, self.width, self.height) = (mode, width, height);
         let pitch = self.pitch();
@@ -122,7 +133,7 @@ impl Console {
         self.cy -= skipped;
         self.cx = self.cx.min(width / 8 - 1);
         self.row_end = [0; MAX_ROWS];
-        if self.capture.is_none() {
+        if self.capture.is_none() && !self.fb.is_null() {
             for at in 0..self.stride * self.screen.1 {
                 unsafe { self.fb.add(at).write_volatile(background) }
             }
@@ -130,6 +141,31 @@ impl Console {
         }
     }
 
+    /// Other video memory: the text stays, laid out for the new size. A null `fb` leaves only the serial port.
+    fn switch(&mut self, fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) {
+        let old_pitch = self.pitch();
+        if bgr != self.bgr {
+            // the shadow holds the pixels as the old screen wanted them
+            for p in &mut self.shadow {
+                *p = (*p & 0xFF) << 16 | (*p & 0xFF00) | (*p >> 16 & 0xFF);
+            }
+        }
+        (self.fb, self.screen, self.stride, self.bgr) = (fb, (width, height), stride, bgr);
+        if fb.is_null() {
+            return;
+        }
+        if self.shadow.is_empty() {
+            // the firmware had no framebuffer: the first picture
+            (self.width, self.height) = self.mode.picture(width, height);
+            self.shadow = alloc::vec![self.pixel(self.bg); self.pitch() * self.height];
+            (self.cx, self.cy) = (0, 0);
+            if self.capture.is_none() {
+                self.show(self.height);
+            }
+            return;
+        }
+        self.lay_out(self.mode, old_pitch);
+    }
     fn fill(&mut self, y0: usize, y1: usize) {
         let value = self.pixel(self.bg);
         for y in y0..y1 {
@@ -326,6 +362,7 @@ pub fn init(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool)
     c.screen = (width, height);
     c.stride = stride;
     c.bgr = bgr;
+    c.firmware = (fb, width, height, stride, bgr);
     c.clear();
 }
 
@@ -355,7 +392,26 @@ pub fn set_color(fg: u32, bg: u32) {
 
 /// For `screen::set`.
 pub fn lay_out(mode: screen::Mode) {
-    CONSOLE.lock().lay_out(mode);
+    let mut c = CONSOLE.lock();
+    let pitch = c.pitch();
+    c.lay_out(mode, pitch);
+}
+
+/// Moves the console to other video memory (a display device's picture, or another size of it), keeping the text.
+pub fn use_framebuffer(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) {
+    CONSOLE.lock().switch(fb, width, height, stride, bgr);
+}
+
+/// Back to the firmware's framebuffer (after a display device failed).
+pub fn use_firmware_framebuffer() {
+    let mut c = CONSOLE.lock();
+    let (fb, width, height, stride, bgr) = c.firmware;
+    c.switch(fb, width, height, stride, bgr);
+}
+
+/// The rows of the screen written since the last call (first, one past the last); empty if none.
+pub fn take_dirty() -> (usize, usize) {
+    core::mem::replace(&mut CONSOLE.lock().dirty, (usize::MAX, 0))
 }
 
 /// Draws the text screen again from its shadow copy (after a program used the frame buffer).

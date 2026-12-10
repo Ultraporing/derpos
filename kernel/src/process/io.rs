@@ -35,6 +35,9 @@ impl Process {
         if descriptor == 0 && self.stdio[0].is_none() {
             return self.read_input(address, length);
         }
+        if let Some((which, nonblock)) = self.device(descriptor) {
+            return self.read_device(which, nonblock, address, length);
+        }
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
             return self.read_pipe(&end, address, length);
         }
@@ -136,6 +139,7 @@ impl Process {
         let pipe = Arc::new(Pipe::default());
         let open = |end: PipeEnd| OpenFile {
             pipe: Some(end),
+            device: None,
             path: String::new(),
             data: Vec::new(),
             at: 0,

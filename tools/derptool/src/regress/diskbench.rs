@@ -28,3 +28,16 @@ pub fn g_disk_bench(r: &mut R) {
             && !o[6].to_lowercase().contains("derpbench"),
     );
 }
+
+/// bench-controllers: `bench disk` on an NVMe, an AHCI and a USB disk, one boot each (so the disk is d0); the numbers
+/// are reported, not checked (QEMU speeds vary too much from machine to machine).
+pub fn g_bench_controllers(r: &mut R) {
+    let mut all = true;
+    for kind in ["nvme", "ahci", "usb"] {
+        let disk = r.new_disk(&format!("{kind}.img"));
+        let o = r.boot(r.attach(kind, &s_(&disk)), steps!["bench disk d0 16"]);
+        all &= o[0].contains("raw random 4 KiB") && !o[0].contains("bench disk:");
+        r.say(format!("{kind}:\n{}", o[0].trim_end()));
+    }
+    r.check("bench-controllers: bench disk on NVMe, AHCI and USB", all);
+}

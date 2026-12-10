@@ -39,6 +39,24 @@ const MAX_TARGETS: usize = 16;
 
 static QUEUES: Lock<Vec<(Target, Queue)>> = Lock::new(Vec::new());
 static FOCUS: AtomicU32 = AtomicU32::new(0);
+/// A program that reads the pointer itself (an event device, console mouse input); `NO_POINTER` for none.
+static POINTER: AtomicU32 = AtomicU32::new(NO_POINTER);
+const NO_POINTER: u32 = u32::MAX;
+
+/// The program that wants pointer reports while it has the focus, if any.
+pub(super) fn pointer() -> Option<Target> {
+    Some(Target(POINTER.load(Ordering::Acquire))).filter(|t| t.0 != NO_POINTER)
+}
+
+/// `target` reads the pointer itself while it has the focus (`on`), or no longer. The last program that asks
+/// gets it; one that stops only gives up what it has.
+pub fn want_pointer(target: Target, on: bool) {
+    if on {
+        POINTER.store(target.0, Ordering::Release);
+    } else {
+        let _ = POINTER.compare_exchange(target.0, NO_POINTER, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
 
 pub fn focus() -> Target {
     Target(FOCUS.load(Ordering::Acquire))

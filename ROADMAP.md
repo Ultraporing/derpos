@@ -17,6 +17,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | Secure Boot (own key, or shim with MOK) | works in QEMU; open on real PCs |
 | Own page tables and stack, heap over all RAM | done (tested up to 48 GiB) |
 | ACPI (tables, CPUs, power off, reset) | done |
+| Display | firmware framebuffer (changed spans only, write-combining); virtio-gpu 2D with mode change at run time (QEMU only); open: real GPUs, vsync (#37) |
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
 | Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | `e1000`, `e1000e`, `igb` of Linux 6.18 run unchanged, polled (QEMU only); `igc` loads, untested; next: interrupts, more drivers (`igc`) |
@@ -24,7 +25,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | open (devices are polled) |
 | Device interrupts | MSI/MSI-X: NVMe and AHCI done; USB, virtio, PS/2, serial, HDA still polled, no IOAPIC |
-| PS/2 and USB keyboard and mouse | done, as events with hooks and per-target queues (docs/input.md); hubs and hot plug on root ports done; later: evdev style event device for programs, Windows console input records |
+| PS/2 and USB keyboard and mouse | done, as events with hooks and per-target queues (docs/input.md); hubs and hot plug on root ports done; event devices for Linux programs and Windows console input records done (#25) |
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
@@ -80,10 +81,10 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 
 | Version | Theme | Issues |
 |---|---|---|
-| 0.16 | DOS games and old media | #31 DOS programs and games, #46 floppy and CD-ROM drives, #30 Doom, #48 audio streaming, #49 DOS sound (speaker, OPL2, Sound Blaster), #50 DPMI host |
-| 0.17 | Speed, input and graphics | #40 scheduler, #51 top, #25 event device, #37 graphics, #36 I/O stack |
+| 0.16 | DOS games and old media | released as v0.16.0: #31 DOS programs and games, #46 floppy and CD-ROM drives, #30 Doom, #48 audio streaming, #49 DOS sound (speaker, OPL2, Sound Blaster), #50 DPMI host |
+| 0.17 | Speed, input and graphics | released as v0.17.0: #40 scheduler, #51 top, #25 event device, #37 graphics, #36 I/O stack |
 | 0.18 | Security and encryption | #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password |
-| 0.19 | Real hardware and drivers | #8, #9, #10 USB, #11 network cards, #12 sound, #39 Linux drivers |
+| 0.19 | Real hardware and drivers | #8, #9, #10 USB, #11 network cards, #12 sound, #39 Linux drivers, #66 real GPUs, #67 async block layer |
 | 0.20 | Programs and 32-bit compatibility | #65 DOS follow-ups, #33 32-bit, #14, #15, #16, #17, #18, #34, #43 scripting |
 | 0.21 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
 | 0.22 | Desktop and settings | #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #29, #24, #23, #22 |

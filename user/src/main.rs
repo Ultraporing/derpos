@@ -227,6 +227,56 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
                 }
             }
         }
+        b"evdev" => {
+            // the keyboard's event device: its name, then press and release events until 'q' comes up
+            let device = open(b"/dev/input/event0\0".as_ptr(), 0);
+            let mut name = [0u8; 64];
+            let length = syscall(IOCTL, device as u64, 0x8040_4506, name.as_mut_ptr() as u64, 0, 0, 0); // EVIOCGNAME(64)
+            let mut version = 0u32;
+            syscall(IOCTL, device as u64, 0x8004_4501, &mut version as *mut u32 as u64, 0, 0, 0); // EVIOCGVERSION
+            let mut types = [0u8; 4];
+            syscall(IOCTL, device as u64, 0x8004_4520, types.as_mut_ptr() as u64, 0, 0, 0); // EVIOCGBIT(0, 4)
+            let grabbed = syscall(IOCTL, device as u64, 0x4004_4590, 1, 0, 0, 0); // EVIOCGRAB: not to the terminal
+            if device < 0 || length <= 1 || grabbed != 0 {
+                print("evdev failed\n");
+                exit(1)
+            }
+            print("device ");
+            write(&name[..length as usize - 1]);
+            print(", version ");
+            number(version as u64);
+            print(", types ");
+            number(types[0] as u64);
+            let mut poll = [device as u64 | 1 << 32]; // POLLIN
+            print(", poll ");
+            number(syscall(POLL, poll.as_mut_ptr() as u64, 1, 0, 0, 0, 0) as u64); // nothing waits yet
+            print("\nevdev ready\n");
+            loop {
+                syscall(POLL, poll.as_mut_ptr() as u64, 1, u64::MAX, 0, 0, 0); // waits for an event
+                let mut events = [0u8; 24 * 8];
+                let n = syscall(READ, device as u64, events.as_mut_ptr() as u64, events.len() as u64, 0, 0, 0);
+                if n <= 0 || n % 24 != 0 {
+                    print("evdev read failed\n");
+                    exit(1)
+                }
+                for e in events[..n as usize].chunks(24) {
+                    let (kind, code) = (u16::from_le_bytes([e[16], e[17]]), u16::from_le_bytes([e[18], e[19]]));
+                    let value = i32::from_le_bytes([e[20], e[21], e[22], e[23]]);
+                    if kind != 1 {
+                        continue; // EV_SYN
+                    }
+                    print("code ");
+                    number(code as u64);
+                    print(" value ");
+                    number(value as u64);
+                    print("\n");
+                    if code == 16 && value == 0 {
+                        print("bye\n");
+                        exit(0)
+                    }
+                }
+            }
+        }
         b"cat" => {
             // arguments are NUL terminated in memory, as `open` needs them
             let file = open(unsafe { argument(stack, 2) }.as_ptr(), 0);
