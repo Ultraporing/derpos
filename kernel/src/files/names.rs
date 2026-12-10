@@ -124,8 +124,15 @@ pub fn resolve(idents: &[Ident], name: &str) -> Result<usize, &'static str> {
         return Ok(at);
     }
     let aliases = aliases();
-    if let Some(at) = idents.iter().position(|i| i.alias(&aliases).is_some_and(|a| a.eq_ignore_ascii_case(name))) {
-        return Ok(at);
+    // two volumes with one key (a cloned disk) share the alias: then only the id says which
+    let mut aliased =
+        idents.iter().enumerate().filter(|(_, i)| i.alias(&aliases).is_some_and(|a| a.eq_ignore_ascii_case(name)));
+    match (aliased.next(), aliased.next()) {
+        (Some((at, _)), None) => return Ok(at),
+        (Some(_), Some(_)) => {
+            return Err("two volumes carry this alias (a cloned disk?): use the id from lsblk (d1p2)");
+        }
+        _ => {}
     }
     let mut matching = idents.iter().enumerate().filter(|(_, i)| i.base_name().eq_ignore_ascii_case(name));
     match (matching.next(), matching.next()) {

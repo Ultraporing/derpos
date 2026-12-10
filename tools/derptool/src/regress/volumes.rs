@@ -91,6 +91,8 @@ pub fn g_volumes(r: &mut R) {
             "ls EFI/BOOT",
             "cat note.txt",
             "eject d1",
+            "rm \"EFI/BOOT/BOOTX64.EFI.\"",
+            "ls EFI/BOOT",
             "umount",
             "selftest"
         ],
@@ -134,17 +136,22 @@ pub fn g_volumes(r: &mut R) {
     );
     r.check("boot volume: the drive the system started from is not ejected", o[23].contains("cannot be ejected"));
     r.check(
+        "boot volume: a trailing dot does not get past the guard",
+        o[24].contains("a boot file of the volume") && o[25].contains("BOOTX64.EFI"),
+    );
+    r.check(
         "selftest: volume names, hostile labels, boot file guard",
-        o[25].contains("selftest:") && !o[25].contains("FAILED"),
+        o[27].contains("selftest:") && !o[27].contains("FAILED"),
     );
 
     // after a restart the alias comes from derpos.conf; the removed one stays removed
-    let p = r.boot(disks, steps!["alias", "lsblk", "mount games"]);
+    let p = r.boot(disks, steps!["alias", "lsblk", "mount games", "umount", b"mount Ga\t"]);
     r.check(
         "alias: kept in derpos.conf across a restart, a removed one stays removed",
         p[0].contains("Games  d0p1") && !p[0].contains("Spare") && p[1].contains("Games (alias of BAD[2JX)"),
     );
     r.check("alias: names match without case", p[2].contains("mounted d0p1"));
+    r.check("alias: Tab completes an alias after mount", p[4].contains("mounted d0p1 (FAT32) read-only, named Games"));
 }
 
 pub fn g_gui_volumes(r: &mut R) {

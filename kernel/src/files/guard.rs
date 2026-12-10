@@ -19,7 +19,9 @@ pub const REFUSED: &str =
 
 /// Would this change touch a boot file? `removal`: `path` is removed or renamed (a folder with all it holds).
 pub fn guarded(path: &str, removal: bool) -> bool {
-    let p = path.trim_end_matches('/').to_ascii_lowercase();
+    // FAT and NTFS find a name with dots or spaces at its end as the name without them: compare it that way
+    let parts: alloc::vec::Vec<&str> = path.split('/').map(|p| p.trim_end_matches(['.', ' '])).collect();
+    let p = parts.join("/").trim_end_matches('/').to_ascii_lowercase();
     let in_efi = p == "/efi" || p.starts_with("/efi/");
     let program = p.starts_with("/efi/") && p.ends_with(".efi");
     let own = p == "/derpos.conf" || p == "/derpos.users";
@@ -56,6 +58,8 @@ pub fn selftest() -> bool {
     guarded("/EFI/BOOT/BOOTX64.EFI", false)
         && guarded("/efi/Microsoft/Boot/bootmgfw.efi", true)
         && guarded("/EFI", true)
+        && guarded("/EFI/BOOT/BOOTX64.EFI. .", false)
+        && guarded("/EFI./boot", true)
         && guarded("/EFI/BOOT/", true)
         && !guarded("/EFI/BOOT", false)
         && !guarded("/EFI/notes.txt", false)

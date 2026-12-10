@@ -263,7 +263,8 @@ pub fn arguments(files: &Files, command: &str, before: &[String], part: &str) ->
 
 fn volumes(files: &Files, found: &mut Found, part: &str) {
     // the list as it is: no new look at the disks for a key press
-    files.volume_list().iter().for_each(|(name, _)| found.offer(part, name, false));
+    // names from disks are offered only when the shell reads them back as they are
+    files.volume_list().iter().filter(|(name, _)| typeable(name)).for_each(|(name, _)| found.offer(part, name, false));
 }
 
 fn zones(found: &mut Found, part: &str) {

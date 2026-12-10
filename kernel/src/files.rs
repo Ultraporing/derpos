@@ -63,7 +63,7 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
 
 impl Files {
     pub fn new() -> Files {
-        Files {
+        let mut files = Files {
             volumes: part::scan(),
             mounted: None,
             mounted_volume: None,
@@ -73,7 +73,9 @@ impl Files {
             names: None,
             mounted_boot: false,
             force: false,
-        }
+        };
+        files.idents(); // read once here, so that Tab completion has the names without reading a disk
+        files
     }
 
     /// The names of the volumes, in the order of `volumes` (looked up again when the list changed).
@@ -120,6 +122,7 @@ impl Files {
                 *v = kept;
             }
         }
+        self.idents();
         true
     }
 
