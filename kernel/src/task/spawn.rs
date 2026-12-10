@@ -1,0 +1,182 @@
+//! Creating and ending threads. Threads are never freed: the slot and stack of a finished one wait on a list for the
+//! next `spawn`. A new thread goes to an idle CPU if there is one, else into the queue of the spawning CPU.
+
+use super::rq::{HINTS, IDLE, RQ, count, this_cpu, with_local};
+use super::thread::{Link, State, Thread, User, VectorState, first_frame, new_stack};
+use super::{Job, kernel_root, load_root, yield_now};
+use crate::cpu::{self, Frame};
+use crate::sync::Lock;
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::ptr::null_mut;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+/// A pointer to a thread, which lives forever.
+pub(super) struct Ptr(pub *mut Thread);
+
+unsafe impl Send for Ptr {}
+
+/// Every thread there is, for the listing.
+pub(super) static ALL: Lock<Vec<Ptr>> = Lock::new(Vec::new());
+
+/// Threads that have ended, linked through `next`.
+static FREE: Lock<Ptr> = Lock::new(Ptr(null_mut()));
+
+/// A thread has ended and the CPU left it: its slot may be reused once the stub has released the stack.
+pub(super) fn release(t: *mut Thread) {
+    let mut free = FREE.lock();
+    unsafe { (*t).next = free.0 };
+    free.0 = t;
+}
+
+/// A slot of an ended thread whose stack is free, or a new one.
+fn slot() -> *mut Thread {
+    {
+        let mut free = FREE.lock();
+        let mut link: *mut *mut Thread = &mut free.0;
+        while let Some(t) = unsafe { (*link).as_mut() } {
+            if t.on_cpu.load(Ordering::Acquire) == 0 {
+                let found = unsafe { *link };
+                unsafe { *link = t.next };
+                return found;
+            }
+            link = &mut t.next;
+        }
+    }
+    let t = Box::leak(Box::new(Thread::new(State::Done, false, None, false)));
+    t.stack = new_stack();
+    let mut all = ALL.lock();
+    t.id = all.len();
+    let t: *mut Thread = t;
+    all.push(Ptr(t));
+    t
+}
+
+/// Where a new thread starts: an idle CPU, claimed, or the calling one.
+fn placement() -> (usize, bool) {
+    let idle = IDLE.load(Ordering::Relaxed);
+    if idle != 0 {
+        let bit = idle & idle.wrapping_neg();
+        if IDLE.fetch_and(!bit, Ordering::AcqRel) & bit != 0 {
+            return (bit.trailing_zeros() as usize, true);
+        }
+    }
+    let was_on = cpu::interrupts_enabled();
+    cpu::cli();
+    let here = this_cpu(count());
+    if was_on {
+        cpu::sti();
+    }
+    (here, false)
+}
+
+/// Gives a ready thread to a CPU's queue; `fill` sets it up first, under the lock that protects it.
+fn start_thread(t: *mut Thread, fill: impl FnOnce(&mut Thread)) {
+    let (cpu, message) = placement();
+    {
+        let mut rq = RQ[cpu].0.lock();
+        let th = unsafe { &mut *t };
+        fill(th);
+        th.priority.lift();
+        (th.state, th.key, th.until_tsc, th.pin, th.idle, th.ticks) = (State::Ready, 0, 0, None, false, 0);
+        th.link = Link::None;
+        rq.push(t);
+    }
+    if message {
+        cpu::reschedule(HINTS[cpu].apic.load(Ordering::Relaxed));
+    }
+}
+
+pub struct Handle(pub(super) Arc<AtomicBool>);
+
+impl Handle {
+    pub fn finished(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn join(&self) {
+        while !self.finished() {
+            super::sleep(1);
+        }
+    }
+}
+
+/// Runs `job` on a new thread, on any CPU.
+pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
+    let done = Arc::new(AtomicBool::new(false));
+    let signal = done.clone();
+    let job: Box<Job> = Box::new(Box::new(move || {
+        job();
+        signal.store(true, Ordering::Release);
+    }));
+    let argument = Box::into_raw(job) as u64;
+    let t = slot();
+    start_thread(t, |th| {
+        th.frame = first_frame(th.stack, start as *const () as u64, argument);
+        th.user = None;
+    });
+    Handle(done)
+}
+
+/// A thread that starts in user mode with the page tables `root`.
+pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> Handle {
+    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base).0
+}
+
+/// Another thread of a process, starting with `frame`. Returns its handle and thread id.
+pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
+    spawn_frame(frame, root, process, fs_base, clear_tid, cpu::gs_base_now())
+}
+
+pub fn spawn_frame(
+    first: Frame,
+    root: u64,
+    process: usize,
+    fs_base: u64,
+    clear_tid: u64,
+    gs_base: u64,
+) -> (Handle, u32) {
+    static TID: AtomicU32 = AtomicU32::new(1);
+    let done = Arc::new(AtomicBool::new(false));
+    let fpu = VectorState::new();
+    let tid = TID.fetch_add(1, Ordering::Relaxed);
+    let user = Box::new(User { fpu, root, fs_base, gs_base, process, done: done.clone(), tid, clear_tid });
+    let t = slot();
+    start_thread(t, |th| {
+        let frame = (th.stack - 256) as *mut Frame;
+        unsafe { frame.write(first) }
+        th.frame = frame as usize;
+        th.user = Some(user);
+    });
+    (Handle(done), tid)
+}
+
+/// Ends the running user thread. The caller must switch away and never return
+/// to it. Interrupts must be off.
+pub fn exit_user() {
+    // leave the program's page tables before its owner may free them
+    load_root(kernel_root());
+    finish(true);
+}
+
+/// The running thread is done; it is never queued again.
+fn finish(user: bool) {
+    with_local(|rq, _| {
+        let t = rq.current;
+        rq.remove_sleeper(t);
+        let t = unsafe { &mut *t };
+        t.state = State::Done;
+        if user && let Some(user) = t.user.take() {
+            user.done.store(true, Ordering::Release);
+        }
+    });
+}
+
+pub(super) extern "win64" fn start(job: *mut Job) -> ! {
+    (*unsafe { Box::from_raw(job) })();
+    finish(false);
+    loop {
+        yield_now();
+    }
+}

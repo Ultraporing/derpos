@@ -38,6 +38,19 @@ impl<T> Lock<T> {
         Guard { lock: self, interrupts_were_on: on }
     }
 
+    /// The lock if nobody holds it; never waits.
+    pub fn try_lock(&self) -> Option<Guard<'_, T>> {
+        let on = crate::cpu::interrupts_enabled();
+        crate::cpu::cli();
+        if self.taken.swap(true, Ordering::Acquire) {
+            if on {
+                crate::cpu::sti();
+            }
+            return None;
+        }
+        Some(Guard { lock: self, interrupts_were_on: on })
+    }
+
     /// For the panic and exception paths, where the holder will never return.
     pub fn force_unlock(&self) {
         self.taken.store(false, Ordering::Release);

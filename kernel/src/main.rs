@@ -53,6 +53,7 @@ mod procfs;
 mod registry;
 mod resolution;
 mod rng;
+mod schedbench;
 mod screen;
 mod script;
 mod secureboot;

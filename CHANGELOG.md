@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Scheduler: a run queue per CPU (own cache lines, own short-held lock, no allocation in the interrupt path) instead of one queue and one lock for all; a woken thread stays on the CPU it ran on last unless an idle CPU can take it, idle CPUs steal from the busiest queue, MLFQ levels, aging, key based wait/wake and sub-tick sleeps as before. `cpus` shows stolen threads, `threads` the last CPU, new command `schedbench` (yields and wake-up round trips per second) (#40).
 
 ## 0.16.0
 - Desktop: one shared scroll bar widget (`gui/widgets/scrollbar.rs`) replaces the two arrow buttons in the terminal, file explorer (list and places), text editor and the settings lists: dark track, small arrow button at each end, lighter thumb sized to the visible part (minimum size), dragging the thumb, a click on the track pages up or down, hidden when everything fits. The mouse wheel scrolls the window under the pointer (3 rows a notch), also in the editor and the settings lists. PS/2 mice now switch on the wheel (IntelliMouse handshake). `derptool drive` got the step `wheel:<n>`; new regression group `gui-scrollbar` (#63).
