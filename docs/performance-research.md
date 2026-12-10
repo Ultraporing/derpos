@@ -199,8 +199,8 @@ video memory behind PCIe, so writing only the changed spans (step 1 of #37) is w
 
 xHCI, HDA and virtio-net now raise MSI/MSI-X messages (`irq` shows each source by name), the input thread and the
 idle shell sleep until an interrupt or a console key wakes them, and the network waits sleep until a frame arrives.
-Same `derptool drive` steps before and after (virtio-net, `usb-kbd` and `usb-mouse` on a `qemu-xhci`, shell idle at
-the prompt, two `cpus` about 6 s apart):
+Same machine and idle steps before and after (virtio-net, `usb-kbd` and `usb-mouse` on a `qemu-xhci`, shell idle at
+the prompt, two `cpus` about 6 s apart; the "before" boot also had an HDA card, which is idle there):
 
 | | context switches in the idle interval (all CPUs) | per second | `ping 10.0.2.2` (QEMU's user network) |
 |---|---|---|---|
