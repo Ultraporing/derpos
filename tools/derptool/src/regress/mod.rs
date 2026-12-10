@@ -52,6 +52,7 @@ mod qemu;
 mod scenario;
 mod sha;
 mod sound;
+mod tab_complete;
 mod textedit;
 mod web;
 
@@ -100,6 +101,7 @@ use qemu::*;
 use scenario::*;
 use sha::*;
 use sound::*;
+use tab_complete::*;
 use textedit::*;
 use util::*;
 use web::*;
