@@ -47,6 +47,7 @@ pub fn g_display_virtio(r: &mut R) {
             "key:down",
             "key:down",
             "key:down",
+            "key:down",
             "key:ret",
             "expect:gui: settings opened",
             "move:200,146",

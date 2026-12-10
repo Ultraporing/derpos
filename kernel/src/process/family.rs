@@ -25,6 +25,7 @@ impl Process {
         child.own.live.store(1, Ordering::Release);
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;
+        child.own.address.store(pointer, Ordering::Relaxed);
         let (handle, _) = task::spawn_thread(
             frame.thread_copy(if stack != 0 { stack } else { frame.rsp }),
             child.root,
@@ -64,6 +65,7 @@ impl Process {
         let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
+        self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         core::mem::swap(&mut self.low, &mut new.low);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
         (self.windows, self.cmdline, self.win_error, self.gs_base) = (new.windows, new.cmdline, 0, new.gs_base);

@@ -683,6 +683,17 @@ pub const GROUPS: &[Group] = &[
         run: g_gui_bgout,
     },
     Group {
+        name: "gui-taskmgr",
+        needs: PROGS,
+        heavy: false,
+        weight: 45,
+        checks: &[
+            "desktop: Ctrl+Shift+Esc opens the task manager, a background program is listed and ended, the kernel refuses",
+            "desktop: the task manager's Performance tab draws its graphs",
+        ],
+        run: g_gui_taskmgr,
+    },
+    Group {
         name: "gui-block",
         needs: PROGS,
         heavy: false,

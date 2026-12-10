@@ -115,6 +115,12 @@ impl Cached {
         len < 2 * LINE && len % sector == 0 && lba.checked_add((len / sector) as u64).is_some_and(|e| e <= cached_end)
     }
 
+    /// A read that goes to the disk, counted for the task manager.
+    fn disk_read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
+        crate::block::count_read(buf.len());
+        self.disk.read(lba, buf)
+    }
+
     /// Brings line `number` into the cache, with the lines after it if the access is sequential.
     fn fetch(&self, state: &mut State, number: u64) -> Result<()> {
         let per_line = self.per_line();
@@ -126,13 +132,13 @@ impl Cached {
             count += 1;
         }
         let mut data = vec![0; count as usize * LINE];
-        if count > 1 && self.disk.read(number * per_line, &mut data).is_err() {
+        if count > 1 && self.disk_read(number * per_line, &mut data).is_err() {
             // a bad sector further on must not fail this read: only the line itself
             (count, state.window) = (1, MIN_WINDOW);
             data.truncate(LINE);
         }
         if count == 1 {
-            self.disk.read(number * per_line, &mut data)?;
+            self.disk_read(number * per_line, &mut data)?;
         }
         state.window = if sequential { (state.window * 2).min(MAX_WINDOW) } else { MIN_WINDOW };
         AHEAD.fetch_add(count - 1, Ordering::Relaxed);
@@ -163,7 +169,7 @@ impl Cached {
                 MISSES.fetch_add(1, Ordering::Relaxed);
                 if self.fetch(state, number).is_err() {
                     // a bad sector elsewhere in the line must not fail this read
-                    return self.disk.read(lba, buf);
+                    return self.disk_read(lba, buf);
                 }
             }
             state.next = number + 1;
@@ -211,7 +217,7 @@ impl BlockDevice for Cached {
 
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
         if !self.cacheable(lba, buf.len()) {
-            return self.disk.read(lba, buf);
+            return self.disk_read(lba, buf);
         }
         let mut state = self.state.lock();
         state.follow(self.disk.medium());
@@ -236,6 +242,7 @@ impl BlockDevice for Cached {
         if direct.is_empty() {
             return;
         }
+        crate::block::count_read(direct.iter().map(|r| r.buf.len()).sum());
         self.disk.read_many(&mut direct);
         for (r, i) in direct.into_iter().zip(placed) {
             requests[i].result = r.result;
@@ -248,6 +255,7 @@ impl BlockDevice for Cached {
         let per_line = self.per_line();
         let mut state = self.state.lock();
         state.follow(self.disk.medium());
+        crate::block::count_written(buf.len());
         let result = self.disk.write(lba, buf);
         // drop what the write touched, whether or not it succeeded
         let last = lba.saturating_add((buf.len() / sector).saturating_sub(1) as u64);

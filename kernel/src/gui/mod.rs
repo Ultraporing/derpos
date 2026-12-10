@@ -18,6 +18,7 @@ mod render;
 mod scrollback;
 mod settings;
 mod startmenu;
+mod taskmgr;
 mod terminal;
 mod termio;
 mod trace;
@@ -54,6 +55,7 @@ enum App {
     Files,
     Viewer,
     Settings,
+    TaskManager,
     Native(u32), // a program's window
 }
 
@@ -72,6 +74,7 @@ struct Desktop<'a> {
     browser: Browser,
     viewer: Option<Viewer>,
     settings: Option<alloc::boxed::Box<settings::SettingsApp>>,
+    taskmgr: Option<alloc::boxed::Box<taskmgr::TaskManager>>,
     natives: Vec<(u32, String, i32, i32)>, // windows of programs
     native_version: u64,
     x: i32,
@@ -113,6 +116,7 @@ impl Desktop<'_> {
             App::Files => (width - 616, 90, 608, 360),
             App::Viewer => (220, 180, 560, 360),
             App::Settings => (160, 40, 760, 540),
+            App::TaskManager => (180, 60, 780, 520),
             App::Native(id) => {
                 let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
@@ -133,6 +137,7 @@ impl Desktop<'_> {
             App::Terminal(n) => return alloc::format!("Terminal {}", n + 1),
             App::Files => "Files",
             App::Settings => "Settings",
+            App::TaskManager => "Task Manager",
             App::Viewer => self.viewer.as_ref().map_or("Viewer", |v| if v.modified { "Editor *" } else { "Editor" }),
             App::Native(id) => {
                 return self.natives.iter().find(|n| n.0 == id).map_or_else(String::new, |n| n.1.clone());
@@ -171,6 +176,7 @@ impl Desktop<'_> {
                 native::key_input(id, c);
             }
             App::Settings => self.settings_key(c),
+            App::TaskManager => self.task_manager_key(c),
         }
     }
 
@@ -217,6 +223,7 @@ impl Desktop<'_> {
             App::Files => (1, 0),
             App::Viewer => (2, 0),
             App::Settings => (2, 1),
+            App::TaskManager => (2, 2),
             App::Native(id) => (3, *id as usize),
         });
         // from the start button to the tray; the buttons shrink when there are many
@@ -367,6 +374,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 browser: Browser::new(),
                 viewer: None,
                 settings: None,
+                taskmgr: None,
                 natives: Vec::new(),
                 native_version: 0,
                 x: width as i32 / 2,

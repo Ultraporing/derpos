@@ -12,4 +12,4 @@
 Keys: `q` or Ctrl+C ends, `s` cycles the sorting (cpu, time, state).
 
 `top -n 1` prints one frame without clearing the screen and ends; the first frame shows averages since boot. The regress
-group `shell` uses it. The structured API (`task::cpu_ticks`, `task::threads`, `process::job_info`) is meant for a graphical task manager (#52) too.
+group `shell` uses it. The same structured API (`task::cpu_ticks`, `task::threads`, plus `process::job_stats`) feeds the desktop's Task Manager, see [taskmanager.md](taskmanager.md).

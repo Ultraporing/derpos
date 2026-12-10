@@ -7,7 +7,7 @@ use super::trace;
 use crate::text;
 use alloc::format;
 
-pub const APPS: [&str; 5] = ["Terminal", "New terminal", "File Explorer", "Settings", "Text editor"];
+pub const APPS: [&str; 6] = ["Task Manager", "Terminal", "New terminal", "File Explorer", "Settings", "Text editor"];
 pub const POWER: [&str; 3] = ["Shell", "Restart", "Shut down"];
 
 const WIDTH: i32 = 230;
@@ -23,21 +23,22 @@ pub enum Action {
     NewTerminal,
     Explorer,
     Settings,
+    TaskManager,
     Editor,
     Shell,
     Restart,
     Shutdown,
 }
 
-const APP_ACTIONS: [Action; 5] =
-    [Action::Terminal, Action::NewTerminal, Action::Explorer, Action::Settings, Action::Editor];
+const APP_ACTIONS: [Action; 6] =
+    [Action::TaskManager, Action::Terminal, Action::NewTerminal, Action::Explorer, Action::Settings, Action::Editor];
 const POWER_ACTIONS: [Action; 3] = [Action::Shell, Action::Restart, Action::Shutdown];
 
 #[derive(Default)]
 pub struct Start {
     pub open: bool,
     power: bool,     // the power menu is open
-    selected: usize, // 0..3 the programs, 3 the power button
+    selected: usize, // the programs, then the power button
     chosen: usize,   // the entry of the power menu
 }
 
@@ -228,19 +229,26 @@ impl Start {
             let hover = r.contains(pointer.0, pointer.1);
             canvas.fill(r, shade(self.selected == n, hover));
             let icon = Rect::new(r.x + 8, r.y + 7, 20, 20);
-            match n {
-                0 | 1 => {
+            match APP_ACTIONS[n] {
+                Action::TaskManager => {
+                    // a small graph: dark box with a rising line
+                    canvas.fill(icon, 0x0B1A12);
+                    for (k, h) in [4, 9, 6, 13, 10, 16].iter().enumerate() {
+                        canvas.fill(Rect::new(icon.x + 2 + k as i32 * 3, icon.y + 18 - h, 2, *h), 0x3DDC6F);
+                    }
+                }
+                Action::Terminal | Action::NewTerminal => {
                     canvas.fill(icon, 0x101010);
                     canvas.label(icon.x + 2, icon.y + 2, ">_", 2, 0x40E040);
                 }
-                3 => {
+                Action::Settings => {
                     // sliders: three bars with a knob each
                     for (row, knob) in [(2, 12), (9, 5), (16, 14)] {
                         canvas.fill(Rect::new(icon.x, icon.y + row + 1, 20, 2), 0x606060);
                         canvas.fill(Rect::new(icon.x + knob - 2, icon.y + row - 1, 5, 6), 0x1C3F94);
                     }
                 }
-                4 => {
+                Action::Editor => {
                     // a sheet with lines of text
                     canvas.fill(Rect::new(icon.x + 3, icon.y, 14, 20), WHITE);
                     canvas.frame(Rect::new(icon.x + 3, icon.y, 14, 20), 0x404040);

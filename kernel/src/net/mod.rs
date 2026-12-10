@@ -17,6 +17,15 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 /// Receive interrupts so far, and whether the card has them.
 static ARRIVALS: AtomicU64 = AtomicU64::new(0);
 static INTERRUPT: AtomicBool = AtomicBool::new(false);
+/// Bytes of the frames received and sent since boot, for the task manager. One relaxed add per frame.
+static RECEIVED_BYTES: AtomicU64 = AtomicU64::new(0);
+static SENT_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// (bytes received, bytes sent) since boot.
+pub fn traffic() -> (u64, u64) {
+    (RECEIVED_BYTES.load(Ordering::Relaxed), SENT_BYTES.load(Ordering::Relaxed))
+}
+
 /// How long a waiter sleeps when the card has an interrupt: covers a lost one.
 const FALLBACK_TICKS: u64 = 5;
 

@@ -15,8 +15,9 @@ fn g_gui_settings(r: &mut R) {
         &[
             "type:gui trace",
             "wait:3",
-            // start menu entry 4: Settings
+            // start menu entry 5: Settings
             "key:meta_l",
+            "key:down",
             "key:down",
             "key:down",
             "key:down",
