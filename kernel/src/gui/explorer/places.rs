@@ -172,7 +172,7 @@ impl Places {
                 (true, _) => {
                     format!("{size} {}", if mounted.is_some_and(|m| m.1) { "read-write" } else { "read-only" })
                 }
-                (false, _) if place.encrypted == Some(false) => format!("{size}  locked: Unlock..."),
+                (false, _) if place.encrypted == Some(false) => format!("{size}  locked"),
                 (false, Some(reason)) => String::from(*reason),
                 (false, None) if place.encrypted == Some(true) => format!("{size}  unlocked"),
                 (false, None) => format!("{size}  unmounted"),
