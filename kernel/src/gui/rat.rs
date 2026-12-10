@@ -141,7 +141,7 @@ fn paint(pic: &mut Pic) {
             pic.dot(cx + x, cy - ch + row, if edge { CHEESE_EDGE } else { CHEESE });
         }
     }
-    for (hx, hy, r) in [(45, -10, 6), (62, -25, 4), (30, -22, 3)] {
+    for (hx, hy, r) in [(18, -12, 5), (48, -10, 4), (25, -25, 3), (55, -6, 3)] {
         pic.ellipse(at(cx, hx), at(cy, hy), at(0, r), at(0, r), HOLE);
     }
 }

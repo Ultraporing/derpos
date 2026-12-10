@@ -17,6 +17,7 @@ use super::viewer::Viewer;
 use super::widgets::{BAR_WIDTH, Scrollbar};
 use crate::files::Files;
 use crate::fs::{DirEntry, Kind};
+use crate::i18n::{T, tr};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -262,8 +263,8 @@ impl Browser {
         canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
         let [up, unmount] = buttons(area);
         canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), 0xD8D8D8);
-        canvas.button(up, "Up", 0xF0F0F0);
-        canvas.button(unmount, "Unmount", 0xF0F0F0);
+        canvas.button(up, tr(T::Up), 0xF0F0F0);
+        canvas.button(unmount, tr(T::Unmount), 0xF0F0F0);
         if self.mounted {
             let [new, delete, copy, paste, rename] = actions(area);
             // greyed on a read-only volume
@@ -286,7 +287,7 @@ impl Browser {
         } else if self.mounted {
             &self.path
         } else {
-            "Pick a place on the left"
+            tr(T::PickPlace)
         };
         canvas.label(area.x + 128, area.y + 5, title, (area.w - 128 - 56) / 8, BLACK);
 
@@ -316,7 +317,7 @@ impl Browser {
             canvas.label(right - 4 - size.len() as i32 * 8, y + 1, &size, 12, 0x606060);
         }
         if self.rows() == 0 {
-            let text = if self.mounted { "(empty)" } else { "(nothing mounted)" };
+            let text = if self.mounted { tr(T::Empty) } else { tr(T::NothingMounted) };
             canvas.label(list.x + 4, list.y + 1, text, columns, 0x606060);
         }
     }

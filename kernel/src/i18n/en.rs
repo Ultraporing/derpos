@@ -53,4 +53,11 @@ const TEXTS: [&str; COUNT] = [
     "Desktop theme",
     "Classic",
     "Rat",
+    "Places",
+    "Up",
+    "Unmount",
+    "Pick a place on the left",
+    "(empty)",
+    "(nothing mounted)",
+    "Mount read-write",
 ];

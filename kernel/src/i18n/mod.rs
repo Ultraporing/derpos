@@ -117,6 +117,13 @@ texts!(
     Theme,
     ThemeClassic,
     ThemeRat,
+    Places,
+    Up,
+    Unmount,
+    PickPlace,
+    Empty,
+    NothingMounted,
+    MountReadWrite,
 );
 
 /// Checks the tables: every text and name is there and none is empty; a few known translations.

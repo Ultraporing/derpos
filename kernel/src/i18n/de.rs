@@ -53,4 +53,11 @@ const TEXTS: [&str; COUNT] = [
     "Desktop-Design",
     "Klassisch",
     "Ratte",
+    "Orte",
+    "Hoch",
+    "Trennen",
+    "Links einen Ort wählen",
+    "(leer)",
+    "(nichts eingehängt)",
+    "Mit Schreibrecht",
 ];
