@@ -17,7 +17,11 @@ The first that applies:
 3. **`DBoot`** for the partition the system was started from (the firmware names it),
 4. the id.
 
-`DSystem` is reserved for a DerpFS system volume (#62); none is recognised yet, so no volume gets that name today.
+`DSystem` is the DerpFS system volume (#62, [install.md](install.md)): a partition of the disk the system started
+from with the GPT type DerpFS and the GPT name or DerpFS label `DSystem`, found and checked by the kernel at the
+start. It is called `DSystem` before any label rule, is marked `[system volume]` in `lsblk`, has no Eject, and
+removing its `derpos.conf`/`derpos.users` needs `-f` like the boot files. A label `DSystem` on any other volume is
+still dropped, so no foreign disk can take the name.
 NTFS, exFAT and HFS+ labels are not read yet (they sit in files or directory entries, not at a fixed place).
 
 The id stays visible: `lsblk` lists it first, the explorer shows it on the second line of each place, Properties

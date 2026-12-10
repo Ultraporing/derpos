@@ -128,7 +128,8 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
-- DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`;
+- DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`, `fsck`;
+  holds the system volume DSystem (settings, accounts, drivers; [docs/install.md](docs/install.md));
   see [docs/derpfs.md](docs/derpfs.md)
 - ext4 read and write (`mount <v> -w`; clean ext4 only, results checked with Linux
   `e2fsck`). It does not use the journal: after a crash during a write, Linux may need a
@@ -160,20 +161,21 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `tz`, `tz list [filter]`, `tz set <zone\|number>`, `tz dst on\|off`, `tz auto on\|off`, `tz rtc utc\|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
 | `locale`, `locale list`, `locale set <region>`, `locale format <category> <region>`, `locale hours 24\|12` | language, region and a region per format category |
 | `kbd`, `kbd list`, `kbd set <name>`, `kbd next`, `kbd enable\|disable <name>`, `kbd shortcut <name>` | keyboard layouts (19, dead keys, AltGr), switch with Alt+Shift or Super+Space |
-| `settings`, `settings get [Category] [Key]`, `settings list`, `settings set <Category.Key> <value>`, `settings save\|load [file]`, `settings reset`, `settings path` | all settings, stored in `derpos.conf` (INI style) on the boot partition; no hand editing needed, but allowed |
+| `settings`, `settings get [Category] [Key]`, `settings list`, `settings set <Category.Key> <value>`, `settings save\|load [file]`, `settings reset`, `settings path` | all settings, stored in `derpos.conf` (INI style) on the system volume DSystem, or on the boot partition of installs without one ([docs/install.md](docs/install.md)); no hand editing needed, but allowed |
 | `ntp`, `ntp sync [server]`, `ntp auto on\|off`, `ntp server list\|add\|del\|set\|reset` | time from NTP servers; automatic after boot and hourly (default on) |
 | `location update [zone,region,language,keyboard]` | take these from your public IP address (asks ip-info.com over HTTPS, only when you run it; also a Settings page) |
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
-| `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions (`lsblk`: id, size, type and name of every volume; the boot partition is marked) |
+| `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions (`lsblk`: id, size, type and name of every volume; the boot partition and the system volume DSystem are marked) |
 | `alias`, `alias <volume> <name>`, `alias -d <name>` | names of your choice for volumes, shown instead of the label and accepted by every command that takes a volume; kept in `derpos.conf` by `settings save` under the GPT GUID or file system serial (see [docs/volumes.md](docs/volumes.md)) |
 | `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
 | `mux`, `mux attach`, `mux ls` | terminal multiplexer: panes and windows on a console; Ctrl+B then `%` or `"` split, arrows focus, `x` close, `z` zoom, `c` new window, `n`/`p` change, `d` detach (see [docs/mux.md](docs/mux.md)) |
-| `mount <volume> [-w]`, `mount`, `umount [<volume>]` | mount (read-only unless `-w`; the volume by id `d1p2`, alias or label, the boot partition also as `DBoot`); `settings set Storage.Mount "<volume> -w, <other>"` mounts a list at every start, the first current and the others in the background (`settings save` keeps it; [docs/volumes.md](docs/volumes.md)); `mount` lists what is mounted, `mount <held volume>` switches to it, `umount <volume>` unmounts one |
+| `mount <volume> [-w]`, `mount`, `umount [<volume>]` | mount (read-only unless `-w`; the volume by id `d1p2`, alias or label, the boot partition also as `DBoot`, the system volume as `DSystem`); `settings set Storage.Mount "<volume> -w, <other>"` mounts a list at every start, the first current and the others in the background (`settings save` keeps it; [docs/volumes.md](docs/volumes.md)); `mount` lists what is mounted, `mount <held volume>` switches to it, `umount <volume>` unmounts one |
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
-| `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
+| `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it; refused for the boot partition and DSystem) |
+| `fsck <volume>` | check a whole DerpFS volume read-only (every tree node, key order, extents, bitmap); it must not be mounted |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read; `ls`, `cat` and `grep` color their output on the screen (never in pipes or files), see [docs/highlight.md](docs/highlight.md) |
 | `edit <file>`, `less <file>`, `more <file>` | text mode editor (arrows, Home/End/PgUp/PgDn, Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G keys, Ctrl+X exit with a question about unsaved changes; 1 MiB limit; no write on a read-only volume, hint `mount <v> -w`; not-text files view only) and pagers (Space/b, arrows, `/` search, `q`; also after a pipe: `ls \| less`); not in desktop terminals, see `docs/edit.md` |
 | `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |

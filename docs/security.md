@@ -164,8 +164,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
     are thrown away): in memory at once the account hashes and duress hashes are zeroed and dropped, the session
     ends, the backoff and the command history are cleared, all programs are ended; then the mounted volume is
     let go and every unlocked LUKS volume forgotten (its AES-XTS key schedules are zeroed when dropped);
-    `derpos.users` and `derpos.conf` on the boot volume are overwritten with zeros in place and removed; the
-    settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
+    `derpos.users` and `derpos.conf` on the boot volume are overwritten with zeros in place and removed (on the
+    DerpFS system volume DSystem, #62, they are only removed: DerpFS is copy-on-write and has no in-place write,
+    so older copies of both files stay in freed blocks until new writes reuse them; a gap to close with a scrub of
+    freed blocks); the settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
     its windows. The answer at the prompt is the one for "there is no account" (at `unlock`: "wrong
     passphrase"); the system then looks like one on which no account was ever made (open, like a fresh start).
   - *Never touched*: no disk is written raw or formatted, no volume other than DerpOS's own boot volume is

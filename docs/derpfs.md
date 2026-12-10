@@ -164,6 +164,17 @@ each: `key[16]`, `u64 child block`, `u64 child generation`.
 - **Timestamps** (`ctime_ns`, `mtime_ns`) are 0 until DerpOS has a clock. The
   inode's `generation` records the transaction that last changed it.
 
+## Whole-volume check
+
+Mounting checks only the superblocks, the root and (for a writable mount) the bitmap areas; every node and extent
+is checked when it is read. `fsck <volume>` in the shell, and the kernel at every start for the system volume
+DSystem ([install.md](install.md)), check everything at once (`kernel/src/derpfs/check.rs`, read only): every
+tree node (checksum, own block, generation, level, record layout), the key order across all nodes and the bounds
+the parents give, every extent (length, block count), no block referenced twice, and every referenced block set in
+the bitmap of the newest superblock. Blocks set in the bitmap that nothing references are counted as leaked; they
+waste space but cannot hurt. Data checksums are not read (that is done on every read). The walk is bounded (tree
+height 8, at most 2^26 nodes). `derptool mkderpfs check` is the host-side checker.
+
 ## Limits of this implementation
 
 - The Rust kernel flushes the disk cache before and after writing the superblock.
