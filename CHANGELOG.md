@@ -12,6 +12,7 @@
 - Shell: new `top` command, a live htop-like screen with the load of every CPU (busy and idle ticks counted per CPU by the scheduler), memory, uptime, threads (state, level, CPU % and CPU time) and programs in the background; `q`, Ctrl+C, `s` sorts, `top -n 1` prints one frame (#51).
 - DOS machine: OPL2 tremolo, vibrato and key scale level.
 - DOS machine: DPMI 0.9 host, stages 1-2 (`dos -p`, with DOS memory and real-mode interrupt calls): protected mode switch, descriptors, INT 31h basics, INT 21h from protected mode.
+- DOS machine: the DPMI host turns the environment segment of the PSP into a selector (as the DPMI 0.9 spec requires); DJGPP programs now start (tested with DOjS 1.14, which runs and prints its usage).
 - DOS machine: interrupt controller closer to the hardware (in-service register, vector base remapped by ICW1-4, slave mask) so DOOM with Sound Blaster runs.
 - DOS machine: Sound Blaster 2.0 (DSP, 8237 DMA, IRQ 7) with 8-bit playback in the audio stream.
 - DOS machine: AdLib (OPL2) tone generator (9 channels, FM) in the audio stream.

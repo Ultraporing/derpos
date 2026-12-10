@@ -41,6 +41,8 @@ pub struct Dpmi {
     /// Real mode callbacks: (handler selector, offset, call structure selector, offset).
     pub callbacks: [Option<(u16, u32, u16, u32)>; 16],
     pub next: u32,
+    /// The real mode environment segment of the PSP (word 2Ch), replaced by a selector while the program runs.
+    pub env: u16,
 }
 
 pub struct Block {
@@ -62,6 +64,7 @@ impl Default for Dpmi {
             memory: Vec::new(),
             callbacks: [None; 16],
             next: 0x1000,
+            env: 0,
         }
     }
 }
@@ -176,6 +179,19 @@ impl<H: Host> Dos<H> {
             self.ldt_set(index, *d);
             chosen[n] = selector(index);
         }
+        // DPMI: the environment segment in the PSP becomes a selector (size from its memory block, at most 64 KiB)
+        let psp = self.psp;
+        let env = self.guest(psp, 0x2C, 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
+        if env != 0 {
+            let paragraphs = self.guest(env.wrapping_sub(1), 3, 2).map_or(0x1000, |b| u16::from_le_bytes([b[0], b[1]]));
+            let limit = (paragraphs.clamp(1, 0x1000) as u32 * 16) - 1;
+            let Some(index) = self.ldt_alloc() else { return self.fail_exit("DPMI: no descriptors") };
+            self.ldt_set(index, descriptor((env as u32) << 4, limit, 0x92, 0));
+            if let Some(b) = self.guest(psp, 0x2C, 2) {
+                b.copy_from_slice(&selector(index).to_le_bytes());
+            }
+        }
+        self.dpmi.env = env;
         self.dpmi.active = true;
         let m = &mut self.machine;
         m.set_protected(true);
@@ -203,6 +219,12 @@ impl<H: Host> Dos<H> {
             return;
         }
         self.dpmi.active = false;
+        let (psp, env) = (self.psp, core::mem::take(&mut self.dpmi.env));
+        if env != 0 {
+            if let Some(b) = self.guest(psp, 0x2C, 2) {
+                b.copy_from_slice(&env.to_le_bytes());
+            }
+        }
         let m = &mut self.machine;
         m.set_protected(false);
         for (i, access) in [0x93u16, 0x9B, 0x93, 0x93, 0x93, 0x93].into_iter().enumerate() {
