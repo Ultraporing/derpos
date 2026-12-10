@@ -27,6 +27,9 @@ COM1 terminal    ┘  usb/, serial.rs                                  (keys: fo
   interrupt (no IOAPIC, an xHCI without MSI) brings back the look at every tick. `next_event(target)` still reads the
   hardware itself when its queue is empty. Hooks run in whichever of the two reads. Keys for the console wake the idle
   shell at once (`process::wake_background`).
+- Key repeat (`input/repeat.rs`): one delay and rate for every keyboard (`Keyboard.RepeatDelay`, `Keyboard.RepeatRate`);
+  the PS/2 keyboard repeats in hardware and gets them with command 0xF3, the USB driver repeats by itself, timed by
+  the TSC. A repeat is a press event with `repeat` set (docs/usb.md).
 
 ## Program windows
 

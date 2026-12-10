@@ -328,9 +328,13 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
 - A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
   or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
+- The hub descriptor is checked before use: the bytes really sent, its length field, type 0x29/0x2A and at least one
+  port (`selftest` feeds hostile ones). A slot whose memory cannot be allocated is disabled again (the slot the command
+  gave, Linux CVE-2026-142988).
 - Hot plug follows the same rules: root ports are looked at four times a second, hub ports once a second, a port is
   set up at most once a second (root) and at most two hub ports per look (a change that is not handled stays flagged),
   and a removed device's memory stays until its slot is reused, so a late transfer never writes into freed memory.
+  A pulled disk changes its medium number, so a volume mounted from it is dropped without another write.
 
 ## DOS guest
 
