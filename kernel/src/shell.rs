@@ -126,6 +126,8 @@ fn selftest() {
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push(("web: redirects keep encryption", crate::web::selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
+    results
+        .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
     results.push(("luks: hostile headers", crate::luks::header::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
