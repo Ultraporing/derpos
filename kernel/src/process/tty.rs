@@ -160,7 +160,9 @@ impl Process {
             return self.device_ioctl(which, request, argument);
         }
         // the window size is asked on any of the three that is the terminal, the rest only on standard input
-        let terminal = self.stdio.get(descriptor as usize).is_some_and(Option::is_none);
+        // standard output and error are also not a terminal while the shell collects them (`>`, a pipe)
+        let terminal = self.stdio.get(descriptor as usize).is_some_and(Option::is_none)
+            && (descriptor == 0 || crate::console::to_screen());
         if !terminal || (descriptor != 0 && request != TIOCGWINSZ) {
             return ENOTTY;
         }
