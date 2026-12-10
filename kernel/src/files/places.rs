@@ -52,21 +52,31 @@ impl Files {
 
     /// If the medium of the mounted volume (optical disc, floppy) was changed or taken out, the file system is
     /// dropped without writing a byte: whatever it still holds in memory belongs to the old medium. True if so.
+    /// A terminal's volume that the desktop has unmounted (shared.rs) is let go here the same way.
     pub fn drop_stale(&mut self) -> bool {
-        let Some((disk, medium)) = self.medium else { return false };
-        if crate::block::devices().get(disk).and_then(|d| d.medium()) == Some(medium) {
+        let gone = self.mounted.as_ref().is_some_and(|fs| fs.gone());
+        let changed = self
+            .medium
+            .is_some_and(|(disk, medium)| crate::block::devices().get(disk).and_then(|d| d.medium()) != Some(medium));
+        if !gone && !changed {
             return false;
         }
         let (name, writable) = self.mounted_volume.take().unwrap_or_default();
-        self.mounted = None;
+        if let Some(fs) = self.mounted.take() {
+            let _ = fs.close(false); // nothing is written to another medium; the claim goes after this
+        }
         super::claims::release_one(&name);
         self.mounted_boot = false;
         self.medium = None;
         self.cwd = String::from("/");
-        println!(
-            "{name}: the medium was changed or removed, unmounted{}",
-            if writable { " (unwritten data is lost)" } else { "" }
-        );
+        if gone {
+            println!("{name}: unmounted by the desktop");
+        } else {
+            println!(
+                "{name}: the medium was changed or removed, unmounted{}",
+                if writable { " (unwritten data is lost)" } else { "" }
+            );
+        }
         // a command may be halfway through: it must not go on on another volume, so the volumes held in the
         // background are written back and unmounted too instead of one taking over
         if !self.held.is_empty() {
@@ -140,7 +150,7 @@ impl Files {
             match mount(&volume, writable) {
                 Ok(Some(fs)) => {
                     let fs_name = fs.name();
-                    self.mounted = Some(fs);
+                    self.mounted = Some(super::shared::Handle::new(fs));
                     self.mounted_volume = Some((name, writable));
                     self.mounted_boot = boot;
                     self.medium =
@@ -185,7 +195,9 @@ impl Files {
     /// followed and nothing else is read. With it: whether names on this file system match without regard to case.
     pub fn list_for_completion(&mut self, dir: &str) -> Option<(Vec<crate::fs::DirEntry>, bool)> {
         let path = self.absolute(dir);
-        let fs = self.fs().ok()?;
+        self.drop_stale();
+        // no waiting behind another terminal's long copy on the same volume: no completion this time
+        let mut fs = self.mounted.as_ref()?.try_lock()?;
         let name = fs.name();
         let any_case =
             matches!(name, "FAT32" | "FAT16" | "FAT12" | "exFAT" | "NTFS" | "HFS+") || name.starts_with("ISO");

@@ -42,7 +42,7 @@ impl Desktop<'_> {
             }
             let size = self.terminal_size(n);
             // SAFETY: no command of the desktop runs (`running` is false), so nothing else uses `files`
-            let volume = unsafe { &*self.files }.mounted_volume().map(|(name, _)| String::from(name));
+            let volume = unsafe { &*self.files }.share_current();
             let start = deskterm::Start { home: task::console(), cols: size.0, rows: size.1, volume };
             match deskterm::open(start) {
                 Ok(id) => {

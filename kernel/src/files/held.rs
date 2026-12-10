@@ -5,11 +5,10 @@
 //! One rule keeps every older check right: while anything is mounted, a volume is current. So "nothing mounted"
 //! (`mounted_name()` is None) still means no volume at all, which the writers of the boot partition rely on.
 
+use super::shared::Handle;
 use super::{Files, claims};
 use crate::block::Result;
-use crate::fs::FileSystem;
 use crate::println;
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -18,7 +17,7 @@ pub const MAX_HELD: usize = 7;
 
 /// A mounted volume that is not the current one.
 pub struct Held {
-    fs: Box<dyn FileSystem>,
+    fs: Handle,
     id: String,
     writable: bool,
     boot: bool,
@@ -27,20 +26,25 @@ pub struct Held {
 }
 
 impl Held {
-    /// Its medium (optical disc, floppy) was changed or taken out since it was mounted.
+    /// Its medium (optical disc, floppy) was changed or taken out since it was mounted, or the desktop that lent it
+    /// to this terminal unmounted it (shared.rs).
     fn stale(&self) -> bool {
-        self.medium
-            .is_some_and(|(disk, medium)| crate::block::devices().get(disk).and_then(|d| d.medium()) != Some(medium))
+        self.fs.gone()
+            || self.medium.is_some_and(|(disk, medium)| {
+                crate::block::devices().get(disk).and_then(|d| d.medium()) != Some(medium)
+            })
     }
 
-    /// Writes back and lets go of the volume.
-    fn close(mut self) -> Result<()> {
-        claims::release_one(&self.id);
-        if self.stale() {
+    /// Writes back and lets go of the volume (its claim only after writing back, and only if this console owns it).
+    fn close(self) -> Result<()> {
+        let stale = self.stale();
+        if stale && !self.fs.gone() {
             println!("{}: the medium was changed or removed, unmounted", self.id);
-            return Ok(()); // nothing is written to another medium
         }
-        self.fs.sync()
+        // nothing is written to another medium
+        let result = self.fs.close(!stale);
+        claims::release_one(&self.id);
+        result
     }
 }
 
