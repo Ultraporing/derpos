@@ -32,6 +32,10 @@ fn copy(volume: &Volume, offset: u64) -> Option<(u64, Header)> {
     if &first[..6] != magic || first[6..8] != [0, 2] || !SIZES.contains(&size) || number(&first, 256) != offset {
         return None;
     }
+    // the secondary copy lies right after the primary, which has the same size
+    if offset != 0 && size != offset {
+        return None;
+    }
     if first[72..104].split(|&c| c == 0).next() != Some(b"sha256") {
         return None;
     }

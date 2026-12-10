@@ -5,6 +5,7 @@ pub mod header;
 pub mod json;
 mod luks2;
 pub mod meta;
+mod metatest;
 mod v2;
 
 use crate::block::{BlockDevice, Result};
@@ -149,5 +150,5 @@ pub fn unlock(volume: &Volume, passphrase: &[u8]) -> Result<Arc<dyn BlockDevice>
 
 /// The selftests of the parsers: hostile LUKS1 headers and the JSON of LUKS2.
 pub fn selftest() -> bool {
-    header::selftest() && json::selftest()
+    header::selftest() && json::selftest() && metatest::selftest()
 }

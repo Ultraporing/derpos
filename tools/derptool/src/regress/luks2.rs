@@ -71,7 +71,7 @@ pub fn g_luks2(r: &mut R) {
     let a = fixture("luks2-argon2id.img");
     let b = fixture("luks2-pbkdf2-argon2i.img");
     let mut primary_bad = a.clone();
-    primary_bad[4100] ^= 0x55; // inside the JSON of the primary copy, its checksum is not made again
+    primary_bad[0] ^= 0x55; // the magic of the primary copy: the secondary must be found without it
     let mut both_bad = primary_bad.clone();
     both_bad[HEADER + 4100] ^= 0x55;
     let mut null = a.clone();
@@ -121,27 +121,20 @@ pub fn g_luks2(r: &mut R) {
     // the output of steps without a command is kept with the next command
     steps.extend(steps!["lsblk"]);
     let o = r.boot(extra, steps);
-    let all: String = (0..100).map(|i| o[i].clone()).collect();
-    let hello = all.matches(HELLO).count();
+    // steps without a command are kept with the next command: o[1] has both unlocks of d0, o[13] the refusals
+    let answer = |volume: &str| o[13].split("unlock ").find(|p| p.starts_with(volume)).unwrap_or("").to_string();
+    let unlocked = |i: usize, volume: &str| o[i].contains(&format!("unlocked {volume}")) && o[i + 1].contains(HELLO);
     r.check("luks2: the volumes are named as LUKS", o[0].matches("LUKS").count() >= 3);
-    r.check("luks2: a wrong passphrase is refused", all.contains("wrong passphrase"));
-    r.check(
-        "luks2: argon2id (4096-byte sectors) unlocks, files can be read",
-        hello >= 1 && all.contains("unlocked d0p1"),
-    );
-    r.check(
-        "luks2: pbkdf2 and argon2i slots unlock (512-byte sectors)",
-        all.matches("unlocked d1p1").count() == 2 && hello >= 3,
-    );
-    r.check(
-        "luks2: a damaged primary header falls back to the secondary copy",
-        all.contains("unlocked d2p1") && hello == 4,
-    );
-    r.check("luks2: both header copies damaged is refused", all.contains("both header copies are damaged"));
-    r.check("luks2: cipher_null is refused", all.contains("no cipher_null"));
-    r.check("luks2: JSON with a repeated key is refused", all.matches("both header copies are damaged").count() == 2);
+    r.check("luks2: a wrong passphrase is refused", o[1].contains("wrong passphrase"));
+    r.check("luks2: argon2id (4096-byte sectors) unlocks, files can be read", unlocked(1, "d0p1"));
+    r.check("luks2: pbkdf2 and argon2i slots unlock (512-byte sectors)", unlocked(4, "d1p1") && unlocked(7, "d1p1"));
+    r.check("luks2: a damaged primary header falls back to the secondary copy", unlocked(10, "d2p1"));
+    r.check("luks2: both header copies damaged is refused", answer("d3p1").contains("both header copies are damaged"));
+    r.check("luks2: cipher_null is refused", answer("d4p1").contains("no cipher_null"));
+    r.check("luks2: JSON with a repeated key is refused", answer("d6p1").contains("both header copies are damaged"));
+    let greedy = answer("d5p1");
     r.check(
         "luks2: too much Argon2 memory is refused with a message",
-        all.contains("needs 4096 MiB") && all.contains("not enough memory"),
+        greedy.contains("needs 4096 MiB") && greedy.contains("not enough memory"),
     );
 }
