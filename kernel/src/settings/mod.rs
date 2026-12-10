@@ -8,6 +8,7 @@ pub mod keys;
 mod regions;
 mod selftest;
 pub mod store;
+pub mod volumes;
 
 pub use boot::{
     boot_partition, load_boot_volume, location, needs_first_setup, read_boot_file, save_boot_volume, write_boot_file,
@@ -92,6 +93,8 @@ pub struct Settings {
     pub colors: bool,
     /// Index into `highlight::THEMES`.
     pub color_theme: u8,
+    /// Volume aliases: (stable key, name), see `volumes`.
+    pub aliases: Vec<(String, String)>,
 }
 
 impl Default for Settings {
@@ -121,6 +124,7 @@ impl Default for Settings {
             autostart_limit: 100_000,
             colors: true,
             color_theme: 0,
+            aliases: Vec::new(),
         }
     }
 }

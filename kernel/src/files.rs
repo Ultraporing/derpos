@@ -1,21 +1,26 @@
 //! Shell commands for disks and files.
 
+mod alias;
 mod claims;
+mod commands;
+mod guard;
+mod label;
+pub mod names;
 mod places;
 pub use places::Place;
 mod range;
 mod unlock;
 pub use unlock::volumes_generation;
+mod volcmd;
 mod write;
 
 use crate::block::Result;
-use crate::crypto::{crc32::crc32, sha256::sha256, sha512::sha512};
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
-use crate::{btrfs, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, pci, print, println, xfs};
+use crate::{btrfs, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, println, xfs};
 use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 type Mounter = fn(&Volume, bool) -> Result<Option<Box<dyn FileSystem>>>;
@@ -38,7 +43,10 @@ pub struct Files {
     mounted_volume: Option<(String, bool)>, // name and writable of the mounted volume
     medium: Option<(usize, u32)>,           // disk and medium number of a mounted volume on a removable drive
     cwd: String,
-    blocks: u32, // block::generation() when the volumes were looked for
+    blocks: u32,                             // block::generation() when the volumes were looked for
+    names: Option<(u32, Vec<names::Ident>)>, // the names of `volumes` and the volumes_generation() they belong to
+    mounted_boot: bool,                      // the mounted volume is the one the system started from
+    force: bool,                             // the shell's -f for this one command: boot files may be changed
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -56,14 +64,47 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
 
 impl Files {
     pub fn new() -> Files {
-        Files {
+        let mut files = Files {
             volumes: part::scan(),
             mounted: None,
             mounted_volume: None,
             medium: None,
             cwd: String::from("/"),
             blocks: crate::block::generation(),
+            names: None,
+            mounted_boot: false,
+            force: false,
+        };
+        files.idents(); // read once here, so that Tab completion has the names without reading a disk
+        files
+    }
+
+    /// The names of the volumes, in the order of `volumes` (looked up again when the list changed).
+    pub fn idents(&mut self) -> &[names::Ident] {
+        let now = volumes_generation();
+        let fresh = self.names.as_ref().is_some_and(|(at, list)| *at == now && list.len() == self.volumes.len());
+        if !fresh {
+            let list = self.volumes.iter().map(|v| names::Ident::new(v, crate::settings::boot::is_boot(v))).collect();
+            self.names = Some((now, list));
         }
+        self.names.as_ref().map_or(&[], |(_, list)| list.as_slice())
+    }
+
+    /// The index of the volume a typed name means: id, alias or label (`names::resolve`).
+    fn find_volume(&mut self, name: &str) -> Result<usize> {
+        names::resolve(self.idents(), name)
+    }
+
+    /// The id (`d1p2`) of the volume a typed name means.
+    pub fn volume_id(&mut self, name: &str) -> Result<String> {
+        let at = self.find_volume(name)?;
+        Ok(format!("d{}p{}", self.volumes[at].disk, self.volumes[at].number))
+    }
+
+    /// The name people see for a volume id (the id itself if it is unknown).
+    pub fn display_name(&mut self, id: &str) -> String {
+        let aliases = names::aliases();
+        self.idents().iter().find(|i| i.id == id).map_or_else(|| String::from(id), |i| i.display(&aliases))
     }
 
     /// Looks for the volumes again if a disk came or went (USB sticks) and nothing is mounted (a mounted volume
@@ -82,6 +123,7 @@ impl Files {
                 *v = kept;
             }
         }
+        self.idents();
         true
     }
 
@@ -89,16 +131,21 @@ impl Files {
         self.mounted.as_ref().map(|fs| fs.name())
     }
 
-    /// (name for `mount`, description) of every volume.
+    /// The names `mount` takes for every volume (the id, and the name people see when it differs), each with a
+    /// description. Reads no disk: names that were not looked up yet are left out.
     pub fn volume_list(&self) -> Vec<(String, String)> {
-        self.volumes
-            .iter()
-            .map(|v| {
-                let name = format!("d{}p{}", v.disk, v.number);
-                let text = format!("{name}  {} MiB  {}", v.sectors / 2048, v.kind);
-                (name, text)
-            })
-            .collect()
+        let aliases = names::aliases();
+        let idents = self.names.as_ref().map_or(&[][..], |(_, list)| list.as_slice());
+        let mut out = Vec::new();
+        for (n, v) in self.volumes.iter().enumerate() {
+            let id = format!("d{}p{}", v.disk, v.number);
+            let text = format!("{id}  {} MiB  {}", v.sectors / 2048, v.kind);
+            if let Some(shown) = idents.get(n).map(|i| i.display(&aliases)).filter(|s| *s != id) {
+                out.push((shown, text.clone()));
+            }
+            out.push((id, text));
+        }
+        out
     }
 
     /// `path` must be absolute and normalized.
@@ -156,6 +203,7 @@ impl Files {
     /// Writes at `offset`, growing the file if needed.
     pub fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
         let path = self.absolute(path);
+        self.guard(&path, false)?;
         let path = self.resolve(&path)?;
         self.fs()?.write_at(&path, offset, data)
     }
@@ -163,6 +211,7 @@ impl Files {
     /// Cuts or extends a file.
     pub fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
         let path = self.absolute(path);
+        self.guard(&path, false)?;
         let path = self.resolve(&path)?;
         self.fs()?.set_len(&path, len)
     }
@@ -198,6 +247,7 @@ impl Files {
     /// Creates or replaces a file.
     pub fn write(&mut self, path: &str, data: &[u8]) -> Result<()> {
         let path = self.absolute(path);
+        self.guard(&path, false)?;
         self.fs()?.write_file(&path, data)
     }
 
@@ -233,6 +283,7 @@ impl Files {
         if path == "/" {
             return Err("refusing to remove the root");
         }
+        self.guard(&path, true)?;
         self.fs()?.remove(&path)
     }
 
@@ -242,6 +293,7 @@ impl Files {
         if path == "/" {
             return Err("refusing to remove the root");
         }
+        self.guard(&path, true)?;
         self.remove_tree(&path)
     }
 
@@ -254,6 +306,7 @@ impl Files {
         if self.exists(&to) {
             return Err("the target exists");
         }
+        self.guard(&to, false)?;
         if self.is_dir(&from) {
             self.copy_tree(&from, &to)
         } else {
@@ -267,6 +320,8 @@ impl Files {
     pub fn move_any(&mut self, from: &str, to: &str) -> Result<()> {
         let (from, to) = (self.absolute(from), self.absolute(to));
         let inside = to.starts_with(&format!("{}/", from.trim_end_matches('/')));
+        self.guard(&from, true)?;
+        self.guard(&to, false)?;
         if from != "/" && !inside && self.fs()?.rename(&from, &to)? {
             return Ok(());
         }
@@ -347,6 +402,7 @@ impl Files {
                 Kind::Directory => self.copy_tree(&source, &target)?,
                 Kind::File => {
                     let data = self.read_abs(&source)?;
+                    self.guard(&target, false)?;
                     self.fs()?.write_file(&target, &data)?;
                 }
                 Kind::Symlink(_) => println!("skipping the link {source}"),
@@ -377,6 +433,7 @@ impl Files {
         claims::release();
         self.cwd = String::from("/");
         self.mounted_volume = None;
+        self.mounted_boot = false;
         self.medium = None;
         match self.mounted.take() {
             Some(mut fs) => fs.sync(),
@@ -384,372 +441,17 @@ impl Files {
         }
     }
 
-    /// Mounts the volume of the setting `Storage.Mount`, if one is set and nothing is mounted. With a login this
-    /// happens when somebody has logged in.
-    pub fn mount_at_start(&mut self) {
-        let target = crate::settings::get().mount;
-        let allowed = crate::session::gate() == crate::session::Gate::Open || crate::session::logged_in().is_some();
-        if !target.is_empty() && allowed && self.mounted.is_none() {
-            if let Err(e) = self.mount(&target) {
-                println!("mount at start ({target}): {e}");
-            }
-        }
-    }
-
-    fn mount(&mut self, mut args: &str) -> Result<()> {
-        let (name, flag) = (word(&mut args), word(&mut args));
-        let known = self.volumes.iter().any(|v| format!("d{}p{}", v.disk, v.number) == name);
-        let (true, "" | "-w") = (known, flag) else {
-            println!("usage: mount <volume from lsblk> [-w]");
-            crate::script::fail();
-            return Ok(());
-        };
-        let writable = flag == "-w";
-        match self.mount_volume(name, writable) {
-            Ok(fs) => {
-                println!("mounted {name} ({fs}) {}", if writable { "read-write" } else { "read-only" });
-                Ok(())
-            }
-            Err(e) => {
-                if let Some(driver) = e.driver {
-                    print!("{driver}: ");
-                } else if let Some(what) = e.identified {
-                    println!("{what}");
-                }
-                Err(e.reason)
-            }
-        }
-    }
-
-    fn mkfs(&mut self, mut args: &str) -> Result<()> {
-        let (name, flag) = (word(&mut args), word(&mut args));
-        let volume = self.volumes.iter().find(|v| format!("d{}p{}", v.disk, v.number) == name).cloned();
-        let (Some(volume), "" | "--force") = (volume, flag) else {
-            println!("usage: mkfs <volume from lsblk> [--force]");
-            crate::script::fail();
-            return Ok(());
-        };
-        let force = flag == "--force";
-        if self.mounted.is_some() {
-            self.unmount()?;
-            println!("unmounted the current volume");
-        }
-        let found = DRIVERS.iter().find(|(_, mount)| matches!(mount(&volume, false), Ok(Some(_)))).map(|d| d.0);
-        println!(
-            "{name}: {} MiB, partition type {}, {}{}",
-            volume.sectors / 2048,
-            volume.kind,
-            if found.is_some() { "contains " } else { "no filesystem recognized" },
-            found.unwrap_or("")
-        );
-        // Only a partition typed DerpFS that holds no filesystem may be
-        // formatted without --force.
-        if !force && (volume.kind != "DerpFS" || found.is_some()) {
-            println!("refusing: this would destroy all data on {name}. Use: mkfs {name} --force");
-            return Ok(());
-        }
-        println!("erasing {name} and creating DerpFS...");
-        derpfs::format(&volume)?;
-        println!("done. mount {name} -w");
-        Ok(())
-    }
-
-    fn run(&mut self, command: &str, mut args: &str) -> Result<()> {
-        match command {
-            "lspci" => pci::list(),
-            "lsblk" => {
-                self.sync_volumes();
-                part::list(&self.volumes)
-            }
-            "mount" => {
-                self.sync_volumes();
-                self.mount(args)?
-            }
-            "unlock" => self.unlock(args)?,
-            "lock" => self.lock_command(args)?,
-            "mkfs" => self.mkfs(args)?,
-            "umount" => self.unmount()?,
-            "eject" => {
-                let drive = word(&mut args);
-                if drive.is_empty() {
-                    println!("usage: eject <drive from lsblk, e.g. d1>");
-                    crate::script::fail();
-                } else {
-                    self.eject(drive)?
-                }
-            }
-            "pwd" => println!("{}", self.cwd),
-            "find" => {
-                let first = word(&mut args);
-                let (start, pattern) =
-                    if first.starts_with('/') || first == "." || first == ".." || self.is_dir(&self.absolute(first)) {
-                        (self.absolute(first), word(&mut args).to_lowercase())
-                    } else {
-                        (self.cwd.clone(), first.to_lowercase())
-                    };
-                let mut found = 0;
-                self.find(&start, &pattern, &mut found, 0)?;
-                println!("{found} found");
-            }
-            "du" => {
-                let path = self.absolute(word(&mut args));
-                let (mut bytes, mut files, mut folders) = (0u64, 0u64, 0u64);
-                self.measure(&path, &mut bytes, &mut files, &mut folders, 0)?;
-                println!("{bytes} bytes in {files} files and {folders} folders");
-            }
-            "hexdump" => {
-                let path = self.absolute(word(&mut args));
-                let count = word(&mut args).parse::<usize>().unwrap_or(256).min(4096);
-                let data = self.read_abs(&path)?;
-                for (n, row) in data.iter().take(count).copied().collect::<Vec<u8>>().chunks(16).enumerate() {
-                    let hex: String =
-                        (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
-                    let text: String =
-                        row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
-                    println!("{:08x}  {hex} {text}", n * 16);
-                }
-                if data.len() > count {
-                    println!("... {} bytes in all", data.len());
-                }
-            }
-            // reg <hive file> [key]: a Windows registry hive (SOFTWARE, SYSTEM, NTUSER.DAT or `reg save`), read only
-            "reg" => {
-                let path = self.absolute(word(&mut args));
-                let key_path = word(&mut args);
-                let data = self.read_abs(&path)?;
-                let hive = crate::registry::Hive::new(&data).ok_or("not a registry hive")?;
-                let key = hive.find(&key_path).ok_or("no such key")?;
-                println!(
-                    "[{}]",
-                    if key_path.is_empty() {
-                        hive.key_name(key).unwrap_or_default()
-                    } else {
-                        String::from(key_path.trim_matches(['\\', '/']))
-                    }
-                );
-                for value in hive.values(key) {
-                    let name = if value.name.is_empty() { "(Default)" } else { &value.name };
-                    println!("  {name} = {}", crate::registry::describe(value.kind, &value.data));
-                }
-                for (name, _) in hive.subkeys(key) {
-                    println!("  [{name}]");
-                }
-            }
-            "cmp" => {
-                let (a, b) = (self.absolute(word(&mut args)), self.absolute(word(&mut args)));
-                let (da, db) = (self.read_abs(&a)?, self.read_abs(&b)?);
-                match da.iter().zip(&db).position(|(x, y)| x != y) {
-                    Some(at) => println!("differ at byte {at}: {:02x} and {:02x}", da[at], db[at]),
-                    None if da.len() != db.len() => println!(
-                        "one file ends after {} bytes, the other has {}",
-                        da.len().min(db.len()),
-                        da.len().max(db.len())
-                    ),
-                    None => println!("identical, {} bytes", da.len()),
-                }
-            }
-            "stat" => {
-                let path = self.absolute(word(&mut args));
-                if path == "/" || self.is_dir(&path) {
-                    let entries = self.list_dir(&path)?.into_iter().filter(|e| e.name != "." && e.name != "..").count();
-                    println!("{path}: folder, {entries} entries");
-                } else {
-                    let size = self.stat(&path)?.size;
-                    println!("{path}: file, {size} bytes");
-                }
-            }
-            // peek <file> <offset> [length]: a hex dump of a range, without reading the whole file
-            "peek" => {
-                let path = word(&mut args).to_string();
-                let offset: u64 = word(&mut args).parse().map_err(|_| "usage: peek <file> <offset> [length]")?;
-                let length: usize = match word(&mut args) {
-                    "" => 64,
-                    n => n.parse().map_err(|_| "usage: peek <file> <offset> [length]")?,
-                };
-                let mut buffer = alloc::vec![0u8; length.min(4096)];
-                let n = self.read_at(&path, offset, &mut buffer)?;
-                for (i, row) in buffer[..n].chunks(16).enumerate() {
-                    let hex: String = row.iter().map(|b| format!("{b:02x} ")).collect();
-                    let text: String =
-                        row.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
-                    println!("{:08x}  {hex:<48} {text}", offset + (i * 16) as u64);
-                }
-                println!("{n} bytes");
-            }
-            // poke <file> <offset> <text>: writes text at a position inside the file
-            "poke" => {
-                let path = word(&mut args).to_string();
-                if let Some(offset) = range::number_arg(&mut args, "offset", "usage: poke <file> <offset> <text>") {
-                    self.write_at(&path, offset, args.as_bytes())?;
-                    println!("wrote {} bytes at {offset}", args.len());
-                }
-            }
-            "truncate" => {
-                let path = word(&mut args).to_string();
-                let len: u64 = word(&mut args).parse().map_err(|_| "usage: truncate <file> <length>")?;
-                self.set_len(&path, len)?;
-                println!("{path} is now {len} bytes");
-            }
-            "cd" => {
-                let path = self.absolute(word(&mut args));
-                self.list_dir(&path)?;
-                self.cwd = path;
-            }
-            "ls" => {
-                let arg = word(&mut args);
-                let path = self.absolute(arg);
-                use crate::highlight::{Class, file_class, out::ls_entry};
-                let colors = crate::highlight::out::active();
-                for e in self.list_dir(&path)? {
-                    match e.kind {
-                        Kind::Directory => ls_entry("     <DIR>  ", &e.name, Class::Directory, "", colors),
-                        Kind::Symlink(target) => {
-                            ls_entry("     <LNK>  ", &e.name, Class::Symlink, &format!(" -> {target}"), colors)
-                        }
-                        Kind::File => {
-                            let class = file_class(&e.name, false, false);
-                            ls_entry(&format!("{}  ", e.size), &e.name, class, "", colors)
-                        }
-                    }
-                }
-            }
-            "cat" => {
-                let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
-                crate::highlight::out::cat(&path, &data);
-            }
-            "sum" => {
-                let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
-                let sum = data.iter().fold(0u32, |s, &b| s.wrapping_add(b as u32));
-                println!("{} bytes, sum {sum}", data.len());
-            }
-            "crc32" | "sha256" | "sha512" => {
-                let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
-                let digest = match command {
-                    "crc32" => crc32(&data).to_be_bytes().to_vec(),
-                    "sha256" => sha256(&data).to_vec(),
-                    _ => sha512(&data).to_vec(),
-                };
-                for byte in digest {
-                    print!("{byte:02x}");
-                }
-                println!("  {path}");
-            }
-            "write" => self.write_command(args)?,
-            "cut" => self.cut_command(args),
-            "cp" | "mv" => {
-                let mut first = word(&mut args);
-                let recursive = command == "cp" && first == "-r";
-                if recursive {
-                    first = word(&mut args);
-                }
-                let to = word(&mut args);
-                if first.is_empty() || to.is_empty() {
-                    println!("usage: {command} {}<from> <to or folder>", if command == "cp" { "[-r] " } else { "" });
-                    crate::script::fail();
-                } else {
-                    let from = self.absolute(first);
-                    let mut to = self.absolute(to);
-                    if self.is_dir(&to) {
-                        // into the folder, under the same name
-                        let name = from.rsplit('/').next().unwrap_or("");
-                        to = self.absolute(&format!("{}/{name}", to.trim_end_matches('/')));
-                    }
-                    if from == to || to.starts_with(&format!("{}/", from.trim_end_matches('/'))) {
-                        println!("{command}: cannot copy a file onto itself or a folder into itself");
-                    } else if self.is_dir(&from) {
-                        if command == "cp" && !recursive {
-                            println!("cp: {first} is a folder (use cp -r)");
-                        } else {
-                            self.copy_tree(&from, &to)?;
-                            if command == "mv" {
-                                self.remove_tree(&from)?;
-                            }
-                        }
-                    } else {
-                        let data = self.read_abs(&from)?;
-                        self.fs()?.write_file(&to, &data)?;
-                        if command == "mv" {
-                            // only after the copy reads back the same
-                            if self.read_abs(&to)? != data {
-                                return Err("mv: the copy does not match, the original is kept");
-                            }
-                            self.fs()?.remove(&from)?;
-                        }
-                    }
-                }
-            }
-            "touch" => {
-                let name = word(&mut args);
-                if name.is_empty() {
-                    println!("usage: touch <file>");
-                    crate::script::fail();
-                } else {
-                    let path = self.absolute(name);
-                    if self.read_abs(&path).is_err() {
-                        self.fs()?.write_file(&path, &[])?;
-                    }
-                }
-            }
-            "wc" => {
-                let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
-                let words = String::from_utf8_lossy(&data).split_whitespace().count();
-                println!("{} lines, {words} words, {} bytes", data.iter().filter(|&&b| b == b'\n').count(), data.len());
-            }
-            "head" | "tail" => {
-                let first = word(&mut args);
-                let (count, name) = match first.strip_prefix('-').and_then(|n| n.parse::<usize>().ok()) {
-                    Some(n) => (n, word(&mut args)),
-                    None => (10, first),
-                };
-                let path = self.absolute(name);
-                let data = self.read_abs(&path)?;
-                let text = String::from_utf8_lossy(&data);
-                let lines: Vec<&str> = text.lines().collect();
-                let shown = if command == "head" {
-                    &lines[..count.min(lines.len())]
-                } else {
-                    &lines[lines.len().saturating_sub(count)..]
-                };
-                for line in shown {
-                    println!("{}", line.chars().filter(|c| !c.is_control()).collect::<String>());
-                }
-            }
-            "mkdir" => {
-                let path = self.absolute(word(&mut args));
-                self.fs()?.mkdir(&path)?;
-            }
-            "rm" => {
-                let mut name = word(&mut args);
-                let recursive = name == "-r";
-                if recursive {
-                    name = word(&mut args);
-                }
-                let path = self.absolute(name);
-                if path == "/" {
-                    return Err("rm: refusing to remove the root");
-                }
-                if recursive {
-                    self.remove_tree(&path)?;
-                } else {
-                    self.fs()?.remove(&path)?;
-                }
-            }
-            _ => {
-                println!("unknown command: {command} (try 'help')");
-                crate::script::fail();
-            }
-        }
-        Ok(())
-    }
-
     pub fn execute(&mut self, command: &str, args: &str) {
-        if let Err(e) = self.run(command, args) {
+        let result = self.run(command, args);
+        self.force = false; // -f counts for one command
+        if let Err(e) = result {
             println!("error: {e}");
             crate::script::fail();
         }
     }
+}
+
+/// Checks of the volume names and of the boot file guard, for `selftest`.
+pub fn selftest() -> bool {
+    guard::selftest() && names::selftest()
 }

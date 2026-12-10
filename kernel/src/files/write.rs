@@ -7,8 +7,7 @@ use crate::println;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-const USAGE: &str =
-    "usage: write [-a] [-x] [-o <offset> [-i]] <file> <data>  (-a append, -x hex digits, -o overwrite at, -i insert)";
+const USAGE: &str = "usage: write [-a] [-x] [-f] [-o <offset> [-i]] <file> <data>  (-a append, -x hex digits, -o overwrite at, -i insert, -f a boot file)";
 
 fn hex_value(c: u8) -> Option<u8> {
     (c as char).to_digit(16).map(|d| d as u8)
@@ -74,6 +73,7 @@ impl Files {
                 "-x" => hex = true,
                 "-i" => insert = true,
                 "-ax" | "-xa" => (append, hex) = (true, true),
+                "-f" => self.force = true, // a boot file of the boot volume may be changed (guard.rs)
                 "-o" => match number_arg(&mut args, "offset", USAGE) {
                     Some(n) => offset = Some(n),
                     None => return Ok(()),
@@ -98,6 +98,7 @@ impl Files {
         // the data is the rest of the line as typed
         let data = if hex { parse_hex(args)? } else { unescape(args) };
         let path = self.absolute(&name);
+        self.guard(&path, false)?;
         if let Some(offset) = offset {
             if let Err(e) = self.write_range(&path, offset, &data, insert) {
                 println!("write: {e}");

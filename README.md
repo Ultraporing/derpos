@@ -33,6 +33,8 @@ data you care about.
 | ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) | ![File explorer: a locked LUKS volume asks for its passphrase, shown as stars](docs/screenshots/explorer-unlock.png) |
 | **Virtual consoles** | **Colored output** |
 | ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | ![ls, cat of a DerpScript and an INI file, grep and the command line in color](docs/screenshots/highlight.png) |
+| **Volume names and aliases** | |
+| ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -107,7 +109,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   the second lists them in columns and shows the line again. It completes command names (commands the session may
   not run are left out), file and folder names of the mounted volume (folders get `/`, names with spaces are quoted,
   without case on FAT, exFAT, NTFS, ISO 9660 and HFS+; hidden names only after a typed `.`), volumes after
-  `mount`/`umount`/`unlock`/`lock`/`eject`/`mkfs`/`bench disk`, sub-commands of `tz`, `kbd`, `ntp`, `display`,
+  `mount`/`umount`/`unlock`/`lock`/`eject`/`mkfs`/`alias`/`bench disk` (ids and names), sub-commands of `tz`, `kbd`, `ntp`, `display`,
   `settings`, `locale`, `duress`, `user`, `timedatectl`, settings keys after `settings get|set` (`DateTime.Timezone`),
   zones after `tz set`, layouts after `kbd set`, `.ds` scripts after `ds` and `$VARIABLES`. One Tab reads at most
   one folder listing; at most 500 choices are shown (then "... and N more")
@@ -156,18 +158,19 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `ntp`, `ntp sync [server]`, `ntp auto on\|off`, `ntp server list\|add\|del\|set\|reset` | time from NTP servers; automatic after boot and hourly (default on) |
 | `location update [zone,region,language,keyboard]` | take these from your public IP address (asks ip-info.com over HTTPS, only when you run it; also a Settings page) |
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
-| `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
+| `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions (`lsblk`: id, size, type and name of every volume; the boot partition is marked) |
+| `alias`, `alias <volume> <name>`, `alias -d <name>` | names of your choice for volumes, shown instead of the label and accepted by every command that takes a volume; kept in `derpos.conf` by `settings save` under the GPT GUID or file system serial (see [docs/volumes.md](docs/volumes.md)) |
 | `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
-| `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
-| `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`); a changed or removed disc is noticed within a second, its volumes are unmounted |
+| `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`; the volume by id `d1p2`, alias or label, the boot partition also as `DBoot`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
+| `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read; `ls`, `cat` and `grep` color their output on the screen (never in pipes or files), see [docs/highlight.md](docs/highlight.md) |
 | `edit <file>`, `less <file>`, `more <file>` | text mode editor (arrows, Home/End/PgUp/PgDn, Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G keys, Ctrl+X exit with a question about unsaved changes; 1 MiB limit; no write on a read-only volume, hint `mount <v> -w`; not-text files view only) and pagers (Space/b, arrows, `/` search, `q`; also after a pipe: `ls \| less`); not in desktop terminals, see `docs/edit.md` |
 | `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |
-| `cp`, `mkdir`, `rm` | change files |
+| `cp`, `mkdir`, `rm` | change files; on the volume the system started from, EFI programs (`EFI/BOOT/BOOTX64.EFI`), `/EFI` and the removal of `derpos.conf`/`derpos.users` need `-f` (`rm -f`, `cp -f`, `mv -f`, `write -f`; see [docs/volumes.md](docs/volumes.md)) |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
 | `gui` | start the desktop (Ctrl+Alt+Q returns to text mode; Esc belongs to the program in the window; the start menu's power button, entry Shell, does too). `gui trace` also reports menus, mounts, messages and the clock on the serial port, for the tests |

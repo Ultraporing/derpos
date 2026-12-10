@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 /// Every command of the shell, the names `help` explains and the policy table decides on (`selftest` checks both).
 pub const COMMANDS: &[&str] = &[
     "acpi",
+    "alias",
     "backdoor",
     "beep",
     "bench",
@@ -239,6 +240,10 @@ pub fn arguments(files: &Files, command: &str, before: &[String], part: &str) ->
             COMMANDS.iter().filter(|c| allowed(c)).for_each(|c| found.offer(part, c, false));
         }
         "bench" if first == "disk" => volumes(files, &mut found, part),
+        "alias" if index == 0 && !part.starts_with('-') || index == 1 && first == "-d" => {
+            volumes(files, &mut found, part)
+        }
+        "alias" => return Some(Found::new(true)),
         "settings" if index == 1 && matches!(first, "get" | "set") => {
             for key in crate::settings::keys::KEYS {
                 found.offer(part, &alloc::format!("{}.{}", key.category, key.name), false);
@@ -261,7 +266,8 @@ pub fn arguments(files: &Files, command: &str, before: &[String], part: &str) ->
 
 fn volumes(files: &Files, found: &mut Found, part: &str) {
     // the list as it is: no new look at the disks for a key press
-    files.volume_list().iter().for_each(|(name, _)| found.offer(part, name, false));
+    // names from disks are offered only when the shell reads them back as they are
+    files.volume_list().iter().filter(|(name, _)| typeable(name)).for_each(|(name, _)| found.offer(part, name, false));
 }
 
 fn zones(found: &mut Found, part: &str) {

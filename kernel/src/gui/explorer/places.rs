@@ -47,6 +47,14 @@ impl Places {
         if self.probed != Some(generation) {
             self.probed = Some(generation);
             self.list = list();
+            if crate::gui::trace::on() {
+                let shown: Vec<String> = self
+                    .list
+                    .iter()
+                    .map(|p| format!("{}={}{}", p.name, p.title, if p.ident.boot { " (boot, no eject)" } else { "" }))
+                    .collect();
+                crate::gui::trace::line(&format!("gui: places {}", shown.join(", ")));
+            }
         }
     }
 
@@ -123,7 +131,9 @@ impl Places {
         let (rows, top) = (self.inner(side), self.top(side));
         for n in top..(top + Self::visible(side)).min(self.list.len()) {
             let shown = n - top;
-            if mounted == Some(self.list[n].name.as_str()) && Self::eject(rows, shown).contains(x, y) {
+            // the volume the system started from has no Eject
+            let ejectable = mounted == Some(self.list[n].name.as_str()) && !self.list[n].ident.boot;
+            if ejectable && Self::eject(rows, shown).contains(x, y) {
                 return Some(Hit::Eject(n));
             }
             if Self::row(rows, shown).contains(x, y) {
@@ -164,21 +174,35 @@ impl Places {
                 },
             );
             let ink = if locked { 0x909090 } else { BLACK };
-            let head = format!("{} {}", place.name, place.fs);
-            let cols = if is_mounted { (r.w - 60) / 8 } else { (r.w - 12) / 8 };
+            let ejectable = is_mounted && !place.ident.boot;
+            let head = format!("{} {}", place.title, place.fs);
+            let cols = if ejectable { (r.w - 60) / 8 } else { (r.w - 12) / 8 };
             canvas.label(r.x + 6, r.y + 2, &head, cols, ink);
-            let size = Self::size(place.mib);
-            let note = match (is_mounted, &place.refusal) {
+            // the id stays visible: the second line starts with it when the name is another
+            let id = if place.title == place.name { String::new() } else { format!("{} ", place.name) };
+            let state = match (is_mounted, &place.refusal) {
                 (true, _) => {
-                    format!("{size} {}", if mounted.is_some_and(|m| m.1) { "read-write" } else { "read-only" })
+                    if mounted.is_some_and(|m| m.1) {
+                        "read-write"
+                    } else {
+                        "read-only"
+                    }
                 }
-                (false, _) if place.encrypted == Some(false) => format!("{size}  locked"),
-                (false, Some(reason)) => String::from(*reason),
-                (false, None) if place.encrypted == Some(true) => format!("{size}  unlocked"),
-                (false, None) => format!("{size}  unmounted"),
+                (false, _) if place.encrypted == Some(false) => "locked",
+                (false, Some(reason)) => reason,
+                (false, None) if place.encrypted == Some(true) => "unlocked",
+                (false, None) => "unmounted",
             };
-            canvas.label(r.x + 6, r.y + 18, &note, (r.w - 12) / 8, if locked { 0xA08080 } else { 0x606060 });
-            if is_mounted {
+            let room = ((r.w - 12) / 8) as usize;
+            // id, size and state; the size goes first when they do not fit (Properties shows it), a reason has no size
+            let with_size = format!("{id}{} {state}", Self::size(place.mib));
+            let note = if place.refusal.is_none() && with_size.chars().count() <= room {
+                with_size
+            } else {
+                format!("{id}{state}")
+            };
+            canvas.label(r.x + 6, r.y + 18, &note, room as i32, if locked { 0xA08080 } else { 0x606060 });
+            if ejectable {
                 canvas.button(Self::eject(rows, n - top), "Eject", 0xF0F0F0);
             }
         }
