@@ -402,6 +402,8 @@ pub const GROUPS: &[Group] = &[
             "login: more accounts; passwd asks for the old password and changes it",
             "login: the old password no longer works, the new one does",
             "login: selftest covers the store parser, the command table and the backoff",
+            "login: a login on console 1 does not log in console 2",
+            "login: a logout on console 1 leaves console 2 logged in, console 1 is locked again",
             "login: no typed password appears in any output (not echoed, not printed)",
             "login: derpos.users has names and salted hashes and no password",
             "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works and mounts",

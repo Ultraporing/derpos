@@ -5,7 +5,7 @@
 use super::*;
 
 /// The `sendkey` names of a line typed on the US layout, Enter at the end.
-fn keys(text: &str) -> Vec<Step> {
+pub fn keys(text: &str) -> Vec<Step> {
     let mut steps: Vec<Step> = text
         .chars()
         .map(|c| {
