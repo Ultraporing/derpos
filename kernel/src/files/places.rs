@@ -36,6 +36,8 @@ pub struct Place {
     pub fs: &'static str,
     /// Set when the volume cannot be mounted: the reason.
     pub refusal: Option<&'static str>,
+    /// A LUKS volume: `Some(false)` while locked, `Some(true)` when unlocked (the decrypted view).
+    pub encrypted: Option<bool>,
 }
 
 impl Files {
@@ -174,6 +176,11 @@ impl Files {
                     kind: v.kind,
                     fs: found.0,
                     refusal: found.1,
+                    encrypted: if v.kind == super::unlock::UNLOCKED {
+                        Some(true)
+                    } else {
+                        identified.is_some_and(|what| what.starts_with("LUKS")).then_some(false)
+                    },
                 }
             })
             .collect()

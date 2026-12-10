@@ -341,6 +341,21 @@ pub const GROUPS: &[Group] = &[
         run: g_luks2,
     },
     Group {
+        name: "luks-write",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "luks-write: unlock -w mounts the decrypted LUKS1 volume read-write",
+            "luks-write: LUKS1 (512-byte sectors): a written file reads back after lock and unlock",
+            "luks-write: LUKS1: the files that were there stay readable",
+            "luks-write: LUKS2 (4096-byte sectors): mkfs, write, read back after lock and unlock",
+            "luks-write: the LUKS1 and LUKS2 headers and key slots are unchanged",
+            "luks-write: the data areas changed, the written text is not on the disk in plain form",
+        ],
+        run: g_luks_write,
+    },
+    Group {
         name: "duress",
         needs: PROGS | COPY,
         heavy: false,
@@ -742,6 +757,17 @@ pub const GROUPS: &[Group] = &[
             "desktop explorer: Delete in the context menu asks first and Cancel keeps the file",
         ],
         run: g_gui_context,
+    },
+    Group {
+        name: "gui-unlock",
+        needs: 0,
+        heavy: false,
+        weight: 60,
+        checks: &[
+            "desktop explorer: Unlock... asks for the passphrase, refuses a wrong one, mounts the volume",
+            "desktop explorer: the passphrase is not in the serial log, Lock forgets the key",
+        ],
+        run: g_gui_unlock,
     },
     Group {
         name: "gui-context-ro",

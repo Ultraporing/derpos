@@ -6,6 +6,7 @@ mod files;
 mod mounts;
 mod places;
 mod scroll;
+mod unlock;
 
 pub(super) use mounts::remount_writable;
 
@@ -79,6 +80,7 @@ pub struct Browser {
     pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
     open_on_release: bool,              // it was already selected: a click without dragging opens it
     menu: Option<context::Menu>,        // the right-click menu
+    unlock: Option<unlock::Dialog>,     // the passphrase box of a LUKS volume
 }
 
 impl Browser {
@@ -112,6 +114,7 @@ impl Browser {
             launch: None,
             open_on_release: false,
             menu: None,
+            unlock: None,
         }
     }
 
@@ -124,7 +127,7 @@ impl Browser {
         files.sync_volumes();
         // with a volume mounted the list stays as it is until it is unmounted (a probe would mount it a second time)
         if !self.mounted || !self.places.is_probed() {
-            self.places.probe(crate::block::generation(), || files.places());
+            self.places.probe(crate::files::volumes_generation(), || files.places());
         }
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
         self.writable = volume.as_ref().is_some_and(|v| v.1);
@@ -169,12 +172,16 @@ impl Browser {
         self.refresh(files);
     }
 
-    pub fn is_renaming(&self) -> bool {
-        self.renaming.is_some()
+    /// Is a name or a passphrase being typed? Then the keys go to `key`.
+    pub fn is_typing(&self) -> bool {
+        self.renaming.is_some() || self.unlock.is_some()
     }
 
-    /// A key while a name is typed: Enter renames, an empty name cancels.
+    /// A key while a name or a passphrase is typed: Enter renames, an empty name cancels.
     pub fn key(&mut self, files: &mut Files, c: char) {
+        if self.unlock.is_some() {
+            return self.unlock_key(files, c);
+        }
         let Some((from, name)) = &mut self.renaming else { return };
         match c {
             '\r' | '\n' => {
@@ -208,6 +215,10 @@ impl Browser {
 
     /// Returns a viewer when the click opened a file.
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
+        if self.unlock.is_some() {
+            self.unlock_click(files, area, x, y);
+            return None;
+        }
         let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
         if side.contains(x, y) {
             self.renaming = None;
@@ -218,6 +229,11 @@ impl Browser {
     }
 
     pub fn draw(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
+        self.draw_window(canvas, area, pointer);
+        self.draw_unlock(canvas, area);
+    }
+
+    fn draw_window(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
         let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
         let mounted = self.mounted_name.as_deref().map(|name| (name, self.writable));
         self.places.draw(canvas, side, mounted, pointer);

@@ -4,6 +4,7 @@ mod places;
 pub use places::Place;
 mod range;
 mod unlock;
+pub use unlock::volumes_generation;
 mod write;
 
 use crate::block::Result;
@@ -462,8 +463,8 @@ impl Files {
                 self.sync_volumes();
                 self.mount(args)?
             }
-            "unlock" => self.unlock(word(&mut args))?,
-            "lock" => self.lock()?,
+            "unlock" => self.unlock(args)?,
+            "lock" => self.lock_command(args)?,
             "mkfs" => self.mkfs(args)?,
             "umount" => self.unmount()?,
             "eject" => {

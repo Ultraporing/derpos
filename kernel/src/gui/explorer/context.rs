@@ -28,6 +28,12 @@ enum Act {
     NewFolder,
     Remount,
     RemountYes,
+    /// the mounted (unlocked) volume
+    Lock,
+    /// the place the menu belongs to
+    LockPlace,
+    UnlockPlace,
+    MountPlace,
     Cancel,
 }
 
@@ -89,6 +95,13 @@ impl Browser {
     pub fn open_menu(&mut self, area: Rect, x: i32, y: i32, screen: (i32, i32)) {
         self.menu = None;
         self.renaming = None;
+        if self.unlock.is_some() {
+            return;
+        }
+        let side = Rect::new(area.x, area.y, super::SIDEBAR, area.h);
+        if side.contains(x, y) {
+            return self.open_place_menu(side, x, y, screen);
+        }
         let main = super::main_area(area);
         let list = super::browser_list(main);
         if !self.mounted || !list.contains(x, y) {
@@ -105,6 +118,9 @@ impl Browser {
         if !self.writable {
             items.push(Item { label: String::from("Remount read-write..."), act: Act::Remount, enabled: true });
         }
+        if let Some(name) = self.mounted_name.clone().filter(|n| self.place_encrypted(n) == Some(true)) {
+            items.push(Item { label: format!("Lock {name}"), act: Act::Lock, enabled: true });
+        }
         if trace::on() {
             let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
             let what =
@@ -112,6 +128,33 @@ impl Browser {
             trace::line(&format!("gui: context menu {what} {kind}: {}", list.join(", ")).replace("  ", " "));
         }
         self.open_items(x, y, screen, items, target.map(|e| e.name));
+    }
+
+    fn place_encrypted(&self, name: &str) -> Option<bool> {
+        self.places.list.iter().find(|p| p.name == name).and_then(|p| p.encrypted)
+    }
+
+    /// Right button on a place: LUKS volumes get Unlock... or Lock (and Mount when unlocked and not mounted).
+    fn open_place_menu(&mut self, side: Rect, x: i32, y: i32, screen: (i32, i32)) {
+        let Some(super::places::Hit::Place(n)) = self.places.hit(side, self.mounted_name.as_deref(), x, y) else {
+            return;
+        };
+        let Some(place) = self.places.list.get(n) else { return };
+        let name = place.name.clone();
+        let item = |label: &str, act| Item { label: String::from(label), act, enabled: true };
+        let items = match place.encrypted {
+            Some(false) => alloc::vec![item("Unlock...", Act::UnlockPlace)],
+            Some(true) if self.mounted_name.as_deref() == Some(name.as_str()) => {
+                alloc::vec![item("Lock", Act::LockPlace)]
+            }
+            Some(true) => alloc::vec![item("Mount", Act::MountPlace), item("Lock", Act::LockPlace)],
+            None => return,
+        };
+        if trace::on() {
+            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            trace::line(&format!("gui: place menu {name}: {}", list.join(", ")));
+        }
+        self.open_items(x, y, screen, items, Some(name));
     }
 
     fn open_items(&mut self, x: i32, y: i32, screen: (i32, i32), items: Vec<Item>, target: Option<String>) {
@@ -196,6 +239,19 @@ impl Browser {
             (Act::NewFolder, ..) => self.new_folder(files),
             (Act::NewFile, ..) => return self.new_file(files),
             (Act::RemountYes, ..) => self.remount(files),
+            (Act::Lock, ..) => {
+                if let Some(name) = self.mounted_name.clone() {
+                    self.lock_place(files, &name);
+                }
+            }
+            (Act::LockPlace | Act::UnlockPlace | Act::MountPlace, ..) => {
+                let name = target.unwrap_or_default();
+                match act {
+                    Act::LockPlace => self.lock_place(files, &name),
+                    Act::UnlockPlace => self.ask_unlock(&name),
+                    _ => self.mount_place(files, &name),
+                }
+            }
             (Act::Rename, Some(e), Some(path)) if self.writable => self.renaming = Some((path, e.name)),
             (Act::DeleteYes, Some(_), Some(path)) if self.writable => {
                 let result = files.remove_all(&path);

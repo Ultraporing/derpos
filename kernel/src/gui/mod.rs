@@ -144,6 +144,10 @@ impl Desktop<'_> {
         if self.login.is_some() {
             return self.login_key(c);
         }
+        // the passphrase box of the explorer takes every key while it is open (nothing else sees the passphrase)
+        if self.browser.is_unlocking() && !self.running && self.windows.last().is_some_and(|w| w.app == App::Files) {
+            return self.browser.key(unsafe { &mut *self.files }, c);
+        }
         if self.scroll_key(c) && !self.start.open {
             return;
         }
@@ -154,9 +158,7 @@ impl Desktop<'_> {
         let content = window.content();
         match window.app {
             App::Terminal(n) => self.type_in_terminal(n, c),
-            App::Files if self.browser.is_renaming() && !self.running => {
-                self.browser.key(unsafe { &mut *self.files }, c)
-            }
+            App::Files if self.browser.is_typing() && !self.running => self.browser.key(unsafe { &mut *self.files }, c),
             App::Files if c == '\x08' && !self.running => self.browser.up(unsafe { &mut *self.files }),
             App::Files => {}
             App::Viewer => {

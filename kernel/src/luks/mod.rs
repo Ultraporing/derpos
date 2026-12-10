@@ -1,5 +1,6 @@
-//! Unlocking LUKS1 and LUKS2 volumes (aes-xts-plain64) with the user's passphrase, read only. `unlock` gives a
-//! block device that decrypts while reading; the filesystems mount it like any other volume.
+//! Unlocking LUKS1 and LUKS2 volumes (aes-xts-plain64) with the user's passphrase. `unlock` gives a block device
+//! that decrypts while reading and encrypts while writing; the filesystems mount it like any other volume, read-only
+//! unless `mount -w` asks for writes. The header and the key slots are never written.
 
 pub mod header;
 pub mod json;
@@ -50,17 +51,35 @@ impl BlockDevice for Decrypted {
         self.count
     }
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
-        let ratio = (self.sector / SECTOR) as u64;
-        let at = lba.checked_mul(ratio).and_then(|n| n.checked_add(self.first)).ok_or("read beyond the volume")?;
+        let at = self.place(lba, buf.len())?;
         self.volume.read(at, buf)?;
         decrypt(&self.xts, at - self.first, buf, self.sector);
         Ok(())
     }
-    fn write(&self, _lba: u64, _buf: &[u8]) -> Result<()> {
-        Err("unlocked volumes are read-only")
+    /// Whole sectors only (`as_512` reads and rewrites the sectors around a smaller write). The header and the key
+    /// slots lie before `first` (the parsers make sure of that), so nothing written here can reach them.
+    fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
+        let at = self.place(lba, buf.len())?;
+        let mut data = buf.to_vec();
+        if !encrypt(&self.xts, at - self.first, &mut data, self.sector) {
+            return Err("LUKS: a write that is not whole sectors");
+        }
+        self.volume.write(at, &data)
     }
     fn flush(&self) -> Result<()> {
-        Ok(())
+        self.volume.flush()
+    }
+}
+
+impl Decrypted {
+    /// The 512-byte sector of the volume where `bytes` at sector `lba` of this device start; an error if they do
+    /// not lie inside the data area.
+    fn place(&self, lba: u64, bytes: usize) -> Result<u64> {
+        let count = (bytes / self.sector) as u64;
+        if bytes % self.sector != 0 || lba.checked_add(count).is_none_or(|end| end > self.count) {
+            return Err("LUKS: access past the end of the data area");
+        }
+        Ok(lba * (self.sector / SECTOR) as u64 + self.first)
     }
 }
 
@@ -70,6 +89,11 @@ fn decrypt(xts: &Xts, first: u64, data: &mut [u8], sector: usize) {
     for (n, s) in data.chunks_mut(sector).enumerate() {
         xts.decrypt(u128::from(first + (n * sector / SECTOR) as u64), s);
     }
+}
+
+/// The same tweaks as `decrypt`, the other way. False if a sector is not whole.
+fn encrypt(xts: &Xts, first: u64, data: &mut [u8], sector: usize) -> bool {
+    data.chunks_mut(sector).enumerate().all(|(n, s)| xts.encrypt(u128::from(first + (n * sector / SECTOR) as u64), s))
 }
 
 /// The device for the data area, seen with 512-byte sectors.
