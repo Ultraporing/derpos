@@ -35,7 +35,6 @@ impl Browser {
 
     pub(super) fn click_side(&mut self, files: &mut Files, side: Rect, x: i32, y: i32) {
         match self.places.hit(side, self.mounted_name.as_deref(), x, y) {
-            Some(Hit::Scroll(down)) => self.places.scroll(side, down),
             Some(Hit::ReadWrite) => self.places.read_write = !self.places.read_write,
             Some(Hit::Eject(_)) => self.eject(files),
             Some(Hit::Place(n)) => {
@@ -71,6 +70,25 @@ impl Browser {
                 }
             }
             None => {}
+        }
+    }
+}
+
+/// The user asked for it: writes back the mounted volume, mounts it again read-write and returns its name. Only
+/// a volume that is mounted read-only qualifies. If the new mount fails the volume is mounted read-only again.
+pub(in crate::gui) fn remount_writable(files: &mut Files) -> Result<String, String> {
+    let Some((name, false)) = files.mounted_volume().map(|(name, writable)| (String::from(name), writable)) else {
+        return Err(String::from("The volume is not mounted read-only."));
+    };
+    if crate::session::require(crate::session::Right::Mount).is_err() {
+        return Err(String::from("Log in before mounting a volume."));
+    }
+    files.unmount().map_err(|e| format!("could not write back the changes: {e}"))?;
+    match files.mount_volume(&name, true) {
+        Ok(_) => Ok(name),
+        Err(e) => {
+            let _ = files.mount_volume(&name, false);
+            Err(e.message())
         }
     }
 }

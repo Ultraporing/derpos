@@ -1,4 +1,4 @@
-// Doom's picture and keys (i_video.h): a window, the 8 bit screen through the palette, scaled by two.
+// Doom's picture and keys (i_video.h): a window, the 8 bit screen through the palette, scaled by three.
 #include <stdlib.h>
 #include <string.h>
 #include "win.h"
@@ -10,7 +10,7 @@
 #include "i_video.h"
 #include "v_video.h"
 
-#define SCALE 2
+#define SCALE 3
 
 static HANDLE window, dc;
 static uint32_t colors[256];
@@ -43,12 +43,36 @@ static int key_of(WPARAM vk) {
     return 0;
 }
 
+// the mouse since the last tic: the game takes one event per tic, so movement is added up
+static int mouse_x, mouse_y, mouse_buttons, mouse_changed;
+
+static void raw_mouse(LPARAM handle) {
+    // RAWINPUT: 24 bytes of header, then RAWMOUSE (button changes at 4, movement at 12 and 16)
+    UINT data[12], size = sizeof data;
+    if (GetRawInputData(handle, 0x10000003, data, &size, 24) != sizeof data)
+        return;
+    for (int button = 0; button < 3; button++) {
+        if (data[7] & 1 << 2 * button)
+            mouse_buttons |= 1 << button;
+        if (data[7] & 2 << 2 * button)
+            mouse_buttons &= ~(1 << button);
+    }
+    // as in id's X11 version: four times the pixels, upwards positive
+    mouse_x += (int)data[9] * 4;
+    mouse_y -= (int)data[10] * 4;
+    mouse_changed = 1;
+}
+
 static LRESULT window_proc(HANDLE w, UINT message, WPARAM wparam, LPARAM lparam) {
     // key down and up, also the "system" ones that Alt makes on Windows
     if (message == 0x100 || message == 0x101 || message == 0x104 || message == 0x105) {
         event_t event = {message & 1 ? ev_keyup : ev_keydown, key_of(wparam), 0, 0};
         if (event.data1)
             D_PostEvent(&event);
+        return 0;
+    }
+    if (message == 0xFF) { // raw input
+        raw_mouse(lparam);
         return 0;
     }
     if (message == 0x10) // close
@@ -70,6 +94,10 @@ void I_InitGraphics(void) {
     if (!window)
         I_Error("no window (Doom needs the desktop: start it after 'gui')");
     ShowWindow(window, 5);
+    RAWINPUTDEVICE mouse = {1, 2, 0, window};
+    RegisterRawInputDevices(&mouse, 1, sizeof mouse);
+    static const int area[4] = {0, 0, SCREENWIDTH * SCALE, SCREENHEIGHT * SCALE};
+    ClipCursor(area); // the pointer stays in the window; the Windows key and Alt+Tab let it out
     dc = GetDC(window);
 }
 
@@ -84,6 +112,11 @@ void I_StartTic(void) {
             I_Quit();
         TranslateMessage(&m);
         DispatchMessageW(&m);
+    }
+    if (mouse_changed) {
+        event_t event = {ev_mouse, mouse_buttons, mouse_x, mouse_y};
+        D_PostEvent(&event);
+        mouse_x = mouse_y = mouse_changed = 0;
     }
 }
 

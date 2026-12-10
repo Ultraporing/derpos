@@ -1,0 +1,17 @@
+echo DerpOS test run
+secureboot
+virt
+cpus
+mem
+security
+acpi
+irq
+input
+lsusb
+lsblk
+date
+memmap
+memtest
+secureboot
+virt
+echo FINISHED - type shutdown or hold the power button

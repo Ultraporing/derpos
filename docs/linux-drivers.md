@@ -1,0 +1,129 @@
+# Linux drivers
+
+DerpOS is to use Linux drivers as they are (#39): compile them, do not port them. This is being built; the normal
+kernel does not contain it (feature `linux-drivers`).
+
+## How it fits together
+
+| Part | Where | Built by |
+|---|---|---|
+| The driver (`*.ko`) | unchanged Linux source | kbuild |
+| Emulation layer (`emul.ko`): the functions drivers import, against the real Linux headers | `kernel/lx/emul` | kbuild |
+| The few functions the emulation layer asks of DerpOS (`dk_*`) | `kernel/lx/derp.h`, `kernel/src/lx/exports.rs` | cargo |
+| Loader | `kernel/src/lx/load.rs` | cargo |
+
+DerpOS never mirrors a Linux structure: whatever depends on one is C in the emulation layer. A Linux version change
+is a rebuild.
+
+## Building
+
+On Windows `derptool lxbuild` builds the modules in the Linux VM (set `QEMU_ACCEL=whpx` if the Windows hypervisor
+platform is available). On Linux: `sh kernel/lx/build.sh <work dir> <output dir>` and `DERP_LX_MODULES=<output dir>`.
+Then `cargo build --release --features linux-drivers`. The shell command `lxmod` loads the test driver.
+
+The Linux version and the checksum of its source are in `kernel/lx/build.sh`, the configuration in
+`kernel/lx/config`. Options that patch code at run time or need Linux's own entry code are off; the build fails if
+Linux drops one of the lines.
+
+## State
+
+These network drivers of Linux are built in, unchanged, and in a kernel with the feature they take the card before
+DerpOS's own driver does:
+
+| Driver | Chips | Tested (QEMU only) |
+|---|---|---|
+| `e1000` | old PCI Intel cards | the whole regression suite |
+| `e1000e` | PCI Express and many Intel onboard chips | DHCP, ping, 100 downloads |
+| `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
+| `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
+
+**The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
+`lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
+interrupt handler of DerpOS may only set a flag or wake; the Linux interrupt handler runs from `lx_run` under that
+lock, never in interrupt context.
+
+Limits so far:
+- Interrupts are not delivered. The handler is asked whenever the network stack looks for packets, as DerpOS's own
+  drivers are polled. MSI is next; the pin interrupt would need ACPI routing.
+- XDP, traffic shaping, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
+  module parameters and power management do nothing.
+- `WARN_ON` is reported with its source line and the driver goes on; `BUG_ON` stops the system, as it would in
+  Linux's own panic.
+- One network device.
+
+A driver that imports something missing is refused with the name of the symbol. To add a driver, build it in
+`kernel/lx/build.sh` and add what `llvm-nm -u` lists to the emulation layer.
+
+A loaded driver runs with all rights of the kernel. Only modules inside the signed kernel image, or in a set the
+owner's key signed (next section), are loaded.
+
+## Signed modules from the boot volume (first step, done)
+
+`/drivers/manifest.txt` (serial, then `module <name>.ko <size> <sha256>` per module) and `/drivers/manifest.sig` (RSA
+PKCS#1 v1.5 over SHA-256 of the manifest) lie on the boot volume next to the modules. At the start of the network
+driver the kernel (`lx/disk.rs`) loads a module only if the signature verifies against the public key built into the
+image, the serial is not below the kernel's minimum (raising `DERP_DRIVER_MIN_SERIAL` revokes older sets), the
+name is a plain `name.ko`, and size and hash of the file match. The manifest also carries the device names each
+module serves (`alias <module> <pattern>`, taken from the module's `MODULE_DEVICE_TABLE` by `derptool drivers
+sign`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`); a module is loaded only if a pattern fits a PCI function in
+the machine (`pci::Function::modalias`), so code for hardware that is not there does not run.
+
+`drivers update <https://folder>` (Linux-driver build) fetches `manifest.txt`, `manifest.sig` and the modules that fit
+this machine from a folder on a web server and writes them to `/drivers/` of the boot volume; they are used at the
+next start. Nothing about the server is trusted: only `https://` is used, the manifest must verify against the key
+in the kernel with a serial above the installed one (no roll-back), and size and SHA-256 of every module must match.
+Modules are written first and the manifest last, so an interrupted update leaves a set that does not verify and
+loads nothing. Not yet done: running it by itself at start and on hot plug, and a server that the project hosts. USB device names
+(`usb:v...p...`) come with USB drivers. Without a key in the image nothing is loaded from disk.
+
+    derptool drivers keygen <dir>                         # once; driver.key stays offline, driver-key.bin is public
+    derptool drivers sign <driver.key> <modules> <out> N  # N: the serial, raised with every set
+    # kernel/lx/driver-key.bin (or DERP_DRIVER_KEY) is built in; DERP_LX_BUILTIN=e1000 embeds fewer drivers
+    derptool bootstick <img> <BOOTX64.EFI> - - drivers=<out>   # a test stick with /DRIVERS
+
+CI builds a kernel with only e1000 inside and a key of that run, boots it with an e1000e card from a stick with the
+signed set (the network works), and with the serial changed after signing (no card, nothing loaded).
+
+## Planned: finding, fetching and updating drivers
+
+The wish: DerpOS recognises a device, and if Linux has a driver for it, fetches that driver and keeps it up to date,
+without configuration. A driver is code that runs with all rights of the kernel, so this is built so that nothing
+unsigned ever runs, and in stages that each work alone:
+
+1. **Modules from disk** (done, see above): ET_REL modules from `/drivers/` of the boot volume, loaded only if
+   their SHA-256 is in a manifest whose signature verifies against the key built into the kernel.
+2. **Matching** (PCI done): the manifest is the index, device name patterns per module; USB names and a look-up on
+   hot plug come with USB drivers.
+3. **Fetching.** Modules are built from Linux 6.18 LTS by the CI (free runners) or by the owner, signed offline with
+   the owner's key (the same way the EFI image is signed), and published as release files. The kernel's own HTTPS
+   client fetches the signed manifest, compares versions with `drivers/`, downloads what is missing or newer into a
+   temporary name, verifies hash and signature, and only then renames. Nothing is fetched without a network and
+   nothing is loaded before the check.
+4. **Updates.** The manifest carries a version and a minimum version: an older manifest than the one on disk is
+   refused (no rollback to a module with a known hole); a module can be revoked by listing its hash.
+
+Open questions that decide the details: where the signing key lives so that a break-in at the CI cannot sign
+(offline key, CI only builds), whether the first fetch asks the user once, and isolating the loaded module (IOMMU or an
+own address space) so that a hole in a driver is not a hole in the kernel.
+
+## Licence
+
+The modules are built from Linux (GPL-2.0 only). DerpOS is GPL-2.0-or-later, so a kernel with embedded modules is
+distributed under GPL-2.0, together with the pinned Linux source; the normal build embeds none.
+
+## How drivers reach a machine (plan)
+
+- **Offline set, shipped.** The installer image carries a signed set with every driver the layer supports. It is a
+  state of the day it was built and may be out of date; it needs no network.
+- **Driver for an unknown device (done, development side).** `derptool lxbuild <vendor:device>...` (hex, e.g.
+  `10ec:8168`) runs `kernel/lx/buildid.sh` in the Linux VM: it reads the PCI device tables of the Linux source
+  (macros resolved, `finddev.awk`), finds the folder that lists the device, switches on the CONFIG symbol of that
+  driver and what its Kconfig entry needs (`kconfigdeps.awk`), builds the unchanged source and lists the functions
+  the module imports that the emulation layer does not have yet. Result in `.scratch/lxbuild/extra`. Tried with
+  `8086:10d3` (e1000e) and `8086:1533` (igb): both found and built, nothing missing; `10ec:8168` (Realtek r8169):
+  found and built, the layer lacks phylib and some device helpers, so it is refused at load time with the first
+  missing name until those exist. On the machine itself `drivers wanted` lists the IDs of the network cards.
+- **Before the first start.** The installer lists the PCI devices of the machine (`drivers wanted` shows the IDs) and
+  prepares the set: modules from the offline set, and for a device without a binary module `derptool lxbuild
+  <vendor:device>` finds the driver in the Linux source, builds it on the development side and signs it.
+- **Newest version.** With a network connection `drivers update <https-folder>` replaces the set by a newer signed one.

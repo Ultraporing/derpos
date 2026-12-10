@@ -1,6 +1,7 @@
 //! Double-buffered drawing: everything is composed in RAM, then only the pixels
 //! that changed are written to video memory. Colors are 0xRRGGBB, text Unicode.
 
+use super::present::Presenter;
 use crate::text;
 use alloc::vec::Vec;
 
@@ -29,10 +30,7 @@ pub struct Canvas {
     pub width: i32,
     pub height: i32,
     back: Vec<u32>,
-    front: Vec<u32>, // what video memory holds
-    fb: *mut u32,
-    stride: usize,
-    bgr: bool,
+    screen: Presenter,
 }
 
 // '#' outline, '.' fill
@@ -59,16 +57,17 @@ const CURSOR: [&[u8]; 19] = [
 ];
 
 impl Canvas {
-    /// `fb` must point to `stride * height` pixels of video memory.
+    /// `fb` must point to `stride * height` pixels of video memory. The canvas is upright: its size is the screen's,
+    /// swapped when the picture is turned by a quarter and smaller when zoomed.
     pub unsafe fn new(fb: *mut u32, width: usize, height: usize, stride: usize, bgr: bool) -> Canvas {
+        let mode = crate::screen::mode();
+        let (w, h) = mode.picture(width, height);
         Canvas {
-            width: width as i32,
-            height: height as i32,
-            back: alloc::vec![0; width * height],
-            front: alloc::vec![u32::MAX; width * height], // no color: the first frame writes all
-            fb,
-            stride,
-            bgr,
+            width: w as i32,
+            height: h as i32,
+            back: alloc::vec![0; w * h],
+            // SAFETY: the caller's promise about `fb`
+            screen: unsafe { Presenter::new(fb, width, height, stride, bgr, mode) },
         }
     }
 
@@ -133,12 +132,6 @@ impl Canvas {
         self.label(r.x + (r.w - length * 8) / 2, r.y + (r.h - 16) / 2, text, length, BLACK);
     }
 
-    /// A button showing one narrow character (arrows).
-    pub fn glyph_button(&mut self, r: Rect, glyph: char) {
-        self.button(r, "", 0xF0F0F0);
-        self.text(r.x + (r.w - 8) / 2, r.y + (r.h - 16) / 2, [glyph], 1, BLACK);
-    }
-
     pub fn cursor(&mut self, x: i32, y: i32) {
         for (row, line) in CURSOR.iter().enumerate() {
             for (column, &c) in line.iter().enumerate() {
@@ -162,22 +155,8 @@ impl Canvas {
         }
     }
 
+    /// Hands the finished frame to the render thread.
     pub fn present(&mut self) {
-        let width = self.width as usize;
-        for y in 0..self.height as usize {
-            let row = y * width..(y + 1) * width;
-            if self.back[row.clone()] == self.front[row] {
-                continue;
-            }
-            for x in 0..width {
-                let color = self.back[y * width + x];
-                if color != self.front[y * width + x] {
-                    self.front[y * width + x] = color;
-                    let value =
-                        if self.bgr { color } else { (color & 0xFF) << 16 | (color & 0xFF00) | (color >> 16 & 0xFF) };
-                    unsafe { self.fb.add(y * self.stride + x).write_volatile(value) }
-                }
-            }
-        }
+        self.screen.show(&self.back);
     }
 }

@@ -1,13 +1,14 @@
-//! A list box: rows of text with an optional right column, one selected row, a scroll bar. No mouse wheel exists
-//! yet: the bar's arrows and track, and Up, Down, PageUp, PageDown, Home and End scroll.
+//! A list box: rows of text with an optional right column, one selected row, the shared scroll bar. The bar's
+//! arrows, track and thumb, the mouse wheel, and Up, Down, PageUp, PageDown, Home and End scroll.
 
-use super::{BLACK, Canvas, Ev, FACE, FIELD, OFF_TEXT, PRESSED, ROW, Rect, SELECTED, Ui, Widget, arrow, focus_ring};
+use super::scrollbar::WIDTH as BAR;
+use super::{
+    BLACK, Canvas, Ev, FIELD, OFF_TEXT, PRESSED, ROW, Rect, SELECTED, Scrollbar, Ui, View, Widget, focus_ring,
+};
 use super::{rect_access, sunken};
 use crate::text;
 use alloc::string::String;
 use alloc::vec::Vec;
-
-const BAR: i32 = 15;
 
 pub struct Item {
     pub text: String,
@@ -34,11 +35,19 @@ pub struct ListBox {
     /// The first row shown.
     pub top: usize,
     pub enabled: bool,
+    bar: Scrollbar,
 }
 
 impl ListBox {
     pub fn new() -> ListBox {
-        ListBox { rect: Rect::new(0, 0, 0, 0), items: Vec::new(), selected: None, top: 0, enabled: true }
+        ListBox {
+            rect: Rect::new(0, 0, 0, 0),
+            items: Vec::new(),
+            selected: None,
+            top: 0,
+            enabled: true,
+            bar: Scrollbar::new(),
+        }
     }
 
     pub fn from_text(items: &[&str]) -> ListBox {
@@ -71,13 +80,8 @@ impl ListBox {
         Rect::new(self.rect.x + self.rect.w - 1 - BAR, self.rect.y + 1, BAR, self.rect.h - 2)
     }
 
-    /// The thumb of the scroll bar: (top, height) in pixels from the bar's top.
-    fn thumb(&self) -> (i32, i32) {
-        let track = (self.bar().h - 2 * BAR).max(1);
-        let (len, rows) = (self.items.len().max(1) as i32, self.rows() as i32);
-        let height = (track * rows / len).clamp(10.min(track), track);
-        let range = (len - rows).max(1);
-        (BAR + (track - height) * self.top as i32 / range, height)
+    fn view(&self) -> View {
+        View::new(self.items.len(), self.rows(), self.top)
     }
 
     fn max_top(&self) -> usize {
@@ -134,22 +138,6 @@ impl ListBox {
         }
         last.map_or(Ev::None, |n| self.select(n))
     }
-
-    fn press_bar(&mut self, y: i32) {
-        let bar = self.bar();
-        let rows = self.rows();
-        let (thumb_top, thumb_h) = self.thumb();
-        let at = y - bar.y;
-        if at < BAR {
-            self.scroll_to(self.top.saturating_sub(1));
-        } else if at >= bar.h - BAR {
-            self.scroll_to(self.top + 1);
-        } else if at < thumb_top {
-            self.scroll_to(self.top.saturating_sub(rows));
-        } else if at >= thumb_top + thumb_h {
-            self.scroll_to(self.top + rows);
-        }
-    }
 }
 
 impl Widget for ListBox {
@@ -184,17 +172,7 @@ impl Widget for ListBox {
             }
         }
         if self.has_bar() {
-            let bar = self.bar();
-            c.fill(bar, 0xD0D0D0);
-            let (top, height) = self.thumb();
-            c.fill(Rect::new(bar.x, bar.y + top, BAR, height), FACE);
-            c.frame(Rect::new(bar.x, bar.y + top, BAR, height), 0x606060);
-            for (y, down) in [(bar.y, false), (bar.y + bar.h - BAR, true)] {
-                let b = Rect::new(bar.x, y, BAR, BAR);
-                c.fill(b, if ui.pressed(b) { PRESSED } else { FACE });
-                c.frame(b, 0x606060);
-                arrow(c, b.x + BAR / 2, b.y + BAR / 2, down, BLACK);
-            }
+            self.bar.draw(c, self.bar(), self.view(), ui.pointer);
         }
         if focused && self.enabled {
             focus_ring(c, self.rect);
@@ -206,13 +184,34 @@ impl Widget for ListBox {
             return Ev::None;
         }
         if self.has_bar() && self.bar().contains(x, y) {
-            self.press_bar(y);
+            if let Some(top) = self.bar.press(self.bar(), self.view(), x, y) {
+                self.scroll_to(top);
+            }
             return Ev::None;
         }
         match self.row_at(x, y) {
             Some(n) => self.select(n),
             None => Ev::None,
         }
+    }
+
+    fn drag(&mut self, _x: i32, y: i32) {
+        if let Some(top) = self.bar.drag(self.bar(), self.view(), y) {
+            self.scroll_to(top);
+        }
+    }
+
+    fn release(&mut self) {
+        self.bar.release();
+    }
+
+    fn wheel(&mut self, steps: i32) -> bool {
+        let top = self.view().wheel(steps);
+        let moved = self.enabled && self.has_bar() && top != self.top;
+        if moved {
+            self.top = top;
+        }
+        moved
     }
 
     fn key(&mut self, c: char) -> Ev {

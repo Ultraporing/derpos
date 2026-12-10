@@ -1,4 +1,4 @@
-//! The Settings app: a window with a sidebar (Region & Language, Keyboard, Date & Time, About) and one page at a
+//! The Settings app: a window with a sidebar (Region & Language, Keyboard, Date & Time, Display, About) and one page at a
 //! time. The pages hold widgets (`gui/widgets`); this file routes the mouse and the keys to them, keeps the
 //! keyboard focus (Tab) and the status line, and saves `derpos.conf` a moment after the last change.
 //!
@@ -7,6 +7,7 @@
 
 mod about;
 mod datetime;
+mod display;
 mod host;
 mod keyboard;
 mod location;
@@ -25,6 +26,7 @@ use about::About;
 use alloc::string::String;
 use alloc::vec::Vec;
 use datetime::DateTime;
+use display::Display;
 use keyboard::Keyboard;
 use location::Location;
 use region::Region;
@@ -37,13 +39,15 @@ pub enum Pg {
     DateTime,
     About,
     Location,
+    Display,
 }
 
 /// The pages: sidebar text and the short name the trace uses.
-const PAGES: [(Pg, &str, &str); 5] = [
+const PAGES: [(Pg, &str, &str); 6] = [
     (Pg::Region, "Region & Language", "region"),
     (Pg::Keyboard, "Keyboard", "keyboard"),
     (Pg::DateTime, "Date & Time", "datetime"),
+    (Pg::Display, "Display", "display"),
     (Pg::About, "About", "about"),
     (Pg::Location, "Auto Localisation", "location"),
 ];
@@ -62,6 +66,8 @@ pub struct Env {
     pub dirty: bool,
     /// Write `derpos.conf` in this frame.
     pub save_now: bool,
+    /// A choice of resolution to be written to its file in this frame.
+    pub resolution: Option<crate::resolution::Choice>,
     /// The page asks for the focus on this widget of the Tab order (the page's own start at 1).
     pub focus: Option<usize>,
 }
@@ -104,6 +110,7 @@ struct Pages {
     datetime: DateTime,
     about: About,
     location: Location,
+    display: Display,
 }
 
 impl Pages {
@@ -114,6 +121,7 @@ impl Pages {
             Pg::DateTime => &mut self.datetime,
             Pg::About => &mut self.about,
             Pg::Location => &mut self.location,
+            Pg::Display => &mut self.display,
         }
     }
 }
@@ -150,6 +158,7 @@ impl SettingsApp {
                 datetime: DateTime::new(),
                 about: About::new(),
                 location: Location::new(),
+                display: Display::new(),
             },
             sidebar,
             reset: Button::new("Reset to defaults"),
@@ -158,7 +167,7 @@ impl SettingsApp {
             finished: false,
             status: Label::new(""),
             focus: 0,
-            env: Env { status: String::new(), ticks: 0, dirty: false, save_now: false, focus: None },
+            env: Env { status: String::new(), ticks: 0, dirty: false, save_now: false, resolution: None, focus: None },
             seen: (u32::MAX, u32::MAX),
         };
         if setup {
@@ -273,6 +282,36 @@ impl SettingsApp {
         if let Some(i) = target {
             self.focus = i;
             self.route(i, ev);
+        }
+    }
+
+    /// The pointer moved with the left button held: a scroll bar thumb that was grabbed follows it.
+    pub fn drag(&mut self, x: i32, y: i32) {
+        let focus = self.focus;
+        let mut all = self.all();
+        let index = all.iter().position(|w| w.is_open()).unwrap_or(focus);
+        if let Some(w) = all.get_mut(index) {
+            w.drag(x, y);
+        }
+    }
+
+    /// The left button went up.
+    pub fn release(&mut self) {
+        for w in self.all() {
+            w.release();
+        }
+    }
+
+    /// Wheel steps (positive: up) with the pointer at a point: the open list, else the widget under the pointer.
+    pub fn wheel(&mut self, content: Rect, x: i32, y: i32, steps: i32) {
+        self.layout(content);
+        let mut all = self.all();
+        let target = match all.iter().position(|w| w.is_open()) {
+            Some(i) => Some(i),
+            None => all.iter().rposition(|w| w.enabled() && w.hit(x, y)),
+        };
+        if let Some(w) = target.and_then(|i| all.get_mut(i)) {
+            w.wheel(steps);
         }
     }
 

@@ -147,6 +147,8 @@ impl E1000 {
 pub(super) enum Nic {
     Intel(E1000),
     Virtio(crate::virtio::Net),
+    #[cfg(feature = "linux-drivers")]
+    Linux(crate::lx::net::Card),
 }
 
 impl Nic {
@@ -154,6 +156,8 @@ impl Nic {
         match self {
             Nic::Intel(n) => n.mac,
             Nic::Virtio(n) => n.mac,
+            #[cfg(feature = "linux-drivers")]
+            Nic::Linux(n) => n.mac,
         }
     }
 
@@ -161,6 +165,8 @@ impl Nic {
         match self {
             Nic::Intel(_) => "e1000",
             Nic::Virtio(_) => "virtio-net",
+            #[cfg(feature = "linux-drivers")]
+            Nic::Linux(_) => "Intel e1000 family, Linux driver",
         }
     }
 
@@ -168,6 +174,8 @@ impl Nic {
         match self {
             Nic::Intel(n) => n.link_up(),
             Nic::Virtio(_) => true,
+            #[cfg(feature = "linux-drivers")]
+            Nic::Linux(n) => n.link_up(),
         }
     }
 
@@ -175,6 +183,8 @@ impl Nic {
         match self {
             Nic::Intel(n) => n.send(frame),
             Nic::Virtio(n) => n.send(frame),
+            #[cfg(feature = "linux-drivers")]
+            Nic::Linux(n) => n.send(frame),
         }
     }
 
@@ -182,6 +192,8 @@ impl Nic {
         match self {
             Nic::Intel(n) => n.receive(),
             Nic::Virtio(n) => n.receive(),
+            #[cfg(feature = "linux-drivers")]
+            Nic::Linux(n) => n.receive(),
         }
     }
 }

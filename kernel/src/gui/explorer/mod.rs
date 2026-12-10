@@ -1,14 +1,18 @@
 //! The file explorer: a places sidebar (volumes, mount and eject) and the folder listing with the buttons.
 //! Mounting is read-only unless "Mount read-write" is ticked: foreign disks are hostile input.
 
+mod context;
 mod files;
 mod mounts;
 mod places;
 mod scroll;
 
+pub(super) use mounts::remount_writable;
+
 use super::draw::{BLACK, Canvas, Rect, WHITE};
 use super::trace;
 use super::viewer::Viewer;
+use super::widgets::{BAR_WIDTH, Scrollbar};
 use crate::files::Files;
 use crate::fs::{DirEntry, Kind};
 use alloc::format;
@@ -20,15 +24,10 @@ pub(super) const ROW: i32 = 18;
 pub(super) const BAR: i32 = 26;
 const BROWSER_BAR: i32 = 50; // the file browser has a second row of buttons
 
-/// Buttons in the bar above the list: Up, Unmount, scroll up, scroll down.
-pub(super) fn buttons(area: Rect) -> [Rect; 4] {
+/// Buttons in the bar above the list: Up and Unmount (the list scrolls with its scroll bar).
+pub(super) fn buttons(area: Rect) -> [Rect; 2] {
     let y = area.y + 3;
-    [
-        Rect::new(area.x + 4, y, 40, 20),
-        Rect::new(area.x + 48, y, 72, 20),
-        Rect::new(area.x + area.w - 52, y, 22, 20),
-        Rect::new(area.x + area.w - 26, y, 22, 20),
-    ]
+    [Rect::new(area.x + 4, y, 40, 20), Rect::new(area.x + 48, y, 72, 20)]
 }
 
 pub(super) fn list_area(area: Rect) -> Rect {
@@ -42,10 +41,6 @@ pub(super) fn visible_rows(area: Rect) -> usize {
 /// The browser's list lies lower: New, Delete, Copy and Paste are in a row of their own.
 fn browser_list(area: Rect) -> Rect {
     Rect::new(area.x, area.y + BROWSER_BAR, area.w, area.h - BROWSER_BAR)
-}
-
-fn browser_rows(area: Rect) -> usize {
-    (browser_list(area).h / ROW).max(2) as usize
 }
 
 /// The folder listing and its buttons: what is right of the places.
@@ -74,6 +69,7 @@ pub struct Browser {
     places: Places,
     pub notice: Option<(String, String)>, // a message box the desktop shows: title, text
     scroll: usize,
+    bar: Scrollbar,
     status: String,
     selected: Option<usize>,
     armed: bool,                        // Delete was pressed once
@@ -82,10 +78,16 @@ pub struct Browser {
     grabbed: Option<usize>,             // the row the mouse button went down on
     pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
     open_on_release: bool,              // it was already selected: a click without dragging opens it
+    menu: Option<context::Menu>,        // the right-click menu
 }
 
 impl Browser {
     /// Was a volume mounted at the last `refresh`?
+    /// The folder shown.
+    pub fn folder(&self) -> &str {
+        &self.path
+    }
+
     pub fn is_mounted(&self) -> bool {
         self.mounted
     }
@@ -100,6 +102,7 @@ impl Browser {
             places: Places::new(),
             notice: None,
             scroll: 0,
+            bar: Scrollbar::new(),
             status: String::new(),
             selected: None,
             armed: false,
@@ -108,6 +111,7 @@ impl Browser {
             grabbed: None,
             launch: None,
             open_on_release: false,
+            menu: None,
         }
     }
 
@@ -117,7 +121,11 @@ impl Browser {
         self.selected = None;
         self.armed = false;
         self.mounted = files.mounted_name().is_some();
-        self.places.probe(|| files.places());
+        files.sync_volumes();
+        // with a volume mounted the list stays as it is until it is unmounted (a probe would mount it a second time)
+        if !self.mounted || !self.places.is_probed() {
+            self.places.probe(crate::block::generation(), || files.places());
+        }
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
         self.writable = volume.as_ref().is_some_and(|v| v.1);
         self.mounted_name = volume.map(|v| v.0);
@@ -216,12 +224,10 @@ impl Browser {
         let area = main_area(area);
         canvas.fill(area, WHITE);
         canvas.fill(Rect::new(area.x, area.y, area.w, BAR), 0xD8D8D8);
-        let [up, unmount, previous, next] = buttons(area);
+        let [up, unmount] = buttons(area);
         canvas.fill(Rect::new(area.x, area.y + BAR, area.w, BROWSER_BAR - BAR), 0xD8D8D8);
         canvas.button(up, "Up", 0xF0F0F0);
         canvas.button(unmount, "Unmount", 0xF0F0F0);
-        canvas.glyph_button(previous, '↑');
-        canvas.glyph_button(next, '↓');
         if self.mounted {
             let [new, delete, copy, paste, rename] = actions(area);
             // greyed on a read-only volume
@@ -249,7 +255,9 @@ impl Browser {
         canvas.label(area.x + 128, area.y + 5, title, (area.w - 128 - 56) / 8, BLACK);
 
         let list = browser_list(area);
-        let columns = (list.w - 8 - super::scrollback::BAR) / 8;
+        let columns = (list.w - 8 - BAR_WIDTH) / 8;
+        // right edge of the columns: the scroll bar, when there is one, takes its place
+        let right = list.x + list.w - if self.rows() > (list.h / ROW).max(1) as usize { BAR_WIDTH } else { 0 };
         for (row, n) in (self.scroll..self.rows()).take((list.h / ROW) as usize).enumerate() {
             let y = list.y + row as i32 * ROW;
             let background = if self.selected == Some(n) {
@@ -268,8 +276,8 @@ impl Browser {
             };
             canvas.label(list.x + 4, y + 1, tag, 5, color);
             canvas.label(list.x + 52, y + 1, &e.name, columns - 6 - 12 - 12, color);
-            canvas.label(list.x + list.w - 4 - 12 * 8 - 12 * 8, y + 1, type_name(e), 11, 0x606060);
-            canvas.label(list.x + list.w - 4 - size.len() as i32 * 8, y + 1, &size, 12, 0x606060);
+            canvas.label(right - 4 - 12 * 8 - 12 * 8, y + 1, type_name(e), 11, 0x606060);
+            canvas.label(right - 4 - size.len() as i32 * 8, y + 1, &size, 12, 0x606060);
         }
         if self.rows() == 0 {
             let text = if self.mounted { "(empty)" } else { "(nothing mounted)" };

@@ -80,6 +80,12 @@ impl Volume {
     pub fn flush(&self) -> Result<()> {
         self.device.flush()
     }
+    /// Opens the write lock of a `readonly` build for part of this volume.
+    pub fn allow_writes(&self, first: u64, count: u64) {
+        if self.check(first, (count * 512) as usize).is_ok() {
+            self.device.allow_writes(self.start + first, count);
+        }
+    }
 }
 
 /// A disk with larger sectors as one with 512-byte sectors, so that the
@@ -119,12 +125,13 @@ impl BlockDevice for Emulated {
     }
 }
 
-const GPT_TYPES: [(u128, &str); 7] = [
+const GPT_TYPES: [(u128, &str); 8] = [
     (0xC12A7328_F81F_11D2_BA4B_00A0C93EC93B, "EFI system"),
     (0xE3C9E316_0B5C_4DB8_817D_F92DF00215AE, "Microsoft reserved"),
     (0xEBD0A0A2_B9E5_4433_87C0_68B6B72699C7, "Windows/basic data"),
     (0xDE94BBA4_06D1_4D40_A16A_BFD50179D6AC, "Windows recovery"),
     (0x0FC63DAF_8483_4772_8E79_3D69D8477DE4, "Linux filesystem"),
+    (0x4F68BCE3_E8CD_4DB1_96E7_FBCAF984B709, "Linux root (x86-64)"),
     (0x0657FD6D_A4AB_43C4_84E5_0933C84B4F4F, "Linux swap"),
     (0x2B19E5D2_438F_4091_BCD7_4EAB682C685D, "DerpFS"),
 ];
@@ -200,9 +207,29 @@ fn scan_gpt(
     Ok(())
 }
 
+/// A FAT12/16 boot sector at sector 0: a jump, 512 bytes per sector, a root directory, a floppy or disk media byte.
+fn is_floppy_layout(s: &[u8]) -> bool {
+    let word = |at: usize| u16::from_le_bytes([s[at], s[at + 1]]);
+    s.len() >= 512
+        && (s[0] == 0xEB || s[0] == 0xE9)
+        && word(11) == 512
+        && s[13].is_power_of_two()
+        && s[16] > 0
+        && s[16] <= 2
+        && word(14) > 0
+        && word(17) != 0
+        && word(22) != 0
+        && s[21] >= 0xF0
+}
+
 pub fn scan() -> Vec<Volume> {
     let mut out = Vec::new();
     for (disk, device) in block::devices().iter().enumerate() {
+        if !device.present() || device.sector_count() == 0 {
+            continue; // pulled out, or a drive without a medium
+        }
+        // a volume of a removable drive stops working when its medium is changed
+        let device = &block::guard(device.clone());
         let native = device.sector_size();
         if native < 512 || native > 4096 || !native.is_power_of_two() {
             continue;
@@ -214,7 +241,38 @@ pub fn scan() -> Vec<Volume> {
             Arc::new(Emulated { device: device.clone(), native, writing: Mutex::new(()) })
         };
         let mut sector = alloc::vec![0u8; native];
-        if device.read(0, &mut sector).is_err() || sector[510..512] != [0x55, 0xAA] {
+        if device.read(0, &mut sector).is_err() {
+            continue;
+        }
+        // an optical disc or its image: no partition table, the ISO 9660 descriptor at logical sector 16
+        let mut descriptor = [0u8; 512];
+        if view.sector_count() > 68 && view.read(64, &mut descriptor).is_ok() && crate::iso9660::is_iso(&descriptor) {
+            out.push(Volume {
+                device: view.clone(),
+                start: 0,
+                sectors: view.sector_count(),
+                disk,
+                number: 1,
+                kind: "ISO 9660",
+                unique: [0; 16],
+            });
+            continue;
+        }
+        if is_floppy_layout(&sector) {
+            // a disk without a partition table: a floppy image or an old DOS disk, one FAT12/16 volume
+            let total = view.sector_count();
+            out.push(Volume {
+                device: view.clone(),
+                start: 0,
+                sectors: total,
+                disk,
+                number: 1,
+                kind: "FAT12/16",
+                unique: [0; 16],
+            });
+            continue;
+        }
+        if sector[510..512] != [0x55, 0xAA] {
             continue;
         }
         let mbr = &sector[..512];
@@ -248,6 +306,14 @@ pub fn list(volumes: &[Volume]) {
         println!("no disks found (SATA, NVMe and USB are supported)");
     }
     for (n, d) in devices.iter().enumerate() {
+        if !d.present() {
+            println!("d{n}  removed");
+            continue;
+        }
+        if d.sector_count() == 0 {
+            println!("d{n}  no medium");
+            continue;
+        }
         println!("d{n}  {} MiB", d.sector_count() * d.sector_size() as u64 >> 20);
         for v in volumes.iter().filter(|v| v.disk == n) {
             match v.identify() {

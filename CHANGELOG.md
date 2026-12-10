@@ -2,6 +2,82 @@
 
 ## Unreleased
 
+## 0.16.0
+- Desktop: one shared scroll bar widget (`gui/widgets/scrollbar.rs`) replaces the two arrow buttons in the terminal, file explorer (list and places), text editor and the settings lists: dark track, small arrow button at each end, lighter thumb sized to the visible part (minimum size), dragging the thumb, a click on the track pages up or down, hidden when everything fits. The mouse wheel scrolls the window under the pointer (3 rows a notch), also in the editor and the settings lists. PS/2 mice now switch on the wheel (IntelliMouse handshake). `derptool drive` got the step `wheel:<n>`; new regression group `gui-scrollbar` (#63).
+- Desktop explorer: right-click context menu (Run/Open, Edit, Rename, Delete with confirmation, Properties; New file, New folder on empty space), changing entries greyed on read-only volumes with a confirmed "Remount read-write..." (#58).
+- Text mode: `edit <file>` (nano-like editor: cursor keys, Ctrl+S/O/W/G/X, 1 MiB limit, read-only volumes never written, non-text files view only), `less` and `more` (pager, also at the end of a pipe); not usable in desktop terminals, see `docs/edit.md` (#60).
+- Desktop text editor: Save and Save As always visible, read-only volumes reported in the status line with a confirmed Remount button, question about unsaved changes on close, new start menu entry "Text editor" for an empty text (#59). `derptool drive` got the step `rclick`.
+- Autostart scripts (#53): `boot.ds` after the start, `terminal.ds` for every terminal, `gui.ds` when the desktop starts, read from the boot partition only (64 KiB cap, step limit `Autostart.Limit`, off with `Autostart.Enabled = no`); see `docs/autostart.md`.
+- USB storage: medium change detection (#46): TEST UNIT READY once a second on removable drives, UNIT ATTENTION and MEDIUM NOT PRESENT answers on access; the capacity is read again, the cache is dropped, and a mounted volume of the drive is unmounted with a message and never written to the new medium (a volume is bound to its medium). New shell command `eject <drive>` (PREVENT ALLOW MEDIUM REMOVAL, START STOP UNIT); `lsblk` shows `no medium`. Regress group `media` (QEMU monitor step `Step::M`).
+- USB storage: optical drives (2048 byte blocks, read only) and USB floppy drives (UFI, 12 byte command blocks).
+- Scheduler: CPU time per thread, shown by the new `threads` command (#40).
+- Shell: new `top` command, a live htop-like screen with the load of every CPU (busy and idle ticks counted per CPU by the scheduler), memory, uptime, threads (state, level, CPU % and CPU time) and programs in the background; `q`, Ctrl+C, `s` sorts, `top -n 1` prints one frame (#51).
+- DOS machine: OPL2 tremolo, vibrato and key scale level.
+- DOS machine: DPMI 0.9 host, stages 1-2 (`dos -p`, with DOS memory and real-mode interrupt calls): protected mode switch, descriptors, INT 31h basics, INT 21h from protected mode.
+- DOS machine: the DPMI host turns the environment segment of the PSP into a selector (as the DPMI 0.9 spec requires); DJGPP programs now start (tested with DOjS 1.14, which runs and prints its usage).
+- DOS machine: INT 21h AH=71h (long file names) answers AX=7100h with carry, so DJGPP programs fall back to short names instead of failing to open files; a DOjS script draws in graphics mode.
+- DOS machine: interrupt controller closer to the hardware (in-service register, vector base remapped by ICW1-4, slave mask) so DOOM with Sound Blaster runs.
+- DOS machine: Sound Blaster 2.0 (DSP, 8237 DMA, IRQ 7) with 8-bit playback in the audio stream.
+- DOS machine: AdLib (OPL2) tone generator (9 channels, FM) in the audio stream.
+- DOS machine: AdLib (OPL2) registers and timers, detected by games.
+- DOS machine: PC speaker through the audio stream.
+- Sound: continuous audio stream over a ring buffer (`hda::stream_start/push/stop`), `streamtone` command; base for DOS sound.
+- DOS machine: drive D: from a CD image (`dos -d <volume> program`) with MSCDEX detection.
+- ISO 9660 with Joliet (read only): CD/DVD images and discs without partition table mount as d<n>p1.
+- DOS machine: current directory (chdir, getcwd, relative names).
+- DOS machine: INT 13h reads sectors of drive A: (floppy geometry).
+- DOS machine: drive A: from a floppy image or volume (`dos -a <volume> program`), read only.
+- FAT12/FAT16 (read only): floppy images and old DOS disks; a disk without a partition table is one volume.
+- DOS machine: EXEC (INT 21h 4Bh) with return to the parent.
+- DOS machine: expanded memory (EMS 4.0).
+- DOS machine: text mode with direct screen memory writes (80x25, CP437, colours) in a window or on the console screen.
+- DOS machine: an XMS 2.0 memory manager and INT 15h block moves.
+- DOS machine: writing files (create, write, delete) and directory search (4Eh/4Fh).
+- DOS machine: the mouse (INT 33h) in the window and in the text console; keys no longer get lost while a program runs.
+- DOS machine: timer rates above the host tick (Doom's 140 Hz) are delivered in full.
+- DOS machine: DOS extenders (CPUID, 32 MiB extended memory, protected mode in the guest) and unchained VGA: the original DOS Doom 1.9 (DOS/4GW) starts and draws.
+- Joke commands `backdoor`, `callccp`, `callyahu` (real acronyms that do something harmless).
+- DOS machine: graphics programs get a window on the desktop (keys from the window, close stops).
+- DOS machine: VGA mode 13h (320x200, palette, retrace) shown scaled on the text console screen.
+- DOS machine: timer (PIT) and keyboard interrupts reach programs that hook INT 8 and INT 9; scan codes at port 60h, PIC end-of-interrupt, `HLT` waits for the next interrupt.
+- `dos <file.com|.exe>` runs DOS programs in a real mode AMD-V guest: interrupt stubs leave the guest with VMMCALL, DerpOS serves INT 10h, 16h, 1Ah and the usual INT 21h functions (console, reading files, memory, vectors, time, exit codes); `.COM` and `.EXE` with relocations. First step of #31 (docs/dos.md).
+- A USB stick that is plugged in while running shows up in `lsblk`, `mount` and the file explorer (the list of disks is read again when one comes or goes and nothing is mounted); a pulled one is listed as removed, its volumes vanish, and access fails at once instead of timing out. The `drive` step `mon:` reports monitor errors.
+- USB hot plug behind hubs: the ports of every hub are read once a second; a device plugged in or pulled out behind a hub (also behind hubs of hubs) is set up or dropped like on a root port.
+- `derptool lxbuild <vendor:device>` finds the Linux driver for a PCI device in the Linux source and builds it unchanged; shell command `drivers wanted` lists the IDs of the network cards. Text files are LF everywhere (`.gitattributes`).
+- `drivers update <https-folder>` fetches the signed driver set for this machine and keeps it on the boot volume; only encrypted addresses, only a newer serial, every hash checked.
+- Driver modules from the boot volume are loaded only if a device in the machine fits one of the device names (`MODULE_DEVICE_TABLE` aliases, PCI) that the signed manifest lists for them: no code for hardware that is not there.
+- Linux drivers (feature `linux-drivers`): modules can be loaded from `/drivers/` of the boot volume, only if a manifest with their SHA-256 is signed by the owner's key (RSA, built into the kernel image) and its serial is not below the kernel's minimum. `derptool drivers keygen|sign`, `bootstick ... drivers=<folder>`. First step of driver detection and updates (#39).
+- USB hot plug on the root ports: devices plugged in or unplugged while running are noticed (a few times a second), their slot is given back, their keyboard or mouse driver is dropped and the entry is reused, a port is set up at most once a second. Devices behind a hub are found only when the hub is plugged in. A mounted USB stick that is pulled out is not unmounted by itself yet.
+- USB hubs: devices behind hubs (also hubs behind hubs, up to five levels) are found at start and work: route strings, transaction translators, port power and reset through the hub's own requests. `lsusb` shows the way as `5.1.2`. No hot plug yet.
+- USB keyboards use the layout system (all 19 layouts, dead keys, Caps Lock and Num Lock, Ctrl+letter, keypad) instead of a built-in German table, repeat a held key and light their lock LEDs. `DERP_NO_PS2=1` starts the test machine without a PS/2 controller.
+- Settings > Display: choose the screen resolution among the modes the firmware offers. It counts from the next start and is on trial there: the choice is marked as seen before the mode is set, so a black screen is back to normal after any restart, and it stays only after "Keep resolution". Stored in `derpos.res` on the boot partition (read through the firmware before it is left; no firmware variable is written). The `readonly` build leaves the firmware's mode alone.
+- USB mice are read as their report descriptor says (movements of any width, numbered reports), not through the simplified boot protocol, which stays as the fallback.
+- Linux drivers: `igb` runs too, and `igc` (Intel I225/I226) loads; `igc` is untested, no emulated card exists.
+- Linux drivers: `e1000e` runs too (many Intel onboard network chips; tested in QEMU).
+- Linux drivers: a `WARN_ON` in a driver is reported and does not stop the system.
+- Linux drivers, third step: the `e1000` network driver of Linux 6.18 runs unchanged and carries the network (feature `linux-drivers`; polled, one thread).
+- Linux drivers, second step: a PCI driver module built by Linux's own build system (6.18 LTS) is loaded unchanged, finds its device and reads its registers (`derptool lxbuild`, `lxmod`; feature `linux-drivers`).
+- Linux drivers, first step: with the feature `linux-drivers` the kernel loads a C module built by clang (relocations, calls in both directions); `lxmod` runs the test module. No driver yet.
+- Settings has a Display page: rotate the picture (upright monitors) and zoom it, with "Keep" or an automatic return after 15 seconds. Also `settings set rotation 90` and `settings set zoom 150`. Done in software; resolution, refresh rate and several monitors are still missing.
+- btrfs can be written, as a first step: `mount <volume> -w` and new content for an existing file up to 2 KiB (copy on write with block splits, free space tree including bitmaps, all metadata copies, superblock mirrors). Subvolumes with snapshots, quotas and unknown features are refused.
+- btrfs: tree blocks and the superblock are checked against their crc32c, a bad block is taken from its second copy (DUP). First step towards writing.
+- First virtual machine: `vmtest` runs a real mode guest under AMD-V with nested paging (`kernel/src/vm`).
+- `cargo build --release --features readonly`: a test build for machines with real data. It refuses every disk write below the file systems and does not set the hardware clock; the one exception is a preallocated `log.bin` on the partition it was started from, which gets everything the console shows. `kernel/stick/autorun.txt` collects the facts about the PC, `virt` shows its virtualisation support.
+- Windows programs: process parameters and fiber local storage for the installed C runtime; a crash names the DLL and offset. `derptool mkdisk` takes any number of files. `run-dosbox.bat` shows how far DOSBox Staging gets (it loads all its DLLs and ends during start-up).
+- Windows programs: with `ucrtbase.dll` from a Windows installation beside the program, the whole C runtime (also the `api-ms-win-crt-*` names) comes from it; DerpOS provides the system functions it needs to start (critical sections, code page and environment questions).
+
+- `run.bat` and `run-doom.bat` build quickly (no LTO; `set FULL=1` for the optimized kernel). Doom draws three times its size.
+- PS/2 keyboard and mouse and COM1 raise interrupts through the IOAPIC (MADT overrides honoured) and wake the input thread at once instead of waiting for the next timer tick.
+- A program that held the pointer (ClipCursor) and let it go gets it again only after a click into its window.
+- Alt+Tab switches windows; with the Windows key it lets the pointer out of a program. 1.9 demos play in Doom.
+- `/autorun.txt` on the boot volume: its lines are typed at start, in the shell and after `gui` in the desktop terminal. `run-doom.bat` uses it to start straight into Doom with Doom 2 if its data is there.
+- Desktop: a render thread copies finished frames to the screen, changed stretches with one string move instead of pixel by pixel.
+- Scheduler: multilevel feedback queue (threads that wait stay on top, threads that compute sink, everybody is lifted once a second); a woken thread preempts an idle or less important CPU at once. Mutexes, window messages and the desktop sleep until woken instead of polling or halting, and an input thread, parked until a device interrupt, reads keyboard and mouse.
+- USB: the xHCI controller raises message interrupts; transfers sleep on them and a report from a keyboard or mouse wakes a halted CPU at once. All disk drivers look for a few microseconds before they sleep (QEMU, 4 KiB reads: NVMe 31000, AHCI 36000, USB 28000 per second).
+- Disk interrupts: a completion that arrived just before the waiting thread fell asleep was lost and cost up to 10 ms. Small reads in QEMU: NVMe about 25 times faster, AHCI about twice.
+- Mouse in programs: right and middle button, wheel, raw movement (`RegisterRawInputDevices`, `WM_INPUT`) and `ClipCursor` for Windows programs; Doom is played with the mouse. `run.bat` needs no pointer options; memory and CPUs are set at the top of `kernel/run.bat`.
+- `bench disk <dX>` measures disk reads (sequential and random, driver and cache); `bench disk write` writes a temporary file on the mounted volume. Needs a login like `mount` when the login is on.
+
 ## 0.15.0
 - Storage: the setting `Storage.Mount` (`d1p1`, `"d1p1 -w"` or `none`) mounts one volume when the shell starts, with a login after logging in.
 - Encrypted volumes: `unlock <volume>` opens LUKS1 containers (aes-xts-plain64, sha256) read-only; `lock` and logout forget the keys.
@@ -12,8 +88,7 @@
 - Renaming on FAT32 only changes the directory entry (it copied the whole file; a 12 MB file took very long).
 - Windows programs may import up to 16384 functions (was 256) and DLLs may export 65536 (was 4096).
 - Security: `fetch` no longer follows a redirect from HTTPS to unencrypted HTTP.
-- Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet.
-- A DOS program is now called that (it was "damaged PE file").
+- Desktop: minimise, maximise and resize windows (a program window's picture scales with it), and scroll bars with wheel support in the terminal (also Page Up / Page Down) and the file list. The wheel needs a USB mouse or tablet.- A DOS program is now called that (it was "damaged PE file").
 - Doom: id's released source builds as a program for DerpOS (`user-doom`, `derptool doom`); bring your own game data.
 - Windows programs: `StretchDIBits` (32 bit), `SetFilePointer`, `WM_KEYUP` and key down for Shift, Ctrl and Alt.
 - Auto localisation, only on demand: `location update [zone,region,language,keyboard]` and the Settings page "Auto Localisation" take these from ip-info.com over HTTPS (no redirects, 4 KiB limit, only values known to DerpOS); it says that the public IP goes to that service.

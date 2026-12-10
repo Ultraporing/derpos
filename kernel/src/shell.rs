@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 fn read_char(files: &mut Files) -> char {
     loop {
-        if let Some(c) = input::next_char(input::Target::CONSOLE) {
+        if let Some(c) = input::script::next().or_else(|| input::next_char(input::Target::CONSOLE)) {
             return c;
         }
         serve_background(files);
@@ -115,6 +115,9 @@ fn selftest() {
     results.extend(settings::selftest());
     results.push(("login: store, rights, backoff", crate::session::selftest()));
     results.push(("usb: report descriptor of a tablet", crate::usb::hid::selftest()));
+    results.push(("display: the file of the resolution", crate::resolution::selftest()));
+    #[cfg(feature = "linux-drivers")]
+    results.push(("drivers: matching of device names", crate::lx::selftest()));
     results.push(("location: answer and settings", crate::location::selftest()));
     results.push(("web: redirects keep encryption", crate::web::selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
@@ -431,8 +434,12 @@ memtest   test the kernel heap
 cpus      running CPU cores
 memmap    the firmware's memory map
 threadtest  run threads on all cores
+top       live CPU load, memory, threads and programs (q ends, s sorts; top -n 1: one frame)
 date      local date and time; date -u, date +FORMAT, date -s \"YYYY-MM-DD HH:MM[:SS]\"
 uptime    time since boot
+backdoor  BACKDOOR: Boot Address, Core Kernel Data: Origin, Operating-system, Release (prints the version; a joke name)
+callccp   CCP: Core Count and Parallelism (prints the core count; a joke name)
+callyahu  YAHU: Yield And Halt Until (yields, sleeps to the next interrupt; a joke name)
 tz        time zone: tz list [filter], tz set <zone>, tz rtc utc|local; also timedatectl
 locale    language, region, formats: locale list|set <region>|format <category> <region>|hours 24|12
 kbd       keyboard layouts: kbd list|set <name>|next|enable|disable|shortcut
@@ -457,6 +464,7 @@ lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 lsblk     disks and partitions
 mount <v> [-w]  mount a volume (read-only unless -w), umount
+eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
 unlock <v>  open a LUKS1 volume (read-only), lock forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe)
 net       network card and address
@@ -469,11 +477,12 @@ source <file> [args]  run the lines of a file as commands (# comments)
 cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
-sound     the sound card; beep [hz] [ms], play <file.wav>
+sound     the sound card; beep [hz] [ms], streamtone [hz] [ms], play <file.wav>
 dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
 ps, kill <number>  programs in the background (their files are served at the prompt)
+edit <file>  text editor (Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G help, Ctrl+X exit); less <file>, more <file>  page through a text (also after a pipe)
 ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
 write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH
 cut <file> <offset> <length>  remove a range and close the gap (insert and cut are not atomic)
@@ -513,8 +522,24 @@ pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut 
         let command_line = command_line.trim();
         let (command, args) = command_line.split_once(' ').unwrap_or((command_line, ""));
         let (collect, mut tee) = (n + 1 < segments.len() || redirect.is_some() || command == "tee", None);
-        if n > 0 && !crate::pipe::is_filter(command) {
-            println!("{command}: cannot read from a pipe (use grep, sort, uniq, wc, head, tail, cat, rev, tee)");
+        // `less` and `more` at the end of a pipeline show what came in (a screen of their own: no redirect after them)
+        let pager = n > 0 && n + 1 == segments.len() && redirect.is_none() && matches!(command, "less" | "more");
+        if n > 0 && !pager && !crate::pipe::is_filter(command) {
+            println!(
+                "{command}: cannot read from a pipe (use grep, sort, uniq, wc, head, tail, cat, rev, tee, less, more)"
+            );
+            return;
+        }
+        if collect && !pager && matches!(command, "edit" | "less" | "more") {
+            println!("{command}: needs the screen, its output cannot go into a pipe or a file");
+            return;
+        }
+        if pager {
+            if !crate::pipe::words(args).is_empty() {
+                println!("{command}: after a pipe it takes no file name");
+                return;
+            }
+            shellcmd::page_text(command, "(input)", &input, "");
             return;
         }
         if collect {
@@ -642,6 +667,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             );
             println!("{}", crate::session::status_line());
         }
+        "threads" => task::thread_list().iter().for_each(|l| println!("{l}")),
         "cpus" => {
             for (n, (id, switches)) in task::cpus().iter().enumerate() {
                 println!("CPU {n}: APIC id {id}, {switches} context switches");
@@ -708,6 +734,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         },
         "dhcp" => println!("{}", if net::renew() { "address received" } else { "no answer from a DHCP server" }),
         "threadtest" => threadtest(),
+        "sleeptest" => crate::sleepcheck::run(),
         "run" => run_program(args, runtime, files),
         "int3" => {
             unsafe { core::arch::asm!("int3") }
@@ -725,6 +752,12 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         }
         "secureboot" => println!("Secure Boot: {}", crate::secureboot::state()),
         "acpi" => acpi::print_info(),
+        "virt" => crate::shellcmd::virt(),
+        "vmtest" => crate::vm::vmtest(),
+        #[cfg(feature = "linux-drivers")]
+        "lxmod" => crate::lx::test(),
+        #[cfg(feature = "linux-drivers")]
+        "drivers" => crate::shellcmd::drivers(args, files),
         "irq" => {
             for line in crate::irq::report() {
                 println!("{line}");
@@ -738,12 +771,21 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 pub fn run(runtime: &efi::RuntimeServices) -> ! {
     let mut files = Files::new();
     shellcmd::load_boot_settings();
+    crate::autostart::load();
     files.mount_at_start();
+    crate::autostart::run(crate::autostart::Which::Boot, runtime, &mut files);
+    crate::autostart::run(crate::autostart::Which::Terminal, runtime, &mut files);
+    crate::testlog::start();
+    if let Some(text) = crate::settings::read_boot_file("autorun.txt") {
+        input::script::load(&text);
+    }
     loop {
         console::set_color(LIGHT_GREEN, BLACK);
         print!("derp> ");
         console::set_color(LIGHT_GREY, BLACK);
         let line = read_line(&mut files);
+        crate::testlog::flush(); // a command that hangs is then named in the log
         execute(&line, runtime, &mut files);
+        crate::testlog::flush();
     }
 }

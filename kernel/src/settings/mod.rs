@@ -9,7 +9,9 @@ mod regions;
 mod selftest;
 pub mod store;
 
-pub use boot::{load_boot_volume, location, needs_first_setup, save_boot_volume};
+pub use boot::{
+    boot_partition, load_boot_volume, location, needs_first_setup, read_boot_file, save_boot_volume, write_boot_file,
+};
 #[allow(unused_imports)] // the interface for the taskbar and the settings dialog
 pub use display::{clock_text, clock_text_at, date_line, date_text, format_currency, format_number, time_text};
 #[allow(unused_imports)]
@@ -80,6 +82,12 @@ pub struct Settings {
     pub dst_auto: bool,
     /// The volume the shell mounts when it starts, as `mount` takes it (`d1p1` or `d1p1 -w`); empty: none.
     pub mount: String,
+    /// Rotation and zoom of the picture on the screen.
+    pub display: crate::screen::Mode,
+    /// Run `boot.ds`, `terminal.ds` and `gui.ds` of the boot volume (docs/autostart.md).
+    pub autostart: bool,
+    /// Steps one autostart script may run (the script engine's step budget).
+    pub autostart_limit: u64,
 }
 
 impl Default for Settings {
@@ -104,6 +112,9 @@ impl Default for Settings {
             auto_zone: false,
             dst_auto: true,
             mount: String::new(),
+            display: crate::screen::Mode::PLAIN,
+            autostart: true,
+            autostart_limit: 100_000,
         }
     }
 }
@@ -136,6 +147,7 @@ impl Settings {
         clock::local::set_zone(self.zone);
         clock::local::set_rtc_local(self.rtc_local);
         clock::local::set_dst_auto(self.dst_auto);
+        crate::screen::set(self.display);
     }
 }
 
@@ -219,6 +231,17 @@ pub fn table() -> Vec<Row> {
 /// Is automatic time on? (Cheap: for the sync thread.)
 pub fn auto_time() -> bool {
     CURRENT.lock().as_ref().map_or(Settings::default().auto_time, |s| s.auto_time)
+}
+
+/// Autostart on or off and its step limit (cheap: read by every terminal that opens).
+pub fn autostart() -> (bool, u64) {
+    CURRENT.lock().as_ref().map_or_else(
+        || {
+            let d = Settings::default();
+            (d.autostart, d.autostart_limit)
+        },
+        |s| (s.autostart, s.autostart_limit),
+    )
 }
 
 /// The time servers in order.

@@ -4,11 +4,16 @@
 //! spinning: it sleeps until the handler wakes it, or until a timer tick passes (the fallback when an interrupt
 //! gets lost, and the only way before the scheduler runs).
 
+mod isa;
+pub use isa::route as route_isa;
+
 use crate::task;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 pub const FIRST: u32 = 0x40;
 pub const COUNT: usize = 64;
+/// How long `wait_for` looks before it sleeps.
+const SPIN_US: u64 = 50;
 
 /// A handler gets the value it was registered with. It returns true if it made a thread runnable: the CPU then
 /// looks for it at once instead of at the next timer tick.
@@ -59,6 +64,14 @@ pub fn wake_key(key: u64) -> bool {
 /// the handler wakes); without a scheduler or with interrupts off it spins. Returns false on a timeout.
 pub fn wait_for(key: usize, timeout_ms: u64, interrupt: bool, mut done: impl FnMut() -> bool) -> bool {
     let end = crate::cpu::Deadline::after_ms(timeout_ms);
+    // a fast device answers within microseconds: looking for that long is cheaper than a sleep and a wake-up
+    let spin_until = crate::cpu::rdtsc().saturating_add(crate::cpu::tsc_per_second() / 1_000_000 * SPIN_US);
+    while crate::cpu::rdtsc() < spin_until {
+        if done() {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
     loop {
         if done() {
             return true;
@@ -67,7 +80,14 @@ pub fn wait_for(key: usize, timeout_ms: u64, interrupt: bool, mut done: impl FnM
             return false;
         }
         if interrupt && crate::cpu::interrupts_enabled() && task::running() {
-            task::wait(key, 1);
+            // look again after announcing the wait: an interrupt between the check above and the sleep would
+            // otherwise be lost and cost a whole timer tick
+            task::prepare_wait(key, 1);
+            if done() {
+                task::cancel_wait();
+                return true;
+            }
+            task::yield_now();
         } else {
             core::hint::spin_loop();
         }

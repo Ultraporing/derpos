@@ -1,2 +1,7 @@
+# Text is LF everywhere, as git stores it; only Windows batch files keep CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf
 *.bin binary
 *.png binary
+# built on Linux (also from a Windows checkout, in the VM)
+kernel/lx/** text eol=lf

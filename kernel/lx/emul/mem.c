@@ -1,0 +1,118 @@
+// Memory: kmalloc and friends, DMA. All of it comes from DerpOS's heap, where physical address = pointer.
+#include <linux/slab.h>
+#include <linux/vmalloc.h>
+#include <linux/dma-mapping.h>
+#include <linux/skbuff.h>
+#include <linux/log2.h>
+#include "derp.h"
+
+// what the headers' inline address arithmetic reads: kernel pointer = physical address
+unsigned long page_offset_base;
+unsigned long phys_base;
+unsigned long vmemmap_base; // struct page pointers are numbers here, never memory
+kmem_buckets kmalloc_caches[NR_KMALLOC_TYPES];
+
+static void *allocate(size_t size)
+{
+	// kmalloc aligns power of two sizes to their size
+	unsigned long align = is_power_of_2(size) && size <= PAGE_SIZE ? max_t(size_t, size, 16) : 64;
+
+	return dk_alloc(size, align);
+}
+
+void *__kmalloc_noprof(size_t size, gfp_t flags)
+{
+	return allocate(size);
+}
+
+void *__kmalloc_cache_noprof(struct kmem_cache *cache, gfp_t flags, size_t size)
+{
+	return allocate(size);
+}
+
+void kfree(const void *memory)
+{
+	dk_free((void *)memory);
+}
+
+void *vzalloc_noprof(unsigned long size)
+{
+	return dk_alloc(size, PAGE_SIZE);
+}
+
+void vfree(const void *memory)
+{
+	dk_free((void *)memory);
+}
+
+bool is_vmalloc_addr(const void *address)
+{
+	return false;
+}
+
+void *__netdev_alloc_frag_align(unsigned int size, unsigned int align_mask)
+{
+	return dk_alloc(size, SMP_CACHE_BYTES);
+}
+
+void page_frag_free(void *memory)
+{
+	lx_buffer_free(memory);
+}
+
+void *dma_alloc_attrs(struct device *dev, size_t size, dma_addr_t *handle, gfp_t flags, unsigned long attrs)
+{
+	void *memory = dk_alloc(size, PAGE_SIZE);
+
+	// a device would reach other memory than meant
+	if (memory && (dma_addr_t)memory + size - 1 > dev->coherent_dma_mask) {
+		pr_err("derp: no DMA memory the device can reach\n");
+		dk_free(memory);
+		return NULL;
+	}
+	*handle = (dma_addr_t)memory;
+	return memory;
+}
+
+void dma_free_attrs(struct device *dev, size_t size, void *memory, dma_addr_t handle, unsigned long attrs)
+{
+	dk_free(memory);
+}
+
+// A buffer above what the device can address is refused; there is no bounce buffer.
+dma_addr_t dma_map_page_attrs(struct device *dev, struct page *page, size_t offset, size_t size,
+			      enum dma_data_direction direction, unsigned long attrs)
+{
+	dma_addr_t address = ((dma_addr_t)(page - (struct page *)vmemmap_base) << PAGE_SHIFT) + offset;
+
+	if (dev->dma_mask && address + size - 1 > *dev->dma_mask)
+		return DMA_MAPPING_ERROR;
+	return address;
+}
+
+void dma_unmap_page_attrs(struct device *dev, dma_addr_t address, size_t size, enum dma_data_direction direction,
+			  unsigned long attrs)
+{
+}
+
+// memory is coherent on x86
+void __dma_sync_single_for_cpu(struct device *dev, dma_addr_t address, size_t size, enum dma_data_direction direction)
+{
+}
+
+void __dma_sync_single_for_device(struct device *dev, dma_addr_t address, size_t size,
+				  enum dma_data_direction direction)
+{
+}
+
+int dma_set_mask(struct device *dev, u64 mask)
+{
+	*dev->dma_mask = mask;
+	return 0;
+}
+
+int dma_set_coherent_mask(struct device *dev, u64 mask)
+{
+	dev->coherent_dma_mask = mask;
+	return 0;
+}

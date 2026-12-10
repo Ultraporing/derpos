@@ -3,8 +3,10 @@
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
-//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --port <serial port; monitor = port+1; default free pair>
-//!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click down up key:<name> wait:<seconds>
+//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
+//!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
+//!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller)
+//! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
 //! defaults (F:\qemu on Windows). Exit code 0 only if all steps worked and the kernel did not panic.
 //! QEMU gets TEMP/TMP = <project>/.scratch/tmp.
@@ -86,6 +88,8 @@ pub struct VmConfig {
     pub boot_disk: bool,
     pub net: bool,
     pub nic: String,
+    /// A USB pointer on its own controller: `usb-mouse` or `usb-tablet`.
+    pub pointer: Option<String>,
     pub port: u16,
 }
 
@@ -105,6 +109,7 @@ impl VmConfig {
             boot_disk: false,
             net: false,
             nic: "e1000".into(),
+            pointer: None,
             port: 0,
         }
     }
@@ -218,8 +223,14 @@ impl Vm {
         let _ = fs::create_dir_all(&tmp);
         let port = if cfg.port == 0 { free_port_pair() } else { cfg.port };
 
-        let mut a: Vec<String> =
-            vec!["-machine".into(), "q35".into(), "-m".into(), cfg.mem.clone(), "-smp".into(), cfg.smp.clone()];
+        let mut a: Vec<String> = vec![
+            "-machine".into(),
+            if std::env::var("DERP_NO_PS2").is_ok() { "q35,i8042=off" } else { "q35" }.into(),
+            "-m".into(),
+            cfg.mem.clone(),
+            "-smp".into(),
+            cfg.smp.clone(),
+        ];
         a.extend(accel_args());
         if let Some(c) = &cfg.cpu {
             a.extend(["-cpu".into(), c.clone()]);
@@ -228,6 +239,14 @@ impl Vm {
             a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);
         } else {
             a.extend(["-net".into(), "none".into()]);
+        }
+        if let Some(pointer) = &cfg.pointer {
+            a.extend(["-device".into(), "qemu-xhci,id=pointers".into()]);
+            // several devices are separated by `;`; one that names its own bus (a hub's port) keeps it
+            for device in pointer.split(';').filter(|d| *d != "none") {
+                let bus = if device.contains("bus=") { "" } else { ",bus=pointers.0" };
+                a.extend(["-device".into(), format!("{device}{bus}")]);
+            }
         }
         a.extend(["-display".into(), "none".into()]);
         if let Some(g) = cfg.gdb {
@@ -265,7 +284,8 @@ impl Vm {
         };
         let first = if cfg.boot_disk { ",bootindex=0" } else { "" };
         a.push(format!("{disk_device}{first}"));
-        let mut child = Command::new(&qemu)
+        let mut command = Command::new(&qemu);
+        let mut child = no_window(&mut command)
             .args(&a)
             .current_dir(&work)
             .env("TEMP", &tmp)
@@ -389,6 +409,20 @@ impl Vm {
         self.monitor("mouse_button 0", 0.6);
     }
 
+    /// A click with the right button (QEMU monitor button mask 2).
+    pub fn right_click(&mut self) {
+        self.monitor("mouse_button 2", 0.2);
+        self.monitor("mouse_button 0", 0.6);
+    }
+
+    /// Turns the mouse wheel `steps` notches: positive scrolls up (away from the user), negative down. The monitor's
+    /// `mouse_move` sends one wheel notch per call, its third argument only gives the direction (positive: up).
+    pub fn wheel(&mut self, steps: i32) {
+        for _ in 0..steps.unsigned_abs().min(100) {
+            self.monitor(if steps > 0 { "mouse_move 0 0 1" } else { "mouse_move 0 0 -1" }, 0.15);
+        }
+    }
+
     pub fn button(&mut self, down: bool) {
         self.monitor(if down { "mouse_button 1" } else { "mouse_button 0" }, 0.3);
     }
@@ -484,36 +518,6 @@ fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |c, &b| t[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
 }
 
-fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for chunk in data.chunks(5552) {
-        for &x in chunk {
-            a += x as u32;
-            b += a;
-        }
-        a %= 65521;
-        b %= 65521;
-    }
-    (b << 16) | a
-}
-
-/// zlib stream made of stored (uncompressed) deflate blocks.
-fn zlib_stored(data: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x78, 0x01];
-    let mut chunks = data.chunks(65535).peekable();
-    if chunks.peek().is_none() {
-        out.extend([1, 0, 0, 0xFF, 0xFF]);
-    }
-    while let Some(c) = chunks.next() {
-        out.push(if chunks.peek().is_none() { 1 } else { 0 });
-        out.extend((c.len() as u16).to_le_bytes());
-        out.extend((!(c.len() as u16)).to_le_bytes());
-        out.extend_from_slice(c);
-    }
-    out.extend(adler32(data).to_be_bytes());
-    out
-}
-
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend((data.len() as u32).to_be_bytes());
     let mut body = kind.to_vec();
@@ -522,7 +526,7 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend(crc32(&body).to_be_bytes());
 }
 
-/// Encodes 8-bit RGB as PNG (filter 0, stored deflate blocks).
+/// Encodes 8-bit RGB as PNG (filter 0, deflate with the fixed Huffman code).
 pub fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     let mut rows = Vec::with_capacity((w * 3 + 1) * h);
     for y in 0..h {
@@ -535,7 +539,7 @@ pub fn encode_png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     ihdr.extend([8, 2, 0, 0, 0]);
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     chunk(&mut png, b"IHDR", &ihdr);
-    chunk(&mut png, b"IDAT", &zlib_stored(&rows));
+    chunk(&mut png, b"IDAT", &crate::deflate::zlib(&rows));
     chunk(&mut png, b"IEND", &[]);
     png
 }
@@ -547,7 +551,7 @@ pub fn write_png(path: &Path, w: usize, h: usize, rgb: &[u8]) -> std::io::Result
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
     eprintln!(
-        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--port P] step..."
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--pointer usb-mouse|usb-tablet] [--port P] step..."
     );
     2
 }
@@ -594,6 +598,7 @@ pub fn run(args: &[String]) -> i32 {
                 "cpu" => cfg.cpu = Some(value),
                 "sound" => cfg.sound = Some(value.into()),
                 "nic" => cfg.nic = value,
+                "pointer" => cfg.pointer = Some(value),
                 "gdb" => match value.parse() {
                     Ok(p) => cfg.gdb = Some(p),
                     Err(_) => return usage("--gdb needs a port number"),
@@ -666,9 +671,25 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
             "click" => vm.click(),
+            "rclick" => vm.right_click(),
+            _ if step.starts_with("button:") => vm.monitor(&format!("mouse_button {}", &step[7..]), 0.3),
+            "wheel" => match value.parse::<i32>() {
+                Ok(n) => vm.wheel(n),
+                Err(_) => failed = Some(format!("bad step {step}")),
+            },
             "down" => vm.button(true),
             "up" => vm.button(false),
             "key" => vm.key(value),
+            "mon" => {
+                // an error of the monitor (a wrong device or drive) would otherwise go unnoticed
+                let reply = vm.monitor_output(value, 1.0);
+                if reply.contains("rror") || reply.contains("not found") || reply.contains("nvalid") {
+                    failed = Some(format!(
+                        "monitor: {}",
+                        reply.find("Error").map_or(reply.trim(), |at| reply[at..].trim()).replace('\n', " | ")
+                    ));
+                }
+            }
             "wait" => match value.parse::<f64>() {
                 Ok(s) => sleep(secs(s)),
                 Err(_) => failed = Some(format!("bad step {step}")),
@@ -694,4 +715,15 @@ pub fn run(args: &[String]) -> i32 {
         None => println!("OK"),
     }
     if failed.is_some() { 1 } else { 0 }
+}
+
+/// Starts no console window of its own on Windows: a window that appears takes the keyboard focus from whoever
+/// is working there.
+pub fn no_window(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command
 }

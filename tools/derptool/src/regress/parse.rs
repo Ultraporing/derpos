@@ -77,3 +77,34 @@ pub fn measure(path: &Path) -> Option<(f64, f64, i32)> {
     let secs = seg.len() as f64 / rate;
     Some((crossings / 2.0 / secs, secs, left.iter().map(|v| v.abs()).max().unwrap_or(0)))
 }
+
+/// Like `measure`, but only the first sound: it ends at the first silence of 30 ms (a stopped stream may repeat what
+/// is left in the controller's buffers, which is not what is being tested).
+pub fn measure_first(path: &Path) -> Option<(f64, f64, i32)> {
+    let d = fs::read(path).ok()?;
+    if d.len() < 44 {
+        return None;
+    }
+    let rate = u32_at(&d, 24) as f64;
+    let n = (d.len() - 44) / 4;
+    let left: Vec<i32> = (0..n).map(|i| i16::from_le_bytes([d[44 + i * 4], d[45 + i * 4]]) as i32).collect();
+    let start = left.iter().position(|v| v.abs() > 200)?;
+    let gap = (rate * 0.03) as usize;
+    let mut end = start;
+    let mut quiet = 0;
+    for (i, v) in left.iter().enumerate().skip(start) {
+        if v.abs() > 200 {
+            end = i;
+            quiet = 0;
+        } else {
+            quiet += 1;
+            if quiet > gap {
+                break;
+            }
+        }
+    }
+    let seg = &left[start..=end];
+    let crossings = seg.windows(2).filter(|w| (w[0] < 0) != (w[1] < 0)).count() as f64;
+    let secs = seg.len() as f64 / rate;
+    Some((crossings / 2.0 / secs, secs, left.iter().map(|v| v.abs()).max().unwrap_or(0)))
+}

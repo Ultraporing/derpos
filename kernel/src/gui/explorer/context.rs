@@ -1,0 +1,350 @@
+//! The right-click menu of the explorer: on a file (Run or Open first, Edit, Rename, Delete, Properties), on a
+//! folder (Open, Rename, Delete, Properties) and on empty space (New file, New folder). Everything that changes
+//! the volume needs it mounted read-write: on a read-only volume those entries are greyed with a hint, and
+//! "Remount read-write" is offered (after a question, never silently). Delete asks again.
+
+use super::{Browser, numbered, type_name};
+use crate::files::Files;
+use crate::fs::{DirEntry, Kind};
+use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
+use crate::gui::trace;
+use crate::gui::viewer::{VIEW_LIMIT, Viewer};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+const ITEM: i32 = 20;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Run,
+    Open,
+    Edit,
+    Rename,
+    Delete,
+    DeleteYes,
+    Properties,
+    NewFile,
+    NewFolder,
+    Remount,
+    RemountYes,
+    Cancel,
+}
+
+struct Item {
+    label: String,
+    act: Act,
+    enabled: bool,
+}
+
+pub(super) struct Menu {
+    x: i32,
+    y: i32,
+    w: i32,
+    items: Vec<Item>,
+    target: Option<String>, // the name of the entry the menu belongs to
+}
+
+impl Menu {
+    fn item_rect(&self, n: usize) -> Rect {
+        Rect::new(self.x + 2, self.y + 2 + n as i32 * ITEM, self.w - 4, ITEM)
+    }
+
+    fn frame(&self) -> Rect {
+        Rect::new(self.x, self.y, self.w, self.items.len() as i32 * ITEM + 4)
+    }
+}
+
+/// How an entry is run, if it can be: programs and DerpScript run, the other script types only get a message.
+fn runnable(e: &DirEntry) -> bool {
+    matches!(e.kind, Kind::File) && script_kind(&e.name).is_some()
+}
+
+fn script_kind(name: &str) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    match name.rsplit_once('.').map_or("", |(_, x)| x) {
+        "exe" | "elf" | "ds" => Some(""),
+        "sh" => Some("shell script"),
+        "bat" => Some("batch file"),
+        "ps1" => Some("PowerShell script"),
+        _ => None,
+    }
+}
+
+impl Browser {
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    fn entry_path(&self, name: &str) -> String {
+        format!("{}/{name}", self.path.trim_end_matches('/'))
+    }
+
+    /// Right button on the list at (x, y): selects the row under it and opens the menu there. `screen` is the
+    /// size of the usable screen, the menu stays inside.
+    pub fn open_menu(&mut self, area: Rect, x: i32, y: i32, screen: (i32, i32)) {
+        self.menu = None;
+        self.renaming = None;
+        let main = super::main_area(area);
+        let list = super::browser_list(main);
+        if !self.mounted || !list.contains(x, y) {
+            return;
+        }
+        let row = self.scroll + ((y - list.y) / super::ROW) as usize;
+        self.selected = (row < self.rows()).then_some(row);
+        self.armed = false;
+        let target = self.selected.and_then(|n| self.entries.get(n)).cloned();
+        let (kind, mut items) = match &target {
+            Some(e) => (e.name.clone(), self.file_items(e)),
+            None => (String::from("empty"), self.empty_items()),
+        };
+        if !self.writable {
+            items.push(Item { label: String::from("Remount read-write..."), act: Act::Remount, enabled: true });
+        }
+        if trace::on() {
+            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            let what =
+                target.as_ref().map_or("", |e| if matches!(e.kind, Kind::Directory) { "folder" } else { "file" });
+            trace::line(&format!("gui: context menu {what} {kind}: {}", list.join(", ")).replace("  ", " "));
+        }
+        self.open_items(x, y, screen, items, target.map(|e| e.name));
+    }
+
+    fn open_items(&mut self, x: i32, y: i32, screen: (i32, i32), items: Vec<Item>, target: Option<String>) {
+        let w = items.iter().map(|i| i.label.chars().count() as i32 * 8 + 24).max().unwrap_or(0).max(120);
+        let h = items.len() as i32 * ITEM + 4;
+        self.menu = Some(Menu { x: x.min(screen.0 - w).max(0), y: y.min(screen.1 - h).max(0), w, items, target });
+    }
+
+    /// A change needs a writable volume: the label says so when it is not.
+    fn change(&self, label: &str, act: Act) -> Item {
+        if self.writable {
+            Item { label: String::from(label), act, enabled: true }
+        } else {
+            Item { label: format!("{label} (read-only)"), act, enabled: false }
+        }
+    }
+
+    fn file_items(&self, e: &DirEntry) -> Vec<Item> {
+        let plain = |label: &str, act| Item { label: String::from(label), act, enabled: true };
+        let mut items = Vec::new();
+        match e.kind {
+            Kind::Directory => items.push(plain("Open", Act::Open)),
+            Kind::Symlink(_) => {}
+            Kind::File if runnable(e) => items.push(plain("Run", Act::Run)),
+            Kind::File => items.push(plain("Open", Act::Open)),
+        }
+        if matches!(e.kind, Kind::File) && type_name(e) != "Image" {
+            items.push(plain("Edit", Act::Edit));
+        }
+        items.push(self.change("Rename", Act::Rename));
+        items.push(self.change("Delete", Act::Delete));
+        items.push(plain("Properties", Act::Properties));
+        items
+    }
+
+    fn empty_items(&self) -> Vec<Item> {
+        alloc::vec![self.change("New file", Act::NewFile), self.change("New folder", Act::NewFolder)]
+    }
+
+    /// A left click while the menu is open: runs the entry hit. A click beside the menu closes it; a click on a
+    /// greyed entry does nothing. Returns a viewer when the entry opened a file.
+    pub fn menu_click(&mut self, files: &mut Files, x: i32, y: i32, screen: (i32, i32)) -> Option<Viewer> {
+        let menu = self.menu.as_ref()?;
+        let Some(n) = (0..menu.items.len()).find(|&n| menu.item_rect(n).contains(x, y)) else {
+            self.menu = None;
+            return None;
+        };
+        if !menu.items[n].enabled {
+            return None;
+        }
+        let (act, target, at) = (menu.items[n].act, menu.target.clone(), (menu.x, menu.y));
+        self.menu = None;
+        let confirm = |label: String, act| {
+            alloc::vec![
+                Item { label, act, enabled: true },
+                Item { label: String::from("Cancel"), act: Act::Cancel, enabled: true },
+            ]
+        };
+        match act {
+            Act::Delete => {
+                let name = target.clone().unwrap_or_default();
+                trace::line("gui: context menu confirm: delete");
+                self.open_items(at.0, at.1, screen, confirm(format!("Yes, delete {name}"), Act::DeleteYes), target);
+                None
+            }
+            Act::Remount => {
+                trace::line("gui: context menu confirm: remount");
+                let name = self.mounted_name.clone().unwrap_or_default();
+                let label = format!("Yes, allow writes to {name}");
+                self.open_items(at.0, at.1, screen, confirm(label, Act::RemountYes), target);
+                None
+            }
+            act => self.do_act(files, act, target),
+        }
+    }
+
+    fn do_act(&mut self, files: &mut Files, act: Act, target: Option<String>) -> Option<Viewer> {
+        let entry = target.as_ref().and_then(|name| self.entries.iter().find(|e| &e.name == name)).cloned();
+        let path = target.as_deref().map(|name| self.entry_path(name));
+        match (act, entry, path) {
+            (Act::Cancel, ..) => {}
+            (Act::NewFolder, ..) => self.new_folder(files),
+            (Act::NewFile, ..) => return self.new_file(files),
+            (Act::RemountYes, ..) => self.remount(files),
+            (Act::Rename, Some(e), Some(path)) if self.writable => self.renaming = Some((path, e.name)),
+            (Act::DeleteYes, Some(_), Some(path)) if self.writable => {
+                let result = files.remove_all(&path);
+                self.refresh(files);
+                self.status = match result {
+                    Ok(()) => String::from("deleted"),
+                    Err(e) => format!("error: {e}"),
+                };
+                trace::line(&format!("gui: context deleted {path}: {}", self.status));
+            }
+            (Act::Run, Some(e), Some(path)) => match script_kind(&e.name) {
+                Some("") => {
+                    self.status = format!("running {}", e.name);
+                    self.launch = Some(path);
+                }
+                Some(kind) => {
+                    let text = format!(
+                        "{} is a {kind}. DerpOS cannot run that type yet. Use Edit to read or change it.",
+                        e.name
+                    );
+                    self.say("Cannot run", text);
+                }
+                None => {}
+            },
+            (Act::Open, Some(e), Some(path)) if matches!(e.kind, Kind::Directory) => {
+                self.path = path;
+                self.scroll = 0;
+                self.refresh(files);
+            }
+            (Act::Open | Act::Edit, Some(e), Some(path)) => return self.open_file(files, &e, &path, act == Act::Open),
+            (Act::Properties, Some(e), Some(path)) => self.properties(files, &e, &path),
+            _ => self.status = String::from("that entry is gone"),
+        }
+        None
+    }
+
+    fn open_file(&mut self, files: &mut Files, e: &DirEntry, path: &str, view_only: bool) -> Option<Viewer> {
+        if e.size > VIEW_LIMIT {
+            self.status = String::from("file too large to view");
+            return None;
+        }
+        match files.read(path) {
+            Ok(data) => {
+                let mut viewer = Viewer::new(e.name.clone(), String::from(path), &data);
+                if view_only {
+                    viewer.lock();
+                }
+                Some(viewer)
+            }
+            Err(error) => {
+                self.status = format!("error: {error}");
+                None
+            }
+        }
+    }
+
+    fn properties(&mut self, files: &mut Files, e: &DirEntry, path: &str) {
+        let size = match e.kind {
+            Kind::Directory => match files.list_dir(path) {
+                Ok(list) => format!("{} entries", list.iter().filter(|x| x.name != "." && x.name != "..").count()),
+                Err(_) => String::from("unknown"),
+            },
+            Kind::File => format!("{} bytes", e.size),
+            Kind::Symlink(_) => String::from("a link"),
+        };
+        let volume = self.mounted_name.clone().unwrap_or_default();
+        let access = if self.writable { "read-write" } else { "read-only" };
+        self.say(
+            "Properties",
+            format!("{}  Type: {}  Size: {size}  Path: {path}  Volume: {volume} ({access})", e.name, type_name(e)),
+        );
+    }
+
+    fn unique(&self, files: &mut Files, name: &str, numbered_name: bool) -> String {
+        let mut candidate = String::from(name);
+        let mut n = 1;
+        while files.exists(&self.entry_path(&candidate)) {
+            n += 1;
+            candidate = if numbered_name { numbered(name, n) } else { format!("{name}{n}") };
+        }
+        candidate
+    }
+
+    fn new_folder(&mut self, files: &mut Files) {
+        if !self.writable {
+            return self.read_only_notice();
+        }
+        let name = self.unique(files, "NewDir", false);
+        let result = files.make_dir(&self.entry_path(&name));
+        self.refresh(files);
+        self.status = match &result {
+            Ok(()) => format!("created {name}"),
+            Err(e) => format!("error: {e}"),
+        };
+        trace::line(&format!("gui: context new folder {name}: {}", self.status));
+    }
+
+    /// Creates an empty file and opens it in the editor.
+    fn new_file(&mut self, files: &mut Files) -> Option<Viewer> {
+        if !self.writable {
+            self.read_only_notice();
+            return None;
+        }
+        let name = self.unique(files, "New.txt", true);
+        let path = self.entry_path(&name);
+        let result = files.write(&path, b"");
+        self.refresh(files);
+        match result {
+            Ok(()) => {
+                self.status = format!("created {name}");
+                trace::line(&format!("gui: context new file {name}"));
+                Some(Viewer::new(name, path, b""))
+            }
+            Err(e) => {
+                self.status = format!("error: {e}");
+                None
+            }
+        }
+    }
+
+    /// The user confirmed: unmount (writes back) and mount the same volume read-write.
+    fn remount(&mut self, files: &mut Files) {
+        match super::mounts::remount_writable(files) {
+            Ok(name) => trace::line(&format!("gui: explorer remounted {name} rw")),
+            Err(e) => self.say("Cannot remount", e),
+        }
+        self.refresh(files);
+    }
+
+    pub fn draw_menu(&self, canvas: &mut Canvas, pointer: (i32, i32)) {
+        let Some(menu) = &self.menu else { return };
+        let frame = menu.frame();
+        canvas.fill(Rect::new(frame.x + 3, frame.y + 3, frame.w, frame.h), 0x303030);
+        canvas.fill(frame, 0xE8E8E8);
+        canvas.frame(frame, 0x202020);
+        for (n, item) in menu.items.iter().enumerate() {
+            let r = menu.item_rect(n);
+            let hover = item.enabled && r.contains(pointer.0, pointer.1);
+            if hover {
+                canvas.fill(r, 0x1C3F94);
+            }
+            let ink = if hover {
+                WHITE
+            } else if item.enabled {
+                BLACK
+            } else {
+                0x909090
+            };
+            canvas.label(r.x + 8, r.y + 2, &item.label, r.w / 8 - 1, ink);
+        }
+    }
+}

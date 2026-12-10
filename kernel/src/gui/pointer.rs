@@ -16,6 +16,18 @@ impl Desktop<'_> {
             }
             return;
         }
+        if self.browser.menu_open() {
+            // the right-click menu takes the click, a click beside it only closes it
+            if self.running {
+                self.browser.close_menu();
+            } else {
+                self.collect_output();
+                let screen = (self.canvas.width, self.canvas.height - TASKBAR);
+                let viewer = self.browser.menu_click(unsafe { &mut *self.files }, x, y, screen);
+                self.after_browser(viewer);
+            }
+            return;
+        }
         let bar_y = self.canvas.height - TASKBAR;
         if y >= bar_y && startmenu::button(bar_y).contains(x, y) {
             self.start.toggle();
@@ -54,6 +66,10 @@ impl Desktop<'_> {
                 self.windows.push(window);
                 return;
             }
+            if window.app == App::Viewer && self.viewer.as_mut().is_some_and(|v| !v.request_close()) {
+                self.windows.push(window); // unsaved changes: the editor asks first
+                return;
+            }
             if window.app == App::Viewer {
                 self.viewer = None;
             }
@@ -87,11 +103,12 @@ impl Desktop<'_> {
         }
         match app {
             App::Terminal(_) => {
-                self.drag_bar(true);
+                self.scrolling = self.press_bar();
             }
             App::Settings => {
                 if let Some(app) = self.settings.as_mut() {
                     app.press(content, x, y);
+                    self.scrolling = true; // a list's thumb may follow the pointer
                 }
             }
             App::Native(id) => {
@@ -100,35 +117,18 @@ impl Desktop<'_> {
                 }
             }
             App::Files if self.running => {}
-            App::Files if self.browser.on_bar(content, x, y) => self.scrolling = true,
+            App::Files if self.press_bar() => self.scrolling = true,
             App::Files => {
                 self.collect_output();
                 let viewer = self.browser.click(unsafe { &mut *self.files }, content, x, y);
-                self.take_notice();
-                // mounting from the browser prints: keep it off the prompt line
-                // and show the prompt and the typed text again
-                let output = console::take_capture();
-                if !output.is_empty() {
-                    let n = self.out;
-                    self.terms[n].terminal.feed('\n');
-                    self.feed(&output);
-                    // not via the console: serial has had its prompt already
-                    let line = self.terms[n].line.clone();
-                    for c in "derp> ".chars().chain(line.chars()) {
-                        self.terms[n].terminal.feed(c);
-                    }
-                }
-                if let Some(viewer) = viewer {
-                    // a new file replaces the one shown
-                    self.viewer = Some(viewer);
-                    self.open(App::Viewer);
-                }
-                self.launch_program();
+                self.after_browser(viewer);
             }
+            App::Viewer if self.press_bar() => self.scrolling = true,
             App::Viewer => {
                 if let Some(v) = &mut self.viewer {
                     v.click(unsafe { &mut *self.files }, content, x, y);
                 }
+                self.after_viewer();
             }
         }
     }
@@ -142,48 +142,88 @@ impl Desktop<'_> {
         };
         self.collect_output();
         let viewer = self.browser.release(unsafe { &mut *self.files }, content, self.x, self.y);
-        self.take_notice();
-        if let Some(viewer) = viewer {
-            self.viewer = Some(viewer);
-            self.open(App::Viewer);
+        self.after_browser(viewer);
+    }
+
+    /// The right button went down: in the file list it opens the context menu, anywhere else it closes it.
+    pub(super) fn right_press(&mut self) {
+        let (x, y) = (self.x, self.y);
+        self.browser.close_menu();
+        if self.login.is_some()
+            || self.notice.is_some()
+            || self.start.open
+            || self.running
+            || y >= self.canvas.height - TASKBAR
+        {
+            return;
         }
-        self.launch_program();
+        let Some(window) = self.windows.iter().rfind(|w| w.frame.contains(x, y)) else { return };
+        if window.app != App::Files || !window.content().contains(x, y) {
+            return;
+        }
+        self.open(App::Files); // raise it
+        let content = self.windows.last().map_or(Rect::new(0, 0, 0, 0), |w| w.content());
+        self.browser.open_menu(content, x, y, (self.canvas.width, self.canvas.height - TASKBAR));
     }
 
     pub(super) fn pointer(&mut self, event: mouse::Event) {
         let before = (self.x, self.y);
+        let device = self.device;
         let (x, y) = match event.absolute {
             Some((x, y)) => {
                 let scale = |part: u16, size: i32| (i64::from(part) * i64::from(size - 1) / 0xFFFF) as i32;
-                (scale(x, self.canvas.width), scale(y, self.canvas.height))
+                // an absolute device reports places on the screen: find them in the turned picture
+                match console::framebuffer() {
+                    Some((_, width, height, ..)) => {
+                        let (px, py) = (scale(x, width as i32) as usize, scale(y, height as i32) as usize);
+                        let (x, y) = crate::screen::mode().source(px, py, width, height);
+                        (x as i32, y as i32)
+                    }
+                    None => (self.x, self.y),
+                }
             }
             None => (self.x + event.dx, self.y + event.dy),
         };
+        // a tablet moves by the difference to its last place, a mouse by what it reports
+        self.device = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
+        let moved = match event.absolute {
+            Some(_) => (self.device.0 - device.0, self.device.1 - device.1),
+            None => (event.dx, event.dy),
+        };
         (self.x, self.y) = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
-        let was_down = core::mem::replace(&mut self.left, event.left);
+        let held = core::mem::replace(&mut self.buttons, event.buttons);
+        let (left, was_down) = (event.left(), held & mouse::Event::LEFT != 0);
         if self.login.is_some() {
             return; // the login screen takes the keyboard only
         }
+        self.confine(left && !was_down);
         let bar_y = self.canvas.height - TASKBAR;
         self.start.hover(bar_y, self.x, self.y);
-        if event.left && !was_down {
+        if left && !was_down {
             self.press();
         }
+        if event.buttons & mouse::Event::RIGHT != 0 && held & mouse::Event::RIGHT == 0 {
+            self.right_press();
+        }
+        self.program_mouse(moved, held, &event);
         if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
             let point = self.native_point(self.windows.last().unwrap());
             if let Some(point) = point {
                 let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
-                if !event.left && was_down {
-                    native::mouse(id, native::WM_LBUTTONUP, 0, x, y);
+                let keys = native_mouse::keys(event.buttons);
+                if !left && was_down {
+                    native::mouse(id, native::WM_LBUTTONUP, keys, x, y);
                 } else if before != (self.x, self.y) {
-                    native::mouse(id, native::WM_MOUSEMOVE, event.left as u64, x, y);
+                    native::mouse(id, native::WM_MOUSEMOVE, keys, x, y);
                 }
             }
         }
-        if !event.left {
+        if !left {
             self.drag = None;
             self.sizing = false;
-            self.scrolling = false;
+            if core::mem::take(&mut self.scrolling) {
+                self.release_bars();
+            }
             if was_down && self.browser.holding() {
                 self.drop();
             }
@@ -192,7 +232,7 @@ impl Desktop<'_> {
             self.wheel(event.wheel);
         }
         if self.scrolling {
-            self.drag_bar(false);
+            self.drag_bar();
         }
         if self.sizing {
             let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);

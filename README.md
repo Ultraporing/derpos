@@ -7,7 +7,8 @@ operating systems and runs their programs.
 
 An own x86-64 operating system for modern PCs, written in Rust, that boots directly via
 UEFI. Documentation: [wiki](https://github.com/Ultraporing/derpos/wiki). Goals and status: [ROADMAP.md](ROADMAP.md). Branch workflow:
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Questions, ideas and what runs for you: [Discussions](https://github.com/Ultraporing/derpos/discussions);
+bugs and planned work: [Issues](https://github.com/Ultraporing/derpos/issues).
 
 It started as an experiment with https://littleosbook.github.io; that 32-bit
 GRUB/Bochs version remains in the history (branch `master` up to commit 805f677).
@@ -17,11 +18,19 @@ data you care about.
 
 | Desktop | Text mode |
 |---|---|
-| ![Desktop with a terminal, a Windows program with its own window and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, a Linux and a Windows program, four CPUs](docs/screenshots/text-mode.png) |
+| ![Desktop with a terminal and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, four CPUs](docs/screenshots/text-mode.png) |
 | **Start menu** | **Keyboard settings** |
 | ![Start menu with terminal, file explorer, settings and power](docs/screenshots/start-menu.png) | ![Settings: keyboard languages and layouts](docs/screenshots/settings-keyboard.png) |
 | **Date and time** | **Time zone** |
 | ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
+| **Display** | **Auto localisation** |
+| ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
+| **Process monitor (`top`)** | **Explorer context menu** |
+| ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
+| **Text editor (desktop)** | **`edit` (text mode)** |
+| ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![edit in text mode: nano-like editor with status line and key help](docs/screenshots/edit.png) |
+| **Scroll bar** | |
+| ![Terminal with the scroll bar: dark track, arrow at each end, thumb being dragged](docs/screenshots/scrollbars.png) | |
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
@@ -57,24 +66,28 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
-- Sound: Intel HD Audio driver (QEMU's `hda-output` (also `hda-duplex`)); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit)
+- Sound: Intel HD Audio driver (QEMU's `hda-output` (also `hda-duplex`)); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games
 - Network: drivers for the e1000 card QEMU emulates and for virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, stop and wait), a DHCP
   client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`, `https <[name@]host[:port]> [path]`, `trust [file]`, `fetch <url> [file]`.
   In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
   poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
+- ISO 9660 with Joliet long names (read only): CD and DVD images
+- FAT12 and FAT16 (read only, short names): floppy images and old DOS disks, also without a partition table
 - FAT32 and exFAT: files get the time of the battery clock (UTC)
 - FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
-- GUI start menu: the Start button (or the Win key, or Ctrl+Esc) lists Terminal, New terminal, File Explorer and Settings; the power button opens Shell (back to the text console), Restart and Shut down (the mounted volume is written back first). Up, Down, Enter and Esc work in the menu, Esc closes only the menu
+- GUI start menu: the Start button (or the Win key, or Ctrl+Esc) lists Terminal, New terminal, File Explorer, Settings and Text editor; the power button opens Shell (back to the text console), Restart and Shut down (the mounted volume is written back first). Up, Down, Enter and Esc work in the menu, Esc closes only the menu
 - GUI taskbar tray: date and time (the battery clock, UTC for now, updated every second; only the changed pixels are written to video memory) and a keyboard layout slot ("EN", fixed for now)
 - GUI file explorer: a places sidebar lists every volume with its file system (FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, DerpFS), a click mounts it read-only and shows its files (name, type, size), Eject writes back and unmounts. Mounting read-write needs the tick box "Mount read-write", which counts for one mount only (same code as `mount -w`); New folder, Rename, Paste and Delete are greyed on a read-only volume. BitLocker, LUKS, APFS, ReFS, LVM and swap volumes are greyed out and refused with a message box, never mounted
+- GUI context menu (right click in the explorer): on a file Run (ELF, EXE, `.ds`; `.sh`, `.bat` and `.ps1` say that they cannot run yet) or Open first, then Edit, Rename, Delete (asks again) and Properties; on a folder Open, Rename, Delete, Properties; on empty space New file (opens in the editor) and New folder. On a read-only volume the changing entries are greyed ("(read-only)") and "Remount read-write..." offers write access after a confirmation, never silently
+- GUI text editor: Save and Save As are always in the bar (Save As takes a name or a path, never replaces another file); on a read-only volume the status line says so and a Remount button (pressed twice) offers write access; closing with unsaved changes asks Save, Discard or Cancel; "Text editor" in the start menu opens an empty text that asks for a name on the first save
 - GUI file browser: select, open, New folder, Rename, Copy, Paste, Delete (asks twice); needs a volume mounted read-write
 - GUI terminal: command history with Up and Down, shared with text mode
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
-- Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`)
-- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display; every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
+- Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`); autostart scripts `boot.ds`, `terminal.ds`, `gui.ds` on the boot partition (`docs/autostart.md`, `Autostart.Enabled`)
+- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
@@ -83,8 +96,8 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   sleep and guard-paged stacks. Desktop commands run on their own thread
 - Unicode (UTF-8) console, desktop and serial line, including wide CJK characters;
   AltGr+E types the euro sign (no dead keys yet)
-- PS/2 and USB keyboard (German layout), PS/2 and USB mouse
-- A first desktop (`gui`): movable windows, terminal, file browser, text editor (Ctrl+S saves)
+- PS/2 and USB keyboard (all layouts, USB key repeat and LEDs; USB hubs), PS/2 and USB mouse
+- A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), right-click menu in the explorer, one shared scroll bar in all of them (dark track, arrow at each end, draggable thumb, click on the track pages, the mouse wheel scrolls the window under the pointer)
 - SATA (AHCI), NVMe and USB mass storage (xHCI)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
@@ -98,9 +111,10 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
   dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
-- XFS (versions 4 and 5; existing files can be overwritten), btrfs (one device, subvolumes, zlib, zstd and LZO compression) and
-  HFS+/HFSX (macOS Extended) can be read; of these only XFS can be written, and only to overwrite
-  existing files (`xfs_repair` and a Linux mount check the result in CI); all three are tested against images made by
+- XFS (versions 4 and 5; existing files can be overwritten), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
+  existing files up to 2 KiB, not in subvolumes with snapshots) and
+  HFS+/HFSX (macOS Extended) can be read; XFS and btrfs can be written only to overwrite
+  existing files (CI checks the result with `xfs_repair`, `btrfs check` and a Linux mount); all three are tested against images made by
   `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS, ReFS, BitLocker and LUKS are recognized and named
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
@@ -115,29 +129,34 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `help`, `clear`, `echo` | basics |
 | `mem`, `memtest`, `uptime` | memory and time since boot |
 | `date [-u] [+FORMAT]`, `date -s "YYYY-MM-DD HH:MM[:SS]"` | local date and time with zone (`Mon 07 Dec 2026 04:12:09 CET`), UTC, `%`-formats, set the clock |
-| `tz`, `tz list [filter]`, `tz set <zone|number>`, `tz dst on|off`, `tz auto on|off`, `tz rtc utc|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
-| `locale`, `locale list`, `locale set <region>`, `locale format <category> <region>`, `locale hours 24|12` | language, region and a region per format category |
-| `kbd`, `kbd list`, `kbd set <name>`, `kbd next`, `kbd enable|disable <name>`, `kbd shortcut <name>` | keyboard layouts (19, dead keys, AltGr), switch with Alt+Shift or Super+Space |
-| `settings`, `settings get [Category] [Key]`, `settings list`, `settings set <Category.Key> <value>`, `settings save|load [file]`, `settings reset`, `settings path` | all settings, stored in `derpos.conf` (INI style) on the boot partition; no hand editing needed, but allowed |
-| `ntp`, `ntp sync [server]`, `ntp auto on|off`, `ntp server list|add|del|set|reset` | time from NTP servers; automatic after boot and hourly (default on) |
+| `tz`, `tz list [filter]`, `tz set <zone\|number>`, `tz dst on\|off`, `tz auto on\|off`, `tz rtc utc\|local`, `timedatectl` | time zone (compact built-in table of 80 zones with daylight saving rules), hardware clock mode |
+| `locale`, `locale list`, `locale set <region>`, `locale format <category> <region>`, `locale hours 24\|12` | language, region and a region per format category |
+| `kbd`, `kbd list`, `kbd set <name>`, `kbd next`, `kbd enable\|disable <name>`, `kbd shortcut <name>` | keyboard layouts (19, dead keys, AltGr), switch with Alt+Shift or Super+Space |
+| `settings`, `settings get [Category] [Key]`, `settings list`, `settings set <Category.Key> <value>`, `settings save\|load [file]`, `settings reset`, `settings path` | all settings, stored in `derpos.conf` (INI style) on the boot partition; no hand editing needed, but allowed |
+| `ntp`, `ntp sync [server]`, `ntp auto on\|off`, `ntp server list\|add\|del\|set\|reset` | time from NTP servers; automatic after boot and hourly (default on) |
 | `location update [zone,region,language,keyboard]` | take these from your public IP address (asks ip-info.com over HTTPS, only when you run it; also a Settings page) |
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `mount <volume> [-w]`, `umount` | mount (read-only unless `-w`); `settings set Storage.Mount <volume>` (read-write: `"<volume> -w"`) mounts it at every start (`settings save` keeps it) |
+| `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`); a changed or removed disc is noticed within a second, its volumes are unmounted |
+| `bench disk <dX> [MiB]`, `bench disk write [MiB]` | disk throughput (reads only on the disk; writes go to a temporary file) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read |
+| `edit <file>`, `less <file>`, `more <file>` | text mode editor (arrows, Home/End/PgUp/PgDn, Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G keys, Ctrl+X exit with a question about unsaved changes; 1 MiB limit; no write on a read-only volume, hint `mount <v> -w`; not-text files view only) and pagers (Space/b, arrows, `/` search, `q`; also after a pipe: `ls \| less`); not in desktop terminals, see `docs/edit.md` |
 | `write [-a] [-x] [-o <offset> [-i]] <file> <data>`, `cut <file> <offset> <length>` | `-o` overwrites from a byte offset (a gap behind the end is zero-filled), `-o -i` inserts there and moves the rest back, `cut` removes a range and closes the gap (`-a` and `-o` exclude each other; insert and cut work in 64 KiB blocks, are not atomic: a crash in the middle leaves the file half moved; `poke` and `truncate` stay). Write bytes to a file, no newline is added; `-a` appends (creates the file if missing), `-x` takes the data as hex digits (pairs, spaces allowed); in text the escapes `\n` `\r` `\t` `\\` and `\xHH` count, any other backslash stays |
 | `cp`, `mkdir`, `rm` | change files |
 | `crc32`, `sha256`, `sha512 <file>` | checksums and hashes of a file |
 | `selftest` | known-answer tests of the checksum and compression code |
 | `gui` | start the desktop (Ctrl+Alt+Q returns to text mode; Esc belongs to the program in the window; the start menu's power button, entry Shell, does too). `gui trace` also reports menus, mounts, messages and the clock on the serial port, for the tests |
-| `cpus`, `threadtest` | CPU cores; run threads on all of them |
+| `cpus`, `threadtest`, `sleeptest` | CPU cores; run threads on all of them; check sleeps finer than 10 ms |
+| `top [-n frames] [-d seconds] [-s cpu\|time\|state]` | live screen (htop-like): load bar per CPU, memory, uptime, threads with state, level, CPU % of the last interval and CPU time, programs in the background; `q` or Ctrl+C ends, `s` changes the sorting; `top -n 1` prints one frame and ends |
 | `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B) |
+| `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com` or `.exe`) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |
-| `user add|list|del`, `passwd`, `login <name>`, `logout`, `whoami` | optional DerpOS login, off until the first account exists |
+| `user add\|list\|del`, `passwd`, `login <name>`, `logout`, `whoami` | optional DerpOS login, off until the first account exists |
 | `reboot`, `shutdown` | power |
 
 ## Doom
@@ -145,12 +164,15 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 id Software's released Doom runs on DerpOS as a program you build yourself; bring your own game data. See
 [user-doom/README.md](user-doom/README.md).
 
+**Trying it on a real PC:** build with `cargo build --release --features readonly` (in `kernel`). That build does not set the hardware clock and writes to no disk, except into a `log.bin` (256 KiB, made beforehand) on the FAT32 stick it starts from, next to `kernel/stick/autorun.txt`.
+
 ## Limitations
 - Programs get line input from the keyboard (not inside the desktop); files are loaded or
   replaced as a whole (up to 16 MiB); dynamically linked binaries run only if
-  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); no thread priorities; one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
-  be cancelled; the file browser ignores input while it runs; devices are polled
-- No USB hubs, hot plug or key repeat
+  their libraries are found by musl's `ld.so` (`/lib`, `/usr/lib`; `mmap` copies file contents, nothing is shared or written back), and non-PIE ones only if the firmware leaves 2 MiB up to at least 6 MiB free (`memmap` says); one built-in command at a time (programs started with `run` in the desktop run side by side), and it cannot
+  be cancelled; the file browser ignores input while it runs
+- USB: no isochronous devices (audio, video), no hub status-change endpoint (hub ports are read once a second), a
+  pulled USB stick is shown as removed and fails at once
 - One mounted volume at a time; disks with 4 KiB sectors show no partitions
 - The kernel occupies the low addresses of every address space; ACPI tables are read, but the
   IOAPIC is not used yet
@@ -166,6 +188,10 @@ real Windows/Linux tools; it is not part of the repository.
 
 Secure Boot has its own test, `derptool sbtest`; see
 [docs/secureboot.md](docs/secureboot.md).
+
+## Linux drivers
+Being built: drivers compiled by Linux's own build system and loaded unchanged, see
+[docs/linux-drivers.md](docs/linux-drivers.md).
 
 ## License
 DerpOS is free software under the GNU General Public License, version 2 or (at your

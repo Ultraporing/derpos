@@ -80,26 +80,30 @@ impl R {
     /// A FAT32 stick that DerpOS can boot from and write to (the usual vvfat esp is FAT16 and read only), built with
     /// DerpOS itself. `conf` becomes its `derpos.conf` (written as the `write` command takes it).
     pub fn boot_stick(&mut self, name: &str, conf: &str) -> PathBuf {
+        self.boot_stick_with(name, conf, &[])
+    }
+
+    /// Like `boot_stick`, with more files in its root (`name`, text as `write` takes it).
+    pub fn boot_stick_with(&mut self, name: &str, conf: &str, extra: &[(&str, &str)]) -> PathBuf {
         let path = self.work.join(name);
         let _ = fs::remove_file(&path);
         let efi = self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI");
         self.tool_ok("mkdisk", &[s_(&path), format!("K.EFI={}", efi.display())]);
-        let made = self.boot(
-            self.ide(name, false),
-            steps![
-                "mount d0p1 -w",
-                "mkdir EFI",
-                "mkdir EFI/BOOT",
-                "cp K.EFI EFI/BOOT/BOOTX64.EFI",
-                format!("write derpos.conf {conf}"),
-                "ls EFI/BOOT",
-                "umount"
-            ],
-        );
-        if !made[5].contains("BOOTX64.EFI") {
+        let mut steps = steps![
+            "mount d0p1 -w",
+            "mkdir EFI",
+            "mkdir EFI/BOOT",
+            "cp K.EFI EFI/BOOT/BOOTX64.EFI",
+            format!("write derpos.conf {conf}")
+        ];
+        steps.extend(extra.iter().map(|(file, text)| Step::from(format!("write {file} {text}"))));
+        steps.extend(steps!["ls EFI/BOOT", "umount"]);
+        let ls = 5 + extra.len();
+        let made = self.boot(self.ide(name, false), steps);
+        if !made[ls].contains("BOOTX64.EFI") {
             self.say(format!(
                 "making the boot stick failed: {:?}",
-                (0..7).map(|i| made[i].clone()).collect::<Vec<_>>()
+                (0..ls + 2).map(|i| made[i].clone()).collect::<Vec<_>>()
             ));
         }
         path
@@ -138,6 +142,7 @@ impl R {
         }
         BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let port = free_port();
+        let monitor = free_port();
         let mut args = crate::driver::accel_args();
         args.extend(sv![
             "-machine",
@@ -150,6 +155,8 @@ impl R {
             "none",
             "-display",
             "none",
+            "-monitor",
+            format!("tcp:127.0.0.1:{monitor},server=on,wait=off"),
             "-serial",
             format!("tcp:127.0.0.1:{port},server=on,wait=off"),
             "-drive",
@@ -191,10 +198,22 @@ impl R {
         c.after = c.log.len();
         let mut outputs = Vec::new();
         let mut carry = String::new();
+        let mut mon: Option<TcpStream> = None;
         for step in steps {
             let (bytes, echo) = match step {
                 Step::W(secs) => {
                     sleep(Duration::from_secs_f64(*secs));
+                    continue;
+                }
+                Step::M(command) => {
+                    // a QEMU monitor command (media change); the connection is made at the first one
+                    if mon.is_none() {
+                        mon = TcpStream::connect(("127.0.0.1", monitor)).ok();
+                    }
+                    if let Some(m) = mon.as_mut() {
+                        let _ = m.write_all(format!("{command}\r\n").as_bytes());
+                    }
+                    sleep(Duration::from_millis(500));
                     continue;
                 }
                 Step::N(bytes) => {
@@ -235,6 +254,9 @@ impl R {
             outputs.push(carry + &out);
             carry = String::new();
         }
+        if let Ok(path) = std::env::var("DERP_SERIAL_DUMP") {
+            let _ = fs::write(path, &c.log);
+        }
         drop(q);
         outputs.extend(std::iter::repeat_n(String::new(), 64));
         Some(Outs(outputs))
@@ -242,6 +264,11 @@ impl R {
 
     /// Runs the desktop driver (`derptool drive`) in a fresh work dir; returns (success, its stdout).
     pub fn gui(&self, sub: &str, disk: Option<&Path>, steps: &[&str]) -> (bool, String) {
+        self.gui_with(sub, disk, &[], steps)
+    }
+
+    /// Like `gui`, with more arguments for the driver (before the steps).
+    pub fn gui_with(&self, sub: &str, disk: Option<&Path>, extra: &[&str], steps: &[&str]) -> (bool, String) {
         let w = self.work.join(sub);
         rmtree(&w);
         let _ = fs::create_dir_all(&w);
@@ -256,6 +283,7 @@ impl R {
         }
         c.arg("--efi").arg(self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI"));
         c.arg("--port").arg(free_port().to_string());
+        c.args(extra);
         c.args(steps);
         c.stdout(f).stderr(Stdio::null());
         BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -297,6 +325,18 @@ impl R {
     /// The group's own copy of the demo stick.
     pub fn u(&self) -> Vec<String> {
         self.ide("user.img", false)
+    }
+
+    /// A CD-ROM drive on USB (2048 byte blocks), holding the image `d`.
+    pub fn usb_cd(&self, d: &str) -> Vec<String> {
+        sv![
+            "-device",
+            "qemu-xhci,id=x",
+            "-drive",
+            format!("format=raw,file={d},if=none,id=c1,media=cdrom,readonly=on"),
+            "-device",
+            "usb-storage,bus=x.0,drive=c1"
+        ]
     }
 
     pub fn attach(&self, kind: &str, d: &str) -> Vec<String> {

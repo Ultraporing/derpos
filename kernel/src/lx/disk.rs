@@ -1,0 +1,206 @@
+//! Driver modules from the boot volume. `/drivers/manifest.txt` lists serial, size and SHA-256 of each module and
+//! `/drivers/manifest.sig` is the signature of the owner's key (RSASSA-PKCS1-v1_5, SHA-256; the public key is built
+//! into the kernel image, `build.rs`). A module is used only if the manifest verifies, its serial is not below the
+//! kernel's minimum (an older set with a known hole cannot be put back) and size and hash of the file match.
+//! Anything else is ignored with a message. Module code runs with all rights of the kernel: nothing unsigned loads.
+//!
+//! The manifest also lists, per module, the device names it serves (`alias <module> <pattern>`, from the module's
+//! `MODULE_DEVICE_TABLE`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`). A module is loaded only if one of its
+//! patterns fits a device that is in the machine: code for hardware that is not there does not run.
+
+use crate::crypto::hash::Hash;
+use crate::crypto::rsa;
+use crate::println;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+include!(concat!(env!("OUT_DIR"), "/lx_builtin.rs"));
+
+const MAX_MANIFEST: usize = 256 * 1024;
+const MAX_ALIASES: usize = 2000;
+const MAX_MODULE: usize = 4 << 20;
+const MAX_MODULES: usize = 16;
+const EXPONENT: [u8; 3] = [1, 0, 1];
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| alloc::format!("{b:02x}")).collect()
+}
+
+/// A module file name: lower case letters, digits and `_`, then `.ko`; never a path.
+fn valid_name(name: &str) -> bool {
+    name.strip_suffix(".ko").is_some_and(|n| {
+        !n.is_empty() && n.len() <= 32 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    })
+}
+
+/// The modules of a manifest, each read through `read` and checked: (name, bytes).
+/// Does `text` fit `pattern`, in which `*` is any run of characters and `?` any one?
+pub fn glob(pattern: &[u8], text: &[u8]) -> bool {
+    let (mut p, mut t, mut star, mut mark) = (0, 0, usize::MAX, 0);
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == text[t]) {
+            (p, t) = (p + 1, t + 1);
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            (star, mark) = (p, t);
+            p += 1;
+        } else if star != usize::MAX {
+            mark += 1;
+            (p, t) = (star + 1, mark);
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == b'*')
+}
+
+/// The names of the devices in the machine.
+fn devices() -> Vec<String> {
+    let mut names = Vec::new();
+    crate::pci::for_each(|f| names.push(f.modalias()));
+    names
+}
+
+fn signed(manifest: &[u8], signature: &[u8], key: &[u8]) -> bool {
+    let digest = Hash::Sha256.digest(manifest);
+    !key.is_empty() && rsa::verify_pkcs1(key, &EXPONENT, Hash::Sha256.prefix(), &digest, signature)
+}
+
+fn serial_of(manifest: &[u8]) -> Option<u64> {
+    let text = core::str::from_utf8(manifest).ok()?;
+    text.lines().take(2).find_map(|l| l.strip_prefix("serial ").and_then(|s| s.trim().parse().ok()))
+}
+
+fn modules(
+    manifest: &[u8],
+    signature: &[u8],
+    key: &[u8],
+    devices: &[String],
+    read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Vec<(String, Vec<u8>)> {
+    if !signed(manifest, signature, key) {
+        println!("drivers: the manifest is not signed by the key of this kernel, nothing loaded");
+        return Vec::new();
+    }
+    let Ok(text) = core::str::from_utf8(manifest) else { return Vec::new() };
+    let mut lines = text.lines();
+    let serial = lines
+        .by_ref()
+        .take(2)
+        .filter_map(|l| l.strip_prefix("serial ").and_then(|s| s.trim().parse::<u64>().ok()))
+        .next();
+    if !text.starts_with("derpos-drivers 1\n") || serial.is_none_or(|s| s < MIN_SERIAL) {
+        println!("drivers: the manifest is of a version or serial this kernel does not accept");
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut aliases: Vec<(&str, &str)> = Vec::new();
+    let lines: Vec<&str> = lines.collect();
+    for line in lines.iter().take(MAX_ALIASES + MAX_MODULES) {
+        if let Some(rest) = line.strip_prefix("alias ") {
+            if let Some((name, pattern)) = rest.split_once(' ') {
+                let plain = pattern.len() <= 160 && pattern.bytes().all(|b| b.is_ascii_graphic());
+                if valid_name(name) && plain && aliases.len() < MAX_ALIASES {
+                    aliases.push((name, pattern));
+                }
+            }
+        }
+    }
+    for line in lines.iter().filter(|l| l.starts_with("module ")).take(MAX_MODULES) {
+        let mut word = line.split_whitespace();
+        let (Some("module"), Some(name), Some(size), Some(sha), None) =
+            (word.next(), word.next(), word.next().and_then(|s| s.parse::<usize>().ok()), word.next(), word.next())
+        else {
+            continue;
+        };
+        if !valid_name(name) || size == 0 || size > MAX_MODULE {
+            println!("drivers: {name}: refused in the manifest");
+            continue;
+        }
+        let wanted = aliases
+            .iter()
+            .any(|(module, pattern)| *module == name && devices.iter().any(|d| glob(pattern.as_bytes(), d.as_bytes())));
+        if !wanted {
+            continue; // no device in this machine that the module serves
+        }
+        match read(name) {
+            Some(file) if file.len() == size && hex(&Hash::Sha256.digest(&file)) == sha => {
+                found.push((String::from(name), file))
+            }
+            _ => println!("drivers: {name}: missing or not what the manifest says"),
+        }
+    }
+    found
+}
+
+/// The verified modules of `/drivers/` on the boot volume.
+pub fn verified() -> Vec<(String, Vec<u8>)> {
+    let read = crate::settings::read_boot_file;
+    let (Some(manifest), Some(signature)) = (read("drivers/manifest.txt"), read("drivers/manifest.sig")) else {
+        return Vec::new();
+    };
+    if manifest.len() > MAX_MANIFEST || signature.len() > 1024 {
+        return Vec::new();
+    }
+    modules(&manifest, &signature, DRIVER_KEY, &devices(), &mut |name| read(&alloc::format!("drivers/{name}")))
+}
+
+/// `drivers update <https-address>`: fetches `manifest.txt` and `manifest.sig` from the folder at the address,
+/// checks them like a set from disk, fetches the modules that fit a device in this machine, checks size and hash and
+/// writes them to `/drivers/` of the boot volume (modules first, then the manifest: an interrupted update leaves a
+/// set that does not verify, which loads nothing). Only an encrypted address is used, and only a serial higher than
+/// the installed one. Everything fetched is hostile until the signature and the hashes say otherwise.
+pub fn update(base: &str) -> Result<String, String> {
+    let base = base.trim_end_matches('/');
+    if !base.starts_with("https://") {
+        return Err(String::from("only an https:// address is used"));
+    }
+    if DRIVER_KEY.is_empty() {
+        return Err(String::from("this kernel has no driver key, nothing can be verified"));
+    }
+    let get = |name: &str, limit: usize| crate::web::fetch(&alloc::format!("{base}/{name}"), limit);
+    let manifest = get("manifest.txt", MAX_MANIFEST)?;
+    let signature = get("manifest.sig", 1024)?;
+    if !signed(&manifest, &signature, DRIVER_KEY) {
+        return Err(String::from("the manifest is not signed by the key of this kernel"));
+    }
+    let serial = serial_of(&manifest).filter(|s| *s >= MIN_SERIAL).ok_or("the serial is too low")?;
+    let read = crate::settings::read_boot_file;
+    let installed = match (read("drivers/manifest.txt"), read("drivers/manifest.sig")) {
+        (Some(m), Some(s)) if m.len() <= MAX_MANIFEST && signed(&m, &s, DRIVER_KEY) => serial_of(&m).unwrap_or(0),
+        _ => 0,
+    };
+    if serial <= installed && installed != 0 {
+        return Ok(alloc::format!("up to date (serial {installed})"));
+    }
+    let mut failed = false;
+    let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices(), &mut |name| {
+        let file = get(name, MAX_MODULE).ok();
+        failed |= file.is_none();
+        file
+    });
+    if failed {
+        return Err(String::from("a module could not be fetched or is not what the manifest says; nothing installed"));
+    }
+    let mut names = String::new();
+    for (name, file) in &fetched {
+        crate::settings::write_boot_file(&alloc::format!("drivers/{name}"), file).map_err(String::from)?;
+        names += &alloc::format!(" {name}");
+    }
+    crate::settings::write_boot_file("drivers/manifest.txt", &manifest).map_err(String::from)?;
+    crate::settings::write_boot_file("drivers/manifest.sig", &signature).map_err(String::from)?;
+    Ok(alloc::format!(
+        "serial {serial} installed, modules:{}",
+        if names.is_empty() { " none for this machine" } else { &names }
+    ))
+}
+
+pub fn selftest() -> bool {
+    let alias = b"pci:v00008086d0000100Esv*sd*bc*sc*i*";
+    glob(alias, b"pci:v00008086d0000100Esv00001AF4sd00001100bc02sc00i00")
+        && !glob(alias, b"pci:v00008086d0000100Fsv00001AF4sd00001100bc02sc00i00")
+        && glob(b"a?c*", b"abcdef")
+        && !glob(b"a?c", b"abcd")
+        && glob(b"*", b"")
+        && valid_name("e1000e.ko")
+        && !valid_name("../e1000e.ko")
+}

@@ -10,6 +10,8 @@ use core::sync::atomic::{Ordering, fence};
 mod descriptors;
 mod device;
 mod events;
+mod hotplug;
+mod hub;
 mod start;
 mod transfer;
 
@@ -25,6 +27,7 @@ const DATA: u32 = 3;
 const STATUS: u32 = 4;
 const LINK: u32 = 6;
 const ENABLE_SLOT: u32 = 9;
+const DISABLE_SLOT: u32 = 10;
 const ADDRESS_DEVICE: u32 = 11;
 const CONFIGURE_ENDPOINT: u32 = 12;
 const EVALUATE_CONTEXT: u32 = 13;
@@ -159,9 +162,19 @@ struct Endpoint {
 
 pub struct Device {
     slot: u8,
+    /// The port of the root hub the device hangs on (behind hubs too).
     port: usize,
+    /// The hub ports on the way, a nibble each (0: on the root port itself).
+    route: u32,
+    /// Hub and port of the transaction translator of a low or full speed device behind a high speed hub.
+    tt: Option<(u8, u8)>,
+    hub_ports: u8,
+    hub_ttt: u32,
+    hub_multi: bool,
     speed: u32,
     pub dead: bool,
+    /// Unplugged: no longer listed.
+    pub gone: bool,
     input: Dma,
     output: Dma,
     buffer: Dma,
@@ -187,6 +200,13 @@ pub struct EndpointInfo {
     burst: u8,
 }
 
+struct EventRing {
+    page: Dma,
+    index: usize,
+    cycle: u32,
+    registers: usize, // of its interrupter
+}
+
 pub struct Controller {
     function: pci::Function,
     op: usize,
@@ -198,13 +218,20 @@ pub struct Controller {
     port_major: [u8; 256],
     dcbaa: Dma,
     command_ring: Ring,
-    events: Dma,
-    event_index: usize,
-    event_cycle: u32,
+    /// Ring 0: what a thread waits for. Ring 1, where there is a second message: what devices report by themselves.
+    rings: Vec<EventRing>,
     command_trb: u64,
     command_result: Option<(u8, u8)>,
     dead: bool,
+    interrupt: bool, // events raise a message interrupt, waiting threads sleep
     pub devices: Vec<Device>,
+    /// Devices set up since the class drivers last looked.
+    pub fresh: Vec<usize>,
+    /// Devices that were removed since the class drivers last looked.
+    pub removed: Vec<usize>,
+    next_look: u64,
+    next_hub_look: u64,
+    settle: [u64; 256],
     _tables: Vec<Dma>, // event ring segment table and scratchpad pages
 }
 

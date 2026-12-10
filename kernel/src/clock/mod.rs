@@ -33,6 +33,9 @@ pub fn set_time(utc: i64) -> Result<(), &'static str> {
     } else {
         utc
     };
+    if cfg!(feature = "readonly") {
+        return Err("this DerpOS build does not set the hardware clock");
+    }
     rtc::write(wall)
 }
 

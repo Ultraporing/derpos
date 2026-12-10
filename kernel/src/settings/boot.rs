@@ -20,6 +20,12 @@ fn is_boot_partition(v: &Volume, p: &crate::efi::BootPart) -> bool {
     v.number as u64 == p.number as u64 && start_ok && signature_ok
 }
 
+/// The partition the kernel was started from, if the firmware named it and it is found again.
+pub fn boot_partition() -> Option<Volume> {
+    let boot = (*crate::efi::BOOT_PART.lock())?;
+    part::scan().into_iter().find(|v| is_boot_partition(v, &boot))
+}
+
 /// The volume with the settings file and how it was found.
 pub(crate) fn boot_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
     let volumes = part::scan();
@@ -61,6 +67,19 @@ pub fn load_boot_volume() -> Result<Option<Report>, &'static str> {
         Ok(data) => store::load_text(&data).map(Some),
         Err(_) => Ok(None),
     }
+}
+
+/// A small file of the boot volume, if there is one.
+pub fn read_boot_file(name: &str) -> Option<alloc::vec::Vec<u8>> {
+    let (mut fs, _) = boot_volume(false).ok()?;
+    fs.read_file(&format!("/{name}")).ok()
+}
+
+/// Writes a small file to the boot volume. The same conditions as for `save_boot_volume`.
+pub fn write_boot_file(name: &str, data: &[u8]) -> Result<(), &'static str> {
+    let (mut fs, _) = boot_volume(true)?;
+    fs.write_file(&format!("/{name}"), data)?;
+    fs.sync()
 }
 
 /// Writes the settings to `/derpos.conf` on the boot volume, keeping the comments and unknown lines of the file

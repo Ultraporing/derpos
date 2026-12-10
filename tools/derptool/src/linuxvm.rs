@@ -1,7 +1,11 @@
 //! Port of tools/linuxvm.py: runs shell commands in a small real Linux (Alpine) under QEMU's software
 //! emulation (TCG, no virtualization), to make test images with the real tools and to check what DerpOS wrote.
 //!
-//!     derptool linuxvm [--disk image] [--pkg e2fsprogs,sfdisk] [--mem N] 'command' ['command' ...]
+//!     derptool linuxvm [--disk image] [--xfer image] [--pkg e2fsprogs,sfdisk] [--mem N] [--smp N]
+//!                      [--timeout seconds] 'command' ['command' ...]
+//!
+//! `--xfer` is a second raw image (/dev/vda) to carry files in and out, e.g. a tar archive. env QEMU_ACCEL
+//! selects an accelerator (default: software emulation).
 //!
 //! The disk image (raw, second IDE drive, /dev/sda in the VM) is changed in place. Each command's output is
 //! printed; the exit code of the last failing command is the exit code of this tool (1 on VM errors).
@@ -169,7 +173,18 @@ impl Guest {
     }
 }
 
-fn vm_session(disk: Option<&str>, mem: &str, pkgs: &str, commands: &[String], cache: &Path) -> Result<i32, String> {
+struct Options {
+    disk: Option<String>,
+    xfer: Option<String>,
+    pkgs: String,
+    mem: String,
+    smp: String,
+    /// Seconds one command may take.
+    timeout: u64,
+}
+
+fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i32, String> {
+    let Options { disk, xfer, pkgs, mem, smp, timeout } = options;
     let iso = cache.join("alpine-virt.iso");
     let kernel = cache.join("vmlinuz-virt");
     let initrd = cache.join("initramfs-virt");
@@ -199,7 +214,11 @@ fn vm_session(disk: Option<&str>, mem: &str, pkgs: &str, commands: &[String], ca
     };
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let mut cmd = Command::new(qemu_exe());
-    cmd.args(["-m", mem, "-smp", "2", "-display", "none", "-serial"])
+    super::driver::no_window(&mut cmd);
+    if let Ok(accel) = std::env::var("QEMU_ACCEL") {
+        cmd.args(["-accel", &accel]);
+    }
+    cmd.args(["-m", mem, "-smp", smp, "-display", "none", "-serial"])
         .arg(format!("tcp:127.0.0.1:{port},server=on,wait=off"))
         .args(["-nic", "user,model=e1000", "-cdrom"])
         .arg(abs(&iso))
@@ -207,7 +226,15 @@ fn vm_session(disk: Option<&str>, mem: &str, pkgs: &str, commands: &[String], ca
         .arg(abs(&kernel))
         .arg("-initrd")
         .arg(abs(&initrd))
-        .args(["-append", "console=ttyS0 modules=loop,squashfs,sd-mod,sr_mod,cdrom,isofs,ata_piix,e1000 quiet"]);
+        .args([
+            "-append",
+            "console=ttyS0 modules=loop,squashfs,sd-mod,sr_mod,cdrom,isofs,ata_piix,e1000,virtio_pci,virtio_blk quiet",
+        ]);
+    if let Some(x) = xfer {
+        cmd.arg("-drive")
+            .arg(format!("format=raw,file={},if=none,id=x", abs(Path::new(x)).display()))
+            .args(["-device", "virtio-blk-pci,drive=x"]);
+    }
     if let Some(d) = disk {
         cmd.arg("-drive")
             .arg(format!("format=raw,file={},if=none,id=t", abs(Path::new(d)).display()))
@@ -247,7 +274,7 @@ fn vm_session(disk: Option<&str>, mem: &str, pkgs: &str, commands: &[String], ca
     ];
     lines.extend(commands.iter().cloned());
     for line in &lines {
-        let c = g.run(line, 900)?;
+        let c = g.run(line, *timeout)?;
         if c != 0 {
             code = c;
         }
@@ -257,9 +284,8 @@ fn vm_session(disk: Option<&str>, mem: &str, pkgs: &str, commands: &[String], ca
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let mut disk: Option<String> = None;
-    let mut pkg = "e2fsprogs".to_string();
-    let mut mem = "1024".to_string();
+    let mut options =
+        Options { disk: None, xfer: None, pkgs: "e2fsprogs".into(), mem: "1024".into(), smp: "2".into(), timeout: 900 };
     let mut commands: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -270,7 +296,7 @@ pub fn run(args: &[String]) -> i32 {
                 Some((n, v)) => (n, Some(v.to_string())),
                 None => (rest, None),
             };
-            if !matches!(n, "disk" | "pkg" | "mem") {
+            if !matches!(n, "disk" | "xfer" | "pkg" | "mem" | "smp" | "timeout") {
                 eprintln!("linuxvm: unknown option --{n}");
                 return 2;
             }
@@ -286,23 +312,34 @@ pub fn run(args: &[String]) -> i32 {
                 }
             };
             match n {
-                "disk" => disk = Some(v),
-                "pkg" => pkg = v,
-                _ => mem = v,
+                "disk" => options.disk = Some(v),
+                "xfer" => options.xfer = Some(v),
+                "pkg" => options.pkgs = v,
+                "mem" => options.mem = v,
+                "smp" => options.smp = v,
+                _ => match v.parse() {
+                    Ok(seconds) => options.timeout = seconds,
+                    Err(_) => {
+                        eprintln!("linuxvm: --timeout needs a number");
+                        return 2;
+                    }
+                },
             }
         } else {
             commands.push(a.clone());
         }
     }
     if commands.is_empty() {
-        eprintln!("usage: derptool linuxvm [--disk image] [--pkg a,b] [--mem N] 'command' ['command' ...]");
+        eprintln!(
+            "usage: derptool linuxvm [--disk image] [--xfer image] [--pkg a,b] [--mem N] [--smp N] [--timeout s] 'command' ..."
+        );
         return 2;
     }
     let cache = match std::env::var("LINUXVM_CACHE") {
         Ok(c) if !c.is_empty() => PathBuf::from(c),
         _ => root().join(".scratch").join("linux"),
     };
-    match vm_session(disk.as_deref(), &mem, &pkg, &commands, &cache) {
+    match vm_session(&options, &commands, &cache) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("{e}");

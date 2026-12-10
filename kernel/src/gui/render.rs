@@ -12,12 +12,17 @@ impl Desktop<'_> {
     pub(super) fn render(&mut self) {
         self.take_notice();
         self.settings_service();
+        if !self.running && self.viewer.is_some() {
+            // the editor needs to know whether the volume takes writes (its Save and Remount buttons)
+            let writable = unsafe { &*self.files }.mounted_volume().is_some_and(|v| v.1);
+            self.viewer.as_mut().map(|v| v.set_writable(writable));
+        }
         if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
         }
         let (width, height) = (self.canvas.width, self.canvas.height);
         self.canvas.fill(Rect::new(0, 0, width, height), 0x2A5A7A);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.15", 11, 0x9CC0D8);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.16", 11, 0x9CC0D8);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);
@@ -39,19 +44,19 @@ impl Desktop<'_> {
             }
             let content = window.content();
             match window.app {
-                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content),
+                App::Terminal(n) => self.terms[n].terminal.draw(canvas, content, (self.x, self.y)),
                 App::Files => {
                     self.browser.draw(canvas, content, (self.x, self.y));
-                    self.browser.draw_bar(canvas, content);
+                    self.browser.draw_bar(canvas, content, (self.x, self.y));
                 }
                 App::Viewer => {
                     if let Some(v) = &self.viewer {
-                        v.draw(canvas, content, n + 1 == self.windows.len());
+                        v.draw(canvas, content, n + 1 == self.windows.len(), (self.x, self.y));
                     }
                 }
                 App::Settings => {
                     if let Some(app) = self.settings.as_mut() {
-                        let ui = Ui { pointer: (self.x, self.y), down: self.left };
+                        let ui = Ui { pointer: (self.x, self.y), down: self.buttons & 1 != 0 };
                         app.draw(canvas, content, &ui, cpu::ticks());
                     }
                 }
@@ -95,6 +100,7 @@ impl Desktop<'_> {
             }
         }
 
+        self.browser.draw_menu(&mut self.canvas, (self.x, self.y));
         let bar = Rect::new(0, height - TASKBAR, width, TASKBAR);
         self.canvas.fill(bar, 0xC0C0C0);
         self.canvas.fill(Rect::new(0, bar.y, width, 1), WHITE);
@@ -108,14 +114,14 @@ impl Desktop<'_> {
         let pointer = (self.x, self.y);
         let layout = Tray::layout_button(bar);
         let clock = Tray::clock_button(bar).contains(pointer.0, pointer.1);
-        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.left);
+        self.tray.draw(&mut self.canvas, bar, layout.contains(pointer.0, pointer.1), clock, self.buttons & 1 != 0);
         if self.running {
             let busy = "working...";
             self.canvas.label(width - tray::WIDTH - 8 - busy.len() as i32 * 8, bar.y + 7, busy, 10, BLACK);
         }
-        self.start.draw(&mut self.canvas, bar.y, pointer, self.left);
+        self.start.draw(&mut self.canvas, bar.y, pointer, self.buttons & 1 != 0);
         if let Some(notice) = &self.notice {
-            notice.draw(&mut self.canvas, pointer, self.left);
+            notice.draw(&mut self.canvas, pointer, self.buttons & 1 != 0);
         }
         if let Some(login) = &self.login {
             login.draw(&mut self.canvas);

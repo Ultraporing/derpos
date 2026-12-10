@@ -163,6 +163,11 @@ pub fn job_list() -> Vec<String> {
         .collect()
 }
 
+/// (number, name, exit code once it has finished) of every program in the background, for `top`.
+pub fn job_info() -> Vec<(u32, String, Option<i32>)> {
+    JOBS.lock().iter().map(|j| (j.id, j.name.clone(), j.exit)).collect()
+}
+
 /// Asks a background program to end (like Ctrl+C).
 pub fn kill_job(id: u32) -> Result<(), &'static str> {
     let jobs = JOBS.lock();

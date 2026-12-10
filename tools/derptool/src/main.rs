@@ -4,13 +4,17 @@
 //!     cargo run --release --manifest-path tools/derptool/Cargo.toml -- <tool> [args...]
 
 mod check;
+mod cvescan;
+mod deflate;
 mod disk;
 mod doom;
 mod driver;
+mod drivers;
 mod fixtures;
 mod fmt;
 mod fuzz;
 mod linuxvm;
+mod lxbuild;
 mod mapgen;
 mod mbrwrap;
 mod ntpd;
@@ -38,14 +42,17 @@ fn main() {
         Some("mapgen") => mapgen::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
+        Some("lxbuild") => lxbuild::run(&args[1..]),
         Some("regress") => regress::run(&args[1..]),
         Some("mbrwrap") => mbrwrap::run(&args[1..]),
         Some("fixture") | Some("verify") => fixtures::run(&args[0], &args[1..]),
         Some("serve") => serve::run(&args[1..]),
         Some("ntpd") => ntpd::run(&args[1..]),
+        Some("cvescan") => cvescan::run(&args[1..]),
+        Some("drivers") => drivers::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|drivers> [args]"
             );
             2
         }

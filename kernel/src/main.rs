@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod acpi;
 mod ahci;
+mod autostart;
 mod bench;
 mod block;
 mod btrfs;
@@ -22,6 +23,7 @@ mod dma;
 mod efi;
 mod exfat;
 mod ext4;
+mod fat16;
 mod fat32;
 mod files;
 mod fs;
@@ -31,10 +33,13 @@ mod hfsplus;
 mod hw;
 mod input;
 mod irq;
+mod iso9660;
 mod keyboard;
 mod keymap;
 mod location;
 mod luks;
+#[cfg(feature = "linux-drivers")]
+mod lx;
 mod mem;
 mod net;
 mod ntfs;
@@ -46,7 +51,9 @@ mod pipe;
 mod process;
 mod procfs;
 mod registry;
+mod resolution;
 mod rng;
+mod screen;
 mod script;
 mod secureboot;
 mod serial;
@@ -54,14 +61,17 @@ mod session;
 mod settings;
 mod shell;
 mod shellcmd;
+mod sleepcheck;
 mod smp;
 mod sync;
 mod task;
+mod testlog;
 mod text;
 mod tls;
 mod usb;
 mod vars;
 mod virtio;
+mod vm;
 mod web;
 mod xfs;
 
@@ -90,6 +100,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     if efi::is_error(status) {
         return status;
     }
+    resolution::at_boot(boot, image, gop as *mut efi::Gop);
     let mode = unsafe { &*(*(gop as *const efi::Gop)).mode };
     let info = unsafe { &*mode.info };
     if info.pixel_format > 1 {
@@ -183,7 +194,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     input::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.15 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.16 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!(
         "Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.",
@@ -193,6 +204,9 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
         task::cpus().len()
     );
     println!("Secure Boot: {}\n", secureboot::state());
+    if cfg!(feature = "readonly") {
+        println!("Test build: disks and the hardware clock are not written.\n");
+    }
 
     shell::run(boot.runtime)
 }

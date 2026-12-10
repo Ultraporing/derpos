@@ -1,5 +1,5 @@
-//! USB HID pointers: boot mice and tablets (absolute position). One transfer is kept queued on the interrupt
-//! endpoint.
+//! USB HID pointers: mice and tablets, read as their report descriptor says (`hid`); a mouse whose descriptor is not
+//! understood is switched to the boot protocol. One transfer is kept queued on the interrupt endpoint.
 
 use super::hid;
 use super::xhci::{self, Controller};
@@ -15,25 +15,33 @@ pub struct Mouse {
     length: u32,
     errors: u8,
     report: Dma,
-    /// `None`: a boot mouse, relative movement.
-    tablet: Option<hid::Layout>,
+    /// `None`: boot protocol.
+    layout: Option<hid::Layout>,
     pub reports: u64,
 }
 
 impl Mouse {
+    pub fn is(&self, controller: usize, device: usize) -> bool {
+        (self.controller, self.device) == (controller, device)
+    }
+
     fn event(&mut self, length: usize) -> Option<Event> {
         let r = self.report.bytes().get(..length.min(self.length as usize))?;
-        match &self.tablet {
+        match &self.layout {
             Some(layout) => {
-                let (x, y, left, wheel) = layout.read(r)?;
-                Some(Event { dx: 0, dy: 0, left, absolute: Some((x, y)), wheel: wheel.into() })
+                let hid::Report { x, y, buttons, wheel } = layout.read(r)?;
+                Some(if layout.relative {
+                    Event { dx: x, dy: y, buttons, absolute: None, wheel }
+                } else {
+                    Event { dx: 0, dy: 0, buttons, absolute: Some((x as u16, y as u16)), wheel }
+                })
             }
             // buttons, x, y; a wheel mouse adds its steps
             None => match *r {
                 [buttons, x, y, ref more @ ..] => {
                     let wheel = more.first().map_or(0, |&w| i32::from(w as i8));
                     let (dx, dy) = (i32::from(x as i8), i32::from(y as i8));
-                    Some(Event { dx, dy, left: buttons & 1 != 0, absolute: None, wheel })
+                    Some(Event { dx, dy, buttons: buttons & 7, absolute: None, wheel })
                 }
                 _ => None,
             },
@@ -70,11 +78,11 @@ impl Mouse {
     }
 }
 
-/// Reads the report descriptor of a HID interface and looks for an absolute pointer in it.
-fn tablet_layout(c: &mut Controller, device: usize, interface: u8) -> Option<hid::Layout> {
-    let mut descriptor = [0u8; 512];
+/// Reads the report descriptor of a HID interface and looks for a pointer in it.
+fn report_layout(c: &mut Controller, device: usize, interface: u8) -> Option<hid::Layout> {
+    let mut descriptor = [0u8; 1024];
     let length = c.control(device, 0x81, 6, 0x2200, interface as u16, &mut descriptor).ok()?;
-    hid::absolute_pointer(descriptor.get(..length)?)
+    hid::pointer(descriptor.get(..length)?)
 }
 
 /// Takes the device if it has a boot mouse interface or is a tablet.
@@ -92,14 +100,22 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Mou
         println!("usb mouse: configuration failed");
         return None;
     }
-    let tablet = if boot { None } else { Some(tablet_layout(c, device, interface.number)?) };
+    let layout = report_layout(c, device, interface.number);
+    // a device that is no boot mouse is only a pointer if it says so itself, and then an absolute one: keyboards and
+    // other devices have such interfaces too
+    if !boot && layout.as_ref().is_none_or(|l| l.relative) {
+        return None;
+    }
     if boot {
-        let _ = c.control(device, 0x21, 0x0B, 0, interface.number as u16, &mut []); // boot protocol
+        // 1: the reports as described, 0: the boot protocol
+        let protocol = u16::from(layout.is_some());
+        let _ = c.control(device, 0x21, 0x0B, protocol, interface.number as u16, &mut []);
     }
     let _ = c.control(device, 0x21, 0x0A, 0, interface.number as u16, &mut []); // report on change
     let report = Dma::new(4096)?;
     let length = ((packet & 0x7FF) as u32).clamp(3, 64);
     c.submit(device, endpoint, report.addr(), length).ok()?;
-    c.devices[device].drivers.push(if boot { "mouse" } else { "tablet" });
-    Some(Mouse { controller, device, endpoint, length, errors: 0, report, tablet, reports: 0 })
+    let tablet = layout.as_ref().is_some_and(|l| !l.relative);
+    c.devices[device].drivers.push(if tablet { "tablet" } else { "mouse" });
+    Some(Mouse { controller, device, endpoint, length, errors: 0, report, layout, reports: 0 })
 }

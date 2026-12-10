@@ -63,6 +63,15 @@ impl Controller {
             if word == 0 {
                 value = value & !(31 << 27) | (max_dci as u32) << 27;
             }
+            if word == 0 && self.devices[device].hub_ports > 0 {
+                value |= 1 << 26 | (self.devices[device].hub_multi as u32) << 25;
+            }
+            if word == 1 && self.devices[device].hub_ports > 0 {
+                value = value & 0x00FF_FFFF | (self.devices[device].hub_ports as u32) << 24;
+            }
+            if word == 2 && self.devices[device].hub_ports > 0 {
+                value |= self.devices[device].hub_ttt << 16;
+            }
             if word == 3 {
                 value = 0;
             }
@@ -79,30 +88,33 @@ impl Controller {
     }
 
     /// Addresses the device on a freshly reset port and reads its descriptors.
-    pub(super) fn setup_device(&mut self, port: usize, speed: u32) {
-        if self.devices.len() >= MAX_DEVICES {
-            return;
-        }
-        let Ok(slot) = self.command(0, ENABLE_SLOT << 10) else { return };
+    pub(super) fn setup_device(&mut self, port: usize, speed: u32, route: u32, tt: Option<(u8, u8)>) -> Option<usize> {
+        let entry = self.free_entry()?;
+        let slot = self.command(0, ENABLE_SLOT << 10).ok()?;
         if slot == 0 || slot as u32 > self.max_slots {
-            return;
+            return None;
         }
         let (Some(input), Some(output), Some(buffer), Some(ring)) =
             (Dma::new(4096), Dma::new(4096), Dma::new(4096), Ring::new())
         else {
-            return;
+            return None;
         };
         let mut endpoints: [Endpoint; 32] = Default::default();
         let head = ring.head();
         endpoints[1].ring = Some(ring);
         self.dcbaa.write32(slot as usize * 8, output.addr() as u32);
         self.dcbaa.write32(slot as usize * 8 + 4, (output.addr() >> 32) as u32);
-        let n = self.devices.len();
-        self.devices.push(Device {
+        let device = Device {
             slot,
             port,
+            route,
+            tt,
+            hub_ports: 0,
+            hub_ttt: 0,
+            hub_multi: false,
             speed,
             dead: false,
+            gone: false,
             input,
             output,
             buffer,
@@ -111,17 +123,29 @@ impl Controller {
             config: Vec::new(),
             product: String::new(),
             drivers: Vec::new(),
-        });
+        };
+        let n = if entry < self.devices.len() {
+            self.devices[entry] = device;
+            entry
+        } else {
+            self.devices.push(device);
+            self.devices.len() - 1
+        };
+        self.fresh.push(n);
         if self.enumerate(n, head).is_err() {
-            println!("usb: port {port}: enumeration failed");
+            println!("usb: port {}: enumeration failed", hub::path(port, route));
+            self.devices[n].dead = true;
+            // give the slot back: a device that fails again and again must not use them all up
+            self.remove_device(n);
             self.devices[n].dead = true;
         }
+        Some(n)
     }
 
     pub(super) fn enumerate(&mut self, device: usize, head: u64) -> Result<()> {
-        let (slot, port, speed) = {
+        let (slot, port, speed, route, tt) = {
             let d = &self.devices[device];
-            (d.slot as u32, d.port as u32, d.speed)
+            (d.slot as u32, d.port as u32, d.speed, d.route, d.tt)
         };
         // default EP0 packet size by speed: 1 full, 2 low, 3 high, 4+ super
         let mut mps = match speed {
@@ -130,7 +154,10 @@ impl Controller {
             _ => 8,
         };
         self.set(device, 0, 1, 3); // slot and EP0
-        self.set(device, 1, 0, 1 << 27 | speed << 20);
+        self.set(device, 1, 0, 1 << 27 | speed << 20 | route);
+        if let Some((hub, hub_port)) = tt {
+            self.set(device, 1, 2, hub as u32 | (hub_port as u32) << 8);
+        }
         self.set(device, 1, 1, port << 16);
         self.set(device, 2, 1, 3 << 1 | 4 << 3 | mps << 16);
         self.set(device, 2, 2, head as u32);
@@ -189,12 +216,12 @@ impl Controller {
     pub fn describe_new(&self, device: usize) {
         let d = &self.devices[device];
         if d.descriptor[4] == 9 {
-            println!("usb: port {}: hub found, hubs are not supported", d.port);
+            println!("usb: port {}: hub with {} ports", hub::path(d.port, d.route), d.hub_ports);
             return;
         }
         println!(
             "usb: port {}: {:x}:{:x} {}{}{}",
-            d.port,
+            hub::path(d.port, d.route),
             self.id(device, 8),
             self.id(device, 10),
             d.product,
@@ -211,6 +238,9 @@ impl Controller {
             if self.dead { " (failed)" } else { "" }
         );
         for (n, d) in self.devices.iter().enumerate() {
+            if d.gone {
+                continue;
+            }
             let mut class = d.descriptor[4];
             if class == 0 {
                 class = interfaces(&d.config).first().map_or(0, |i| i.class[0]);
@@ -220,14 +250,14 @@ impl Controller {
             let state = if d.dead {
                 "error"
             } else if class == 9 {
-                "hub: not supported"
+                "hub"
             } else {
                 d.drivers.first().copied().unwrap_or("no driver")
             };
             let product = if d.product.is_empty() { "-" } else { &d.product };
             println!(
                 "  port {}  {speed}  {:x}:{:x}  class {class:x}  {product}  [{state}]",
-                d.port,
+                hub::path(d.port, d.route),
                 self.id(n, 8),
                 self.id(n, 10)
             );
@@ -256,6 +286,10 @@ impl Controller {
             println!("usb: port {port}: device does not come up");
             return;
         }
-        self.setup_device(port, read32(sc) >> 10 & 15);
+        if let Some(n) = self.setup_device(port, read32(sc) >> 10 & 15, 0, None) {
+            if !self.devices[n].dead && self.devices[n].descriptor[4] == 9 {
+                self.probe_hub(n);
+            }
+        }
     }
 }

@@ -7,11 +7,13 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 mod dir;
+mod extent;
 mod fat;
 mod file;
 mod fs_impl;
 mod name;
 mod rename;
+pub use extent::contiguous_file;
 
 use name::*;
 
@@ -66,6 +68,10 @@ fn wr16(b: &mut [u8], at: usize, v: u32) {
 
 /// Ok(None) means "this is not FAT32".
 pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSystem>>> {
+    Ok(open(volume, writable)?.map(|fat| Box::new(fat) as Box<dyn FileSystem>))
+}
+
+fn open(volume: &Volume, writable: bool) -> Result<Option<Fat32>> {
     let mut s = [0u8; 512];
     volume.read(0, &mut s)?;
     let (spc, reserved, fats) = (s[13] as u32, rd16(&s, 14) as u64, s[16] as u64);
@@ -114,5 +120,5 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         }
         fat.writable = true;
     }
-    Ok(Some(Box::new(fat)))
+    Ok(Some(fat))
 }

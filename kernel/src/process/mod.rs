@@ -25,8 +25,8 @@ mod tty;
 mod winapi;
 
 pub use jobs::{
-    answer_background, background_key, end_all_jobs, job_list, kill_job, next_background_request, start_background,
-    start_interactive, take_finished,
+    answer_background, background_key, end_all_jobs, job_info, job_list, kill_job, next_background_request,
+    start_background, start_interactive, take_finished,
 };
 pub use run::run;
 use signals::killed_for;
@@ -336,6 +336,9 @@ pub fn fault(frame: &Frame, address: u64) {
         "program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
         frame.vector, frame.error, frame.rip
     );
+    if let Some(place) = current().and_then(|p| p.dll_at(frame.rip)) {
+        println!("in {place}");
+    }
     end(139);
 }
 

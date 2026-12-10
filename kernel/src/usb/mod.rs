@@ -1,6 +1,7 @@
 //! USB: xHCI host controller (xhci.rs) with keyboard, mouse and mass storage
 //! drivers.
-//! Everything is polled. Root ports only: no hubs, no hot plug, no key repeat.
+//! Transfers sleep on the controller's interrupt; keyboards and mice are read when somebody looks for input,
+//! and that interrupt wakes a halted CPU for it. Hubs (also behind hubs) are probed when plugged in; hot plug is looked for on the root ports only.
 
 pub mod hid;
 mod keyboard;
@@ -66,6 +67,7 @@ pub fn init() {
                 }
                 controller.describe_new(device);
             }
+            controller.fresh.clear();
             usb.controllers.push(controller);
         }
     }
@@ -76,20 +78,44 @@ pub fn init() {
 
 /// Reads the USB keyboards and mice and submits what they reported to the input layer.
 pub fn poll_input() {
-    let (keys, moves) = {
-        let mut usb = USB.lock();
-        if usb.keyboards.is_empty() && usb.mice.is_empty() {
+    let (keys, moves, disks) = {
+        // during a disk transfer the next look is soon enough: waiting here would slow the transfer down
+        let Some(mut usb) = USB.try_lock() else { return };
+        if usb.controllers.is_empty() {
             return;
         }
         let Usb { controllers, keyboards, typed, mice, moved } = &mut *usb;
+        let mut disks = Vec::new();
+        for (index, c) in controllers.iter_mut().enumerate() {
+            c.poll_ports();
+            // the class drivers of devices that were unplugged, before their entries are reused
+            for gone in core::mem::take(&mut c.removed) {
+                block::changed(); // a pulled stick leaves the list of disks
+                keyboards.retain(|k| !k.is(index, gone));
+                mice.retain(|m| !m.is(index, gone));
+            }
+            for device in core::mem::take(&mut c.fresh) {
+                if let Some(k) = keyboard::start(c, index, device) {
+                    keyboards.push(k);
+                }
+                if let Some(m) = mouse::start(c, index, device) {
+                    mice.push(m);
+                }
+                if let Some(d) = storage::start(c, index, device) {
+                    disks.push(d);
+                }
+                c.describe_new(device);
+            }
+        }
         for k in keyboards {
             k.poll(&mut controllers[k.controller], typed);
         }
         for m in mice {
             m.poll(&mut controllers[m.controller], moved);
         }
-        (core::mem::take(typed), core::mem::take(moved))
+        (core::mem::take(typed), core::mem::take(moved), disks)
     };
+    disks.into_iter().for_each(|d| block::register(Arc::new(d)));
     // the hooks run outside the lock
     keys.into_iter().for_each(|k| input::submit(input::Event::Key(k)));
     moves.into_iter().for_each(|m| input::submit(input::Event::Mouse(m)));

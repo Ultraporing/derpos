@@ -13,6 +13,7 @@ mod event;
 pub mod hook;
 pub mod ps2;
 mod queue;
+pub mod script;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
@@ -22,10 +23,44 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static MOUSE_WANTED: AtomicBool = AtomicBool::new(false);
+static POLLING: AtomicBool = AtomicBool::new(false);
 
-/// Registers the kernel's own hooks. Once, at boot.
+/// Keyboard, mouse and serial port tell the input thread that they have something; without an IOAPIC the tick does.
+fn route_interrupts() {
+    let wake: crate::irq::Handler = |_| {
+        crate::task::wake(crate::task::INPUT_KEY);
+        true
+    };
+    if crate::keyboard::enable_interrupts() {
+        crate::irq::route_isa(1, wake, 0);
+        crate::irq::route_isa(12, wake, 0);
+    }
+    if crate::irq::route_isa(4, wake, 0).is_some() {
+        crate::serial::enable_interrupt();
+    }
+}
+
+/// Runs `job`, which talks to a device itself, while nobody else reads the devices.
+pub fn exclusive<R>(job: impl FnOnce() -> R) -> R {
+    while POLLING.swap(true, Ordering::Acquire) {
+        crate::task::yield_now();
+    }
+    let result = job();
+    POLLING.store(false, Ordering::Release);
+    result
+}
+
+/// Registers the kernel's own hooks and starts the input thread. Once, at boot.
 pub fn init() {
     builtin::register_all();
+    route_interrupts();
+    // parked until a device interrupt wakes it; the tick covers a lost one and devices without
+    crate::task::spawn(|| {
+        loop {
+            poll();
+            crate::task::wait(crate::task::INPUT_KEY, 1);
+        }
+    });
 }
 
 /// Sends an event through the hooks to its queue: keys to the focused target, pointer reports to the desktop.
@@ -35,8 +70,11 @@ pub fn submit(event: Event) {
         Event::Mouse(_) if !MOUSE_WANTED.load(Ordering::Relaxed) => return,
         Event::Mouse(_) => Target::DESKTOP,
     };
-    if hook::run(&event) && target::deliver(target, event) {
-        DROPPED.fetch_add(1, Ordering::Relaxed);
+    if hook::run(&event) {
+        if target::deliver(target, event) {
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+        }
+        crate::task::wake(crate::task::DESKTOP_KEY);
     }
 }
 
@@ -53,11 +91,17 @@ pub fn wanted_mouse(wanted: bool) {
     MOUSE_WANTED.store(wanted, Ordering::Relaxed);
 }
 
-/// Reads what the devices have received and submits it.
+/// Reads what the devices have received and submits it. One reader at a time, so that events keep their order; a
+/// second caller returns at once and finds them in its queue a moment later.
 pub fn poll() {
+    if POLLING.swap(true, Ordering::Acquire) {
+        return;
+    }
     crate::keyboard::poll();
     crate::usb::poll_input();
+    crate::block::poll_media();
     crate::serial::poll();
+    POLLING.store(false, Ordering::Release);
 }
 
 /// The next event of `target`; looks at the hardware only when the queue is empty.

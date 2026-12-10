@@ -43,7 +43,7 @@ impl Desktop<'_> {
 
     /// Saving writes the boot volume: only when no command runs and the shell has nothing mounted.
     fn can_save(&mut self) -> bool {
-        if self.running || !self.settings.as_ref().is_some_and(|s| s.env.save_now) {
+        if self.running || !self.settings.as_ref().is_some_and(|s| s.env.save_now || s.env.resolution.is_some()) {
             return false;
         }
         self.refresh_browser(); // what is mounted now
@@ -70,6 +70,23 @@ impl Desktop<'_> {
 impl SettingsApp {
     /// Writes `derpos.conf` if a change asked for it. `can_save` says whether the boot volume is free.
     pub fn service(&mut self, can_save: bool) {
+        if let Some(choice) = self.env.resolution.take() {
+            let written = if can_save {
+                settings::write_boot_file(crate::resolution::FILE_NAME, &choice.text())
+            } else {
+                Err("a volume is mounted or a command runs")
+            };
+            self.env.status = match written {
+                Ok(()) => {
+                    if choice.state == crate::resolution::State::Keep {
+                        crate::resolution::trial_over();
+                    }
+                    String::from("Resolution saved")
+                }
+                Err(e) => format!("Resolution not saved: {e}"),
+            };
+            trace::line(&format!("gui: {}", self.env.status));
+        }
         if !self.env.save_now {
             return;
         }

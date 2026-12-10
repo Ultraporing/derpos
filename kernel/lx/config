@@ -1,0 +1,31 @@
+# Linux configuration for the drivers DerpOS loads, applied on top of tinyconfig.
+# One processor: DerpOS runs all driver code on one thread, so drivers need no locks and no per CPU data behind GS.
+# Everything that patches code at run time or adds calls into the Linux kernel's own plumbing stays off.
+CONFIG_64BIT=y
+# CONFIG_SMP is not set
+CONFIG_PRINTK=y
+CONFIG_BUG=y
+CONFIG_MODULES=y
+CONFIG_PCI=y
+CONFIG_PCI_MSI=y
+CONFIG_NET=y
+CONFIG_INET=y
+CONFIG_NETDEVICES=y
+CONFIG_ETHERNET=y
+CONFIG_NET_VENDOR_INTEL=y
+CONFIG_E1000=m
+CONFIG_E1000E=m
+CONFIG_IGC=m
+CONFIG_IGB=m
+# CONFIG_CPU_MITIGATIONS is not set
+# CONFIG_JUMP_LABEL is not set
+# CONFIG_FTRACE is not set
+# CONFIG_RETPOLINE is not set
+# CONFIG_X86_KERNEL_IBT is not set
+# CONFIG_PARAVIRT is not set
+# CONFIG_HYPERVISOR_GUEST is not set
+# CONFIG_STACKPROTECTOR is not set
+# CONFIG_MODVERSIONS is not set
+# CONFIG_RANDOMIZE_BASE is not set
+CONFIG_RANDSTRUCT_NONE=y
+CONFIG_DEBUG_INFO_NONE=y

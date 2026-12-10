@@ -11,7 +11,9 @@ pub mod mouse;
 mod msgbox;
 pub mod native;
 mod native_keys;
+pub mod native_mouse;
 mod pointer;
+mod present;
 mod render;
 mod scrollback;
 mod settings;
@@ -61,9 +63,10 @@ struct Desktop<'a> {
     runtime: &'a efi::RuntimeServices,
     job: Option<task::Handle>, // the running command
     running: bool,
-    windows: Vec<Window>, // back to front; the last one has the keyboard
-    hidden: Vec<Window>,  // minimised
-    scrolling: bool,      // a terminal's scroll bar is being dragged
+    windows: Vec<Window>,      // back to front; the last one has the keyboard
+    hidden: Vec<Window>,       // minimised
+    scrolling: bool,           // the left button is down after a press on a scroll bar or the settings
+    grip: Option<(u32, bool)>, // the program window that asked to hold the pointer, and whether it does
     terms: Vec<Term>,
     out: usize, // the terminal that gets what the kernel prints (the one that typed or runs the command)
     browser: Browser,
@@ -73,7 +76,8 @@ struct Desktop<'a> {
     native_version: u64,
     x: i32,
     y: i32,
-    left: bool,
+    buttons: u8,
+    device: (i32, i32),       // where the pointing device is, not held back by a program's ClipCursor
     drag: Option<(i32, i32)>, // pointer offset in the top window's frame
     sizing: bool,             // the top window's corner is being dragged
     start: Start,
@@ -159,6 +163,7 @@ impl Desktop<'_> {
                 if let Some(v) = &mut self.viewer {
                     v.key(unsafe { &mut *self.files }, content, c);
                 }
+                self.after_viewer();
             }
             App::Native(id) => {
                 native::key_input(id, c);
@@ -223,9 +228,30 @@ impl Desktop<'_> {
             .collect()
     }
 
+    /// After the picture was turned: a canvas of the new shape, with the windows and the pointer brought inside.
+    fn new_canvas(&mut self) {
+        let Some((fb, width, height, stride, bgr)) = console::framebuffer() else { return };
+        // SAFETY: the console's framebuffer, as when the desktop started
+        self.canvas = unsafe { Canvas::new(fb, width, height, stride, bgr) };
+        let (width, height) = (self.canvas.width, self.canvas.height);
+        for window in &mut self.windows {
+            let f = &mut window.frame;
+            f.w = f.w.min(width);
+            f.h = f.h.min(height - TASKBAR);
+            f.x = f.x.clamp(0, width - f.w);
+            f.y = f.y.clamp(0, height - TASKBAR - f.h);
+        }
+        self.x = self.x.min(width - 1);
+        self.y = self.y.min(height - 1);
+        self.device = (self.x, self.y);
+        trace::line(&alloc::format!("gui: screen {width}x{height}"));
+    }
+
     fn run(&mut self) {
         let (mut second, mut last_input) = (u64::MAX, 0);
         let mut last_render = 0;
+        let mut turned = screen::generation();
+        let mut disks = crate::block::generation();
         // leaving waits for the running command
         while !self.quit || self.running {
             let mut input = false;
@@ -245,6 +271,16 @@ impl Desktop<'_> {
             self.sync_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
+            let disks_changed =
+                core::mem::replace(&mut disks, crate::block::generation()) != crate::block::generation();
+            if disks_changed {
+                self.refresh_browser();
+            }
+            screen::expire();
+            let rotated = core::mem::replace(&mut turned, screen::generation()) != screen::generation();
+            if rotated {
+                self.new_canvas();
+            }
             if !self.running {
                 // programs in the background ask for files; no command uses them now
                 shell::serve_background(unsafe { &mut *self.files });
@@ -256,8 +292,10 @@ impl Desktop<'_> {
             }
             // output of a running command redraws at most 20 times a second
             let redraw = input
+                || rotated
                 || finished
                 || native_changed
+                || disks_changed
                 || (output && (!self.running || now - last_render >= cpu::TIMER_HZ / 20));
             if redraw || now / cpu::TIMER_HZ != second {
                 second = now / cpu::TIMER_HZ;
@@ -270,7 +308,8 @@ impl Desktop<'_> {
                 // mouse moves instead of sleeping until the next tick.
                 core::hint::spin_loop();
             } else {
-                cpu::halt();
+                // other threads get the CPU; an input event ends the wait early
+                task::wait(task::DESKTOP_KEY, 1);
             }
         }
     }
@@ -285,6 +324,8 @@ pub fn set_trace(on: bool) {
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
+
+use crate::screen;
 
 /// Runs the desktop until Ctrl+Alt+Q or the menu's "Text mode".
 pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
@@ -310,6 +351,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 windows: Vec::new(),
                 hidden: Vec::new(),
                 scrolling: false,
+                grip: None,
                 terms: alloc::vec![Term::new()],
                 out: 0,
                 browser: Browser::new(),
@@ -319,7 +361,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 native_version: 0,
                 x: width as i32 / 2,
                 y: height as i32 / 2,
-                left: false,
+                buttons: 0,
+                device: (width as i32 / 2, height as i32 / 2),
                 drag: None,
                 sizing: false,
                 start: Start::default(),
@@ -332,11 +375,15 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
             if !ps2 && !usb::has_mouse() {
                 println!("no mouse found");
             }
-            print!("derp> ");
             desktop.open(App::Files);
             desktop.open(App::Terminal(0));
-            if setup {
+            if crate::resolution::on_trial() {
+                desktop.open_settings(settings::Pg::Display); // the question whether to keep it
+            } else if setup {
                 desktop.open_setup();
+            }
+            if !desktop.start_autostart(0, true) {
+                print!("derp> ");
             }
             desktop.run();
             drop(keys);

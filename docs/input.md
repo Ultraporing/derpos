@@ -7,7 +7,7 @@ this layer, and the kernel itself can look at every event first (hooks).
 ## The path of an event
 
 ```
-PS/2 controller ─┐  keyboard.rs, gui/mouse.rs   (scancode set 1, packets)
+PS/2 controller ─┐  keyboard.rs, gui/mouse.rs   (scancode set 1, packets; the mouse wheel through the IntelliMouse handshake)
 USB HID, tablet  ├─> input::submit(Event) ─> hooks (may consume) ─> queue of the target ─> consumer
 COM1 terminal    ┘  usb/, serial.rs                                  (keys: focused target, pointer: desktop)
 ```
@@ -21,8 +21,16 @@ COM1 terminal    ┘  usb/, serial.rs                                  (keys: fo
 - Queues are bounded (256 events). When one is full the oldest event is dropped and counted, so a program that never
   reads or a hostile device cannot use up memory. There are at most 16 queues. The shell command `input` shows the
   focus, the length and dropped count of each queue and the number of hooks.
-- Polling: nothing runs on an interrupt yet. `next_event(target)` looks at the queue first and only reads the hardware
-  (`poll`) when it is empty.
+- The input thread reads the devices: it is parked until a device interrupt (PS/2, COM1, xHCI) wakes it, and also looks once a tick
+  in case an interrupt gets lost or a machine has no IOAPIC. `next_event(target)` still reads the hardware itself when
+  its queue is empty. Hooks run in whichever of the two reads.
+
+## Program windows
+
+The top program window gets all three buttons and the wheel as window messages. A program that registers the mouse
+with `RegisterRawInputDevices` also gets `WM_INPUT` with the movement itself, which does not stop at the window or
+screen edge for a mouse (a tablet only reports places, so there it does). `ClipCursor` holds the pointer in the
+window. Nothing is delivered while the start menu, a message box or the login screen is up (`gui/native_mouse.rs`).
 
 ## Hooks (like `WH_KEYBOARD_LL`)
 
@@ -98,5 +106,5 @@ The line discipline sits between the focused target and the program's standard i
 
 Gaps: programs cannot read press and release events themselves (an evdev style device, Windows console input
 records, `ReadConsoleW` with `GetConsoleMode` on the input handle), `ConsoleCtrlHandler` functions are not called,
-Ctrl+Z and job control are missing, `TIOCGWINSZ` is not answered, there is no key repeat for USB keyboards, and a
+Ctrl+Z and job control are missing, `TIOCGWINSZ` is not answered, and a
 USB keyboard reports no events for the modifier keys alone.

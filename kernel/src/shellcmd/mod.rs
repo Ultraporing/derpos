@@ -1,13 +1,28 @@
 //! Shell commands for time, locale, keyboard layout, settings, DerpScript and the DerpOS login. `run` is called by the shell's
 //! one dispatcher; it returns false for a command that is not one of these.
 
+mod acronyms;
 mod date;
+mod dos;
+mod dosgfx;
+#[cfg(feature = "linux-drivers")]
+mod drivers;
+mod edit;
+mod streamtone;
+#[cfg(feature = "linux-drivers")]
+pub use drivers::drivers;
 mod kbd;
 mod locale;
 mod location;
 mod ntp;
+mod pager;
 mod settings;
+mod textui;
+mod top;
 mod tz;
+mod virt;
+pub use pager::show as page_text;
+pub use virt::virt;
 mod user;
 
 use crate::efi;
@@ -83,7 +98,15 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
     match command {
         "date" => date::date(args),
         "uptime" => date::uptime(),
+        "top" => top::top(args),
+        "edit" => edit::edit(args, files),
+        "less" | "more" => pager::pager(command, args, files),
+        "backdoor" => acronyms::backdoor(),
+        "callccp" => acronyms::call_ccp(),
+        "callyahu" => acronyms::call_yahu(),
         "ntp" => ntp::ntp(args),
+        "dos" => dos::dos(args, files),
+        "streamtone" => streamtone::streamtone(args),
         "location" => location::location(args, files),
         "tz" => tz::tz(args),
         "timedatectl" => tz::timedatectl(args),

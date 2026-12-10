@@ -27,6 +27,7 @@ struct State {
     lines: BTreeMap<u64, Line>, // by line number
     by_age: BTreeMap<u64, u64>, // last use -> line number
     clock: u64,
+    medium: Option<u32>, // the medium the lines were read from
 }
 
 impl State {
@@ -49,6 +50,15 @@ impl State {
         self.touch(number);
     }
 
+    /// A drive with another medium in it: nothing read from the old one may be served any more.
+    fn follow(&mut self, medium: Option<u32>) {
+        if self.medium != medium {
+            self.medium = medium;
+            self.lines.clear();
+            self.by_age.clear();
+        }
+    }
+
     fn remove(&mut self, number: u64) {
         if let Some(line) = self.lines.remove(&number) {
             self.by_age.remove(&line.used);
@@ -66,6 +76,30 @@ pub fn wrap(disk: Arc<dyn BlockDevice>) -> Arc<dyn BlockDevice> {
 }
 
 impl BlockDevice for Cached {
+    fn allow_writes(&self, first: u64, count: u64) {
+        self.disk.allow_writes(first, count);
+    }
+
+    fn raw(&self) -> Option<Arc<dyn BlockDevice>> {
+        Some(self.disk.clone())
+    }
+
+    fn present(&self) -> bool {
+        self.disk.present()
+    }
+
+    fn medium(&self) -> Option<u32> {
+        self.disk.medium()
+    }
+
+    fn poll_medium(&self) {
+        self.disk.poll_medium();
+    }
+
+    fn eject(&self) -> Result<()> {
+        self.disk.eject()
+    }
+
     fn sector_size(&self) -> usize {
         self.disk.sector_size()
     }
@@ -84,6 +118,7 @@ impl BlockDevice for Cached {
             return self.disk.read(lba, buf); // write-through: the disk is current
         }
         let mut state = self.state.lock();
+        state.follow(self.disk.medium());
         let (mut at, mut done) = (lba, 0);
         while done < buf.len() {
             let number = at / per_line;
@@ -113,6 +148,7 @@ impl BlockDevice for Cached {
         let sector = self.disk.sector_size();
         let per_line = (LINE / sector) as u64;
         let mut state = self.state.lock();
+        state.follow(self.disk.medium());
         let result = self.disk.write(lba, buf);
         // drop what the write touched, whether or not it succeeded
         let last = lba.saturating_add((buf.len() / sector).saturating_sub(1) as u64);

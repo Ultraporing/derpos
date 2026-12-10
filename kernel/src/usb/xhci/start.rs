@@ -30,6 +30,30 @@ fn extended_capabilities(cap: usize, hcc1: u32, port_major: &mut [u8; 256]) {
     }
 }
 
+// The handlers run in interrupt context: acknowledge and wake. `interrupter` is the register set of the message;
+// the events are read by whoever waits for them.
+
+/// Message 0 with a second one beside it: only threads that wait for a transfer or a command.
+fn waited_for(interrupter: u64) -> bool {
+    write32(interrupter as usize, 3);
+    crate::task::wake(interrupter as usize - 0x20); // the key: the runtime registers
+    true
+}
+
+/// Message 1: a device sent something by itself.
+fn sent_by_device(interrupter: u64) -> bool {
+    write32(interrupter as usize, 3);
+    crate::task::wake(crate::task::INPUT_KEY);
+    true
+}
+
+/// Only one message: it may be either.
+fn either(interrupter: u64) -> bool {
+    waited_for(interrupter);
+    crate::task::wake(crate::task::INPUT_KEY);
+    true
+}
+
 pub fn start(function: pci::Function) -> Option<Controller> {
     let bar = function.read(0x10);
     let mut base = (bar & !0xF) as u64;
@@ -78,7 +102,6 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         return None;
     }
     let mut table = Dma::new(4096)?;
-    let events = Dma::new(4096)?;
     let command_ring = Ring::new()?;
     let mut tables = Vec::new();
     let scratch = ((hcs2 >> 27 & 0x1F) | (hcs2 >> 16 & 0x3E0)) as usize;
@@ -94,19 +117,39 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         dcbaa.write32(4, (array.addr() >> 32) as u32);
         tables.push(array);
     }
-    table.write32(0, events.addr() as u32);
-    table.write32(4, (events.addr() >> 32) as u32);
-    table.write32(8, RING_TRBS as u32);
-
     let runtime = cap + (read32(cap + 0x18) & !0x1F) as usize;
     write32(op + CONFIG, read32(op + CONFIG) & !0xFF | max_slots);
     write64(op + DCBAAP, dcbaa.addr());
     write64(op + CRCR, command_ring.head());
-    write32(runtime + 0x28, 1); // event ring segment table size
-    write64(runtime + 0x38, events.addr());
-    write64(runtime + 0x30, table.addr());
+    // Two messages (and two rings) where the controller and its MSI-X table have them, else one; without MSI or
+    // MSI-X everything stays polled.
+    let second = if hcs1 >> 8 & 0x7FF >= 2 {
+        function.message_interrupt_at(1, sent_by_device, (runtime + 0x40) as u64).is_some()
+    } else {
+        false
+    };
+    let first: crate::irq::Handler = if second { waited_for } else { either };
+    let interrupt = function.message_interrupt(first, (runtime + 0x20) as u64).is_some();
+    let mut rings = Vec::new();
+    for n in 0..if second && interrupt { 2 } else { 1 } {
+        let page = Dma::new(4096)?;
+        // the segment table: one segment, kept in the second half of the same table page
+        let entry = 2048 + n * 64;
+        table.write32(entry, page.addr() as u32);
+        table.write32(entry + 4, (page.addr() >> 32) as u32);
+        table.write32(entry + 8, RING_TRBS as u32);
+        let registers = runtime + 0x20 + n * 32;
+        write32(registers + 8, 1); // segment table size
+        write64(registers + 0x18, page.addr());
+        write64(registers + 0x10, table.addr() + entry as u64);
+        if interrupt {
+            write32(registers + 4, 0); // no moderation delay
+            write32(registers, 3); // clear pending, enable
+        }
+        rings.push(EventRing { page, index: 0, cycle: 1, registers });
+    }
     tables.push(table);
-    write32(op + USBCMD, 1); // run; interrupts stay off
+    write32(op + USBCMD, if interrupt { 5 } else { 1 }); // run, and let the interrupters through
 
     let mut controller = Controller {
         function,
@@ -119,13 +162,17 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         port_major,
         dcbaa,
         command_ring,
-        events,
-        event_index: 0,
-        event_cycle: 1,
+        rings,
         command_trb: 0,
         command_result: None,
         dead: false,
+        interrupt,
         devices: Vec::new(),
+        fresh: Vec::new(),
+        removed: Vec::new(),
+        next_look: 0,
+        next_hub_look: 0,
+        settle: [0; 256],
         _tables: tables,
     };
     if !wait(op + USBSTS, 1, 0, 1000) {

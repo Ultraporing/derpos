@@ -3,6 +3,11 @@ rem Builds the Rust kernel into <OUT>\esp\EFI\BOOT\BOOTX64.EFI (default OUT = ..
 setlocal
 cd /d "%~dp0"
 if not defined OUT set "OUT=..\build-rs"
+rem FAST=1: no link time optimization, parallel and incremental (seconds instead of half a minute). The run scripts set
+rem it unless FULL is defined; releases and CI stay fully optimized.
+if defined FAST set "CARGO_PROFILE_RELEASE_LTO=false"
+if defined FAST set "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+if defined FAST set "CARGO_PROFILE_RELEASE_INCREMENTAL=true"
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cargo build --release || exit /b 1
 rem user mode test program (needs: rustup target add x86_64-unknown-none)

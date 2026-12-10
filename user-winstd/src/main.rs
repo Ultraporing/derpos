@@ -276,6 +276,8 @@ mod gui {
         fn GetDlgItem(hwnd: isize, id: i32) -> isize;
         fn IsDlgButtonChecked(hwnd: isize, id: i32) -> u32;
         fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
+        fn RegisterRawInputDevices(devices: *const [u32; 4], count: u32, size: u32) -> i32;
+        fn GetRawInputData(handle: isize, command: u32, data: *mut u32, size: *mut u32, header: u32) -> u32;
     }
 
     #[link(name = "gdi32", kind = "raw-dylib")]
@@ -308,6 +310,10 @@ mod gui {
     static KEYUP: AtomicU32 = AtomicU32::new(0);
     static EDITED: Mutex<String> = Mutex::new(String::new());
     static CHECKED: AtomicU32 = AtomicU32::new(0);
+    // right and middle presses, and how far the raw movement went to the right
+    static RIGHT: AtomicU32 = AtomicU32::new(0);
+    static MIDDLE: AtomicU32 = AtomicU32::new(0);
+    static RAW: AtomicU32 = AtomicU32::new(0);
     static BUTTONS: AtomicU32 = AtomicU32::new(0);
     static TYPED: Mutex<String> = Mutex::new(String::new());
 
@@ -361,6 +367,21 @@ mod gui {
                 0x0201 => {
                     CLICKS.fetch_add(1, Ordering::Relaxed);
                     InvalidateRect(hwnd, std::ptr::null(), 1);
+                    0
+                }
+                0x0204 => {
+                    RIGHT.fetch_add(1, Ordering::Relaxed);
+                    0
+                }
+                0x0207 => {
+                    MIDDLE.fetch_add(1, Ordering::Relaxed);
+                    0
+                }
+                0x00FF => {
+                    let (mut data, mut size) = ([0u32; 12], 48u32);
+                    if GetRawInputData(lparam, 0x1000_0003, data.as_mut_ptr(), &mut size, 24) == 48 {
+                        RAW.fetch_add((data[9] as i32).max(0) as u32, Ordering::Relaxed);
+                    }
                     0
                 }
                 0x0102 => {
@@ -487,20 +508,26 @@ mod gui {
                 std::ptr::null(),
             );
             ShowWindow(hwnd, 1);
+            // RAWINPUTDEVICE: usage page 1 and usage 2 (mouse), no flags, this window
+            RegisterRawInputDevices(&[0x0002_0001, 0, hwnd as u32, (hwnd as u64 >> 32) as u32], 1, 16);
             let mut msg: Msg = std::mem::zeroed();
             while GetMessageW(&mut msg, 0, 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
             println!(
-                "gui: clicks {} typed {:?} buttons {} edit {:?} checked {} blit {} keyup {}",
+                "gui: clicks {} typed {:?} buttons {} edit {:?} checked {} blit {} keyup {} right {} middle {} raw {}",
                 CLICKS.load(Ordering::Relaxed),
                 TYPED.lock().unwrap(),
                 BUTTONS.load(Ordering::Relaxed),
                 EDITED.lock().unwrap(),
                 CHECKED.load(Ordering::Relaxed),
                 BLIT.load(Ordering::Relaxed),
-                KEYUP.load(Ordering::Relaxed)
+                KEYUP.load(Ordering::Relaxed),
+                RIGHT.load(Ordering::Relaxed),
+                MIDDLE.load(Ordering::Relaxed),
+                // further than the window is wide: the movement went on outside it
+                RAW.load(Ordering::Relaxed) > 900
             );
         }
     }

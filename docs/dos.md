@@ -1,0 +1,101 @@
+# DOS programs (the DOS machine)
+
+Issue #31: run DOS programs and games. This is the first step, a console DOS: `dos <file.com|file.exe> [arguments]`
+runs a program in a real mode guest of AMD-V (`kernel/src/vm`), with its own 1 MiB of memory and the DOS and BIOS
+services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` tells); without it the command says so.
+
+## How it works
+
+- The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`).
+  A software interrupt leaves the guest with VMMCALL, the host serves it from the guest's registers and returns; the
+  stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
+- Served: INT 10h (teletype and text, mode query; graphics modes end the program with a message), 11h, 12h, 13h
+  (fails), 14h/17h (fail), 15h (a few), 16h (keyboard), 1Ah (ticks), 20h, 21h, 27h, 29h, 2Fh, 33h (no mouse driver).
+  INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,
+  open/close/read/seek (files are read as a whole, read only), write to the console, IOCTL device info, memory
+  blocks (48h/49h/4Ah), exit with code, PSP. Anything else fails with "invalid function" (carry set, AX=1).
+- The BIOS tick counter at `0040:006C` follows the clock (18.2 Hz). The VGA status port 3DAh toggles its retrace bit.
+- VGA mode 13h (INT 10h mode set, pixel, palette functions; DAC ports 3C6-3C9; timed retrace bit on 3DA): the video
+  memory at A000 is guest RAM, shown about 60 times a second: on the desktop in a window of its own (scaled when
+  resized, keys go to the focused window, closing it stops the program), in the text console on the whole screen
+  (restored on exit).
+- DOS extenders: the guest may switch to protected mode itself (nothing of that is intercepted). CPUID answers as a
+  586 with an FPU only, model specific registers read as zero. 32 MiB of extended memory sit above 1 MiB (INT 15h
+  88h and E801h; the A20 line is always on), so DOS/4GW's raw mode works: the original DOS Doom 1.9 starts from
+  its own DOOM.EXE and WAD. In protected mode timer and keyboard interrupts always go to the program's own table.
+- Unchained VGA ("mode Y", planar): sequencer map mask, chain-4, CRTC start and offset are emulated; the window at
+  A0000 is shown from the plane the program writes (one plane at a time at full speed). Several planes selected
+  at once are copied by comparing what changed, so a write of a value the first plane already holds is missed.
+  Latch copies (write mode 1) and read map select are not emulated.
+- Text mode (80x25 at B800:0000): the BIOS and DOS output goes to the host's console as long as the program does not
+  write the screen memory itself. The first direct write (Turbo C's conio does that) opens a screen of its own: a
+  window on the desktop or the whole text console screen, drawn from the memory (code page 437, 16 colours,
+  blinking, cursor), and INT 10h scrolling, character and attribute writes go into the memory. When the program
+  ends the screen is written to the console as plain text.
+- Drive A: `dos -a <volume> program` gives the program a second volume (a floppy image or any volume from `lsblk`,
+  FAT12/16 or anything else DerpOS reads) as A: (and B:), read only: open, read, find files. INT 13h reads its
+  sectors (CHS of the standard floppy sizes; reset, status, read, parameters, change line); writes fail as write
+  protected. INT 25h and disk changes are still to come.
+- Directories: mkdir, rmdir, chdir and the current directory (47h) work on the program's volume; relative names
+  start in the current directory, ".." is resolved.
+- Drive D: `dos -d <volume> program` gives the program a CD or its image (ISO 9660, Joliet) as D:, read only;
+  MSCDEX is announced through INT 2Fh (1500h, 150Bh, 150Ch). Raw sector reads and CD audio are not served yet.
+- PC speaker: PIT channel 2 and port 61h (bits 0 and 1) make a square wave in the host's audio stream (HDA), started
+  when a program first switches the speaker on.
+- AdLib (OPL2, ports 388h/389h): registers, the two timers (card detection) and a tone generator in integer arithmetic: nine channels
+  of two operators, four waveforms, envelopes, feedback, FM and additive connection. No vibrato, tremolo, key scaling
+  or rhythm section yet. Sound Blaster is not announced on purpose: a game that finds one waits for its DMA and interrupts
+  (issue #49).
+- Sound Blaster 2.0 (220h, IRQ 7, DMA 1, announced by BLASTER=A220 I7 D1 T2): DSP reset, version, time constant, 8-bit
+  mono playback by single-cycle and auto-init DMA (8237 emulation), direct DAC, speaker on/off, interrupts at the end
+  of blocks in real time (by the audio stream, or by the clock without a sound card). No recording, no 16-bit/stereo
+  (Pro/16), no ADPCM yet.
+- Interrupt controller: mask registers (21h, A1h), the in-service register (read after OCW3) for the timer, keyboard and
+  Sound Blaster lines, end-of-interrupt, and the vector base set by ICW1-4 (extenders move it off 8-15).
+- DPMI 0.9 host, stage 1 (`dos -p <program>`; off by default because DOS extenders such as DOS/4GW then take it instead of their own switching): INT 2Fh 1687h, the switch entry, host-owned GDT/IDT/LDT, INT 31h descriptors (0000-000C), real-mode vectors, protected-mode vectors, version, memory (0500-0502) from the XMS pool; INT 21h and the other BIOS/DOS services work from protected mode. DOS memory (0100/0101) and real-mode interrupt calls (0300) of host-served vectors work. The environment segment in the PSP (word 2Ch) is a selector while the program runs and is restored at its end; DJGPP programs start (tested with DOjS 1.14). Not yet: exceptions to the program, real-mode calls of the program's own code (0301/0302), callbacks, hardware interrupt reflection.
+- EXEC (4Bh, load and execute): the parent's registers, PSP, transfer area and memory blocks are kept, the child
+  gets the largest free block (the parent must shrink its own with 4Ah first, as on DOS), 4Dh returns the exit code.
+- EMS 4.0 (INT 67h, device name EMMXXXX0): 8 MiB in pages of 16 KiB, a window of four pages at E000:0000 (a mapping
+  is a copy, written back when another page takes the place), handles, save and restore of the mapping.
+- XMS 2.0 (INT 2Fh 4300h/4310h, far entry): allocate, free, lock, move and reallocate blocks of the extended memory, the
+  HMA, A20 (always on); once a block is taken, INT 15h 88h reports no memory any more. INT 15h 87h (block move) too.
+- More INT 21h: disk space (36h), country information (38h), file date (57h), create new (5Bh), extended open (6Ch),
+  mkdir/rmdir/rename on a writable volume, InDOS flag, code page, handle count and commit.
+- Files: open, create, read, write, seek, close, delete (41h), directory search (4Eh/4Fh, 8.3 names only). A file is held
+  whole in memory while open; changes go to the volume when it is closed or the program ends, and fail on a volume that
+  is mounted read only.
+- The mouse (INT 33h): reset, position and ranges, buttons, movement counters (0Bh). Relative movement comes from the
+  window as a game's raw mouse (the pointer stays inside after a click, Windows key or Alt+Tab free it) or, in the
+  text console, from the pointer devices; a tablet's changes are turned into movement. The cursor is the program's
+  to draw.
+- Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
+  gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
+  PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
+  vector (an unhooked INT 8 would do nothing the host does not do already), and only when the guest's interrupt flag
+  is set. `HLT` waits for the next interrupt the program asked for. The host looks at the guest only 100 times a
+  second, so ticks that are due are delivered in bursts: right before an IRET of the handler (an SVM intercept, only
+  while ticks wait) the next one goes in, up to 8 behind, so 140 Hz and more arrive in full. Other ports read 0xFF, writes are dropped.
+- Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
+- Ctrl+C stops the program.
+
+## Not there yet (in this order)
+
+1. Speaker and Sound Blaster, a speed limit ("turbo button").
+3. A DPMI host, sound (speaker, Sound Blaster), floppy and CD-ROM drives (see issue).
+
+## Security
+
+The guest is hostile input (see `docs/security.md`). It sees only its own memory; every address it passes to a service
+is checked against its RAM (`Dos::guest`), counts are bounded (strings 32 KiB, file names 127 bytes, files 16 MiB), and
+whatever the host does not know ends the guest. Every I/O port, MSR, CPUID and virtualisation instruction leaves the
+guest. The files a program may read are those of the volume mounted by the shell, named by the program; it can write
+nothing but the console.
+
+## Reference and test material
+
+Sources for DOS programming: Ralf Brown's Interrupt List, the OSDev wiki (VGA, PIT), Ray Duncan's *Advanced MS-DOS
+Programming* (pcjs.org copy) and the awesome-dos list (github.com/DOSAlliance/DOCS-awesome-dos, CC0).
+
+Test programs with a clear licence: Second Reality (public domain, with source), the FreeDOS games packages (licence per
+package) and itch.io DOS jam entries whose page names a licence. Shareware games (Keen 1, Wolfenstein 3D, Doom) are
+used locally only and are never added to the repository.

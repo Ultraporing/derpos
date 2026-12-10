@@ -5,6 +5,14 @@ touches untrusted: a disk image can be crafted, a program can be malicious, a ne
 Security is a design goal, not a feature: as little attack surface as possible, and every input is hostile until
 checked.
 
+## No backdoors, no compromise (fixed rule)
+
+DerpOS has no backdoors for anyone: no key escrow, no hidden accounts or master passwords, no weakened cryptography, no
+lawful-intercept hooks, no telemetry or phone-home code. Data protection (GDPR and the personal data rights the
+project's home country gives its people) is a promise of the project, not a setting. Nothing leaves a machine unless
+its user asks for it. Code that breaks this rule is not merged, whoever sends it. (The command `backdoor` is a joke
+name for something harmless; see `shellcmd/acronyms.rs`.)
+
 ## Threat model
 
 | Input | Who controls it | What the attacker wants |
@@ -196,3 +204,56 @@ works as usual. Read-only. Only LUKS1 with aes-xts-plain64 and sha256 (LUKS2, th
 needs Argon2id and is not supported yet). The header is treated as hostile: sizes, offsets, stripe and iteration
 counts are checked before use. `lock` and `logout` forget the keys of that shell; passphrase and derived keys are
 overwritten after use. The keys of an unlocked volume stay in memory while it is unlocked.
+
+## USB devices (hostile input)
+
+A USB device is hostile input from the moment it is plugged in: it describes itself, and the host believes the
+description. Known attacks that shaped the rules (keep checking new ones, e.g. https://usb2shell.com, CVE-2026-98232:
+Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a stack buffer during device scanning):
+
+- Every length a device reports (descriptors, hub descriptor, SCSI replies, report sizes) is clamped or checked before
+  it indexes or sizes anything. Buffers are fixed size and zeroed, the number of bytes the device really sent is
+  used, never the length it claims.
+- The device tree is bounded: at most 16 devices per controller, hubs at most five levels deep (the route string
+  limit), at most 15 ports per hub, every wait has a timeout.
+- The mass storage driver only issues INQUIRY-free reads of the capacity and sector transfers; it asks for no mode
+  pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
+- A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
+  or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
+- Hot plug follows the same rules: root ports are looked at four times a second, hub ports once a second, a port is
+  set up at most once a second (root) and at most two hub ports per look (a change that is not handled stays flagged),
+  and a removed device's memory stays until its slot is reused, so a late transfer never writes into freed memory.
+
+## DOS guest
+
+The DOS machine (`kernel/src/vm`, `docs/dos.md`) runs a hostile real mode program under AMD-V with nested paging: the guest
+sees only its own 1 MiB, every port, MSR, CPUID and SVM instruction leaves it, and the host never trusts what it hands
+over: addresses are checked against the guest's RAM, lengths are bounded, unknown calls end the guest, nothing is
+written to disks. The stub area the guest can overwrite only changes what its own interrupts do.
+
+## Lessons from the CVE records
+
+`derptool cvescan <cvelistV5 cves folder> <report.md>` sorts the published CVE records (the daily "all CVEs" release
+of https://github.com/CVEProject/cvelistV5; 443,000 records on 2026-12-09) by the parts DerpOS has: USB, file
+systems, network, loaders, firmware, crypto and disks, input. It lists the weakness classes per topic and the newest
+records; a reading aid, not a verdict. Run it before and after work on one of these areas and read the newest records
+of that topic. First reading (2026-12-09), and what follows for DerpOS:
+
+- **USB**: out-of-bounds reads and writes (CWE-125/122/787) and use after free (CWE-416) lead. The recurring causes:
+  a length from the device is trusted (frame, report, packet, descriptor), a report handler runs before its length is
+  validated, a request times out while the transfer is still in flight and its buffer is reused or freed, a slot or
+  device is not released when setup fails (xhci: "disable the correct slot on alloc_dev failure"). Rules here: reports
+  are length checked before use (`usb/hid.rs`, `usb/keyboard.rs`), a failed enumeration gives its slot back
+  (`setup_device`), device buffers live as long as the device and are never freed while a transfer may use them.
+- **File systems**: CWE-122/125 (a catalog or extent end is not checked against the buffer, e.g. the HFS+ catalog of
+  7-Zip), CWE-190 integer overflow in sizes, CWE-362 races, CWE-59/22 links and paths. DerpOS volumes are mounted
+  read-only by default and fuzzed; every offset and count of an on-disk structure goes through `get(..)` and
+  `checked_*` (see the rules above). HFS+ and XFS need a second fuzz round with structure aware mutations.
+- **Network**: CWE-295 (certificate validation) is the largest class, then CWE-918 (requests to internal addresses)
+  and CWE-400/770 (unbounded resources). TLS in DerpOS validates the chain against the roots it carries; no
+  fallback to "accept" exists and none may be added. Every table fed by packets has a bound.
+- **Loaders**: CWE-427/426, an uncontrolled search path for libraries, leads by far. The Windows loader must look
+  for system DLLs only in the guest's system folders, not in the current folder or next to the program first.
+- **Firmware**: CWE-20/787/121 in parsers and CWE-347 (signature checks that can be bypassed): the kernel reads
+  `derpos.res` and the settings file as hostile input (exact forms, bounds) and nothing before `exit_boot_services`
+  allocates from a heap.

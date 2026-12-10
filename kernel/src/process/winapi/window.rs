@@ -133,7 +133,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                             if p.interrupted() {
                                 return Done::Return(u64::MAX);
                             }
-                            task::sleep(1);
+                            // woken by a new message; the tick is for timers and for a message that just came
+                            task::wait(task::message_key(p.id as u32), 1);
                             continue;
                         }
                         code => (0, 0x12, code - 1, 0),
@@ -295,6 +296,53 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "AdjustWindowRect" | "AdjustWindowRectEx" | "ClientToScreen" | "ScreenToClient" | "SetCursor" => {
+            Done::Return(1)
+        }
+        // RegisterRawInputDevices(devices, count, size): only the mouse (usage page 1, usage 2) is served
+        "RegisterRawInputDevices" => {
+            if a[2] != 16 || a[1] == 0 || a[1] > 8 || !p.accessible(a[0], a[1] * 16, false) {
+                return none;
+            }
+            for n in 0..a[1] {
+                let at = a[0] + n * 16;
+                if p.peek32(at) != 0x0002_0001 {
+                    continue;
+                }
+                let (remove, target) = (p.peek32(at + 4) & 1 != 0, window_of(p.peek64(at + 8)));
+                crate::gui::native::of_process(p.id as u32, |w| {
+                    if target.is_none_or(|id| id == w.id) {
+                        w.raw_mouse = !remove;
+                    }
+                });
+            }
+            Done::Return(1)
+        }
+        // GetRawInputData(handle, command, data, &size, header size): a RAWINPUT of a mouse is 48 bytes
+        "GetRawInputData" => {
+            let failed = Done::Return(u64::from(u32::MAX));
+            if a[1] != 0x1000_0003 || !p.accessible(a[3], 4, true) {
+                return failed;
+            }
+            if a[2] == 0 {
+                p.store_dword(a[3], 48);
+                return none;
+            }
+            if p.peek32(a[3]) < 48 || !p.accessible(a[2], 48, true) {
+                return failed;
+            }
+            let (dx, dy, changes, wheel) = crate::gui::native_mouse::unpack(a[0]);
+            let mut data = [0u8; 48];
+            data[4..8].copy_from_slice(&48u32.to_le_bytes());
+            data[28..30].copy_from_slice(&changes.to_le_bytes());
+            data[30..32].copy_from_slice(&wheel.to_le_bytes());
+            data[36..40].copy_from_slice(&i32::from(dx).to_le_bytes());
+            data[40..44].copy_from_slice(&i32::from(dy).to_le_bytes());
+            let _ = p.copy_in(a[2], &data, true, false);
+            Done::Return(48)
+        }
+        // the pointer is held inside the program's window, whatever rectangle is given
+        "ClipCursor" => {
+            crate::gui::native::of_process(p.id as u32, |w| w.clip = a[0] != 0);
             Done::Return(1)
         }
         "GetCursorPos" => {

@@ -4,16 +4,29 @@ use super::*;
 
 impl Controller {
     pub(super) fn handle_events(&mut self) {
+        for ring in 0..self.rings.len() {
+            self.drain(ring);
+        }
+    }
+
+    /// Tells the controller how far a ring has been read; bit 3 clears Event Handler Busy.
+    fn acknowledge(&self, ring: usize) {
+        let r = &self.rings[ring];
+        write64(r.registers + 0x18, (r.page.addr() + r.index as u64 * 16) | 8);
+    }
+
+    fn drain(&mut self, ring: usize) {
         let mut any = false;
         loop {
-            let at = self.event_index * 16;
-            let control = self.events.read32(at + 12);
-            if control & 1 != self.event_cycle {
+            let r = &self.rings[ring];
+            let at = r.index * 16;
+            let control = r.page.read32(at + 12);
+            if control & 1 != r.cycle {
                 break;
             }
             fence(Ordering::SeqCst);
-            let trb = self.events.read32(at) as u64 | (self.events.read32(at + 4) as u64) << 32;
-            let status = self.events.read32(at + 8);
+            let trb = r.page.read32(at) as u64 | (r.page.read32(at + 4) as u64) << 32;
+            let status = r.page.read32(at + 8);
             let (kind, slot, code) = (control >> 10 & 63, (control >> 24) as u8, (status >> 24) as u8);
             if kind == COMMAND_EVENT && trb == self.command_trb {
                 self.command_result = Some((code, slot));
@@ -34,16 +47,29 @@ impl Controller {
                 }
             }
             any = true;
-            self.event_index += 1;
-            if self.event_index == RING_TRBS {
-                self.event_index = 0;
-                self.event_cycle ^= 1;
+            let r = &mut self.rings[ring];
+            r.index += 1;
+            if r.index == RING_TRBS {
+                r.index = 0;
+                r.cycle ^= 1;
             }
         }
         if any {
-            // bit 3 clears Event Handler Busy
-            write64(self.runtime + 0x38, (self.events.addr() + self.event_index as u64 * 16) | 8);
+            self.acknowledge(ring);
         }
+    }
+
+    /// Waits until the events say `done`, sleeping on the interrupt where there is one. False after `ms`.
+    fn wait_events(&mut self, ms: u64, mut done: impl FnMut(&Controller) -> bool) -> bool {
+        crate::irq::wait_for(self.runtime, ms, self.interrupt, || {
+            self.handle_events();
+            let finished = done(self);
+            if !finished && self.interrupt {
+                // an interrupt for events that were read before it arrived leaves the ring marked busy
+                self.acknowledge(0);
+            }
+            finished
+        })
     }
 
     /// Runs one command; returns the slot of the completion event.
@@ -54,22 +80,17 @@ impl Controller {
         self.command_result = None;
         self.command_trb = self.command_ring.push(parameter, 0, control);
         write32(self.doorbells, 0);
-        let end = cpu::Deadline::after_ms(2000);
-        loop {
-            self.handle_events();
-            if let Some((code, slot)) = self.command_result {
-                if code != CC_SUCCESS {
-                    println!("xhci: command {} failed, code {code}", control >> 10 & 63);
-                    return Err(Error::Failed);
-                }
-                return Ok(slot);
+        if !self.wait_events(2000, |c| c.command_result.is_some()) {
+            println!("xhci: command {} timed out, controller disabled", control >> 10 & 63);
+            self.dead = true;
+            return Err(Error::Failed);
+        }
+        match self.command_result {
+            Some((CC_SUCCESS, slot)) => Ok(slot),
+            other => {
+                println!("xhci: command {} failed, code {}", control >> 10 & 63, other.map_or(0, |r| r.0));
+                Err(Error::Failed)
             }
-            if end.expired() {
-                println!("xhci: command {} timed out, controller disabled", control >> 10 & 63);
-                self.dead = true;
-                return Err(Error::Failed);
-            }
-            core::hint::spin_loop();
         }
     }
 
@@ -85,18 +106,12 @@ impl Controller {
     }
 
     pub(super) fn wait_endpoint(&mut self, device: usize, index: usize, ms: u64) -> Result<()> {
-        let end = cpu::Deadline::after_ms(ms);
-        loop {
-            self.handle_events();
-            if !self.devices[device].endpoints[index].busy {
-                return Ok(());
-            }
-            if self.dead || end.expired() {
-                println!("usb: transfer timed out, device on port {} disabled", self.devices[device].port);
-                self.devices[device].dead = true;
-                return Err(Error::Failed);
-            }
-            core::hint::spin_loop();
+        let finished = self.wait_events(ms, |c| c.dead || !c.devices[device].endpoints[index].busy);
+        if !finished || self.devices[device].endpoints[index].busy {
+            println!("usb: transfer timed out, device on port {} disabled", self.devices[device].port);
+            self.devices[device].dead = true;
+            return Err(Error::Failed);
         }
+        Ok(())
     }
 }

@@ -31,7 +31,7 @@ const fn k(
 }
 
 /// The categories in file order.
-pub const CATEGORY_NAMES: [&str; 5] = ["Region", "Keyboard", "DateTime", "Clock", "Storage"];
+pub const CATEGORY_NAMES: [&str; 7] = ["Region", "Keyboard", "DateTime", "Clock", "Display", "Storage", "Autostart"];
 
 pub const KEYS: &[Key] = &[
     k("Region", "Language", "language", "language", "a language code (locale list)"),
@@ -68,7 +68,23 @@ pub const KEYS: &[Key] = &[
     k("Clock", "ShowDate", "clock.date", "date", "yes or no: the date in the taskbar clock"),
     k("Clock", "ShowSeconds", "clock.seconds", "seconds", "yes or no: seconds in the taskbar clock"),
     k("Clock", "ShowWeek", "clock.week", "week", "yes or no: the ISO week number in the taskbar clock"),
+    k("Display", "Rotation", "display.rotation", "rotation", "0, 90, 180 or 270: the picture turned clockwise"),
+    k("Display", "Zoom", "display.zoom", "zoom", "100, 125, 150, 175 or 200 percent, as far as the screen has room"),
     k("Storage", "Mount", "storage.mount", "mount", "a volume as `mount` takes it (d1p1, or d1p1 -w), or none"),
+    k(
+        "Autostart",
+        "Enabled",
+        "autostart.enabled",
+        "autostart",
+        "yes or no: run boot.ds, terminal.ds and gui.ds of the boot volume",
+    ),
+    k(
+        "Autostart",
+        "Limit",
+        "autostart.limit",
+        "autostart_limit",
+        "1 to 1000000: most steps one autostart script may run",
+    ),
 ];
 
 /// The category with this name (any case).
@@ -131,6 +147,10 @@ pub fn value_of(s: &Settings, key: &Key) -> String {
         "clock.date" => yes_no(s.show_date),
         "clock.seconds" => yes_no(s.show_seconds),
         "clock.week" => yes_no(s.show_week),
+        "display.rotation" => format!("{}", u32::from(s.display.turns) * 90),
+        "display.zoom" => format!("{}", s.display.zoom),
+        "autostart.enabled" => yes_no(s.autostart),
+        "autostart.limit" => format!("{}", s.autostart_limit),
         "storage.mount" => String::from(if s.mount.is_empty() { "none" } else { &s.mount }),
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");

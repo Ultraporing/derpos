@@ -60,7 +60,9 @@ pub struct Native {
     pub height: i32,
     pub pixels: Vec<u32>,
     pub events: VecDeque<Event>,
-    pub paint: bool, // needs a WM_PAINT
+    pub paint: bool,     // needs a WM_PAINT
+    pub raw_mouse: bool, // asked for WM_INPUT (RegisterRawInputDevices)
+    pub clip: bool,      // holds the pointer inside while it is the top window (ClipCursor)
     pub closed: bool,
     pub wndproc: u64,
     pub userdata: u64,
@@ -100,6 +102,8 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         children: Vec::new(),
         pressed: None,
         focus: None,
+        raw_mouse: false,
+        clip: false,
     };
     TABLE.lock().push(window);
     id
@@ -120,13 +124,24 @@ pub fn with<R>(id: u32, act: impl FnOnce(&mut Native) -> R) -> Option<R> {
 pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
     with(id, |w| {
         // movements pile up while the program is busy: only the last one counts
-        if message == WM_MOUSEMOVE && w.events.back().is_some_and(|e| e.message == WM_MOUSEMOVE) {
-            w.events.pop_back();
+        if message == WM_MOUSEMOVE
+            && let Some(at) = last_movement(&w.events, WM_MOUSEMOVE)
+        {
+            w.events.remove(at);
         }
         if w.events.len() < 256 {
             w.events.push_back(Event { message, wparam, lparam });
+            crate::task::wake(crate::task::message_key(w.owner));
         }
     });
+}
+
+/// Where the newest message of this kind waits, if only movement (the other kind of it) came after it: so a program
+/// that does not read for a while never fills its queue with movement and loses a key release.
+pub fn last_movement(events: &VecDeque<Event>, message: u32) -> Option<usize> {
+    let movement = |m| m == WM_MOUSEMOVE || m == super::native_mouse::WM_INPUT;
+    let newest = events.iter().enumerate().rev().take_while(|(_, e)| movement(e.message));
+    newest.into_iter().find(|(_, e)| e.message == message).map(|(at, _)| at)
 }
 
 /// Handles of controls: this plus the window id times 256 plus the index.
@@ -244,6 +259,7 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
                     let (control, handle) = (child.control, child.handle);
                     if w.events.len() < 256 {
                         w.events.push_back(Event { message: WM_COMMAND, wparam: control & 0xFFFF, lparam: handle });
+                        crate::task::wake(crate::task::message_key(w.owner));
                     }
                 }
                 true
@@ -278,6 +294,11 @@ pub fn close(id: u32) {
     if let Some(w) = TABLE.lock().iter_mut().find(|w| w.id == id) {
         w.closed = true;
     }
+}
+
+/// Runs `act` on every open window of a program.
+pub fn of_process(owner: u32, mut act: impl FnMut(&mut Native)) {
+    TABLE.lock().iter_mut().filter(|w| w.owner == owner && !w.closed).for_each(&mut act);
 }
 
 pub fn close_all(owner: u32) {
