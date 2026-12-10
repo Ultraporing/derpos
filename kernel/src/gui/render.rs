@@ -27,7 +27,7 @@ impl Desktop<'_> {
         }
         let theme = super::theme::palette();
         super::theme::paint_desktop(&mut self.canvas, &mut self.wallpaper);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.17", 11, theme.desktop_text);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.22", 11, theme.desktop_text);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);
