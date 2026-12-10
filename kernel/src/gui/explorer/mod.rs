@@ -1,6 +1,7 @@
 //! The file explorer: a places sidebar (volumes, mount and eject) and the folder listing with the buttons.
 //! Mounting is read-only unless "Mount read-write" is ticked: foreign disks are hostile input.
 
+mod alias;
 mod context;
 mod files;
 mod mounts;
@@ -81,6 +82,10 @@ pub struct Browser {
     open_on_release: bool,              // it was already selected: a click without dragging opens it
     menu: Option<context::Menu>,        // the right-click menu
     unlock: Option<unlock::Dialog>,     // the passphrase box of a LUKS volume
+    alias: Option<alias::Dialog>,       // the alias box of a volume
+    pending: Option<context::Pending>,  // a change of a boot file, waiting for its confirmation
+    last: (i32, i32),                   // where the pointer was at the last click (a confirmation opens there)
+    screen: (i32, i32),                 // the usable screen, as the last menu saw it
 }
 
 impl Browser {
@@ -115,6 +120,10 @@ impl Browser {
             open_on_release: false,
             menu: None,
             unlock: None,
+            alias: None,
+            pending: None,
+            last: (0, 0),
+            screen: (1024, 768),
         }
     }
 
@@ -174,13 +183,16 @@ impl Browser {
 
     /// Is a name or a passphrase being typed? Then the keys go to `key`.
     pub fn is_typing(&self) -> bool {
-        self.renaming.is_some() || self.unlock.is_some()
+        self.renaming.is_some() || self.unlock.is_some() || self.alias.is_some()
     }
 
     /// A key while a name or a passphrase is typed: Enter renames, an empty name cancels.
     pub fn key(&mut self, files: &mut Files, c: char) {
         if self.unlock.is_some() {
             return self.unlock_key(files, c);
+        }
+        if self.alias.is_some() {
+            return self.alias_key(files, c);
         }
         let Some((from, name)) = &mut self.renaming else { return };
         match c {
@@ -196,6 +208,8 @@ impl Browser {
                     Err("a name cannot contain / or be . or ..")
                 } else if files.exists(&target) {
                     Err("that name is taken")
+                } else if files.is_guarded(&from, true) || files.is_guarded(&target, false) {
+                    return self.ask_boot(context::Pending::Move(from, target));
                 } else {
                     files.move_any(&from, &target)
                 };
@@ -215,8 +229,13 @@ impl Browser {
 
     /// Returns a viewer when the click opened a file.
     pub fn click(&mut self, files: &mut Files, area: Rect, x: i32, y: i32) -> Option<Viewer> {
+        self.last = (x, y);
         if self.unlock.is_some() {
             self.unlock_click(files, area, x, y);
+            return None;
+        }
+        if self.alias.is_some() {
+            self.alias_click(files, area, x, y);
             return None;
         }
         let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
@@ -231,6 +250,7 @@ impl Browser {
     pub fn draw(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
         self.draw_window(canvas, area, pointer);
         self.draw_unlock(canvas, area);
+        self.draw_alias(canvas, area);
     }
 
     fn draw_window(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
