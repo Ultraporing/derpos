@@ -175,6 +175,40 @@ fn low_range_end(map: &[u8], descriptor_size: usize) -> u64 {
     if end - LOW_START >= 4 << 20 { end } else { 0 }
 }
 
+const MAX_REGIONS: usize = 256;
+/// The heap's regions (start, end), written only while the heap is set up; read without a lock.
+static REGIONS: [[core::sync::atomic::AtomicU64; 2]; MAX_REGIONS] =
+    [const { [core::sync::atomic::AtomicU64::new(0), core::sync::atomic::AtomicU64::new(0)] }; MAX_REGIONS];
+static REGION_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+fn record_region(start: usize, end: usize) {
+    use core::sync::atomic::Ordering::{Relaxed, Release};
+    let n = REGION_COUNT.load(Relaxed);
+    if n < MAX_REGIONS {
+        REGIONS[n][0].store(start as u64, Relaxed);
+        REGIONS[n][1].store(end as u64, Relaxed);
+        REGION_COUNT.store(n + 1, Release);
+    }
+}
+
+/// Does `[address, address + len)` lie wholly in heap memory? Such memory is identity mapped in every address space
+/// (programs get the LOW range and the user window, both outside of the heap), so its virtual address is the one a
+/// device needs for DMA. A buffer that is not in the heap (a program's memory) gives false.
+pub fn is_heap(address: u64, len: usize) -> bool {
+    use core::sync::atomic::Ordering::{Acquire, Relaxed};
+    let Some(end) = address.checked_add(len as u64) else { return false };
+    let regions = &REGIONS[..REGION_COUNT.load(Acquire)];
+    let mut at = address;
+    // regions that touch each other may hold one allocation together (the free list merges them)
+    while at < end {
+        let Some(r) = regions.iter().find(|r| r[0].load(Relaxed) <= at && at < r[1].load(Relaxed)) else {
+            return false;
+        };
+        at = r[1].load(Relaxed);
+    }
+    len > 0
+}
+
 /// Adds every region of the given types above 1 MiB to the heap.
 fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
     let mut heap = HEAP.lock();
@@ -195,6 +229,7 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
         for (start, end) in pieces {
             if end > start {
                 let len = end - start;
+                record_region(start, end);
                 let block = start as *mut Block;
                 unsafe {
                     block.write(Block { size: len, next: null_mut() });
