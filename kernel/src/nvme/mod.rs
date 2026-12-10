@@ -170,7 +170,7 @@ impl BlockDevice for Namespace {
 fn start(function: pci::Function, base: usize) -> Option<()> {
     let (admin, io) = (Queue::new(0)?, Queue::new(1)?);
     let mut c = Controller {
-        bells: Doorbells { base, stride: 4, msi: false },
+        bells: Doorbells { base, stride: 4, msi: false, function },
         admin,
         io,
         bounce: Dma::new(BOUNCE)?,
