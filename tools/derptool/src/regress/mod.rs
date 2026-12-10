@@ -54,6 +54,7 @@ mod sha;
 mod sound;
 mod tab_complete;
 mod textedit;
+mod volumes;
 mod web;
 
 use std::collections::BTreeSet;
@@ -104,6 +105,7 @@ use sound::*;
 use tab_complete::*;
 use textedit::*;
 use util::*;
+use volumes::*;
 use web::*;
 
 /// What every group needs to know (read only, shared by the worker threads).
