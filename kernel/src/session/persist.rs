@@ -6,8 +6,9 @@
 //! power cut during the write leaves a damaged store, which keeps the system locked (fail closed).
 //!
 //! On the system volume DSystem (DerpFS, copy-on-write, #62) nothing is changed in place: every write is one
-//! transaction, so a power cut leaves the old or the new store, never a damaged one. The price there: older copies
-//! stay in freed blocks until they are used again, where a duress wipe cannot reach them (docs/security.md).
+//! transaction, so a power cut leaves the old or the new store, never a damaged one. `derpos.users` and
+//! `derpos.conf` are sensitive files there (derpfs/scrub.rs): every rewrite and the remove erase the blocks the old
+//! copy freed, and the duress wipe erases all free space of DSystem on top (`scrub_free_space`, #70).
 
 use super::store::{self, Store};
 use crate::fs::FileSystem;
@@ -49,7 +50,7 @@ pub fn load() -> Loaded {
 
 /// Puts `data` into the file `path`: in place if it exists (a shorter text has its old tail zeroed before the file is
 /// cut), as a new file otherwise.
-fn write_in_place(fs: &mut dyn FileSystem, path: &str, data: &[u8]) -> crate::block::Result<()> {
+pub(crate) fn write_in_place(fs: &mut dyn FileSystem, path: &str, data: &[u8]) -> crate::block::Result<()> {
     let Ok(old) = fs.stat(path) else { return fs.write_file(path, data) };
     if !fs.ranges() {
         return fs.write_file(path, data);
@@ -91,7 +92,43 @@ pub fn save(store: &Store) -> Result<(), String> {
 /// given here; nothing else of any disk is touched. True if the file is gone (or was never there).
 pub fn scrub(name: &str) -> bool {
     let Ok(_turn) = crate::settings::boot::writing() else { return false };
+    // with DSystem in use, a copy on the boot partition from before is ignored, but it is still DerpOS's own
+    let esp_free = crate::settings::boot::boot_partition()
+        .is_some_and(|v| !crate::files::volume_in_use(&format!("d{}p{}", v.disk, v.number)));
+    if esp_free
+        && matches!(crate::settings::system::state(), crate::settings::system::State::Ready(..))
+        && let Ok((mut esp, _)) = crate::settings::boot::esp_volume(true)
+    {
+        scrub_in(esp.as_mut(), name);
+    }
     let Ok((mut fs, _)) = boot_volume(true) else { return false };
+    scrub_in(fs.as_mut(), name)
+}
+
+/// Blocks looked at per step of `scrub_free_space` (256 MiB).
+const SCRUB_STEP: u64 = 1 << 16;
+
+/// Erases all free space of the volume with the system files, if it is DSystem (DerpFS): what older writes of the
+/// accounts and settings freed. Silent, runs to the end (the duress wipe), each step bounded. On the FAT boot
+/// partition there is nothing to do: its system files are overwritten in place. True if it ran to the end.
+pub fn scrub_free_space() -> bool {
+    let Ok(_turn) = crate::settings::boot::writing() else { return false };
+    if !matches!(crate::settings::system::state(), crate::settings::system::State::Ready(..)) {
+        return true;
+    }
+    let Ok((mut fs, _)) = boot_volume(true) else { return false };
+    let mut at = 0;
+    for _ in 0..1u32 << 24 {
+        match fs.scrub_free(at, SCRUB_STEP) {
+            Ok((next, end)) if next >= end => return true,
+            Ok((next, _)) => at = next,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+fn scrub_in(fs: &mut dyn FileSystem, name: &str) -> bool {
     let path = format!("/{name}");
     let Ok(entry) = fs.stat(&path) else { return true };
     if let Ok(size) = usize::try_from(entry.size) {

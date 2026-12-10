@@ -5,7 +5,8 @@
 //! - at once, in memory: the accounts and the duress hashes (zeroed), the session, the backoff, the command history;
 //! - right after, from the shell or the desktop loop (`finish`): all programs end, the mounted volume is let go and
 //!   every unlocked LUKS volume is forgotten (its keys are zeroed as they are dropped), `derpos.users` and
-//!   `derpos.conf` are overwritten in place and removed, the settings go back to their defaults.
+//!   `derpos.conf` are overwritten in place and removed (on DSystem: removed with their freed blocks erased, then
+//!   all free space of DSystem is erased, #70), the settings go back to their defaults.
 //!
 //! No disk is written raw or formatted, no foreign volume is touched. Nothing waits for input during the wipe, so
 //! it cannot be interrupted, and no system call leads here: only the kernel's own prompts call `check`. The check
@@ -102,6 +103,8 @@ pub fn finish(files: &mut Files) -> bool {
         // the store first: it is what keeps the accounts at the next start
         persist::scrub(store::FILE_NAME);
         persist::scrub(crate::settings::store::FILE_NAME);
+        // older copies from before (DSystem is copy-on-write): all of its free space, to the end
+        persist::scrub_free_space();
         crate::settings::reset();
         crate::shell::forget_history();
         crate::vars::forget_all();

@@ -409,6 +409,7 @@ alias [<v> <name> | -d <name>]  names of your choice for volumes, kept by `setti
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
 unlock <v> [-w]  open a LUKS1 or LUKS2 volume (-w: mount it read-write), lock [<v>] forgets the keys
 mkfs <v> [--force]  format a partition as DerpFS (native, crash-safe); fsck <v> checks a whole DerpFS volume
+scrub <v>  erase the free space of a DerpFS volume (old copies of rewritten or removed files)
 net       network card and address
 ping <name|a.b.c.d>  send echo requests
 http <host[:port]> [path]  fetch a web page
