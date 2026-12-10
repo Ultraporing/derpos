@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 /// The default name of the partition the system started from.
 pub const BOOT_NAME: &str = "DBoot";
-/// The default name of a DerpFS system volume (#62; none is recognised yet).
+/// The default name of the DerpFS system volume (#62, settings/system.rs).
 pub const SYSTEM_NAME: &str = "DSystem";
 
 /// GPT names that partitioning tools write by themselves: they say nothing about the volume.
@@ -45,6 +45,8 @@ pub struct Ident {
     pub guid: Option<String>,
     /// The partition the system started from.
     pub boot: bool,
+    /// The system volume DSystem (settings/system.rs): found by the kernel, never by a label alone.
+    pub system: bool,
 }
 
 /// A name that a label may not take: it would look like an id or like a default.
@@ -69,8 +71,9 @@ fn guid_text(b: &[u8; 16]) -> String {
 }
 
 impl Ident {
-    /// Looks at the volume's first sectors. `boot`: it is the partition the system started from.
-    pub fn new(v: &Volume, boot: bool) -> Ident {
+    /// Looks at the volume's first sectors. `boot`: it is the partition the system started from; `system`: it is
+    /// the system volume.
+    pub fn new(v: &Volume, boot: bool, system: bool) -> Ident {
         let found = label::probe(v);
         let gpt = v.gpt_name.is_some() && v.unique != [0; 16];
         let guid = gpt.then(|| guid_text(&v.unique));
@@ -81,7 +84,14 @@ impl Ident {
         };
         let usable = |name: Option<String>| name.and_then(|n| sanitize(&n)).filter(|n| !reserved(n));
         let part_name = usable(v.gpt_name.clone()).filter(|n| !GENERIC.contains(&n.to_ascii_lowercase().as_str()));
-        Ident { id: format!("d{}p{}", v.disk, v.number), key, label: usable(found.label).or(part_name), guid, boot }
+        Ident {
+            id: format!("d{}p{}", v.disk, v.number),
+            key,
+            label: usable(found.label).or(part_name),
+            guid,
+            boot,
+            system,
+        }
     }
 
     /// The alias the user gave this volume, if any.
@@ -90,9 +100,15 @@ impl Ident {
         aliases.iter().find(|(k, _)| k == key).map(|(_, name)| name.as_str())
     }
 
+    /// The boot partition or the system volume: never ejected, its own files are guarded.
+    pub fn holds_system(&self) -> bool {
+        self.boot || self.system
+    }
+
     /// The name without the alias: label, default or id.
     pub fn base_name(&self) -> String {
         match (&self.label, self.boot) {
+            _ if self.system => String::from(SYSTEM_NAME),
             (Some(label), _) => label.clone(),
             (None, true) => String::from(BOOT_NAME),
             (None, false) => self.id.clone(),

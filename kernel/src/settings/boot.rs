@@ -1,9 +1,11 @@
-//! Where `derpos.conf` lives: in the root of the EFI system partition the kernel was started from. The
-//! firmware told us that partition before it left (`efi::BOOT_PART`: number, start, size, signature); it is
-//! found again among the partitions by those. Only if the firmware gave no answer the first FAT32 volume with
-//! an `/EFI` folder is used, and the messages say so.
+//! Where `derpos.conf` lives: in the root of the system volume DSystem if the boot disk has one (system.rs, #62),
+//! else in the root of the EFI system partition the kernel was started from. The firmware told us that partition
+//! before it left (`efi::BOOT_PART`: number, start, size, signature); it is found again among the partitions by
+//! those. Only if the firmware gave no answer the first FAT32 volume with an `/EFI` folder is used, and the messages
+//! say so. One place holds everything: no file is looked for on the other one.
 
 use super::store::{self, FILE_NAME, Report};
+use super::system;
 use crate::fs::FileSystem;
 use crate::part::{self, Volume};
 use alloc::boxed::Box;
@@ -31,8 +33,37 @@ pub fn boot_partition() -> Option<Volume> {
     part::scan().into_iter().find(|v| is_boot_partition(v, &boot))
 }
 
-/// The volume with the settings file and how it was found.
+/// The volume with the settings file and how it was found: the system volume if there is one, else the boot
+/// partition. A damaged system volume leaves the boot partition read-only. Writing is refused while a console has
+/// the volume mounted (two drivers with two caches on one volume would destroy it).
 pub(crate) fn boot_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
+    match system::state() {
+        system::State::Ready(v, _) => {
+            if writable && crate::files::volume_in_use(&format!("d{}p{}", v.disk, v.number)) {
+                return Err("DSystem is mounted (shell or explorer): unmount it first");
+            }
+            return match crate::derpfs::mount(&v, writable) {
+                Ok(Some(fs)) => Ok((fs, "the system volume DSystem")),
+                Ok(None) => Err("the system volume DSystem is gone"),
+                Err(e) => Err(e),
+            };
+        }
+        system::State::Damaged(..) if writable => return Err(system::DAMAGED),
+        _ => {}
+    }
+    if writable && boot_partition().is_some_and(|v| crate::files::volume_in_use(&format!("d{}p{}", v.disk, v.number))) {
+        return Err("the boot partition is mounted (shell or explorer): unmount it first");
+    }
+    esp_volume(writable)
+}
+
+/// Does the boot partition hold a `derpos.conf` (shown when the system volume makes it unused)?
+pub fn esp_has_settings() -> bool {
+    esp_volume(false).is_ok_and(|(mut fs, _)| fs.stat(&format!("/{FILE_NAME}")).is_ok())
+}
+
+/// The EFI system partition the kernel was started from (the old layout, and the fallback).
+fn esp_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
     let volumes = part::scan();
     if let Some(boot) = *crate::efi::BOOT_PART.lock() {
         let Some(volume) = volumes.iter().find(|v| is_boot_partition(v, &boot)) else {
@@ -58,6 +89,15 @@ pub(crate) fn boot_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'stat
 
 /// Where the settings are stored, as a sentence.
 pub fn location() -> String {
+    match system::state() {
+        system::State::Ready(v, _) => {
+            return format!("/{FILE_NAME} on the system volume DSystem (d{}p{})", v.disk, v.number);
+        }
+        system::State::Damaged(id, _) => {
+            return format!("nowhere: the system volume DSystem ({id}) is damaged; read from the boot partition");
+        }
+        system::State::Absent => {}
+    }
     match *crate::efi::BOOT_PART.lock() {
         Some(p) => format!("/{FILE_NAME} on the boot partition (partition {} of its disk)", p.number),
         None => format!("/{FILE_NAME} on the first FAT32 volume with an /EFI folder (boot partition unknown)"),

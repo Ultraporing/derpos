@@ -4,6 +4,10 @@
 //! An existing store is changed in place (the same clusters are overwritten), not written anew: a new copy would
 //! leave the old one, with its hashes, in the freed clusters, where a duress wipe could not find it. The price: a
 //! power cut during the write leaves a damaged store, which keeps the system locked (fail closed).
+//!
+//! On the system volume DSystem (DerpFS, copy-on-write, #62) nothing is changed in place: every write is one
+//! transaction, so a power cut leaves the old or the new store, never a damaged one. The price there: older copies
+//! stay in freed blocks until they are used again, where a duress wipe cannot reach them (docs/security.md).
 
 use super::store::{self, Store};
 use crate::fs::FileSystem;
@@ -26,6 +30,10 @@ fn path() -> String {
 
 /// Reads the store (read only). Call it while the shell has no volume mounted.
 pub fn load() -> Loaded {
+    // fail closed: damaging the system volume must not turn the login off
+    if crate::settings::system::damaged() {
+        return Loaded::Damaged("the system volume DSystem is damaged");
+    }
     let Ok((mut fs, _)) = boot_volume(false) else { return Loaded::Missing };
     let path = path();
     match fs.stat(&path) {

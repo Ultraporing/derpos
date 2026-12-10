@@ -86,7 +86,7 @@ impl Files {
             drive.strip_prefix('d').and_then(|r| r.split('p').next()).and_then(|n| n.parse::<usize>().ok())
         });
         let device = number.and_then(|n| crate::block::devices().get(n).cloned()).ok_or("no such drive (see lsblk)")?;
-        let boot = self.idents().iter().map(|i| i.boot).collect::<alloc::vec::Vec<bool>>();
+        let boot = self.idents().iter().map(|i| i.holds_system()).collect::<alloc::vec::Vec<bool>>();
         let boot_disk = boot.iter().zip(&self.volumes).any(|(b, v)| *b && Some(v.disk) == number);
         if boot_disk {
             return Err("the system was started from this drive: it cannot be ejected");
@@ -119,7 +119,7 @@ impl Files {
             return switched.map_err(known);
         }
         let at = self.find_volume(name).map_err(known)?;
-        let (volume, boot) = (self.volumes[at].clone(), self.idents().get(at).is_some_and(|i| i.boot));
+        let (volume, boot) = (self.volumes[at].clone(), self.idents().get(at).is_some_and(|i| i.holds_system()));
         let name = format!("d{}p{}", volume.disk, volume.number);
         // an encrypted or foreign container is never handed to a driver, even if its first sectors look like one
         if let Some(what) = volume.identify() {

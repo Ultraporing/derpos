@@ -135,6 +135,9 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
 pub fn load_boot_settings() {
     // the clock and the keyboard start from their own static values: make them follow the defaults first
     crate::settings::Settings::default().apply();
+    if let Some(line) = crate::settings::system::report() {
+        println!("{line}");
+    }
     match crate::settings::load_boot_volume() {
         Ok(Some(r)) => {
             println!("settings: derpos.conf loaded ({} lines used, {} ignored)", r.applied, r.ignored);

@@ -8,6 +8,7 @@ pub mod keys;
 mod regions;
 mod selftest;
 pub mod store;
+pub mod system;
 pub mod volumes;
 
 pub use boot::{

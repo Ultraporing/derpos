@@ -120,7 +120,13 @@ impl Browser {
             place.fs,
             place.mib,
             place.kind,
-            if i.boot { "  The system was started from this volume." } else { "" }
+            if i.boot {
+                "  The system was started from this volume."
+            } else if i.system {
+                "  The system volume: settings, accounts and drivers are kept here."
+            } else {
+                ""
+            }
         );
         self.say(&format!("Properties of {}", place.title), text);
     }

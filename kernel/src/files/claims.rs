@@ -37,3 +37,8 @@ pub fn release() {
     let vt = crate::task::console();
     CLAIMS.lock().retain(|(_, owner, _)| *owner != vt);
 }
+
+/// Is `name` mounted on any console (read-only or read-write)?
+pub fn held_anywhere(name: &str) -> bool {
+    CLAIMS.lock().iter().any(|(n, ..)| n == name)
+}

@@ -64,6 +64,12 @@ fn word<'a>(rest: &mut &'a str) -> &'a str {
     head
 }
 
+/// Is the volume `id` (`d0p2`) mounted on any console? Then nothing else may write it: two drivers with two
+/// caches on one volume would destroy it.
+pub fn volume_in_use(id: &str) -> bool {
+    claims::held_anywhere(id)
+}
+
 impl Files {
     pub fn new() -> Files {
         let mut files = Files {
@@ -87,7 +93,11 @@ impl Files {
         let now = volumes_generation();
         let fresh = self.names.as_ref().is_some_and(|(at, list)| *at == now && list.len() == self.volumes.len());
         if !fresh {
-            let list = self.volumes.iter().map(|v| names::Ident::new(v, crate::settings::boot::is_boot(v))).collect();
+            let list = self
+                .volumes
+                .iter()
+                .map(|v| names::Ident::new(v, crate::settings::boot::is_boot(v), crate::settings::system::is_system(v)))
+                .collect();
             self.names = Some((now, list));
         }
         self.names.as_ref().map_or(&[], |(_, list)| list.as_slice())

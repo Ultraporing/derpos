@@ -80,7 +80,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "date" | "tz" | "timedatectl" | "locale" | "kbd" | "settings" | "display" | "alias" | "int3" | "crash" => {
             Right::Config
         }
-        "mount" | "mkfs" | "unlock" | "lock" | "eject" => Right::Mount,
+        "mount" | "mkfs" | "fsck" | "unlock" | "lock" | "eject" => Right::Mount,
         "run" | "ps" | "jobs" | "kill" => Right::Run,
         "ds" | "source" => Right::Script,
         _ if script::is_script(command) => Right::Script,
