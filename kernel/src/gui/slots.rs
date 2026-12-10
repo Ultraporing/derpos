@@ -105,6 +105,7 @@ impl Desktop<'_> {
             if !deskterm::runs(id) {
                 self.terms[n].slot = None;
                 deskterm::release(id);
+                trace::line(&alloc::format!("gui: terminal {} ended", n + 1));
                 self.close_terminal(n);
                 continue;
             }

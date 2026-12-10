@@ -6,13 +6,14 @@
 //! the thread; the slot is free again when the desktop has seen that (`release`).
 
 use super::{execute, line, mux};
-use crate::console::{self, PANES};
+use crate::console::{self, CONSOLES, PANES};
 use crate::files::Files;
 use crate::input::{self, Target};
 use crate::sync::Lock;
 use crate::{autostart, efi, println, process, script, session, task, vars};
 use alloc::string::String;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 /// The firmware's runtime services, set when the shell starts (before `boot.ds`, which may start the desktop).
 static RUNTIME: AtomicPtr<efi::RuntimeServices> = AtomicPtr::new(core::ptr::null_mut());
@@ -114,6 +115,53 @@ fn power_command(line: &str) -> Option<&'static str> {
 /// A power command a terminal asked for, once.
 pub fn take_power() -> Option<&'static str> {
     POWER.lock().take()
+}
+
+/// Volumes the explorer wants read-write: the terminals that have them mounted read-only let them go.
+static LET_GO: Lock<Vec<(u8, String)>> = Lock::new(Vec::new());
+static LET_GO_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// The explorer could not mount `volume` read-write: every terminal shell at its prompt that has it mounted
+/// read-only (it got the desktop's volume when it opened) lets it go. Waits a moment for them; true if there
+/// are terminals (the caller tries again). A terminal that runs a command keeps it.
+pub fn let_go(volume: &str) -> bool {
+    let slots: Vec<u8> =
+        (CONSOLES..CONSOLES + PANES).map(|id| id as u8).filter(|&id| console::is_terminal(id)).collect();
+    if slots.is_empty() {
+        return false;
+    }
+    LET_GO.lock().extend(slots.iter().map(|&id| (id, String::from(volume))));
+    LET_GO_ASKED.store(true, Ordering::Release);
+    process::wake_background(); // the idle shells look at their requests
+    let end = crate::cpu::Deadline::after_ms(1500);
+    while !end.expired() && !LET_GO.lock().is_empty() {
+        task::sleep(1);
+    }
+    LET_GO.lock().clear();
+    LET_GO_ASKED.store(false, Ordering::Release);
+    true // the terminals that could have let it go
+}
+
+/// Called by a terminal's shell while it waits for a key: lets go of a volume the explorer asked for.
+pub(super) fn serve(files: &mut Files) {
+    if !LET_GO_ASKED.load(Ordering::Acquire) {
+        return;
+    }
+    let id = task::console();
+    let mut asked = LET_GO.lock();
+    let Some(at) = asked.iter().position(|(slot, _)| *slot == id) else { return };
+    let (_, volume) = asked.remove(at);
+    if asked.is_empty() {
+        LET_GO_ASKED.store(false, Ordering::Release);
+    }
+    drop(asked);
+    if files.mounted_list().iter().any(|(name, writable, _)| *name == volume && !writable) {
+        match files.unmount_volume(&volume) {
+            Ok(()) => println!("\n[{volume} was let go here: the explorer mounts it read-write]"),
+            Err(e) => println!("\n[{volume} could not be let go: {e}]"),
+        }
+        line::prompt();
+    }
 }
 
 /// Asks the shell of terminal `id` to end: its programs are stopped, a script or `sleep` stops at its next step,

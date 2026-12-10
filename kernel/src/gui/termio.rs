@@ -147,13 +147,16 @@ impl Desktop<'_> {
         }
         let Some(n) = terminal else { return };
         if crate::script::is_script(&path) {
-            // a script runs in the terminal's shell, typed as `run "path"`: a quote or `$` in a name from a foreign
-            // disk could end the quoted word or be replaced by a variable
-            if path.contains(['"', '$']) {
-                self.browser.status = alloc::string::String::from("cannot run: the name holds a quote or $");
+            // a script runs on the desktop's worker with the explorer's files, its output goes to the terminal;
+            // it is run as the line `run "path"`: a quote or `$` in a name from a foreign disk could end the quoted
+            // word or be replaced by a variable
+            if path.contains(['"', '$']) || self.running {
+                self.browser.status = alloc::string::String::from("cannot run: a command runs, or a quote or $");
                 return;
             }
-            alloc::format!("run \"{path}\"\r").chars().for_each(|c| self.type_in_terminal(n, c));
+            self.out = n;
+            console::set_origin(n as u8);
+            self.start_command(alloc::format!("run \"{path}\""));
             return;
         }
         if self.terms[n].job.is_some() {

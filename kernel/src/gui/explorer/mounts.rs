@@ -69,7 +69,12 @@ impl Browser {
         }
         // the tick box counts for one mount only: the next foreign disk is read-only again
         let writable = core::mem::take(&mut self.places.read_write);
-        match files.mount_volume(name, writable) {
+        let mounted = if writable {
+            mount_writable(files, name)
+        } else {
+            files.mount_volume(name, false).map_err(|e| e.message())
+        };
+        match mounted {
             Ok(fs) => {
                 trace::line(&format!("gui: explorer mounted {name} {fs} {}", if writable { "rw" } else { "ro" }));
                 self.path = String::from("/");
@@ -78,9 +83,21 @@ impl Browser {
             }
             Err(e) => {
                 self.refresh(files);
-                self.say(&format!("Cannot mount {name}"), e.message());
+                self.say(&format!("Cannot mount {name}"), e);
             }
         }
+    }
+}
+
+/// Mounts `name` read-write. The desktop's terminals get the desktop's volume read-only when they open, which
+/// stands in the way: once refused, the terminals at their prompt are asked to let it go, and it is tried again.
+fn mount_writable(files: &mut Files, name: &str) -> Result<&'static str, String> {
+    match files.mount_volume(name, true) {
+        Ok(fs) => Ok(fs),
+        Err(e) if e.reason.contains("another console") && crate::shell::deskterm::let_go(name) => {
+            files.mount_volume(name, true).map_err(|e| e.message())
+        }
+        Err(e) => Err(e.message()),
     }
 }
 
@@ -94,11 +111,11 @@ pub(in crate::gui) fn remount_writable(files: &mut Files) -> Result<String, Stri
         return Err(String::from("Log in before mounting a volume."));
     }
     // mount_volume writes back and replaces the current volume; others mounted in the background stay
-    match files.mount_volume(&name, true) {
+    match mount_writable(files, &name) {
         Ok(_) => Ok(name),
         Err(e) => {
             let _ = files.mount_volume(&name, false);
-            Err(e.message())
+            Err(e)
         }
     }
 }
