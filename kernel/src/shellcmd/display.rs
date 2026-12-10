@@ -10,9 +10,11 @@ pub fn display(args: &str) {
             let size = console::framebuffer()
                 .map_or(alloc::string::String::from("none"), |f| alloc::format!("{}x{}", f.1, f.2));
             println!("display: {} {size}", display::driver());
-            let (copy, send, pixels) = display::frame_cost();
-            if pixels > 0 {
-                println!("last desktop frame: {pixels} pixels changed, written in {copy} us, sent in {send} us");
+            let (frames, copy, send, pixels) = display::frame_cost();
+            if frames > 0 {
+                println!(
+                    "desktop frames: {frames}, on average {pixels} pixels changed, written in {copy} us, sent in {send} us"
+                );
             }
         }
         ["modes"] => {

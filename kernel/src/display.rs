@@ -24,7 +24,9 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static DAMAGE: AtomicU64 = AtomicU64::new(EMPTY);
 const EMPTY: u64 = (u32::MAX as u64) << 32;
 const FLUSHER: usize = usize::MAX / 4;
-/// The render thread's last frame: copy time and the device's time in TSC ticks, and the pixels written.
+/// The render thread's frames that changed something, summed up: their count, the time to write them and the
+/// device's time in TSC ticks, and the pixels written.
+static FRAMES: AtomicU64 = AtomicU64::new(0);
 static COPY: AtomicU64 = AtomicU64::new(0);
 static SEND: AtomicU64 = AtomicU64::new(0);
 static PIXELS: AtomicU64 = AtomicU64::new(0);
@@ -121,15 +123,15 @@ pub fn flush(fb: *const u32, x: usize, y: usize, width: usize, height: usize, co
     if pixels == 0 {
         return;
     }
-    COPY.store(copy, Ordering::Relaxed);
-    PIXELS.store(pixels as u64, Ordering::Relaxed);
+    FRAMES.fetch_add(1, Ordering::Relaxed);
+    COPY.fetch_add(copy, Ordering::Relaxed);
+    PIXELS.fetch_add(pixels as u64, Ordering::Relaxed);
     if !active() || width == 0 || height == 0 {
-        SEND.store(0, Ordering::Relaxed);
         return;
     }
     let start = cpu::rdtsc();
     send(Some(fb), x as u32, y as u32, width as u32, height as u32);
-    SEND.store(cpu::rdtsc() - start, Ordering::Relaxed);
+    SEND.fetch_add(cpu::rdtsc() - start, Ordering::Relaxed);
 }
 
 fn send(fb: Option<*const u32>, x: u32, y: u32, width: u32, height: u32) {
@@ -205,10 +207,14 @@ pub fn set_mode(width: u32, height: u32) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The last frame of the render thread: (microseconds to write it, microseconds the device took, pixels).
-pub fn frame_cost() -> (u64, u64, u64) {
-    let us = |ticks: u64| ticks * 1_000_000 / cpu::tsc_per_second().max(1);
-    (us(COPY.load(Ordering::Relaxed)), us(SEND.load(Ordering::Relaxed)), PIXELS.load(Ordering::Relaxed))
+/// The render thread's frames that changed something: (their count, and on average: microseconds to write one,
+/// microseconds the device took, pixels written).
+pub fn frame_cost() -> (u64, u64, u64, u64) {
+    let frames = FRAMES.load(Ordering::Relaxed);
+    let average = |sum: u64| sum / frames.max(1);
+    let us = |ticks: u64| (ticks as u128 * 1_000_000 / cpu::tsc_per_second().max(1) as u128) as u64;
+    let (copy, send) = (COPY.load(Ordering::Relaxed), SEND.load(Ordering::Relaxed));
+    (frames, us(average(copy)), us(average(send)), average(PIXELS.load(Ordering::Relaxed)))
 }
 
 /// After a panic: shows what was written, if the device is free (other CPUs are stopped).
