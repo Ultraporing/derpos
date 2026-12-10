@@ -244,12 +244,42 @@ to the program; that is planned, and it must default to what the guest configure
 ## Encrypted volumes (LUKS1 and LUKS2)
 
 `unlock d0p1` asks for the passphrase on the text console (not echoed) and shows the volume decrypted; `mount` then
-works as usual. Read-only. LUKS1 with aes-xts-plain64 and sha256, and LUKS2 as `cryptsetup luksFormat --type luks2`
-writes it (the default of today's `cryptsetup`): one data segment with aes-xts-plain64 and 512 to 4096-byte
-sectors, key slots with argon2id, argon2i or pbkdf2-sha256, the anti-forensic split with sha256 and a pbkdf2-sha256
-digest. `lock` and `logout` forget the keys of that shell; passphrase, derived keys, the Argon2 memory and the merged
-key material are overwritten after use (also after a wrong passphrase). The keys of an unlocked volume stay in memory
-while it is unlocked; the duress wipe forgets them like LUKS1 keys.
+works as usual: read-only, or read-write with `mount d0p1 -w` (`unlock d0p1 -w` does both). LUKS1 with
+aes-xts-plain64 and sha256, and LUKS2 as `cryptsetup luksFormat --type luks2` writes it (the default of today's
+`cryptsetup`): one data segment with aes-xts-plain64 and 512 to 4096-byte sectors, key slots with argon2id, argon2i
+or pbkdf2-sha256, the anti-forensic split with sha256 and a pbkdf2-sha256 digest. `lock` and `logout` forget the
+keys of that shell (`lock d0p1` only those of one volume); passphrase, derived keys, the Argon2 memory and the
+merged key material are overwritten after use (also after a wrong passphrase). The keys of an unlocked volume stay
+in memory while it is unlocked; the duress wipe forgets them like LUKS1 keys.
+
+In the desktop's file explorer a locked LUKS volume is not greyed: a click (or Unlock... in its right-click menu)
+opens a passphrase box. The passphrase is kept only in a `Secret`, shown as stars, never written to the trace or the
+serial log, and wiped right after the try, whatever the result. The check is the shell's (`Files::unlock_volume`):
+the login gate first, then the real passphrase, and only if that fails the duress check (one hash either way). The
+decrypted view is then mounted like any volume, read-only unless "Mount read-write" is ticked. Lock (right-click on
+the volume, or in the list's menu while it is mounted) unmounts it, writing back, and forgets the key. There is no
+extra backoff for wrong passphrases: the key slot's KDF is the cost of each try, and anybody who has the disk can
+try passphrases offline anyway.
+
+Writing (`kernel/src/luks/mod.rs`, `Decrypted::write`): every write is whole encryption sectors (the 512-byte view
+of a 4096-byte-sector volume reads, changes and rewrites the sectors around a smaller write under a lock), each
+encrypted with aes-xts and the same plain64 tweak as reading (the 512-byte unit where the sector starts, counted
+from the data segment). The access is checked against the end of the data segment, and the data segment starts
+after the header copies and the key slot areas (checked when the header is parsed), so no write can reach the
+header or the key slots; `flush` goes through to the disk. The rules of plain volumes apply unchanged: nothing is
+written unless the volume is mounted with `-w` or the tick box, and a driver that refuses writes (dirty NTFS, ...)
+says so.
+
+Checked once against the real tools (Alpine VM, cryptsetup 2.8.8, e2fsprogs 1.47.4, dosfstools 4.2): cryptsetup made
+a LUKS2 container (4096-byte sectors, pbkdf2) with ext4 and a LUKS1 container with FAT32 and wrote a file into each;
+DerpOS unlocked both with `unlock d0p1 -w`, wrote a new file, appended to Linux's file, made a folder with a file in
+it; then cryptsetup opened both again, `e2fsck -fn` and `fsck.vfat -n` found no errors (fsck.vfat only noted that
+the free cluster count in FSInfo is unset, which the FAT specification allows) and Linux read all files with the
+right contents. The regress group `luks-write` repeats the DerpOS side on every run: LUKS1 with FAT32 and the LUKS2
+fixture padded to 4 MiB and formatted as DerpFS through the decrypted view (its blocks start 512 bytes in, so most
+writes cover parts of 4096-byte sectors); each file is read back after `lock` and a new `unlock`, the header and key
+slot bytes are compared before and after, and the written text must not appear in plain form in the image. The
+desktop side is the group `gui-unlock`.
 
 The header is treated as hostile (`kernel/src/luks/`):
 
