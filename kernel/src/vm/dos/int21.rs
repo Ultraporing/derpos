@@ -188,6 +188,12 @@ impl<H: Host> Dos<H> {
             0x4C => self.end_program(self.al()),
             0x4D => self.put(Reg::Ax, self.child_code),
             0x62 | 0x51 => self.put(Reg::Bx, self.psp),
+            // long file names (Windows 95): not offered; AX=7100h with carry is how programs such as DJGPP's library
+            // tell that the function does not exist and fall back to short names
+            0x71 => {
+                self.put(Reg::Ax, 0x7100);
+                self.carry(true);
+            }
             _ => {
                 if !self.dos_extra(function) {
                     self.fail(INVALID_FUNCTION)

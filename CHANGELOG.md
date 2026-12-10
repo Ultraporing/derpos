@@ -13,6 +13,7 @@
 - DOS machine: OPL2 tremolo, vibrato and key scale level.
 - DOS machine: DPMI 0.9 host, stages 1-2 (`dos -p`, with DOS memory and real-mode interrupt calls): protected mode switch, descriptors, INT 31h basics, INT 21h from protected mode.
 - DOS machine: the DPMI host turns the environment segment of the PSP into a selector (as the DPMI 0.9 spec requires); DJGPP programs now start (tested with DOjS 1.14, which runs and prints its usage).
+- DOS machine: INT 21h AH=71h (long file names) answers AX=7100h with carry, so DJGPP programs fall back to short names instead of failing to open files; a DOjS script draws in graphics mode.
 - DOS machine: interrupt controller closer to the hardware (in-service register, vector base remapped by ICW1-4, slave mask) so DOOM with Sound Blaster runs.
 - DOS machine: Sound Blaster 2.0 (DSP, 8237 DMA, IRQ 7) with 8-bit playback in the audio stream.
 - DOS machine: AdLib (OPL2) tone generator (9 channels, FM) in the audio stream.
