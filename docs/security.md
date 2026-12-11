@@ -224,9 +224,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
    (`irq`, #9) use nothing a device wrote except one status register or ring index to decide whether the message
    is theirs; a device that sends messages without cause only costs wake-ups and shows up as "not claimed" in `irq`.
    Storm protection (`kernel/src/irq/storm.rs`): when at most 100 of a vector's last 100,000 interrupts were
-   claimed, the vector is switched off for good (its handler is no longer called, an IOAPIC line is masked, the
-   driver falls back to the timer tick) and `irq` says so. An MSI device cannot be masked at the source yet, so a
-   switched-off MSI flood still costs the interrupt entry, but no handler work.
+   claimed, the vector is switched off for good (its handler is no longer called, the source is masked: the IOAPIC
+   line, the MSI-X table entry or the MSI mask bit; the driver falls back to the timer tick) and `irq` says so. An MSI
+   device without per-vector masking cannot be masked at the source: its flood still costs the interrupt entry, but
+   no handler work.
 7. **No code signing of programs, and no privilege levels between programs** (see "Guests keep working": they
    must follow the guest's own permissions, not a DerpOS invention).
 8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,

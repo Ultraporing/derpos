@@ -180,6 +180,7 @@ impl Function {
                 // enable (bit 31 of the dword at the capability), unmask the function (bit 30)
                 self.write(cap, (self.read(cap) & !(1 << 30)) | 1 << 31);
                 self.write(4, self.read(4) & 0xFFFF | 1 << 10); // no pin interrupts
+                crate::irq::set_mask(vector, mask_msix_entry, entry as u64);
                 return Some(vector);
             }
         }
@@ -196,8 +197,26 @@ impl Function {
         // enable, one message (clear the multiple message enable bits)
         self.write(cap, (self.read(cap) & !(0x7 << 20)) | 1 << 16);
         self.write(4, self.read(4) & 0xFFFF | 1 << 10);
+        if control & 0x100 != 0 {
+            // per-vector masking: the mask bits follow the data register
+            let mask_bits = cap + if wide { 16 } else { 12 };
+            crate::irq::set_mask(vector, mask_msi, u64::from(self.0) << 8 | u64::from(mask_bits));
+        }
         Some(vector)
     }
+}
+
+/// Masks an MSI-X table entry (an interrupt storm): `entry` is its address, the vector control dword is the fourth.
+fn mask_msix_entry(entry: u64) {
+    // SAFETY: the entry lies in the device's table, mapped uncached like all BARs; set in `message_interrupt_at`
+    unsafe { (entry as *mut u32).add(3).write_volatile(1) }
+}
+
+/// Masks message 0 of an MSI capability with per-vector masking: the function << 8 | the mask register's offset.
+fn mask_msi(at: u64) {
+    let function = Function((at >> 8) as u32);
+    let reg = (at & 0xFF) as u32;
+    function.write(reg, function.read(reg) | 1);
 }
 
 pub fn for_each(mut visit: impl FnMut(Function)) {
