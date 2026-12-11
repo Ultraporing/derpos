@@ -417,6 +417,7 @@ pub const GROUPS: &[Group] = &[
             "bitlocker: Windows Vista volumes and volumes being converted are refused",
             "bitlocker: a FAT written by Linux dm-crypt inside BitLocker mounts and reads (XTS)",
             "bitlocker: the same with AES-CBC and the Elephant diffuser",
+            "bitlocker: a file system made and written by DerpOS (XTS, Elephant) reads back after lock and unlock",
             "bitlocker: the metadata and the BitLocker boot sector are unchanged, the text is not on the disk in plain form",
         ],
         run: g_bitlocker,

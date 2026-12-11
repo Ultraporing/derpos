@@ -250,36 +250,46 @@ pub fn g_bitlocker(r: &mut R) {
 /// Third boot: the FAT that Linux wrote through dm-crypt (XTS and Elephant) is read, written, locked, unlocked with
 /// the recovery password and read again.
 fn g_bitlocker_write(r: &mut R) {
-    let volumes = [volume("aes-xts-128-linux-fat"), volume("aes-cbc-elephant-256-linux-fat")];
-    let list: Vec<(&str, Vec<u8>)> = vec![("w-xts", volumes[0].clone()), ("w-elephant", volumes[1].clone())];
-    let (text1, text2) = (format!("{TEXT} with XTS"), format!("{TEXT} with Elephant"));
+    // d0, d1: the FAT12 that Linux wrote (DerpOS reads FAT12 only); d2, d3: DerpFS made and written by DerpOS
+    let list: Vec<(&str, Vec<u8>)> = vec![
+        ("linux-xts", volume("aes-xts-128-linux-fat")),
+        ("linux-elephant", volume("aes-cbc-elephant-256-linux-fat")),
+        ("w-xts", volume(XTS128.0)),
+        ("w-elephant", volume(ELEPHANT256.0)),
+    ];
     let mut steps = Vec::new();
+    for (n, recovery) in [XTS128.1, ELEPHANT256.1].iter().enumerate() {
+        steps.extend(unlock(&format!("d{n}p1"), recovery, &format!("linux{n}")));
+        steps.extend(steps![format!("mount d{n}p1").as_str(), "cat linux.txt", "lock"]);
+    }
+    let (text1, text2) = (format!("{TEXT} with XTS"), format!("{TEXT} with Elephant"));
     for (n, (text, recovery)) in [(&text1, XTS128.1), (&text2, ELEPHANT256.1)].iter().enumerate() {
-        let v = format!("d{n}p1");
-        steps.extend(unlock(&format!("{v} -w"), PASS, &format!("w{n}")));
-        steps.extend(steps!["cat linux.txt", format!("write secret.txt {text}").as_str(), "umount", "lock"]);
+        let v = format!("d{}p1", n + 2);
+        steps.extend(unlock(&v, PASS, &format!("w{n}")));
+        steps.extend(steps![format!("mkfs {v} --force").as_str(), format!("mount {v} -w").as_str()]);
+        steps.extend(steps![format!("write secret.txt {text}").as_str(), "umount", "lock"]);
         steps.extend(unlock(&v, recovery, &format!("w{n}-again")));
-        steps.extend(steps![format!("mount {v}").as_str(), "cat secret.txt", "cat linux.txt", "umount", "lock"]);
+        steps.extend(steps![format!("mount {v}").as_str(), "cat secret.txt", "umount", "lock"]);
     }
     let o = r.boot(disks(r, &list), steps);
-    // per volume 11 command steps: 0 unlock -w, 1 cat linux, 5 unlock again, 7 cat secret, 8 cat linux
-    let read = |base: usize, text: &str| {
-        o[base].contains("read-write")
-            && o[base + 1].contains(LINUX_TEXT)
-            && o[base + 7].contains(text)
-            && o[base + 8].contains(LINUX_TEXT)
-    };
+    // command steps: per Linux volume 4 (2: cat), then per DerpFS volume 11 (2: mount -w, 8: cat)
+    let linux = |base: usize| o[base + 1].contains("(FAT12)") && o[base + 2].contains(LINUX_TEXT);
+    let derpfs = |base: usize, text: &str| o[base + 2].contains("read-write") && o[base + 8].contains(text);
     let mut kept = true;
-    for (n, before) in volumes.iter().enumerate() {
-        let after = fs::read(r.work.join(format!("bitlocker-{}.img", list[n].0))).unwrap_or_default();
+    for (name, before) in &list[2..] {
+        let after = fs::read(r.work.join(format!("bitlocker-{name}.img"))).unwrap_or_default();
         let start = 2048 * 512;
         kept &= after.len() == start + before.len()
             && copies(before).iter().all(|&c| after[start + c..start + c + 65536] == before[c..c + 65536])
             && after[start..start + 512] == before[..512]
             && !after.windows(TEXT.len()).any(|w| w == TEXT.as_bytes());
     }
-    r.check("bitlocker: a FAT written by Linux dm-crypt inside BitLocker mounts and reads (XTS)", read(0, &text1));
-    r.check("bitlocker: the same with AES-CBC and the Elephant diffuser", read(11, &text2));
+    r.check("bitlocker: a FAT written by Linux dm-crypt inside BitLocker mounts and reads (XTS)", linux(0));
+    r.check("bitlocker: the same with AES-CBC and the Elephant diffuser", linux(4));
+    r.check(
+        "bitlocker: a file system made and written by DerpOS (XTS, Elephant) reads back after lock and unlock",
+        derpfs(8, &text1) && derpfs(19, &text2),
+    );
     r.check(
         "bitlocker: the metadata and the BitLocker boot sector are unchanged, the text is not on the disk in plain form",
         kept,

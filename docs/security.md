@@ -362,9 +362,11 @@ ciphers `sector.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
   damaged, metadata changed with valid CRCs, all protectors turned into TPM ones, a smart card volume, a volume
   that is not fully encrypted, a Vista boot code and a volume in conversion. Two of the images also hold a small
   FAT12 that Linux wrote through dm-crypt (XTS-128 and Elephant-256, commands in `regress/bitlocker.rs`), so the
-  data sectors are checked against another implementation: DerpOS mounts it read-write, reads Linux's file, writes
-  one, and reads both again after `lock` and an unlock with the recovery password; the metadata bytes and the
-  BitLocker header are compared before and after, and the written text must not be on the disk in plain form.
+  data sectors are checked against another implementation: DerpOS unlocks it with the recovery password, mounts it
+  and reads Linux's file (DerpOS writes no FAT12, so the write test makes a DerpFS in two other images, XTS and
+  Elephant, writes a file and reads it back after `lock` and an unlock with the recovery password; the metadata
+  bytes and the BitLocker header are compared before and after, and the written text must not be on the disk in
+  plain form). Writes into a FAT32 were cross-checked by Linux once (below).
   Checked once against Linux (Alpine VM, cryptsetup 2.8.8, dosfstools 4.2, mtools): on an XTS-128 and an
   Elephant-256 volume, cryptsetup `bitlkOpen` made FAT32 with a file; DerpOS read it, wrote a file and a folder with
   a file (`unlock d0p1 -w`); cryptsetup opened the volumes again (also with the recovery password), `fsck.vfat -n`
