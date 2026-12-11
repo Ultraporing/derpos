@@ -13,8 +13,9 @@ name.
 `ntoskrnl.exe` and the `config\SYSTEM` hive, found by listing) and Linux (the name in `/etc/os-release`). Same names
 get a number (`Windows #2`). A click on a system mounts all of its drives read-only (the first stays shown, the
 others stay mounted in the background); below, the **Drives** list shows every volume, and a drive that is mounted
-says `via <system>`. A drive can belong to several systems. For now a system lists the volume it was found on; its
-other drives (from `MountedDevices`, `fstab`) follow. Detection only reads; every volume is opened read-only.
+says `via <system>`. A drive can belong to several systems. A Windows lists the volume it was found on and the drives of its own `HKLM\SYSTEM\MountedDevices` (`lsos` prints
+`C: d0p2, D: d1p1`, the letters of that installation; another Windows may use other letters for the same
+partitions); Linux `fstab` follows. Detection only reads; every volume is opened read-only.
 
 ![File explorer: the detected Windows above the Drives list](screenshots/explorer-os.png)
 

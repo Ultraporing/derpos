@@ -2,6 +2,7 @@
 //! read-only for a few lookups and closed again. Foreign volumes are hostile input: names are cut and cleaned.
 
 use super::Files;
+use super::drivemap::{self, VolumeKey};
 use crate::fs::{FileSystem, Kind};
 use crate::println;
 use alloc::format;
@@ -12,6 +13,8 @@ use alloc::vec::Vec;
 const NAME_MAX: usize = 48;
 /// An `os-release` is a few hundred bytes; anything bigger is not read.
 const OS_RELEASE_MAX: usize = 16 * 1024;
+/// A SYSTEM hive is some tens of MiB; a bigger one is not read (it is read whole).
+const HIVE_MAX: u64 = 128 * 1024 * 1024;
 
 /// What kind of system an installation is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,6 +31,8 @@ pub struct System {
     pub family: Family,
     /// The volume ids (`d1p2`) of this system; the first one holds the system itself.
     pub drives: Vec<String>,
+    /// Windows: the drive letters of this installation and the volume each one is on (`MountedDevices`).
+    pub letters: Vec<(char, String)>,
 }
 
 fn is_dir(entries: &[crate::fs::DirEntry], name: &str) -> bool {
@@ -49,6 +54,19 @@ fn is_windows(fs: &mut dyn FileSystem) -> bool {
         return false;
     }
     has_file(&fs.list("/Windows/System32/config").unwrap_or_default(), "SYSTEM")
+}
+
+/// The drive letters from the installation's own `MountedDevices` (the SYSTEM hive is untrusted input).
+fn windows_letters(fs: &mut dyn FileSystem, keys: &[VolumeKey]) -> Vec<(char, String)> {
+    let Ok(config) = fs.list("/Windows/System32/config") else { return Vec::new() };
+    let Some(hive) = config.iter().find(|e| e.name.eq_ignore_ascii_case("SYSTEM") && e.size <= HIVE_MAX) else {
+        return Vec::new();
+    };
+    let Ok(data) = fs.read_file(&format!("/Windows/System32/config/{}", hive.name)) else { return Vec::new() };
+    let Some(hive) = crate::registry::Hive::new(&data) else { return Vec::new() };
+    let Some(key) = hive.find("MountedDevices") else { return Vec::new() };
+    let entries: Vec<(String, Vec<u8>)> = hive.values(key).into_iter().map(|v| (v.name, v.data)).collect();
+    drivemap::letters(&entries, keys)
 }
 
 /// Linux: the name from `/etc/os-release` (`PRETTY_NAME`, else `NAME`), plain printable ASCII and short.
@@ -86,13 +104,27 @@ impl Files {
     pub fn systems(&mut self) -> Vec<System> {
         self.sync_volumes();
         let ids: Vec<String> = self.idents().iter().map(|i| i.id.clone()).collect();
+        let keys: Vec<VolumeKey> = self
+            .volumes
+            .iter()
+            .zip(&ids)
+            .map(|(v, id)| VolumeKey { id: id.clone(), unique: v.unique, start: v.start() })
+            .collect();
         let mut found = Vec::new();
         for id in ids {
             let Ok(mut fs) = self.open_read_only(&id) else { continue };
             if is_windows(fs.as_mut()) {
-                found.push(System { name: String::from("Windows"), family: Family::Windows, drives: alloc::vec![id] });
+                let letters = windows_letters(fs.as_mut(), &keys);
+                // the volume the system lies on first, then the other drives it knows
+                let mut drives = alloc::vec![id];
+                for (_, volume) in &letters {
+                    if !drives.contains(volume) {
+                        drives.push(volume.clone());
+                    }
+                }
+                found.push(System { name: String::from("Windows"), family: Family::Windows, drives, letters });
             } else if let Some(name) = linux_name(fs.as_mut()) {
-                found.push(System { name, family: Family::Linux, drives: alloc::vec![id] });
+                found.push(System { name, family: Family::Linux, drives: alloc::vec![id], letters: Vec::new() });
             }
         }
         number_duplicates(&mut found);
@@ -114,7 +146,12 @@ impl Files {
             println!("no other operating system found");
         }
         for s in &systems {
-            println!("{}  ({})", s.name, s.drives.join(", "));
+            if s.letters.is_empty() {
+                println!("{}  ({})", s.name, s.drives.join(", "));
+            } else {
+                let shown: Vec<String> = s.letters.iter().map(|(c, id)| format!("{c}: {id}")).collect();
+                println!("{}  ({}); on its own drives: {}", s.name, s.drives[0], shown.join(", "));
+            }
         }
     }
 }
