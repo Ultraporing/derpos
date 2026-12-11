@@ -28,10 +28,13 @@ pub fn g_display_virtio(r: &mut R) {
         ],
     );
     r.check("virtio-gpu: the driver takes the screen from the firmware", out.contains("display: virtio-gpu 1280x800"));
-    r.check(
-        "virtio-gpu: answers raise its MSI-X interrupt",
-        out.lines().any(|l| l.contains("virtio-gpu:") && !l.contains(": 0 interrupts") && !l.contains("storm")),
-    );
+    let raised =
+        out.lines().any(|l| l.contains("virtio-gpu:") && !l.contains(": 0 interrupts") && !l.contains("storm"));
+    if !raised {
+        let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("vector") || l.contains("irq")).collect();
+        println!("display-virtio: irq said {lines:?}");
+    }
+    r.check("virtio-gpu: answers raise its MSI-X interrupt", raised);
     r.check(
         "virtio-gpu: the desktop renders through it and changes to 1024x768 at run time",
         ok && out.contains("screen smaller: 1024x768") && out.contains("display: virtio-gpu 1024x768"),
