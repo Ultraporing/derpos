@@ -2,6 +2,8 @@ name: ci
 on:
   push:
     branches: [development, master] # topic branches are tested locally (derptool regress) before they are pushed
+    # a push that changes only text (README, docs, changelog, screenshots, the wiki sync) cannot break the build
+    paths-ignore: ['**.md', 'docs/**', '.github/workflows/wiki.yml', '.github/wiki-sync.sh']
   workflow_dispatch:
 permissions:
   contents: read
