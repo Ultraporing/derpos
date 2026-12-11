@@ -1,7 +1,7 @@
 //! The file explorer's places sidebar: every volume the kernel found with its file system, whether it is
 //! mounted, and an eject button. Volumes that cannot be mounted (locked, unsupported) are greyed out.
 
-use crate::files::Place;
+use crate::files::{Place, System};
 use crate::gui::draw::{BLACK, Canvas, Rect};
 use crate::gui::widgets::{BAR_WIDTH, Scrollbar, View};
 use alloc::format;
@@ -16,12 +16,24 @@ const FOOT: i32 = 26;
 /// What a click on the sidebar hit.
 pub enum Hit {
     Place(usize),
+    /// A detected system: mounts all of its drives.
+    Os(usize),
     Eject(usize),
     ReadWrite,
 }
 
+/// What one row of the sidebar shows: a detected system (top), the "Drives" header, or a drive.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Os(usize),
+    Header,
+    Place(usize),
+}
+
 pub struct Places {
     pub list: Vec<Place>,
+    /// The systems found on the volumes; a drive may belong to several (many-to-many).
+    pub systems: Vec<System>,
     probed: Option<u32>,  // block::generation() of the list
     pub read_write: bool, // the checkbox: the next mount is writable
     scroll: usize,
@@ -30,7 +42,14 @@ pub struct Places {
 
 impl Places {
     pub fn new() -> Places {
-        Places { list: Vec::new(), probed: None, read_write: false, scroll: 0, bar: Scrollbar::new() }
+        Places {
+            list: Vec::new(),
+            systems: Vec::new(),
+            probed: None,
+            read_write: false,
+            scroll: 0,
+            bar: Scrollbar::new(),
+        }
     }
 
     pub fn is_probed(&self) -> bool {
@@ -43,10 +62,10 @@ impl Places {
     }
 
     /// Looks at the volumes again when a disk came or went (`generation`).
-    pub fn probe(&mut self, generation: u32, list: impl FnOnce() -> Vec<Place>) {
+    pub fn probe(&mut self, generation: u32, list: impl FnOnce() -> (Vec<Place>, Vec<System>)) {
         if self.probed != Some(generation) {
             self.probed = Some(generation);
-            self.list = list();
+            (self.list, self.systems) = list();
             if crate::gui::trace::on() {
                 let shown: Vec<String> = self
                     .list
@@ -63,6 +82,29 @@ impl Places {
                 crate::gui::trace::line(&format!("gui: places {}", shown.join(", ")));
             }
         }
+    }
+
+    /// Rows in all: the systems, a header when there are any, then the drives.
+    fn rows(&self) -> usize {
+        self.systems.len() + usize::from(!self.systems.is_empty()) + self.list.len()
+    }
+
+    fn kind(&self, n: usize) -> Row {
+        let systems = self.systems.len();
+        if n < systems {
+            Row::Os(n)
+        } else if systems > 0 && n == systems {
+            Row::Header
+        } else {
+            Row::Place(n - systems - usize::from(systems > 0))
+        }
+    }
+
+    /// The systems that list a drive (for "mounted via ...").
+    fn owners(&self, id: &str) -> String {
+        let names: Vec<&str> =
+            self.systems.iter().filter(|s| s.drives.iter().any(|d| d == id)).map(|s| s.name.as_str()).collect();
+        names.join(", ")
     }
 
     fn visible(side: Rect) -> usize {
@@ -88,7 +130,7 @@ impl Places {
     }
 
     fn view(&self, side: Rect) -> View {
-        View::new(self.list.len(), Self::visible(side), self.scroll)
+        View::new(self.rows(), Self::visible(side), self.scroll)
     }
 
     /// The sidebar as far as the rows reach: the scroll bar takes its width when there are more places than fit.
@@ -136,15 +178,23 @@ impl Places {
             return Some(Hit::ReadWrite);
         }
         let (rows, top) = (self.inner(side), self.top(side));
-        for n in top..(top + Self::visible(side)).min(self.list.len()) {
+        for n in top..(top + Self::visible(side)).min(self.rows()) {
             let shown = n - top;
-            // the volume the system started from has no Eject
-            let ejectable = mounted == Some(self.list[n].name.as_str()) && !self.list[n].ident.holds_system();
-            if ejectable && Self::eject(rows, shown).contains(x, y) {
-                return Some(Hit::Eject(n));
-            }
-            if Self::row(rows, shown).contains(x, y) {
-                return Some(Hit::Place(n));
+            let hit = match self.kind(n) {
+                Row::Header => None,
+                Row::Os(i) => Self::row(rows, shown).contains(x, y).then_some(Hit::Os(i)),
+                Row::Place(i) => {
+                    // the volume the system started from has no Eject
+                    let ejectable = mounted == Some(self.list[i].name.as_str()) && !self.list[i].ident.holds_system();
+                    if ejectable && Self::eject(rows, shown).contains(x, y) {
+                        Some(Hit::Eject(i))
+                    } else {
+                        Self::row(rows, shown).contains(x, y).then_some(Hit::Place(i))
+                    }
+                }
+            };
+            if hit.is_some() {
+                return hit;
             }
         }
         None
@@ -153,6 +203,16 @@ impl Places {
     /// Size as the shell shows it, in a form that fits the row.
     fn size(mib: u64) -> String {
         if mib >= 10240 { format!("{} GiB", mib / 1024) } else { format!("{mib} MiB") }
+    }
+
+    /// A system row: its name, and the drives it uses (many-to-many: the drives list shows the owners).
+    fn draw_system(&self, canvas: &mut Canvas, r: Rect, i: usize, pointer: (i32, i32)) {
+        let system = &self.systems[i];
+        let hover = r.contains(pointer.0, pointer.1);
+        canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), if hover { 0xCCDDF4 } else { 0xDDE6F0 });
+        let room = ((r.w - 12) / 8) as i32;
+        canvas.label(r.x + 6, r.y + 2, &system.name, room, BLACK);
+        canvas.label(r.x + 6, r.y + 18, &format!("({})", system.drives.join(", ")), room, 0x606060);
     }
 
     pub fn draw(&self, canvas: &mut Canvas, side: Rect, mounted: Option<(&str, bool)>, pointer: (i32, i32)) {
@@ -164,8 +224,21 @@ impl Places {
             canvas.label(side.x + 6, side.y + HEAD + 4, "no volumes found", 23, 0x606060);
         }
         let (rows, top) = (self.inner(side), self.top(side));
-        for n in top..(top + Self::visible(side)).min(self.list.len()) {
-            let (place, r) = (&self.list[n], Self::row(rows, n - top));
+        for n in top..(top + Self::visible(side)).min(self.rows()) {
+            let r = Self::row(rows, n - top);
+            let i = match self.kind(n) {
+                Row::Os(i) => {
+                    self.draw_system(canvas, r, i, pointer);
+                    continue;
+                }
+                Row::Header => {
+                    canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), 0xD8D8D8);
+                    canvas.label(r.x + 6, r.y + 10, "Drives", 10, BLACK);
+                    continue;
+                }
+                Row::Place(i) => i,
+            };
+            let place = &self.list[i];
             let is_mounted = mounted.is_some_and(|m| m.0 == place.name);
             // a locked LUKS volume is not greyed: a click asks for its passphrase
             let locked = place.refusal.is_some() && place.encrypted.is_none();
@@ -200,6 +273,10 @@ impl Places {
                 (false, None) if place.encrypted == Some(true) => "unlocked",
                 (false, None) => "unmounted",
             };
+            // a drive mounted through a system says which one
+            let owners = self.owners(&place.name);
+            let state =
+                if is_mounted && !owners.is_empty() { format!("{state} via {owners}") } else { String::from(state) };
             let room = ((r.w - 12) / 8) as usize;
             // id, size and state; the size goes first when they do not fit (Properties shows it), a reason has no size
             let with_size = format!("{id}{} {state}", Self::size(place.mib));

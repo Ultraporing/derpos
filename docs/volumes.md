@@ -7,6 +7,17 @@ name.
 
 ![File explorer: the places with the aliases Docs and Archive, the id below each name, no Eject on the boot volume](screenshots/explorer-volumes.png)
 
+## Installed systems (#74)
+
+`lsos` and the explorer's top list show the operating systems found on the volumes: Windows (the kernel
+`ntoskrnl.exe` and the `config\SYSTEM` hive, found by listing) and Linux (the name in `/etc/os-release`). Same names
+get a number (`Windows #2`). A click on a system mounts all of its drives read-only (the first stays shown, the
+others stay mounted in the background); below, the **Drives** list shows every volume, and a drive that is mounted
+says `via <system>`. A drive can belong to several systems. For now a system lists the volume it was found on; its
+other drives (from `MountedDevices`, `fstab`) follow. Detection only reads; every volume is opened read-only.
+
+![File explorer: the detected Windows above the Drives list](screenshots/explorer-os.png)
+
 ## Which name is shown
 
 The first that applies:

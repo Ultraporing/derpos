@@ -93,7 +93,7 @@ impl Browser {
                 self.unlock = None;
                 trace::line(&format!("gui: explorer unlocked {volume}"));
                 self.places.forget();
-                self.places.probe(crate::files::volumes_generation(), || files.places());
+                self.places.probe(crate::files::volumes_generation(), || (files.places(), files.systems()));
                 self.mount_place(files, &volume);
             }
             Err(e) => {

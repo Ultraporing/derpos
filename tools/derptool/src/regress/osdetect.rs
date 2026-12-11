@@ -32,4 +32,24 @@ pub fn g_osdetect(r: &mut R) {
         ],
     );
     r.check("lsos: Linux is found and named from os-release", l[4].contains("Test Linux 1"));
+    // the explorer lists the system above the drives; a click on it mounts its drive (the first row is at y=150)
+    let (ok, _) = r.gui(
+        "gui",
+        None,
+        &[
+            "cmd:mount d0p1 -w",
+            "cmd:mkdir Windows",
+            "cmd:mkdir Windows/System32",
+            "cmd:mkdir Windows/System32/config",
+            "cmd:write Windows/System32/ntoskrnl.exe x",
+            "cmd:write Windows/System32/config/SYSTEM x",
+            "cmd:umount",
+            "type:gui trace",
+            "wait:2",
+            "move:740,150",
+            "click",
+            "expect:gui: explorer mounted d0p1 FAT32 ro",
+        ],
+    );
+    r.check("desktop explorer: a detected system is listed above the drives and a click mounts its drive", ok);
 }

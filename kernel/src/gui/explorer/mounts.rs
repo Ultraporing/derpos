@@ -42,6 +42,11 @@ impl Browser {
         match self.places.hit(side, self.mounted_name.as_deref(), x, y) {
             Some(Hit::ReadWrite) => self.places.read_write = !self.places.read_write,
             Some(Hit::Eject(_)) => self.eject(files),
+            Some(Hit::Os(n)) => {
+                let Some(system) = self.places.systems.get(n) else { return };
+                let drives = system.drives.clone();
+                self.mount_system(files, &drives);
+            }
             Some(Hit::Place(n)) => {
                 let Some(place) = self.places.list.get(n) else { return };
                 let (name, fs, refusal, encrypted) = (place.name.clone(), place.fs, place.refusal, place.encrypted);
@@ -59,6 +64,16 @@ impl Browser {
                 }
             }
             None => {}
+        }
+    }
+
+    /// Mounts every drive of a system that is not mounted yet (the first one ends up shown, the others stay mounted in
+    /// the background). A drive that is mounted already is left as it is.
+    fn mount_system(&mut self, files: &mut Files, drives: &[String]) {
+        let mounted: alloc::vec::Vec<String> = files.mounted_list().into_iter().map(|m| m.0).collect();
+        for id in drives.iter().rev().filter(|d| !mounted.contains(d)) {
+            files.keep_current();
+            self.mount_place(files, id);
         }
     }
 

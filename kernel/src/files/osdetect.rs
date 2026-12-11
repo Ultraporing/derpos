@@ -99,6 +99,14 @@ impl Files {
         found
     }
 
+    /// Lets go of nothing but makes room: the current volume goes to the background so that the next mount does not
+    /// replace it (the explorer mounts all drives of a system one after the other).
+    pub fn keep_current(&mut self) {
+        if self.mounted.is_some() {
+            let _ = self.hold_current();
+        }
+    }
+
     /// `lsos`: the installed systems and their volumes.
     pub(super) fn lsos(&mut self) {
         let systems = self.systems();

@@ -294,6 +294,7 @@ pub const GROUPS: &[Group] = &[
             "lsos: a disk without a system reports none",
             "lsos: Windows is found by its kernel and SYSTEM hive",
             "lsos: Linux is found and named from os-release",
+            "desktop explorer: a detected system is listed above the drives and a click mounts its drive",
         ],
         run: g_osdetect,
     },
