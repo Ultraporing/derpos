@@ -2,7 +2,7 @@
 //! (serial commands, keys, mouse, screenshots). std only.
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
-//!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav>
+//!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav | none (duplex codec, silence)>
 //!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
 //!            screen:<name>:<W>x<H>:<RRGGBB>[:<min>] (a screenshot of that size showing that color, see shotcheck.rs)
@@ -260,14 +260,12 @@ impl Vm {
             a.extend(["-gdb".into(), format!("tcp:127.0.0.1:{g}")]);
         }
         if let Some(s) = &cfg.sound {
-            a.extend([
-                "-audiodev".into(),
-                format!("wav,id=snd0,path={}", abs(s).display()),
-                "-device".into(),
-                "intel-hda".into(),
-                "-device".into(),
-                "hda-output,audiodev=snd0".into(),
-            ]);
+            // `--sound none`: a codec with an input too (QEMU's wav backend can only play), silence both ways
+            let (dev, codec) = match s.to_str() {
+                Some("none") => ("none,id=snd0".to_string(), "hda-duplex,audiodev=snd0"),
+                _ => (format!("wav,id=snd0,path={}", abs(s).display()), "hda-output,audiodev=snd0"),
+            };
+            a.extend(["-audiodev".into(), dev, "-device".into(), "intel-hda".into(), "-device".into(), codec.into()]);
         }
         a.extend([
             "-serial".into(),

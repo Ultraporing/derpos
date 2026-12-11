@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Sound mixer, codecs and recording (#12, docs/sound.md): a kernel mixer (`kernel/src/hda/mixer.rs`, `channel.rs`) mixes every sound (DOS machine, beeps, WAV files, programs) as a channel with its own rate (converted to 48 kHz), volume and class (system, dos, programs) and a master volume, summed in 32 bits and saturated; one thread owns the output ring and sleeps on the completion interrupt. New command `volume` (Audio right). Each codec's widget graph is read generically (`codec.rs`, bounded, untrusted), paths from the DACs to all output pins and from an ADC to the microphone or line in are searched and switched on (`paths.rs`, amplifiers at 0 dB at most), vendors are named (`quirks.rs`), headphone jacks are polled while sound plays and switch the speakers off (`jack.rs`). New command `record <file.wav> [seconds]` (Audio and Files rights, one recording at a time, start and end printed, red REC on the taskbar). `derptool drive --sound none` attaches QEMU's `hda-duplex`; regress group `sound` now 10 checks (input listed, 1 s recorded, bad arguments). Screenshot `docs/screenshots/record.png`.
 
 ## 0.18.0
 - Releases get a Secure Boot USB folder (`release.yml`): `DerpOS-secureboot-usb.zip` with Debian's Microsoft-signed shim and MokManager and DerpOS signed with the DerpOS key as `grubx64.efi`, plus `derpos.cer` (docs/secureboot.md, "Signed releases"); `BOOTX64.EFI` stays unsigned (Defender flagged the self-signed one). Then the VirusTotal scan of both.
