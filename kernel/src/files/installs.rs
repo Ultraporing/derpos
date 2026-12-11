@@ -25,6 +25,12 @@ impl Files {
         self.systems()
     }
 
+    /// The system the user picked last (a click in the explorer): a program on a volume that several Windows
+    /// installations list runs under it. It only counts for a volume that system lists.
+    pub fn prefer_system(&mut self, name: &str) {
+        self.preferred_system = Some(String::from(name));
+    }
+
     /// What a Windows program asks for once (`Request::Installation`): `key=value` lines. `volume` is where the
     /// program runs; the others only if its volume belongs to a detected Windows: `name`, `system` (the volume of
     /// `\Windows`), `letter=C d0p2` per drive letter, `profile` (the user folder name).
@@ -32,11 +38,7 @@ impl Files {
         let Some(current) = self.mounted_volume.as_ref().map(|(id, _)| id.clone()) else { return String::new() };
         let mut text = format!("volume={current}\n");
         let systems = self.systems_cached();
-        // the Windows lying on this volume first, else any whose letters list it
-        let found = systems
-            .iter()
-            .find(|s| s.family == Family::Windows && s.drives.first() == Some(&current))
-            .or_else(|| systems.iter().find(|s| s.family == Family::Windows && s.drives.contains(&current)));
+        let found = choose(&systems, &current, self.preferred_system.as_deref());
         let Some(system) = found else { return text };
         text += &format!("name={}\nsystem={}\n", system.name, system.drives[0]);
         for (letter, id) in &system.letters {
@@ -47,4 +49,41 @@ impl Files {
         }
         text
     }
+}
+
+/// The Windows a program on volume `current` runs under: the one lying on it, then the one the user picked if it
+/// lists the volume, else the first that lists it.
+fn choose<'a>(systems: &'a [System], current: &str, preferred: Option<&str>) -> Option<&'a System> {
+    let windows = |s: &&System| s.family == Family::Windows;
+    let lists = |s: &&System| s.drives.iter().any(|d| d == current);
+    systems
+        .iter()
+        .filter(windows)
+        .find(|s| s.drives.first().map(String::as_str) == Some(current))
+        .or_else(|| systems.iter().filter(windows).filter(lists).find(|s| Some(s.name.as_str()) == preferred))
+        .or_else(|| systems.iter().filter(windows).find(lists))
+}
+
+pub fn selftest() -> bool {
+    let system = |name: &str, drives: &[&str], family| System {
+        name: String::from(name),
+        family,
+        drives: drives.iter().map(|d| String::from(*d)).collect(),
+        letters: Vec::new(),
+        profile: None,
+        mounts: Vec::new(),
+    };
+    let all = [
+        system("Windows 10", &["d0p2", "d1p1"], Family::Windows),
+        system("Windows 11", &["d2p2", "d1p1"], Family::Windows),
+        system("Linux", &["d3p1", "d1p1"], Family::Linux),
+    ];
+    fn name(s: Option<&System>) -> Option<&str> {
+        s.map(|s| s.name.as_str())
+    }
+    name(choose(&all, "d2p2", Some("Windows 10"))) == Some("Windows 11") // lying on it beats the pick
+        && name(choose(&all, "d1p1", Some("Windows 11"))) == Some("Windows 11")
+        && name(choose(&all, "d1p1", None)) == Some("Windows 10")
+        && name(choose(&all, "d1p1", Some("Linux"))) == Some("Windows 10") // only Windows counts
+        && name(choose(&all, "d9p9", Some("Windows 11"))).is_none()
 }

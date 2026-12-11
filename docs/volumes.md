@@ -35,7 +35,8 @@ dropped as before (everything lands on the one volume).
 one real user folder, `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%` and `%USERNAME%` are answered from that
 installation by `GetEnvironmentVariableW` and `ExpandEnvironmentStringsW`. Not yet: the folder names from the
 installation's registry (`ProfileList`), several user profiles, `\\server\share` paths, asking which installation
-when a volume belongs to several (the Windows lying on the volume wins, else the first in `lsos` order).
+when a volume belongs to several: the Windows lying on the volume wins, then the one picked last in the explorer
+(its list entry was clicked), else the first in `lsos` order.
 
 ## Which name is shown
 
