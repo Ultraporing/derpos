@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- The explorer groups drives by installed system (#74): the sidebar lists the detected systems on top (a click mounts all of their drives, the first stays shown), a **Drives** header and every volume below, a mounted drive saying `via <system>`; many-to-many by design. New screenshot `explorer-os.png`, docs/volumes.md; the regress group `osdetect` clicks it.
 - Installed systems are found (#74, step 1, `kernel/src/files/osdetect.rs`): `lsos` lists every Windows (kernel `ntoskrnl.exe` and the `config\SYSTEM` hive, found by listing, nothing is read) and every Linux (name from `/etc/os-release`, at most 16 KiB read, cut to 48 printable ASCII characters) with the volume it was found on; a second system of the same name gets a number ("Windows #2"). Detection only reads, every volume is opened read-only. New regress group `osdetect`. Not yet: the other drives of a system (`MountedDevices`, `fstab`) and the explorer view.
 - DOS: the AdLib's rhythm section (register BDh): bass drum, snare, tom-tom, cymbal and hi-hat on channels 6-8; a struck instrument also starts the audio stream. New regress check: a tom-tom keyed only through BDh plays at 1000 Hz (T27.COM, source `tools/derptool/src/regress/t27.s`) (#65).
 - DOS: SB Pro stereo: with bit 1 of mixer register 0Eh set, the 8-bit SB 2.0/Pro DMA commands play interleaved left/right samples, the time constant counting both sides (#65).

@@ -9,6 +9,7 @@ mod label;
 pub mod names;
 mod osdetect;
 mod places;
+pub use osdetect::System;
 pub use places::Place;
 mod range;
 mod scrubcmd;
