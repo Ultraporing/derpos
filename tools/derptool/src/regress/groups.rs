@@ -294,6 +294,7 @@ pub const GROUPS: &[Group] = &[
             "lsos: a disk without a system reports none",
             "lsos: Windows is found by its kernel and SYSTEM hive",
             "lsos: Linux is found and named from os-release",
+            "lsos: the mounts of its fstab name the volume by label",
             "programs: a /@volume/ path reaches another volume, mounted read-only on first use, the current one stays",
             "programs: a volume that is not there is refused, and a path through /@volume/ cannot write a read-only volume",
             "desktop explorer: a detected system is listed above the drives and a click mounts its drive",
