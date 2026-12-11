@@ -55,7 +55,8 @@ impl Sb {
     fn rate(&self) -> u64 {
         match self.rate {
             Some(rate) => rate.clamp(4000, 48_000) as u64,
-            None => 1_000_000 / (256 - self.time_constant as u64).max(1),
+            // SB Pro stereo: the time constant counts the samples of both sides
+            None => 1_000_000 / (256 - self.time_constant as u64).max(1) >> self.stereo as u32,
         }
     }
 
@@ -86,10 +87,11 @@ impl Sb {
         let word = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]) as u32;
         match command {
             0x10 => self.current = [((data[0] as i16) - 128) << 8; 2],
-            0x14 | 0x91 => self.start(word(0) + 1, false, false, false, false),
+            // the SB 2.0/Pro commands: stereo when the SB Pro mixer says so (register 0Eh, bit 1)
+            0x14 | 0x91 => self.start(word(0) + 1, false, false, self.pro_stereo(), false),
             0x1C | 0x90 => {
                 let block = self.block + 1;
-                self.start(block, true, false, false, false)
+                self.start(block, true, false, self.pro_stereo(), false)
             }
             // SB16: Bxh 16-bit, Cxh 8-bit; bit 3 would be recording (not done), bit 2 auto-init
             0xB0..=0xCF if command & 0x08 == 0 => {
@@ -128,6 +130,10 @@ impl Sb {
             0xB0..=0xCF => 3,
             _ => 0,
         }
+    }
+
+    fn pro_stereo(&self) -> bool {
+        self.mixer.get(0x0E).is_some_and(|r| r & 2 != 0)
     }
 
     fn mixer_read(&mut self) -> u8 {
