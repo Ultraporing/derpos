@@ -2,6 +2,10 @@
 //! The program's volume (the one it was started from) decides which installation: the system found on it, or the
 //! one whose drives list it. Two Windows on one machine each get their own letters; the same partition may be D: in
 //! one and E: in the other. Without a detected installation the answer is empty and the program sees one volume.
+//!
+//! Which user folder (profile) a program gets is a choice, prepared for a real login (docs/security.md, guest
+//! identities): a user picked per system (explorer: right-click the system), a user for one start ("Run as", `run
+//! --as`), else the one named like the logged-in DerpOS user, else the only one. None of it logs in to Windows.
 
 use super::Files;
 use super::osdetect::{Family, System};
@@ -12,6 +16,57 @@ use alloc::vec::Vec;
 
 /// The systems found last, with the generation of the volume list they belong to (filled by `Files::systems`).
 pub(super) static CACHE: Mutex<Option<(u32, Vec<System>)>> = Mutex::new(None);
+/// The system the user picked last (a click in the explorer). It is global: the explorer and the terminal that runs a
+/// program have `Files` of their own.
+static PICKED: Mutex<Option<String>> = Mutex::new(None);
+/// The user chosen per system name, for programs that are started the normal way (until the next start of DerpOS).
+static USERS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// Programs the explorer started "as" a user: job number and user.
+static RUN_AS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+/// A system was picked (clicked) in the explorer: programs on a volume it lists run under it.
+pub fn pick_system(name: &str) {
+    *PICKED.lock() = Some(String::from(name));
+}
+
+/// The user a program gets by default under `system`: the one chosen for it, else (see `pick_profile`) the one named
+/// like the logged-in DerpOS user, else the only one.
+pub fn user_of(system: &System) -> Option<String> {
+    let chosen = USERS.lock().iter().find(|(n, _)| *n == system.name).map(|(_, u)| u.clone());
+    let chosen = chosen.filter(|u| system.profiles.contains(u));
+    chosen.or_else(|| pick_profile(&system.profiles, crate::session::logged_in().as_deref()).map(String::from))
+}
+
+/// Makes `user` (one of the system's profiles) the default of `system`.
+pub fn set_user(system: &System, user: &str) {
+    if system.profiles.iter().any(|p| p == user) {
+        let mut users = USERS.lock();
+        users.retain(|(n, _)| *n != system.name);
+        users.push((system.name.clone(), String::from(user)));
+    }
+}
+
+/// The program with job number `id` was started as `user`.
+pub fn run_as_start(id: u32, user: &str) {
+    let mut jobs = RUN_AS.lock();
+    jobs.retain(|(j, _)| *j != id);
+    if jobs.len() < 32 {
+        jobs.push((id, String::from(user)));
+    }
+}
+
+pub fn run_as_of(id: u32) -> Option<String> {
+    RUN_AS.lock().iter().find(|(j, _)| *j == id).map(|(_, u)| u.clone())
+}
+
+pub fn run_as_end(id: u32) {
+    RUN_AS.lock().retain(|(j, _)| *j != id);
+}
+
+/// The Windows a program on `volume` runs under (see `choose`), for the explorer's menus and display.
+pub fn system_for<'a>(systems: &'a [System], volume: &str) -> Option<&'a System> {
+    choose(systems, volume, PICKED.lock().as_deref())
+}
 
 impl Files {
     /// The systems, from the cache while no disk came or went (detection opens every volume).
@@ -25,10 +80,9 @@ impl Files {
         self.systems()
     }
 
-    /// The system the user picked last (a click in the explorer): a program on a volume that several Windows
-    /// installations list runs under it. It only counts for a volume that system lists.
-    pub fn prefer_system(&mut self, name: &str) {
-        self.preferred_system = Some(String::from(name));
+    /// The user the next requests of a program are served for ("Run as", `run --as`); `None`: the default.
+    pub fn set_run_as(&mut self, user: Option<String>) {
+        self.run_as = user;
     }
 
     /// What a Windows program asks for once (`Request::Installation`): `key=value` lines. `volume` is where the
@@ -38,22 +92,22 @@ impl Files {
         let Some(current) = self.mounted_volume.as_ref().map(|(id, _)| id.clone()) else { return String::new() };
         let mut text = format!("volume={current}\n");
         let systems = self.systems_cached();
-        let found = choose(&systems, &current, self.preferred_system.as_deref());
-        let Some(system) = found else { return text };
+        let Some(system) = system_for(&systems, &current) else { return text };
         text += &format!("name={}\nsystem={}\n", system.name, system.drives[0]);
         for (letter, id) in &system.letters {
             text += &format!("letter={letter} {id}\n");
         }
-        if let Some(profile) = pick_profile(&system.profiles, crate::session::logged_in().as_deref()) {
+        let started_as = self.run_as.clone().filter(|u| system.profiles.contains(u));
+        if let Some(profile) = started_as.or_else(|| user_of(system)) {
             text += &format!("profile={profile}\n");
         }
         text
     }
 }
 
-/// The user folder a program gets: the one named like the DerpOS user who is logged in (a convenience for choosing
-/// the folder, not a login to Windows and no check of rights), else the only one there is; with several and no match
-/// none is guessed.
+/// The user folder a program gets without a choice: the one named like the DerpOS user who is logged in (a
+/// convenience for choosing the folder, not a login to Windows and no check of rights), else the only one there is;
+/// with several and no match none is guessed.
 fn pick_profile<'a>(profiles: &'a [String], user: Option<&str>) -> Option<&'a str> {
     let named = user.and_then(|u| profiles.iter().find(|p| p.eq_ignore_ascii_case(u)));
     named.or(if profiles.len() == 1 { profiles.first() } else { None }).map(String::as_str)

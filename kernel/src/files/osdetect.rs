@@ -80,7 +80,7 @@ fn windows_letters(fs: &mut dyn FileSystem, keys: &[VolumeKey]) -> Vec<(char, St
 
 /// The user folders under `\Users`: not `Public`, `Default`, `All Users`; plain printable ASCII, short, at most 16.
 fn windows_profiles(fs: &mut dyn FileSystem) -> Vec<String> {
-    const SKIP: [&str; 5] = ["Public", "Default", "Default User", "All Users", "Default.migrated"];
+    const SKIP: [&str; 7] = [".", "..", "Public", "Default", "Default User", "All Users", "Default.migrated"];
     let Ok(users) = fs.list("/Users") else { return Vec::new() };
     let clean = |name: &str| {
         name.len() <= 64 && name.bytes().all(|b| (b' '..=b'~').contains(&b) && !b"\\/:*?\"<>|%".contains(&b))

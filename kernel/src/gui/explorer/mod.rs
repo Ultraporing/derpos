@@ -80,6 +80,7 @@ pub struct Browser {
     renaming: Option<(String, String)>, // path being renamed, the new name typed so far
     grabbed: Option<usize>,             // the row the mouse button went down on
     pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
+    pub launch_as: Option<String>,      // the user it was started as ("Run as"), None: the default user
     open_on_release: bool,              // it was already selected: a click without dragging opens it
     menu: Option<context::Menu>,        // the right-click menu
     unlock: Option<unlock::Dialog>,     // the passphrase box of a LUKS volume
@@ -118,6 +119,7 @@ impl Browser {
             renaming: None,
             grabbed: None,
             launch: None,
+            launch_as: None,
             open_on_release: false,
             menu: None,
             unlock: None,

@@ -45,7 +45,7 @@ impl Browser {
             Some(Hit::Os(n)) => {
                 let Some(system) = self.places.systems.get(n) else { return };
                 let (drives, name) = (system.drives.clone(), system.name.clone());
-                files.prefer_system(&name);
+                crate::files::installs::pick_system(&name);
                 self.mount_system(files, &drives);
             }
             Some(Hit::Place(n)) => {

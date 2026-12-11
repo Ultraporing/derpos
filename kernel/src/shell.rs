@@ -338,16 +338,23 @@ fn routed(files: &mut Files, path: &str, f: impl FnOnce(&mut Files, &str) -> pro
 /// Serves the file requests of programs running in the background.
 pub fn serve_background(files: &mut Files) {
     while let Some((id, request)) = process::next_background_request() {
+        files.set_run_as(crate::files::installs::run_as_of(id));
         let response = serve_request(files, request);
+        files.set_run_as(None);
         process::answer_background(id, response);
     }
 }
 
 fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
-    let owned = crate::pipe::words(args); // "double" and 'single' quotes group words
+    let all = crate::pipe::words(args); // "double" and 'single' quotes group words
+    // `run --as <user> <file>`: a Windows program gets that user folder of its installation (files/installs.rs)
+    let (run_as, owned) = match all.first().map(String::as_str) {
+        Some("--as") if all.len() >= 3 => (Some(all[1].clone()), &all[2..]),
+        _ => (None, &all[..]),
+    };
     let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let Some(&path) = words.first() else {
-        println!("usage: run <file> [arguments]");
+        println!("usage: run [--as <user>] <file> [arguments]");
         script::fail();
         return;
     };
@@ -380,11 +387,13 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         }
         return;
     }
+    files.set_run_as(run_as);
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| serve_request(files, request);
         let keys = foreground.then_some(input::console_target());
         process::run(&file, &words, serve, keys)
     });
+    files.set_run_as(None);
     match result {
         Ok(0) => {}
         Ok(code) => println!("exit code {code}"),

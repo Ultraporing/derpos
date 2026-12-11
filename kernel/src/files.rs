@@ -7,7 +7,7 @@ mod drivemap;
 mod fstab;
 mod guard;
 mod held;
-mod installs;
+pub mod installs;
 mod label;
 pub mod names;
 mod osdetect;
@@ -59,7 +59,7 @@ pub struct Files {
     mounted_boot: bool,                      // the mounted volume is the one the system started from
     force: bool,                             // the shell's -f for this one command: boot files may be changed
     held: Vec<held::Held>,                   // mounted volumes besides the current one (held.rs)
-    preferred_system: Option<String>,        // the system the user picked last (explorer): programs run under it
+    run_as: Option<String>,                  // the user the requests being served are for (installs.rs)
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -94,7 +94,7 @@ impl Files {
             mounted_boot: false,
             force: false,
             held: Vec::new(),
-            preferred_system: None,
+            run_as: None,
         };
         files.idents(); // read once here, so that Tab completion has the names without reading a disk
         files
