@@ -286,6 +286,18 @@ pub const GROUPS: &[Group] = &[
         run: g_media,
     },
     Group {
+        name: "osdetect",
+        needs: 0,
+        heavy: false,
+        weight: 15,
+        checks: &[
+            "lsos: a disk without a system reports none",
+            "lsos: Windows is found by its kernel and SYSTEM hive",
+            "lsos: Linux is found and named from os-release",
+        ],
+        run: g_osdetect,
+    },
+    Group {
         name: "usb",
         needs: 0,
         heavy: false,

@@ -17,6 +17,7 @@ impl Files {
                 self.sync_volumes();
                 self.lsblk()
             }
+            "lsos" => self.lsos(),
             "mount" => {
                 self.sync_volumes();
                 self.mount(args)?
