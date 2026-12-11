@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- DOS: SB Pro stereo: with bit 1 of mixer register 0Eh set, the 8-bit SB 2.0/Pro DMA commands play interleaved left/right samples, the time constant counting both sides (#65).
 - DOS: the Sound Blaster mixer's master and voice volumes (SB16 30h-33h, SB Pro 22h/04h) now set the loudness of the card's digital output; until a program touches the mixer it plays at full level as before (#65).
 - DOS: Sound Blaster 16 (#65). DSP 4.05 with the 16-bit and stereo commands (Bxh/Cxh, signed and unsigned, output rate 41h/42h, 16-bit pause/continue/exit auto-init), the second 8237 DMA controller (16-bit channel 5, word addressing; both controllers now live in `vm/dos/dma.rs`), the mixer's IRQ/DMA registers and interrupt status (80h-82h) and the 16-bit acknowledge at 22Fh. BLASTER says `A220 I7 D1 H5 T6`. New regress check: a 16-bit stereo block on DMA 5 (T26.COM, source in `tools/derptool/src/regress/t26.s`).
 - Fixed a rare hang of threaded programs (#73): `futex` wait compared the word and entered the waiter in two steps, outside the lock `futex` wake takes, so a thread that changed the word and woke in between found no waiter and the other one waited for good (all CPUs idle; seen as `run nopie.elf threads` hanging about one time in five after the fork test, and the regress group `stick` timing out). Both now happen under the lock, as in Linux. `derptool drive` prints the reply of `mon:info ...` steps (`info registers -a` showed every CPU halted).
