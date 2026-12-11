@@ -333,15 +333,18 @@ pub fn g_gui_dos(r: &mut R) {
         &["--cpu", "max"],
         &[
             "cmd:mount d0p1",
-            "type:gui",
+            "type:gui trace",
             "wait:2",
             "type:dos T6.COM",
-            "wait:3",
+            // the window is on top (and gets the keys) when this line comes, however busy the host is
+            "expect:gui: program window 1 opened",
+            "wait:1",
             "key:a",
             "wait:2",
             "type:echo after-dos",
             "expect:after-dos",
             "type:dos T9.COM",
+            // T9 stays in the terminal window (text mode with the mouse): no window line to wait for
             "wait:3",
             "move:300,300",
             "move:400,380",

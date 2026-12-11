@@ -208,6 +208,8 @@ impl Desktop<'_> {
             .collect();
         for id in new {
             self.open(App::Native(id));
+            // on top now, so it gets the keys (tests wait for this line instead of a fixed time)
+            trace::line(&alloc::format!("gui: program window {id} opened"));
         }
     }
 
