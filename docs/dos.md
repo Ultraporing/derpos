@@ -43,9 +43,9 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 - PC speaker: PIT channel 2 and port 61h (bits 0 and 1) make a square wave in the host's audio stream (HDA), started
   when a program first switches the speaker on.
 - AdLib (OPL2, ports 388h/389h): registers, the two timers (card detection) and a tone generator in integer arithmetic: nine channels
-  of two operators, four waveforms, envelopes, feedback, FM and additive connection. No vibrato, tremolo, key scaling
-  or rhythm section yet. Sound Blaster is not announced on purpose: a game that finds one waits for its DMA and interrupts
-  (issue #49).
+  of two operators, four waveforms, envelopes, feedback, FM and additive connection, vibrato, tremolo, key scale
+  level and the rhythm section (register BDh: bass drum, snare, tom-tom, cymbal, hi-hat; the noisy instruments are
+  approximated by an operator's envelope on noise). No key scale rate.
 - Sound Blaster 16 (220h, IRQ 7, 8-bit DMA 1, 16-bit DMA 5, announced by BLASTER=A220 I7 D1 H5 T6; DSP 4.05): DSP
   reset, version, time constant or output rate (41h/42h), 8- and 16-bit, mono and stereo, signed and unsigned playback
   by single-cycle and auto-init DMA (the SB 2.0 commands 14h/1Ch/90h/91h and the SB16 commands Bxh/Cxh, pause,

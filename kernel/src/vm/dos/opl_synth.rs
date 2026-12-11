@@ -1,7 +1,9 @@
 //! The tone generator of the OPL2 in integer arithmetic: nine channels of two operators (modulator and carrier),
 //! sine and its three variants, an envelope in steps of 0.1875 dB (attack, decay, sustain, release), feedback and the
-//! two connections (FM and additive). With tremolo, vibrato and key scale level (approximated); no key scale rate or rhythm section,
-//! but the pitch and the instrument character are right, so that game music is recognisable.
+//! two connections (FM and additive). With tremolo, vibrato and key scale level (approximated) and the rhythm section
+//! (register BDh: bass drum, snare, tom-tom, cymbal and hi-hat on channels 6-8, the noisy ones approximated by an
+//! operator's envelope on noise); no key scale rate, but the pitch and the instrument character are right, so that
+//! game music is recognisable.
 
 use alloc::vec::Vec;
 
@@ -38,6 +40,9 @@ pub struct Synth {
     power: [i32; 32],
     ops: [Operator; 18],
     keyed: [bool; 9],
+    /// The rhythm instruments keyed (bits 0-4 of BDh) and the noise generator (a 23-bit LFSR).
+    drums: u8,
+    noise: u32,
     /// Frames since the start: the phase of the tremolo (3.7 Hz) and the vibrato (6.1 Hz).
     lfo: u32,
 }
@@ -67,7 +72,7 @@ impl Synth {
             *slot = (value >> 15) as i32;
             value = (value * 1_050_500_000) >> 30; // 0.97857 in Q30
         }
-        Synth { sine, power, ops: [Operator::default(); 18], keyed: [false; 9], lfo: 0 }
+        Synth { sine, power, ops: [Operator::default(); 18], keyed: [false; 9], drums: 0, noise: 1, lfo: 0 }
     }
 
     fn wave(&self, form: u8, phase: i32) -> i32 {
@@ -117,6 +122,22 @@ impl Synth {
 
     /// A register write (index `reg`) of the OPL2; `regs` already holds the new value.
     pub fn changed(&mut self, regs: &[u8], reg: usize) {
+        if reg == 0xBD {
+            let keys = if regs[0xBD] & 0x20 != 0 { regs[0xBD] & 0x1F } else { 0 };
+            // bit 4 bass drum (both operators of channel 6), 3 snare, 2 tom-tom, 1 cymbal, 0 hi-hat
+            let operators: [&[usize]; 5] = [&[13], &[17], &[14], &[16], &[12, 15]];
+            for (bit, ops) in operators.iter().enumerate() {
+                let (now, was) = (keys >> bit & 1 != 0, self.drums >> bit & 1 != 0);
+                for &op in ops.iter() {
+                    if now && !was {
+                        self.ops[op] = Operator { stage: Stage::Attack, level: SILENT << 16, ..Operator::default() };
+                    } else if !now && was && self.ops[op].stage != Stage::Off {
+                        self.ops[op].stage = Stage::Release;
+                    }
+                }
+            }
+            self.drums = keys;
+        }
         if (0xB0..0xB9).contains(&reg) {
             let channel = reg - 0xB0;
             let on = regs[reg] & 0x20 != 0;
@@ -210,6 +231,24 @@ impl Synth {
         out
     }
 
+    /// One sample of the rhythm section (channels 6-8 in rhythm mode).
+    fn drums(&mut self, regs: &[u8]) -> i32 {
+        // the noise: a 23-bit LFSR with taps 23 and 14, one step per sample
+        let bit = (self.noise ^ self.noise >> 14) & 1;
+        self.noise = (self.noise >> 1 | bit << 22) & 0x7F_FFFF;
+        let noisy = |out: i32, flip: bool| if flip { -out } else { out };
+        let n = self.noise & 1 != 0;
+        // bass drum: channel 6 as a normal two-operator voice, twice as loud
+        let c6 = regs[0xC6];
+        let modulator = self.operator(regs, 12, 0, c6 >> 1 & 7);
+        let bass = if c6 & 1 == 0 { self.operator(regs, 15, modulator, 0) } else { self.operator(regs, 15, 0, 0) };
+        let hihat = self.operator(regs, 13, 0, 0);
+        let tom = self.operator(regs, 14, 0, 0);
+        let snare = self.operator(regs, 16, 0, 0);
+        let cymbal = self.operator(regs, 17, 0, 0);
+        bass * 2 + tom + noisy(hihat, n) + noisy(snare, n && self.noise & 2 != 0) + noisy(cymbal, !n)
+    }
+
     /// Adds `frames` stereo frames (at 48 kHz) of the nine channels to `buffer`.
     pub fn render(&mut self, regs: &[u8], buffer: &mut [i16]) {
         if !self.active() {
@@ -218,7 +257,11 @@ impl Synth {
         for frame in buffer.chunks_exact_mut(2) {
             self.lfo = self.lfo.wrapping_add(1);
             let mut sum = 0i32;
-            for channel in 0..9 {
+            let rhythm = regs[0xBD] & 0x20 != 0;
+            if rhythm {
+                sum += self.drums(regs);
+            }
+            for channel in 0..if rhythm { 6 } else { 9 } {
                 let (m, c) = (channel / 3 * 6 + channel % 3, channel / 3 * 6 + channel % 3 + 3);
                 let c0 = regs[0xC0 + channel];
                 let feedback = c0 >> 1 & 7;
