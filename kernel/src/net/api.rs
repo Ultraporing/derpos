@@ -12,7 +12,8 @@ pub fn init() {
     let mut cards = Vec::new();
     pci::for_each(|f| {
         // 82540EM, 82545EM and 82574L (e1000e, legacy descriptors), and virtio network cards
-        if matches!(f.read(0), 0x100E_8086 | 0x100F_8086 | 0x10D3_8086) || crate::virtio::Net::matches(f) {
+        if matches!(f.read(0), 0x100E_8086 | 0x100F_8086 | 0x10D3_8086 | 0x10C9_8086) || crate::virtio::Net::matches(f)
+        {
             cards.push(f);
         }
     });
@@ -25,7 +26,11 @@ pub fn init() {
                 continue;
             }
             f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
-            let model = if f.read(0) == 0x10D3_8086 { "e1000e" } else { "e1000" };
+            let model = match f.read(0) {
+                0x10D3_8086 => "e1000e",
+                0x10C9_8086 => "igb",
+                _ => "e1000",
+            };
             E1000::start(base, model).map(|nic| {
                 nic.interrupt(f);
                 Nic::Intel(nic)
