@@ -1,6 +1,7 @@
 //! `dos <program.com|.exe> [arguments]`: runs a DOS program in a real mode guest (docs: vm/dos).
 
 use super::dosgfx::Gfx;
+use crate::efi;
 use crate::files::Files;
 use crate::fs::{FileSystem, Kind};
 use crate::input::{KeyEvent, Mods, Source};
@@ -229,8 +230,27 @@ impl Host for Shell<'_> {
     }
 }
 
-pub fn dos(args: &str, files: &mut Files) {
+/// The place of a batch file among the words of `dos`: the first word that is not an option (`-p`, `-a x`, `-d x`).
+fn batch_at(words: &[String]) -> Option<usize> {
+    let mut at = 0;
+    while at < words.len() {
+        match words[at].as_str() {
+            "-p" => at += 1,
+            "-a" | "-d" => at += 2,
+            word => return super::batchrun::is_batch(word).then_some(at),
+        }
+    }
+    None
+}
+
+pub fn dos(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     let mut words = crate::pipe::words(args);
+    // a batch file: its programs run one by one with the options given before it
+    if let Some(at) = batch_at(&words) {
+        let level = super::batchrun::run_batch(&words[at], &words[at + 1..], &words[..at], runtime, files, 0);
+        script::set_status(level);
+        return;
+    }
     // `dos -a <volume> program`: the volume (a floppy image or disk from lsblk) is drive A:, read only
     let mut floppy = None;
     let mut raw = None;
@@ -257,7 +277,7 @@ pub fn dos(args: &str, files: &mut Files) {
         words.drain(..2);
     }
     let Some(program) = words.first() else {
-        println!("usage: dos [-p] [-a <floppy>] [-d <cd>] <program.com|program.exe> [arguments]");
+        println!("usage: dos [-p] [-a <floppy>] [-d <cd>] <program.com|program.exe|file.bat> [arguments]");
         script::fail();
         return;
     };

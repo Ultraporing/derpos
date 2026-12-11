@@ -84,6 +84,8 @@ pub const GROUPS: &[Group] = &[
             "DOS: drive A: gives a program the files of a floppy image",
             "DOS: a FAT12 floppy image without partition table mounts and its file reads",
             "DOS: EXEC starts a program and returns its exit code to the parent",
+            "DOS: a batch file sets variables, takes parameters, runs a program, tests ERRORLEVEL, loops and calls",
+            "DOS: run starts a batch file through the DOS machine",
             "DOS: the rarer INT 21h functions answer (free disk space)",
             "DOS: expanded memory pages are mapped into the window and keep their contents",
             "DOS: text written straight to the screen memory is shown and kept as text",

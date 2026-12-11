@@ -215,7 +215,7 @@ pub fn g_dos(r: &mut R) {
     disk.extend(r.ide_n("iso.img", "i", 3, true));
     disk.extend(sv!["-cpu", "max"]);
     let o = r.boot(
-        disk,
+        disk.clone(),
         steps![
             "virt",
             "mount d0p1",
@@ -330,6 +330,27 @@ pub fn g_dos(r: &mut R) {
         o[34].contains("OK") && o[34].contains("exit code 9"),
     );
     r.check("DOS: a key press reaches a hooked INT 9 as scan code 30", skip || o[6].contains("exit code 30"));
+    // a batch file: variables, the exit code of a program as ERRORLEVEL, a call with parameters, and `run` finds it too
+    let o = r.boot(
+        disk,
+        steps![
+            "virt",
+            "mount d0p1 -w",
+            "write TEST.BAT @echo off\\nset W=batch\\necho hello %W% %1\\nT1.COM\\nif errorlevel 7 echo level-seven\\nif not errorlevel 8 echo not-eight\\nfor %%f in (a b) do echo item %%f\\n",
+            "write -a TEST.BAT call :s x\\ngoto :eof\\n:s\\necho sub %1\\n",
+            "mount d0p1",
+            "dos TEST.BAT first",
+            "run TEST.BAT second"
+        ],
+    );
+    let skip = !o[0].contains("nested paging: yes");
+    r.check(
+        "DOS: a batch file sets variables, takes parameters, runs a program, tests ERRORLEVEL, loops and calls",
+        skip || ["hello batch first", "Hello from DOS", "level-seven", "not-eight", "item a", "item b", "sub x"]
+            .iter()
+            .all(|t| o[5].contains(t)),
+    );
+    r.check("DOS: run starts a batch file through the DOS machine", skip || o[6].contains("hello batch second"));
 }
 
 /// A graphics program on the desktop gets a window and ends with a key typed into it.

@@ -10,6 +10,7 @@ mod acpi;
 mod ahci;
 mod arith;
 mod autostart;
+mod batch;
 mod bench;
 mod bitlocker;
 mod block;

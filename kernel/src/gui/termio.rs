@@ -147,7 +147,8 @@ impl Desktop<'_> {
             terminal = Some(0);
         }
         let Some(n) = terminal else { return };
-        if crate::script::is_script(&path) {
+        let batch = path.to_ascii_lowercase().ends_with(".bat") || path.to_ascii_lowercase().ends_with(".cmd");
+        if crate::script::is_script(&path) || batch {
             // a script runs on the desktop's worker with the explorer's files, its output goes to the terminal;
             // it is run as the line `run "path"`: a quote or `$` in a name from a foreign disk could end the quoted
             // word or be replaced by a variable
