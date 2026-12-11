@@ -3,6 +3,7 @@
 
 use super::Files;
 use super::drivemap::{self, VolumeKey};
+use super::fstab::{self, SpecKey};
 use crate::fs::{FileSystem, Kind};
 use crate::println;
 use alloc::format;
@@ -36,6 +37,8 @@ pub struct System {
     pub letters: Vec<(char, String)>,
     /// Windows: the one user profile folder under `\Users` (none or several: `None`, the program is not guessed for).
     pub profile: Option<String>,
+    /// Linux: the mount points of its `/etc/fstab` and the volume each one is on.
+    pub mounts: Vec<(String, String)>,
 }
 
 fn is_dir(entries: &[crate::fs::DirEntry], name: &str) -> bool {
@@ -47,16 +50,19 @@ fn has_file(entries: &[crate::fs::DirEntry], name: &str) -> bool {
 }
 
 /// Windows: `\Windows\System32\config\SYSTEM` and `ntoskrnl.exe`, both found by listing (never by reading them).
-fn is_windows(fs: &mut dyn FileSystem) -> bool {
+/// The size of `ntoskrnl.exe` if this is a Windows.
+fn windows_kernel(fs: &mut dyn FileSystem) -> Option<u64> {
     let root = fs.list("/").unwrap_or_default();
     if !is_dir(&root, "Windows") {
-        return false;
+        return None;
     }
     let system32 = fs.list("/Windows/System32").unwrap_or_default();
-    if !has_file(&system32, "ntoskrnl.exe") || !is_dir(&system32, "config") {
-        return false;
+    let kernel =
+        system32.iter().find(|e| e.name.eq_ignore_ascii_case("ntoskrnl.exe") && !matches!(e.kind, Kind::Directory))?;
+    if !is_dir(&system32, "config") {
+        return None;
     }
-    has_file(&fs.list("/Windows/System32/config").unwrap_or_default(), "SYSTEM")
+    has_file(&fs.list("/Windows/System32/config").unwrap_or_default(), "SYSTEM").then_some(kernel.size)
 }
 
 /// The drive letters from the installation's own `MountedDevices` (the SYSTEM hive is untrusted input).
@@ -83,6 +89,19 @@ fn windows_profile(fs: &mut dyn FileSystem) -> Option<String> {
     let clean = first.name.len() <= 64
         && first.name.bytes().all(|b| (b' '..=b'~').contains(&b) && !b"\\/:*?\"<>|%".contains(&b));
     (own.next().is_none() && clean).then(|| first.name.clone())
+}
+
+/// The mounts of a Linux from its `/etc/fstab` (bounded, untrusted).
+fn linux_mounts(fs: &mut dyn FileSystem, keys: &[SpecKey]) -> Vec<(String, String)> {
+    let Ok(etc) = fs.list("/etc") else { return Vec::new() };
+    let big = |e: &&crate::fs::DirEntry| {
+        e.name == "fstab" && !matches!(e.kind, Kind::Directory) && e.size <= fstab::FSTAB_MAX as u64
+    };
+    if etc.iter().find(big).is_none() {
+        return Vec::new();
+    }
+    let Ok(text) = fs.read_file("/etc/fstab") else { return Vec::new() };
+    fstab::mounts(&String::from_utf8_lossy(&text[..text.len().min(fstab::FSTAB_MAX)]), keys)
 }
 
 /// Linux: the name from `/etc/os-release` (`PRETTY_NAME`, else `NAME`), plain printable ASCII and short.
@@ -126,10 +145,20 @@ impl Files {
             .zip(&ids)
             .map(|(v, id)| VolumeKey { id: id.clone(), unique: v.unique, start: v.start() })
             .collect();
+        let specs: Vec<SpecKey> = self
+            .idents()
+            .iter()
+            .map(|i| SpecKey {
+                id: i.id.clone(),
+                partuuid: i.guid.clone(),
+                serial: i.serial.clone(),
+                label: i.label.clone(),
+            })
+            .collect();
         let mut found = Vec::new();
         for id in ids {
             let Ok(mut fs) = self.open_read_only(&id) else { continue };
-            if is_windows(fs.as_mut()) {
+            if let Some(kernel) = windows_kernel(fs.as_mut()) {
                 let letters = windows_letters(fs.as_mut(), &keys);
                 // the volume the system lies on first, then the other drives it knows
                 let mut drives = alloc::vec![id];
@@ -139,20 +168,22 @@ impl Files {
                     }
                 }
                 found.push(System {
-                    name: String::from("Windows"),
+                    name: super::winver::windows_name(fs.as_mut(), kernel),
                     family: Family::Windows,
                     drives,
                     letters,
                     profile: windows_profile(fs.as_mut()),
+                    mounts: Vec::new(),
                 });
             } else if let Some(name) = linux_name(fs.as_mut()) {
-                found.push(System {
-                    name,
-                    family: Family::Linux,
-                    drives: alloc::vec![id],
-                    letters: Vec::new(),
-                    profile: None,
-                });
+                let mounts = linux_mounts(fs.as_mut(), &specs);
+                let mut drives = alloc::vec![id];
+                for (_, volume) in &mounts {
+                    if !drives.contains(volume) {
+                        drives.push(volume.clone());
+                    }
+                }
+                found.push(System { name, family: Family::Linux, drives, letters: Vec::new(), profile: None, mounts });
             }
         }
         number_duplicates(&mut found);
@@ -175,7 +206,10 @@ impl Files {
             println!("no other operating system found");
         }
         for s in &systems {
-            if s.letters.is_empty() {
+            if !s.mounts.is_empty() {
+                let shown: Vec<String> = s.mounts.iter().map(|(point, id)| format!("{point}: {id}")).collect();
+                println!("{}  ({}); mounts: {}", s.name, s.drives[0], shown.join(", "));
+            } else if s.letters.is_empty() {
                 println!("{}  ({})", s.name, s.drives.join(", "));
             } else {
                 let shown: Vec<String> = s.letters.iter().map(|(c, id)| format!("{c}: {id}")).collect();

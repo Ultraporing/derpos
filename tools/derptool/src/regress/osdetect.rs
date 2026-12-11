@@ -27,11 +27,13 @@ pub fn g_osdetect(r: &mut R) {
             "mount d0p1 -w",
             "mkdir etc",
             "write etc/os-release PRETTY_NAME=\"Test Linux 1\"\\n",
+            "write etc/fstab LABEL=DERPTEST /data vfat defaults 0 0\\n",
             "mount d0p1",
             "lsos"
         ],
     );
-    r.check("lsos: Linux is found and named from os-release", l[4].contains("Test Linux 1"));
+    r.check("lsos: Linux is found and named from os-release", l[5].contains("Test Linux 1"));
+    r.check("lsos: the mounts of its fstab name the volume by label", l[5].contains("/data: d0p1"));
     // a program names another volume as /@<id>/...: mounted read-only the first time, the current volume stays
     let c = r.new_disk("os3.img");
     let mut extra = r.u();

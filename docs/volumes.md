@@ -15,7 +15,8 @@ get a number (`Windows #2`). A click on a system mounts all of its drives read-o
 others stay mounted in the background); below, the **Drives** list shows every volume, and a drive that is mounted
 says `via <system>`. A drive can belong to several systems. A Windows lists the volume it was found on and the drives of its own `HKLM\SYSTEM\MountedDevices` (`lsos` prints
 `C: d0p2, D: d1p1`, the letters of that installation; another Windows may use other letters for the same
-partitions); Linux `fstab` follows. Detection only reads; every volume is opened read-only.
+partitions); A Linux lists the volumes of its `/etc/fstab` (`PARTUUID=`, `UUID=` and `LABEL=` entries; `lsos` prints `/home: d1p3`).
+The Windows is named by the file version of its `ntoskrnl.exe` (Windows 7, 8, 8.1, 10, 11; 11 by build number 22000). Detection only reads; every volume is opened read-only.
 
 ![File explorer: the detected Windows above the Drives list](screenshots/explorer-os.png)
 
@@ -33,7 +34,8 @@ dropped as before (everything lands on the one volume).
 `%SystemRoot%`/`windir`, `%SystemDrive%`, `%ProgramFiles%`, `%ProgramData%`, `PATH`, and, when `\Users` holds exactly
 one real user folder, `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%` and `%USERNAME%` are answered from that
 installation by `GetEnvironmentVariableW` and `ExpandEnvironmentStringsW`. Not yet: the folder names from the
-installation's registry (`ProfileList`), several user profiles, `\\server\share` paths.
+installation's registry (`ProfileList`), several user profiles, `\\server\share` paths, asking which installation
+when a volume belongs to several (the Windows lying on the volume wins, else the first in `lsos` order).
 
 ## Which name is shown
 

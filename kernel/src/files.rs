@@ -4,6 +4,7 @@ mod alias;
 mod claims;
 mod commands;
 mod drivemap;
+mod fstab;
 mod guard;
 mod held;
 mod installs;
@@ -21,6 +22,7 @@ pub use shared::Shared;
 mod unlock;
 pub use unlock::volumes_generation;
 mod volcmd;
+mod winver;
 mod write;
 
 use crate::block::Result;
@@ -483,5 +485,10 @@ impl Files {
 
 /// Checks of the volume names and of the boot file guard, for `selftest`.
 pub fn selftest() -> bool {
-    guard::selftest() && names::selftest() && drivemap::selftest() && route::selftest()
+    guard::selftest()
+        && names::selftest()
+        && drivemap::selftest()
+        && route::selftest()
+        && winver::selftest()
+        && fstab::selftest()
 }
