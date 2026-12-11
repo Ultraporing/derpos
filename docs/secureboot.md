@@ -62,6 +62,22 @@ GPG signature was not checked), and only Microsoft's UEFI CA in db:
 That shim carries two Microsoft signatures (2011 and 2023 CA). `signtool verify` showed
 only the first. Its header does **not** set `NX_COMPAT`.
 
+## Signed releases
+Since v0.17.0 the release workflow (`.github/workflows/release.yml`) signs the attached
+`BOOTX64.EFI` with the DerpOS db key and adds:
+
+- `derpos.cer`: the certificate (public part) to enroll in MOK or append to db.
+- `DerpOS-secureboot-usb.zip`: a ready USB stick folder for option A: Debian 13's
+  Microsoft-signed shim as `EFI\BOOT\BOOTX64.EFI`, its MokManager `mmx64.efi`, the signed
+  DerpOS as `grubx64.efi` and `derpos.cer`. The two Debian packages are pinned by the
+  SHA-256 from Debian's package index.
+
+The key exists only as secrets of the GitHub environment `release` (branch `master` and
+tags `v*`); the workflow checks that key and certificate belong together, verifies the
+signature with `sbverify` and deletes the key file after use. There is no "Windows shim":
+shim *is* the piece signed by Microsoft (its third-party UEFI CA). The Windows boot manager
+is signed by a different Microsoft CA that only Microsoft's own loaders get.
+
 ## Booting on a real PC
 
 ### Before any of it
