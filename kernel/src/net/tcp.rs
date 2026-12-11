@@ -24,8 +24,13 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
             return Err("too many connections");
         }
         let mac = net.resolve(destination).ok_or("no answer to the address request")?;
-        static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(40000);
-        let local_port = PORT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % 20000 + 40000;
+        // a random local port (RFC 6056) that no open connection uses: a counter lets others guess the next one
+        let local_port = loop {
+            let port = 40000 + u16::from_le_bytes(crate::rng::bytes::<2>()) % 20000;
+            if !net.conns.iter().any(|c| c.local_port == port) {
+                break port;
+            }
+        };
         // a random initial sequence number (RFC 6528): one guessed from the clock lets others inject data
         let start = u32::from_le_bytes(crate::rng::bytes::<4>());
         let id = net.next_socket;
