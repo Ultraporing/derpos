@@ -51,7 +51,7 @@ interpreter, hardcoding 5 works on QEMU. Old fallback ports 0x604 (value 0x2000)
 | EHCI | `-device usb-ehci,id=ehci` (8086:24cd or ich9-usb-ehci1 on q35) | INTx level only (MSI not implemented) |
 | UHCI | `-device piix3-usb-uhci` / ich9-usb-uhci1..6 (q35 companions) | INTx level only; port I/O BAR4 |
 | e1000 (82540EM) | `-nic model=e1000` / `-device e1000,netdev=n0` | INTx level only (no MSI) |
-| e1000e (82574L) | `-device e1000e,netdev=n0` | MSI-X (5 vectors) and MSI and INTx. Default on q35 `-nic` is e1000e? No, default `-nic user` model is e1000 on pc and q35 (verify). |
+| e1000e (82574L) | `-device e1000e,netdev=n0` | MSI-X (5 vectors) and MSI and INTx. DerpOS drives it with legacy descriptors and plain MSI (`pci::msi_interrupt`, no IVAR setup); regress group `net-e1000e`. |
 | rtl8139 | `-device rtl8139` | INTx level only |
 | virtio-vga / virtio-gpu | `-device virtio-gpu-pci` | MSI-X |
 | Intel HDA | `-device intel-hda,id=hda -device hda-duplex` (ich6) or `ich9-intel-hda` on q35 | MSI (1 vector, `msi=auto`), INTx fallback. |

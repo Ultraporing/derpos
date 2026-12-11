@@ -138,6 +138,12 @@ impl Function {
         self.message_interrupt_at(0, name, handler, data)
     }
 
+    /// The same through plain MSI even where the device has MSI-X (whose table would need device-specific routing,
+    /// like the 82574's IVAR register).
+    pub fn msi_interrupt(self, name: &'static str, handler: crate::irq::Handler, data: u64) -> Option<u32> {
+        self.message_at(0, false, name, handler, data)
+    }
+
     /// The same for message `index` of the device; every index above 0 needs an MSI-X table that has it.
     pub fn message_interrupt_at(
         self,
@@ -146,9 +152,20 @@ impl Function {
         handler: crate::irq::Handler,
         data: u64,
     ) -> Option<u32> {
+        self.message_at(index, true, name, handler, data)
+    }
+
+    fn message_at(
+        self,
+        index: u32,
+        allow_msix: bool,
+        name: &'static str,
+        handler: crate::irq::Handler,
+        data: u64,
+    ) -> Option<u32> {
         let destination = crate::cpu::message_destination()?;
         let address = 0xFEE0_0000 | destination << 12;
-        let msix = self.capability(0x11);
+        let msix = self.capability(0x11).filter(|_| allow_msix);
         let msi = self.capability(0x05);
         let table_has = |cap: u32| (self.read(cap) >> 16 & 0x7FF) >= index;
         if index > 0 && !msix.is_some_and(table_has) {

@@ -683,6 +683,18 @@ pub const GROUPS: &[Group] = &[
         run: g_ntp,
     },
     Group {
+        name: "net-e1000e",
+        needs: WEB,
+        heavy: false,
+        weight: 14,
+        checks: &[
+            "e1000e: found, address by DHCP",
+            "e1000e: ping and a 60 KB page over TCP",
+            "e1000e: received frames raise its MSI message",
+        ],
+        run: g_net_e1000e,
+    },
+    Group {
         name: "net-virtio",
         needs: WEB,
         heavy: false,
