@@ -82,6 +82,10 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 - Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
 - Ctrl+C stops the program.
 
+## Batch files
+
+Old DOS games often start through a `.BAT`, and Windows has `.CMD`; both run with `dos file.bat [args]`, `run file.bat` or Run in the explorer. `kernel/src/batch.rs` is the interpreter (it knows no machine), `kernel/src/shellcmd/batchrun.rs` the host: a `.COM` or DOS `.EXE` runs in the DOS machine with the options given to `dos` (`-a`, `-d`, `-p`), a Windows (PE) or DerpOS (ELF) program like `run` does, `CALL x.bat` runs a nested batch file, one started without `CALL` does not return. The exit code of a program is the `ERRORLEVEL`; `CD` changes the shell's folder. Served: `@`, `REM`, `::`, `:label`, `ECHO`, `SET`, `%0`-`%9`, `%*`, `%VAR%`, `%%`, `SHIFT`, `GOTO` (`:EOF`), `CALL :label`, `IF [NOT] ERRORLEVEL n | EXIST f | a==b`, `FOR %%v IN (...) DO`, `PAUSE`, `CLS`, `EXIT [/B] [n]`, `LH`; `PATH`, `PROMPT`, `MODE`, `VER` and the like do nothing, `>nul` is dropped. Reported and skipped: other redirection and pipes. Missing: `&`, `&&`, `||`, parentheses blocks, `SET /A`, `SETLOCAL`, `%~` modifiers. The file is untrusted: at most 256 KiB, 4000 lines, 20000 steps, 64 variables, 8 `CALL :label` levels, 6 nested files. Reference for the semantics: Wikibooks "Windows Batch Scripting" (cmd.exe; DOS's COMMAND.COM is simpler).
+
 ## Not there yet (in this order)
 
 1. Speaker and Sound Blaster, a speed limit ("turbo button").

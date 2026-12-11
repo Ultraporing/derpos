@@ -2,6 +2,7 @@
 //! one dispatcher; it returns false for a command that is not one of these.
 
 mod acronyms;
+mod batchrun;
 mod cal;
 mod date;
 mod display;
@@ -112,7 +113,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "callccp" => acronyms::call_ccp(),
         "callyahu" => acronyms::call_yahu(),
         "ntp" => ntp::ntp(args),
-        "dos" => dos::dos(args, files),
+        "dos" => dos::dos(args, files, runtime),
         "streamtone" => streamtone::streamtone(args),
         "volume" => volume::volume(args),
         "record" => record::record(args, files),

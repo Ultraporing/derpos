@@ -86,9 +86,8 @@ fn runnable(e: &DirEntry) -> bool {
 pub(super) fn script_kind(name: &str) -> Option<&'static str> {
     let name = name.to_ascii_lowercase();
     match name.rsplit_once('.').map_or("", |(_, x)| x) {
-        "exe" | "elf" | "ds" => Some(""),
+        "exe" | "elf" | "ds" | "bat" | "cmd" => Some(""),
         "sh" => Some("shell script"),
-        "bat" => Some("batch file"),
         "ps1" => Some("PowerShell script"),
         _ => None,
     }

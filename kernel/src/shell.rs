@@ -60,6 +60,7 @@ fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("windows programs: drive letters of an installation, environment", process::winapi_selftest()));
+    results.push(("batch files: steps, variables, loops, calls, hostile lines", crate::batch::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
     results.push(("arithmetic: $(( )) operators, precedence, overflow and bad input", crate::arith::selftest()));
     results
@@ -358,6 +359,11 @@ fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         script::fail();
         return;
     };
+    if path.to_ascii_lowercase().ends_with(".bat") || path.to_ascii_lowercase().ends_with(".cmd") {
+        // a batch file runs through the DOS machine (docs/dos.md)
+        shellcmd::run("dos", args, runtime, files);
+        return;
+    }
     if script::is_script(path) {
         // by extension: a DerpScript runs in the shell, anything else is a program
         if words.last() == Some(&"&") {
