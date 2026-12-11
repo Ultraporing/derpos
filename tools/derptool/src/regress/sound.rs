@@ -42,4 +42,14 @@ pub fn g_sound(r: &mut R) {
         m.map(|m| (m.0 - 800.0).abs() < 60.0 && (m.1 - 0.4).abs() < 0.1).unwrap_or(false),
     );
     r.check("missing sound file is reported", o[2].contains("play: "));
+    // a codec with a microphone input: QEMU's "none" backend delivers silence at the real rate
+    let mut extra = sv!["-audiodev", "none,id=snd0", "-device", "intel-hda", "-device", "hda-duplex,audiodev=snd0"];
+    extra.extend(r.u());
+    let o = r.boot(extra, steps!["sound", "mount d0p1 -w", "record rec.wav 1", "record rec.wav 99"]);
+    r.check("sound: duplex codec lists an input", o[0].contains("in:  line-in"));
+    r.check(
+        "record: 1 s from the microphone into a WAV file",
+        o[2].contains("RECORDING") && o[2].contains("recording stopped") && o[2].contains("rec.wav: 48000 frames"),
+    );
+    r.check("bad record arguments are reported", o[3].contains("usage: record"));
 }
