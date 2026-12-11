@@ -118,7 +118,8 @@ jobs:
         run: |
           for nic in e1000e igb; do
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
-            'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
+            'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' \
+            'cmd:irq' 'expect:linux driver: '
           done
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
