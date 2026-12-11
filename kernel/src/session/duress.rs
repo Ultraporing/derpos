@@ -5,7 +5,8 @@
 //! - at once, in memory: the accounts and the duress hashes (zeroed), the session, the backoff, the command history;
 //! - right after, from the shell or the desktop loop (`finish`): all programs end, the mounted volume is let go and
 //!   every unlocked LUKS volume is forgotten (its keys are zeroed as they are dropped), `derpos.users` and
-//!   `derpos.conf` are overwritten in place and removed, the settings go back to their defaults.
+//!   `derpos.conf` are overwritten in place and removed (on DSystem: removed with their freed blocks erased, then
+//!   all free space of DSystem is erased, #70), the settings go back to their defaults.
 //!
 //! No disk is written raw or formatted, no foreign volume is touched. Nothing waits for input during the wipe, so
 //! it cannot be interrupted, and no system call leads here: only the kernel's own prompts call `check`. The check
@@ -27,6 +28,8 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 /// mounted and unlocked volumes, and every one of them must let them go.
 static WIPES: AtomicU32 = AtomicU32::new(0);
 static WIPED: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+/// The files of a wipe could not all be erased (the system volume was mounted on another console, #70).
+static OWED: AtomicBool = AtomicBool::new(false);
 
 pub fn pending() -> bool {
     PENDING.load(Ordering::Acquire)
@@ -99,14 +102,18 @@ pub fn finish(files: &mut Files) -> bool {
     }
     if shared {
         crate::process::end_all_jobs();
-        // the store first: it is what keeps the accounts at the next start
-        persist::scrub(store::FILE_NAME);
-        persist::scrub(crate::settings::store::FILE_NAME);
+    }
+    // first let go of this console's volumes: the system volume cannot be written while it is mounted here
+    files.forget_all();
+    if shared || (mine && OWED.load(Ordering::Acquire)) {
+        // still mounted on another console: that console's shell tries again once it has let go of it
+        OWED.store(!erase_files(), Ordering::Release);
+    }
+    if shared {
         crate::settings::reset();
         crate::shell::forget_history();
         crate::vars::forget_all();
     }
-    files.forget_all();
     // keys typed during the wipe (Ctrl+C and the like) go nowhere
     while crate::input::next_char(crate::input::console_target()).is_some() {}
     while crate::input::next_char(crate::input::Target::DESKTOP).is_some() {}
@@ -114,6 +121,14 @@ pub fn finish(files: &mut Files) -> bool {
     // a script that asked for the credential stops here
     crate::script::fail();
     true
+}
+
+/// The files of the wipe: the store first (it is what keeps the accounts at the next start), then the settings,
+/// then older copies of both in the free space of DSystem (copy-on-write), to the end. True if all of it was done.
+fn erase_files() -> bool {
+    let users = persist::scrub(store::FILE_NAME);
+    let conf = persist::scrub(crate::settings::store::FILE_NAME);
+    persist::scrub_free_space() && users && conf
 }
 
 /// A console that starts now has nothing of an earlier wipe to let go.

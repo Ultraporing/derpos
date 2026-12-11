@@ -24,6 +24,7 @@ mod load;
 mod mount;
 mod names;
 mod objects;
+mod scrub;
 mod tree;
 mod txn;
 
@@ -100,6 +101,8 @@ struct DerpFs {
     volume: Volume,
     writable: bool,
     failed: bool,
+    /// The running transaction wrote or removed a sensitive file: it erases what it frees (scrub.rs).
+    secure: bool,
     total: u64,
     fixed: u64,
     generation: u64,

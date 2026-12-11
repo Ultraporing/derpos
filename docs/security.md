@@ -153,9 +153,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
     anyone with a session test guesses against the duress credentials without the wipe; the real password simply
     wins (that duress credential then no longer works at that account's prompts).
   - *Where it works*: every prompt that checks a credential: `login` at the text console, the desktop's login
-    screen, `passwd` (current password), `duress set`/`duress off` (account password) and `unlock` (LUKS
+    screen, `passwd` (current password), `duress set`/`duress off` (account password) and `unlock` (LUKS or BitLocker
     passphrase). The real credential is always checked first; only if it fails is the duress check made, so the
-    real one wins if they were ever equal. Not a verification prompt and therefore not covered: `user add`.
+    real one wins if they were ever equal. Not a verification prompt and therefore not covered: `user add`, and
+    `unlock` of a suspended BitLocker volume (its clear key opens it whatever is typed, so nothing is checked).
   - *Timing*: after a failed real check exactly one more hash is done, against the duress hashes if they are set,
     a throw-away hash of the same cost if not. A wrong credential takes the same time, gets the same answer and the
     same backoff whether duress is set or not. During the backoff nothing is checked, duress included. `passwd`
@@ -163,27 +164,40 @@ Out of scope for now: physical attacks, side channels between processes on one C
   - *The wipe*, without a reboot, reading no input, so Ctrl+C or other keys cannot stop it (keys typed meanwhile
     are thrown away): in memory at once the account hashes and duress hashes are zeroed and dropped, the session
     ends, the backoff and the command history are cleared, all programs are ended; then the mounted volume is
-    let go and every unlocked LUKS volume forgotten (its AES-XTS key schedules are zeroed when dropped);
+    let go and every unlocked LUKS or BitLocker volume forgotten (its AES key schedules are zeroed when dropped);
     `derpos.users` and `derpos.conf` on the boot volume are overwritten with zeros in place and removed (on the
-    DerpFS system volume DSystem, #62, they are only removed: DerpFS is copy-on-write and has no in-place write,
-    so older copies of both files stay in freed blocks until new writes reuse them; a gap to close with a scrub of
-    freed blocks); the settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
+    DerpFS system volume DSystem, #62, copy-on-write without in-place writes, they are removed with the blocks
+    they freed erased, and then all free space of DSystem is overwritten with zeros, #70: older copies of both
+    files, and anything else earlier writes left in freed blocks, are gone; a copy on the ESP that DSystem made
+    unused is overwritten and removed as well; the console of the wipe lets go of its mounted volumes first, and
+    if DSystem is still mounted on another console, that console's shell does the erase once it has let go); the
+    settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
     its windows. The answer at the prompt is the one for "there is no account" (at `unlock`: "wrong
     passphrase"); the system then looks like one on which no account was ever made (open, like a fresh start).
   - *Never touched*: no disk is written raw or formatted, no volume other than DerpOS's own boot volume is
-    written, and there only `derpos.users` and `derpos.conf`. User files, foreign volumes and the encrypted
+    written, and there only `derpos.users`, `derpos.conf` and (on DSystem) the free space. User files, foreign volumes and the encrypted
     volumes themselves stay as they are (locked again, they still need their passphrase).
   - *Not reachable by programs*: no system call leads to it; only the kernel's own prompts call the check.
   - *Limits, honestly*: an observer who reads the stick sees a `duress=` line (that duress is set, not the
-    credentials). Overwriting in place is no guarantee on flash media (wear levelling may keep old blocks), and
-    copies written by DerpOS versions before 0.18 (which wrote `derpos.users` anew each time) or by `settings save`
-    (which writes `derpos.conf` anew) may remain in free clusters. If the boot volume cannot be written the wipe
+    credentials). Overwriting is no guarantee on flash media (USB sticks, SSDs): wear levelling writes a block
+    to a new place and may keep the old one where no command of the host reaches it, and DerpOS does not send
+    TRIM/discard yet (it would only ask the drive to forget, not prove it). On the FAT boot partition of the old
+    layout, copies written by DerpOS versions before 0.18 (which wrote `derpos.users` anew each time) or by
+    `settings save` before 0.18 (which wrote `derpos.conf` anew; it now writes in place) may remain in free
+    clusters: FAT free space is not scrubbed. If the boot volume cannot be written the wipe
     clears the memory only and the accounts are back at the next start. Whoever has an account password can switch
     duress off (`duress off`) or see that it is on (`duress`). The duress credentials are system wide:
     any logged in account can set them. After the wipe the system is open (no account), which gives the same
     access as booting any other system from a stick: unencrypted foreign disks are readable, so data that must
     stay secret belongs on encrypted volumes. Power can still be cut during the wipe; of the files, `derpos.users`
     is wiped first.
+- **Secure delete on DerpFS** (#70, [derpfs.md](derpfs.md#secure-delete)): DerpFS is copy-on-write, so a rewritten
+  or removed file leaves its old bytes in the blocks it freed. `derpos.users`, `derpos.conf` and the paths of the
+  setting `Storage.SecureDelete` (up to 8, files or folders, on every DerpFS volume) are sensitive: they are never
+  stored inside tree nodes, and every write or remove of one erases the blocks it freed (old data and old tree
+  nodes) with zeros after the commit, flushed before the command returns. `scrub <volume>` erases all free space
+  of a DerpFS volume that is not mounted; the duress wipe does it for DSystem. Other files are not erased unless
+  scrubbed. The flash limit above applies.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
@@ -312,6 +326,86 @@ The header is treated as hostile (`kernel/src/luks/`):
   compression has no vector version yet.
 - Tests: the regress group `luks2` opens containers made by the real `cryptsetup` 2.8.8 (`tools/fixtures`, the
   commands are in `tools/derptool/src/regress/luks2.rs`) and variants of them with damaged or hostile headers.
+
+## Encrypted volumes (BitLocker)
+
+`unlock d0p1` also opens BitLocker volumes of Windows 7 and later, including BitLocker To Go (FAT on USB sticks),
+with the user password or the 48-digit recovery password (`123456-...`, typed with the dashes); the explorer's
+Unlock box takes the same. A suspended volume (BitLocker "clear key") opens with any input, as Windows opens it
+without asking; that input is then never checked, so a duress credential typed there does not wipe. `lsblk` then shows `unlocked BitLocker`, `unlock` prints the method, the protector that opened it
+and the serial of the file system inside. Code: `kernel/src/bitlocker/` (metadata `meta.rs`, keys `keys.rs`, sector
+ciphers `sector.rs`, startup key files `bek.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
+
+A volume with a startup key protector opens with its startup key file: `unlock d0p1 --key <path>` reads the
+`.BEK` file (Windows names it `<protector GUID>.BEK`) from the mounted volume, e.g. a USB stick mounted with
+`mount d1p1` and `unlock d0p1 --key 4381F759-C4F8-4DE0-BB61-FC33A831BDA5.BEK`. In the explorer's Unlock box (and at
+the shell's passphrase prompt) the path of the file is typed instead of a password: text that ends in `.BEK` and
+names an existing file is read as the key file, anything else is a password (no file picker yet).
+
+- The file is hostile input like the disk: at most 4096 bytes are read (real files are 156 to 180 bytes), its
+  header must give its exact length, version 1 and header size 48; exactly one entry "startup key / external key"
+  whose size fits the file, the same protector GUID in the header and in the entry, and inside it only the known
+  entries (the text "ExternalKey", the volume GUID of Windows 11 files, one 32-byte key), each size checked by the
+  same entry parser as the metadata. A volume GUID that is not the volume's refuses the file ("belongs to another
+  BitLocker volume"), as does a protector GUID that the volume does not have.
+- The 32-byte external key opens the protector's master key with AES-CCM (a damaged key fails the tag); then the
+  validation hash and the volume key as for a password. The file's bytes are overwritten after the try, the key
+  is wiped when dropped. A protector of TPM and startup key together is refused: the TPM half is missing.
+- The startup key file is a key on a stick: whoever copies the file opens the volume, like a written-down recovery
+  password. A typed `.BEK` path is checked as a duress credential like any refused text.
+
+- Format sources: libbde's "BitLocker Drive Encryption (BDE) format" documentation (Joachim Metz) and cryptsetup's
+  BITLK code (`lib/bitlk/bitlk.c`, read for the format, nothing copied); the Elephant diffuser after Niels
+  Ferguson's paper "AES-CBC + Elephant diffuser" (2006) with the same rotations and order as Linux dm-crypt.
+- Keys: the password as UTF-16LE is hashed twice with SHA-256; a recovery password is 8 groups of 6 digits, each a
+  multiple of 11 below 11 * 65536, giving 16 bytes that are hashed once. Then 2^20 rounds of SHA-256 over (last
+  hash, initial hash, salt, counter) give the key that opens the volume master key (AES-CCM, 12-byte nonce, 16-byte
+  tag); the master key opens the full volume encryption key. The rounds run with SHA-NI when the CPU has it (in
+  regions of 256 rounds with the vector state saved, `hw::sha256::stretch`). Every intermediate (UTF-16 text,
+  hashes, stretched key, master key, the CCM output) is overwritten when dropped; a wrong tag zeroes the output.
+- Ciphers: AES-XTS 128/256 (Windows 10 and later; tweak = byte offset / sector size, also for 4096-byte sectors),
+  AES-CBC 128/256 (Windows 8; IV = AES of the byte offset) and AES-CBC 128/256 with the Elephant diffuser (Windows
+  Vista/7 default). All through AES-NI when present; CBC decryption decrypts a whole sector at once, CBC encryption
+  is one block after the other (slower, only for writing).
+- Layout of the decrypted view: the first bytes (the file system's boot sectors, which BitLocker moved and keeps
+  encrypted elsewhere) are read from their new place; the three 64 KiB metadata areas and the moved copy read as
+  zeros and refuse writes; everything else is decrypted where it is. The volume's first sector (the BitLocker
+  header) and the metadata are never written.
+- Hostile metadata: the three copies are tried in order; a copy counts only with signature, version 2, a size that
+  fits in its 64 KiB area, its own offset in the right slot and a matching CRC32. Every entry size is checked
+  against its parent and must be at least the entry header (dislocker CVE-2026-107634 and CVE-2026-107635 were
+  sizes that were trusted or underflowed); wrapped keys are bounded, at most 32 key protectors. The metadata areas
+  and the moved boot sectors must lie inside the volume, aligned to the sector size and apart from each other.
+- Authenticity: the CRC32 only finds damage. After the master key is open, the validation block (an AES-CCM wrapped
+  SHA-256 that only the master key opens) must match the SHA-256 of the metadata copy in use, before the volume key
+  is opened; a copy changed with valid CRCs is refused ("the metadata was changed").
+- Refused with a message: TPM and TPM+PIN protectors (the key is sealed in the TPM of the computer that encrypted
+  the volume, DerpOS cannot ask it: use the recovery password), TPM together with a startup key (same reason),
+  smart cards (use the recovery password), Windows Vista volumes, volumes that are still being encrypted or decrypted or were paused
+  in between, unknown encryption methods. There is no extra backoff for wrong passwords, as with LUKS: each try costs
+  the 2^20 SHA-256 rounds, and the disk can be attacked offline anyway.
+- Writing: whole encryption sectors through the same ciphers; a write into a metadata area is refused before
+  anything is written. A file system made by DerpOS inside the view does not know the metadata areas (Windows'
+  NTFS keeps them in use); a write that would land there fails instead of destroying the metadata.
+- Tests: the regress group `bitlocker` uses cryptsetup's test images, made by Windows (`tools/fixtures/bitlocker`,
+  stored sparse): every cipher, password and recovery password, 4096-byte sectors, To Go, a suspended volume; the
+  serial of the file system inside must be the one Windows wrote. Plus a damaged first copy (falls back), all three
+  damaged, metadata changed with valid CRCs, all protectors turned into TPM ones, a smart card volume, a volume
+  that is not fully encrypted, a Vista boot code and a volume in conversion. Two of the images also hold a small
+  FAT12 that Linux wrote through dm-crypt (XTS-128 and Elephant-256, commands in `regress/bitlocker.rs`), so the
+  data sectors are checked against another implementation: DerpOS unlocks it with the recovery password, mounts it
+  and reads Linux's file (DerpOS writes no FAT12, so the write test makes a DerpFS in two other images, XTS and
+  Elephant, writes a file and reads it back after `lock` and an unlock with the recovery password; the metadata
+  bytes and the BitLocker header are compared before and after, and the written text must not be on the disk in
+  plain form). Writes into a FAT32 were cross-checked by Linux once (below). Startup keys
+  (`regress/bitlocker_bek.rs`): cryptsetup's two startup key images (Windows 10 and Windows 11 files) open with
+  their `.BEK` files from a FAT32 disk, by `--key` and typed at the prompt; refused are the other volume's file, a
+  cut file, one with a flipped key byte, an oversized and a missing one, and the protector turned into TPM and
+  startup key. The kernel `selftest` cuts a made-up file at every length and flips every byte of it.
+  Checked once against Linux (Alpine VM, cryptsetup 2.8.8, dosfstools 4.2, mtools): on an XTS-128 and an
+  Elephant-256 volume, cryptsetup `bitlkOpen` made FAT32 with a file; DerpOS read it, wrote a file and a folder with
+  a file (`unlock d0p1 -w`); cryptsetup opened the volumes again (also with the recovery password), `fsck.vfat -n`
+  found no errors (only the unset FSInfo free count, as with LUKS) and Linux read all files.
 
 ## USB devices (hostile input)
 

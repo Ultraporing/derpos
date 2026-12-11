@@ -93,6 +93,7 @@ pub const COMMANDS: &[&str] = &[
     "rm",
     "run",
     "schedbench",
+    "scrub",
     "secureboot",
     "security",
     "selftest",
@@ -234,7 +235,7 @@ pub fn arguments(files: &Files, command: &str, before: &[String], part: &str) ->
     let first = before.first().map(String::as_str).unwrap_or("");
     let mut found = Found::new(true);
     match command {
-        "mount" | "umount" | "unlock" | "lock" | "eject" | "mkfs" | "fsck" if !part.starts_with('-') => {
+        "mount" | "umount" | "unlock" | "lock" | "eject" | "mkfs" | "fsck" | "scrub" if !part.starts_with('-') => {
             volumes(files, &mut found, part)
         }
         "bench" if index == 0 => {

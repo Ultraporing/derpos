@@ -34,8 +34,8 @@ impl Volume {
             self.read(n, &mut buffer).ok().map(|()| buffer)
         };
         let first = sector(0)?;
-        if &first[3..11] == b"-FVE-FS-" {
-            return Some("BitLocker (encrypted Windows volume, cannot be unlocked)");
+        if crate::bitlocker::is_bitlocker(&first) {
+            return Some("BitLocker (encrypted Windows volume: unlock)");
         }
         if &first[3..7] == b"ReFS" {
             return Some("ReFS (Windows, not supported)");

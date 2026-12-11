@@ -98,5 +98,9 @@ impl FileSystem for DerpFs {
     fn remove(&mut self, path: &str) -> Result<()> {
         self.transaction(|fs| fs.do_remove(path))
     }
+
+    fn scrub_free(&mut self, from: u64, max: u64) -> Result<(u64, u64)> {
+        DerpFs::scrub_free(self, from, max)
+    }
     // sync: nothing to do, every operation is committed and flushed on return.
 }

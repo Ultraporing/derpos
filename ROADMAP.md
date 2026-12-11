@@ -31,8 +31,8 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | exFAT | read/write, checked with Linux and Windows |
 | ext4 | read/write (no journaling), checked with `e2fsck` (also many block groups, full disk, no free inodes, hard links; bigalloc is refused) |
 | NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow (index blocks are split, the index allocation is created or extended). CI checks the result with chkdsk and a B+tree checker. Next: delete in grown directories, MFT growth, journal |
-| APFS, ReFS, BitLocker, LUKS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files, btrfs for small inline files; new files, big files and snapshots on btrfs are next) |
-| Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4, AES-XTS, BLAKE2b, Argon2; LUKS1 and LUKS2 read and write, unlock from the shell or the explorer (BitLocker open) |
+| APFS, ReFS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files, btrfs for small inline files; new files, big files and snapshots on btrfs are next) |
+| Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4, AES-XTS, BLAKE2b, Argon2; AES-CCM; LUKS1, LUKS2 and BitLocker (XTS, CBC, Elephant; password, recovery password, startup key file, clear key) read and write, unlock from the shell or the explorer |
 | Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; Settings app in the desktop done (API in `docs/settings-api.md`); open: automatic time at boot, a time server list and background sync in the settings API, localized day and month names |
 | DerpScript | done: `.ds` files, variables, if/else, repeat, exit codes, step limit (`docs/derpscript.md`); open: arithmetic, functions |
 
@@ -83,11 +83,11 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 |---|---|---|
 | 0.16 | DOS games and old media | released as v0.16.0: #31 DOS programs and games, #46 floppy and CD-ROM drives, #30 Doom, #48 audio streaming, #49 DOS sound (speaker, OPL2, Sound Blaster), #50 DPMI host |
 | 0.17 | Speed, input and graphics | released as v0.17.0: #40 scheduler, #51 top, #25 event device, #37 graphics, #36 I/O stack |
-| 0.18 | Security and encryption | #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password, #70 scrub freed DerpFS blocks for the duress wipe |
-| 0.19 | Real hardware and drivers | #8, #9, #10 USB (hubs, hot unplug, key repeat settings in v0.22.0), #11 network cards, #12 sound, #39 Linux drivers, #66 real GPUs, #67 async block layer |
+| 0.18 | Security and encryption | released as v0.18.0: #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password, #70 scrub freed DerpFS blocks for the duress wipe |
+| 0.19 | Real hardware and drivers | #8, #9, #10 USB (hubs, hot unplug, key repeat settings done), #11 network cards, #12 sound, #39 Linux drivers, #66 real GPUs, #67 async block layer |
 | 0.20 | Programs and 32-bit compatibility | #65 DOS follow-ups, #33 32-bit, #14, #15, #16, #17, #18, #34, #43 scripting, #68 gui-dos flaky regress |
 | 0.21 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
-| 0.22 | Desktop and settings | released as v0.22.0: #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #29, #24, #23, #22 |
+| 0.22 | Desktop and settings | done, released after 0.18–0.21: #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #29, #24, #23, #22 |
 | 0.23 | Filesystems | #35, #21, #20, #19, #71 installer migration to DSystem |
 | 0.24 | Desktop follow-ups | #69 leftovers of the 0.22 desktop issues |
 | 1.0 | Remote and platforms | #47 headless server and viewers, #13 ARM64 |

@@ -65,6 +65,7 @@ pub(super) fn open(volume: &Volume, writable: bool) -> Result<Option<Box<DerpFs>
         volume: volume.clone(),
         writable: false,
         failed: false,
+        secure: false,
         total,
         fixed,
         generation: rd64(sb, 16),

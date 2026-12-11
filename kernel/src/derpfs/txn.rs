@@ -112,7 +112,8 @@ impl DerpFs {
         let mut retried = false;
         loop {
             self.begin()?;
-            let Err(error) = body(self).and_then(|()| self.commit()) else { return Ok(()) };
+            self.secure = false;
+            let Err(error) = body(self).and_then(|()| self.commit_txn()) else { return Ok(()) };
             if self.failed {
                 return Err(error);
             }

@@ -45,6 +45,13 @@ store and checks: signed image boots; `reboot` and `shutdown` work; unsigned, ta
 wrongly signed images are refused with `Access Denied`; the image still boots in setup
 mode and on firmware without Secure Boot.
 
+To try a release's shim stick by hand like on a PC with factory keys, enroll Microsoft's UEFI
+CA 2011 (from Microsoft, `go.microsoft.com/fwlink/p/?linkid=321194`) as db with throwaway PK
+and KEK, and boot the unpacked `DerpOS-secureboot-usb.zip` as a `fat:` drive with
+`edk2-x86_64-secure-code.fd`:
+
+    derptool varstore enroll F:\qemu\share\edk2-i386-vars.fd vars.fd PK.pem KEK.pem MicCorUEFCA2011.crt
+
 ### shim and MOK (tested by hand, not part of the script)
 With Debian 13's `shim-signed` 1.51~1+deb13u1 (shim 16.1-2~deb13u1) and its MokManager,
 package hashes checked against Debian's package index (fetched over HTTPS; the index's
@@ -61,6 +68,25 @@ GPG signature was not checked), and only Microsoft's UEFI CA in db:
 
 That shim carries two Microsoft signatures (2011 and 2023 CA). `signtool verify` showed
 only the first. Its header does **not** set `NX_COMPAT`.
+
+## Signed releases
+Since v0.17.0 the release workflow (`.github/workflows/release.yml`) adds two files. The
+attached `BOOTX64.EFI` stays unsigned: Microsoft Defender's machine-learning detection
+flagged the self-signed one (`Trojan:Win32/Wacatac.C!ml`, a false positive; the unsigned file
+was clean), and a false-positive report would hold for one file only.
+
+- `derpos.cer`: the certificate (public part) to enroll in MOK or append to db.
+- `DerpOS-secureboot-usb.zip`: a ready USB stick folder for option A (no boot entry needed,
+  the firmware starts `EFI\BOOT\BOOTX64.EFI` of a removable disk by itself): Debian 13's
+  Microsoft-signed shim as `EFI\BOOT\BOOTX64.EFI`, its MokManager `mmx64.efi`, the signed
+  DerpOS as `grubx64.efi` and `derpos.cer`. The two Debian packages are pinned by the
+  SHA-256 from Debian's package index.
+
+The key exists only as secrets of the GitHub environment `release` (branch `master` and
+tags `v*`); the workflow checks that key and certificate belong together, verifies the
+signature with `sbverify` and deletes the key file after use. There is no "Windows shim":
+shim *is* the piece signed by Microsoft (its third-party UEFI CA). The Windows boot manager
+is signed by a different Microsoft CA that only Microsoft's own loaders get.
 
 ## Booting on a real PC
 

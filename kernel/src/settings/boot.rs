@@ -84,7 +84,7 @@ pub fn esp_has_settings() -> bool {
 }
 
 /// The EFI system partition the kernel was started from (the old layout, and the fallback).
-fn esp_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
+pub(crate) fn esp_volume(writable: bool) -> Result<(Box<dyn FileSystem>, &'static str), &'static str> {
     let volumes = part::scan();
     if let Some(boot) = *crate::efi::BOOT_PART.lock() {
         let Some(volume) = volumes.iter().find(|v| is_boot_partition(v, &boot)) else {
@@ -176,7 +176,8 @@ pub fn save_boot_volume() -> Result<&'static str, &'static str> {
         Some(old) => store::merge_text(&String::from_utf8_lossy(&old), &now),
         None => store::to_text(&now),
     };
-    fs.write_file(&path, text.as_bytes())?;
+    // in place on FAT: a new cluster chain would leave the old settings in the freed clusters (#70)
+    crate::session::persist::write_in_place(fs.as_mut(), &path, text.as_bytes())?;
     fs.sync()?;
     super::mark_saved_all();
     Ok(how)

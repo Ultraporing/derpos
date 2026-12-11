@@ -148,7 +148,7 @@ each: `key[16]`, `u64 child block`, `u64 child generation`.
 |---|---|---|
 | 1 INODE | (oid, 1, 0) | `u16 kind` (1 = file, 2 = dir), `u16 flags` = 0, `u32 nlink` = 1, `u64 size`, `u64 parent oid`, `u64 ctime_ns`, `u64 mtime_ns`, `u64 generation` (48 bytes) |
 | 2 DIRENT | (dir oid, 2, h + p) | `u64 child oid`, `u8 kind`, `u8 name length n` (1–255), `name[n]` |
-| 3 INLINE | (oid, 3, 0) | the file's bytes. Used when size ≤ 1024; the length equals the inode size |
+| 3 INLINE | (oid, 3, 0) | the file's bytes. Only when size ≤ 1024 (a file that size may also use an extent instead: sensitive files always do); the length equals the inode size |
 | 4 EXTENT | (oid, 4, file byte offset, a multiple of 4096) | `u64 first block`, `u32 block count` (1–256), `u32 CRC32C of all count·4096 bytes on disk` |
 
 - **Dirent hash.** h = FNV-1a-64(name) & 0x00FFFFFFFFFFFFF8, and the probe p is
@@ -174,6 +174,28 @@ the parents give, every extent (length, block count), no block referenced twice,
 the bitmap of the newest superblock. Blocks set in the bitmap that nothing references are counted as leaked; they
 waste space but cannot hurt. Data checksums are not read (that is done on every read). The walk is bounded (tree
 height 8, at most 2^26 nodes). `derptool mkderpfs check` is the host-side checker.
+
+## Secure delete
+
+Copy-on-write means that a rewrite or a remove leaves the old bytes in the blocks it frees until a later write
+reuses them. For sensitive files that is not acceptable (#70, `kernel/src/derpfs/scrub.rs`):
+
+- **Sensitive** are `/derpos.users` and `/derpos.conf` in the root of every DerpFS volume, and the paths of the
+  setting `Storage.SecureDelete` (up to 8 absolute paths; a folder covers everything below it). DerpOS stores no
+  key material of its own on disk (LUKS keys live in memory only), so there is nothing else to list.
+- A sensitive file is always stored in an extent, never INLINE: inline, its bytes would sit in a leaf that a write
+  of any other file in the same leaf copies and frees, out of reach of the file's own transactions.
+- A transaction that writes or removes a sensitive file erases every block it freed (the old extents and the old
+  tree nodes with the name and the extent pointers) with zeros. This happens **after** the commit, never before:
+  until the new superblock is on the medium, the newest superblock still describes the old state, and erasing it
+  first would turn a power cut into a damaged volume. The order is: commit g+1; commit g+2 without changes into
+  the other slot, so neither superblock refers to the freed blocks any more; write the zeros; flush; return. The
+  freed blocks cannot be allocated in between: they stay set in the older slot's bitmap area until g+2.
+- `scrub <volume>` in the shell (the volume must not be mounted) erases all free space: one commit without changes
+  first (so the blocks the last transaction freed count as free in both areas), then every block that is free in
+  the working bitmap and both areas is overwritten in runs of up to 64 blocks, in steps of 32768 blocks with a
+  flush and a progress line each. The duress wipe ([security.md](security.md)) does the same for DSystem.
+- Flash media may keep old copies anyway (wear levelling); DerpOS does not send TRIM/discard.
 
 ## Limits of this implementation
 

@@ -10,6 +10,7 @@ pub mod names;
 mod places;
 pub use places::Place;
 mod range;
+mod scrubcmd;
 mod shared;
 pub use shared::Shared;
 mod unlock;
@@ -133,7 +134,7 @@ impl Files {
         self.blocks = now;
         let old = core::mem::take(&mut self.volumes);
         self.volumes = part::scan();
-        for kept in old.into_iter().filter(|v| v.kind == "unlocked LUKS") {
+        for kept in old.into_iter().filter(|v| unlock::is_unlocked(v.kind)) {
             if let Some(v) = self.volumes.iter_mut().find(|v| v.disk == kept.disk && v.number == kept.number) {
                 *v = kept;
             }
