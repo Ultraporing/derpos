@@ -10,6 +10,7 @@ mod acpi;
 mod ahci;
 mod autostart;
 mod bench;
+mod bitlocker;
 mod block;
 mod btrfs;
 mod cache;
@@ -201,7 +202,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     display::init();
 
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.17 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.18 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!(
         "Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.",

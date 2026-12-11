@@ -243,10 +243,12 @@ impl Files {
                     kind: v.kind,
                     fs: found.0,
                     refusal: found.1,
-                    encrypted: if v.kind == super::unlock::UNLOCKED {
+                    encrypted: if super::unlock::is_unlocked(v.kind) {
                         Some(true)
                     } else {
-                        identified.is_some_and(|what| what.starts_with("LUKS")).then_some(false)
+                        identified
+                            .is_some_and(|what| what.starts_with("LUKS") || what.starts_with("BitLocker"))
+                            .then_some(false)
                     },
                 }
             })

@@ -29,6 +29,40 @@ pub fn compress_blocks(state: &mut [u32; 8], blocks: &[[u8; BLOCK]]) {
     }
 }
 
+/// Key stretching: `rounds` times the SHA-256 of the padded `blocks` (from the initial state each time), and `next`
+/// turns each digest into the blocks of the next round. With the SHA extensions in regions of `REGION` rounds
+/// (interrupts are off for one region), otherwise in software. `next` must not use vector registers (compiled
+/// kernel code never does).
+pub fn stretch<const N: usize>(
+    blocks: &mut [[u8; BLOCK]; N],
+    rounds: u64,
+    mut next: impl FnMut(&mut [[u8; BLOCK]; N], [u32; 8]),
+) {
+    const REGION: u64 = 256;
+    let initial = crate::crypto::sha256::H;
+    let mut done = 0;
+    while done < rounds {
+        let n = (rounds - done).min(REGION);
+        if super::sha() {
+            // SAFETY: `super::sha()` checked SHA, SSSE3 and SSE4.1; the guard saves the vector registers.
+            simd::with_simd(|| {
+                for _ in 0..n {
+                    let mut state = initial;
+                    unsafe { compress_ni(&mut state, blocks) };
+                    next(blocks, state);
+                }
+            });
+        } else {
+            for _ in 0..n {
+                let mut state = initial;
+                blocks.iter().for_each(|b| compress_soft(&mut state, b));
+                next(blocks, state);
+            }
+        }
+        done += n;
+    }
+}
+
 /// Safe-slice wrapper around the routine.
 ///
 /// # Safety
