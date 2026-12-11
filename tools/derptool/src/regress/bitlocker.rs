@@ -6,6 +6,17 @@
 //! https://gitlab.com/cryptsetup/cryptsetup, GPL-2.0-or-later, made with Windows 10 by the cryptsetup authors; see
 //! NOTICE), stored as their non-zero sectors (`derptool sparse`): the boot sectors and the metadata, the file
 //! systems' contents were not kept. Passwords, recovery passwords and serials are from the images.conf there.
+//!
+//! `*-linux-fat.sparse` are two of them (aes-xts-128, aes-cbc-elephant-256) with a small FAT12 written through Linux
+//! dm-crypt, so that the data sectors are checked against another implementation too. Made once in the Alpine VM
+//! (`derptool linuxvm --disk <image with MBR> --pkg cryptsetup,dosfstools,mtools`, cryptsetup 2.8.8):
+//!
+//!     echo -n anaconda | cryptsetup bitlkOpen /dev/sda1 bl --key-file -
+//!     mkfs.vfat -n LINUXFAT /dev/mapper/bl 4096          (4 MiB, below every metadata area and the moved boot sectors)
+//!     echo "Hello from Linux in BitLocker" > /tmp/l.txt && mcopy -i /dev/mapper/bl /tmp/l.txt ::linux.txt
+//!     cryptsetup close bl
+//!
+//! then the partition cut out of the image (`dd bs=1M skip=1`) and `derptool sparse`.
 
 use super::luks2::{disk, fixture};
 use super::*;
@@ -27,6 +38,7 @@ const TOGO: (&str, &str, &str) =
     ("togo-aes-xts-128", "243067-548680-059818-148852-287771-550088-628265-631653", "fat-162dc4fe");
 const SMART_CARD_RECOVERY: &str = "538329-080597-399190-348700-323345-161062-279807-230978";
 const TEXT: &str = "Written into BitLocker by DerpOS";
+const LINUX_TEXT: &str = "Hello from Linux in BitLocker";
 
 fn volume(name: &str) -> Vec<u8> {
     let packed = fixture(&format!("bitlocker/{name}.sparse"));
@@ -172,6 +184,13 @@ pub fn g_bitlocker(r: &mut R) {
     }
     let mut tpm = base_volume.clone();
     tpm_only(&mut tpm);
+    let mut vista = base_volume.clone();
+    vista[..3].copy_from_slice(&[0xEB, 0x52, 0x90]);
+    let mut converting = base_volume.clone();
+    for &c in &at {
+        converting[c + 12] = 2; // current state: not "fully encrypted" (4)
+        recrc(&mut converting, c);
+    }
     let hostile: Vec<(&str, Vec<u8>)> = vec![
         ("first-bad", first_bad),
         ("all-bad", all_bad),
@@ -179,6 +198,8 @@ pub fn g_bitlocker(r: &mut R) {
         ("tpm", tpm),
         ("smartcard", volume("aes-xts-128-smart-card")),
         ("eow", volume("aes-xts-128-eow")),
+        ("vista", vista),
+        ("converting", converting),
     ];
     let mut steps = steps!["lsblk"];
     steps.extend(unlock("d0p1", PASS, "first-bad"));
@@ -188,9 +209,11 @@ pub fn g_bitlocker(r: &mut R) {
     steps.extend(unlock("d4p1", PASS, "smartcard-pw"));
     steps.extend(unlock("d4p1", SMART_CARD_RECOVERY, "smartcard-rp"));
     steps.extend(unlock("d5p1", PASS, "eow"));
+    steps.extend(unlock("d6p1", PASS, "vista"));
+    steps.extend(unlock("d7p1", PASS, "converting"));
     steps.extend(steps!["echo alive"]);
     let o = r.boot(disks(r, &hostile), steps);
-    let n = 9;
+    let n = 11;
     let said = |marker: &str, text: &str| answer(&o, n, marker).contains(text);
     r.check(
         "bitlocker: a damaged first metadata copy falls back to the second",
@@ -206,43 +229,59 @@ pub fn g_bitlocker(r: &mut R) {
     );
     r.check(
         "bitlocker: TPM-only volumes are refused with a message (the recovery password is the way)",
-        said("tpm", "only with the TPM") && said("tpm", "recovery password"),
+        said("tpm", "TPM only: type the recovery password"),
     );
     r.check(
         "bitlocker: smart card protector refused, its recovery password opens the volume",
-        said("smartcard-pw", "smart card") && said("smartcard-rp", "opened with the recovery password"),
+        said("smartcard-pw", "Smart card: type the recovery password")
+            && said("smartcard-rp", "opened with the recovery password"),
     );
     r.check(
         "bitlocker: a volume that is not fully encrypted is refused; no panic",
         said("eow", "not fully encrypted") && o[n - 1].contains("alive") && !o.all().any(|t| t.contains("panic")),
     );
-    g_bitlocker_write(r, &base_volume);
+    r.check(
+        "bitlocker: Windows Vista volumes and volumes being converted are refused",
+        said("vista", "Windows Vista") && said("converting", "being encrypted or decrypted"),
+    );
+    g_bitlocker_write(r);
 }
 
-/// Third boot: a file system made inside the decrypted view, written, locked, unlocked and read again.
-fn g_bitlocker_write(r: &mut R, before: &[u8]) {
-    let d = disk(r, "bitlocker-write", before);
-    let mut steps = unlock("d0p1", PASS, "w-unlock");
-    steps.extend(steps!["mkfs d0p1 --force", "mount d0p1 -w", format!("write secret.txt {TEXT}").as_str(), "umount"]);
-    steps.extend(steps!["lock"]);
-    steps.extend(unlock("d0p1", XTS128.1, "w-again"));
-    steps.extend(steps!["mount d0p1", "cat secret.txt", "umount", "lock"]);
-    let extra =
-        sv!["-drive", format!("format=raw,file={},if=none,id=w0", base(&d)), "-device", "ide-hd,drive=w0,bus=ide.0"];
-    let o = r.boot(extra, steps);
-    let after = fs::read(&d).unwrap_or_default();
-    let start = 2048 * 512;
-    let at = copies(before);
-    let metadata_same = after.len() == start + before.len()
-        && at.iter().all(|&c| after[start + c..start + c + 65536] == before[c..c + 65536])
-        && after[start..start + 512] == before[..512];
-    let plain = after.windows(TEXT.len()).any(|w| w == TEXT.as_bytes());
-    r.check(
-        "bitlocker: mkfs and a file written inside read back after lock and unlock",
-        o[2].contains("read-write") && o[8].contains(TEXT),
-    );
+/// Third boot: the FAT that Linux wrote through dm-crypt (XTS and Elephant) is read, written, locked, unlocked with
+/// the recovery password and read again.
+fn g_bitlocker_write(r: &mut R) {
+    let volumes = [volume("aes-xts-128-linux-fat"), volume("aes-cbc-elephant-256-linux-fat")];
+    let list: Vec<(&str, Vec<u8>)> = vec![("w-xts", volumes[0].clone()), ("w-elephant", volumes[1].clone())];
+    let (text1, text2) = (format!("{TEXT} with XTS"), format!("{TEXT} with Elephant"));
+    let mut steps = Vec::new();
+    for (n, (text, recovery)) in [(&text1, XTS128.1), (&text2, ELEPHANT256.1)].iter().enumerate() {
+        let v = format!("d{n}p1");
+        steps.extend(unlock(&format!("{v} -w"), PASS, &format!("w{n}")));
+        steps.extend(steps!["cat linux.txt", format!("write secret.txt {text}").as_str(), "umount", "lock"]);
+        steps.extend(unlock(&v, recovery, &format!("w{n}-again")));
+        steps.extend(steps![format!("mount {v}").as_str(), "cat secret.txt", "cat linux.txt", "umount", "lock"]);
+    }
+    let o = r.boot(disks(r, &list), steps);
+    // per volume 11 command steps: 0 unlock -w, 1 cat linux, 5 unlock again, 7 cat secret, 8 cat linux
+    let read = |base: usize, text: &str| {
+        o[base].contains("read-write")
+            && o[base + 1].contains(LINUX_TEXT)
+            && o[base + 7].contains(text)
+            && o[base + 8].contains(LINUX_TEXT)
+    };
+    let mut kept = true;
+    for (n, before) in volumes.iter().enumerate() {
+        let after = fs::read(r.work.join(format!("bitlocker-{}.img", list[n].0))).unwrap_or_default();
+        let start = 2048 * 512;
+        kept &= after.len() == start + before.len()
+            && copies(before).iter().all(|&c| after[start + c..start + c + 65536] == before[c..c + 65536])
+            && after[start..start + 512] == before[..512]
+            && !after.windows(TEXT.len()).any(|w| w == TEXT.as_bytes());
+    }
+    r.check("bitlocker: a FAT written by Linux dm-crypt inside BitLocker mounts and reads (XTS)", read(0, &text1));
+    r.check("bitlocker: the same with AES-CBC and the Elephant diffuser", read(11, &text2));
     r.check(
         "bitlocker: the metadata and the BitLocker boot sector are unchanged, the text is not on the disk in plain form",
-        metadata_same && !plain,
+        kept,
     );
 }

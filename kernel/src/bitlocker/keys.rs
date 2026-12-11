@@ -146,16 +146,17 @@ fn try_vmk(vmk: &Vmk, input: &[u8], recovery_key: Option<&Key>) -> Option<Key> {
     unwrap(&derived.0, wrapped)
 }
 
-/// Why no protector could be tried with typed text (only TPM, startup key or smart card protectors).
+/// Why no protector could be tried with typed text (only TPM, startup key or smart card protectors). The start of
+/// each text says what to do: the explorer's box shows only about 38 characters.
 fn refusal(meta: &Meta) -> &'static str {
     let has = |p: u16| meta.vmks.iter().any(|v| v.protection == p);
     if has(protection::TPM) || has(protection::TPM_PIN) {
-        "BitLocker: this volume opens only with the TPM of the computer that encrypted it (DerpOS cannot ask that \
-         TPM): use the recovery password (48 digits)"
+        "TPM only: type the recovery password (48 digits). BitLocker sealed the key in the TPM of the computer that \
+         encrypted the volume, which DerpOS cannot ask"
     } else if has(protection::STARTUP_KEY) {
-        "BitLocker: this volume needs a startup key file (.BEK), which is not supported: use the recovery password"
+        "Startup key: type the recovery password. BitLocker startup key files (.BEK) are not supported"
     } else if has(protection::SMART_CARD) {
-        "BitLocker: this volume needs a smart card, which is not supported: use the recovery password"
+        "Smart card: type the recovery password. BitLocker smart card protectors are not supported"
     } else {
         "BitLocker: no key protector that DerpOS supports"
     }
@@ -195,7 +196,7 @@ pub fn volume_key(meta: &Meta, input: &[u8]) -> Result<(Key, &'static str)> {
         // text that is not a recovery password, and the volume has no password protector
         (false, false) if can_recovery && others => Err(refusal(meta)),
         (false, false) if can_recovery => {
-            Err("BitLocker: this volume has no password protector: type the recovery password (48 digits)")
+            Err("No password: type the recovery password (48 digits); this BitLocker volume has no password protector")
         }
         // a recovery password, and the volume has none (only a password)
         (false, true) if can_password => Err("wrong passphrase"),

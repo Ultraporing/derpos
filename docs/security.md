@@ -155,7 +155,8 @@ Out of scope for now: physical attacks, side channels between processes on one C
   - *Where it works*: every prompt that checks a credential: `login` at the text console, the desktop's login
     screen, `passwd` (current password), `duress set`/`duress off` (account password) and `unlock` (LUKS or BitLocker
     passphrase). The real credential is always checked first; only if it fails is the duress check made, so the
-    real one wins if they were ever equal. Not a verification prompt and therefore not covered: `user add`.
+    real one wins if they were ever equal. Not a verification prompt and therefore not covered: `user add`, and
+    `unlock` of a suspended BitLocker volume (its clear key opens it whatever is typed, so nothing is checked).
   - *Timing*: after a failed real check exactly one more hash is done, against the duress hashes if they are set,
     a throw-away hash of the same cost if not. A wrong credential takes the same time, gets the same answer and the
     same backoff whether duress is set or not. During the backoff nothing is checked, duress included. `passwd`
@@ -318,7 +319,7 @@ The header is treated as hostile (`kernel/src/luks/`):
 `unlock d0p1` also opens BitLocker volumes of Windows 7 and later, including BitLocker To Go (FAT on USB sticks),
 with the user password or the 48-digit recovery password (`123456-...`, typed with the dashes); the explorer's
 Unlock box takes the same. A suspended volume (BitLocker "clear key") opens with any input, as Windows opens it
-without asking. `lsblk` then shows `unlocked BitLocker`, `unlock` prints the method, the protector that opened it
+without asking; that input is then never checked, so a duress credential typed there does not wipe. `lsblk` then shows `unlocked BitLocker`, `unlock` prints the method, the protector that opened it
 and the serial of the file system inside. Code: `kernel/src/bitlocker/` (metadata `meta.rs`, keys `keys.rs`, sector
 ciphers `sector.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
 
@@ -359,8 +360,12 @@ ciphers `sector.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
   stored sparse): every cipher, password and recovery password, 4096-byte sectors, To Go, a suspended volume; the
   serial of the file system inside must be the one Windows wrote. Plus a damaged first copy (falls back), all three
   damaged, metadata changed with valid CRCs, all protectors turned into TPM ones, a smart card volume, a volume
-  that is not fully encrypted, and a DerpFS made, written and read back through the view with the metadata bytes
-  compared. Checked once against Linux (Alpine VM, cryptsetup 2.8.8, dosfstools 4.2, mtools): on an XTS-128 and an
+  that is not fully encrypted, a Vista boot code and a volume in conversion. Two of the images also hold a small
+  FAT12 that Linux wrote through dm-crypt (XTS-128 and Elephant-256, commands in `regress/bitlocker.rs`), so the
+  data sectors are checked against another implementation: DerpOS mounts it read-write, reads Linux's file, writes
+  one, and reads both again after `lock` and an unlock with the recovery password; the metadata bytes and the
+  BitLocker header are compared before and after, and the written text must not be on the disk in plain form.
+  Checked once against Linux (Alpine VM, cryptsetup 2.8.8, dosfstools 4.2, mtools): on an XTS-128 and an
   Elephant-256 volume, cryptsetup `bitlkOpen` made FAT32 with a file; DerpOS read it, wrote a file and a folder with
   a file (`unlock d0p1 -w`); cryptsetup opened the volumes again (also with the recovery password), `fsck.vfat -n`
   found no errors (only the unset FSInfo free count, as with LUKS) and Linux read all files.
