@@ -44,7 +44,7 @@ jobs:
           if [ "$TAG" = "all" ]; then
             tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[].tag_name]')
           else
-            case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+            case "$TAG" in v[0-9]*|nightly) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
             tags="[\"$TAG\"]"
           fi
           echo "tags=$tags" >> "$GITHUB_OUTPUT"

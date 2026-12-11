@@ -1,6 +1,7 @@
 # Nightly pre-release of the current development branch, started by hand (Actions -> nightly -> Run workflow).
 # It builds the kernel and replaces the release `nightly` (and its tag) with the result, so there is always exactly
-# one. The tag is not a version tag (v*), so release.yml leaves it alone: BOOTX64.EFI is unsigned, no Secure Boot files.
+# one. Then it starts release.yml on the tag `nightly` (the `release` environment allows that tag), which adds the
+# Secure Boot files signed with the DerpOS key and scans with VirusTotal, like for a version release.
 name: nightly
 
 on:
@@ -13,6 +14,7 @@ on:
 
 permissions:
   contents: write # replaces the release and its tag
+  actions: write # starts release.yml on the new tag
 
 concurrency:
   group: nightly
@@ -21,7 +23,6 @@ concurrency:
 jobs:
   nightly:
     runs-on: ubuntu-latest
-    environment: nightly # its protection rules (who may start it, which branches) apply
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,4 +44,6 @@ jobs:
           gh release delete nightly --cleanup-tag --yes || true
           gh release create nightly out/BOOTX64.EFI out/SHA256SUMS --target "$sha" --prerelease \
             --title "Nightly ($(date -u +%Y-%m-%d))" \
-            --notes "Automatic build of \`$REF\` at commit $sha ($(date -u '+%Y-%m-%d %H:%M UTC')). Replaced by the next nightly; not a tested release, and \`BOOTX64.EFI\` is unsigned (Secure Boot: see docs/secureboot.md)."
+            --notes "Automatic build of \`$REF\` at commit $sha ($(date -u '+%Y-%m-%d %H:%M UTC')). Replaced by the next nightly; not a tested release. \`BOOTX64.EFI\` is unsigned, the Secure Boot files are added a few minutes later (docs/secureboot.md)."
+          # the dispatch runs on the tag, so the protection rules of the release environment (tags only) accept it
+          gh workflow run release.yml --ref nightly -f tag=nightly -f sign=true
