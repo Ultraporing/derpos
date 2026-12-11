@@ -3,6 +3,7 @@
 mod alias;
 mod claims;
 mod commands;
+mod drivemap;
 mod guard;
 mod held;
 mod label;
@@ -480,5 +481,5 @@ impl Files {
 
 /// Checks of the volume names and of the boot file guard, for `selftest`.
 pub fn selftest() -> bool {
-    guard::selftest() && names::selftest()
+    guard::selftest() && names::selftest() && drivemap::selftest()
 }
