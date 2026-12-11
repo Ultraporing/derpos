@@ -20,6 +20,7 @@
 mod util;
 mod automount;
 mod autostart;
+mod bitlocker;
 mod clock;
 mod clock_checks;
 mod console;
@@ -78,6 +79,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use automount::*;
 use autostart::*;
+use bitlocker::*;
 use clock::*;
 use clock_checks::*;
 use console::*;

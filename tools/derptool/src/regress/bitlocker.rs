@@ -45,8 +45,20 @@ fn copies(v: &[u8]) -> [usize; 3] {
 /// Writes the CRC32 of copy `at` into its validation block again.
 fn recrc(v: &mut [u8], at: usize) {
     let size = le16(v, at + 8) << 4;
-    let crc = crate::disk::crc32(&v[at..at + size]);
+    let crc = crc32(&v[at..at + size]);
     v[at + size + 4..at + size + 8].copy_from_slice(&crc.to_le_bytes());
+}
+
+/// CRC-32 (IEEE), as the FVE metadata validation block stores it.
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc
 }
 
 /// Every key protector of every copy is made a TPM protector (with valid CRCs).
@@ -202,7 +214,7 @@ pub fn g_bitlocker(r: &mut R) {
     );
     r.check(
         "bitlocker: a volume that is not fully encrypted is refused; no panic",
-        said("eow", "not fully encrypted") && o[n - 1].contains("alive") && !o.text().contains("panic"),
+        said("eow", "not fully encrypted") && o[n - 1].contains("alive") && !o.all().any(|t| t.contains("panic")),
     );
     g_bitlocker_write(r, &base_volume);
 }
@@ -227,7 +239,7 @@ fn g_bitlocker_write(r: &mut R, before: &[u8]) {
     let plain = after.windows(TEXT.len()).any(|w| w == TEXT.as_bytes());
     r.check(
         "bitlocker: mkfs and a file written inside read back after lock and unlock",
-        o[4].contains("read-write") && o[8].contains(TEXT),
+        o[2].contains("read-write") && o[8].contains(TEXT),
     );
     r.check(
         "bitlocker: the metadata and the BitLocker boot sector are unchanged, the text is not on the disk in plain form",
