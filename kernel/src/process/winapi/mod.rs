@@ -49,6 +49,7 @@ pub(super) struct State {
     tls_data: Vec<u8>,       // what a new thread's thread local storage starts with
     tls_size: u64,
     tls_slots: u64,
+    install: Option<paths::Install>, // the Windows installation the program belongs to, asked for when first needed
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -67,6 +68,7 @@ mod dll;
 mod files;
 mod gdi;
 mod native;
+pub(super) mod paths;
 mod pe;
 mod registry;
 mod runtime;

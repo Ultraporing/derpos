@@ -19,6 +19,22 @@ partitions); Linux `fstab` follows. Detection only reads; every volume is opened
 
 ![File explorer: the detected Windows above the Drives list](screenshots/explorer-os.png)
 
+### Windows programs and their drive letters
+
+A Windows program gets the drive letters of **its own** installation: the system found on the volume the program
+was started from (or the one whose drives list that volume) tells which volume is `C:`, `D:` and so on, so a game
+on `D:` that reads `C:\Users\<you>\AppData` finds the folder of that Windows, and a second Windows with other
+letters for the same partitions gets its own map. The program's file requests name a volume as `/@d1p2/path`
+(`kernel/src/files/route.rs`): a volume that is not mounted yet is mounted **read-only** the first time (login
+needed), the volume the program runs from stays current, and a write to such a volume is refused like everywhere
+else. A letter the installation does not have gives "not found". Without a detected installation a drive letter is
+dropped as before (everything lands on the one volume).
+
+`%SystemRoot%`/`windir`, `%SystemDrive%`, `%ProgramFiles%`, `%ProgramData%`, `PATH`, and, when `\Users` holds exactly
+one real user folder, `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%` and `%USERNAME%` are answered from that
+installation by `GetEnvironmentVariableW` and `ExpandEnvironmentStringsW`. Not yet: the folder names from the
+installation's registry (`ProfileList`), several user profiles, `\\server\share` paths.
+
 ## Which name is shown
 
 The first that applies:

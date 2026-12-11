@@ -53,17 +53,9 @@ impl Process {
         needed - 1
     }
 
-    /// A Windows path as DerpOS knows it: slashes, no drive letter.
-    pub(super) fn convert_path(path: &str) -> String {
-        let path = path.replace('\\', "/");
-        let path = path.strip_prefix("//?/").unwrap_or(&path);
-        let path = if path.as_bytes().get(1) == Some(&b':') { &path[2..] } else { path };
-        String::from(path)
-    }
-
     pub(super) fn windows_path(&mut self, address: u64) -> Option<String> {
         let path = self.path(address)?;
-        Some(Self::convert_path(&path))
+        Some(self.dos_path(&path, true))
     }
 
     pub(super) fn store_dword(&mut self, address: u64, value: u32) {

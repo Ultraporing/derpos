@@ -6,6 +6,7 @@ mod commands;
 mod drivemap;
 mod guard;
 mod held;
+mod installs;
 mod label;
 pub mod names;
 mod osdetect;
@@ -13,6 +14,7 @@ mod places;
 pub use osdetect::System;
 pub use places::Place;
 mod range;
+pub mod route;
 mod scrubcmd;
 mod shared;
 pub use shared::Shared;
@@ -481,5 +483,5 @@ impl Files {
 
 /// Checks of the volume names and of the boot file guard, for `selftest`.
 pub fn selftest() -> bool {
-    guard::selftest() && names::selftest() && drivemap::selftest()
+    guard::selftest() && names::selftest() && drivemap::selftest() && route::selftest()
 }

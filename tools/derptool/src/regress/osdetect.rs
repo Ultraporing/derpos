@@ -32,6 +32,33 @@ pub fn g_osdetect(r: &mut R) {
         ],
     );
     r.check("lsos: Linux is found and named from os-release", l[4].contains("Test Linux 1"));
+    // a program names another volume as /@<id>/...: mounted read-only the first time, the current volume stays
+    let c = r.new_disk("os3.img");
+    let mut extra = r.u();
+    extra.extend(r.ide_n(&base(&c), "d1", 2, false));
+    let p = r.boot(
+        extra,
+        steps![
+            "mount d1p1 -w",
+            "write routed.txt from-d1",
+            "mount d0p1",
+            "run demo.elf cat /@d1p1/routed.txt",
+            "mount",
+            "run demo.elf cat /@d1p1/routed.txt",
+            "run demo.elf cat /@d7p7/routed.txt",
+            "run demo.elf copy hello.txt /@d1p1/new.txt",
+            "mount d1p1",
+            "ls"
+        ],
+    );
+    r.check(
+        "programs: a /@volume/ path reaches another volume, mounted read-only on first use, the current one stays",
+        p[3].contains("from-d1") && p[4].contains("d1p1") && p[4].contains("d0p1") && p[5].contains("from-d1"),
+    );
+    r.check(
+        "programs: a volume that is not there is refused, and a path through /@volume/ cannot write a read-only volume",
+        !p[6].contains("from-d1") && !p[9].contains("new.txt"),
+    );
     // the explorer lists the system above the drives; a click on it mounts its drive (the first row is at y=150)
     let (ok, _) = r.gui(
         "gui",

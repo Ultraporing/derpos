@@ -58,7 +58,7 @@ impl Process {
         {
             return None;
         }
-        let mut path = Self::convert_path(name);
+        let mut path = self.dos_path(name, fetch.is_none());
         if !path.rsplit('/').next().unwrap_or("").contains('.') {
             path.push_str(".dll");
         }

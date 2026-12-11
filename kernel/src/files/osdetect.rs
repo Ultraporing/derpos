@@ -25,6 +25,7 @@ pub enum Family {
 
 /// One installed system with the volumes that belong to it. The mapping is many-to-many: a data volume may be
 /// listed by several systems (the part that reads `MountedDevices` and `fstab` fills the other drives in later).
+#[derive(Clone)]
 pub struct System {
     /// "Windows", "Debian GNU/Linux 12 (bookworm)", numbered ("Windows #2") when the name occurs twice.
     pub name: String,
@@ -33,6 +34,8 @@ pub struct System {
     pub drives: Vec<String>,
     /// Windows: the drive letters of this installation and the volume each one is on (`MountedDevices`).
     pub letters: Vec<(char, String)>,
+    /// Windows: the one user profile folder under `\Users` (none or several: `None`, the program is not guessed for).
+    pub profile: Option<String>,
 }
 
 fn is_dir(entries: &[crate::fs::DirEntry], name: &str) -> bool {
@@ -67,6 +70,19 @@ fn windows_letters(fs: &mut dyn FileSystem, keys: &[VolumeKey]) -> Vec<(char, St
     let Some(key) = hive.find("MountedDevices") else { return Vec::new() };
     let entries: Vec<(String, Vec<u8>)> = hive.values(key).into_iter().map(|v| (v.name, v.data)).collect();
     drivemap::letters(&entries, keys)
+}
+
+/// The only real user folder under `\Users`: not `Public`, `Default`, `All Users`; plain printable ASCII, short.
+fn windows_profile(fs: &mut dyn FileSystem) -> Option<String> {
+    const SKIP: [&str; 5] = ["Public", "Default", "Default User", "All Users", "Default.migrated"];
+    let users = fs.list("/Users").ok()?;
+    let mut own = users
+        .iter()
+        .filter(|e| matches!(e.kind, Kind::Directory) && !SKIP.iter().any(|s| e.name.eq_ignore_ascii_case(s)));
+    let first = own.next()?;
+    let clean = first.name.len() <= 64
+        && first.name.bytes().all(|b| (b' '..=b'~').contains(&b) && !b"\\/:*?\"<>|%".contains(&b));
+    (own.next().is_none() && clean).then(|| first.name.clone())
 }
 
 /// Linux: the name from `/etc/os-release` (`PRETTY_NAME`, else `NAME`), plain printable ASCII and short.
@@ -122,12 +138,25 @@ impl Files {
                         drives.push(volume.clone());
                     }
                 }
-                found.push(System { name: String::from("Windows"), family: Family::Windows, drives, letters });
+                found.push(System {
+                    name: String::from("Windows"),
+                    family: Family::Windows,
+                    drives,
+                    letters,
+                    profile: windows_profile(fs.as_mut()),
+                });
             } else if let Some(name) = linux_name(fs.as_mut()) {
-                found.push(System { name, family: Family::Linux, drives: alloc::vec![id], letters: Vec::new() });
+                found.push(System {
+                    name,
+                    family: Family::Linux,
+                    drives: alloc::vec![id],
+                    letters: Vec::new(),
+                    profile: None,
+                });
             }
         }
         number_duplicates(&mut found);
+        *super::installs::CACHE.lock() = Some((super::volumes_generation(), found.clone()));
         found
     }
 

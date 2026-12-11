@@ -27,6 +27,11 @@ mod threads;
 mod tty;
 mod winapi;
 
+/// The self test of the Windows layer's paths and environment (`selftest`).
+pub fn winapi_selftest() -> bool {
+    winapi::paths::selftest()
+}
+
 pub use jobs::{
     answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,
     job_info, job_list, kill_job, next_background_request, start_background, start_interactive, take_finished,
@@ -87,6 +92,8 @@ pub enum Request {
     WriteAt(String, u64, Vec<u8>),
     /// Cuts the file or extends it with zeros.
     SetLen(String, u64),
+    /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
+    Installation,
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.

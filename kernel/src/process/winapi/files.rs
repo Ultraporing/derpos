@@ -19,7 +19,10 @@ impl Process {
             5 => 0x200,
             _ => 0,
         };
-        let result = self.open_named(Self::convert_path(&path), flags);
+        let result = {
+            let path = self.dos_path(&path, true);
+            self.open_named(path, flags)
+        };
         if result < 0 {
             self.win_error = if result == ENOENT {
                 2

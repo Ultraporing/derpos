@@ -26,6 +26,14 @@ pub struct Held {
 }
 
 impl Held {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn is_stale(&self) -> bool {
+        self.stale()
+    }
+
     /// Its medium (optical disc, floppy) was changed or taken out since it was mounted, or the desktop that lent it
     /// to this terminal unmounted it (shared.rs).
     fn stale(&self) -> bool {
@@ -65,7 +73,7 @@ impl Files {
         self.mounted_boot || self.held.iter().any(|h| h.boot)
     }
 
-    fn take_current(&mut self) -> Option<Held> {
+    pub(super) fn take_current(&mut self) -> Option<Held> {
         let fs = self.mounted.take()?;
         let (id, writable) = self.mounted_volume.take().unwrap_or_default();
         Some(Held {
@@ -78,7 +86,7 @@ impl Files {
         })
     }
 
-    fn put_current(&mut self, h: Held) {
+    pub(super) fn put_current(&mut self, h: Held) {
         self.mounted = Some(h.fs);
         self.mounted_volume = Some((h.id, h.writable));
         self.mounted_boot = h.boot;
