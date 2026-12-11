@@ -21,6 +21,7 @@ unsigned long dk_pci_bar(unsigned int index, unsigned int bar, // size in bytes,
 			 unsigned long *start, int *io);
 unsigned int dk_pci_read(unsigned int index, unsigned int offset); // 32 bits of configuration space
 void dk_pci_write(unsigned int index, unsigned int offset, unsigned int value);
+int dk_pci_msi(unsigned int index);                            // 0: the device sends MSI, DerpOS wakes the poller
 void dk_net_receive(const void *frame, unsigned long length);
 
 // The other direction: what DerpOS calls.

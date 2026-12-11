@@ -13,12 +13,7 @@
 
 struct cpuinfo_x86 boot_cpu_data;
 
-// Messages (MSI) are not delivered yet: the driver falls back to the pin interrupt, which DerpOS asks itself.
-int pci_enable_msi(struct pci_dev *dev)
-{
-	return -ENOSYS;
-}
-
+// MSI-X is not offered (its table needs one vector per queue); pci_enable_msi is in pci.c.
 int pci_enable_msix_range(struct pci_dev *dev, struct msix_entry *entries, int min, int max)
 {
 	return -ENOSYS;
