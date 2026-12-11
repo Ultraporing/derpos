@@ -10,7 +10,9 @@ mod dosgfx;
 #[cfg(feature = "linux-drivers")]
 mod drivers;
 mod edit;
+mod record;
 mod streamtone;
+mod volume;
 #[cfg(feature = "linux-drivers")]
 pub use drivers::drivers;
 mod kbd;
@@ -112,6 +114,8 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "ntp" => ntp::ntp(args),
         "dos" => dos::dos(args, files),
         "streamtone" => streamtone::streamtone(args),
+        "volume" => volume::volume(args),
+        "record" => record::record(args, files),
         "location" => location::location(args, files),
         "tz" => tz::tz(args),
         "timedatectl" => tz::timedatectl(args),

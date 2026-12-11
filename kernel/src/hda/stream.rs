@@ -9,7 +9,7 @@ const RING_CHUNK: usize = 4 << 10;
 const AHEAD: u64 = 48 * 4 * 80;
 
 impl Hda {
-    fn stream_start(&mut self) -> Result<(), &'static str> {
+    pub(super) fn stream_start(&mut self) -> Result<(), &'static str> {
         if self.ring.is_some() {
             return Ok(());
         }
@@ -41,14 +41,14 @@ impl Hda {
         self.w16(sd + SD_FMT, 0x0011);
         self.w32(sd + SD_BDLPL, list.addr() as u32);
         self.w32(sd + SD_BDLPU, (list.addr() >> 32) as u32);
-        self.verb16(self.dac, 0x2, 0x0011);
+        self.set_output_format();
         self.w8(sd + SD_CTL, 2 | (interrupt::on() as u8) << 2); // run, interrupt on completion
         self.ring = Some(Ring { data, bytes, played: 0, last: 0, written: 0, cleared: 0, _list: list });
         Ok(())
     }
 
     /// Brings the position up to date, silences what has been played and returns how many frames fit now.
-    fn stream_sync(&mut self) -> usize {
+    pub(super) fn stream_sync(&mut self) -> usize {
         let position = self.r32(self.output_stream + SD_LPIB) as usize;
         let Some(ring) = self.ring.as_mut() else { return 0 };
         let position = position % ring.bytes;
@@ -70,7 +70,7 @@ impl Hda {
     }
 
     /// Writes as many frames as fit without running into the played part; returns how many were taken.
-    fn stream_push(&mut self, samples: &[i16]) -> usize {
+    pub(super) fn stream_push(&mut self, samples: &[i16]) -> usize {
         let frames = (samples.len() / 2).min(self.stream_sync());
         let Some(ring) = self.ring.as_mut() else { return 0 };
         for (i, pair) in samples[..frames * 2].chunks_exact(2).enumerate() {
@@ -83,7 +83,7 @@ impl Hda {
         frames
     }
 
-    fn stream_stop(&mut self) {
+    pub(super) fn stream_stop(&mut self) {
         if let Some(mut ring) = self.ring.take() {
             ring.data.bytes().fill(0); // whatever the controller still fetches is silence
             self.w8(self.output_stream + SD_CTL, 0);
@@ -100,53 +100,9 @@ impl Hda {
             while self.r8(self.output_stream + SD_CTL) & 1 != 0 && !end.expired() {}
         }
     }
-}
 
-/// Starts the continuous output (48 kHz, 16 bit, stereo). Fed with `stream_push`, ended with `stream_stop`.
-pub fn stream_start() -> Result<(), &'static str> {
-    HDA.lock().as_mut().ok_or("no sound card")?.stream_start()
-}
-
-/// Queues interleaved stereo frames without waiting; returns how many frames were taken (the rest did not fit yet).
-pub fn stream_push(samples: &[i16]) -> usize {
-    HDA.lock().as_mut().map_or(0, |h| h.stream_push(samples))
-}
-
-/// How many frames `stream_push` would take now.
-pub fn stream_room() -> usize {
-    HDA.lock().as_mut().map_or(0, |h| h.stream_sync())
-}
-
-/// Waits until everything pushed has been played (at most 300 ms), so that a sound is not cut off by `stream_stop`.
-pub fn stream_drain() {
-    let end = cpu::Deadline::after_ms(300);
-    while !end.expired() {
-        let seen = interrupt::completions();
-        let done = {
-            let mut guard = HDA.lock();
-            match guard.as_mut() {
-                Some(h) => {
-                    h.stream_sync();
-                    h.ring.as_ref().is_none_or(|r| r.played >= r.written)
-                }
-                None => true,
-            }
-        };
-        if done {
-            break;
-        }
-        interrupt::wait(seen, 1);
-    }
-}
-
-/// Waits until the stream has played another buffer (about 21 ms), at most `ticks` timer ticks: then there is room
-/// for `stream_push` again. Without the interrupt it sleeps the whole time.
-pub fn stream_wait(ticks: u64) {
-    interrupt::wait(interrupt::completions(), ticks);
-}
-
-pub fn stream_stop() {
-    if let Some(h) = HDA.lock().as_mut() {
-        h.stream_stop();
+    /// The device's byte counts (played, written) while the stream runs.
+    pub(super) fn ring_counts(&self) -> Option<(u64, u64)> {
+        self.ring.as_ref().map(|r| (r.played, r.written))
     }
 }

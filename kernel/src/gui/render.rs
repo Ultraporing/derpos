@@ -21,6 +21,9 @@ impl Desktop<'_> {
         if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
         }
+        if self.tray.recording_changed() {
+            trace::line(if self.tray.recording() { "gui: REC shown" } else { "gui: REC gone" });
+        }
         let (width, height) = (self.canvas.width, self.canvas.height);
         if let Some(name) = super::theme::changed() {
             trace::line(&format!("gui: theme {name}"));
