@@ -11,3 +11,7 @@ PARTICULAR PURPOSE. See the GNU General Public License for more details.
 
 The glyph table kernel/src/unifont.bin is GNU Unifont under its own license, see
 kernel/src/unifont-LICENSE.txt.
+
+The test volumes in tools/fixtures/bitlocker are cryptsetup's BitLocker test images
+(tests/bitlk-images.tar.xz of https://gitlab.com/cryptsetup/cryptsetup, made with Windows by
+the cryptsetup authors, GNU GPL version 2 or later), stored as their non-zero sectors only.

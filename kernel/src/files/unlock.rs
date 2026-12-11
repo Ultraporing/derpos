@@ -1,15 +1,23 @@
-//! `unlock <volume> [-w]`: asks for the passphrase and puts the decrypted view in the volume's place in the list, so
-//! that `mount` works on it (`-w` mounts it read-write at once). `lock [<volume>]` (and logging out) forgets the
-//! keys again. The desktop's explorer goes through the same `unlock_volume` and `lock_volume`.
+//! `unlock <volume> [-w]`: asks for the passphrase (LUKS) or the password or recovery password (BitLocker) and puts
+//! the decrypted view in the volume's place in the list, so that `mount` works on it (`-w` mounts it read-write at
+//! once). `lock [<volume>]` (and logging out) forgets the keys again. The desktop's explorer goes through the same
+//! `unlock_volume` and `lock_volume`.
 
 use super::Files;
 use crate::session::{self, prompt, secret::Secret};
-use crate::{luks, part, println, script};
+use crate::{bitlocker, luks, part, println, script};
 use alloc::format;
+use alloc::string::String;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 /// What the list calls a decrypted view (`sync_volumes` keeps these across rescans).
 pub const UNLOCKED: &str = "unlocked LUKS";
+pub const UNLOCKED_BITLOCKER: &str = "unlocked BitLocker";
+
+/// Is this volume kind a decrypted view (LUKS or BitLocker)?
+pub fn is_unlocked(kind: &str) -> bool {
+    kind == UNLOCKED || kind == UNLOCKED_BITLOCKER
+}
 
 /// Counts unlocks and locks, so that a list of the volumes (the explorer's places) knows it is out of date.
 static CHANGES: AtomicU32 = AtomicU32::new(0);
@@ -30,20 +38,28 @@ impl Files {
 
     /// Unlocks `name` with `passphrase`: the one path of the shell and the desktop. The real passphrase is tried
     /// first; only a refused one is checked as a duress credential, which wipes (`session::duress`).
-    pub fn unlock_volume(&mut self, name: &str, passphrase: &Secret) -> crate::block::Result<()> {
+    /// The answer is a line about the volume (BitLocker: method and protector), empty for LUKS.
+    pub fn unlock_volume(&mut self, name: &str, passphrase: &Secret) -> crate::block::Result<String> {
         if session::require(session::Right::Mount).is_err() {
             return Err("log in before unlocking a volume");
         }
         let at = self.volume_index(name).ok_or("no such volume")?;
         let volume = self.volumes[at].clone();
-        if volume.kind == UNLOCKED {
+        if is_unlocked(volume.kind) {
             return Err("this volume is unlocked already");
         }
-        match luks::unlock(&volume, passphrase.as_bytes()) {
-            Ok(device) => {
-                self.volumes[at] = volume.viewed_through(device, UNLOCKED);
+        let mut first = [0u8; 512];
+        volume.read(0, &mut first)?;
+        let opened = if bitlocker::is_bitlocker(&first) {
+            bitlocker::unlock(&volume, passphrase.as_bytes()).map(|(d, about)| (d, about, UNLOCKED_BITLOCKER))
+        } else {
+            luks::unlock(&volume, passphrase.as_bytes()).map(|d| (d, String::new(), UNLOCKED))
+        };
+        match opened {
+            Ok((device, about, kind)) => {
+                self.volumes[at] = volume.viewed_through(device, kind);
                 changed();
-                Ok(())
+                Ok(about)
             }
             Err(e) => {
                 if session::duress::check(passphrase.as_bytes()) {
@@ -67,7 +83,12 @@ impl Files {
         let Some(passphrase) = prompt::read("Passphrase: ", self) else { return Ok(()) };
         let result = self.unlock_volume(name, &passphrase);
         drop(passphrase);
-        result?;
+        let about = result?;
+        if !about.is_empty() {
+            // the serial of the file system inside shows that its boot sector decrypted right
+            let serial = self.volume_index(name).and_then(|at| super::label::probe(&self.volumes[at]).serial);
+            println!("{about}; file system serial {}", serial.as_deref().unwrap_or("none"));
+        }
         if flag == "-w" {
             println!("unlocked {name}");
             return self.mount(&format!("\"{name}\" -w"));
@@ -91,7 +112,7 @@ impl Files {
     /// Forgets the key of one unlocked volume; it is unmounted first (writing back) if it is the mounted one.
     pub fn lock_volume(&mut self, name: &str) -> crate::block::Result<()> {
         let at = self.volume_index(name).ok_or("no such volume")?;
-        if self.volumes[at].kind != UNLOCKED {
+        if !is_unlocked(self.volumes[at].kind) {
             return Err("this volume is not unlocked");
         }
         let id = format!("d{}p{}", self.volumes[at].disk, self.volumes[at].number);
