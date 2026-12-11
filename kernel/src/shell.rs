@@ -60,7 +60,8 @@ fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
-    results.push(("tcp: maximum segment size option of an untrusted SYN-ACK", crate::net::tcp_selftest()));
+    results
+        .push(("tcp: reassembly out of order, and the MSS option of an untrusted SYN-ACK", crate::net::tcp_selftest()));
     results
         .push(("interrupt storms: a vector is switched off after a window of unclaimed ones", crate::irq::selftest()));
     results.push(("sound: mixer, volumes, saturation, rate conversion, codec graph", crate::hda::selftest()));

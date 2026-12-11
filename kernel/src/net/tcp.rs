@@ -48,6 +48,7 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
             window: 0,
             mss: 536,
             buffer: Vec::new(),
+            reasm: Default::default(),
             fin: false,
         });
         id
