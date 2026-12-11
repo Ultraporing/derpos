@@ -412,6 +412,7 @@ pub(super) const API: &[&str] = &[
     "PeekConsoleInputA",
     "GetNumberOfConsoleInputEvents",
     "FlushConsoleInputBuffer",
+    "ExpandEnvironmentStringsW",
 ];
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
 pub(super) const UNKNOWN: u64 = 1000;

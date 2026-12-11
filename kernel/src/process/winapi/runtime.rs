@@ -22,6 +22,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
         "UnhandledExceptionFilter" | "RtlUnwindEx" | "RtlPcToFileHeader" | "RaiseException" => none,
+        "GetEnvironmentVariableW" => Done::Return(p.environment_variable(a[0], a[1], a[2])),
+        "ExpandEnvironmentStringsW" => Done::Return(p.expand_environment(a[0], a[1], a[2])),
         "GetCommandLineA" => Done::Return(p.cmdline),
         "GetCommandLineW" => Done::Return(SCRATCH + 0x800),
         "GetLastError" => Done::Return(p.win_error as u64),
@@ -183,7 +185,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         | "RtlLookupFunctionEntry"
         | "RtlVirtualUnwind"
         | "FormatMessageW"
-        | "GetEnvironmentVariableW"
         | "GetProcessAffinityMask" => none,
         "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
         "InitializeSListHead" => {
