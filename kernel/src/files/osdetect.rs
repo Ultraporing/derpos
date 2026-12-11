@@ -35,8 +35,8 @@ pub struct System {
     pub drives: Vec<String>,
     /// Windows: the drive letters of this installation and the volume each one is on (`MountedDevices`).
     pub letters: Vec<(char, String)>,
-    /// Windows: the one user profile folder under `\Users` (none or several: `None`, the program is not guessed for).
-    pub profile: Option<String>,
+    /// Windows: the user folders (profiles) under `\Users`, at most 16; `installs.rs` picks one for a program.
+    pub profiles: Vec<String>,
     /// Linux: the mount points of its `/etc/fstab` and the volume each one is on.
     pub mounts: Vec<(String, String)>,
 }
@@ -78,17 +78,20 @@ fn windows_letters(fs: &mut dyn FileSystem, keys: &[VolumeKey]) -> Vec<(char, St
     drivemap::letters(&entries, keys)
 }
 
-/// The only real user folder under `\Users`: not `Public`, `Default`, `All Users`; plain printable ASCII, short.
-fn windows_profile(fs: &mut dyn FileSystem) -> Option<String> {
+/// The user folders under `\Users`: not `Public`, `Default`, `All Users`; plain printable ASCII, short, at most 16.
+fn windows_profiles(fs: &mut dyn FileSystem) -> Vec<String> {
     const SKIP: [&str; 5] = ["Public", "Default", "Default User", "All Users", "Default.migrated"];
-    let users = fs.list("/Users").ok()?;
-    let mut own = users
+    let Ok(users) = fs.list("/Users") else { return Vec::new() };
+    let clean = |name: &str| {
+        name.len() <= 64 && name.bytes().all(|b| (b' '..=b'~').contains(&b) && !b"\\/:*?\"<>|%".contains(&b))
+    };
+    users
         .iter()
-        .filter(|e| matches!(e.kind, Kind::Directory) && !SKIP.iter().any(|s| e.name.eq_ignore_ascii_case(s)));
-    let first = own.next()?;
-    let clean = first.name.len() <= 64
-        && first.name.bytes().all(|b| (b' '..=b'~').contains(&b) && !b"\\/:*?\"<>|%".contains(&b));
-    (own.next().is_none() && clean).then(|| first.name.clone())
+        .filter(|e| matches!(e.kind, Kind::Directory) && !SKIP.iter().any(|s| e.name.eq_ignore_ascii_case(s)))
+        .filter(|e| clean(&e.name))
+        .take(16)
+        .map(|e| e.name.clone())
+        .collect()
 }
 
 /// The mounts of a Linux from its `/etc/fstab` (bounded, untrusted).
@@ -172,7 +175,7 @@ impl Files {
                     family: Family::Windows,
                     drives,
                     letters,
-                    profile: windows_profile(fs.as_mut()),
+                    profiles: windows_profiles(fs.as_mut()),
                     mounts: Vec::new(),
                 });
             } else if let Some(name) = linux_name(fs.as_mut()) {
@@ -183,7 +186,14 @@ impl Files {
                         drives.push(volume.clone());
                     }
                 }
-                found.push(System { name, family: Family::Linux, drives, letters: Vec::new(), profile: None, mounts });
+                found.push(System {
+                    name,
+                    family: Family::Linux,
+                    drives,
+                    letters: Vec::new(),
+                    profiles: Vec::new(),
+                    mounts,
+                });
             }
         }
         number_duplicates(&mut found);

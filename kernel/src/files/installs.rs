@@ -44,11 +44,19 @@ impl Files {
         for (letter, id) in &system.letters {
             text += &format!("letter={letter} {id}\n");
         }
-        if let Some(profile) = &system.profile {
+        if let Some(profile) = pick_profile(&system.profiles, crate::session::logged_in().as_deref()) {
             text += &format!("profile={profile}\n");
         }
         text
     }
+}
+
+/// The user folder a program gets: the one named like the DerpOS user who is logged in (a convenience for choosing
+/// the folder, not a login to Windows and no check of rights), else the only one there is; with several and no match
+/// none is guessed.
+fn pick_profile<'a>(profiles: &'a [String], user: Option<&str>) -> Option<&'a str> {
+    let named = user.and_then(|u| profiles.iter().find(|p| p.eq_ignore_ascii_case(u)));
+    named.or(if profiles.len() == 1 { profiles.first() } else { None }).map(String::as_str)
 }
 
 /// The Windows a program on volume `current` runs under: the one lying on it, then the one the user picked if it
@@ -70,7 +78,7 @@ pub fn selftest() -> bool {
         family,
         drives: drives.iter().map(|d| String::from(*d)).collect(),
         letters: Vec::new(),
-        profile: None,
+        profiles: Vec::new(),
         mounts: Vec::new(),
     };
     let all = [
@@ -81,7 +89,13 @@ pub fn selftest() -> bool {
     fn name(s: Option<&System>) -> Option<&str> {
         s.map(|s| s.name.as_str())
     }
-    name(choose(&all, "d2p2", Some("Windows 10"))) == Some("Windows 11") // lying on it beats the pick
+    let two = [String::from("Anna"), String::from("Bob")];
+    pick_profile(&two, Some("bob")) == Some("Bob")
+        && pick_profile(&two, Some("eve")).is_none()
+        && pick_profile(&two, None).is_none()
+        && pick_profile(&two[..1], Some("eve")) == Some("Anna")
+        && pick_profile(&[], Some("eve")).is_none()
+        && name(choose(&all, "d2p2", Some("Windows 10"))) == Some("Windows 11") // lying on it beats the pick
         && name(choose(&all, "d1p1", Some("Windows 11"))) == Some("Windows 11")
         && name(choose(&all, "d1p1", None)) == Some("Windows 10")
         && name(choose(&all, "d1p1", Some("Linux"))) == Some("Windows 10") // only Windows counts
