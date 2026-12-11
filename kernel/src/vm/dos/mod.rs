@@ -11,6 +11,7 @@
 mod audio;
 mod bios;
 mod disk;
+mod dma;
 mod dpmi;
 mod dpmi31;
 mod dpmi_rm;
@@ -149,6 +150,7 @@ pub struct Dos<H: Host> {
     audio: audio::Audio,
     opl: opl::Opl,
     sb: sb::Sb,
+    dma: dma::Dma,
     /// The current directory below the root of the program's volume, with '/' and without a leading one.
     cwd: String,
     cursor: (u8, u8),
@@ -187,6 +189,7 @@ pub fn run<H: Host>(host: H, program: &[u8], name: &str, args: &str) -> Result<u
         audio: audio::Audio::default(),
         opl: opl::Opl::new(),
         sb: sb::Sb::default(),
+        dma: dma::Dma::default(),
         cwd: String::new(),
         cursor: (0, 0),
         typed: VecDeque::new(),
