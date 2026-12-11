@@ -3,6 +3,7 @@
 
 use super::Handler;
 use crate::{acpi, cpu};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Register `index` of an IOAPIC: selected at offset 0, read and written at offset 16.
 fn register(base: u64, index: u32) -> *mut u32 {
@@ -45,5 +46,18 @@ pub fn route(line: u8, name: &'static str, handler: Handler, data: u64) -> Optio
     let level = u32::from(flags >> 2 & 3 == 3);
     write(base, 0x11 + 2 * input, destination << 24);
     write(base, 0x10 + 2 * input, vector | active_low << 13 | level << 15);
+    super::set_line(vector, base, input);
     Some(vector)
+}
+
+/// Masks input `input` of the IOAPIC at `base` (an interrupt storm). Runs in interrupt context, maybe on two CPUs at
+/// once: the select-then-access pair of registers is guarded by a flag, which `route` (start-up only) does not need.
+pub(super) fn mask(base: u64, input: u32) {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    while BUSY.swap(true, Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    let index = 0x10 + 2 * input;
+    write(base, index, read(base, index) | 1 << 16);
+    BUSY.store(false, Ordering::Release);
 }

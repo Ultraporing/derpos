@@ -60,6 +60,8 @@ fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
+    results
+        .push(("interrupt storms: a vector is switched off after a window of unclaimed ones", crate::irq::selftest()));
     results.push(("sound: mixer, volumes, saturation, rate conversion, codec graph", crate::hda::selftest()));
     results.push(("i18n texts in en and de, desktop themes", crate::i18n::selftest() && crate::gui::theme::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {

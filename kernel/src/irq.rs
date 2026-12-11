@@ -6,6 +6,12 @@
 //!
 //! A handler looks at its device's own status before it acts and says `NotMine` when the device has nothing
 //! pending (a spurious message, or another device on a shared line): those are counted apart in `irq`.
+//!
+//! Interrupt storms: a broken or hostile device can raise interrupts that no handler claims, without end. When 99,900
+//! of a vector's last 100,000 interrupts were not claimed, the vector is switched off: its handler is no longer
+//! called, an IOAPIC line is masked, and the driver goes on with the timer tick fallback of `wait_for`. `irq` says so.
+
+mod storm;
 
 mod isa;
 pub use isa::route as route_isa;
@@ -38,6 +44,9 @@ static COUNTS: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 static UNCLAIMED: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 /// The source's name for `irq`: a `&'static str` taken apart.
 static NAMES: [(AtomicUsize, AtomicUsize); COUNT] = [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; COUNT];
+/// The IOAPIC input behind a vector, to mask it in a storm: register address << 8 | input + 1 (0: an MSI message).
+static LINES: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
+static STORMS: [storm::Window; COUNT] = [const { storm::Window::new() }; COUNT];
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 static SPURIOUS: AtomicU64 = AtomicU64::new(0);
 
@@ -63,11 +72,28 @@ pub fn dispatch(vector: u32) -> bool {
         SPURIOUS.fetch_add(1, Ordering::Relaxed);
         return false;
     }
+    if STORMS[n].off() {
+        UNCLAIMED[n].fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
     let handler: Handler = unsafe { core::mem::transmute(handler) };
     let claim = handler(DATA[n].load(Ordering::Relaxed));
     let counter = if claim == Claim::NotMine { &UNCLAIMED[n] } else { &COUNTS[n] };
     counter.fetch_add(1, Ordering::Relaxed);
+    if STORMS[n].note(claim != Claim::NotMine) {
+        let line = LINES[n].load(Ordering::Relaxed);
+        if line != 0 {
+            isa::mask(line >> 8, (line & 0xFF) as u32 - 1);
+        }
+    }
     claim == Claim::Woke
+}
+
+/// Remembers that vector `vector` comes from input `input` of the IOAPIC at `base`.
+fn set_line(vector: u32, base: u64, input: u32) {
+    if let Some(slot) = vector.checked_sub(FIRST).and_then(|n| LINES.get(n as usize)) {
+        slot.store(base << 8 | u64::from(input + 1), Ordering::Relaxed);
+    }
 }
 
 pub fn handles(vector: u32) -> bool {
@@ -149,8 +175,16 @@ pub fn report() -> alloc::vec::Vec<alloc::string::String> {
         if unclaimed > 0 {
             line.push_str(&alloc::format!(", {unclaimed} not claimed"));
         }
+        if STORMS[n].off() {
+            line.push_str(", switched off after an interrupt storm (the driver polls)");
+        }
         lines.push(line);
     }
     lines.push(alloc::format!("spurious: {}", SPURIOUS.load(Ordering::Relaxed)));
     lines
+}
+
+/// For `selftest`: the storm rule on a window of its own.
+pub fn selftest() -> bool {
+    storm::selftest()
 }
