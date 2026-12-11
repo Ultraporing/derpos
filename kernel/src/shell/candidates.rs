@@ -66,6 +66,7 @@ pub const COMMANDS: &[&str] = &[
     "logout",
     "ls",
     "lsblk",
+    "lsos",
     "lspci",
     "lsusb",
     "mem",

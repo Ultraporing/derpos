@@ -7,6 +7,7 @@ mod guard;
 mod held;
 mod label;
 pub mod names;
+mod osdetect;
 mod places;
 pub use places::Place;
 mod range;
