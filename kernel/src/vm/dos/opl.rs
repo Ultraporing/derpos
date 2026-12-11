@@ -36,7 +36,8 @@ impl Opl {
         let reg = self.index as usize;
         self.regs[reg] = value;
         self.synth.changed(&self.regs, reg);
-        if (0xB0..0xB9).contains(&reg) && value & 0x20 != 0 {
+        // a key-on (or a rhythm instrument struck) starts the host's stream
+        if (0xB0..0xB9).contains(&reg) && value & 0x20 != 0 || reg == 0xBD && value & 0x20 != 0 && value & 0x1F != 0 {
             self.keyed = true;
         }
         if reg == 4 {
