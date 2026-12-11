@@ -1,4 +1,4 @@
-//! Sound Blaster 2.0 (ports 220h-22Fh, IRQ 7, DMA channel 1) with the 8237 DMA controller behind it: 8-bit mono
+//! Sound Blaster 2.0 (ports 220h-22Fh, IRQ 7, DMA channel 1 of the 8237 controllers in `dma.rs`): 8-bit mono
 //! playback by single-cycle and auto-init DMA, direct DAC output, the time constant, the version and the test
 //! commands that games use to find the card. The program is told through the BLASTER variable. Samples are read
 //! from guest memory as the audio stream (or, without a sound card, the clock) asks for them, so the interrupts at
@@ -14,20 +14,7 @@ pub(super) const IRQ_VECTOR: usize = 0x0F;
 const OUTPUT_RATE: u64 = 48_000;
 
 #[derive(Default)]
-struct Channel {
-    base_address: u16,
-    base_count: u16,
-    address: u16,
-    count: u16,
-    page: u8,
-    auto_init: bool,
-}
-
-#[derive(Default)]
 pub struct Sb {
-    dma: Channel,
-    /// 8237: the low/high flip-flop.
-    flip: bool,
     reset: bool,
     output: VecDeque<u8>,
     /// A command that waits for more bytes: (command, bytes so far).
@@ -106,9 +93,6 @@ impl Sb {
 impl<H: Host> Dos<H> {
     pub(super) fn sb_in(&mut self, port: u16) -> Option<u32> {
         match port {
-            0x02 => Some(self.sb.dma.address.to_le_bytes()[self.flip_next() as usize] as u32),
-            0x03 => Some(self.sb.dma.count.to_le_bytes()[self.flip_next() as usize] as u32),
-            0x83 => Some(self.sb.dma.page as u32),
             p if p == BASE + 0xA => Some(self.sb.output.pop_front().unwrap_or(0xFF) as u32),
             p if p == BASE + 0xC => Some(0x7F), // always ready for a command
             p if p == BASE + 0xE => {
@@ -120,36 +104,8 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    fn flip_next(&mut self) -> bool {
-        let high = self.sb.flip;
-        self.sb.flip = !high;
-        high
-    }
-
     pub(super) fn sb_out(&mut self, port: u16, value: u8) -> bool {
         match port {
-            0x02 => {
-                let high = self.flip_next();
-                let c = &mut self.sb.dma;
-                let [low, hi] = c.address.to_le_bytes();
-                c.address = u16::from_le_bytes(if high { [low, value] } else { [value, hi] });
-                c.base_address = c.address;
-            }
-            0x03 => {
-                let high = self.flip_next();
-                let c = &mut self.sb.dma;
-                let [low, hi] = c.count.to_le_bytes();
-                c.count = u16::from_le_bytes(if high { [low, value] } else { [value, hi] });
-                c.base_count = c.count;
-            }
-            0x83 => self.sb.dma.page = value,
-            0x0C => self.sb.flip = false,
-            0x0B => {
-                if value & 3 == 1 {
-                    self.sb.dma.auto_init = value & 0x10 != 0;
-                }
-            }
-            0x0A => {}
             p if p == BASE + 0x6 => {
                 if value == 0 && self.sb.reset {
                     let speaker = self.sb.speaker;
@@ -208,25 +164,9 @@ impl<H: Host> Dos<H> {
         ((now - last) as u128 * OUTPUT_RATE as u128 / cpu::tsc_per_second().max(1) as u128).min(4096) as usize
     }
 
-    /// Reads the next sample byte through the DMA channel.
+    /// Reads the next sample byte through DMA channel 1.
     fn sb_fetch(&mut self) -> Option<u8> {
-        let c = &mut self.sb.dma;
-        let physical = (c.page as usize) << 16 | c.address as usize;
-        let byte = self.machine.memory.ram().get(physical).copied()?;
-        let c = &mut self.sb.dma;
-        c.address = c.address.wrapping_add(1);
-        if c.count == 0 {
-            // terminal count: auto-init channels start over
-            if c.auto_init {
-                c.address = c.base_address;
-                c.count = c.base_count;
-            } else {
-                c.count = 0xFFFF;
-            }
-        } else {
-            c.count -= 1;
-        }
-        Some(byte)
+        self.dma.transfer(1, self.machine.memory.ram()).map(|b| b as u8)
     }
 
     /// Adds `frames.len() / 2` stereo frames of the card's output to `frames` and advances the playback.
