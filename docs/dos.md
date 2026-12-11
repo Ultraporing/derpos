@@ -46,10 +46,14 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   of two operators, four waveforms, envelopes, feedback, FM and additive connection. No vibrato, tremolo, key scaling
   or rhythm section yet. Sound Blaster is not announced on purpose: a game that finds one waits for its DMA and interrupts
   (issue #49).
-- Sound Blaster 2.0 (220h, IRQ 7, DMA 1, announced by BLASTER=A220 I7 D1 T2): DSP reset, version, time constant, 8-bit
-  mono playback by single-cycle and auto-init DMA (8237 emulation), direct DAC, speaker on/off, interrupts at the end
-  of blocks in real time (by the audio stream, or by the clock without a sound card). No recording, no 16-bit/stereo
-  (Pro/16), no ADPCM yet.
+- Sound Blaster 16 (220h, IRQ 7, 8-bit DMA 1, 16-bit DMA 5, announced by BLASTER=A220 I7 D1 H5 T6; DSP 4.05): DSP
+  reset, version, time constant or output rate (41h/42h), 8- and 16-bit, mono and stereo, signed and unsigned playback
+  by single-cycle and auto-init DMA (the SB 2.0 commands 14h/1Ch/90h/91h and the SB16 commands Bxh/Cxh, pause,
+  continue and exit auto-init for both widths), both 8237 controllers (channels 0-7), direct DAC, speaker on/off,
+  the mixer (index 224h, data 225h: IRQ and DMA set-up in 80h/81h, the interrupt source in 82h, volumes stored but not
+  applied yet), separate interrupt acknowledges (22Eh 8-bit, 22Fh 16-bit), interrupts at the end of blocks in real
+  time (by the audio stream, or by the clock without a sound card). No recording, no SB Pro stereo (mixer 0Eh), no
+  ADPCM yet.
 - Interrupt controller: mask registers (21h, A1h), the in-service register (read after OCW3) for the timer, keyboard and
   Sound Blaster lines, end-of-interrupt, and the vector base set by ICW1-4 (extenders move it off 8-15).
 - DPMI 0.9 host, stage 1 (`dos -p <program>`; off by default because DOS extenders such as DOS/4GW then take it instead of their own switching): INT 2Fh 1687h, the switch entry, host-owned GDT/IDT/LDT, INT 31h descriptors (0000-000C), real-mode vectors, protected-mode vectors, version, memory (0500-0502) from the XMS pool; INT 21h and the other BIOS/DOS services work from protected mode. DOS memory (0100/0101) and real-mode interrupt calls (0300) of host-served vectors work. The environment segment in the PSP (word 2Ch) is a selector while the program runs and is restored at its end; DJGPP programs start (tested with DOjS 1.14). Not yet: exceptions to the program, real-mode calls of the program's own code (0301/0302), callbacks, hardware interrupt reflection.
