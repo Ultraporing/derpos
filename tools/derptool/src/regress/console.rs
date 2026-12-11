@@ -104,7 +104,7 @@ pub fn g_shell(r: &mut R) {
     );
 
     let o = all.seg(crypto);
-    r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 80 of 80 passed"));
+    r.check("checksum, compression and TLS crypto selftest", o[0].contains("selftest: 81 of 81 passed"));
 }
 
 pub fn shell_pipes_steps() -> Vec<Step> {

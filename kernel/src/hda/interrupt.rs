@@ -14,7 +14,7 @@ static ON: AtomicBool = AtomicBool::new(false);
 /// The output stream's registers (controller base plus stream offset), for the handler.
 static STREAM: AtomicUsize = AtomicUsize::new(0);
 
-fn key() -> usize {
+pub(super) fn key() -> usize {
     &COMPLETIONS as *const AtomicU64 as usize
 }
 

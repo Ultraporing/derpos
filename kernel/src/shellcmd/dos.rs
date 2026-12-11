@@ -27,6 +27,8 @@ struct Shell<'a> {
     buttons: u8,
     shown: u8,
     tablet: Option<(u16, u16)>,
+    /// The machine's channel of the kernel mixer while it makes sound.
+    audio: Option<crate::hda::Stream>,
 }
 
 impl Shell<'_> {
@@ -111,20 +113,26 @@ impl Host for Shell<'_> {
     }
 
     fn audio_start(&mut self) -> bool {
-        crate::hda::stream_start().is_ok()
+        if self.audio.is_none() {
+            self.audio = crate::hda::Stream::open(crate::hda::Class::Dos, crate::hda::mixer::RATE).ok();
+        }
+        self.audio.is_some()
     }
 
     fn audio_room(&mut self) -> usize {
-        crate::hda::stream_room()
+        self.audio.as_ref().map_or(0, |s| s.room())
     }
 
     fn audio_push(&mut self, frames: &[i16]) {
-        crate::hda::stream_push(frames);
+        if let Some(s) = &self.audio {
+            s.push(frames);
+        }
     }
 
     fn audio_stop(&mut self) {
-        crate::hda::stream_drain();
-        crate::hda::stream_stop();
+        if let Some(s) = self.audio.take() {
+            s.drain();
+        }
     }
 
     fn dpmi(&mut self) -> bool {
@@ -287,6 +295,7 @@ pub fn dos(args: &str, files: &mut Files) {
             buttons: 0,
             shown: 0,
             tablet: None,
+            audio: None,
             title: alloc::format!("DOS: {name}"),
         },
         &data,

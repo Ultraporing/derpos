@@ -1,14 +1,18 @@
 //! Sound: an Intel High Definition Audio controller and its codec, playing 16-bit
-//! stereo at 48 kHz (other rates are converted). Played buffers raise an MSI message
-//! (`interrupt`), so the players sleep until then; without MSI they look every tick. The codec's
+//! stereo at 48 kHz. Every sound is a channel of the kernel mixer (`channel`, `mixer`), which converts the rates,
+//! applies the volumes and owns the device's output ring (`stream`). Played buffers raise an MSI message
+//! (`interrupt`), so the mixer sleeps until then; without MSI it looks every tick. The codec's
 //! widgets are walked to find an output pin and the converter behind it; every
 //! output pin that is connected gets switched on.
 
+mod channel;
 mod interrupt;
+mod jack;
+pub mod mixer;
 mod stream;
 mod wav;
 
-pub use stream::{stream_drain, stream_push, stream_room, stream_start, stream_stop, stream_wait};
+pub use channel::{CLASS_NAMES, Class, Stream, list as channels};
 pub use wav::{parse_wav, tone};
 
 use crate::dma::Dma;
@@ -34,9 +38,6 @@ const SD_LVI: usize = 0x0C;
 const SD_FMT: usize = 0x12;
 const SD_BDLPL: usize = 0x18;
 const SD_BDLPU: usize = 0x1C;
-
-const MAX_BYTES: usize = 8 << 20;
-const CHUNK: usize = 64 << 10;
 
 /// A running stream over a ring buffer that the caller keeps filling (`stream_push`).
 struct Ring {
@@ -240,57 +241,6 @@ impl Hda {
         // all converters must listen: the others are remembered by their stream tag setting above
         Some(hda)
     }
-
-    /// Plays 16-bit stereo samples (interleaved) at 48 kHz.
-    fn play(&self, samples: &[i16]) -> Result<(), &'static str> {
-        let mut bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        // a little silence behind the sound, so that nothing is cut off
-        bytes.extend(core::iter::repeat(0u8).take(48 * 4 * 20));
-        let total = bytes.len().div_ceil(128) * 128;
-        if total > MAX_BYTES {
-            return Err("sound too long");
-        }
-        bytes.resize(total, 0);
-        let mut data = Dma::new(total).ok_or("out of memory")?;
-        data.bytes().copy_from_slice(&bytes);
-        let entries = total.div_ceil(CHUNK);
-        let mut list = Dma::aligned(entries * 16, 128).ok_or("out of memory")?;
-        for i in 0..entries {
-            let length = CHUNK.min(total - i * CHUNK);
-            let at = i * 16;
-            list.write32(at, (data.addr() + (i * CHUNK) as u64) as u32);
-            list.write32(at + 4, ((data.addr() + (i * CHUNK) as u64) >> 32) as u32);
-            list.write32(at + 8, length as u32);
-            list.write32(at + 12, (i == entries - 1) as u32); // interrupt on completion of the last
-        }
-        let sd = self.output_stream;
-        // reset the stream
-        self.w8(sd + SD_CTL, 0);
-        let end = cpu::Deadline::after_ms(50);
-        while self.r8(sd + SD_CTL) & 1 != 0 && !end.expired() {}
-        self.w8(sd + SD_CTL, 1);
-        let end = cpu::Deadline::after_ms(50);
-        while self.r8(sd + SD_CTL) & 1 == 0 && !end.expired() {}
-        self.w8(sd + SD_CTL, 0);
-        let end = cpu::Deadline::after_ms(50);
-        while self.r8(sd + SD_CTL) & 1 != 0 && !end.expired() {}
-        self.w8(sd + SD_STS, 0x1C);
-        self.w8(sd + SD_CTL + 2, 1 << 4); // stream tag 1
-        self.w32(sd + SD_CBL, total as u32);
-        self.w16(sd + SD_LVI, (entries - 1) as u16);
-        self.w16(sd + SD_FMT, 0x0011); // 48 kHz, 16 bit, two channels
-        self.w32(sd + SD_BDLPL, list.addr() as u32);
-        self.w32(sd + SD_BDLPU, (list.addr() >> 32) as u32);
-        self.verb16(self.dac, 0x2, 0x0011);
-        let seen = interrupt::completions();
-        self.w8(sd + SD_CTL, 2 | (interrupt::on() as u8) << 2); // run, interrupt on completion
-        let milliseconds = (total as u64) / (48 * 4) + 500;
-        // the last entry completes: the handler counts it (and clears the flag), or the flag is seen here
-        let done = interrupt::wait_until(seen, milliseconds, || self.r8(sd + SD_STS) & 4 != 0);
-        self.w8(sd + SD_CTL, 0);
-        self.w8(sd + SD_STS, 0x1C);
-        if done { Ok(()) } else { Err("the sound did not finish (no output?)") }
-    }
 }
 
 pub fn init() {
@@ -322,24 +272,21 @@ pub fn status() -> Option<String> {
     HDA.lock().as_ref().map(|h| h.description.clone())
 }
 
-/// Plays interleaved 16-bit stereo samples at `rate` (converted to 48 kHz if different).
+/// Checks of the mixer and the codec graph search, for `selftest`.
+pub fn selftest() -> bool {
+    mixer::selftest()
+}
+
+/// Is there a sound card with an output?
+pub fn present() -> bool {
+    HDA.lock().is_some()
+}
+
+/// Plays interleaved 16-bit stereo samples at `rate` through a channel of the mixer and returns when they have been
+/// played (other sounds keep playing meanwhile).
 pub fn play(samples: &[i16], rate: u32) -> Result<(), &'static str> {
-    let guard = HDA.lock();
-    let hda = guard.as_ref().ok_or("no sound card (QEMU: -device intel-hda -device hda-duplex)")?;
-    if rate == 48000 {
-        return hda.play(samples);
-    }
-    if rate < 4000 || rate > 192_000 {
-        return Err("unsupported sample rate");
-    }
-    // nearest neighbour: crude, but good enough for speech and effects
-    let frames = samples.len() / 2;
-    let out_frames = (frames as u64 * 48000 / rate as u64) as usize;
-    let mut converted = Vec::with_capacity(out_frames * 2);
-    for i in 0..out_frames {
-        let from = ((i as u64 * rate as u64 / 48000) as usize).min(frames.saturating_sub(1));
-        converted.push(samples[from * 2]);
-        converted.push(samples[from * 2 + 1]);
-    }
-    hda.play(&converted)
+    let stream = Stream::open(Class::System, rate)?;
+    stream.push_all(samples, rate);
+    stream.drain();
+    Ok(())
 }

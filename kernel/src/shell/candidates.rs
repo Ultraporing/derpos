@@ -109,6 +109,7 @@ pub const COMMANDS: &[&str] = &[
     "source",
     "stat",
     "streamtone",
+    "volume",
     "sum",
     "tail",
     "tee",

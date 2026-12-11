@@ -56,6 +56,7 @@ fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
+    results.push(("sound: mixer, volumes, saturation, rate conversion, codec graph", crate::hda::selftest()));
     results.push(("i18n texts in en and de, desktop themes", crate::i18n::selftest() && crate::gui::theme::selftest()));
     for (name, _) in results.iter().filter(|(_, passed)| !passed) {
         println!("FAILED: {name}");
@@ -420,7 +421,8 @@ source <file> [args]  run the lines of a file as commands (# comments)
 cmd | cmd, cmd > file, cmd >> file  pipes and redirection; after a pipe: grep [-i -v -c] pat [file], sort [-r], uniq, rev, wc, head/tail [-n], cat, tee file
 twoconn <host[:port]> [path]  open two connections at once (test)
 trust [file]  add a root certificate (DER or PEM); without a file: count the roots
-sound     the sound card; beep [hz] [ms], streamtone [hz] [ms], play <file.wav>
+sound     the sound card and its codec; beep [hz] [ms], streamtone [hz[,hz]] [ms], play <file.wav>
+volume [0-100|mute|unmute|system|dos|programs 0-100]  the mixer's volumes; record <file.wav> [seconds]  from the microphone
 dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
