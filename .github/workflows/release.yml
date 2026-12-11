@@ -1,5 +1,6 @@
-# Release assets: signs BOOTX64.EFI for Secure Boot, adds the certificate and a ready USB stick
-# folder with Debian's Microsoft-signed shim, then scans the binary with VirusTotal.
+# Release assets: adds a Secure Boot USB stick folder (Debian's Microsoft-signed shim, MokManager and
+# DerpOS signed with the DerpOS key) and the certificate, then scans with VirusTotal. BOOTX64.EFI
+# itself stays unsigned: Defender's machine-learning check flagged the self-signed binary.
 # The signing key (DB_KEY, DB_PEM) and the VirusTotal key (VT_API_KEY) live only in the `release`
 # environment (branch master and tags v* only), so no other workflow can read them.
 name: release
@@ -55,7 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     permissions:
-      contents: write # replaces BOOTX64.EFI and adds the Secure Boot files
+      contents: write # adds the Secure Boot files
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -81,7 +82,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/in" "$RUNNER_TEMP/deb"
           gh release download "$TAG" --pattern BOOTX64.EFI --dir "$RUNNER_TEMP/in" --clobber
-          # a binary signed by an earlier run is signed again from its own unsigned part by sign-efi
           cd "$RUNNER_TEMP/deb"
           curl -fsS -o shim.deb "https://deb.debian.org/debian/$SHIM_DEB"
           curl -fsS -o mm.deb "https://deb.debian.org/debian/$MM_DEB"
@@ -136,10 +136,10 @@ jobs:
       - if: steps.key.outputs.ok == '1'
         name: Upload to the release
         run: |
-          gh release upload "$TAG" "$RUNNER_TEMP/out/BOOTX64.EFI" "$RUNNER_TEMP/out/derpos.cer" "$RUNNER_TEMP/out/DerpOS-secureboot-usb.zip" --clobber
+          gh release upload "$TAG" "$RUNNER_TEMP/out/derpos.cer" "$RUNNER_TEMP/out/DerpOS-secureboot-usb.zip" --clobber
           body=$(gh release view "$TAG" --json body --jq .body | awk '/<!-- derpos:secureboot:start -->/{s=1} !s{print} /<!-- derpos:secureboot:end -->/{s=0}')
           note=$(printf '%s\n' '<!-- derpos:secureboot:start -->' \
-            '**Secure Boot:** `BOOTX64.EFI` is signed with the DerpOS key (certificate `derpos.cer`). With the factory keys of a PC use `DerpOS-secureboot-usb.zip` (Debian'"'"'s Microsoft-signed shim, enroll `derpos.cer` once in MokManager); see docs/secureboot.md, option A.' \
+            '**Secure Boot:** `BOOTX64.EFI` is unsigned. For a PC with Secure Boot on and its factory keys use `DerpOS-secureboot-usb.zip`: Debian'"'"'s Microsoft-signed shim starts DerpOS signed with the DerpOS key; enroll `derpos.cer` once in MokManager. See docs/secureboot.md, option A.' \
             '<!-- derpos:secureboot:end -->')
           gh release edit "$TAG" --notes "$(printf '%s\n\n%s\n' "$body" "$note")"
 
@@ -171,7 +171,9 @@ jobs:
           vt_api_key: ${{ secrets.VT_API_KEY }}
           github_token: ${{ github.token }}
           release_id: ${{ steps.key.outputs.id }}
-          files: ^BOOTX64\.EFI$
+          files: |
+            ^BOOTX64\.EFI$
+            ^DerpOS-secureboot-usb\.zip$
           request_rate: 4
           reuse_existing_report: true
           update_release_body: true
