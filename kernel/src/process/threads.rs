@@ -66,12 +66,17 @@ impl Process {
         if address % 4 != 0 || !self.accessible(address, 4, false) {
             return EFAULT;
         }
-        if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
-            return EAGAIN;
-        }
         static TICKET: AtomicU32 = AtomicU32::new(1);
         let ticket = TICKET.fetch_add(1, Ordering::Relaxed) as u64;
-        FUTEX.lock().push(Waiter { process: self.id, address, ticket, woken: false });
+        {
+            // the value is compared and the waiter entered under the lock `futex_wake` takes: a thread that changes
+            // the word and wakes in between would otherwise find no waiter, and this one would wait for good (#73)
+            let mut waiters = FUTEX.lock();
+            if unsafe { (address as *const u32).read_volatile() } != expected as u32 {
+                return EAGAIN;
+            }
+            waiters.push(Waiter { process: self.id, address, ticket, woken: false });
+        }
         let mut spins = 0;
         let result = loop {
             if spins < 50 {
