@@ -169,8 +169,12 @@ impl Net {
             c.state = 0; // reset
             return;
         }
+        if flags & 0x10 != 0 {
+            c.window = u32::from(u16::from_be_bytes([segment[14], segment[15]]));
+        }
         match c.state {
             1 if flags & 0x12 == 0x12 && ack == c.seq.wrapping_add(1) => {
+                c.mss = mss_option(&segment[20..offset]).unwrap_or(536);
                 c.ack = seq.wrapping_add(1);
                 c.seq = ack; // the SYN used one number
                 c.una = ack;
@@ -178,7 +182,8 @@ impl Net {
                 self.tcp_segment(at, 0x10, &[], &[]);
             }
             2 => {
-                if flags & 0x10 != 0 && ack.wrapping_sub(c.una) < 1 << 31 {
+                // an acknowledgement moves forward, and never past what was sent
+                if flags & 0x10 != 0 && ack.wrapping_sub(c.una) <= c.seq.wrapping_sub(c.una) {
                     c.una = ack;
                 }
                 let mut reply = false;
@@ -201,6 +206,41 @@ impl Net {
             _ => {}
         }
     }
+}
+
+/// The maximum segment size option of a SYN (kind 2, length 4), kept between 64 and 1460 bytes.
+fn mss_option(mut options: &[u8]) -> Option<usize> {
+    while let [kind, rest @ ..] = options {
+        match kind {
+            0 => return None,
+            1 => options = rest,
+            _ => {
+                let length = *rest.first()? as usize;
+                if length < 2 || length > options.len() {
+                    return None;
+                }
+                if *kind == 2 && length == 4 {
+                    return Some((u16::from_be_bytes([options[2], options[3]]) as usize).clamp(64, 1460));
+                }
+                options = &options[length..];
+            }
+        }
+    }
+    None
+}
+
+/// For `selftest`: the MSS option parser on good, padded, clamped and broken option lists.
+pub(crate) fn selftest() -> bool {
+    mss_option(&[2, 4, 0x05, 0xB4]) == Some(1460)
+        && mss_option(&[1, 1, 2, 4, 0x02, 0x18]) == Some(536)
+        && mss_option(&[2, 4, 0, 10]) == Some(64)
+        && mss_option(&[2, 4, 0xFF, 0xFF]) == Some(1460)
+        && mss_option(&[4, 2, 2, 4, 1, 0]) == Some(256)
+        && mss_option(&[2, 4, 5]).is_none()
+        && mss_option(&[3, 0, 2, 4, 1, 0]).is_none()
+        && mss_option(&[3, 9, 2, 4, 1, 0]).is_none()
+        && mss_option(&[0, 2, 4, 1, 0]).is_none()
+        && mss_option(&[]).is_none()
 }
 
 /// The TCP checksum, with the pseudo header. Zero for a good segment.

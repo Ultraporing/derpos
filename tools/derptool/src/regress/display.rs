@@ -25,6 +25,8 @@ pub fn g_display_virtio(r: &mut R) {
             "cmd:display",
             "screen:text:1024x768:000000",
             "cmd:irq",
+            // the last step's output can be cut off when the session ends: one more command after it
+            "cmd:echo irq-done",
         ],
     );
     r.check("virtio-gpu: the driver takes the screen from the firmware", out.contains("display: virtio-gpu 1280x800"));

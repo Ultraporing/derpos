@@ -180,9 +180,9 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
         let server = net.dns;
         (server, net.resolve(server).ok_or("no answer from the network (DNS server not reachable)")?)
     };
-    for attempt in 0..2 {
+    for _ in 0..2 {
         let port = super::udp::source_port();
-        let id = (cpu::ticks() as u16).wrapping_add(attempt);
+        let id = u16::from_le_bytes(crate::rng::bytes::<2>()); // random: a forged answer must guess it
         let mut query = Vec::new();
         query.extend_from_slice(&id.to_be_bytes());
         query.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]); // ask recursively, one question

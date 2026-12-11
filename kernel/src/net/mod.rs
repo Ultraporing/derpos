@@ -62,6 +62,7 @@ fn pause(seen: u64) {
 mod api;
 mod dhcp;
 mod e1000;
+pub(crate) use stack::selftest as tcp_selftest;
 mod rtl8139;
 mod stack;
 mod tcp;
@@ -104,6 +105,9 @@ struct Conn {
     seq: u32,  // next sequence number to send
     ack: u32,  // next sequence number expected
     una: u32,  // oldest unacknowledged by the peer
+    /// The peer's receive window (latest segment) and maximum segment size (SYN-ACK option, else 536).
+    window: u32,
+    mss: usize,
     buffer: Vec<u8>,
     fin: bool,
 }

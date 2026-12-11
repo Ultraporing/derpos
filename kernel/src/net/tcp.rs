@@ -24,9 +24,15 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
             return Err("too many connections");
         }
         let mac = net.resolve(destination).ok_or("no answer to the address request")?;
-        static PORT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(40000);
-        let local_port = PORT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % 20000 + 40000;
-        let start = (cpu::ticks() as u32).wrapping_mul(2654435761);
+        // a random local port (RFC 6056) that no open connection uses: a counter lets others guess the next one
+        let local_port = loop {
+            let port = 40000 + u16::from_le_bytes(crate::rng::bytes::<2>()) % 20000;
+            if !net.conns.iter().any(|c| c.local_port == port) {
+                break port;
+            }
+        };
+        // a random initial sequence number (RFC 6528): one guessed from the clock lets others inject data
+        let start = u32::from_le_bytes(crate::rng::bytes::<4>());
         let id = net.next_socket;
         net.next_socket += 1;
         net.conns.push(Conn {
@@ -39,6 +45,8 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
             seq: start,
             ack: 0,
             una: start,
+            window: 0,
+            mss: 536,
             buffer: Vec::new(),
             fin: false,
         });
@@ -75,41 +83,62 @@ fn forget(id: u32) {
 }
 
 /// Sends data and waits until it is acknowledged.
+/// Most bytes in flight, whatever window the peer offers.
+const MAX_IN_FLIGHT: usize = 16 * 1024;
+
+/// Sends `data` with as many segments in flight as the peer's window allows (at most `MAX_IN_FLIGHT`); after 500 ms
+/// without progress everything from the oldest unacknowledged byte is sent again (go back N), six times at most.
 pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
-    for chunk in data.chunks(1000) {
-        let target = with_conn(socket, |net, at| net.conns[at].seq.wrapping_add(chunk.len() as u32))?;
-        let mut acknowledged = false;
-        for _ in 0..6 {
-            with_conn(socket, |net, at| net.tcp_segment(at, 0x18, chunk, &[]))?; // push, ack
-            let end = cpu::Deadline::after_ms(500);
-            while !end.expired() {
-                let seen = arrivals();
-                let state = with_conn(socket, |net, _| {
-                    net.poll();
-                    let c = net.conns.iter().find(|c| c.id == socket.0);
-                    c.map(|c| (c.state, c.una))
-                })?;
-                match state {
-                    Some((2, una)) => {
-                        if una == target {
-                            acknowledged = true;
-                            break;
-                        }
-                    }
-                    _ => return Err("connection lost"),
-                }
-                pause(seen);
-            }
-            if acknowledged {
-                break;
-            }
+    let base = with_conn(socket, |net, at| net.conns[at].seq)?;
+    let (mut sent, mut tries) = (0usize, 0);
+    loop {
+        let (acked, window, mss) = with_conn(socket, |net, at| {
+            let c = &net.conns[at];
+            ((c.una.wrapping_sub(base) as usize).min(sent), c.window as usize, c.mss)
+        })?;
+        if acked == data.len() {
+            return Ok(());
         }
-        if !acknowledged {
-            return Err("the server does not acknowledge");
+        // fill the window (at least one byte, even if the peer announced none: a window probe)
+        let limit = window.min(MAX_IN_FLIGHT).max(1);
+        while sent < data.len() && sent - acked < limit {
+            let n = mss.min(data.len() - sent).min(limit - (sent - acked));
+            let chunk = &data[sent..sent + n];
+            with_conn(socket, |net, at| {
+                net.conns[at].seq = base.wrapping_add(sent as u32);
+                net.tcp_segment(at, 0x18, chunk, &[]); // push, ack
+                net.conns[at].seq = base.wrapping_add((sent + n) as u32);
+            })?;
+            sent += n;
         }
-        with_conn(socket, |net, at| net.conns[at].seq = target)?;
+        // wait for progress
+        let end = cpu::Deadline::after_ms(500);
+        let progress = loop {
+            let seen = arrivals();
+            let state = with_conn(socket, |net, _| {
+                net.poll();
+                net.conns.iter().find(|c| c.id == socket.0).map(|c| (c.state, c.una))
+            })?;
+            match state {
+                Some((2, una)) if (una.wrapping_sub(base) as usize).min(sent) > acked => break true,
+                Some((2, _)) => {}
+                _ => return Err("connection lost"),
+            }
+            if end.expired() {
+                break false;
+            }
+            pause(seen);
+        };
+        if progress {
+            tries = 0;
+        } else {
+            tries += 1;
+            if tries > 6 {
+                return Err("the server does not acknowledge");
+            }
+            sent = acked; // send again from the oldest unacknowledged byte
+        }
     }
-    Ok(())
 }
 
 /// Received data: Ok(Some) with bytes, Ok(None) when the server has closed,

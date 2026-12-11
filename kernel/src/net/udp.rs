@@ -3,7 +3,6 @@
 //! client) are not blocked for seconds by a slow server.
 
 use super::*;
-use core::sync::atomic::{AtomicU16, Ordering};
 
 /// The next datagram for `port` that `wanted` (sender address, sender port, data) accepts, waiting up to `ms`.
 pub(super) fn wait_for(port: u16, ms: u64, mut wanted: impl FnMut(&Ip, u16, &[u8]) -> bool) -> Option<(Ip, Vec<u8>)> {
@@ -26,10 +25,10 @@ pub(super) fn wait_for(port: u16, ms: u64, mut wanted: impl FnMut(&Ip, u16, &[u8
     }
 }
 
-/// A source port for one request.
+/// A random source port for one request (49152-65535, RFC 6056): with the random DNS id it makes a forged answer
+/// a guess of about 30 bits instead of a few tries (Kaminsky's cache poisoning).
 pub(super) fn source_port() -> u16 {
-    static SOURCE: AtomicU16 = AtomicU16::new(51000);
-    SOURCE.fetch_add(1, Ordering::Relaxed) | 0xC000
+    u16::from_le_bytes(crate::rng::bytes::<2>()) | 0xC000
 }
 
 /// Sends `request` to `server:port` and returns the first answer from that server and port, waiting `ms`.
