@@ -62,6 +62,7 @@ fn pause(seen: u64) {
 mod api;
 mod dhcp;
 mod e1000;
+mod rtl8139;
 mod stack;
 mod tcp;
 mod udp;
