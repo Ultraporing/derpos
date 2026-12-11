@@ -6,7 +6,8 @@
 //!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
 //!            screen:<name>:<W>x<H>:<RRGGBB>[:<min>] (a screenshot of that size showing that color, see shotcheck.rs)
-//!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller)
+//!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller;
+//!            the reply of an `info` command is printed on stderr)
 //! DERP_NO_PS2=1 starts the machine without a PS/2 controller (keys then only reach USB keyboards).
 //! Paths: QEMU, OVMF_CODE, OVMF_VARS environment variables; QEMU_DIR overrides the directory of the
 //! defaults (F:\qemu on Windows). Exit code 0 only if all steps worked and the kernel did not panic.
@@ -699,6 +700,10 @@ pub fn run(args: &[String]) -> i32 {
             "mon" => {
                 // an error of the monitor (a wrong device or drive) would otherwise go unnoticed
                 let reply = vm.monitor_output(value, 1.0);
+                // `info` commands are asked to be read (e.g. `info registers -a` when the guest hangs)
+                if value.starts_with("info") {
+                    eprintln!("monitor {value}:\n{}", reply.replace('\r', ""));
+                }
                 if reply.contains("rror") || reply.contains("not found") || reply.contains("nvalid") {
                     failed = Some(format!(
                         "monitor: {}",
