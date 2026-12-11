@@ -2,7 +2,8 @@
 //! passphrase in a small box. The passphrase lives only in a `Secret`, is shown as stars, never goes to the trace
 //! and is wiped right after the try. The check is `Files::unlock_volume`, the same as the shell's `unlock`
 //! (duress check after a refused passphrase). Then the decrypted view is mounted like any volume: read-only unless
-//! "Mount read-write" is ticked. "Lock" in the volume's menu unmounts it and forgets the key.
+//! "Mount read-write" is ticked. "Lock" in the volume's menu unmounts it and forgets the key. For a BitLocker
+//! startup key, the path of the `.BEK` file on a mounted volume is typed into the same box.
 
 use super::Browser;
 use crate::files::Files;

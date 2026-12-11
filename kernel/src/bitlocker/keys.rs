@@ -154,12 +154,37 @@ fn refusal(meta: &Meta) -> &'static str {
         "TPM only: type the recovery password (48 digits). BitLocker sealed the key in the TPM of the computer that \
          encrypted the volume, which DerpOS cannot ask"
     } else if has(protection::STARTUP_KEY) {
-        "Startup key: type the recovery password. BitLocker startup key files (.BEK) are not supported"
+        "Startup key: type the path of the .BEK file on a mounted volume, or the recovery password"
     } else if has(protection::SMART_CARD) {
         "Smart card: type the recovery password. BitLocker smart card protectors are not supported"
     } else {
         "BitLocker: no key protector that DerpOS supports"
     }
+}
+
+/// The volume key from an opened master key: the metadata validated, then the volume key unwrapped.
+fn from_master(meta: &Meta, master: &Key) -> Result<Key> {
+    validated(&master.0, meta)?;
+    let raw = unwrap(&master.0, &meta.fvek).ok_or("BitLocker: the volume key cannot be opened")?;
+    fvek_layout(meta.method, raw)
+}
+
+/// The volume key from a startup key file (.BEK): its GUID names the protector, its key unwraps the master key.
+pub fn volume_key_from_file(meta: &Meta, file: &[u8]) -> Result<Key> {
+    let startup = super::bek::parse(file, &meta.volume_guid)?;
+    let Some(vmk) = meta.vmks.iter().find(|v| v.guid == startup.vmk) else {
+        return Err("this startup key file belongs to another BitLocker volume (no key protector with its GUID)");
+    };
+    if vmk.protection & protection::TPM != 0 {
+        return Err("TPM and startup key: this protector also needs the TPM of the computer that encrypted the \
+                    volume, which DerpOS cannot ask: use the recovery password");
+    }
+    if vmk.protection != protection::STARTUP_KEY {
+        return Err("this file names a key protector that is not a startup key");
+    }
+    let wrapped = vmk.wrapped.as_ref().ok_or("BitLocker: the startup key protector has no wrapped key")?;
+    let master = unwrap(&startup.key.0, wrapped).ok_or("this startup key file does not open the volume (damaged?)")?;
+    from_master(meta, &master)
 }
 
 /// The volume key for `input` (a recovery password or the user password; ignored by a clear key), and the name of
@@ -179,14 +204,12 @@ pub fn volume_key(meta: &Meta, input: &[u8]) -> Result<(Key, &'static str)> {
     for vmk in order {
         tried = true;
         let Some(master) = try_vmk(vmk, input, recovery_key.as_ref()) else { continue };
-        validated(&master.0, meta)?;
-        let raw = unwrap(&master.0, &meta.fvek).ok_or("BitLocker: the volume key cannot be opened")?;
         let how = match vmk.protection {
             protection::CLEAR => "clear key (BitLocker is suspended on this volume)",
             protection::RECOVERY => "recovery password",
             _ => "password",
         };
-        return Ok((fvek_layout(meta.method, raw)?, how));
+        return Ok((from_master(meta, &master)?, how));
     }
     let can_password = meta.vmks.iter().any(|v| v.protection == protection::PASSWORD);
     let can_recovery = meta.vmks.iter().any(|v| v.protection == protection::RECOVERY);
