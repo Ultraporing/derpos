@@ -59,6 +59,7 @@ pub struct Files {
     mounted_boot: bool,                      // the mounted volume is the one the system started from
     force: bool,                             // the shell's -f for this one command: boot files may be changed
     held: Vec<held::Held>,                   // mounted volumes besides the current one (held.rs)
+    preferred_system: Option<String>,        // the system the user picked last (explorer): programs run under it
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -93,6 +94,7 @@ impl Files {
             mounted_boot: false,
             force: false,
             held: Vec::new(),
+            preferred_system: None,
         };
         files.idents(); // read once here, so that Tab completion has the names without reading a disk
         files
@@ -491,4 +493,5 @@ pub fn selftest() -> bool {
         && route::selftest()
         && winver::selftest()
         && fstab::selftest()
+        && installs::selftest()
 }

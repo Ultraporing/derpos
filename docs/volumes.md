@@ -31,11 +31,14 @@ needed), the volume the program runs from stays current, and a write to such a v
 else. A letter the installation does not have gives "not found". Without a detected installation a drive letter is
 dropped as before (everything lands on the one volume).
 
-`%SystemRoot%`/`windir`, `%SystemDrive%`, `%ProgramFiles%`, `%ProgramData%`, `PATH`, and, when `\Users` holds exactly
-one real user folder, `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%` and `%USERNAME%` are answered from that
-installation by `GetEnvironmentVariableW` and `ExpandEnvironmentStringsW`. Not yet: the folder names from the
-installation's registry (`ProfileList`), several user profiles, `\\server\share` paths, asking which installation
-when a volume belongs to several (the Windows lying on the volume wins, else the first in `lsos` order).
+`%SystemRoot%`/`windir`, `%SystemDrive%`, `%ProgramFiles%`, `%ProgramData%`, `PATH`, and, when a user folder (profile, `C:\Users\<name>`) is
+chosen, `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%` and `%USERNAME%` are answered from that
+installation by `GetEnvironmentVariableW` and `ExpandEnvironmentStringsW`. The profile is the only one under `\Users`,
+or with several the one named like the logged-in DerpOS user (a convenience that only picks the folder; it is no login to
+Windows and checks no rights). Not yet: the folder names from the
+installation's registry (`ProfileList`), a real login with the Windows account (guest identity, docs/security.md), `\\server\share` paths, asking which installation
+when a volume belongs to several: the Windows lying on the volume wins, then the one picked last in the explorer
+(its list entry was clicked), else the first in `lsos` order.
 
 ## Which name is shown
 
