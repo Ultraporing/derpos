@@ -21,6 +21,7 @@ concurrency:
 jobs:
   nightly:
     runs-on: ubuntu-latest
+    environment: nightly # its protection rules (who may start it, which branches) apply
     steps:
       - uses: actions/checkout@v4
         with:
