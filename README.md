@@ -16,10 +16,17 @@ GRUB/Bochs version remains in the history (branch `master` up to commit 805f677)
 **Experimental.** Tested in QEMU only. Do not give it write access to disks with
 data you care about.
 
-| Desktop | Text mode |
+| **Desktop** | **Installed systems in the explorer** |
 |---|---|
-| ![Desktop with a terminal and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, four CPUs](docs/screenshots/text-mode.png) |
+| ![Desktop with a terminal and the file explorer](docs/screenshots/desktop.png) | ![File explorer: the detected Windows above the Drives list](docs/screenshots/explorer-os.png) |
+| **Task Manager: processes** | **Text mode** |
+| ![Task Manager: programs with PID, owner, CPU, memory, threads and state, End task](docs/screenshots/taskmgr-processes.png) | ![Text mode: disks, files, four CPUs](docs/screenshots/text-mode.png) |
+
+<details>
+<summary>More Screenshots</summary>
+
 | **Start menu** | **Keyboard settings** |
+|---|---|
 | ![Start menu with task manager, terminal, file explorer, settings, text editor and power](docs/screenshots/start-menu.png) | ![Settings: keyboard languages and layouts](docs/screenshots/settings-keyboard.png) |
 | **Date and time** | **Time zone** |
 | ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
@@ -37,8 +44,10 @@ data you care about.
 | ![The rat theme: brown window frames, pink accents, a rat and a wedge of cheese drawn on the wallpaper, rat head on the start button](docs/screenshots/start-menu-rat.png) | ![Start menu, taskbar clock and window titles in German](docs/screenshots/start-menu-de.png) |
 | **Volume names and aliases** | **Terminal multiplexer (`mux`)** |
 | ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | ![mux: three panes with their own shells, borders and the status line](docs/screenshots/mux.png) |
-| **Task Manager: processes** | **Task Manager: performance** |
-| ![Task Manager: programs with PID, owner, CPU, memory, threads and state, End task](docs/screenshots/taskmgr-processes.png) | ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) |
+| **Task Manager: performance** |  |
+| ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) |  |
+
+</details>
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
