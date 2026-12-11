@@ -45,6 +45,13 @@ store and checks: signed image boots; `reboot` and `shutdown` work; unsigned, ta
 wrongly signed images are refused with `Access Denied`; the image still boots in setup
 mode and on firmware without Secure Boot.
 
+To try a release's shim stick by hand like on a PC with factory keys, enroll Microsoft's UEFI
+CA 2011 (from Microsoft, `go.microsoft.com/fwlink/p/?linkid=321194`) as db with throwaway PK
+and KEK, and boot the unpacked `DerpOS-secureboot-usb.zip` as a `fat:` drive with
+`edk2-x86_64-secure-code.fd`:
+
+    derptool varstore enroll F:\qemu\share\edk2-i386-vars.fd vars.fd PK.pem KEK.pem MicCorUEFCA2011.crt
+
 ### shim and MOK (tested by hand, not part of the script)
 With Debian 13's `shim-signed` 1.51~1+deb13u1 (shim 16.1-2~deb13u1) and its MokManager,
 package hashes checked against Debian's package index (fetched over HTTPS; the index's
