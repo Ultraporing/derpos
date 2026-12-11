@@ -41,7 +41,7 @@ impl Hda {
         self.w16(sd + SD_FMT, 0x0011);
         self.w32(sd + SD_BDLPL, list.addr() as u32);
         self.w32(sd + SD_BDLPU, (list.addr() >> 32) as u32);
-        self.verb16(self.dac, 0x2, 0x0011);
+        self.set_output_format();
         self.w8(sd + SD_CTL, 2 | (interrupt::on() as u8) << 2); // run, interrupt on completion
         self.ring = Some(Ring { data, bytes, played: 0, last: 0, written: 0, cleared: 0, _list: list });
         Ok(())
