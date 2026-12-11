@@ -11,7 +11,7 @@ It is small on purpose: it has the rights of the commands you type and nothing m
     source <file> [arguments]      (the same engine, the lines are not shown)
 
 The file is read from the mounted volume (`mount d0p1`, then `ds hello.ds`). `scripts/` in the repository holds
-examples (`hello.ds`, `count.ds`, `sysinfo.ds`, `checks.ds`); `kernel\build.bat` copies them to the ESP folder `scripts`.
+examples (`hello.ds`, `count.ds`, `sysinfo.ds`, `checks.ds`, `math.ds`); `kernel\build.bat` copies them to the ESP folder `scripts`.
 The extension is matched in any case (FAT shows `HELLO.DS`).
 
 `-q` does not show the commands, `-n N` lowers the step limit for this run.
@@ -32,6 +32,17 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
   condition may fail without stopping the script. Blocks nest up to 16 deep.
 - `repeat N [VAR]` ... `end`: the body N times (N up to 1,000,000); `VAR` gets 1, 2, 3, ...
 - `exit [code]`: ends the script with that status (default 0); `ds` leaves it in `$?`.
+- Arithmetic: `$(( expression ))` is replaced by its value, in scripts and at the prompt (not inside 'single
+  quotes'). Whole 64-bit numbers (decimal or `0x` hex), `+ - * / %`, comparisons `< <= > >= == !=` and `&& || !`
+  (1 or 0), unary `-`, parentheses. Variables are named with or without `$` (`$(( X + 1 ))`, `$(( $X + 1 ))`); an
+  unset or empty one is 0. Overflow, division by zero, a variable that is not a number or a bad expression is an
+  error: the line does not run and `$?` is 1. Up to 1000 characters, 32 levels of parentheses.
+- Functions: `function NAME` ... `end` at the top level of a script defines NAME for the whole script (also above
+  the definition). `NAME args` runs the body with its own `$0` (the function's name), `$1`..`$9` and `$#`; the caller's
+  come back afterwards. `return [code]` leaves the function (default: the status of the last command); that code
+  is the call's status, so a failing call stops the script unless the line starts with `-`, and `if NAME` tests it.
+  Functions may call each other and themselves, at most 32 deep. Names: letters, digits, `_`, `-`, not a keyword.
+  They are local to the script (a script run with `source` has its own).
 - `test`, `[ ... ]`, `true`, `false` (also usable at the prompt):
   `test -z|-n TEXT`, `test A = B`, `test A != B`, `test A -eq|-ne|-lt|-le|-gt|-ge B` (whole numbers),
   `test -e|-f|-d PATH`, and `!` in front negates. Quote or use variables carefully: an empty `$X` disappears.
@@ -63,3 +74,15 @@ reported with its line number and nothing has happened yet. A file may have 10,0
     end
     echo Hello, $WHO!
     date
+
+    # math.ds (part of it)
+    function fact
+      if test $1 -le 1
+        set F=1
+        return 0
+      end
+      fact $(( $1 - 1 ))
+      set F=$(( F * $1 ))
+    end
+    fact 6
+    echo 6! = $F

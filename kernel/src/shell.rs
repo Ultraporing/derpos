@@ -60,6 +60,7 @@ fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
+    results.push(("arithmetic: $(( )) operators, precedence, overflow and bad input", crate::arith::selftest()));
     results
         .push(("tcp: reassembly out of order, and the MSS option of an untrusted SYN-ACK", crate::net::tcp_selftest()));
     results
@@ -450,7 +451,15 @@ duress [set|off]  opt-in duress PIN and password: typed at any credential prompt
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let expanded;
     let line = if line.contains('$') {
-        expanded = vars::expand(line);
+        match vars::expand_checked(line) {
+            Ok(text) => expanded = text,
+            Err(error) => {
+                // a bad $(( )) : the line does not run, `$?` says it failed
+                println!("{error}");
+                crate::script::set_status(1);
+                return;
+            }
+        }
         expanded.as_str()
     } else {
         line

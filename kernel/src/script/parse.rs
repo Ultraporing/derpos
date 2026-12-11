@@ -30,7 +30,16 @@ pub enum Node {
         head: Command,
         body: Vec<Node>,
     },
+    /// `function NAME` ... `end`: defined for the whole script (only at its top level); `NAME args` runs the body
+    /// with `$1`.. set, `return [code]` leaves it.
+    Function {
+        name: String,
+        body: Vec<Node>,
+    },
 }
+
+/// Words a function may not be named (they mean something to the script or the shell's flow).
+const RESERVED: [&str; 9] = ["if", "else", "end", "repeat", "function", "return", "exit", "trace", "then"];
 
 enum Stop {
     End(usize),
@@ -41,6 +50,8 @@ enum Stop {
 struct Parser<'a> {
     lines: Vec<(usize, &'a str)>,
     at: usize,
+    /// Functions defined so far.
+    names: Vec<String>,
 }
 
 /// Splits off the `@` and `-` markers in front of a line.
@@ -104,6 +115,29 @@ impl Parser<'_> {
                     }
                     nodes.push(Node::Repeat { head: command(number, quiet, ignore, rest), body });
                 }
+                "function" => {
+                    let name = rest;
+                    let valid = !name.is_empty()
+                        && name.len() <= 32
+                        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                        && !name.starts_with(|c: char| c.is_ascii_digit() || c == '-')
+                        && !RESERVED.contains(&name);
+                    if !valid {
+                        return Err(format!("line {number}: function needs a name (letters, digits, _ and -)"));
+                    }
+                    if depth > 0 {
+                        return Err(format!("line {number}: a function is defined only at the top of the script"));
+                    }
+                    if self.names.iter().any(|n| n == name) {
+                        return Err(format!("line {number}: function {name} is defined twice"));
+                    }
+                    let (body, stop) = self.block(depth + 1)?;
+                    if !matches!(stop, Stop::End(_)) {
+                        return Err(format!("line {number}: function without end"));
+                    }
+                    self.names.push(String::from(name));
+                    nodes.push(Node::Function { name: String::from(name), body });
+                }
                 _ => nodes.push(Node::Command(command(number, quiet, ignore, text))),
             }
         }
@@ -128,10 +162,10 @@ pub fn parse(text: &str) -> Result<Vec<Node>, String> {
         }
         lines.push((i + 1, line));
     }
-    let mut parser = Parser { lines, at: 0 };
+    let mut parser = Parser { lines, at: 0, names: Vec::new() };
     match parser.block(0)? {
         (nodes, Stop::Eof) => Ok(nodes),
-        (_, Stop::End(line)) => Err(format!("line {line}: end without if or repeat")),
+        (_, Stop::End(line)) => Err(format!("line {line}: end without if, repeat or function")),
         (_, Stop::Else(line)) => Err(format!("line {line}: else without if")),
     }
 }

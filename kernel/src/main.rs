@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod acpi;
 mod ahci;
+mod arith;
 mod autostart;
 mod bench;
 mod bitlocker;
