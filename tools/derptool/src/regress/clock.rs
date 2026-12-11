@@ -28,7 +28,7 @@ pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
         let _ = fs::write(&path, text);
         args.push(format!("{name}={}", path.display()));
     }
-    for example in ["hello", "count", "sysinfo", "checks"] {
+    for example in ["hello", "count", "sysinfo", "checks", "math"] {
         let path = root.join("scripts").join(format!("{example}.ds"));
         args.push(format!("{}.DS={}", example.to_ascii_uppercase(), path.display()));
     }
@@ -177,6 +177,11 @@ pub fn script_steps() -> Vec<Step> {
         "test -d /",
         "echo dir=$?",
         "[ -f nothing ]",
-        "echo f=$?"
+        "echo f=$?",
+        "ds math.ds 6",
+        "echo exit=$?",
+        "echo $(( 2 + 3 * 4 )) $(( (7 - 9) * 0x10 ))",
+        "echo $(( 1 / 0 )) never",
+        "echo st=$?"
     ]
 }

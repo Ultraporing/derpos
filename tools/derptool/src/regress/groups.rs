@@ -224,6 +224,8 @@ pub const GROUPS: &[Group] = &[
             "ds: a missing file is reported",
             "example scripts hello, count, checks and sysinfo",
             "test: numbers, strings, files",
+            "DerpScript functions: arguments, recursion, return codes, arithmetic in repeat",
+            "$(( )): precedence, hex, negative; division by zero stops the line",
         ],
         run: g_time_script,
     },

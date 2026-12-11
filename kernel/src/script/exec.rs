@@ -15,6 +15,8 @@ pub const MAX_STEPS: u64 = 1_000_000;
 const MAX_NESTING: u32 = 8;
 const MAX_REPEAT: u64 = 1_000_000;
 const MAX_FILE: usize = 256 * 1024;
+/// Most function calls inside each other (each one is a few frames of kernel stack).
+const MAX_CALLS: u32 = 32;
 
 // per console: scripts on two consoles run side by side
 static DEPTH: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
@@ -41,10 +43,15 @@ enum Flow {
     Done,
     Exit(i32),
     Failed(i32),
+    /// `return`: ends the function (outside one: the script).
+    Return(i32),
 }
 
 struct Run<'a> {
     name: &'a str,
+    /// The script's functions, by name.
+    functions: Vec<(&'a str, &'a [Node])>,
+    calls: u32,
     echo: bool,
     runtime: &'a efi::RuntimeServices,
     files: &'a mut Files,
@@ -68,6 +75,15 @@ fn swap_parameters(name: &str, args: &[String]) -> Vec<(String, Option<String>)>
     saved
 }
 
+fn restore_parameters(saved: Vec<(String, Option<String>)>) {
+    for (key, old) in saved.into_iter().rev() {
+        match old {
+            Some(v) => crate::vars::variable_set(&key, &v),
+            None => crate::vars::variable_unset(&key),
+        }
+    }
+}
+
 impl Run<'_> {
     /// Counts one step; `Some` when the script has to stop.
     fn step(&self) -> Option<Flow> {
@@ -85,7 +101,14 @@ impl Run<'_> {
 
     /// Runs a command line; its status is in `status()` afterwards.
     fn execute(&mut self, command: &Command) -> Flow {
-        let line = crate::vars::expand(&command.text);
+        let line = match crate::vars::expand_checked(&command.text) {
+            Ok(line) => line,
+            Err(error) => {
+                println!("{error}");
+                set_status(1);
+                return Flow::Done;
+            }
+        };
         if self.echo && !command.quiet {
             println!("> {line}");
         }
@@ -94,6 +117,14 @@ impl Run<'_> {
             "exit" => {
                 let code = rest.trim();
                 return Flow::Exit(if code.is_empty() { 0 } else { code.parse().unwrap_or(2) });
+            }
+            "return" => {
+                let code = rest.trim();
+                return Flow::Return(if code.is_empty() { status() } else { code.parse().unwrap_or(2) });
+            }
+            name if self.functions.iter().any(|(n, _)| *n == name) => {
+                let body = self.functions.iter().find(|(n, _)| *n == name).map(|f| f.1).unwrap_or(&[]);
+                return self.call(name, body, crate::pipe::words(rest));
             }
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
@@ -106,6 +137,28 @@ impl Run<'_> {
             _ => shell::execute_expanded(&line, self.runtime, self.files),
         }
         Flow::Done
+    }
+
+    /// Runs a function's body with its own `$0`..`$9` and `$#`; its status is the `return` code, else the last
+    /// command's.
+    fn call(&mut self, name: &str, body: &[Node], args: Vec<String>) -> Flow {
+        if self.calls >= MAX_CALLS {
+            println!("{}: functions nested more than {MAX_CALLS} deep", self.name);
+            return Flow::Failed(2);
+        }
+        let saved = swap_parameters(name, &args);
+        self.calls += 1;
+        let flow = self.block(body);
+        self.calls -= 1;
+        restore_parameters(saved);
+        match flow {
+            Flow::Done => Flow::Done,
+            Flow::Return(code) => {
+                set_status(code);
+                Flow::Done
+            }
+            other => other,
+        }
     }
 
     fn command(&mut self, command: &Command) -> Flow {
@@ -127,6 +180,7 @@ impl Run<'_> {
                 Node::Command(command) => self.command(command),
                 Node::If { condition, then, otherwise } => self.branch(condition, then, otherwise),
                 Node::Repeat { head, body } => self.repeat(head, body),
+                Node::Function { .. } => Flow::Done, // known from the start
             };
             if !matches!(flow, Flow::Done) {
                 return flow;
@@ -198,17 +252,19 @@ pub fn run_text(
         }
         Ok(tree) => {
             let saved = swap_parameters(name, args);
-            let mut run = Run { name, echo: options.echo, runtime, files };
+            let functions = tree
+                .iter()
+                .filter_map(|node| match node {
+                    Node::Function { name, body } => Some((name.as_str(), body.as_slice())),
+                    _ => None,
+                })
+                .collect();
+            let mut run = Run { name, functions, calls: 0, echo: options.echo, runtime, files };
             let flow = run.block(&tree);
-            for (key, old) in saved.into_iter().rev() {
-                match old {
-                    Some(v) => crate::vars::variable_set(&key, &v),
-                    None => crate::vars::variable_unset(&key),
-                }
-            }
+            restore_parameters(saved);
             match flow {
                 Flow::Done => 0,
-                Flow::Exit(code) | Flow::Failed(code) => code,
+                Flow::Exit(code) | Flow::Failed(code) | Flow::Return(code) => code,
             }
         }
     };
