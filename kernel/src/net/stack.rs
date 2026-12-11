@@ -134,7 +134,7 @@ impl Net {
         p.extend_from_slice(&(if flags & 0x10 != 0 { c.ack } else { 0 }).to_be_bytes());
         p.push(((20 + options.len()) as u8 / 4) << 4);
         p.push(flags);
-        p.extend_from_slice(&16384u16.to_be_bytes()); // window
+        p.extend_from_slice(&(super::reasm::WINDOW as u16).to_be_bytes()); // window
         p.extend_from_slice(&[0, 0, 0, 0]);
         p.extend_from_slice(options);
         p.extend_from_slice(data);
@@ -188,9 +188,10 @@ impl Net {
                 }
                 let mut reply = false;
                 if !data.is_empty() {
-                    if seq == c.ack && c.buffer.len() < 1 << 20 {
-                        c.buffer.extend_from_slice(data);
-                        c.ack = c.ack.wrapping_add(data.len() as u32);
+                    // in order, or kept until the gap before it is filled; acknowledged either way (a duplicate
+                    // acknowledgement tells the sender about the gap)
+                    if c.buffer.len() < 1 << 20 {
+                        c.reasm.input(&mut c.ack, seq, data, &mut c.buffer);
                     }
                     reply = true;
                 }
@@ -229,9 +230,10 @@ fn mss_option(mut options: &[u8]) -> Option<usize> {
     None
 }
 
-/// For `selftest`: the MSS option parser on good, padded, clamped and broken option lists.
+/// For `selftest`: receive reassembly, and the MSS option parser on good, padded, clamped and broken option lists.
 pub(crate) fn selftest() -> bool {
-    mss_option(&[2, 4, 0x05, 0xB4]) == Some(1460)
+    super::reasm::selftest()
+        && mss_option(&[2, 4, 0x05, 0xB4]) == Some(1460)
         && mss_option(&[1, 1, 2, 4, 0x02, 0x18]) == Some(536)
         && mss_option(&[2, 4, 0, 10]) == Some(64)
         && mss_option(&[2, 4, 0xFF, 0xFF]) == Some(1460)

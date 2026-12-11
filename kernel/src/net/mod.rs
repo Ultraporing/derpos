@@ -62,6 +62,7 @@ fn pause(seen: u64) {
 mod api;
 mod dhcp;
 mod e1000;
+mod reasm;
 pub(crate) use stack::selftest as tcp_selftest;
 mod rtl8139;
 mod stack;
@@ -109,6 +110,8 @@ struct Conn {
     window: u32,
     mss: usize,
     buffer: Vec<u8>,
+    /// Segments that arrived ahead of `ack`.
+    reasm: reasm::Reassembly,
     fin: bool,
 }
 
