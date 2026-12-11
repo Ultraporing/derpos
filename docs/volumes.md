@@ -18,7 +18,19 @@ says `via <system>`. A drive can belong to several systems. A Windows lists the 
 partitions); A Linux lists the volumes of its `/etc/fstab` (`PARTUUID=`, `UUID=` and `LABEL=` entries; `lsos` prints `/home: d1p3`).
 The Windows is named by the file version of its `ntoskrnl.exe` (Windows 7, 8, 8.1, 10, 11; 11 by build number 22000). Detection only reads; every volume is opened read-only.
 
-![File explorer: the detected Windows above the Drives list](screenshots/explorer-os.png)
+![File explorer: the detected Windows with its user (as Bob) above the Drives list, the right-click menu lists the users of that Windows](screenshots/explorer-os.png)
+
+### Users of a system
+
+Each detected Windows lists its user folders (`C:\Users\<name>`, not `Public`/`Default`/`All Users`; read when the
+system is detected, no mount needed). The explorer shows which one its programs run as (`(d0p1) as Bob`):
+- **Right-click the system** lists its users; "Use <name>" makes that one the default (marked `*`) for programs started
+  the normal way. Until DerpOS is started again; not saved yet.
+- **Right-click a program, "Run as <name>"** starts that one program as that user; in the shell `run --as <name> file`.
+- Without a choice: the user named like the logged-in DerpOS user, else the only one.
+
+This is a choice of folder (`%APPDATA%`, `%USERPROFILE%`, ...), prepared for a real login with the guest system's own
+accounts (docs/security.md, guest identities); it logs in to nothing and checks no rights.
 
 ### Windows programs and their drive letters
 

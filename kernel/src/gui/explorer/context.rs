@@ -14,6 +14,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 const ITEM: i32 = 20;
+/// Most users offered in a menu.
+const MAX_USERS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
@@ -34,6 +36,10 @@ enum Act {
     LockPlace,
     UnlockPlace,
     MountPlace,
+    /// "Run as <user>": the user's number in the list of the system's profiles
+    RunAs(u8),
+    /// "Use <user>" on a system: the default user of its programs
+    UseUser(u8),
     AliasPlace,
     PlaceProperties,
     /// the confirmed change of a boot file (`Browser::pending`)
@@ -149,9 +155,11 @@ impl Browser {
     /// Right button on a place: LUKS volumes get Unlock... or Lock (and Mount when unlocked and not mounted) first,
     /// every volume Set alias... and Properties.
     fn open_place_menu(&mut self, side: Rect, x: i32, y: i32, screen: (i32, i32)) {
-        let Some(super::places::Hit::Place(n)) = self.places.hit(side, self.mounted_name.as_deref(), x, y) else {
-            return;
-        };
+        let hit = self.places.hit(side, self.mounted_name.as_deref(), x, y);
+        if let Some(super::places::Hit::Os(i)) = hit {
+            return self.open_system_menu(i, x, y, screen);
+        }
+        let Some(super::places::Hit::Place(n)) = hit else { return };
         let Some(place) = self.places.list.get(n) else { return };
         let name = place.name.clone();
         let item = |label: &str, act| Item { label: String::from(label), act, enabled: true };
@@ -170,6 +178,38 @@ impl Browser {
             trace::line(&format!("gui: place menu {name}: {}", list.join(", ")));
         }
         self.open_items(x, y, screen, items, Some(name));
+    }
+
+    /// Right button on a detected system: the user its programs run as by default (the current one is marked).
+    fn open_system_menu(&mut self, i: usize, x: i32, y: i32, screen: (i32, i32)) {
+        let Some(system) = self.places.systems.get(i) else { return };
+        let current = crate::files::installs::user_of(system);
+        let mut items: Vec<Item> = system
+            .profiles
+            .iter()
+            .take(MAX_USERS)
+            .enumerate()
+            .map(|(k, p)| {
+                let mark = if current.as_deref() == Some(p.as_str()) { "* " } else { "  " };
+                Item { label: format!("{mark}Use {p}"), act: Act::UseUser(k as u8), enabled: true }
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(Item { label: String::from("no user folders found"), act: Act::Cancel, enabled: false });
+        }
+        if trace::on() {
+            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            trace::line(&format!("gui: system menu {}: {}", system.name, list.join(", ")).replace("  ", " "));
+        }
+        let name = system.name.clone();
+        self.open_items(x, y, screen, items, Some(name));
+    }
+
+    /// The user folders of the system the mounted volume belongs to (for "Run as").
+    fn run_as_users(&self) -> Vec<String> {
+        let system =
+            self.mounted_name.as_deref().and_then(|v| crate::files::installs::system_for(&self.places.systems, v));
+        system.map(|s| s.profiles.iter().take(MAX_USERS).cloned().collect()).unwrap_or_default()
     }
 
     fn open_items(&mut self, x: i32, y: i32, screen: (i32, i32), items: Vec<Item>, target: Option<String>) {
@@ -193,7 +233,12 @@ impl Browser {
         match e.kind {
             Kind::Directory => items.push(plain("Open", Act::Open)),
             Kind::Symlink(_) => {}
-            Kind::File if runnable(e) => items.push(plain("Run", Act::Run)),
+            Kind::File if runnable(e) => {
+                items.push(plain("Run", Act::Run));
+                for (k, user) in self.run_as_users().into_iter().enumerate() {
+                    items.push(Item { label: format!("Run as {user}"), act: Act::RunAs(k as u8), enabled: true });
+                }
+            }
             Kind::File => items.push(plain("Open", Act::Open)),
         }
         if matches!(e.kind, Kind::File) && type_name(e) != "Image" {
@@ -285,9 +330,22 @@ impl Browser {
                 };
                 trace::line(&format!("gui: context deleted {path}: {}", self.status));
             }
-            (Act::Run, Some(e), Some(path)) => match script_kind(&e.name) {
+            (Act::UseUser(k), ..) => {
+                let name = target.unwrap_or_default();
+                if let Some(system) = self.places.systems.iter().find(|s| s.name == name)
+                    && let Some(user) = system.profiles.get(k as usize)
+                {
+                    crate::files::installs::set_user(system, user);
+                    trace::line(&format!("gui: system {name} runs programs as {user}"));
+                }
+            }
+            (Act::Run | Act::RunAs(_), Some(e), Some(path)) => match script_kind(&e.name) {
                 Some("") => {
                     self.status = format!("running {}", e.name);
+                    if let Act::RunAs(k) = act {
+                        self.launch_as = self.run_as_users().get(k as usize).cloned();
+                        trace::line(&format!("gui: run as {}", self.launch_as.as_deref().unwrap_or("?")));
+                    }
                     self.launch = Some(path);
                 }
                 Some(kind) => {

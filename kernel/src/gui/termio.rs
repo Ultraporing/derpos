@@ -129,6 +129,7 @@ impl Desktop<'_> {
     /// requests are served with the desktop's files (the explorer's volume), its output goes to that window.
     pub(super) fn launch_program(&mut self) {
         let Some(path) = self.browser.launch.take() else { return };
+        let run_as = self.browser.launch_as.take();
         if path.chars().any(char::is_control) {
             self.browser.status = alloc::string::String::from("cannot run: the name holds a control character");
             trace::line("gui: launch refused: control character in the name");
@@ -165,14 +166,20 @@ impl Desktop<'_> {
         }
         // the desktop's console asks for the files: the desktop serves them (`serve_background`)
         match process::start_interactive(alloc::vec![path], n as u8) {
-            Ok(id) => self.terms[n].job = Some(id),
+            Ok(id) => {
+                if let Some(user) = &run_as {
+                    crate::files::installs::run_as_start(id, user);
+                }
+                self.terms[n].job = Some(id);
+            }
             Err(e) => console::print_for(n as u8, &alloc::format!("error: {e}\n")),
         }
     }
 
     /// Programs the explorer started that have ended: their last words, and a new prompt of the terminal's shell.
     pub(super) fn finish_programs(&mut self) {
-        for (terminal, _, text) in process::take_finished() {
+        for (terminal, id, text) in process::take_finished() {
+            crate::files::installs::run_as_end(id);
             console::print_for(terminal, &text);
             if let Some(term) = self.terms.get_mut(terminal as usize) {
                 term.job = None;

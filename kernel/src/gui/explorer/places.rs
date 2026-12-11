@@ -212,7 +212,8 @@ impl Places {
         canvas.fill(Rect::new(r.x, r.y, r.w - 1, r.h), if hover { 0xCCDDF4 } else { 0xDDE6F0 });
         let room = ((r.w - 12) / 8) as i32;
         canvas.label(r.x + 6, r.y + 2, &system.name, room, BLACK);
-        canvas.label(r.x + 6, r.y + 18, &format!("({})", system.drives.join(", ")), room, 0x606060);
+        let user = crate::files::installs::user_of(system).map(|u| format!(" as {u}")).unwrap_or_default();
+        canvas.label(r.x + 6, r.y + 18, &format!("({}){user}", system.drives.join(", ")), room, 0x606060);
     }
 
     pub fn draw(&self, canvas: &mut Canvas, side: Rect, mounted: Option<(&str, bool)>, pointer: (i32, i32)) {

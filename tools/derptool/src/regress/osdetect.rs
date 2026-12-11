@@ -72,13 +72,24 @@ pub fn g_osdetect(r: &mut R) {
             "cmd:mkdir Windows/System32/config",
             "cmd:write Windows/System32/ntoskrnl.exe x",
             "cmd:write Windows/System32/config/SYSTEM x",
+            "cmd:mkdir Users",
+            "cmd:mkdir Users/Anna",
+            "cmd:mkdir Users/Bob",
             "cmd:umount",
             "type:gui trace",
             "wait:2",
             "move:740,150",
             "click",
             "expect:gui: explorer mounted d0p1 FAT32 ro",
+            // right button on the system: the users of that Windows; the entry picked becomes the default user
+            "move:740,150",
+            "rclick",
+            "expect:gui: system menu Windows",
+            "expect:Use Bob",
+            "move:760,182",
+            "click",
+            "expect:gui: system Windows runs programs as Bob",
         ],
     );
-    r.check("desktop explorer: a detected system is listed above the drives and a click mounts its drive", ok);
+    r.check("desktop explorer: a detected system is listed above the drives and a click mounts its drive, a right click picks the user", ok);
 }
