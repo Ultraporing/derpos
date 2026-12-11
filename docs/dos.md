@@ -50,8 +50,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   reset, version, time constant or output rate (41h/42h), 8- and 16-bit, mono and stereo, signed and unsigned playback
   by single-cycle and auto-init DMA (the SB 2.0 commands 14h/1Ch/90h/91h and the SB16 commands Bxh/Cxh, pause,
   continue and exit auto-init for both widths), both 8237 controllers (channels 0-7), direct DAC, speaker on/off,
-  the mixer (index 224h, data 225h: IRQ and DMA set-up in 80h/81h, the interrupt source in 82h, volumes stored but not
-  applied yet), separate interrupt acknowledges (22Eh 8-bit, 22Fh 16-bit), interrupts at the end of blocks in real
+  the mixer (index 224h, data 225h: IRQ and DMA set-up in 80h/81h, the interrupt source in 82h, master and voice
+  volumes 30h-33h, also set through the SB Pro registers 22h/04h), separate interrupt acknowledges (22Eh 8-bit, 22Fh 16-bit), interrupts at the end of blocks in real
   time (by the audio stream, or by the clock without a sound card). No recording, no SB Pro stereo (mixer 0Eh), no
   ADPCM yet.
 - Interrupt controller: mask registers (21h, A1h), the in-service register (read after OCW3) for the timer, keyboard and

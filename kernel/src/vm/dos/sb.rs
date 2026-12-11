@@ -1,7 +1,7 @@
 //! Sound Blaster 16 (ports 220h-22Fh, IRQ 7, 8-bit DMA channel 1 and 16-bit channel 5 of the 8237 controllers in
 //! `dma.rs`, DSP 4.05): 8- and 16-bit, mono and stereo, signed and unsigned playback by single-cycle and auto-init
 //! DMA (the SB 2.0 commands and the SB16 Bxh/Cxh ones), the output rate (41h) or time constant, direct DAC output,
-//! the mixer's IRQ and DMA set-up and interrupt status, and the version and test commands that games use to find
+//! the mixer's master and voice volumes, IRQ and DMA set-up and interrupt status, and the version and test commands that games use to find
 //! the card. The program is told through the BLASTER variable. Samples are read from guest memory as the audio
 //! stream (or, without a sound card, the clock) asks for them, so the interrupts at the end of every block come
 //! in real time.
@@ -141,16 +141,41 @@ impl Sb {
 
     fn mixer_write(&mut self, value: u8) {
         if self.mixer.is_empty() {
-            self.mixer.resize(MIXER_REGISTERS, 0);
+            self.mixer_reset();
         }
+        let m = &mut self.mixer;
         match self.mixer_index {
-            0x00 => self.mixer.fill(0),
+            0x00 => self.mixer_reset(),
+            // SB Pro master (22h) and voice (04h): left and right nibbles, kept in step with the SB16 registers
+            0x22 | 0x04 => {
+                let at = if self.mixer_index == 0x22 { 0x30 } else { 0x32 };
+                m[self.mixer_index as usize] = value;
+                m[at] = value & 0xF0 | 0x08;
+                m[at + 1] = value << 4 | 0x08;
+            }
             i => {
-                if let Some(register) = self.mixer.get_mut(i as usize) {
+                if let Some(register) = m.get_mut(i as usize) {
                     *register = value;
                 }
             }
         }
+    }
+
+    /// The SB16 defaults: master and voice at 24 of 31, the rest off.
+    fn mixer_reset(&mut self) {
+        self.mixer.clear();
+        self.mixer.resize(MIXER_REGISTERS, 0);
+        self.mixer[0x22] = 0xCC;
+        self.mixer[0x04] = 0xCC;
+        self.mixer[0x30..0x34].fill(0xC0);
+    }
+
+    /// The digital output's gain per side in 1/1024: master times voice (5 bits each, registers 30h-33h). Full
+    /// until the program touches the mixer.
+    fn gain(&self) -> [i32; 2] {
+        let Some(r) = self.mixer.get(0x30..0x34) else { return [1024; 2] };
+        let side = |master: u8, voice: u8| (master >> 3) as i32 * (voice >> 3) as i32 * 1024 / (31 * 31);
+        [side(r[0], r[2]), side(r[1], r[3])]
     }
 }
 
@@ -276,6 +301,7 @@ impl<H: Host> Dos<H> {
             return;
         }
         let rate = self.sb.rate();
+        let gain = self.sb.gain();
         for frame in frames.chunks_exact_mut(2) {
             if self.sb.playing && !self.sb.paused {
                 self.sb.acc += rate;
@@ -287,8 +313,8 @@ impl<H: Host> Dos<H> {
                 }
             }
             if self.sb.speaker {
-                for (s, sample) in frame.iter_mut().zip(self.sb.current) {
-                    *s = (*s as i32 + sample as i32 / 2).clamp(-32768, 32767) as i16;
+                for ((s, sample), gain) in frame.iter_mut().zip(self.sb.current).zip(gain) {
+                    *s = (*s as i32 + sample as i32 * gain / 2048).clamp(-32768, 32767) as i16;
                 }
             }
         }
