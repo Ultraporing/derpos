@@ -1,6 +1,7 @@
 # DerpOS
 
 [![ci](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml)
+[![nightly](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml/badge.svg?branch=development)](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml)
 
 **DERP** stands for **D**isk **E**xchange **R**untime **P**latform: a system that reads the disks of other
 operating systems and runs their programs.
