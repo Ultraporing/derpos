@@ -90,7 +90,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 - FAT32: long file names and mixed case when creating (checked with `fsck.fat` and mtools in CI)
 - GUI start menu: the Start button (or the Win key, or Ctrl+Esc) lists Terminal, New terminal, File Explorer, Settings and Text editor; the power button opens Shell (back to the text console), Restart and Shut down (the mounted volume is written back first). Up, Down, Enter and Esc work in the menu, Esc closes only the menu
 - GUI taskbar tray: date and time (the battery clock, UTC for now, updated every second; only the changed pixels are written to video memory) and a keyboard layout slot ("EN", fixed for now)
-- GUI file explorer: a places sidebar lists every volume with its file system (FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, DerpFS), a click mounts it read-only and shows its files (name, type, size), Eject writes back and unmounts. Mounting read-write needs the tick box "Mount read-write", which counts for one mount only (same code as `mount -w`); New folder, Rename, Paste and Delete are greyed on a read-only volume. A locked LUKS volume asks for its passphrase in a box (stars, wiped after the try, same check as `unlock`), then mounts the decrypted view; its right-click menu has Unlock... or Lock. BitLocker, APFS, ReFS, LVM and swap volumes are greyed out and refused with a message box, never mounted
+- GUI file explorer: a places sidebar lists every volume with its file system (FAT32, exFAT, ext4, NTFS, XFS, btrfs, HFS+, DerpFS), a click mounts it read-only and shows its files (name, type, size), Eject writes back and unmounts. Mounting read-write needs the tick box "Mount read-write", which counts for one mount only (same code as `mount -w`); New folder, Rename, Paste and Delete are greyed on a read-only volume. A locked LUKS or BitLocker volume asks for its passphrase (BitLocker: password or recovery password) in a box (stars, wiped after the try, same check as `unlock`), then mounts the decrypted view; its right-click menu has Unlock... or Lock. APFS, ReFS, LVM and swap volumes are greyed out and refused with a message box, never mounted
 - GUI context menu (right click in the explorer): on a file Run (ELF, EXE, `.ds`, which also run with a double click, in a terminal window; `.sh`, `.bat` and `.ps1` say that they cannot run yet) or Open first, then Edit, Rename, Delete (asks again) and Properties; on a folder Open, Rename, Delete, Properties; on empty space New file (opens in the editor) and New folder. On a read-only volume the changing entries are greyed ("(read-only)") and "Remount read-write..." offers write access after a confirmation, never silently
 - GUI text editor: Save and Save As are always in the bar (Save As takes a name or a path, never replaces another file); on a read-only volume the status line says so and a Remount button (pressed twice) offers write access; closing with unsaved changes asks Save, Discard or Cancel; "Text editor" in the start menu opens an empty text that asks for a name on the first save
 - GUI file browser: select, open, New folder, Rename, Copy, Paste, Delete (asks twice); needs a volume mounted read-write
@@ -152,13 +152,13 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   existing files up to 2 KiB, not in subvolumes with snapshots) and
   HFS+/HFSX (macOS Extended) can be read; XFS and btrfs can be written only to overwrite
   existing files (CI checks the result with `xfs_repair`, `btrfs check` and a Linux mount); all three are tested against images made by
-  `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS, ReFS, BitLocker and LUKS are recognized and named
+  `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS and ReFS are recognized and named; LUKS and BitLocker (Windows 7 and later, To Go; password or 48-digit recovery password; AES-XTS, AES-CBC, Elephant diffuser) can be unlocked, see [docs/security.md](docs/security.md)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
   identical contents and its drive scan finds no errors
 
 - Library: CRC32, CRC32C, SHA-256, SHA-512, HMAC-SHA256; DEFLATE/zlib/gzip
-  decompression, LZ4 compression and decompression, AES and AES-XTS, BLAKE2b, Argon2id/i/d; LUKS1 and LUKS2 volumes can be
+  decompression, LZ4 compression and decompression, AES, AES-XTS and AES-CCM, BLAKE2b, Argon2id/i/d; LUKS1, LUKS2 and BitLocker volumes can be
   unlocked (`unlock d0p1`, from the explorer with Unlock...) and written to after `mount d0p1 -w` or `unlock d0p1 -w`
 
 ### Shell commands
