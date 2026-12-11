@@ -238,8 +238,22 @@ pub fn enroll(vars_in: &str, vars_out: &str, owner: &str, pk: &str, kek: &str, d
 
 /// `derptool varstore <vars.fd>`: lists the variables of a store (for manual checks).
 pub fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("enroll") {
+        let [_, vars_in, vars_out, pk, kek, db] = args else {
+            eprintln!("usage: derptool varstore enroll <empty vars.fd> <out vars.fd> <PK cert> <KEK cert> <db cert>");
+            return 2;
+        };
+        // owner GUID of keys enrolled by hand (any value; it only labels the entries)
+        return match enroll(vars_in, vars_out, "6f1c2a52-5d0e-4a8b-9b53-0c3d9a1e7f11", pk, kek, db) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("varstore enroll: {e}");
+                1
+            }
+        };
+    }
     let Some(path) = args.first() else {
-        eprintln!("usage: derptool varstore <vars.fd>");
+        eprintln!("usage: derptool varstore <vars.fd> | varstore enroll <in> <out> <PK> <KEK> <db>");
         return 2;
     };
     match describe(path) {
