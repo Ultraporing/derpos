@@ -1,0 +1,45 @@
+# Nightly pre-release of the current development branch, started by hand (Actions -> nightly -> Run workflow).
+# It builds the kernel and replaces the release `nightly` (and its tag) with the result, so there is always exactly
+# one. The tag is not a version tag (v*), so release.yml leaves it alone: BOOTX64.EFI is unsigned, no Secure Boot files.
+name: nightly
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to build"
+        default: development
+        required: true
+
+permissions:
+  contents: write # replaces the release and its tag
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Build the kernel
+        working-directory: kernel
+        run: |
+          rustup target add x86_64-unknown-uefi
+          cargo build --release
+      - name: Replace the nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          mkdir -p out
+          cp kernel/target/x86_64-unknown-uefi/release/derpos.efi out/BOOTX64.EFI
+          (cd out && sha256sum BOOTX64.EFI | tee SHA256SUMS)
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly out/BOOTX64.EFI out/SHA256SUMS --target "$sha" --prerelease \
+            --title "Nightly ($(date -u +%Y-%m-%d))" \
+            --notes "Automatic build of \`$REF\` at commit $sha ($(date -u '+%Y-%m-%d %H:%M UTC')). Replaced by the next nightly; not a tested release, and \`BOOTX64.EFI\` is unsigned (Secure Boot: see docs/secureboot.md)."
