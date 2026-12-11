@@ -83,7 +83,7 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 |---|---|---|
 | 0.16 | DOS games and old media | released as v0.16.0: #31 DOS programs and games, #46 floppy and CD-ROM drives, #30 Doom, #48 audio streaming, #49 DOS sound (speaker, OPL2, Sound Blaster), #50 DPMI host |
 | 0.17 | Speed, input and graphics | released as v0.17.0: #40 scheduler, #51 top, #25 event device, #37 graphics, #36 I/O stack |
-| 0.18 | Security and encryption | #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password, #70 scrub freed DerpFS blocks for the duress wipe |
+| 0.18 | Security and encryption | released as v0.18.0: #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password, #70 scrub freed DerpFS blocks for the duress wipe |
 | 0.19 | Real hardware and drivers | #8, #9, #10 USB (hubs, hot unplug, key repeat settings done), #11 network cards, #12 sound, #39 Linux drivers, #66 real GPUs, #67 async block layer |
 | 0.20 | Programs and 32-bit compatibility | #65 DOS follow-ups, #33 32-bit, #14, #15, #16, #17, #18, #34, #43 scripting, #68 gui-dos flaky regress |
 | 0.21 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
