@@ -46,13 +46,14 @@ pub fn route(line: u8, name: &'static str, handler: Handler, data: u64) -> Optio
     let level = u32::from(flags >> 2 & 3 == 3);
     write(base, 0x11 + 2 * input, destination << 24);
     write(base, 0x10 + 2 * input, vector | active_low << 13 | level << 15);
-    super::set_line(vector, base, input);
+    super::set_mask(vector, mask, base << 8 | u64::from(input));
     Some(vector)
 }
 
-/// Masks input `input` of the IOAPIC at `base` (an interrupt storm). Runs in interrupt context, maybe on two CPUs at
+/// Masks an input of an IOAPIC (an interrupt storm): its register address << 8 | input. Runs in interrupt context, maybe on two CPUs at
 /// once: the select-then-access pair of registers is guarded by a flag, which `route` (start-up only) does not need.
-pub(super) fn mask(base: u64, input: u32) {
+fn mask(line: u64) {
+    let (base, input) = (line >> 8, (line & 0xFF) as u32);
     static BUSY: AtomicBool = AtomicBool::new(false);
     while BUSY.swap(true, Ordering::Acquire) {
         core::hint::spin_loop();

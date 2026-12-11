@@ -44,8 +44,9 @@ static COUNTS: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 static UNCLAIMED: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 /// The source's name for `irq`: a `&'static str` taken apart.
 static NAMES: [(AtomicUsize, AtomicUsize); COUNT] = [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; COUNT];
-/// The IOAPIC input behind a vector, to mask it in a storm: register address << 8 | input + 1 (0: an MSI message).
-static LINES: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
+/// How to mask a vector's source in a storm (an IOAPIC input, an MSI-X entry, MSI mask bits): a `fn(u64)` and its value.
+static MASKERS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
+static MASK_DATA: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 static STORMS: [storm::Window; COUNT] = [const { storm::Window::new() }; COUNT];
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 static SPURIOUS: AtomicU64 = AtomicU64::new(0);
@@ -81,19 +82,24 @@ pub fn dispatch(vector: u32) -> bool {
     let counter = if claim == Claim::NotMine { &UNCLAIMED[n] } else { &COUNTS[n] };
     counter.fetch_add(1, Ordering::Relaxed);
     if STORMS[n].note(claim != Claim::NotMine) {
-        let line = LINES[n].load(Ordering::Relaxed);
-        if line != 0 {
-            isa::mask(line >> 8, (line & 0xFF) as u32 - 1);
+        let masker = MASKERS[n].load(Ordering::Acquire);
+        if masker != 0 {
+            // SAFETY: stored from a `fn(u64)` in `set_mask`
+            let masker: fn(u64) = unsafe { core::mem::transmute(masker) };
+            masker(MASK_DATA[n].load(Ordering::Relaxed));
         }
     }
     claim == Claim::Woke
 }
 
-/// Remembers that vector `vector` comes from input `input` of the IOAPIC at `base`.
-fn set_line(vector: u32, base: u64, input: u32) {
-    if let Some(slot) = vector.checked_sub(FIRST).and_then(|n| LINES.get(n as usize)) {
-        slot.store(base << 8 | u64::from(input + 1), Ordering::Relaxed);
-    }
+/// Says how to mask the source of `vector` if it storms: `masker(data)` runs once, in interrupt context (short, no
+/// sleeping locks). Without one, a storming vector only stops calling its handler.
+pub fn set_mask(vector: u32, masker: fn(u64), data: u64) {
+    let Some(n) = vector.checked_sub(FIRST).map(|n| n as usize).filter(|&n| n < COUNT) else {
+        return;
+    };
+    MASK_DATA[n].store(data, Ordering::Relaxed);
+    MASKERS[n].store(masker as usize, Ordering::Release);
 }
 
 pub fn handles(vector: u32) -> bool {
