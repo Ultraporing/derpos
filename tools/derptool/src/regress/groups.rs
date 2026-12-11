@@ -824,6 +824,7 @@ pub const GROUPS: &[Group] = &[
         weight: 40,
         checks: &[
             "virtio-gpu: the driver takes the screen from the firmware",
+            "virtio-gpu: answers raise its MSI-X interrupt",
             "virtio-gpu: the desktop renders through it and changes to 1024x768 at run time",
             "virtio-gpu: text mode after the desktop keeps the new size",
             "virtio-gpu: starts without a firmware framebuffer (virtio-gpu-pci) and shows the desktop",

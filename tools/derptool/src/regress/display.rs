@@ -24,9 +24,14 @@ pub fn g_display_virtio(r: &mut R) {
             "wait:2",
             "cmd:display",
             "screen:text:1024x768:000000",
+            "cmd:irq",
         ],
     );
     r.check("virtio-gpu: the driver takes the screen from the firmware", out.contains("display: virtio-gpu 1280x800"));
+    r.check(
+        "virtio-gpu: answers raise its MSI-X interrupt",
+        out.lines().any(|l| l.contains("virtio-gpu:") && !l.contains(": 0 interrupts") && !l.contains("storm")),
+    );
     r.check(
         "virtio-gpu: the desktop renders through it and changes to 1024x768 at run time",
         ok && out.contains("screen smaller: 1024x768") && out.contains("display: virtio-gpu 1024x768"),

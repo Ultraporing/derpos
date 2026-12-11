@@ -1,10 +1,39 @@
 //! A virtio-gpu 2D driver (QEMU's `virtio-vga` and `virtio-gpu-pci`): one picture in RAM that the host shows on
 //! one screen. Commands go one at a time over the control queue, except that a frame's copy and its flush go
 //! together. Every answer is checked: its length, its type and which request it belongs to.
+//!
+//! Answers raise MSI-X entry 0 where the device has MSI-X: a command that takes the host longer than a few
+//! microseconds (a large copy) then sleeps until the answer instead of spinning; without it, `run` looks.
 
-use super::{Queue, Transport, read32};
+use super::{NO_VECTOR, Queue, Transport, read16, read32};
 use crate::dma::Dma;
-use crate::{cpu, pci};
+use crate::irq::Claim;
+use crate::{cpu, irq, pci};
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+/// The control queue's used ring and the used index the handler saw last (one device in use).
+static USED: AtomicUsize = AtomicUsize::new(0);
+static SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// The wait key of `run`.
+fn key() -> usize {
+    &USED as *const AtomicUsize as usize
+}
+
+/// MSI-X handler: claims the message only if the device handed back an answer since the last one. Nothing else
+/// the device wrote is used here.
+fn answered(_: u64) -> Claim {
+    let used = USED.load(Ordering::Acquire);
+    if used == 0 {
+        return Claim::NotMine;
+    }
+    // SAFETY: the used ring stays allocated for good once the device runs
+    let index = unsafe { read16(used + 2) } as usize;
+    if SEEN.swap(index, Ordering::AcqRel) == index {
+        return Claim::NotMine;
+    }
+    irq::wake_key(key() as u64)
+}
 
 const QUEUE: usize = 8;
 const BUFFER: usize = 1024;
@@ -39,6 +68,8 @@ pub struct Picture {
 pub struct Gpu {
     transport: Transport,
     control: Queue,
+    /// The control queue raises an interrupt for answers.
+    signals: bool,
     scanout: u32,
     /// Every screen (scanout) of the device as its display information gave it: size and whether the host has it
     /// on. The ones that are on, besides `scanout`, show the same picture (mirrored).
@@ -79,11 +110,16 @@ impl Gpu {
     pub fn start(f: pci::Function) -> Option<Gpu> {
         let transport = Transport::find(f)?;
         transport.begin(0)?; // no 3D, no EDID
-        let control = Queue::new(&transport, 0, QUEUE, BUFFER)?;
+        // queues name MSI-X entries only; plain MSI would not reach them
+        let message = f.capability(0x11).is_some() && f.message_interrupt("virtio-gpu", answered, 0).is_some();
+        transport.no_config_vector();
+        let (control, signals) = Queue::with_vector(&transport, 0, QUEUE, BUFFER, if message { 0 } else { NO_VECTOR })?;
         if control.size < 2 {
             return None;
         }
         transport.ready();
+        SEEN.store(0, Ordering::Relaxed);
+        USED.store(control.used_ring(), Ordering::Release);
         // events_read, events_clear, num_scanouts, num_capsets
         let scanouts = unsafe { read32(transport.device + 8) } as usize;
         if !(1..=MAX_SCANOUTS).contains(&scanouts) {
@@ -93,6 +129,7 @@ impl Gpu {
         let mut gpu = Gpu {
             transport,
             control,
+            signals,
             scanout: 0,
             monitors: [Monitor::default(); MAX_SCANOUTS],
             monitor_count: scanouts,
@@ -177,7 +214,11 @@ impl Gpu {
                     done |= 1 << n;
                 }
                 None if end.expired() => return None,
-                None => core::hint::spin_loop(),
+                None => {
+                    // spins briefly, then sleeps until the answer's interrupt (or a tick); spins without one
+                    let (ring, seen) = (self.control.used_ring(), self.control.last_used());
+                    irq::wait_for(key(), 100, self.signals, || unsafe { read16(ring + 2) } != seen);
+                }
             }
         }
         for (n, command) in commands.iter().enumerate() {
