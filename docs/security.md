@@ -168,7 +168,9 @@ Out of scope for now: physical attacks, side channels between processes on one C
     DerpFS system volume DSystem, #62, copy-on-write without in-place writes, they are removed with the blocks
     they freed erased, and then all free space of DSystem is overwritten with zeros, #70: older copies of both
     files, and anything else earlier writes left in freed blocks, are gone; a copy on the ESP that DSystem made
-    unused is overwritten and removed as well); the settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
+    unused is overwritten and removed as well; the console of the wipe lets go of its mounted volumes first, and
+    if DSystem is still mounted on another console, that console's shell does the erase once it has let go); the
+    settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
     its windows. The answer at the prompt is the one for "there is no account" (at `unlock`: "wrong
     passphrase"); the system then looks like one on which no account was ever made (open, like a fresh start).
   - *Never touched*: no disk is written raw or formatted, no volume other than DerpOS's own boot volume is

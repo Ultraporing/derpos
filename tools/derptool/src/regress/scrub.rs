@@ -59,6 +59,8 @@ pub fn g_scrub(r: &mut R) {
     r.tool_ok("mkderpfs", &format);
     let mut disks = disk.clone();
     disks.extend(r.ide_n("scrubplain.img", "p", 2, false));
+    let luks = luks_disk(r, "scrubluks.img");
+    disks.extend(r.ide_n(&base(&luks), "l", 3, false));
 
     // 1. accounts and settings rewritten several times; an ordinary file left behind on DSystem; on the plain
     // volume a file removed, a plain file and a SecureDelete file rewritten
@@ -106,8 +108,9 @@ pub fn g_scrub(r: &mut R) {
         &[("Account password: ", PW), ("Duress PIN: ", PIN), (AGAIN, PIN), ("Duress password: ", DPW), (AGAIN, DPW)],
     );
     s.c("echo -");
-    s.c("logout");
-    let wipe = s.typed("login zqmarkuser", &[(LOGIN, DPW)]);
+    // DSystem mounted read-write on this console when the wipe comes: it lets go of it first
+    let mounted = s.c("mount DSystem -w");
+    let wipe = s.typed("unlock d2p1", &[("Passphrase: ", DPW)]);
     let who = s.c("whoami");
     let path = s.c("settings path");
     let fsck = s.c("fsck d0p2");
@@ -155,9 +158,10 @@ pub fn g_scrub(r: &mut R) {
             && derpfs_ok(r, &plain),
     );
     r.check(
-        "scrub: the duress wipe erases all old copies on DSystem, which stays clean",
+        "scrub: the duress wipe (DSystem mounted) erases all old copies on DSystem, which stays clean",
         p[set].contains("duress credentials set")
-            && p[wipe].contains("there is no account")
+            && p[mounted].contains("read-write")
+            && p[wipe].contains("wrong passphrase")
             && p[who].contains("no login")
             && p[path].contains("system volume DSystem")
             && p[fsck].contains("DerpFS clean")

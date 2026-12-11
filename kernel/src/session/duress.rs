@@ -28,6 +28,8 @@ static PENDING: AtomicBool = AtomicBool::new(false);
 /// mounted and unlocked volumes, and every one of them must let them go.
 static WIPES: AtomicU32 = AtomicU32::new(0);
 static WIPED: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+/// The files of a wipe could not all be erased (the system volume was mounted on another console, #70).
+static OWED: AtomicBool = AtomicBool::new(false);
 
 pub fn pending() -> bool {
     PENDING.load(Ordering::Acquire)
@@ -100,16 +102,18 @@ pub fn finish(files: &mut Files) -> bool {
     }
     if shared {
         crate::process::end_all_jobs();
-        // the store first: it is what keeps the accounts at the next start
-        persist::scrub(store::FILE_NAME);
-        persist::scrub(crate::settings::store::FILE_NAME);
-        // older copies from before (DSystem is copy-on-write): all of its free space, to the end
-        persist::scrub_free_space();
+    }
+    // first let go of this console's volumes: the system volume cannot be written while it is mounted here
+    files.forget_all();
+    if shared || (mine && OWED.load(Ordering::Acquire)) {
+        // still mounted on another console: that console's shell tries again once it has let go of it
+        OWED.store(!erase_files(), Ordering::Release);
+    }
+    if shared {
         crate::settings::reset();
         crate::shell::forget_history();
         crate::vars::forget_all();
     }
-    files.forget_all();
     // keys typed during the wipe (Ctrl+C and the like) go nowhere
     while crate::input::next_char(crate::input::console_target()).is_some() {}
     while crate::input::next_char(crate::input::Target::DESKTOP).is_some() {}
@@ -117,6 +121,14 @@ pub fn finish(files: &mut Files) -> bool {
     // a script that asked for the credential stops here
     crate::script::fail();
     true
+}
+
+/// The files of the wipe: the store first (it is what keeps the accounts at the next start), then the settings,
+/// then older copies of both in the free space of DSystem (copy-on-write), to the end. True if all of it was done.
+fn erase_files() -> bool {
+    let users = persist::scrub(store::FILE_NAME);
+    let conf = persist::scrub(crate::settings::store::FILE_NAME);
+    persist::scrub_free_space() && users && conf
 }
 
 /// A console that starts now has nothing of an earlier wipe to let go.

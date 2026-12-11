@@ -426,7 +426,7 @@ pub const GROUPS: &[Group] = &[
             "scrub: an ordinary file removed from DSystem and on a plain volume stays in the freed blocks",
             "scrub: Storage.SecureDelete takes absolute paths and erases the old copy of a file under them",
             "scrub: scrub <volume> erases the free space of DerpFS, refuses others, the files stay",
-            "scrub: the duress wipe erases all old copies on DSystem, which stays clean",
+            "scrub: the duress wipe (DSystem mounted) erases all old copies on DSystem, which stays clean",
         ],
         run: g_scrub,
     },
