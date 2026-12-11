@@ -149,6 +149,23 @@ fn mount_target(value: &str) -> Option<String> {
     (entries.len() <= 8 && entries.iter().all(|e| fine(e))).then(|| entries.join(", "))
 }
 
+/// `Storage.SecureDelete`: up to 8 absolute paths (not `/` itself, no `.` or `..`), or none.
+fn secure_list(value: &str) -> Option<Vec<String>> {
+    if value.eq_ignore_ascii_case("none") || value.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    let fine = |p: &str| {
+        let parts = || p.split('/').skip(1);
+        p.starts_with('/')
+            && p.len() <= 255
+            && !p.chars().any(char::is_control)
+            && parts().all(|c| !c.is_empty() && c != "." && c != "..")
+    };
+    let list: Vec<String> =
+        value.split(',').map(|p| String::from(p.trim().trim_end_matches('/'))).filter(|p| !p.is_empty()).collect();
+    (list.len() <= 8 && list.iter().all(|p| fine(p))).then_some(list)
+}
+
 /// Sets the key; false if the value is not valid for it.
 fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
     let layouts = keymap::layouts();
@@ -223,6 +240,7 @@ fn set_value(s: &mut Settings, key: &Key, value: &str) -> bool {
             steps.map(|v| s.autostart_limit = v).is_some()
         }
         "storage.mount" => mount_target(value).map(|v| s.mount = v).is_some(),
+        "storage.secure_delete" => secure_list(value).map(|v| s.secure_delete = v).is_some(),
         other => {
             let name = other.strip_prefix("format.").unwrap_or("");
             let Some((category, _)) = CATEGORIES.iter().find(|(_, n)| *n == name) else { return false };

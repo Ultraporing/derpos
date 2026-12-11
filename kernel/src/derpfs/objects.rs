@@ -108,7 +108,8 @@ impl DerpFs {
         if data.is_empty() {
             return Ok(());
         }
-        if data.len() <= INLINE_MAX {
+        // a sensitive file always gets an extent: inline, its bytes would be copied with every leaf it shares
+        if data.len() <= INLINE_MAX && !self.secure {
             return self.tree_insert(mkkey(oid, I_INLINE, 0), data);
         }
         let mut off = 0;
@@ -153,6 +154,7 @@ impl DerpFs {
     }
 
     pub(super) fn do_write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        self.secure |= scrub::sensitive(path);
         let (dir, leaf) = self.resolve_parent(path)?;
         let oid = match self.dir_lookup(dir.oid, leaf.as_bytes())? {
             Lookup::Present(entry) => {
@@ -180,6 +182,7 @@ impl DerpFs {
 
     pub(super) fn do_remove(&mut self, path: &str) -> Result<()> {
         const MISSING: &str = "damaged DerpFS volume (missing item)";
+        self.secure |= scrub::sensitive(path);
         if path == "/" {
             return Err("cannot remove the root directory");
         }

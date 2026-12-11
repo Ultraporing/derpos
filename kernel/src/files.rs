@@ -10,6 +10,7 @@ pub mod names;
 mod places;
 pub use places::Place;
 mod range;
+mod scrubcmd;
 mod shared;
 pub use shared::Shared;
 mod unlock;

@@ -90,6 +90,8 @@ pub struct Settings {
     /// The volumes the shell mounts when it starts, as `mount` takes them (`d1p1` or `home -w`), separated by
     /// commas; the first becomes current. Empty: none.
     pub mount: String,
+    /// Paths on DerpFS volumes whose old copies are erased when they are rewritten or removed (derpfs/scrub.rs).
+    pub secure_delete: Vec<String>,
     /// Rotation and zoom of the picture on the screen.
     pub display: crate::screen::Mode,
     /// Run `boot.ds`, `terminal.ds` and `gui.ds` of the boot volume (docs/autostart.md).
@@ -130,6 +132,7 @@ impl Default for Settings {
             auto_zone: false,
             dst_auto: true,
             mount: String::new(),
+            secure_delete: Vec::new(),
             display: crate::screen::Mode::PLAIN,
             autostart: true,
             autostart_limit: 100_000,
@@ -273,6 +276,11 @@ pub fn autostart() -> (bool, u64) {
 /// The time servers in order.
 pub fn time_servers() -> Vec<String> {
     CURRENT.lock().as_ref().map_or_else(|| Settings::default().time_servers, |s| s.time_servers.clone())
+}
+
+/// The paths of `Storage.SecureDelete` (read by DerpFS at every write and remove).
+pub fn secure_paths() -> Vec<String> {
+    CURRENT.lock().as_ref().map_or_else(Vec::new, |s| s.secure_delete.clone())
 }
 
 /// Back to the defaults (not saved until `save_boot_volume`).

@@ -94,6 +94,12 @@ pub trait FileSystem: Send {
         self.write_file(path, &file)
     }
 
+    /// Overwrites the free space with zeros (secure delete, #70), in steps: looks at up to `max` blocks from `from`
+    /// (0 at the first call) and returns (next `from`, end); done when they are equal. Only DerpFS can.
+    fn scrub_free(&mut self, _from: u64, _max: u64) -> Result<(u64, u64)> {
+        Err("this filesystem cannot erase its free space (DerpFS only)")
+    }
+
     /// Writes everything out. Called before unmounting.
     fn sync(&mut self) -> Result<()> {
         Ok(())

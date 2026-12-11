@@ -165,25 +165,38 @@ Out of scope for now: physical attacks, side channels between processes on one C
     ends, the backoff and the command history are cleared, all programs are ended; then the mounted volume is
     let go and every unlocked LUKS volume forgotten (its AES-XTS key schedules are zeroed when dropped);
     `derpos.users` and `derpos.conf` on the boot volume are overwritten with zeros in place and removed (on the
-    DerpFS system volume DSystem, #62, they are only removed: DerpFS is copy-on-write and has no in-place write,
-    so older copies of both files stay in freed blocks until new writes reuse them; a gap to close with a scrub of
-    freed blocks); the settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
+    DerpFS system volume DSystem, #62, copy-on-write without in-place writes, they are removed with the blocks
+    they freed erased, and then all free space of DSystem is overwritten with zeros, #70: older copies of both
+    files, and anything else earlier writes left in freed blocks, are gone; a copy on the ESP that DSystem made
+    unused is overwritten and removed as well; the console of the wipe lets go of its mounted volumes first, and
+    if DSystem is still mounted on another console, that console's shell does the erase once it has let go); the
+    settings return to their defaults; the screen is cleared and a running script stops. The desktop ends with all
     its windows. The answer at the prompt is the one for "there is no account" (at `unlock`: "wrong
     passphrase"); the system then looks like one on which no account was ever made (open, like a fresh start).
   - *Never touched*: no disk is written raw or formatted, no volume other than DerpOS's own boot volume is
-    written, and there only `derpos.users` and `derpos.conf`. User files, foreign volumes and the encrypted
+    written, and there only `derpos.users`, `derpos.conf` and (on DSystem) the free space. User files, foreign volumes and the encrypted
     volumes themselves stay as they are (locked again, they still need their passphrase).
   - *Not reachable by programs*: no system call leads to it; only the kernel's own prompts call the check.
   - *Limits, honestly*: an observer who reads the stick sees a `duress=` line (that duress is set, not the
-    credentials). Overwriting in place is no guarantee on flash media (wear levelling may keep old blocks), and
-    copies written by DerpOS versions before 0.18 (which wrote `derpos.users` anew each time) or by `settings save`
-    (which writes `derpos.conf` anew) may remain in free clusters. If the boot volume cannot be written the wipe
+    credentials). Overwriting is no guarantee on flash media (USB sticks, SSDs): wear levelling writes a block
+    to a new place and may keep the old one where no command of the host reaches it, and DerpOS does not send
+    TRIM/discard yet (it would only ask the drive to forget, not prove it). On the FAT boot partition of the old
+    layout, copies written by DerpOS versions before 0.18 (which wrote `derpos.users` anew each time) or by
+    `settings save` before 0.18 (which wrote `derpos.conf` anew; it now writes in place) may remain in free
+    clusters: FAT free space is not scrubbed. If the boot volume cannot be written the wipe
     clears the memory only and the accounts are back at the next start. Whoever has an account password can switch
     duress off (`duress off`) or see that it is on (`duress`). The duress credentials are system wide:
     any logged in account can set them. After the wipe the system is open (no account), which gives the same
     access as booting any other system from a stick: unencrypted foreign disks are readable, so data that must
     stay secret belongs on encrypted volumes. Power can still be cut during the wipe; of the files, `derpos.users`
     is wiped first.
+- **Secure delete on DerpFS** (#70, [derpfs.md](derpfs.md#secure-delete)): DerpFS is copy-on-write, so a rewritten
+  or removed file leaves its old bytes in the blocks it freed. `derpos.users`, `derpos.conf` and the paths of the
+  setting `Storage.SecureDelete` (up to 8, files or folders, on every DerpFS volume) are sensitive: they are never
+  stored inside tree nodes, and every write or remove of one erases the blocks it freed (old data and old tree
+  nodes) with zeros after the commit, flushed before the command returns. `scrub <volume>` erases all free space
+  of a DerpFS volume that is not mounted; the duress wipe does it for DSystem. Other files are not erased unless
+  scrubbed. The flash limit above applies.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse

@@ -25,6 +25,7 @@ impl Files {
             "lock" => self.lock_command(args)?,
             "mkfs" => self.mkfs(args)?,
             "fsck" => self.fsck(args)?,
+            "scrub" => self.scrub(args)?,
             "alias" => self.alias_command(args)?,
             "umount" => match word(&mut args) {
                 "" => self.unmount()?,
