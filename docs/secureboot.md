@@ -70,11 +70,14 @@ That shim carries two Microsoft signatures (2011 and 2023 CA). `signtool verify`
 only the first. Its header does **not** set `NX_COMPAT`.
 
 ## Signed releases
-Since v0.17.0 the release workflow (`.github/workflows/release.yml`) signs the attached
-`BOOTX64.EFI` with the DerpOS db key and adds:
+Since v0.17.0 the release workflow (`.github/workflows/release.yml`) adds two files. The
+attached `BOOTX64.EFI` stays unsigned: Microsoft Defender's machine-learning detection
+flagged the self-signed one (`Trojan:Win32/Wacatac.C!ml`, a false positive; the unsigned file
+was clean), and a false-positive report would hold for one file only.
 
 - `derpos.cer`: the certificate (public part) to enroll in MOK or append to db.
-- `DerpOS-secureboot-usb.zip`: a ready USB stick folder for option A: Debian 13's
+- `DerpOS-secureboot-usb.zip`: a ready USB stick folder for option A (no boot entry needed,
+  the firmware starts `EFI\BOOT\BOOTX64.EFI` of a removable disk by itself): Debian 13's
   Microsoft-signed shim as `EFI\BOOT\BOOTX64.EFI`, its MokManager `mmx64.efi`, the signed
   DerpOS as `grubx64.efi` and `derpos.cer`. The two Debian packages are pinned by the
   SHA-256 from Debian's package index.
