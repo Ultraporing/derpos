@@ -1,6 +1,10 @@
-//! The e1000 and the NIC wrapper over e1000 and virtio-net.
+//! The e1000 (82540EM, 82545EM) and the 82574L (e1000e, legacy descriptors, MSI for received frames), and the NIC
+//! wrapper over them and virtio-net.
 
 use super::*;
+use crate::irq::Claim;
+use crate::pci;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) const RX: usize = 32;
 pub(super) const TX: usize = 8;
@@ -9,6 +13,8 @@ pub(super) const BUFFER: usize = 2048;
 // registers
 pub(super) const CTRL: usize = 0x0000;
 pub(super) const STATUS: usize = 0x0008;
+pub(super) const ICR: usize = 0x00C0;
+pub(super) const IMS: usize = 0x00D0;
 pub(super) const IMC: usize = 0x00D8;
 pub(super) const RCTL: usize = 0x0100;
 pub(super) const TCTL: usize = 0x0400;
@@ -34,7 +40,29 @@ pub(super) struct E1000 {
     tx_buffers: Dma,
     rx_at: usize,
     tx_at: usize,
+    /// "e1000" or "e1000e" (82574L, run with legacy descriptors like the e1000)
+    model: &'static str,
 }
+
+/// The card's register base for the handler (one card in use).
+static BASE: AtomicUsize = AtomicUsize::new(0);
+
+/// MSI handler: reading ICR clears the causes; a message with none pending is not the card's.
+fn received(_: u64) -> Claim {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return Claim::NotMine;
+    }
+    // SAFETY: the card's registers stay mapped once it runs
+    let causes = unsafe { ((base + ICR) as *const u32).read_volatile() };
+    if causes & RX_CAUSES == 0 {
+        return if causes == 0 { Claim::NotMine } else { Claim::Quiet };
+    }
+    super::arrived()
+}
+
+/// Receiver timer (a frame is in memory) and receive overrun.
+const RX_CAUSES: u32 = 1 << 7 | 1 << 6;
 
 impl E1000 {
     pub(super) fn read(&self, reg: usize) -> u32 {
@@ -45,7 +73,18 @@ impl E1000 {
         unsafe { ((self.base + reg) as *mut u32).write_volatile(value) }
     }
 
-    pub(super) fn start(base: usize) -> Option<E1000> {
+    /// Received frames raise an MSI message where the card has MSI (the 82574L; the 82540EM has only a pin, which
+    /// stays off and the card is polled).
+    pub(super) fn interrupt(&self, f: pci::Function) {
+        BASE.store(self.base, Ordering::Release);
+        if f.capability(0x05).is_some() && f.msi_interrupt(self.model, received, 0).is_some() {
+            self.read(ICR);
+            self.write(IMS, RX_CAUSES);
+            super::set_interrupt(true);
+        }
+    }
+
+    pub(super) fn start(base: usize, model: &'static str) -> Option<E1000> {
         let mut nic = E1000 {
             base,
             mac: [0; 6],
@@ -55,6 +94,7 @@ impl E1000 {
             tx_buffers: Dma::new(TX * BUFFER)?,
             rx_at: 0,
             tx_at: 0,
+            model,
         };
         nic.write(IMC, !0);
         nic.write(CTRL, nic.read(CTRL) | 1 << 26); // reset
@@ -163,7 +203,7 @@ impl Nic {
 
     pub(super) fn name(&self) -> &'static str {
         match self {
-            Nic::Intel(_) => "e1000",
+            Nic::Intel(n) => n.model,
             Nic::Virtio(_) => "virtio-net",
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(_) => "Intel e1000 family, Linux driver",
