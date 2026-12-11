@@ -240,7 +240,7 @@ pub fn parse(volume: &Volume, first: &[u8; 512]) -> Result<Meta> {
     };
     let guid = &first[at..at + 16];
     if guid == GUID_EOW {
-        return Err("BitLocker: encrypt-on-write volumes are not supported");
+        return Err("BitLocker: the volume is not fully encrypted yet (encryption running or paused): not supported");
     }
     if guid != GUID_NORMAL {
         return Err("BitLocker: unknown volume type");

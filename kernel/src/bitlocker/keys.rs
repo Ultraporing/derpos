@@ -189,13 +189,15 @@ pub fn volume_key(meta: &Meta, input: &[u8]) -> Result<(Key, &'static str)> {
     }
     let can_password = meta.vmks.iter().any(|v| v.protection == protection::PASSWORD);
     let can_recovery = meta.vmks.iter().any(|v| v.protection == protection::RECOVERY);
+    let others = meta.vmks.iter().any(|v| !matches!(v.protection, protection::PASSWORD | protection::RECOVERY));
     match (tried, recovery_key.is_some()) {
         (true, _) => Err("wrong passphrase"),
-        (false, false) if can_recovery => Err(if can_password {
-            "wrong passphrase"
-        } else {
-            "BitLocker: this volume has no password protector: type the recovery password (48 digits)"
-        }),
+        // text that is not a recovery password, and the volume has no password protector
+        (false, false) if can_recovery && others => Err(refusal(meta)),
+        (false, false) if can_recovery => {
+            Err("BitLocker: this volume has no password protector: type the recovery password (48 digits)")
+        }
+        // a recovery password, and the volume has none (only a password)
         (false, true) if can_password => Err("wrong passphrase"),
         _ => Err(refusal(meta)),
     }
