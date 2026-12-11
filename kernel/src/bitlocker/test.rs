@@ -39,6 +39,7 @@ fn layout(areas: [u64; 3], header_offset: u64, header_size: u64) -> Meta {
         validation: w,
         hash: [0; 32],
         copy: 0,
+        volume_guid: [0; 16],
     }
 }
 

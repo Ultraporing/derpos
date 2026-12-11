@@ -1,14 +1,15 @@
-//! Unlocking BitLocker volumes (Windows 7 and later, also BitLocker To Go) with the user password or the recovery
-//! password; a suspended volume (clear key) opens with any input. `unlock` gives a block device that decrypts
-//! while reading and encrypts while writing, laid out like the volume Windows sees:
+//! Unlocking BitLocker volumes (Windows 7 and later, also BitLocker To Go) with the user password, the recovery
+//! password or a startup key file (.BEK); a suspended volume (clear key) opens with any input. `unlock` gives a
+//! block device that decrypts while reading and encrypts while writing, laid out like the volume Windows sees:
 //! - the first `header_size` bytes (the file system's boot sectors) come from where BitLocker moved them,
 //! - the three metadata areas and that moved copy read as zeros and refuse writes,
 //! - everything else is decrypted in place.
 //!
-//! Ciphers: AES-XTS 128/256, AES-CBC 128/256, AES-CBC with the Elephant diffuser 128/256. Not supported: TPM,
-//! startup key and smart card protectors (the recovery password opens those volumes), Windows Vista volumes, and
-//! volumes that are being converted. The metadata is never written.
+//! Ciphers: AES-XTS 128/256, AES-CBC 128/256, AES-CBC with the Elephant diffuser 128/256. Not supported: TPM (also
+//! TPM with startup key) and smart card protectors (the recovery password opens those volumes), Windows Vista
+//! volumes, and volumes that are being converted. The metadata is never written.
 
+pub mod bek;
 pub mod keys;
 pub mod meta;
 pub mod sector;
@@ -116,11 +117,15 @@ impl BlockDevice for Decrypted {
 }
 
 /// The decrypting view of the volume and a line about it (method and protector), or why there is none.
-pub fn unlock(volume: &Volume, input: &[u8]) -> Result<(Arc<dyn BlockDevice>, String)> {
+/// `key_file`: the contents of a startup key file (.BEK), tried instead of `input`.
+pub fn unlock(volume: &Volume, input: &[u8], key_file: Option<&[u8]>) -> Result<(Arc<dyn BlockDevice>, String)> {
     let mut first = [0u8; 512];
     volume.read(0, &mut first)?;
     let meta = meta::parse(volume, &first)?;
-    let (key, how) = keys::volume_key(&meta, input)?;
+    let (key, how) = match key_file {
+        Some(file) => (keys::volume_key_from_file(&meta, file)?, "startup key file"),
+        None => keys::volume_key(&meta, input)?,
+    };
     let cipher = Cipher::new(meta.method, &key).ok_or("BitLocker: unusable volume key")?;
     drop(key);
     let Meta { sector, method, areas, header_offset, header_size, to_go, copy, .. } = meta;
@@ -137,5 +142,5 @@ pub fn unlock(volume: &Volume, input: &[u8]) -> Result<(Arc<dyn BlockDevice>, St
 
 /// The selftests: AES-CCM, recovery passwords, the sector ciphers and hostile metadata.
 pub fn selftest() -> bool {
-    crate::crypto::ccm::selftest() && keys::selftest() && sector::selftest() && test::selftest()
+    crate::crypto::ccm::selftest() && keys::selftest() && bek::selftest() && sector::selftest() && test::selftest()
 }

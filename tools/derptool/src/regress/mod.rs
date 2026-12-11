@@ -21,6 +21,7 @@ mod util;
 mod automount;
 mod autostart;
 mod bitlocker;
+mod bitlocker_bek;
 mod clock;
 mod clock_checks;
 mod console;

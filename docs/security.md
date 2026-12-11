@@ -334,7 +334,25 @@ with the user password or the 48-digit recovery password (`123456-...`, typed wi
 Unlock box takes the same. A suspended volume (BitLocker "clear key") opens with any input, as Windows opens it
 without asking; that input is then never checked, so a duress credential typed there does not wipe. `lsblk` then shows `unlocked BitLocker`, `unlock` prints the method, the protector that opened it
 and the serial of the file system inside. Code: `kernel/src/bitlocker/` (metadata `meta.rs`, keys `keys.rs`, sector
-ciphers `sector.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
+ciphers `sector.rs`, startup key files `bek.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
+
+A volume with a startup key protector opens with its startup key file: `unlock d0p1 --key <path>` reads the
+`.BEK` file (Windows names it `<protector GUID>.BEK`) from the mounted volume, e.g. a USB stick mounted with
+`mount d1p1` and `unlock d0p1 --key 4381F759-C4F8-4DE0-BB61-FC33A831BDA5.BEK`. In the explorer's Unlock box (and at
+the shell's passphrase prompt) the path of the file is typed instead of a password: text that ends in `.BEK` and
+names an existing file is read as the key file, anything else is a password (no file picker yet).
+
+- The file is hostile input like the disk: at most 4096 bytes are read (real files are 156 to 180 bytes), its
+  header must give its exact length, version 1 and header size 48; exactly one entry "startup key / external key"
+  whose size fits the file, the same protector GUID in the header and in the entry, and inside it only the known
+  entries (the text "ExternalKey", the volume GUID of Windows 11 files, one 32-byte key), each size checked by the
+  same entry parser as the metadata. A volume GUID that is not the volume's refuses the file ("belongs to another
+  BitLocker volume"), as does a protector GUID that the volume does not have.
+- The 32-byte external key opens the protector's master key with AES-CCM (a damaged key fails the tag); then the
+  validation hash and the volume key as for a password. The file's bytes are overwritten after the try, the key
+  is wiped when dropped. A protector of TPM and startup key together is refused: the TPM half is missing.
+- The startup key file is a key on a stick: whoever copies the file opens the volume, like a written-down recovery
+  password. A typed `.BEK` path is checked as a duress credential like any refused text.
 
 - Format sources: libbde's "BitLocker Drive Encryption (BDE) format" documentation (Joachim Metz) and cryptsetup's
   BITLK code (`lib/bitlk/bitlk.c`, read for the format, nothing copied); the Elephant diffuser after Niels
@@ -362,8 +380,8 @@ ciphers `sector.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
   SHA-256 that only the master key opens) must match the SHA-256 of the metadata copy in use, before the volume key
   is opened; a copy changed with valid CRCs is refused ("the metadata was changed").
 - Refused with a message: TPM and TPM+PIN protectors (the key is sealed in the TPM of the computer that encrypted
-  the volume, DerpOS cannot ask it: use the recovery password), startup key files (.BEK) and smart cards (use the
-  recovery password), Windows Vista volumes, volumes that are still being encrypted or decrypted or were paused
+  the volume, DerpOS cannot ask it: use the recovery password), TPM together with a startup key (same reason),
+  smart cards (use the recovery password), Windows Vista volumes, volumes that are still being encrypted or decrypted or were paused
   in between, unknown encryption methods. There is no extra backoff for wrong passwords, as with LUKS: each try costs
   the 2^20 SHA-256 rounds, and the disk can be attacked offline anyway.
 - Writing: whole encryption sectors through the same ciphers; a write into a metadata area is refused before
@@ -379,7 +397,11 @@ ciphers `sector.rs`), AES-CCM in `kernel/src/crypto/ccm.rs`.
   and reads Linux's file (DerpOS writes no FAT12, so the write test makes a DerpFS in two other images, XTS and
   Elephant, writes a file and reads it back after `lock` and an unlock with the recovery password; the metadata
   bytes and the BitLocker header are compared before and after, and the written text must not be on the disk in
-  plain form). Writes into a FAT32 were cross-checked by Linux once (below).
+  plain form). Writes into a FAT32 were cross-checked by Linux once (below). Startup keys
+  (`regress/bitlocker_bek.rs`): cryptsetup's two startup key images (Windows 10 and Windows 11 files) open with
+  their `.BEK` files from a FAT32 disk, by `--key` and typed at the prompt; refused are the other volume's file, a
+  cut file, one with a flipped key byte, an oversized and a missing one, and the protector turned into TPM and
+  startup key. The kernel `selftest` cuts a made-up file at every length and flips every byte of it.
   Checked once against Linux (Alpine VM, cryptsetup 2.8.8, dosfstools 4.2, mtools): on an XTS-128 and an
   Elephant-256 volume, cryptsetup `bitlkOpen` made FAT32 with a file; DerpOS read it, wrote a file and a folder with
   a file (`unlock d0p1 -w`); cryptsetup opened the volumes again (also with the recovery password), `fsck.vfat -n`

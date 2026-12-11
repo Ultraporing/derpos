@@ -14,4 +14,5 @@ kernel/src/unifont-LICENSE.txt.
 
 The test volumes in tools/fixtures/bitlocker are cryptsetup's BitLocker test images
 (tests/bitlk-images.tar.xz of https://gitlab.com/cryptsetup/cryptsetup, made with Windows by
-the cryptsetup authors, GNU GPL version 2 or later), stored as their non-zero sectors only.
+the cryptsetup authors, GNU GPL version 2 or later), stored as their non-zero sectors only;
+the two startup key files there (4381F759-...BEK, AA80A52B-...BEK) are from the same archive.

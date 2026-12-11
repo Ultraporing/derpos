@@ -40,7 +40,7 @@ const SMART_CARD_RECOVERY: &str = "538329-080597-399190-348700-323345-161062-279
 const TEXT: &str = "Written into BitLocker by DerpOS";
 const LINUX_TEXT: &str = "Hello from Linux in BitLocker";
 
-fn volume(name: &str) -> Vec<u8> {
+pub(super) fn volume(name: &str) -> Vec<u8> {
     let packed = fixture(&format!("bitlocker/{name}.sparse"));
     crate::sparse::expand(&packed).unwrap_or_else(|e| fatal(&format!("bitlocker fixture {name}: {e}")))
 }
@@ -75,6 +75,11 @@ fn crc32(data: &[u8]) -> u32 {
 
 /// Every key protector of every copy is made a TPM protector (with valid CRCs).
 fn tpm_only(v: &mut [u8]) {
+    protect(v, |_| Some(0x0100));
+}
+
+/// Sets the protection of the key protectors that `change` gives one for, in every copy (with valid CRCs).
+pub(super) fn protect(v: &mut [u8], change: impl Fn(u16) -> Option<u16>) {
     for at in copies(v) {
         let meta_size = u32::from_le_bytes(v[at + 64..at + 68].try_into().unwrap()) as usize;
         let mut e = at + 112;
@@ -84,7 +89,9 @@ fn tpm_only(v: &mut [u8]) {
                 break;
             }
             if le16(v, e + 2) == 2 {
-                v[e + 8 + 26..e + 8 + 28].copy_from_slice(&0x0100u16.to_le_bytes());
+                if let Some(p) = change(le16(v, e + 8 + 26) as u16) {
+                    v[e + 8 + 26..e + 8 + 28].copy_from_slice(&p.to_le_bytes());
+                }
             }
             e += size;
         }
@@ -93,13 +100,13 @@ fn tpm_only(v: &mut [u8]) {
 }
 
 /// Steps: unlock `volume` with `password`, then a marker command whose output holds the answer.
-fn unlock(volume: &str, password: &str, marker: &str) -> Vec<Step> {
+pub(super) fn unlock_marked(volume: &str, password: &str, marker: &str) -> Vec<Step> {
     let mut steps = super::luks2::unlock(volume, password);
     steps.extend(steps![format!("echo =={marker}==").as_str()]);
     steps
 }
 
-fn disks(r: &R, list: &[(&str, Vec<u8>)]) -> Vec<String> {
+pub(super) fn disks(r: &R, list: &[(&str, Vec<u8>)]) -> Vec<String> {
     let mut extra = Vec::new();
     for (n, (name, data)) in list.iter().enumerate() {
         let d = disk(r, &format!("bitlocker-{name}"), data);
@@ -114,7 +121,7 @@ fn disks(r: &R, list: &[(&str, Vec<u8>)]) -> Vec<String> {
 }
 
 /// The output of the step that echoed `marker`.
-fn answer(o: &Outs, count: usize, marker: &str) -> String {
+pub(super) fn answer(o: &Outs, count: usize, marker: &str) -> String {
     (0..count).map(|i| o[i].clone()).find(|t| t.contains(&format!("=={marker}=="))).unwrap_or_default()
 }
 
@@ -126,16 +133,16 @@ pub fn g_bitlocker(r: &mut R) {
         .chain([("clearkey", volume("aes-xts-128-clearkey-only"))])
         .collect();
     let mut steps = steps!["lsblk"];
-    steps.extend(unlock("d0p1", "wrong-pass", "wrong"));
-    steps.extend(unlock("d0p1", PASS, "xts128-pw"));
+    steps.extend(unlock_marked("d0p1", "wrong-pass", "wrong"));
+    steps.extend(unlock_marked("d0p1", PASS, "xts128-pw"));
     steps.extend(steps!["lock"]);
-    steps.extend(unlock("d0p1", XTS128.1, "xts128-rp"));
-    steps.extend(unlock("d1p1", XTS256.1, "xts256"));
-    steps.extend(unlock("d2p1", PASS, "cbc128"));
-    steps.extend(unlock("d3p1", ELEPHANT256.1, "elephant256"));
-    steps.extend(unlock("d4p1", PASS, "xts4k"));
-    steps.extend(unlock("d5p1", PASS, "togo"));
-    steps.extend(unlock("d6p1", "anything", "clearkey"));
+    steps.extend(unlock_marked("d0p1", XTS128.1, "xts128-rp"));
+    steps.extend(unlock_marked("d1p1", XTS256.1, "xts256"));
+    steps.extend(unlock_marked("d2p1", PASS, "cbc128"));
+    steps.extend(unlock_marked("d3p1", ELEPHANT256.1, "elephant256"));
+    steps.extend(unlock_marked("d4p1", PASS, "xts4k"));
+    steps.extend(unlock_marked("d5p1", PASS, "togo"));
+    steps.extend(unlock_marked("d6p1", "anything", "clearkey"));
     steps.extend(steps!["lsblk", "lock", "lsblk"]);
     let o = r.boot(disks(r, &read), steps);
     let n = 14;
@@ -202,15 +209,15 @@ pub fn g_bitlocker(r: &mut R) {
         ("converting", converting),
     ];
     let mut steps = steps!["lsblk"];
-    steps.extend(unlock("d0p1", PASS, "first-bad"));
-    steps.extend(unlock("d1p1", PASS, "all-bad"));
-    steps.extend(unlock("d2p1", PASS, "tampered"));
-    steps.extend(unlock("d3p1", PASS, "tpm"));
-    steps.extend(unlock("d4p1", PASS, "smartcard-pw"));
-    steps.extend(unlock("d4p1", SMART_CARD_RECOVERY, "smartcard-rp"));
-    steps.extend(unlock("d5p1", PASS, "eow"));
-    steps.extend(unlock("d6p1", PASS, "vista"));
-    steps.extend(unlock("d7p1", PASS, "converting"));
+    steps.extend(unlock_marked("d0p1", PASS, "first-bad"));
+    steps.extend(unlock_marked("d1p1", PASS, "all-bad"));
+    steps.extend(unlock_marked("d2p1", PASS, "tampered"));
+    steps.extend(unlock_marked("d3p1", PASS, "tpm"));
+    steps.extend(unlock_marked("d4p1", PASS, "smartcard-pw"));
+    steps.extend(unlock_marked("d4p1", SMART_CARD_RECOVERY, "smartcard-rp"));
+    steps.extend(unlock_marked("d5p1", PASS, "eow"));
+    steps.extend(unlock_marked("d6p1", PASS, "vista"));
+    steps.extend(unlock_marked("d7p1", PASS, "converting"));
     steps.extend(steps!["echo alive"]);
     let o = r.boot(disks(r, &hostile), steps);
     let n = 11;
@@ -245,6 +252,7 @@ pub fn g_bitlocker(r: &mut R) {
         said("vista", "Windows Vista") && said("converting", "being encrypted or decrypted"),
     );
     g_bitlocker_write(r);
+    super::bitlocker_bek::g_bitlocker_bek(r);
 }
 
 /// Third boot: the FAT that Linux wrote through dm-crypt (XTS and Elephant) is read, written, locked, unlocked with
@@ -259,16 +267,16 @@ fn g_bitlocker_write(r: &mut R) {
     ];
     let mut steps = Vec::new();
     for (n, recovery) in [XTS128.1, ELEPHANT256.1].iter().enumerate() {
-        steps.extend(unlock(&format!("d{n}p1"), recovery, &format!("linux{n}")));
+        steps.extend(unlock_marked(&format!("d{n}p1"), recovery, &format!("linux{n}")));
         steps.extend(steps![format!("mount d{n}p1").as_str(), "cat linux.txt", "lock"]);
     }
     let (text1, text2) = (format!("{TEXT} with XTS"), format!("{TEXT} with Elephant"));
     for (n, (text, recovery)) in [(&text1, XTS128.1), (&text2, ELEPHANT256.1)].iter().enumerate() {
         let v = format!("d{}p1", n + 2);
-        steps.extend(unlock(&v, PASS, &format!("w{n}")));
+        steps.extend(unlock_marked(&v, PASS, &format!("w{n}")));
         steps.extend(steps![format!("mkfs {v} --force").as_str(), format!("mount {v} -w").as_str()]);
         steps.extend(steps![format!("write secret.txt {text}").as_str(), "umount", "lock"]);
-        steps.extend(unlock(&v, recovery, &format!("w{n}-again")));
+        steps.extend(unlock_marked(&v, recovery, &format!("w{n}-again")));
         steps.extend(steps![format!("mount {v}").as_str(), "cat secret.txt", "umount", "lock"]);
     }
     let o = r.boot(disks(r, &list), steps);

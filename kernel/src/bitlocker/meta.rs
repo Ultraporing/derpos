@@ -81,6 +81,8 @@ pub mod protection {
 /// A protector of the volume master key.
 pub struct Vmk {
     pub protection: u16,
+    /// The protector's GUID as stored (a startup key file names it).
+    pub guid: [u8; 16],
     pub salt: Option<[u8; 16]>,
     pub wrapped: Option<Wrapped>,
     /// A clear key (suspended protection): the key that unwraps `wrapped`, stored without protection.
@@ -104,6 +106,8 @@ pub struct Meta {
     pub hash: [u8; 32],
     /// Which of the three copies was used (0 to 2).
     pub copy: usize,
+    /// The volume's GUID (FVE metadata header), named in newer startup key files.
+    pub volume_guid: [u8; 16],
 }
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
@@ -165,9 +169,13 @@ pub(super) fn vmk(data: &[u8]) -> Result<Vmk> {
     if data.len() < 28 {
         return Err("BitLocker: a key protector entry is too short");
     }
-    let mut vmk = Vmk { protection: u16_at(data, 26), salt: None, wrapped: None, clear: None };
+    let guid = core::array::from_fn(|i| data[i]);
+    let mut vmk = Vmk { protection: u16_at(data, 26), guid, salt: None, wrapped: None, clear: None };
     // the protectors DerpOS can use must be well formed; the others are only named in the refusal
-    let usable = matches!(vmk.protection, protection::CLEAR | protection::RECOVERY | protection::PASSWORD);
+    let usable = matches!(
+        vmk.protection,
+        protection::CLEAR | protection::RECOVERY | protection::PASSWORD | protection::STARTUP_KEY
+    );
     let bad = || Err("BitLocker: a key protector entry has an impossible size");
     for (kind, value, inner) in entries(&data[28..])? {
         // only properties belong here; other kinds are skipped (unknown protectors carry their own)
@@ -294,6 +302,7 @@ pub fn parse(volume: &Volume, first: &[u8; 512]) -> Result<Meta> {
         validation,
         hash: sha256(block),
         copy: index,
+        volume_guid: core::array::from_fn(|i| block[BLOCK_HEADER + 16 + i]),
     };
     check_layout(&meta, bytes)?;
     Ok(meta)
