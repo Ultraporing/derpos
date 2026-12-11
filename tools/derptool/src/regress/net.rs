@@ -134,22 +134,25 @@ pub fn g_net_virtio(r: &mut R) {
     );
 }
 
-/// The 82574L (QEMU's e1000e), driven like the e1000 with legacy descriptors, received frames by MSI.
-pub fn g_net_e1000e(r: &mut R) {
+/// The 82574L (QEMU's e1000e, legacy descriptors) and the 82576 (igb, advanced receive descriptors), driven by the
+/// e1000 driver, received frames by MSI.
+pub fn g_net_intel(r: &mut R) {
     let web_port = r.web_port;
-    let o = r.boot(
-        sv!["-netdev", "user,id=n0", "-device", "e1000e,netdev=n0"],
-        steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt"), "irq"],
-    );
-    r.check(
-        "e1000e: found, address by DHCP",
-        o[1].contains("e1000e") && o[1].contains("link up") && o[1].contains("10.0.2.15"),
-    );
-    r.check(
-        "e1000e: ping and a 60 KB page over TCP",
-        o[2].contains("4 of 4 answered") && o[3].contains("bytes in all"),
-    );
-    r.check("e1000e: received frames raise its MSI message", named_count(&o[4], "e1000e") > 0);
+    for model in ["e1000e", "igb"] {
+        let o = r.boot(
+            sv!["-netdev", "user,id=n0", "-device", format!("{model},netdev=n0")],
+            steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt"), "irq"],
+        );
+        r.check(
+            &format!("{model}: found, address by DHCP"),
+            o[1].contains(&format!("{model} ")) && o[1].contains("link up") && o[1].contains("10.0.2.15"),
+        );
+        r.check(
+            &format!("{model}: ping and a 60 KB page over TCP"),
+            o[2].contains("4 of 4 answered") && o[3].contains("bytes in all"),
+        );
+        r.check(&format!("{model}: received frames raise its MSI message"), named_count(&o[4], model) > 0);
+    }
 }
 
 /// https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust.

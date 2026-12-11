@@ -82,7 +82,7 @@ loads nothing. Not yet done: running it by itself at start and on hot plug, and 
     derptool bootstick <img> <BOOTX64.EFI> - - drivers=<out>   # a test stick with /DRIVERS
 
 CI builds a kernel with only e1000 inside and a key of that run, boots it with an e1000e card from a stick with the
-signed set (the network works), and with the serial changed after signing (no card, nothing loaded).
+signed set (the network works), and with the serial changed after signing (nothing loaded, DerpOS's own e1000e driver takes the card).
 
 ## Planned: finding, fetching and updating drivers
 

@@ -114,7 +114,7 @@ jobs:
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx" \
             --net 'cmd:lxmod' 'expect:probe: 8086:100e status' 'expect:Linux driver warning' 'expect:driver registered: 0' \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
-      - name: The e1000e and igb drivers of Linux carry the network of cards DerpOS has no driver for
+      - name: The e1000e and igb drivers of Linux carry the network (they go before DerpOS's own drivers)
         run: |
           for nic in e1000e igb; do
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
@@ -129,12 +129,13 @@ jobs:
           # a card the set has no driver for: none of its modules is loaded, DerpOS's own driver takes it
           "$DT" drive --work "$RUNNER_TEMP/unmatched" --disk "$RUNNER_TEMP/signed.img" --boot-disk --net --nic virtio-net \
             'cmd:net' 'expect:virtio-net' 'expect:(DHCP)'
-          # the same set with the serial changed after signing: the signature no longer fits, nothing is loaded
+          # the same set with the serial changed after signing: the signature no longer fits, nothing is loaded and
+          # DerpOS's own driver takes the card
           cp -r "$GITHUB_WORKSPACE/stage-drivers" "$RUNNER_TEMP/tampered"
           sed -i 's/^serial 1$/serial 2/' "$RUNNER_TEMP/tampered/manifest.txt"
           "$DT" bootstick "$RUNNER_TEMP/tampered.img" "$efi" - - drivers="$RUNNER_TEMP/tampered"
           "$DT" drive --work "$RUNNER_TEMP/tampered-run" --disk "$RUNNER_TEMP/tampered.img" --boot-disk --net --nic e1000e \
-            'cmd:net' 'expect:no network card'
+            'cmd:net' 'expect:e1000e 52:54'
       - name: A USB mouse and a USB tablet are taken
         run: |
           "$DT" drive --work "$RUNNER_TEMP/mouse" --pointer usb-mouse 'cmd:lsusb' 'expect:[mouse]'
