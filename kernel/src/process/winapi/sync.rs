@@ -15,6 +15,8 @@ const SEMAPHORE: u64 = 3;
 pub(super) const MUTEX: u64 = 4;
 pub(super) const THREAD: u64 = 5;
 pub(super) const PROCESS: u64 = 6; // COUNT: the process id (processes.rs)
+pub(super) const TIMER_MANUAL: u64 = 7; // timers.rs; COUNT: the period in ticks
+pub(super) const TIMER_AUTO: u64 = 8;
 const ALWAYS: u64 = 0; // not an object
 
 // offsets from the handle
@@ -65,7 +67,7 @@ impl Process {
             return None;
         }
         let tag = unsafe { ((handle - 8) as *const u64).read_volatile() };
-        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=PROCESS).contains(k))
+        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=TIMER_AUTO).contains(k))
     }
 
     pub(super) fn new_object(&mut self, kind: u64, state: u32, count: u32) -> u64 {
@@ -90,7 +92,7 @@ impl Process {
     }
 
     /// `CreateEvent` and the like: the object that has the name already, or a new one.
-    fn create_named(&mut self, name: u64, wide: bool, kind: u64, state: u32, count: u32) -> u64 {
+    pub(super) fn create_named(&mut self, name: u64, wide: bool, kind: u64, state: u32, count: u32) -> u64 {
         let name = if name == 0 { None } else { self.text_of(name, -1, wide) };
         if name.as_ref().is_some_and(|n| n.len() > NAME_LENGTH || self.winx.waitable.names.len() >= KEPT) {
             self.win_error = 8;
@@ -151,6 +153,12 @@ impl Process {
             EVENT_MANUAL => seen != 0,
             EVENT_AUTO => seen != 0 && swap(0),
             SEMAPHORE => seen != 0 && swap(seen - 1),
+            TIMER_MANUAL | TIMER_AUTO => {
+                self.timer_check(handle);
+                let set = word.load(Ordering::Acquire) != 0;
+                set && (kind == TIMER_MANUAL
+                    || word.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok())
+            }
             THREAD => seen == 0,
             PROCESS => {
                 let id = self.word(handle, COUNT).load(Ordering::Acquire);
@@ -180,7 +188,7 @@ impl Process {
     /// Gives back what `try_take` took, when not everything of a wait for all could be had.
     fn give_back(&mut self, handle: u64, kind: u64) {
         match kind {
-            EVENT_AUTO => self.word(handle, STATE).store(1, Ordering::Release),
+            EVENT_AUTO | TIMER_AUTO => self.word(handle, STATE).store(1, Ordering::Release),
             SEMAPHORE => {
                 self.word(handle, STATE).fetch_add(1, Ordering::AcqRel);
             }
@@ -267,11 +275,16 @@ impl Process {
             }
             // with several handles only one can be slept on, and a process ends without a wake: looked at again
             // after a tick
-            let until = if objects.len() > 1 || objects[0].2 == PROCESS {
+            let mut until = if objects.len() > 1 || objects[0].2 == PROCESS {
                 Some(deadline.unwrap_or(u64::MAX).min(cpu::ticks() + 1))
             } else {
                 deadline
             };
+            if objects.len() == 1 && matches!(objects[0].2, TIMER_MANUAL | TIMER_AUTO) {
+                // until it fires; another thread may set it anew just before the sleep, so not longer than 100 ms
+                let due = Some(self.timer_due(objects[0].1)).filter(|&due| due != 0).unwrap_or(u64::MAX);
+                until = Some(deadline.unwrap_or(u64::MAX).min(due).min(cpu::ticks() + 10));
+            }
             if self.futex_wait_until(word, seen as u64, until) == EINTR || self.interrupted() {
                 return WAIT_FAILED;
             }

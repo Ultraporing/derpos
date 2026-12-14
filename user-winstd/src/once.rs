@@ -15,6 +15,11 @@ unsafe extern "system" {
     fn GetLastError() -> u32;
     fn SetLastError(code: u32);
     fn Sleep(milliseconds: u32);
+    fn CreateWaitableTimerExW(attributes: usize, name: *const u16, flags: u32, access: u32) -> usize;
+    fn SetWaitableTimer(timer: usize, due: *const i64, period: i32, routine: usize, arg: usize, resume: i32) -> i32;
+    fn CancelWaitableTimer(timer: usize) -> i32;
+    fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
+    fn CloseHandle(handle: isize) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -97,5 +102,27 @@ pub fn run() {
     let registered = unsafe { EventRegister(&provider, 0, 0, &mut handle) };
     let written = unsafe { EventWrite(handle, &event, 0, 0) };
     println!("events: {registered} {} {written} {}", handle != 0, unsafe { EventUnregister(handle) });
+    timers();
     println!("once done");
+}
+
+fn timers() {
+    const MANUAL: u32 = 1;
+    const ALL: u32 = 0x1F0003;
+    let waited = |timer, milliseconds| unsafe { WaitForSingleObject(timer as isize, milliseconds) };
+    let set = |timer, due: i64, period| unsafe { SetWaitableTimer(timer, &due, period, 0, 0, 0) };
+    for flags in [0, MANUAL] {
+        let timer = unsafe { CreateWaitableTimerExW(0, std::ptr::null(), flags, ALL) };
+        print!("timer {flags}: {} unset {:x}", timer != 0, waited(timer, 30));
+        print!(" set {} early {:x}", set(timer, -600_000, 0), waited(timer, 0));
+        println!(" fired {:x} again {:x}", waited(timer, 5000), waited(timer, 0));
+        let cancelled = set(timer, -500_000, 0) != 0 && unsafe { CancelWaitableTimer(timer) } != 0;
+        println!("cancelled {cancelled} {:x}", waited(timer, 200));
+        println!("past {} {:x}", set(timer, 1, 0), waited(timer, 1000));
+        println!("periodic {} {:x} {:x}", set(timer, -200_000, 30), waited(timer, 5000), waited(timer, 5000));
+        unsafe { CloseHandle(timer as isize) };
+    }
+    let before = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    println!("slept: {}", before.elapsed().as_millis() >= 100);
 }
