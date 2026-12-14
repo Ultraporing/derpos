@@ -5,6 +5,7 @@ mod files;
 mod memtime;
 mod procs;
 mod sync;
+mod tls;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -20,6 +21,7 @@ fn main() {
             }
         }
         Some("sync") => sync::run(),
+        Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),
         Some("child") => procs::child(&args[2..]),
         Some("memtime") => memtime::run(),

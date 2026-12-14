@@ -66,6 +66,28 @@ impl Process {
         None
     }
 
+    /// `GetModuleHandleEx(flags, name or address, &module)`: the module by its name, or the one an address lies in.
+    fn module_handle_ex(&mut self, [flags, what, out, _]: [u64; 4], wide: bool) -> bool {
+        const FROM_ADDRESS: u64 = 4;
+        let module = if what == 0 {
+            Some(IMAGE)
+        } else if flags & FROM_ADDRESS != 0 {
+            let dll = self.winx.dlls.iter().find(|d| (d.base..d.base + d.size).contains(&what)).map(|d| d.base);
+            dll.or_else(|| (IMAGE..DLL_AREA).contains(&what).then_some(IMAGE))
+        } else {
+            let name = if wide { self.wide(what, 260) } else { self.path(what) };
+            let stem = name.map(|n| Self::module_stem(&n)).unwrap_or_default();
+            let dll = self.winx.dlls.iter().find(|d| d.stem == stem).map(|d| d.base);
+            // the system's modules are not files: they stand in as the program, as for GetModuleHandle
+            dll.or_else(|| (SYSTEM_DLLS.contains(&stem.as_str()) || stem.starts_with("api-ms-")).then_some(IMAGE))
+        };
+        self.store_qword(out, module.unwrap_or(0));
+        if module.is_none() {
+            self.win_error = 126;
+        }
+        module.is_some()
+    }
+
     /// Loads a DLL from a file (once), or finds it if it is loaded; None for the system's modules and missing files.
     pub(super) fn load_library(&mut self, name: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
         let mut stem = Self::module_stem(name);
@@ -96,21 +118,16 @@ impl Process {
             return None;
         }
         self.winx.next_dll = next;
-        let loaded_by_program = fetch.is_none();
         let Ok((entry, _)) = self.map_image(&file, base, false, depth + 1, fetch) else {
             // once is enough: a refused DLL is not fetched and mapped again for every function
             self.winx.absent.push(stem);
             return None;
         };
         if entry != base {
-            if loaded_by_program {
-                self.winx.dll_main = entry;
-            } else {
-                self.winx.init.push((entry, base));
-            }
+            self.winx.init.push((entry, base));
         }
         let exports = self.exports(base);
-        self.winx.dlls.push(Dll { stem, base, exports });
+        self.winx.dlls.push(Dll { stem, base, size, exports });
         Some(base)
     }
 }
@@ -128,10 +145,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(IMAGE)
         }
-        "GetModuleHandleExW" => {
-            p.store_qword(a[2], IMAGE);
-            Done::Return(1)
-        }
+        "GetModuleHandleExA" | "GetModuleHandleExW" => Done::Return(p.module_handle_ex(a, name.ends_with('W')) as u64),
+        // DLLs get no thread notifications anyway
+        "DisableThreadLibraryCalls" => Done::Return(1),
         "GetModuleFileNameW" => {
             let n = p.put_wide(a[1], a[2], "C:\\program.exe");
             Done::Return(n.min(a[2]))
@@ -140,23 +156,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "LoadLibraryA" | "LoadLibraryW" | "LoadLibraryExW" => {
             let module = if name == "LoadLibraryA" { p.path(a[0]) } else { p.wide(a[0], 260) };
             let Some(module) = module else { return none };
-            p.winx.dll_main = 0;
             if let Some(base) = p.load_library(&module, 0, &mut None) {
-                // a DLL that was just loaded gets DllMain(module, DLL_PROCESS_ATTACH, 0) before LoadLibrary returns:
-                // the stack gets a frame that ends in a stub which hands the module to the caller
-                let entry = core::mem::take(&mut p.winx.dll_main);
-                if entry != 0 {
-                    if let Ok(stub) = p.stub_for("$dll_return") {
-                        let at = rsp - 0x30;
-                        let mut frame = [0u8; 0x30];
-                        frame[0..8].copy_from_slice(&stub.to_le_bytes());
-                        frame[0x28..0x30].copy_from_slice(&base.to_le_bytes());
-                        if p.copy_in(at, &frame[..0x30], true, false).is_ok() {
-                            return Done::Enter(entry, at, [base, 1, 0, 0]);
-                        }
-                    }
-                }
-                return Done::Return(base);
+                // what was just loaded gets its TLS callbacks and DllMain(module, DLL_PROCESS_ATTACH, 0) before
+                // LoadLibrary returns
+                let calls: Vec<(u64, [u64; 4])> =
+                    core::mem::take(&mut p.winx.init).into_iter().map(|(f, m)| (f, [m, 1, 0, 0])).collect();
+                return p.call_chain(rsp, &calls, Some(base));
             }
             p.winx.modules.push(module);
             Done::Return(0x7FFE_0000 + p.winx.modules.len() as u64 * 0x1_0000)

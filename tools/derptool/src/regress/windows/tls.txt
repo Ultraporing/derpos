@@ -1,0 +1,11 @@
+callback ran: 1
+main: 1001 1002
+early thread: (1001, 1002)
+late thread: (1001, 1002)
+main again: 1003
+disable thread calls: 1
+by name: 1 true
+by address: 1 true
+own address: 1 true
+missing: 0 true 126
+tls: done

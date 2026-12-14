@@ -24,8 +24,8 @@ pub(super) const SYSTEM_DLLS: &[&str] = &[
 ];
 
 /// C functions that are machine code in the program's window.
-pub(super) const NATIVE_NAMES: [&str; 9] =
-    ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr", "$dll_return"];
+pub(super) const NATIVE_NAMES: [&str; 8] =
+    ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr"];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
 pub(super) const API: &[&str] = &[
@@ -389,4 +389,6 @@ pub(super) const API: &[&str] = &[
     "PeekNamedPipe",
     "SetHandleInformation",
     "GetHandleInformation",
+    "DisableThreadLibraryCalls",
+    "GetModuleHandleExA",
 ];

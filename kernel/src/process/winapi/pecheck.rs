@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 /// The biggest image the loader has room for.
 pub const IMAGE_LIMIT: u64 = 1 << 26;
 /// The most thread local storage a program may bring.
-pub const TLS_LIMIT: u64 = 0x10_0000;
+pub const TLS_LIMIT: u64 = 0x100_0000;
 /// The most DLLs one image may import from, and the most functions from all of them.
 pub const IMPORT_DLLS: u64 = 1024;
 pub const IMPORT_LIMIT: u64 = 65536;

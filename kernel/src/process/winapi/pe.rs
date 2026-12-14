@@ -112,6 +112,7 @@ impl Process {
             }
             descriptor += 20;
         }
+        self.register_tls(image, tls)?;
         if !main {
             return Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size));
         }
@@ -129,30 +130,7 @@ impl Process {
         self.write_qword(WIN_AREA + 0x1000 + 0x10, image)?; // the PEB: where the image lies
         // the process parameters: the C runtime reads their flags (all zero)
         self.write_qword(WIN_AREA + 0x1000 + 0x20, WIN_AREA + 0x1800)?;
-        if tls != 0 {
-            const TLS: &str = "damaged PE file: the thread local storage is broken or bigger than 1 MiB";
-            // IMAGE_TLS_DIRECTORY64 (its addresses are relocated already): raw data start and end, index, callbacks, zero fill
-            let (start, end, zero) = (
-                self.read_qword(image + tls).map_err(|_| TLS)?,
-                self.read_qword(image + tls + 8).map_err(|_| TLS)?,
-                self.read_dword(image + tls + 32).map_err(|_| TLS)? as u64,
-            );
-            let length =
-                end.checked_sub(start).and_then(|n| n.checked_add(zero)).filter(|&n| n <= TLS_LIMIT).ok_or(TLS)?;
-            let mut at = TLS_BLOCK;
-            while at < TLS_BLOCK + length {
-                self.map(at, true, false)?;
-                at += PAGE;
-            }
-            let mut data = alloc::vec![0u8; (end - start) as usize];
-            for (i, byte) in data.iter_mut().enumerate() {
-                *byte = self.read_byte(start + i as u64).map_err(|_| TLS)?;
-            }
-            self.copy_in(TLS_BLOCK, &data, true, false)?;
-            self.write_qword(TLS_ARRAY, TLS_BLOCK)?;
-            self.winx.tls_size = length;
-            self.winx.tls_data = data;
-        }
+        self.tls_thread(TLS_ARRAY)?;
         self.windows = true;
         self.gs_base = WIN_AREA;
         let entry = image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
@@ -162,7 +140,10 @@ impl Process {
             return Ok((entry, size));
         }
         self.write_qword(DLL_TABLE - 8, entry)?;
-        for (i, (main, module)) in init.iter().take(100).enumerate() {
+        if init.len() > DLL_CALLS {
+            return Err("too many DLLs to start");
+        }
+        for (i, (main, module)) in init.iter().enumerate() {
             self.write_qword(DLL_TABLE + i as u64 * 16, *main)?;
             self.write_qword(DLL_TABLE + i as u64 * 16 + 8, *module)?;
         }

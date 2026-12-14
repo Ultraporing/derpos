@@ -38,6 +38,9 @@ impl Process {
     /// The calling thread ends with `code`: it is remembered for `GetExitCodeThread`, and the mutexes it still holds
     /// are abandoned. The state word itself is cleared (and waiters woken) by `thread_exit`.
     pub(super) fn thread_ends(&mut self, code: u32) {
+        // its thread local storage array gets no more modules
+        let array = self.peek64(task::gs_base() + 0x58);
+        self.winx.tls_arrays.retain(|a| *a != array);
         let handle = task::clear_tid();
         if self.object_kind(handle) == Some(THREAD) {
             self.word(handle, EXIT_CODE).store(code, Ordering::Release);
