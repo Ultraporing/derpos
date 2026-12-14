@@ -160,7 +160,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             };
             Done::Return(p.create_file(path, a[1], disposition))
         }
-        "CloseHandle" if a[0] >= BASE => Done::Return(1),
+        "CloseHandle" if a[0] >= BASE => {
+            p.close_object(a[0]);
+            Done::Return(1)
+        }
         "CloseHandle" => {
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)

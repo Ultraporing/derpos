@@ -15,6 +15,10 @@ pub(super) const DLL_TABLE: u64 = WIN_AREA + 0x1800;
 pub(super) const FREE: &[&str] = &[
     "EnterCriticalSection",
     "Sleep",
+    "SleepEx",
+    "WaitForMultipleObjects",
+    "WaitForMultipleObjectsEx",
+    "ThreadGate",
     "SwitchToThread",
     "WaitForSingleObject",
     "WaitForSingleObjectEx",

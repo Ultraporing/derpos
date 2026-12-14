@@ -63,8 +63,8 @@ impl Process {
     }
 
     /// CreateThread: a stack, a thread environment block with its own thread local storage, and the thread.
-    /// The handle is the address of a word that is 1 as long as the thread runs.
-    fn create_thread(&mut self, stack_size: u64, function: u64, parameter: u64, id_address: u64) -> u64 {
+    /// The handle is a thread object (`sync.rs`); CREATE_SUSPENDED threads go through `ThreadGate` first.
+    fn create_thread(&mut self, [stack_size, function, parameter, flags]: [u64; 4], id_address: u64) -> u64 {
         let fail = |p: &mut Process, code| {
             p.win_error = code;
             0
@@ -77,7 +77,8 @@ impl Process {
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
         let block_size = 0x2000 + self.winx.tls_size.div_ceil(PAGE) * PAGE;
         let block = self.mmap(0, block_size, 3, 0x22, u64::MAX, 0);
-        let done = self.heap_alloc(8);
+        let suspended = flags & 4 != 0;
+        let done = self.new_thread_object(function, suspended);
         if stack < 0 || block < 0 || done == 0 {
             return fail(self, 8);
         }
@@ -97,14 +98,20 @@ impl Process {
             self.write_qword(block + 0x60, WIN_AREA + 0x1000)?;
             self.write_qword(block + 0x1000, block + 0x2000)?;
             self.copy_in(block + 0x2000, &data, true, false)?;
-            self.write_qword(done, 1)?;
             self.write_qword(top - 0x28, return_stub)
         })();
         self.winx.tls_data = data;
         if ok.is_err() {
             return fail(self, 8);
         }
-        let mut frame = Frame::user(function, top - 0x28);
+        let entry = match suspended {
+            true => match self.stub_for("$thread_gate") {
+                Ok(a) => a,
+                Err(_) => return fail(self, 8),
+            },
+            false => function,
+        };
+        let mut frame = Frame::user(entry, top - 0x28);
         frame.saved[12] = parameter; // rcx
         let pointer = self as *mut Process as usize;
         let (handle, tid) = task::spawn_frame(frame, self.root, pointer, 0, done, block);
@@ -121,25 +128,6 @@ impl Process {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
-        // a thread handle is the address of the word that becomes 0 when the thread ends; other objects are always signalled
-        "WaitForSingleObject" | "WaitForSingleObjectEx" => {
-            if a[0] < BASE {
-                return none;
-            }
-            let deadline = deadline_in(a[1]);
-            loop {
-                if !p.accessible(a[0], 4, false) || unsafe { (a[0] as *const u32).read_volatile() } == 0 {
-                    return none;
-                }
-                let r = p.futex_wait_until(a[0], 1, deadline);
-                if r == ETIMEDOUT {
-                    return Done::Return(0x102);
-                }
-                if r == EINTR {
-                    return Done::Return(0xFFFF_FFFF);
-                }
-            }
-        }
         // WaitOnAddress(address, &compare, size, milliseconds)
         "WaitOnAddress" => {
             let size = a[2];
@@ -248,8 +236,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "ExitThread" => Done::ThreadExit(a[0] as i32),
         // CreateThread(attributes, stack size, function, parameter, flags, &id)
         "CreateThread" => {
-            let id_address = p.stack_argument(rsp, 1);
-            Done::Return(p.create_thread(a[1], a[2], a[3], id_address))
+            let (flags, id_address) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1));
+            Done::Return(p.create_thread([a[1], a[2], a[3], flags], id_address))
         }
         _ => Done::Next,
     }

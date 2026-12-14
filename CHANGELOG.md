@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Windows programs (#80): events, semaphores, mutexes (named and abandoned ones too), `WaitForSingleObject`/`WaitForMultipleObjects`, `DuplicateHandle`, suspended threads with `ResumeThread`, thread exit codes and priorities; checked against the same program on Windows.
+- Fixed: a program could crash the kernel by having a thread, signal handler or callback start at an address outside its address space (Linux and Windows programs).
 - Windows programs (#79): `FindFirstFile`/`FindNextFile`/`FindClose` with wildcards, folders and files (create, delete, move, copy), attributes and sizes, `SetFilePointerEx`, `SetEndOfFile`, `FlushFileBuffers`, `GetTempPath`, `GetDriveType`, `GetLogicalDrives`; checked line by line against the output of the same program on Windows. `SetFileInformationByHandle` cuts files now instead of only claiming success.
 - Fixed: a program that read after seeking past the end of a file, or after cutting it, crashed the kernel (Linux and Windows programs). File sizes that programs choose are bounded on filesystems that build files in memory.
 - Windows programs (#77): a refused program now says which check failed (32-bit, image over 64 MiB, which table is broken) instead of "damaged PE file"; DLLs are looked for beside the program first; the import loop is bounded. New `derptool pescan <folder>` lists, read only, what keeps the programs of a folder from running.

@@ -2,6 +2,7 @@
 //! and by Windows itself. `hello-winstd size FILE` prints a file's size, `copy A B` copies a file.
 
 mod files;
+mod sync;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -16,6 +17,8 @@ fn main() {
                 Err(e) => println!("copy failed: {e}"),
             }
         }
+        Some("sync") => sync::run(),
+        Some("badthread") => sync::bad_thread(),
         Some("files") => {
             if let Err(e) = files::run(&args[2]) {
                 println!("files: {e}");

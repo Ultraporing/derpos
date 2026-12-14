@@ -255,6 +255,7 @@ impl Process {
             let named = match name {
                 "$thread_return" => "ExitThread",
                 "$chain_next" => "ChainNext",
+                "$thread_gate" => "ThreadGate",
                 other => other,
             };
             let id = match API.iter().position(|k| *k == named && !k.is_empty()) {

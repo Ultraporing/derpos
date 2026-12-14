@@ -51,6 +51,7 @@ pub(super) struct State {
     tls_slots: u64,
     install: Option<paths::Install>, // the Windows installation the program belongs to, asked for when first needed
     finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
+    waitable: sync::Objects,         // events, semaphores, mutexes, threads
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -77,8 +78,10 @@ mod pe;
 mod pecheck;
 mod registry;
 mod runtime;
+mod sync;
 mod system;
 mod tables;
+mod threadobj;
 mod threads;
 mod usermem;
 mod wildcard;
@@ -118,6 +121,9 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
     };
     match done {
         Done::Exit(code) | Done::ThreadExit(code) => {
+            if matches!(done, Done::ThreadExit(_)) {
+                process.thread_ends(code as u32);
+            }
             process.thread_exit(matches!(done, Done::Exit(_)), code & 0xFF);
             unlock();
             cpu::cli();
@@ -187,12 +193,15 @@ fn system_color(index: u32) -> u32 {
 /// The time in ticks at which a wait of `milliseconds` ends; None for INFINITE.
 fn deadline_in(milliseconds: u64) -> Option<u64> {
     let ms = milliseconds & 0xFFFF_FFFF;
-    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + ms.min(1 << 30) * cpu::TIMER_HZ / 1000)
+    // rounded up: a wait shorter than a tick must not turn into none
+    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + (ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000))
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 11] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 13] = [
     runtime::call,
+    sync::call,
+    threadobj::call,
     files::call,
     fileops::call,
     find::call,

@@ -77,7 +77,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             p.store_qword(a[0], crate::clock::unix_time() * 10_000_000 + 116_444_736_000_000_000);
             none
         }
-        "Sleep" => {
+        "Sleep" | "SleepEx" => {
             let until = cpu::ticks() + (a[0] & 0xFFFF_FFFF).min(3_600_000) * cpu::TIMER_HZ / 1000;
             while cpu::ticks() < until && !p.interrupted() {
                 task::sleep(1);
@@ -177,7 +177,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // GetConsoleMode: no handle is a console, so programs write with WriteFile
         "GetConsoleMode" => ok(false, p),
         "GetConsoleOutputCP" | "GetACP" => Done::Return(65001),
-        "CreateMutexA" | "ReleaseMutex" | "SetFileTime" => Done::Return(1),
+        "SetFileTime" => Done::Return(1),
         "IsThreadAFiber"
         | "IsDebuggerPresent"
         | "SetUnhandledExceptionFilter"
