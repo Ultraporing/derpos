@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Releases and nightly builds carry a provenance statement (`*.intoto.jsonl`): check a file with `gh attestation verify <file> --repo Ultraporing/derpos`.
 
 ## 0.18.0
 - Releases get a Secure Boot USB folder (`release.yml`): `DerpOS-secureboot-usb.zip` with Debian's Microsoft-signed shim and MokManager and DerpOS signed with the DerpOS key as `grubx64.efi`, plus `derpos.cer` (docs/secureboot.md, "Signed releases"); `BOOTX64.EFI` stays unsigned (Defender flagged the self-signed one). Then the VirusTotal scan of both.

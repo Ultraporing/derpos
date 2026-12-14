@@ -70,6 +70,10 @@ That shim carries two Microsoft signatures (2011 and 2023 CA). `signtool verify`
 only the first. Its header does **not** set `NX_COMPAT`.
 
 ## Signed releases
+The files that a workflow builds carry a provenance statement, which `gh attestation verify <file> --repo
+Ultraporing/derpos` checks: the Secure Boot files of releases from 0.19 on, and `BOOTX64.EFI` of nightly builds (the
+`BOOTX64.EFI` of a version release is not built by a workflow and has none).
+
 Since v0.17.0 the release workflow (`.github/workflows/release.yml`) adds two files. The
 attached `BOOTX64.EFI` stays unsigned: Microsoft Defender's machine-learning detection
 flagged the self-signed one (`Trojan:Win32/Wacatac.C!ml`, a false positive; the unsigned file
