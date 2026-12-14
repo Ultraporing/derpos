@@ -13,6 +13,8 @@ mod drivers;
 mod fixtures;
 mod fmt;
 mod fuzz;
+#[cfg(test)]
+mod kerneltests;
 mod linuxvm;
 mod lxbuild;
 mod mapgen;

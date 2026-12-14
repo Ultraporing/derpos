@@ -177,7 +177,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // GetConsoleMode: no handle is a console, so programs write with WriteFile
         "GetConsoleMode" => ok(false, p),
         "GetConsoleOutputCP" | "GetACP" => Done::Return(65001),
-        "CreateMutexA" | "ReleaseMutex" | "SetFileInformationByHandle" | "SetFileTime" => Done::Return(1),
+        "CreateMutexA" | "ReleaseMutex" | "SetFileTime" => Done::Return(1),
         "IsThreadAFiber"
         | "IsDebuggerPresent"
         | "SetUnhandledExceptionFilter"

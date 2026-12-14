@@ -235,22 +235,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }
             ok(true, p)
         }
-        "DeleteFileA" | "RemoveDirectoryA" => {
-            let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
-            let result = match p.ask(Request::Remove(path)) {
-                Ok(_) => 0,
-                Err(e) => Process::errno(e),
-            };
-            ok(result == 0, p)
-        }
-        "CreateDirectoryA" => {
-            let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
-            let result = match p.ask(Request::Mkdir(path)) {
-                Ok(_) => 0,
-                Err(e) => Process::errno(e),
-            };
-            ok(result == 0, p)
-        }
         "GetCurrentDirectoryW" => Done::Return(p.put_wide(a[1], a[0], "C:\\")),
         "GetCurrentDirectoryA" => {
             if a[0] >= 4 && p.accessible(a[1], 4, true) {

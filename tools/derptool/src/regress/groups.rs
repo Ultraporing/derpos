@@ -165,6 +165,7 @@ pub const GROUPS: &[Group] = &[
             "Windows program with Rust std and the MSVC runtime",
             "Windows program: PE loaded, kernel32 calls, files",
             "Windows program: DLLs are found beside the program first",
+            "Windows program: files and folders behave as on Windows",
             "Ctrl+C stops a running program with exit code 130",
             "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
             "raw mode without ISIG: Ctrl+C is read as byte 3",

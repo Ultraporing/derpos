@@ -62,8 +62,8 @@ fn an_import_is_sorted_by_who_would_have_to_provide_it() {
     let local = Module { name: String::from("helper.dll"), exports: vec![String::from("help")] };
     let kind = |dll: &str, function: &str| classify(dll, function, std::slice::from_ref(&local), &|d| d == "d3d11");
     assert_eq!(kind("KERNEL32.dll", "ExitProcess"), Kind::Present);
-    assert_eq!(kind("KERNEL32.dll", "CreateProcessW"), Kind::Core);
-    assert_eq!(kind("api-ms-win-core-file-l1-1-0.dll", "FindFirstFileExW"), Kind::Core);
+    assert_eq!(kind("KERNEL32.dll", "NoSuchFunctionW"), Kind::Core);
+    assert_eq!(kind("api-ms-win-core-file-l1-1-0.dll", "NoSuchFunctionW"), Kind::Core);
     assert_eq!(kind("api-ms-win-crt-heap-l1-1-0.dll", "malloc"), Kind::Runtime);
     assert_eq!(kind("VCRUNTIME140.dll", "_CxxThrowException"), Kind::Runtime);
     assert_eq!(kind("helper.dll", "help"), Kind::Present);

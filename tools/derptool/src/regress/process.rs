@@ -358,11 +358,36 @@ fn win_steps() -> Vec<Step> {
         "run APP/winstd.exe dllimport",
         "mv APP/testdll.dll testdll.dll",
         "rm APP/winstd.exe",
-        "rm APP"
+        "rm APP",
+        "run winstd.exe files T"
     ]
 }
 
 fn win_checks(r: &mut R, owin: &Outs) {
+    let windows_says = [
+        "again: 183",
+        "list: [\"one.txt:5\", \"sub/\", \"two.log:10\"]",
+        "find *.txt: Ok([\"one.txt\"])",
+        "find ?wo.*: Ok([\"two.log\"])",
+        "find none: Err(2)",
+        "kinds: true false",
+        "missing: ffffffff 2",
+        "edit: 456789 012345ab",
+        "handle: 1 5 3 1 1 hel",
+        "copy: 1 0 80",
+        "drive: 3 1",
+        "list: [\"copy.txt:3\", \"moved.log:8\", \"one.txt:3\", \"sub/\"]",
+        "delete a folder: true",
+        "remove a file as folder: true",
+        "remove a full folder: 145",
+        "temp: true",
+        "files: done, true",
+    ];
+    let missing: Vec<&str> = windows_says.iter().filter(|line| !owin[23].contains(**line)).copied().collect();
+    if !missing.is_empty() {
+        println!("files: not as on Windows: {missing:?}\n{}", owin[23]);
+    }
+    r.check("Windows program: files and folders behave as on Windows", missing.is_empty());
     r.check(
         "Windows program: DLLs are found beside the program first",
         owin[18].contains("dll: add 42, counter 101 102") && owin[19].contains("dllimport: add 42"),

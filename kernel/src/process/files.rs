@@ -147,7 +147,7 @@ impl Process {
     }
 
     /// A directory's entries: (name, kind, size). Err is a system call error number.
-    fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
+    pub(super) fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
         let data = match self.ask(Request::List(path.into())) {
             Ok(data) => data,
             Err("not found") => return Err(ENOENT),
