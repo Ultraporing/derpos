@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Windows programs (#87, part): one-time initialization (`InitOnceExecuteOnce`, `InitOnceBeginInitialize`, `InitOnceComplete`), checked against the same program on Windows; the event tracing functions (`EventRegister`, `EventWriteTransfer`, ...) are accepted and record nothing. Both run in the program, not in the kernel.
 - Windows programs (#90): DerpOS has its own `shlwapi.dll` with the path functions (`PathCombine`, `PathCanonicalize`, `PathRemoveFileSpec`, `PathFileExists`, `PathMatchSpec`, ...) and the `Str*` functions, A and W; checked against the same program on Windows. It runs in the program, not in the kernel. Building the kernel now also needs `rustup target add x86_64-pc-windows-msvc`. Not yet: the URL, registry and stream functions; comparing text is simpler than Windows (no locale word sort).
 - Fixed: on a processor with the SHA instructions, HTTPS (and other hashing of large data) stopped the kernel with a protection fault.
 - `run.bat` and `run-hardware.bat` give DerpOS a current processor (`-cpu max`), so it has hardware random numbers, AVX, AES and SHA in QEMU.

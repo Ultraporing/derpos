@@ -4,6 +4,8 @@ use super::*;
 
 /// `user-shlwapi`, built by build.rs.
 static SHLWAPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shlwapi.dll"));
+/// `user-winbase`: the functions of `USER_NAMES`.
+static DERPBASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase.dll"));
 use pecheck::DLL_ROOM;
 
 impl Process {
@@ -124,7 +126,11 @@ impl Process {
             return None;
         }
         // DerpOS's own, whatever lies beside the program
-        let own = (stem == "shlwapi").then(|| SHLWAPI.to_vec());
+        let own = match stem.as_str() {
+            "shlwapi" => Some(SHLWAPI.to_vec()),
+            "derpbase" => Some(DERPBASE.to_vec()),
+            _ => None,
+        };
         let Some(file) = own.or_else(|| self.fetch_dll(name, fetch)) else {
             self.winx.absent.push(stem);
             return None;
@@ -210,7 +216,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 };
             }
             // a function that is not implemented is not there: the program falls back or does without
-            if !NATIVE_NAMES.contains(&function.as_str()) && !API.contains(&function.as_str()) {
+            if !NATIVE_NAMES.contains(&function.as_str())
+                && !USER_NAMES.contains(&function.as_str())
+                && !API.contains(&function.as_str())
+            {
                 p.win_error = 127;
                 return none;
             }
