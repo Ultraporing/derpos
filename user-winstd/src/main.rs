@@ -1,6 +1,7 @@
 //! A Windows program with Rust's standard library (and the MSVC runtime), run by DerpOS's PE loader
 //! and by Windows itself. `hello-winstd size FILE` prints a file's size, `copy A B` copies a file.
 
+mod crt;
 mod files;
 mod memtime;
 mod procs;
@@ -21,6 +22,8 @@ fn main() {
             }
         }
         Some("sync") => sync::run(),
+        Some("crt") => crt::run(),
+        Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),
         Some("child") => procs::child(&args[2..]),

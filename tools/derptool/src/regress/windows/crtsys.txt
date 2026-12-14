@@ -1,0 +1,4 @@
+from System32: 1001
+module of a function: true true
+own module: true
+no module: true true

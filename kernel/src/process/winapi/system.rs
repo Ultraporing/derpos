@@ -39,6 +39,32 @@ fn leave(p: &mut Process, section: u64) {
     }
 }
 
+/// What the programs are told they run on: Windows 10, 22H2.
+const MAJOR: u32 = 10;
+const BUILD: u32 = 19045;
+
+impl Process {
+    /// `GetVersionEx`: an OSVERSIONINFO (without its service pack text, or the EX form behind it).
+    fn windows_version(&mut self, info: u64, wide: bool) -> bool {
+        let size = self.peek32(info) as u64;
+        let short = if wide { 276 } else { 148 };
+        if (size != short && size != short + 8) || !self.accessible(info, size, true) {
+            self.win_error = 122;
+            return false;
+        }
+        // SAFETY: just checked
+        unsafe { core::ptr::write_bytes((info + 4) as *mut u8, 0, size as usize - 4) }
+        for (offset, value) in [(4, MAJOR), (12, BUILD), (16, 2)] {
+            self.store_dword(info + offset, value);
+        }
+        if size > short && self.accessible(info + short + 6, 1, true) {
+            // SAFETY: inside the range checked above; wProductType: a workstation
+            unsafe { ((info + short + 6) as *mut u8).write(1) }
+        }
+        true
+    }
+}
+
 pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done {
     match name {
         "InitializeCriticalSection" | "InitializeCriticalSectionAndSpinCount" | "InitializeCriticalSectionEx" => {
@@ -82,6 +108,8 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             Done::Return(block)
         }
         "FreeEnvironmentStringsW" | "SetEnvironmentVariableW" | "SetStdHandle" | "HeapValidate" => Done::Return(1),
+        "GetVersionExA" | "GetVersionExW" => Done::Return(p.windows_version(a[0], name.ends_with('W')) as u64),
+        "GetVersion" => Done::Return(u64::from(BUILD) << 16 | u64::from(MAJOR)),
         "SetErrorMode" | "OutputDebugStringW" | "HeapCompact" | "InterlockedFlushSList" => Done::Return(0),
         "HeapSize" => Done::Return(p.peek64(a[2].wrapping_sub(16))),
         "GetUserDefaultLCID" => Done::Return(0x7F),

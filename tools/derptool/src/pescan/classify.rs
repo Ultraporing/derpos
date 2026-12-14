@@ -1,6 +1,6 @@
 //! Who would have to provide an imported function, following the rules of the kernel's loader.
 
-use super::apinames::{API, NATIVE_NAMES, SYSTEM_DLLS};
+use super::apinames::{API, NATIVE_NAMES, RUNTIME_DLLS, SYSTEM_DLLS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -46,8 +46,7 @@ pub fn classify(dll: &str, function: &str, local: &[Module], in_system: &dyn Fn(
     if implemented || module.is_some_and(|m| m.exports.iter().any(|e| e == function)) {
         return Kind::Present;
     }
-    let runtime = ["msvcrt", "vcruntime140", "vcruntime140_1", "msvcp140", "ucrtbase"];
-    if crt || runtime.contains(&name.as_str()) {
+    if crt || RUNTIME_DLLS.contains(&name.as_str()) {
         Kind::Runtime
     } else if system {
         Kind::Core

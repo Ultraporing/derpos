@@ -295,7 +295,10 @@ fn ping(args: &str) {
 /// Answers one file request of a program.
 fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
     match request {
-        process::Request::Load(path) => routed(files, &path, |f, p| f.read(p)),
+        process::Request::Load(path) => match path.strip_prefix("/@windows/") {
+            Some(name) => files.windows_file(name),
+            None => routed(files, &path, |f, p| f.read(p)),
+        },
         process::Request::List(path) => {
             routed(files, &path, |f, p| f.list(p).map(|entries| process::encode_listing(&entries)))
         }

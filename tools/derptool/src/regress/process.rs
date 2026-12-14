@@ -364,6 +364,10 @@ fn win_steps() -> Vec<Step> {
         "run winstd.exe memtime",
         "run winstd.exe procs winstd.exe",
         "run winstd.exe tls",
+        "mkdir Windows",
+        "mkdir Windows/System32",
+        "cp testdll.dll Windows/System32/msvcr120.dll",
+        "run winstd.exe crtsys",
         "run winstd.exe badthread",
         "echo alive",
     ]
@@ -419,6 +423,7 @@ fn win_checks(r: &mut R, owin: &Outs) {
         (25, include_str!("windows/memtime.txt"), "Windows program: memory, time and locale behave as on Windows"),
         (26, include_str!("windows/procs.txt"), "Windows program: child processes and pipes behave as on Windows"),
         (27, include_str!("windows/tls.txt"), "Windows program: thread local storage of a DLL behaves as on Windows"),
+        (31, include_str!("windows/crtsys.txt"), "Windows program: a runtime DLL comes from the installed Windows"),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -428,9 +433,9 @@ fn win_checks(r: &mut R, owin: &Outs) {
     }
     r.check(
         "Windows program: a thread function that is no address ends the program only",
-        owin[28].contains("starting a thread nowhere")
-            && !owin[28].contains("still here")
-            && owin[29].contains("alive"),
+        owin[32].contains("starting a thread nowhere")
+            && !owin[32].contains("still here")
+            && owin[33].contains("alive"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",

@@ -82,7 +82,7 @@ fn a_folder_is_scanned_with_the_dlls_beside_the_program() {
     std::fs::write(game.join("game.exe"), exe.build()).unwrap();
     let mut dll = Pe::new();
     dll.exports(&["help"]);
-    dll.imports(&[("KERNEL32.dll", &["CreateProcessW"])]);
+    dll.imports(&[("KERNEL32.dll", &["CreateProcessWithTokenW"])]);
     std::fs::write(game.join("helper.dll"), dll.build()).unwrap();
     std::fs::write(game.join("_CommonRedist").join("setup.exe"), Pe::new().build()).unwrap();
     let mut old = Pe::new();
@@ -94,7 +94,7 @@ fn a_folder_is_scanned_with_the_dlls_beside_the_program() {
     assert_eq!(result.programs.len(), 2, "the redistributable is left out");
     let game = result.programs.iter().find(|p| p.path.ends_with("game.exe")).unwrap();
     assert_eq!(game.rejected, None);
-    assert_eq!(game.missing, [(Kind::Core, String::from("kernel32!CreateProcessW"))]);
+    assert_eq!(game.missing, [(Kind::Core, String::from("kernel32!CreateProcessWithTokenW"))]);
     let old = result.programs.iter().find(|p| p.path.ends_with("old.exe")).unwrap();
     assert!(old.rejected.as_deref().unwrap().contains("32-bit"));
 }
@@ -132,7 +132,7 @@ fn too_much_thread_local_storage_is_refused_like_in_the_kernel() {
     for value in [base + 0x1000, base + 0x1010, 0, 0] {
         directory.extend_from_slice(&u64::to_le_bytes(value));
     }
-    directory.extend_from_slice(&0x20_0000u32.to_le_bytes());
+    directory.extend_from_slice(&0x200_0000u32.to_le_bytes()); // 32 MiB
     directory.extend_from_slice(&[0; 4]);
     pe.tls = pe.put(&directory);
     let file = pe.build();
@@ -224,7 +224,7 @@ fn a_dll_with_big_thread_storage_is_loaded_as_in_the_kernel() {
 #[test]
 fn a_dll_that_is_only_imported_by_number_is_not_loaded() {
     let game = importing(&[("helper.dll", &["#1"])]);
-    let helper = exporting(&[], &[("KERNEL32.dll", &["CreateProcessW"])]);
+    let helper = exporting(&[], &[("KERNEL32.dll", &["CreateProcessWithTokenW"])]);
     let missing = missing_of("ordinal", &[("game.exe", &game), ("helper.dll", &helper)]);
     assert_eq!(missing, [(Kind::Ordinal, String::from("helper!#1"))]);
 }
