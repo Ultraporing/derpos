@@ -147,7 +147,7 @@ impl Process {
     }
 
     /// A directory's entries: (name, kind, size). Err is a system call error number.
-    fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
+    pub(super) fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
         let data = match self.ask(Request::List(path.into())) {
             Ok(data) => data,
             Err("not found") => return Err(ENOENT),
@@ -321,8 +321,23 @@ impl Process {
             }
             return 0;
         }
-        if length as usize > FILE_LIMIT {
-            return EFBIG;
+        if length > FILE_LIMIT as u64 {
+            // grown past what is held in memory: stored, from here on the volume keeps it
+            let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+            let size = contents.len() as u64;
+            if self.ask(Request::Store(path.clone(), contents)).is_err() {
+                return EIO;
+            }
+            if let Some(file) = self.file(descriptor) {
+                file.ranged = Some(size);
+            }
+            if self.ask(Request::SetLen(path, length)).is_err() {
+                return EIO;
+            }
+            if let Some(file) = self.file(descriptor) {
+                file.ranged = Some(length);
+            }
+            return 0;
         }
         file.data.resize(length as usize, 0);
         0

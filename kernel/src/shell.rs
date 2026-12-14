@@ -59,6 +59,7 @@ fn selftest() {
     results.push(("shell: tab completion table and words", complete::selftest()));
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
+    results.push(("filesystems: sizes chosen by programs are bounded", crate::fs::selftest()));
     results.push(("windows programs: drive letters of an installation, environment", process::winapi_selftest()));
     results.push(("batch files: steps, variables, loops, calls, hostile lines", crate::batch::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
@@ -310,6 +311,8 @@ fn serve_request(files: &mut Files, request: process::Request) -> process::Respo
                 _ => Err("cannot move between volumes"),
             }
         }
+        process::Request::Same(a, b) => Ok(alloc::vec![files.same_place(&a, &b)]),
+        process::Request::Copy(from, to) => files.copy_routed(&from, &to).map(|()| Vec::new()),
         process::Request::Stat(path) => routed(files, &path, |f, p| f.stat(p).map(|e| e.size.to_le_bytes().to_vec())),
         process::Request::ReadAt(path, offset, length) => routed(files, &path, |f, p| {
             let mut buffer = alloc::vec![0u8; length];

@@ -1,6 +1,8 @@
 //! A Windows program with Rust's standard library (and the MSVC runtime), run by DerpOS's PE loader
 //! and by Windows itself. `hello-winstd size FILE` prints a file's size, `copy A B` copies a file.
 
+mod files;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -12,6 +14,11 @@ fn main() {
             match std::fs::read(&args[2]).and_then(|data| std::fs::write(&args[3], &data).map(|()| data.len())) {
                 Ok(n) => println!("copied {n} bytes"),
                 Err(e) => println!("copy failed: {e}"),
+            }
+        }
+        Some("files") => {
+            if let Err(e) = files::run(&args[2]) {
+                println!("files: {e}");
             }
         }
         // loads TESTDLL.DLL from disk and calls its functions

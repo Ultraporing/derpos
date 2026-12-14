@@ -3,7 +3,11 @@
 //! installation it runs under, see `installs.rs`). Only a volume that is mounted on this console can be named.
 
 use super::Files;
+use crate::block::Result;
 use alloc::string::String;
+
+/// How much `copy_routed` moves at a time.
+const COPY_CHUNK: usize = 1 << 20;
 
 /// The volume id and the path on it, if `path` starts with `/@<id>/` (or is exactly `/@<id>`).
 pub fn split_volume(path: &str) -> Option<(&str, String)> {
@@ -19,6 +23,56 @@ pub fn volume_path(id: &str, rest: &str) -> String {
 }
 
 impl Files {
+    /// Whether two paths of a program name the same place: 2 the same spelling, 1 another spelling (case), 0 not.
+    pub fn same_place(&mut self, a: &str, b: &str) -> u8 {
+        let current = self.mounted_volume.as_ref().map(|(m, _)| m.clone());
+        let place = |files: &Files, path: &str| match split_volume(path) {
+            Some((id, rest)) => (Some(String::from(id)), files.absolute(&rest)),
+            None => (current.clone(), files.absolute(path)),
+        };
+        let (a, b) = (place(self, a), place(self, b));
+        let lower = |p: &str| p.chars().flat_map(char::to_lowercase).collect::<String>();
+        match (a.0 == b.0, a.1 == b.1) {
+            (true, true) => 2,
+            (true, false) if lower(&a.1) == lower(&b.1) => 1,
+            _ => 0,
+        }
+    }
+
+    /// Runs `f` on the volume a path names (`/@<id>/...`), else on the current one.
+    fn at_path<R>(&mut self, path: &str, f: impl FnOnce(&mut Files, &str) -> Result<R>) -> Result<R> {
+        match split_volume(path) {
+            None => f(self, path),
+            Some((id, rest)) => self.on_volume(id, |v| f(v, &rest)).unwrap_or(Err("that volume is not mounted")),
+        }
+    }
+
+    /// Copies a file to a name that is not taken, also from one volume to another. Where both file systems reach
+    /// into files it goes block by block, so that a big file need not fit in memory.
+    pub fn copy_routed(&mut self, from: &str, to: &str) -> Result<()> {
+        if self.at_path(to, |f, p| Ok(f.exists(p)))? {
+            return Err("the target exists");
+        }
+        let (size, mut chunked) = self.at_path(from, |f, p| Ok((f.stat(p)?.size, f.fs()?.ranges())))?;
+        chunked &= self.at_path(to, |f, _| Ok(f.fs()?.ranges()))?;
+        if !chunked || size <= COPY_CHUNK as u64 {
+            let data = self.at_path(from, |f, p| f.read(p))?;
+            return self.at_path(to, |f, p| f.write(p, &data));
+        }
+        self.at_path(to, |f, p| f.write(p, &[]))?;
+        let mut block = alloc::vec![0u8; COPY_CHUNK];
+        let mut at = 0;
+        while at < size {
+            let n = self.at_path(from, |f, p| f.read_at(p, at, &mut block))?;
+            if n == 0 {
+                return Err("the file ended early");
+            }
+            self.at_path(to, |f, p| f.write_at(p, at, &block[..n]))?;
+            at += n as u64;
+        }
+        Ok(())
+    }
+
     /// Runs `f` with volume `id` as the current one, then puts the previous current volume back. `None` if that
     /// volume is not mounted here (or its medium is gone). Nothing is read from or written to a disk by the switch.
     pub fn on_volume<R>(&mut self, id: &str, f: impl FnOnce(&mut Files) -> R) -> Option<R> {

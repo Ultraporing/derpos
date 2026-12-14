@@ -50,6 +50,7 @@ pub(super) struct State {
     tls_size: u64,
     tls_slots: u64,
     install: Option<paths::Install>, // the Windows installation the program belongs to, asked for when first needed
+    finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -66,7 +67,9 @@ mod apinames;
 mod blit;
 mod coninput;
 mod dll;
+mod fileops;
 mod files;
+mod find;
 mod gdi;
 mod native;
 pub(super) mod paths;
@@ -78,6 +81,7 @@ mod system;
 mod tables;
 mod threads;
 mod usermem;
+mod wildcard;
 mod window;
 
 use apinames::*;
@@ -187,9 +191,11 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 9] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 11] = [
     runtime::call,
     files::call,
+    fileops::call,
+    find::call,
     coninput::call,
     window::call,
     gdi::call,

@@ -104,6 +104,19 @@ impl Process {
         }
     }
 
+    /// An environment variable of the program's Windows, if it has one.
+    pub(super) fn variable(&mut self, name: &str) -> Option<String> {
+        self.installation().variable(name)
+    }
+
+    /// The drive letters as `GetLogicalDrives` reports them; only C: without an installation.
+    pub(super) fn drive_mask(&mut self) -> u32 {
+        let letters = &self.installation().letters;
+        let mask =
+            letters.iter().filter(|l| l.0.is_ascii_uppercase()).fold(0, |m, l| m | 1 << (l.0 as u32 - 'A' as u32));
+        if mask == 0 { 1 << 2 } else { mask }
+    }
+
     /// `GetEnvironmentVariableW`: the length written (without NUL), the length needed (with it) if the buffer is too
     /// small, 0 and error 203 if there is no such variable.
     pub(super) fn environment_variable(&mut self, name: u64, buffer: u64, size: u64) -> u64 {
