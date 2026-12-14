@@ -84,6 +84,7 @@ pub fn g_fs_ahci(r: &mut R) {
     let (st3, ex3) = range_scenario("d4p1", true); // exFAT clusters are 4 KiB too
     let range3 = p.add(st3.iter().map(|s| Step::C(s.clone())).collect());
     let derp = p.add(derpfs_steps(5));
+    let names = p.add(steps!["lsblk"]);
     let all = r.boot(extra, p.steps);
 
     fat_basic_checks(r, "ahci", &all.seg(basic), &ahci);
@@ -91,6 +92,7 @@ pub fn g_fs_ahci(r: &mut R) {
     range_checks(r, "FAT32", &all.seg(range1), st1.len(), &ex1, false, &range);
     range_checks(r, "FAT32 (wide)", &all.seg(range2s), st2.len(), &ex2, false, &range2);
     range_checks(r, "exFAT", &all.seg(range3), st3.len(), &ex3, true, &exfat);
+    r.check("exFAT: lsblk shows the label of the volume", all.seg(names)[0].contains("Stick One"));
     derpfs_checks(r, &all.seg(derp), &derpfs);
 }
 

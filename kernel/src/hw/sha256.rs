@@ -77,13 +77,16 @@ unsafe fn compress_ni(state: &mut [u32; 8], chunk: &[[u8; BLOCK]]) {
 }
 
 /// `rcx` state (8 words), `rdx` data, `r8` number of blocks (at least 1), `r9` the round constants.
-/// xmm1/xmm2: ABEF/CDGH, xmm3-6: the sliding message words, xmm8/9: state at block start, xmm10: byte order mask.
+/// xmm1/xmm2: ABEF/CDGH, xmm3-6: the sliding message words, xmm7: round constants, xmm8/9: state at block start,
+/// xmm10: byte order mask.
 #[unsafe(naked)]
 unsafe extern "win64" fn sha256_ni(state: *mut u32, data: *const u8, blocks: usize, k: *const u32) {
     naked_asm!(
         ".macro SHA_RND4 off, cur",
         "movdqa xmm0, \\cur",
-        "paddd xmm0, xmmword ptr [r9 + \\off]",
+        // loaded on its own: a memory operand of `paddd` must be aligned to 16 bytes, `K` is not
+        "movdqu xmm7, xmmword ptr [r9 + \\off]",
+        "paddd xmm0, xmm7",
         "sha256rnds2 xmm2, xmm1, xmm0",
         "pshufd xmm0, xmm0, 0x0E",
         "sha256rnds2 xmm1, xmm2, xmm0",

@@ -20,7 +20,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
-        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RtlPcToFileHeader" | "RaiseException" => none,
+        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RaiseException" => none,
         "GetEnvironmentVariableW" => Done::Return(p.environment_variable(a[0], a[1], a[2])),
         "ExpandEnvironmentStringsW" => Done::Return(p.expand_environment(a[0], a[1], a[2])),
         "GetCommandLineA" => Done::Return(p.cmdline),

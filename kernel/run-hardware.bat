@@ -18,7 +18,8 @@ set "DISKNUMBERS=%*"
 if not defined DISKNUMBERS for /f %%n in ('powershell -NoProfile -Command "(Get-Disk | Sort-Object Number).Number"') do set "DISKNUMBERS=!DISKNUMBERS! %%n"
 if not defined DISKNUMBERS echo No disks found. & exit /b 1
 if not defined MEMORY set "MEMORY=4096"
-set "HW="
+rem a network card behind QEMU's NAT (run.bat starts without one); DerpOS reaches the internet, nothing reaches in
+set "HW= -nic user,model=e1000e"
 set /a COUNT=0
 for %%n in (%DISKNUMBERS%) do (
   rem an AHCI controller has six ports

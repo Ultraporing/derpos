@@ -69,6 +69,7 @@ mod apinames;
 mod blit;
 mod cmdline;
 mod coninput;
+mod crtsup;
 mod dll;
 mod fileops;
 mod files;
@@ -207,7 +208,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 18] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 19] = [
     runtime::call,
     sync::call,
     processes::call,
@@ -226,6 +227,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 18] = [
     registry::call,
     dll::call,
     system::call,
+    crtsup::call,
 ];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
