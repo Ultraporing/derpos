@@ -130,6 +130,6 @@ pub fn selftest() -> bool {
     let names = find("RAT") == Some(1) && find("classic") == Some(0) && find("mouse").is_none();
     let mut wall = super::rat::Wallpaper::new();
     let pixels = wall.pixels(640, 480).to_vec();
-    let drawn = super::rat::drawn(&pixels, 640, 480);
+    let drawn = pixels.iter().filter(|&&p| p != pixels[0]).count();
     names && PALETTES.len() == THEMES.len() && pixels.len() == 640 * 480 && drawn > 1000
 }

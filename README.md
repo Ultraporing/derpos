@@ -43,11 +43,11 @@ data you care about.
 | **Virtual consoles** | **Colored output** |
 | ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | ![ls, cat of a DerpScript and an INI file, grep and the command line in color](docs/screenshots/highlight.png) |
 | **Rat theme** | **German desktop** |
-| ![The rat theme: brown window frames, pink accents, a rat and a wedge of cheese drawn on the wallpaper, rat head on the start button](docs/screenshots/start-menu-rat.png) | ![Start menu, taskbar clock and window titles in German](docs/screenshots/start-menu-de.png) |
+| ![The rat theme: brown window frames and pink accents, a rat with a bike helmet and its cheese on a kitchen counter as wallpaper, the rat's head on the start button](docs/screenshots/start-menu-rat.png) | ![Start menu, taskbar clock and window titles in German](docs/screenshots/start-menu-de.png) |
 | **Volume names and aliases** | **Terminal multiplexer (`mux`)** |
 | ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | ![mux: three panes with their own shells, borders and the status line](docs/screenshots/mux.png) |
-| **Task Manager: performance** |  |
-| ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) |  |
+| **Task Manager: performance** | **Boot screen** |
+| ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) | ![Boot screen: the rat with its bike helmet and the name DerpOS](docs/screenshots/boot.png) |
 
 </details>
 
@@ -78,6 +78,7 @@ temporary file (`snapshot=on`).
 - Boots with Secure Boot enabled once your key is trusted; signing tool included
   (tested in QEMU only), see [docs/secureboot.md](docs/secureboot.md)
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
+- Boot screen with the DerpOS rat while the drivers start (at least 1.5 seconds). The rat pictures were made by Claude with the image model FLUX.2 klein 4B
 - Display: the firmware's framebuffer, or the virtio-gpu (QEMU `virtio-vga`/`virtio-gpu-pci`) with only changed
   rectangles sent and the resolution changed at run time (`display mode 1024x768`, Settings > Display on a 15 s
   trial that goes back unless kept); several screens of the device are listed and mirrored
@@ -119,7 +120,7 @@ temporary file (`snapshot=on`).
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Languages: English and German for day and month names (`date`, `cal`, taskbar clock) and the main desktop texts
   (start menu, window titles, Settings sidebar, explorer); `locale language de` or Settings > Region & Language
-- Desktop themes: `classic` and `rat` (wallpaper, colours, start button and pointer drawn in code), Settings > Display
+- Desktop themes: `classic` and `rat` (`rat` with its own wallpaper, colours, start button and pointer), Settings > Display
   or `settings set Display.DesktopTheme rat`
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)

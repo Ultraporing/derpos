@@ -1,6 +1,7 @@
-//! The mascot pictures of DerpOS. `head.bin` and `mascot.bin` hold width and height (16 bit each), then runs of
-//! `count a r g b`. Both were generated with FLUX.2 klein 4B (Apache 2.0) by Claude for this project and are cut out
-//! of their plain background.
+//! The pictures of DerpOS. `head.bin` (the rat's head) holds width and height (16 bit each), then runs of
+//! `count a r g b`. `wall.bin` (the rat theme's wallpaper) holds width and height, then the zlib stream of its rows,
+//! each byte minus the same channel of the pixel before. Claude made both for this project with FLUX.2 klein 4B
+//! (Apache 2.0).
 
 use alloc::vec::Vec;
 
@@ -9,8 +10,6 @@ pub struct Art(&'static [u8]);
 
 /// The rat's head, for the boot screen and the start button.
 pub const HEAD: Art = Art(include_bytes!("gui/head.bin"));
-/// The sitting rat with its cheese, for the wallpaper.
-pub const MASCOT: Art = Art(include_bytes!("gui/mascot.bin"));
 
 impl Art {
     pub fn size(self) -> (usize, usize) {
@@ -71,4 +70,56 @@ pub fn blend(under: u32, colour: u32, opacity: u32) -> u32 {
         let (low, high) = (under >> shift & 0xFF, colour >> shift & 0xFF);
         out | ((low * (255 - opacity.min(255)) + high * opacity.min(255)) / 255) << shift
     })
+}
+
+static WALL: &[u8] = include_bytes!("gui/wall.bin");
+/// Where the rat sits in the wallpaper, as thousandths of its width: it stays visible when the sides are cut off.
+const RAT_AT: usize = 820;
+
+/// The wallpaper as (width, height, pixels `0x00RRGGBB`); `None` if it does not unpack.
+fn wall() -> Option<(usize, usize, Vec<u32>)> {
+    let word = |at: usize| WALL.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let (width, height) = (word(0)?, word(2)?);
+    let raw = crate::crypto::inflate::zlib_decompress(WALL.get(4..)?, width * height * 3).ok()?;
+    if width < 2 || height < 2 || raw.len() != width * height * 3 {
+        return None;
+    }
+    let mut pixels = Vec::with_capacity(width * height);
+    for row in raw.chunks_exact(width * 3) {
+        let mut before = [0u8; 3];
+        for part in row.chunks_exact(3) {
+            for (sum, &step) in before.iter_mut().zip(part) {
+                *sum = sum.wrapping_add(step);
+            }
+            pixels.push(u32::from_be_bytes([0, before[0], before[1], before[2]]));
+        }
+    }
+    Some((width, height, pixels))
+}
+
+/// Fills a `w` x `h` screen with the wallpaper, scaled (bilinear) until it covers all of it.
+pub fn wallpaper(out: &mut [u32], w: usize, h: usize) -> bool {
+    let Some((width, height, pixels)) = wall() else { return false };
+    if w == 0 || h == 0 || out.len() < w * h {
+        return false;
+    }
+    // source pixels per screen pixel, in 65536ths
+    let step = ((width << 16) / w).min((height << 16) / h);
+    let (spare_x, spare_y) = ((width << 16) - w * step, (height << 16) - h * step);
+    let left = (width * RAT_AT / 1000 << 16).saturating_sub(w * step * 3 / 4).min(spare_x);
+    let top = spare_y / 2;
+    for (y, row) in out.chunks_exact_mut(w).take(h).enumerate() {
+        let at_y = top + y * step;
+        let (y0, down) = (at_y >> 16, (at_y >> 8 & 0xFF) as u32);
+        let y1 = (y0 + 1).min(height - 1);
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let at_x = left + x * step;
+            let (x0, along) = (at_x >> 16, (at_x >> 8 & 0xFF) as u32);
+            let x1 = (x0 + 1).min(width - 1);
+            let upper = blend(pixels[y0 * width + x0], pixels[y0 * width + x1], along);
+            let lower = blend(pixels[y1 * width + x0], pixels[y1 * width + x1], along);
+            *pixel = blend(upper, lower, down);
+        }
+    }
+    true
 }
