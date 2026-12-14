@@ -4,3 +4,38 @@ updates:
     directory: /
     target-branch: development
     schedule: {interval: monthly}
+
+  - package-ecosystem: cargo
+    directory: /kernel
+    schedule:
+      interval: daily
+
+  - package-ecosystem: cargo
+    directory: /tools/derptool
+    schedule:
+      interval: daily
+
+  - package-ecosystem: cargo
+    directory: /user-std
+    schedule:
+      interval: daily
+
+  - package-ecosystem: cargo
+    directory: /user-win
+    schedule:
+      interval: daily
+
+  - package-ecosystem: cargo
+    directory: /user-windll
+    schedule:
+      interval: daily
+
+  - package-ecosystem: cargo
+    directory: /user-winstd
+    schedule:
+      interval: daily
+
+  - package-ecosystem: cargo
+    directory: /user
+    schedule:
+      interval: daily

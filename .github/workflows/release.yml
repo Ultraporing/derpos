@@ -35,6 +35,11 @@ jobs:
       tags: ${{ steps.list.outputs.tags }}
       sign: ${{ steps.list.outputs.sign }}
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - id: list
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,6 +71,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ matrix.tag }}
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - id: key
         env:
           DB_KEY: ${{ secrets.DB_KEY }}
@@ -73,7 +83,7 @@ jobs:
         run: |
           if [ -z "$DB_KEY" ] || [ -z "$DB_PEM" ]; then echo "no DB_KEY/DB_PEM in the release environment, skipping"; else echo "ok=1" >> "$GITHUB_OUTPUT"; fi
       - if: steps.key.outputs.ok == '1'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - if: steps.key.outputs.ok == '1'
         name: Build derptool (the signer)
         run: cargo build --release --manifest-path tools/derptool/Cargo.toml
@@ -156,6 +166,11 @@ jobs:
       matrix:
         tag: ${{ fromJson(needs.releases.outputs.tags) }}
     steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - id: key
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
