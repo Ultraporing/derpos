@@ -71,6 +71,22 @@ fn fat_label(bytes: &[u8]) -> Option<String> {
     (!text.is_empty() && text != "NO NAME").then(|| String::from(text))
 }
 
+/// The label of an exFAT volume: the entry of type 0x83 at the start of the root directory.
+fn exfat_label(v: &Volume, boot: &[u8]) -> Option<String> {
+    let (heap, root) = (le32(boot, 88) as u64, le32(boot, 96) as u64);
+    // sectors of 512 to 4096 bytes, clusters of up to 32 MiB
+    let (sector, cluster) = (boot[108] as u32, boot[109] as u32);
+    if !(9..=12).contains(&sector) || cluster > 25 - sector || root < 2 {
+        return None;
+    }
+    let lba = (heap + ((root - 2) << cluster)) << (sector - 9);
+    let entries = sectors(v, lba, 1)?;
+    let label = entries.chunks_exact(32).take_while(|e| e[0] != 0).find(|e| e[0] == 0x83)?;
+    let units = label[2..24].chunks_exact(2).take((label[1] as usize).min(11));
+    let units: Vec<u16> = units.map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
 /// Label and serial of the file system on `v` (each may be missing).
 pub fn probe(v: &Volume) -> Found {
     let Some(first) = sectors(v, 0, 1) else { return Found::default() };
@@ -81,10 +97,10 @@ pub fn probe(v: &Volume) -> Found {
         return Found { label: fat_label(&first[43..54]), serial: Some(format!("fat-{:08x}", le32(&first, 39))) };
     }
     if &first[3..11] == b"NTFS    " {
-        return Found { label: None, serial: Some(format!("ntfs-{}", hex(&first[72..80]))) };
+        return Found { label: crate::ntfs::label(v), serial: Some(format!("ntfs-{}", hex(&first[72..80]))) };
     }
     if &first[3..11] == b"EXFAT   " {
-        return Found { label: None, serial: Some(format!("exfat-{:08x}", le32(&first, 100))) };
+        return Found { label: exfat_label(v, &first), serial: Some(format!("exfat-{:08x}", le32(&first, 100))) };
     }
     if &first[0..4] == b"XFSB" {
         return Found { label: Some(utf8(&first[108..120])), serial: Some(format!("xfs-{}", hex(&first[32..48]))) };
