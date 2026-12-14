@@ -62,6 +62,8 @@ jobs:
     environment: release
     permissions:
       contents: write # adds the Secure Boot files
+      id-token: write # signs the provenance statement
+      attestations: write
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -70,12 +72,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ matrix.tag }}
+    # no third party agent in this job: it holds the signing key
     steps:
-      - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: audit
-
       - id: key
         env:
           DB_KEY: ${{ secrets.DB_KEY }}
@@ -144,9 +142,20 @@ jobs:
           rm "$RUNNER_TEMP/out/db.pem"
           sha256sum "$RUNNER_TEMP/out/"*
       - if: steps.key.outputs.ok == '1'
+        name: Attest where the Secure Boot files come from
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/out/DerpOS-secureboot-usb.zip
+            ${{ runner.temp }}/out/derpos.cer
+      - if: steps.key.outputs.ok == '1'
         name: Upload to the release
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
-          gh release upload "$TAG" "$RUNNER_TEMP/out/derpos.cer" "$RUNNER_TEMP/out/DerpOS-secureboot-usb.zip" --clobber
+          cp "$BUNDLE" "$RUNNER_TEMP/out/DerpOS-secureboot.intoto.jsonl"
+          gh release upload "$TAG" "$RUNNER_TEMP/out/DerpOS-secureboot.intoto.jsonl" "$RUNNER_TEMP/out/derpos.cer" "$RUNNER_TEMP/out/DerpOS-secureboot-usb.zip" --clobber
           body=$(gh release view "$TAG" --json body --jq .body | awk '/<!-- derpos:secureboot:start -->/{s=1} !s{print} /<!-- derpos:secureboot:end -->/{s=0}')
           note=$(printf '%s\n' '<!-- derpos:secureboot:start -->' \
             '**Secure Boot:** `BOOTX64.EFI` is unsigned. For a PC with Secure Boot on and its factory keys use `DerpOS-secureboot-usb.zip`: Debian'"'"'s Microsoft-signed shim starts DerpOS signed with the DerpOS key; enroll `derpos.cer` once in MokManager. See docs/secureboot.md, option A.' \
