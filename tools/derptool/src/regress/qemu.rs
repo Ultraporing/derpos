@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// More output than any step makes.
+const FLOOD: usize = 4 << 20;
+
 pub struct Conn {
     pub stream: TcpStream,
     pub log: Vec<u8>,
@@ -41,6 +44,9 @@ impl Conn {
             self.fill(&mut buf);
             if self.found(start, echo, mark) {
                 break;
+            }
+            if self.log.len() - start > FLOOD {
+                break; // a kernel that prints without end: searching that would take for ever
             }
         }
         String::from_utf8_lossy(&self.log[start..]).replace('\r', "")

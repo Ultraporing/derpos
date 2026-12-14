@@ -80,10 +80,18 @@ impl Asm {
 
     /// set_thread_area with the descriptor at esp: entry, base esp + 16, limit and flags; `result` is expected.
     fn thread_area(&mut self, entry: u32, flags: u32, result: i32) {
+        self.descriptor(entry, flags, false, result);
+    }
+
+    /// The same, with a base of 0 (`flat`), so that the segment can stand in for the stack.
+    fn descriptor(&mut self, entry: u32, flags: u32, flat: bool, result: i32) {
         self.put(&[0xC7, 0x04, 0x24]); // mov dword [esp], entry
         self.put(&entry.to_le_bytes());
         self.put(&[0x8D, 0x44, 0x24, 0x10]); // lea eax, [esp+16]
         self.put(&[0x89, 0x44, 0x24, 0x04]); // mov [esp+4], eax
+        if flat {
+            self.put(&[0xC7, 0x44, 0x24, 0x04, 0, 0, 0, 0]);
+        }
         self.put(&[0xC7, 0x44, 0x24, 0x08, 0xFF, 0xFF, 0x0F, 0x00]); // the limit: 0xFFFFF pages
         self.put(&[0xC7, 0x44, 0x24, 0x0C]);
         self.put(&flags.to_le_bytes());
@@ -157,6 +165,7 @@ const BAD: &str = "NOT OK\n";
 const STILL: &str = "NOT STOPPED\n";
 const MEMORY: &str = "heap and mappings work\n";
 const VECTOR: [&str; 2] = ["vectors ", "written\n"];
+const STACK: &str = "stack segment taken back\n";
 const STORAGE: &str = "thread storage kept\n";
 /// What the program writes through GS.
 const VALUE: u32 = 0x1122_3344;
@@ -225,9 +234,28 @@ fn code() -> Vec<u8> {
     a.je("syscall");
     a.put(&[0x3C, b'f']);
     a.je("fault");
+    a.put(&[0x3C, b't']);
+    a.je("tls");
     a.label("bad");
     a.write("t_bad", BAD.len() as u32);
     a.exit(1);
+    a.label("tls");
+    a.put(&[0x83, 0xEC, 0x20]); // sub esp, 32
+    // an event device has records of 16 bytes here: without waiting, "nothing yet" and not "too small"
+    a.address(&[0xBB], "t_event"); // mov ebx, the path
+    a.mov(1, 0x800); // O_NONBLOCK
+    a.call(5); // open
+    a.put(&[0x89, 0xC3, 0x89, 0xE1]); // mov ebx, eax; mov ecx, esp
+    a.mov(2, 16);
+    a.call(3); // read
+    a.cmp_eax(-11i32 as u32);
+    a.jne("bad");
+    // the program's segment as its stack segment, then made unusable: the kernel must not return with it
+    a.descriptor(u32::MAX, 0x51, true, 0);
+    a.put(&[0x66, 0xB8, 0x43, 0x00, 0x8E, 0xD0]); // mov ax, 0x43; mov ss, ax
+    a.descriptor(u32::MAX, 0x59, true, 0); // read only
+    a.write("t_stack", STACK.len() as u32);
+    a.exit(3);
     a.label("jump"); // far jump to the 64 bit code segment
     a.address(&[0xEA], "still");
     a.put(&[0x33, 0x00]);
@@ -249,6 +277,8 @@ fn code() -> Vec<u8> {
         ("t_still", STILL),
         ("t_memory", MEMORY),
         ("t_storage", STORAGE),
+        ("t_stack", STACK),
+        ("t_event", "/dev/input/event0\0"),
         ("t_vector1", VECTOR[0]),
         ("t_vector2", VECTOR[1]),
     ] {

@@ -164,6 +164,7 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     unsafe {
         if (*next).cs == USER32_CODE {
             (*next).rip &= 0xFFFF_FFFF;
+            (*next).ss = USER_DATA; // else its own segment could be emptied under `iretq`
         } else if (*next).cs & 3 == 3 && (*next).rip >> 47 != 0 {
             (*next).rip = 0;
         }

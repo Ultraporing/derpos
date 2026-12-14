@@ -86,9 +86,10 @@ impl Process {
         }
         // the heap follows the program; mappings come after it, up to the stack
         let heap = end.next_multiple_of(PAGE);
-        (self.brk, self.brk_limit) = (BASE + heap, BASE + heap + HEAP_LIMIT32);
+        let stack = STACK_TOP32 - STACK_SIZE - PAGE;
+        (self.brk, self.brk_limit) = (BASE + heap, BASE + (heap + HEAP_LIMIT32).min(stack));
         self.next_mapping = BASE + MAPPINGS32.max(heap + HEAP_LIMIT32);
-        self.map_limit = BASE + STACK_TOP32 - STACK_SIZE - PAGE;
+        self.map_limit = BASE + stack;
         self.aux[..3].copy_from_slice(&[headers_at, count, entry]); // AT_PHDR, AT_PHNUM, AT_ENTRY
         Ok(entry)
     }

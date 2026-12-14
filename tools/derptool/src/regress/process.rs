@@ -482,6 +482,7 @@ fn bits32_steps() -> Vec<Step> {
         "run x86.elf fault",
         "run demo.elf int80",
         "run xlibc.elf",
+        "run x86.elf tls",
         "run x86.elf",
         "echo alive"
     ]
@@ -509,5 +510,7 @@ fn bits32_checks(r: &mut R, o: &Outs) {
     r.check("64 bit program using int 80h is stopped", stopped(&o[5], "CPU exception 128"));
     let libc = ["libc: hello 32 2.500", "libc: heap 1000 3145728", "libc: open -1 errno 2", "exit code 7"];
     r.check("32 bit program with a C library: printf, malloc, errno", libc.iter().all(|w| o[6].contains(w)));
-    r.check("32 bit programs run again afterwards", works(&o[7]) && o[8].contains("alive"));
+    let taken_back = o[7].contains("stack segment taken back") && o[7].contains("exit code 3");
+    r.check("32 bit program: an emptied stack segment and event records", taken_back);
+    r.check("32 bit programs run again afterwards", works(&o[8]) && o[9].contains("alive"));
 }
