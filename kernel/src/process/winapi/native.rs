@@ -1,7 +1,6 @@
 //! Machine code for the C functions a program calls without a system call.
 
-pub(super) const NATIVE_NAMES: [&str; 9] =
-    ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr", "$dll_return"];
+use super::apinames::NATIVE_NAMES;
 
 // Functions a Windows program calls like C: no system call, machine code in the program's window.
 // rdi and rsi are saved: they are not volatile in the Windows calling convention.

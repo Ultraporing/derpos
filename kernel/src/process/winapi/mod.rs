@@ -23,7 +23,6 @@ pub(super) const WIN_AREA: u64 = BASE + 0x1_0000;
 const SCRATCH: u64 = WIN_AREA + 0x2000;
 const TLS_ARRAY: u64 = WIN_AREA + 0x3000;
 const TLS_BLOCK: u64 = WIN_AREA + 0x4000;
-const TLS_LIMIT: u64 = 0x10_0000;
 const HEAP_CHUNK: u64 = 1 << 20;
 
 /// What a Windows program's process keeps besides the common fields.
@@ -62,6 +61,7 @@ pub(super) struct Dll {
     exports: Vec<(String, u64)>,
 }
 
+mod apinames;
 mod blit;
 mod coninput;
 mod dll;
@@ -70,6 +70,7 @@ mod gdi;
 mod native;
 pub(super) mod paths;
 mod pe;
+mod pecheck;
 mod registry;
 mod runtime;
 mod system;
@@ -78,7 +79,9 @@ mod threads;
 mod usermem;
 mod window;
 
+use apinames::*;
 use native::*;
+use pecheck::TLS_LIMIT;
 use tables::*;
 
 enum Done {

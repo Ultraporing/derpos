@@ -19,53 +19,21 @@ impl Process {
         fetch: &mut Fetch<'_>,
     ) -> Result<(u64, u64), &'static str> {
         const BAD: &str = "damaged PE file";
-        let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
-            let end = at.checked_add(n).ok_or(BAD)?;
-            file.get(usize::try_from(at).map_err(|_| BAD)?..usize::try_from(end).map_err(|_| BAD)?).ok_or(BAD)
-        };
-        let number = |at: u64, n: u64| -> Result<u64, &'static str> {
-            Ok(bytes(at, n)?.iter().rev().fold(0, |value, &b| value << 8 | b as u64))
-        };
-        let pe = number(0x3C, 4)?;
-        // an MZ file without a PE header is a DOS program (DOS extender games too)
-        if bytes(pe, 4).ok() != Some(&b"PE\0\0"[..]) {
-            return Err("a DOS program, which DerpOS cannot run yet (or a damaged file)");
-        }
-        if number(pe + 4, 2)? != 0x8664 {
-            return Err("not a 64-bit x86 Windows program");
-        }
-        let (sections, optional_size, optional) = (number(pe + 6, 2)?, number(pe + 20, 2)?, pe + 24);
-        if number(optional, 2)? != 0x20B {
-            return Err("not a PE32+ program");
-        }
-        let entry = number(optional + 16, 4)?;
-        let image_base = number(optional + 24, 8)?;
-        let (size, headers) = (number(optional + 56, 4)?, number(optional + 60, 4)?);
-        let (imports, relocations, relocation_size) =
-            (number(optional + 120, 4)?, number(optional + 152, 4)?, number(optional + 156, 4)?);
-        let tls = number(optional + 184, 4)?;
-        if size == 0 || size > 1 << 26 || headers > size || entry >= size || sections > 96 {
-            return Err(BAD);
-        }
+        let header = pecheck::parse(file)?;
+        let pecheck::Header { entry, image_base, size, imports, relocations, relocation_size, tls, .. } = header;
         // the headers, then the sections
-        self.copy_in(image, bytes(0, headers.min(file.len() as u64))?, false, false)?;
-        for i in 0..sections {
-            let s = optional + optional_size + i * 40;
-            let (virtual_size, rva, raw_size, raw) =
-                (number(s + 8, 4)?, number(s + 12, 4)?, number(s + 16, 4)?, number(s + 20, 4)?);
-            let flags = number(s + 36, 4)?;
-            let length = virtual_size.max(raw_size);
-            if rva.checked_add(length).is_none_or(|e| e > size) {
-                return Err(BAD);
-            }
-            let (write, execute) = (flags & 0x8000_0000 != 0, flags & 0x2000_0000 != 0);
-            let mut page = (image + rva) & !(PAGE - 1);
-            while page < image + rva + length {
+        let headers = header.headers.min(file.len() as u64);
+        self.copy_in(image, pecheck::bytes(file, 0, headers).ok_or(BAD)?, false, false)?;
+        for s in &header.sections {
+            let (write, execute) = (s.flags & 0x8000_0000 != 0, s.flags & 0x2000_0000 != 0);
+            let mut page = (image + s.rva) & !(PAGE - 1);
+            while page < image + s.rva + s.length {
                 self.map(page, write, execute)?;
                 page += PAGE;
             }
-            if raw_size > 0 {
-                self.copy_in(image + rva, bytes(raw, raw_size.min(virtual_size.max(1)))?, write, execute)?;
+            if s.copy > 0 {
+                let data = pecheck::bytes(file, s.raw, s.copy).ok_or(BAD)?;
+                self.copy_in(image + s.rva, data, write, execute)?;
             }
         }
         // base relocations: the image does not lie where it was linked to

@@ -18,6 +18,7 @@ mod lxbuild;
 mod mapgen;
 mod mbrwrap;
 mod ntpd;
+mod pescan;
 mod regress;
 mod serve;
 mod shotcheck;
@@ -53,9 +54,10 @@ fn main() {
         Some("cvescan") => cvescan::run(&args[1..]),
         Some("sparse") | Some("unsparse") => sparse::run(&args[0], &args[1..]),
         Some("drivers") => drivers::run(&args[1..]),
+        Some("pescan") => pescan::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers|pescan> [args]"
             );
             2
         }
