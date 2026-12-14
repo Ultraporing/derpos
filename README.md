@@ -92,6 +92,7 @@ temporary file (`snapshot=on`).
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
+- Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
 - Sound (docs/sound.md): Intel HD Audio driver with a generic codec graph (output and input paths, headphone jacks), a kernel mixer (channels, rate conversion, class and master volumes); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit), `volume`, `record file.wav [s]` (REC on the taskbar); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games
 - Network: drivers for the e1000 (82540EM/82545EM), the 82574L (e1000e) and 82576 (igb), received frames by MSI, the Realtek RTL8139 and virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, sending with a window of up to 16 KiB, random initial sequence numbers), a DHCP
