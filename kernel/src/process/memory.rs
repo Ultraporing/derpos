@@ -94,6 +94,23 @@ impl Process {
         }
     }
 
+    /// The `PAGE_*` value of Windows for a page as the page table has it, None if nothing is mapped there.
+    pub(super) fn page_protection(&mut self, address: u64) -> Option<u32> {
+        if !self.user_address(address) {
+            return None;
+        }
+        let entry = unsafe { *self.entry(address, false).ok()?? };
+        if entry & (PRESENT | USER) != PRESENT | USER {
+            return None;
+        }
+        Some(match (entry & WRITABLE != 0, entry & NO_EXECUTE == 0) {
+            (true, true) => 0x40,
+            (true, false) => 0x04,
+            (false, true) => 0x20,
+            (false, false) => 0x02,
+        })
+    }
+
     /// The physical address of a byte the program may read (and write).
     pub(super) fn translate(&mut self, address: u64, write: bool) -> Option<u64> {
         if !self.user_address(address) {

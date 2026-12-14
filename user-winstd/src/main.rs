@@ -2,6 +2,7 @@
 //! and by Windows itself. `hello-winstd size FILE` prints a file's size, `copy A B` copies a file.
 
 mod files;
+mod memtime;
 mod sync;
 
 fn main() {
@@ -18,6 +19,7 @@ fn main() {
             }
         }
         Some("sync") => sync::run(),
+        Some("memtime") => memtime::run(),
         Some("badthread") => sync::bad_thread(),
         Some("files") => {
             if let Err(e) = files::run(&args[2]) {

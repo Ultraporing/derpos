@@ -1,0 +1,35 @@
+unset event: 258
+auto reset: 0 258
+manual: 0 0
+after reset: 258
+still waiting: 258
+one released: 258
+running: 259
+both: 0
+codes: 81
+any: 1
+all, one missing: 258
+kept: 0
+semaphore: 0 258
+release 2: 1 0
+too many: 0 298
+taken: 0 0 258
+named mutex: true 0
+same name: true 183
+recursive: 0 0
+release: 1 1 0
+abandoned: 128
+suspended: 0 259 258
+resume: 1
+ran: 0 99 7
+resume an ended thread: 0
+duplicate: 1 0
+myself: 1 258 259
+priority: 1 2
+duplicated file: abcd
+duplicated output: 1
+event before file: 0
+nothing: 4294967295 6
+twice: 4294967295 87
+sync: done
+main thread: 0 3
