@@ -13,8 +13,7 @@ on:
         required: true
 
 permissions:
-  contents: write # replaces the release and its tag
-  actions: write # starts release.yml on the new tag
+  contents: read
 
 concurrency:
   group: nightly
@@ -23,6 +22,9 @@ concurrency:
 jobs:
   nightly:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # replaces the release and its tag
+      actions: write # starts release.yml on the new tag
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
