@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Releases and nightly builds carry a provenance statement (`*.intoto.jsonl`): check a file with `gh attestation verify <file> --repo Ultraporing/derpos`.
 - 32-bit programs (#33, part): static i386 Linux programs, also with a C library (musl), run in compatibility mode, on page tables that hold only their own memory: thread local storage, heap, mappings, `writev`. Not yet: 32-bit threads and signals, dynamically linked programs, 32-bit Windows programs. Fixed on the way: a 64-bit program could `mmap` into its own stack.
 - Windows programs (#87, part): waitable timers (`CreateWaitableTimer`, `SetWaitableTimer`, `CancelWaitableTimer`), one-shot and periodic, checked against the same program on Windows; Rust programs that sleep (`thread::sleep`) no longer stop. Not yet: completion routines.
 - A boot screen with the DerpOS rat, and a new rat theme: the rat wears a bike helmet and sits with its cheese on a kitchen counter as wallpaper; its head is on the start button. The pictures were made by Claude with the image model FLUX.2 klein 4B.
