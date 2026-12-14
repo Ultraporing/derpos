@@ -1,4 +1,4 @@
-//! `I386.ELF`, the 32 bit test program of the regression test: a static i386 ELF built by hand, so that no 32 bit
+//! `X86.ELF`, the 32 bit test program of the regression test: a static i386 ELF built by hand, so that no 32 bit
 //! toolchain is needed. Without arguments it checks system calls (`int 0x80`) and ends with exit code 7; `jump`,
 //! `syscall` and `fault` try things a program must not be able to do and must end it.
 

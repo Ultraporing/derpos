@@ -476,12 +476,12 @@ fn win_checks(r: &mut R, owin: &Outs) {
 fn bits32_steps() -> Vec<Step> {
     steps![
         "mount d0p1",
-        "run i386.elf",
-        "run i386.elf jump",
-        "run i386.elf syscall",
-        "run i386.elf fault",
+        "run x86.elf",
+        "run x86.elf jump",
+        "run x86.elf syscall",
+        "run x86.elf fault",
         "run demo.elf int80",
-        "run i386.elf",
+        "run x86.elf",
         "echo alive"
     ]
 }
