@@ -18,18 +18,28 @@ pub(super) fn attributes_of(kind: u8) -> u32 {
     if kind == b'd' { 0x10 } else { 0x20 }
 }
 
+/// Attributes and size as `WIN32_FIND_DATA` and `WIN32_FILE_ATTRIBUTE_DATA` begin: the times between are left 0.
+pub(super) fn put_attributes(data: &mut [u8], attributes: u32, size: u64) {
+    data[0..4].copy_from_slice(&attributes.to_le_bytes());
+    data[28..32].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
+    data[32..36].copy_from_slice(&(size as u32).to_le_bytes());
+}
+
+/// The size of a `WIN32_FIND_DATAW` or `WIN32_FIND_DATAA`.
+fn find_data_length(wide: bool) -> usize {
+    if wide { 592 } else { 320 }
+}
+
 impl Process {
-    /// Writes a `WIN32_FIND_DATAW` (592 bytes) or `WIN32_FIND_DATAA` (320). The times are not known (0).
+    /// Writes a `WIN32_FIND_DATAW` or `WIN32_FIND_DATAA`. The times are not known (0).
     fn find_data(&mut self, address: u64, entry: &(String, u8, u64), wide: bool) -> bool {
-        let length = if wide { 592 } else { 320 };
+        let length = find_data_length(wide);
         if !self.accessible(address, length as u64, true) {
             return false;
         }
         let mut data = [0u8; 592];
-        data[0..4].copy_from_slice(&attributes_of(entry.1).to_le_bytes());
         let size = if entry.1 == b'd' { 0 } else { entry.2 };
-        data[28..32].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
-        data[32..36].copy_from_slice(&(size as u32).to_le_bytes());
+        put_attributes(&mut data, attributes_of(entry.1), size);
         if wide {
             for (i, unit) in entry.0.encode_utf16().take(259).enumerate() {
                 data[44 + i * 2..46 + i * 2].copy_from_slice(&unit.to_le_bytes());
@@ -69,8 +79,12 @@ impl Process {
             return INVALID_HANDLE as u64;
         };
         let free = self.winx.finds.iter().position(Option::is_none).unwrap_or(self.winx.finds.len());
-        if free >= FIND_LIMIT || !self.find_data(data, first, wide) {
-            self.win_error = if free >= FIND_LIMIT { 8 } else { 87 };
+        if free >= FIND_LIMIT {
+            self.win_error = 8;
+            return INVALID_HANDLE as u64;
+        }
+        if !self.find_data(data, first, wide) {
+            self.win_error = 87;
             return INVALID_HANDLE as u64;
         }
         let find = Some(Find { entries, at: 1 });
@@ -95,7 +109,8 @@ impl Process {
             self.win_error = 18;
             return false;
         };
-        if !self.accessible(data, if wide { 592 } else { 320 }, true) {
+        // checked before the entry is used up
+        if !self.accessible(data, find_data_length(wide) as u64, true) {
             self.win_error = 87;
             return false;
         }

@@ -1,7 +1,7 @@
 //! Operations on files and folders by name, and what handles know about their size and place.
 
 use super::*;
-use find::attributes_of;
+use find::{attributes_of, put_attributes};
 
 /// The Windows error code of a system call error number.
 fn windows_error(errno: i64) -> u32 {
@@ -135,25 +135,27 @@ impl Process {
         }
     }
 
+    /// Renames where only the case differs: by way of another name, as the file systems see one and the same file.
+    fn recase(&mut self, from: String, to: String) -> Outcome {
+        let between = alloc::format!("{from}.~case");
+        if self.lookup(&between).is_ok() {
+            return Err(183);
+        }
+        self.request(Request::Rename(from.clone(), between.clone()))?;
+        let result = self.request(Request::Rename(between.clone(), to)).map(|_| ());
+        if result.is_err() {
+            let _ = self.request(Request::Rename(between, from));
+        }
+        result
+    }
+
     fn move_file(&mut self, from: u64, to: u64, wide: bool, replace: bool, may_copy: bool) -> Outcome {
         let (from, to) = (self.named(from, wide)?, self.named(to, wide)?);
         let kind = self.kind_of(&from)?;
         self.not_in_use(&from)?;
         match self.same_place(&from, &to)? {
             SAME => Ok(()),
-            // only the case differs: by way of another name, as the file systems see one and the same file
-            SAME_BUT_CASE => {
-                let between = alloc::format!("{from}.~case");
-                if self.lookup(&between).is_ok() {
-                    return Err(183);
-                }
-                self.request(Request::Rename(from.clone(), between.clone()))?;
-                let result = self.request(Request::Rename(between.clone(), to)).map(|_| ());
-                if result.is_err() {
-                    let _ = self.request(Request::Rename(between, from));
-                }
-                result
-            }
+            SAME_BUT_CASE => self.recase(from, to),
             _ => {
                 if let Ok((existing, _)) = self.lookup(&to) {
                     if !replace {
@@ -281,9 +283,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "GetFileAttributesExA" | "GetFileAttributesExW" => match p.attributes(a[0], wide) {
             Ok((attributes, size)) if p.accessible(a[2], 36, true) => {
                 let mut data = [0u8; 36];
-                data[0..4].copy_from_slice(&attributes.to_le_bytes());
-                data[28..32].copy_from_slice(&((size >> 32) as u32).to_le_bytes());
-                data[32..36].copy_from_slice(&(size as u32).to_le_bytes());
+                put_attributes(&mut data, attributes, size);
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[2] as *mut u8, 36) }
                 Done::Return(1)
             }
