@@ -204,7 +204,7 @@ Out of scope for now: physical attacks, side channels between processes on one C
   damaged structures instead of trusting sizes, counts and offsets. Tools: `derptool fuzz` damages images at
   random and checks that mounting and walking never panics.
 - **TLS**: certificate chains are verified against built-in roots (`tls.rs`, `crypto/`); the crypto code has self
-  tests with known vectors (`crypto/selftest.rs`).
+  tests with known vectors (`crypto/selftest.rs`). RSA keys under 2048 bits are refused.
 - **No third-party code**: the kernel has no external crates, so there is no supply chain below the compiler.
 
 ## Known gaps (worked on in this order)

@@ -17,14 +17,15 @@ pub const SHA512_PREFIX: &[u8] =
 fn public_operation(modulus: &[u8], exponent: &[u8], signature: &[u8]) -> Option<(Vec<u8>, usize)> {
     let start = modulus.iter().position(|&b| b != 0)?;
     let modulus = &modulus[start..];
-    if modulus.len() < 128 || signature.len() != modulus.len() || exponent.is_empty() || exponent.len() > 4 {
-        return None; // keys under 1024 bits are not accepted
+    let bits = (modulus.len() - 1) * 8 + (8 - modulus[0].leading_zeros() as usize);
+    if bits < 2048 || signature.len() != modulus.len() || exponent.is_empty() || exponent.len() > 4 {
+        return None; // short keys are not accepted
     }
     let field = Field::new(modulus)?;
     let s = field.from_bytes_exact(signature)?;
     let m = field.pow(&s, exponent);
-    let bits = (modulus.len() - 1) * 8 + (8 - modulus[0].leading_zeros() as usize);
-    Some((field.to_bytes(&m), bits))
+    let full = field.to_bytes(&m); // whole limbs: drop the padding, the result is as long as n
+    Some((full[full.len() - modulus.len()..].to_vec(), bits))
 }
 
 /// RSASSA-PKCS1-v1_5 over a digest made with the hash that `prefix` names.

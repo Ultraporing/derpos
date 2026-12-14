@@ -120,6 +120,16 @@ pub fn run() -> Vec<(&'static str, bool)> {
             && !rsa::verify_pkcs1(&modulus, &e, rsa::SHA256_PREFIX, &digest, &pss)
             && !rsa::verify_pss(Hash::Sha256, &modulus, &e, &digest, &pkcs1),
     ));
+    let (short_modulus, short_signature) = (hex(vectors::RSA_SHORT_MODULUS), hex(vectors::RSA_SHORT_PKCS1));
+    results.push((
+        "RSA refuses keys under 2048 bits",
+        !rsa::verify_pkcs1(&short_modulus, &e, rsa::SHA256_PREFIX, &digest, &short_signature),
+    ));
+    let (odd_modulus, odd_signature) = (hex(vectors::RSA_ODD_MODULUS), hex(vectors::RSA_ODD_PKCS1));
+    results.push((
+        "RSA key length that is no multiple of 4 bytes",
+        rsa::verify_pkcs1(&odd_modulus, &e, rsa::SHA256_PREFIX, &digest, &odd_signature),
+    ));
     let digest384 = sha384(&message);
     results.push((
         "ECDSA P-384 with SHA-384 (OpenSSL signature)",
