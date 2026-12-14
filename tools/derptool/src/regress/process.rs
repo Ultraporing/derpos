@@ -393,6 +393,7 @@ fn win_checks(r: &mut R, owin: &Outs) {
         "delete while open: 0 32",
         "no information: 0 5",
         "grow: 1 2097152",
+        "big copy: 1 true",
         "there at once: true",
         "temp path: true",
         "edges: done",

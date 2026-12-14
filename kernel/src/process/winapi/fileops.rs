@@ -213,6 +213,11 @@ impl Process {
     fn get_temp_path(&mut self, size: u64, buffer: u64, wide: bool) -> u64 {
         let path = self.temp_path();
         if wide {
+            let needed = path.encode_utf16().count() as u64 + 1;
+            if size >= needed && !self.accessible(buffer, needed * 2, true) {
+                self.win_error = 87;
+                return 0;
+            }
             return self.put_wide(buffer, size, &path);
         }
         let needed = path.len() as u64 + 1;

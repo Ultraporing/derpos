@@ -114,3 +114,32 @@ pub trait FileSystem: Send {
         Ok(())
     }
 }
+
+/// A driver without ranged access must refuse the sizes a program may ask for instead of building them in memory.
+pub fn selftest() -> bool {
+    struct One(Vec<u8>);
+    impl FileSystem for One {
+        fn name(&self) -> &'static str {
+            "one file in memory"
+        }
+        fn list(&mut self, _path: &str) -> Result<Vec<DirEntry>> {
+            Ok(Vec::new())
+        }
+        fn read_file(&mut self, _path: &str) -> Result<Vec<u8>> {
+            Ok(self.0.clone())
+        }
+        fn write_file(&mut self, _path: &str, data: &[u8]) -> Result<()> {
+            self.0 = data.to_vec();
+            Ok(())
+        }
+    }
+    let mut one = One(Vec::from(*b"abc"));
+    one.write_at("/f", 1 << 40, b"x").is_err()
+        && one.write_at("/f", u64::MAX, b"x").is_err()
+        && one.set_len("/f", 1 << 40).is_err()
+        && one.0 == b"abc"
+        && one.write_at("/f", 4, b"x").is_ok()
+        && one.0 == b"abc\0x"
+        && one.set_len("/f", 2).is_ok()
+        && one.0 == b"ab"
+}

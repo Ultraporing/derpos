@@ -120,6 +120,13 @@ fn edges(dir: &str) -> std::io::Result<()> {
         GetFileSizeEx(handle, &mut size);
         println!("grow: {grown} {size}");
         CloseHandle(handle);
+        use std::io::Write;
+        let mut big = fs::OpenOptions::new().write(true).open(at("b.txt"))?;
+        big.seek(SeekFrom::Start(1_500_000))?;
+        big.write_all(b"mark")?;
+        drop(big);
+        let copied = CopyFileW(b.as_ptr(), wide(&at("d.txt")).as_ptr(), 1);
+        println!("big copy: {copied} {}", fs::read(at("b.txt"))? == fs::read(at("d.txt"))?);
         let c = wide(&at("c.txt"));
         // CREATE_NEW
         let handle = CreateFileW(c.as_ptr(), 0x4000_0000, 0, std::ptr::null(), 1, 0x80, 0);
@@ -130,7 +137,7 @@ fn edges(dir: &str) -> std::io::Result<()> {
         let length = GetTempPathW(300, temp.as_mut_ptr()) as usize;
         println!("temp path: {}", length > 1 && temp[length - 1] == u16::from(b'\\') && temp[length] == 0);
     }
-    for name in ["b.txt", "c.txt"] {
+    for name in ["b.txt", "c.txt", "d.txt"] {
         fs::remove_file(at(name))?;
     }
     fs::remove_dir(dir)?;
