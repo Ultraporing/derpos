@@ -62,6 +62,9 @@ impl Process {
         let Ok(mut new) = Process::new() else { return ENOMEM };
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let Ok(entry) = new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) else { return ENOEXEC };
+        if new.compat_root != 0 {
+            return ENOEXEC; // replacing a 64 bit program by a 32 bit one needs other threads
+        }
         let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);

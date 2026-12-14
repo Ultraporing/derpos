@@ -125,7 +125,8 @@ impl Drop for VectorState {
 /// What a user mode thread has in addition.
 pub(super) struct User {
     pub fpu: VectorState,
-    pub root: u64, // page tables
+    pub root: u64,        // page tables
+    pub compat_root: u64, // a 32 bit program's own view of them (0: a 64 bit program)
     pub fs_base: u64,
     pub gs_base: u64, // a Windows program's TEB
     pub process: usize,

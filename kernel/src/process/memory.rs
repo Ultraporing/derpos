@@ -1,6 +1,6 @@
 //! Page tables, the program's memory, mmap, mprotect and brk.
 
-use super::*;
+use super::{elf32, *};
 
 impl Process {
     pub(super) fn page(&mut self) -> Result<u64, &'static str> {
@@ -52,7 +52,12 @@ impl Process {
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
     pub(super) fn user_address(&self, address: u64) -> bool {
-        (BASE..END).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+        (BASE..self.window_end()).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+    }
+
+    /// Where the program's window ends: a 32 bit program has all of its 4 GiB there.
+    fn window_end(&self) -> u64 {
+        if self.compat_root != 0 { BASE + elf32::WINDOW32 } else { END }
     }
 
     /// Private page tables for the first GiB, where programs that are not position independent live.
@@ -130,7 +135,7 @@ impl Process {
     /// Is every byte of the range accessible to the program?
     pub(super) fn accessible(&mut self, address: u64, length: u64, write: bool) -> bool {
         let Some(end) = address.checked_add(length) else { return false };
-        if !(address >= BASE && end <= END || self.low && address >= LOW_START && end <= mem::low_end()) {
+        if !(address >= BASE && end <= self.window_end() || self.low && address >= LOW_START && end <= mem::low_end()) {
             return false;
         }
         let mut page = address & !(PAGE - 1);

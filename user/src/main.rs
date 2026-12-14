@@ -158,6 +158,11 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             unsafe { core::ptr::read_volatile(0x10_0000 as *const u64) };
             print("NOT STOPPED\n");
         }
+        b"int80" => {
+            print("calling int 80h\n");
+            unsafe { asm!("int 0x80", in("eax") 1) };
+            print("NOT STOPPED\n");
+        }
         b"priv" => {
             print("executing cli\n");
             unsafe { asm!("cli") };

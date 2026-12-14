@@ -10,6 +10,7 @@ mod disk;
 mod doom;
 mod driver;
 mod drivers;
+mod elf32;
 mod fixtures;
 mod fmt;
 mod fuzz;

@@ -163,6 +163,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, fb_base, fb_size);
+    cpu::move_to_alias();
     // Copies what it needs before boot services memory is reclaimed.
     acpi::init(rsdp, memory, descriptor_size);
 

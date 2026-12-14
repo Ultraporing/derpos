@@ -88,7 +88,34 @@ pub fn unmap_page(address: u64) {
     }
 }
 
-/// Builds the tables and switches to them. `map_bytes` is the UEFI memory map.
+/// Where the pages needed to enter the kernel have a second, supervisor only mapping (the last PML4 slot), which the
+/// page tables of 32 bit programs share: `address` of the identity map is found at `alias(address)`.
+const ALIAS: u64 = 0xFFFF_FF80_0000_0000;
+const NO_EXECUTE: u64 = 1 << 63;
+
+pub fn alias(address: u64) -> u64 {
+    ALIAS | address
+}
+
+/// Maps the page of `address` (below 512 GiB) at its alias too: code read-only, data without execution.
+pub fn alias_page(address: u64, execute: bool) {
+    let _tables = TABLES.lock();
+    let page = address & ADDRESS;
+    let at = alias(page);
+    // SAFETY: the kernel's tables are active and only changed under TABLES
+    unsafe {
+        let root: u64;
+        asm!("mov {}, cr3", out(reg) root);
+        let index = |shift: u32| (at >> shift & 511) as usize;
+        let pdpt = next(((root & ADDRESS) as *mut u64).add(index(39)));
+        let directory = next(pdpt.add(index(30)));
+        let table = next(directory.add(index(21)));
+        *table.add(index(12)) = page | if execute { 1 } else { PRESENT_WRITE | NO_EXECUTE };
+    }
+}
+
+/// Builds the tables and switches to them.
+/// `map_bytes` is the UEFI memory map.
 pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuffer_size: u64) {
     let root = table();
     unsafe {

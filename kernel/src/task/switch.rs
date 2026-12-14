@@ -60,7 +60,8 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
             user.fpu.restore();
             cpu::set_fs_base(user.fs_base);
             cpu::set_gs_base(user.gs_base);
-            cpu::set_kernel_stack(cpu, n.stack as u64);
+            let compat = (user.compat_root != 0).then_some((user.root, user.compat_root));
+            cpu::set_user_mode(cpu, n.stack as u64, compat);
             load_root(user.root);
         }
         None => load_root(kernel_root()),

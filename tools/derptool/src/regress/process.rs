@@ -12,6 +12,7 @@ pub fn g_stick(r: &mut R) {
     let main = p.add(process_steps());
     let noavx = p.add(steps!["mount d0p1", "run musl.elf avx"]);
     let nopie = p.add(nopie_steps());
+    let bits32 = p.add(bits32_steps());
     let bg = p.add(bg_steps());
     let win = p.add(win_steps());
     let keys = p.add(input_steps());
@@ -21,6 +22,7 @@ pub fn g_stick(r: &mut R) {
     let all = r.boot(extra, p.steps);
     shell_pipes_checks(r, &all.seg(pipes));
     process_checks(r, &all.seg(main), &all.seg(noavx), &all.seg(nopie));
+    bits32_checks(r, &all.seg(bits32));
     process_bg_checks(r, &all.seg(bg));
     win_checks(r, &all.seg(win));
     input_checks(r, &all.seg(keys));
@@ -468,4 +470,31 @@ fn win_checks(r: &mut R, owin: &Outs) {
             && owin[1].contains("exit code 7")
             && owin[2].contains("written by a Windows program"),
     );
+}
+
+/// 32 bit programs in compatibility mode (`elf32.rs`), and what they must not be able to do.
+fn bits32_steps() -> Vec<Step> {
+    steps![
+        "mount d0p1",
+        "run x86.elf",
+        "run x86.elf jump",
+        "run x86.elf syscall",
+        "run x86.elf fault",
+        "run demo.elf int80",
+        "run x86.elf",
+        "echo alive"
+    ]
+}
+
+fn bits32_checks(r: &mut R, o: &Outs) {
+    let works = |out: &str| {
+        ["hello from 32 bit", "kernel pointer refused", "registers kept", "exit code 7"].iter().all(|w| out.contains(w))
+    };
+    r.check("32 bit program: system calls, preemption, exit code", works(&o[1]));
+    let stopped = |out: &str, exception: &str| out.contains(exception) && !out.contains("NOT STOPPED");
+    r.check("32 bit program cannot jump to 64 bit code", stopped(&o[2], "CPU exception 11"));
+    r.check("32 bit program cannot use syscall", stopped(&o[3], "CPU exception 6"));
+    r.check("32 bit program cannot read the kernel", stopped(&o[4], "CPU exception 14"));
+    r.check("64 bit program using int 80h is stopped", stopped(&o[5], "CPU exception 128"));
+    r.check("32 bit programs run again afterwards", works(&o[6]) && o[7].contains("alive"));
 }
