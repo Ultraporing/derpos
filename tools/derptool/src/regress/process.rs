@@ -481,6 +481,7 @@ fn bits32_steps() -> Vec<Step> {
         "run x86.elf syscall",
         "run x86.elf fault",
         "run demo.elf int80",
+        "run xlibc.elf",
         "run x86.elf",
         "echo alive"
     ]
@@ -506,5 +507,7 @@ fn bits32_checks(r: &mut R, o: &Outs) {
     r.check("32 bit program cannot use syscall", stopped(&o[3], "CPU exception 6"));
     r.check("32 bit program cannot read the kernel", stopped(&o[4], "CPU exception 14"));
     r.check("64 bit program using int 80h is stopped", stopped(&o[5], "CPU exception 128"));
-    r.check("32 bit programs run again afterwards", works(&o[6]) && o[7].contains("alive"));
+    let libc = ["libc: hello 32 2.500", "libc: heap 1000 3145728", "libc: open -1 errno 2", "exit code 7"];
+    r.check("32 bit program with a C library: printf, malloc, errno", libc.iter().all(|w| o[6].contains(w)));
+    r.check("32 bit programs run again afterwards", works(&o[7]) && o[8].contains("alive"));
 }
