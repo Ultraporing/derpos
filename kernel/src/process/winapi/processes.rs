@@ -1,0 +1,249 @@
+//! Child processes: `CreateProcess`, `OpenProcess`, their exit codes and ending them.
+//!
+//! A child is a process of the same job, as `fork` makes one: it shares the file server, the terminal and Ctrl+C.
+//! It starts with its own memory and only the handles marked for inheritance, at the same values. A process handle is
+//! a waitable object (`sync.rs`) that holds the process id.
+
+use super::*;
+use alloc::format;
+use core::sync::atomic::Ordering;
+use sync::{COUNT, PROCESS, STILL_ACTIVE};
+
+/// Children of one job that run at the same time.
+const RUNNING: usize = 16;
+/// All processes a job may ever start: their exit codes are kept.
+const STARTED: usize = 4096;
+/// The command line in bytes; `command_line` (loader.rs) keeps no more.
+const LINE: usize = 1000;
+const CURRENT_PROCESS: u64 = u64::MAX;
+const CREATE_SUSPENDED: u64 = 4;
+const USE_STD_HANDLES: u32 = 0x100;
+
+impl Child {
+    /// Are all its threads gone, so that its memory can be freed?
+    fn finished(&self) -> bool {
+        self.handle.finished() && self.own.threads.lock().iter().all(|h| h.finished())
+    }
+}
+
+impl Process {
+    fn own_of(&self, id: u32) -> Option<Arc<Own>> {
+        if id == self.id {
+            return Some(self.own.clone());
+        }
+        self.shared.table.lock().iter().find(|(i, _)| *i == id).map(|(_, own)| own.clone())
+    }
+
+    /// Has the process ended, with its exit code in place? A child is over when its threads are gone, not when the
+    /// last one is counted down: the code is stored after that.
+    pub(super) fn process_ended(&self, id: u32) -> bool {
+        let child = self.shared.family.lock().iter().find(|c| c.id == id).map(Child::finished);
+        child.unwrap_or_else(|| self.own_of(id).is_none_or(|own| own.ended.load(Ordering::Acquire)))
+    }
+
+    fn exit_code_of(&self, id: u32) -> u32 {
+        match self.own_of(id) {
+            Some(own) if self.process_ended(id) => own.exit_code.load(Ordering::Acquire) as u32,
+            _ => STILL_ACTIVE,
+        }
+    }
+
+    /// The process id behind a process handle.
+    pub(super) fn process_handle(&mut self, handle: u64) -> Option<u32> {
+        if handle == CURRENT_PROCESS {
+            return Some(self.id);
+        }
+        (self.object_kind(handle) == Some(PROCESS)).then(|| self.word(handle, COUNT).load(Ordering::Acquire))
+    }
+
+    /// Frees the memory of the children that are over and says whether another may start.
+    fn room_for_child(&mut self) -> bool {
+        let (over, running) = {
+            let mut family = self.shared.family.lock();
+            let (over, running): (Vec<Child>, Vec<Child>) =
+                core::mem::take(&mut *family).into_iter().partition(|c| c.finished() && c.process.windows);
+            *family = running;
+            (over, family.len())
+        };
+        drop(over);
+        running < RUNNING && self.shared.table.lock().len() < STARTED
+    }
+
+    /// The program's file: `name` as given, or looked for beside this program and then in the current folder.
+    fn program_file(&mut self, name: &str, search: bool) -> Option<(String, Vec<u8>)> {
+        let mut name = String::from(name);
+        if search && !name.rsplit(['/', '\\']).next().unwrap_or("").contains('.') {
+            name.push_str(".exe");
+        }
+        let bare = search && !name.contains(['/', '\\', ':']) && !self.winx.folder.is_empty();
+        let beside = bare.then(|| format!("{}{name}", self.winx.folder));
+        for candidate in beside.into_iter().chain([name]) {
+            let path = self.dos_path(&candidate, true);
+            if let Ok(file) = self.ask(Request::Load(path.clone())) {
+                return Some((path, file));
+            }
+        }
+        None
+    }
+
+    /// A program named without quotes may have spaces in its path: every longer start of the line is tried, as
+    /// Windows does.
+    fn unquoted_program(&mut self, line: &str) -> Option<(String, Vec<u8>)> {
+        let ends = line.match_indices(' ').map(|(i, _)| i).chain([line.len()]);
+        ends.take(8).find_map(|end| self.program_file(&line[..end], true))
+    }
+
+    /// The handles of the child: the inheritable ones at the same values, and its standard input, output and error.
+    fn pass_handles(&mut self, child: &mut Process, inherit: bool, startup: u64) -> bool {
+        if inherit {
+            for descriptor in 3..3 + self.files.len() as u64 {
+                if self.inherits(descriptor) && self.file(descriptor).is_some() && !self.share_writes(descriptor) {
+                    return false;
+                }
+            }
+            child.files = (3..).zip(&self.files).map(|(d, f)| f.clone().filter(|_| self.inherits(d))).collect();
+            child.winx.inherit = self.winx.inherit;
+        }
+        if startup == 0 || self.peek32(startup + 60) & USE_STD_HANDLES == 0 {
+            child.stdio = self.stdio.clone();
+            return true;
+        }
+        for i in 0..3 {
+            let handle = self.peek64(startup + 80 + i * 8);
+            let Some(descriptor) = self.descriptor_of(handle) else { continue };
+            if !self.share_writes(descriptor) {
+                return false;
+            }
+            child.stdio[i as usize] = self.file(descriptor).cloned();
+        }
+        true
+    }
+
+    /// `CreateProcess`: the program is loaded into a new process and started. The error is a Windows error code.
+    fn create_process(&mut self, rsp: u64, wide: bool, a: [u64; 4]) -> Result<(), u32> {
+        let [inherit, flags, startup, info] = [0, 1, 4, 5].map(|n| self.stack_argument(rsp, n));
+        if flags & CREATE_SUSPENDED != 0 {
+            return Err(50); // not supported: saying it was started suspended would be worse
+        }
+        let mut text = |address: u64| match address {
+            0 => Ok(None),
+            _ => self.text_of(address, -1, wide).map(Some).ok_or(87u32),
+        };
+        let (application, line) = (text(a[0])?, text(a[1])?);
+        let line = line.or_else(|| application.as_ref().map(|p| format!("\"{p}\""))).ok_or(87u32)?;
+        if line.len() >= LINE {
+            return Err(206);
+        }
+        if !self.accessible(info, 24, true) {
+            return Err(87);
+        }
+        let arguments = cmdline::split(&line);
+        if !self.room_for_child() {
+            return Err(8);
+        }
+        let (path, file) = match &application {
+            Some(path) => self.program_file(path, false),
+            None if line.trim_start().starts_with('"') => self.program_file(&arguments[0], true),
+            None => self.unquoted_program(line.trim_start()),
+        }
+        .ok_or(2u32)?;
+        if !file.starts_with(b"MZ") {
+            return Err(193);
+        }
+        let mut child = Process::new().map_err(|_| 8u32)?;
+        child.output_terminal = self.output_terminal;
+        child.shared = self.shared.clone();
+        child.set_program_folder(&path);
+        child.winx.install = self.winx.install.clone();
+        let entry = child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).map_err(|_| 193u32)?;
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let stack = child.windows_stack(&arguments, &line).map_err(|_| 8u32)?;
+        if !self.pass_handles(&mut child, inherit & 0xFFFF_FFFF != 0, startup) {
+            return Err(5);
+        }
+        let id = child.id;
+        let process = self.new_object(PROCESS, 1, id);
+        let thread = self.new_object(PROCESS, 1, id);
+        if process == 0 || thread == 0 {
+            return Err(8);
+        }
+        child.own.live.store(1, Ordering::Release);
+        let own = child.own.clone();
+        let pointer = &mut *child as *mut Process as usize;
+        own.address.store(pointer, Ordering::Relaxed);
+        self.shared.table.lock().push((id, own.clone()));
+        // in the family before this call returns: only then has the program a handle to look it up with
+        let (handle, tid) = task::spawn_frame(Frame::user(entry, stack), child.root, pointer, 0, 0, child.gs_base);
+        self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
+        // PROCESS_INFORMATION: process handle, thread handle, process id, thread id
+        self.store_qword(info, process);
+        self.store_qword(info + 8, thread);
+        self.store_dword(info + 16, id);
+        self.store_dword(info + 20, tid);
+        Ok(())
+    }
+
+    /// `TerminateProcess` of another process: its threads end at their next step.
+    fn terminate(&mut self, id: u32, code: u32) -> bool {
+        match self.own_of(id) {
+            Some(own) if !self.process_ended(id) => {
+                own.exit_code.store(code as i32, Ordering::Release);
+                own.exiting.store(true, Ordering::Release);
+                true
+            }
+            _ => {
+                self.win_error = 5;
+                false
+            }
+        }
+    }
+}
+
+pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
+    let boolean = |ok: bool| Done::Return(ok as u64);
+    match name {
+        // CreateProcess(application, command line, process attributes, thread attributes, inherit, flags,
+        // environment, folder, startup information, &process information)
+        "CreateProcessA" | "CreateProcessW" => match p.create_process(rsp, name.ends_with('W'), a) {
+            Ok(()) => boolean(true),
+            Err(error) => {
+                p.win_error = error;
+                boolean(false)
+            }
+        },
+        // OpenProcess(access, inherit, id): the processes of this program only
+        "OpenProcess" => {
+            let id = a[2] as u32;
+            if p.own_of(id).is_none() {
+                p.win_error = 87;
+                return Done::Return(0);
+            }
+            Done::Return(p.new_object(PROCESS, 1, id))
+        }
+        "GetExitCodeProcess" => {
+            let Some(id) = p.process_handle(a[0]) else {
+                p.win_error = 6;
+                return boolean(false);
+            };
+            let code = p.exit_code_of(id);
+            p.store_dword(a[1], code);
+            boolean(true)
+        }
+        // of a thread of a child only its first is known: it ends with the process
+        "GetExitCodeThread" if p.object_kind(a[0]) == Some(PROCESS) => {
+            let id = p.word(a[0], COUNT).load(Ordering::Acquire);
+            let code = p.exit_code_of(id);
+            p.store_dword(a[1], code);
+            boolean(true)
+        }
+        "TerminateProcess" => match p.process_handle(a[0]) {
+            Some(id) if id == p.id => Done::Exit(a[1] as i32),
+            Some(id) => boolean(p.terminate(id, a[1] as u32)),
+            None => {
+                p.win_error = 6;
+                boolean(false)
+            }
+        },
+        _ => Done::Next,
+    }
+}

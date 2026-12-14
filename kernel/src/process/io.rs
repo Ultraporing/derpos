@@ -23,8 +23,9 @@ impl Process {
             if self.shared.tty_nowait.load(Ordering::Acquire) {
                 return 0; // raw mode with VMIN 0
             }
-            // a signal (Ctrl+C) that the program handles ends the read; one that kills it is acted on when the call returns
-            if self.own.pending.load(Ordering::Acquire) & !self.own.blocked.load(Ordering::Acquire) != 0 {
+            // a signal (Ctrl+C) that the program handles ends the read, as does TerminateProcess; what kills the
+            // process is acted on when the call returns
+            if self.interrupted() {
                 return EINTR;
             }
             self.sleep_unlocked(key(&self.shared.input));
@@ -42,8 +43,8 @@ impl Process {
             return self.read_pipe(&end, address, length);
         }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return EBADF };
-        if let Some(size) = file.ranged {
-            let (path, at) = (file.path.clone(), file.at);
+        if let Some(size) = file.size() {
+            let (path, at) = (file.path.clone(), file.at());
             let length = (length as usize).min(1 << 20).min(size.saturating_sub(at as u64) as usize);
             if !self.accessible(address, length as u64, true) {
                 return EFAULT;
@@ -55,12 +56,12 @@ impl Process {
             let n = bytes.len().min(length);
             unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, n) }
             if let Some(file) = self.file(descriptor) {
-                file.at += n;
+                file.set_at(at + n);
             }
             return n as i64;
         }
         // the position may lie past the end (seek, or the file was cut): nothing is there
-        let at = file.at.min(file.data.len());
+        let at = file.at().min(file.data.len());
         let available = file.data.len() - at;
         let length = (length as usize).min(available);
         if !self.accessible(address, length as u64, true) {
@@ -68,7 +69,7 @@ impl Process {
         }
         let Some(file) = self.file(descriptor) else { return EBADF };
         unsafe { core::ptr::copy_nonoverlapping(file.data[at..at + length].as_ptr(), address as *mut u8, length) }
-        file.at += length;
+        file.set_at(at + length);
         length as i64
     }
 
@@ -138,26 +139,37 @@ impl Process {
         if !self.accessible(address, 8, true) {
             return EFAULT;
         }
+        match self.new_pipe() {
+            Ok((read, write)) => {
+                unsafe { (address as *mut [i32; 2]).write_unaligned([read as i32, write as i32]) }
+                0
+            }
+            Err(error) => error,
+        }
+    }
+
+    /// A pipe's two descriptors, read end first.
+    pub(super) fn new_pipe(&mut self) -> Result<(u64, u64), i64> {
         let pipe = Arc::new(Pipe::default());
         let open = |end: PipeEnd| OpenFile {
             pipe: Some(end),
             device: None,
             path: String::new(),
             data: Vec::new(),
-            at: 0,
+            at: Arc::default(),
             writing: false,
             dir: false,
             ranged: None,
         };
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-        if first + 1 >= OPEN_LIMIT {
-            return EMFILE;
+        let used = self.files.iter().filter(|f| f.is_some()).count();
+        if used + 2 > OPEN_LIMIT {
+            return Err(EMFILE);
         }
         let read = self.add_file(Some(open(PipeEnd::new(&pipe, false))), first);
         let second = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         let write = self.add_file(Some(open(PipeEnd::new(&pipe, true))), second);
-        unsafe { (address as *mut [i32; 2]).write_unaligned([read as i32, write as i32]) }
-        0
+        Ok((read as u64, write as u64))
     }
 
     /// dup, dup2, dup3: `new` is the wanted descriptor, or None for the lowest free one.
@@ -212,7 +224,8 @@ impl Process {
         if console {
             console::print_for(self.output_terminal, &console::text_from_bytes(&data));
         } else if let Some(file) = self.file(descriptor) {
-            let end = file.at + data.len();
+            let start = file.at();
+            let end = start + data.len();
             if file.ranged.is_none() && end > FILE_LIMIT {
                 // grew past what is held in memory: stored as it is, from here on written through
                 let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
@@ -221,17 +234,19 @@ impl Process {
                     return EIO;
                 }
                 let Some(file) = self.file(descriptor) else { return EBADF };
-                file.ranged = Some(size);
+                file.set_ranged(size);
             }
             let Some(file) = self.file(descriptor) else { return EBADF };
             if file.ranged.is_some() {
-                let (path, at) = (file.path.clone(), file.at as u64);
+                let (path, at) = (file.path.clone(), start as u64);
                 if self.ask(Request::WriteAt(path, at, data)).is_err() {
                     return EIO;
                 }
                 if let Some(file) = self.file(descriptor) {
-                    file.at = end;
-                    file.ranged = file.ranged.map(|s| s.max(end as u64));
+                    file.set_at(end);
+                    if let Some(size) = &file.ranged {
+                        size.fetch_max(end as u64, Ordering::AcqRel);
+                    }
                 }
                 return length as i64;
             }
@@ -241,8 +256,8 @@ impl Process {
             if end > file.data.len() {
                 file.data.resize(end, 0);
             }
-            file.data[file.at..end].copy_from_slice(&data);
-            file.at = end;
+            file.data[start..end].copy_from_slice(&data);
+            file.set_at(end);
         }
         length as i64
     }

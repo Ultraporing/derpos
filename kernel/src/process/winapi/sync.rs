@@ -14,6 +14,7 @@ const EVENT_AUTO: u64 = 2;
 const SEMAPHORE: u64 = 3;
 pub(super) const MUTEX: u64 = 4;
 pub(super) const THREAD: u64 = 5;
+pub(super) const PROCESS: u64 = 6; // COUNT: the process id (processes.rs)
 const ALWAYS: u64 = 0; // not an object
 
 // offsets from the handle
@@ -64,7 +65,7 @@ impl Process {
             return None;
         }
         let tag = unsafe { ((handle - 8) as *const u64).read_volatile() };
-        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=THREAD).contains(k))
+        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=PROCESS).contains(k))
     }
 
     pub(super) fn new_object(&mut self, kind: u64, state: u32, count: u32) -> u64 {
@@ -151,6 +152,10 @@ impl Process {
             EVENT_AUTO => seen != 0 && swap(0),
             SEMAPHORE => seen != 0 && swap(seen - 1),
             THREAD => seen == 0,
+            PROCESS => {
+                let id = self.word(handle, COUNT).load(Ordering::Acquire);
+                self.process_ended(id)
+            }
             _ => {
                 let tid = task::current_tid();
                 if seen == tid {
@@ -260,9 +265,13 @@ impl Process {
             if deadline.is_some_and(|d| cpu::ticks() >= d) {
                 return WAIT_TIMEOUT;
             }
-            // with several handles only one can be slept on: the others are looked at again after a tick
-            let until =
-                if objects.len() > 1 { Some(deadline.unwrap_or(u64::MAX).min(cpu::ticks() + 1)) } else { deadline };
+            // with several handles only one can be slept on, and a process ends without a wake: looked at again
+            // after a tick
+            let until = if objects.len() > 1 || objects[0].2 == PROCESS {
+                Some(deadline.unwrap_or(u64::MAX).min(cpu::ticks() + 1))
+            } else {
+                deadline
+            };
             if self.futex_wait_until(word, seen as u64, until) == EINTR || self.interrupted() {
                 return WAIT_FAILED;
             }

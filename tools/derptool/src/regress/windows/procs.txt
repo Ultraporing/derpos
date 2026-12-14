@@ -1,0 +1,41 @@
+peek empty: 1 0
+types: 3 3
+write: (1, 6, 0)
+peek: 1 4 6 abcd
+read part: (1, 4, 0)
+read rest: (1, 2, 0) ef
+read after close: (1, 4, 0)
+read at end: (0, 0, 109)
+peek at end: 0 109
+write without reader: (0, 0, 232)
+inherit: 1 1
+not inherit: 1 0
+exit: waited 0, code 7, thread 7, 0
+large code: waited 0, code 3221225477, thread 3221225477, 0
+child args: ["one", "two three", "fo\"ur", "", "five\\"]
+args: waited 0, code 0, thread 0, 0
+missing: Some(2)
+while it reads: 258 259
+opened: true 258
+child said: "got \"hello child\\n\", end 109, types 3 3" 109
+echo: waited 0, code 3, thread 3, 0
+opened after: 0 3
+open nothing: 0 87
+child write: (1, 16, 0)
+inherited: waited 0, code 0, thread 0, 0
+inherited: ("through the pipe", 109)
+child write: (0, 0, 6)
+not inherited: waited 0, code 0, thread 0, 0
+not inherited: ("", 109)
+running: 258 259
+terminate: 1
+after terminate: 0 9
+terminate again: 0 5 9
+log: waited 0, code 0, thread 0, 0
+log: waited 0, code 0, thread 0, 0
+log size: 30
+log: "parent|out0|err0|out1|err1|end"
+reader: 258 1
+reader: waited 0, code 11, thread 11, 0
+many: 40
+procs: done

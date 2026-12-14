@@ -66,7 +66,7 @@ impl Process {
 
     /// A duplicate has a buffer of its own. A file that is written goes to the volume first and is written through
     /// from then on, so that no handle stores a stale buffer over what the other wrote.
-    fn share_writes(&mut self, descriptor: u64) -> bool {
+    pub(super) fn share_writes(&mut self, descriptor: u64) -> bool {
         if !self.file(descriptor).is_some_and(|f| f.writing && f.ranged.is_none()) {
             return true;
         }
@@ -75,13 +75,12 @@ impl Process {
             return false;
         }
         if let Some(file) = self.file(descriptor) {
-            file.ranged = Some(file.data.len() as u64);
-            file.data = Vec::new();
+            file.set_ranged(file.data.len() as u64);
         }
         true
     }
 
-    fn duplicate_handle(&mut self, source: u64, target: u64, close_source: bool) -> bool {
+    fn duplicate_handle(&mut self, source: u64, target: u64, inherit: bool, close_source: bool) -> bool {
         let new = match source {
             CURRENT_THREAD => {
                 let handle = self.own_thread();
@@ -113,6 +112,7 @@ impl Process {
                 if close_source {
                     self.close(descriptor);
                 }
+                self.set_inherit(new as u64, inherit);
                 new as u64 + HANDLE_BASE
             }
             _ => source,
@@ -126,8 +126,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     match name {
         // DuplicateHandle(from process, handle, to process, &new, access, inherit, options)
         "DuplicateHandle" => {
+            let inherit = p.stack_argument(rsp, 1) & 0xFFFF_FFFF != 0;
             let close_source = p.stack_argument(rsp, 2) & 1 != 0;
-            boolean(p.duplicate_handle(a[1], a[3], close_source))
+            boolean(p.duplicate_handle(a[1], a[3], inherit, close_source))
         }
         // a suspended thread starts here and goes on to its function when it was resumed
         "ThreadGate" => {

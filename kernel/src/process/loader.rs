@@ -160,17 +160,40 @@ impl Process {
         Ok(entry)
     }
 
-    /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
-    pub(super) fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+    /// A Windows program's stack with the command line exactly as given (`CreateProcess`).
+    pub(super) fn windows_stack(&mut self, arguments: &[&str], line: &str) -> Result<u64, &'static str> {
+        self.map_stack()?;
+        self.command_line(arguments, line)
+    }
+
+    fn map_stack(&mut self) -> Result<(), &'static str> {
         let mut at = STACK_TOP - STACK_SIZE;
         while at < STACK_TOP {
             self.map(at, true, false)?;
             at += PAGE;
         }
+        Ok(())
+    }
+
+    /// The command line (GetCommandLineA), then the stack as a Win64 entry point expects it: a return address
+    /// (none), 32 bytes of shadow space, and rsp + 8 aligned to 16.
+    fn command_line(&mut self, arguments: &[&str], line: &str) -> Result<u64, &'static str> {
+        let mut text = line.as_bytes().to_vec();
+        text.truncate(1000);
+        text.push(0);
+        let top = (STACK_TOP - 16 - text.len() as u64) & !15;
+        self.copy_in(top, &text, true, false)?;
+        self.cmdline = top;
+        self.set_arguments(arguments, &String::from_utf8_lossy(&text[..text.len() - 1]))?;
+        let rsp = (top - 0x40) & !15;
+        Ok(rsp - 8)
+    }
+
+    /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
+    pub(super) fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+        self.map_stack()?;
         let mut top = STACK_TOP;
         if self.windows {
-            // the command line (GetCommandLineA), then the stack as a Win64 entry point expects it:
-            // a return address (none), 32 bytes of shadow space, and rsp + 8 aligned to 16
             let mut line = String::new();
             for (i, argument) in arguments.iter().take(32).enumerate() {
                 if i > 0 {
@@ -184,15 +207,7 @@ impl Process {
                     line.push_str(argument);
                 }
             }
-            let mut text = line.into_bytes();
-            text.truncate(1000);
-            text.push(0);
-            top = (top - 16 - text.len() as u64) & !15;
-            self.copy_in(top, &text, true, false)?;
-            self.cmdline = top;
-            self.set_arguments(arguments, &String::from_utf8_lossy(&text[..text.len() - 1]))?;
-            let rsp = (top - 0x40) & !15;
-            return Ok(rsp - 8);
+            return self.command_line(arguments, &line);
         }
         let mut pointers = Vec::new();
         for argument in arguments.iter().take(32) {

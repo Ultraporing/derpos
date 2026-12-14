@@ -85,7 +85,7 @@ impl Process {
             device: Some(device),
             path: path.into(),
             data: Vec::new(),
-            at: 0,
+            at: Arc::default(),
             writing: false,
             dir: false,
             ranged: None,

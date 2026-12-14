@@ -53,6 +53,7 @@ pub(super) struct State {
     finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
     memory: memapi::Regions,
+    pub(super) inherit: u64, // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -67,6 +68,7 @@ pub(super) struct Dll {
 
 mod apinames;
 mod blit;
+mod cmdline;
 mod coninput;
 mod dll;
 mod fileops;
@@ -79,6 +81,8 @@ mod native;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
+mod pipes;
+mod processes;
 mod registry;
 mod runtime;
 mod sync;
@@ -128,7 +132,8 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             if matches!(done, Done::ThreadExit(_)) {
                 process.thread_ends(code as u32);
             }
-            process.thread_exit(matches!(done, Done::Exit(_)), code & 0xFF);
+            // all 32 bits: GetExitCodeProcess gives them back
+            process.thread_exit(matches!(done, Done::Exit(_)), code);
             unlock();
             cpu::cli();
             task::exit_user();
@@ -202,9 +207,11 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 16] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 18] = [
     runtime::call,
     sync::call,
+    processes::call,
+    pipes::call,
     threadobj::call,
     memapi::call,
     timeapi::call,
@@ -236,4 +243,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
     }
     console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} has no code\n"));
     Done::Exit(127)
+}
+
+/// The parts of the Windows layer that can be checked without a program (`selftest`).
+pub(super) fn selftest() -> bool {
+    paths::selftest() && cmdline::selftest()
 }

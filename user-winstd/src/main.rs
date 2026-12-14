@@ -3,6 +3,7 @@
 
 mod files;
 mod memtime;
+mod procs;
 mod sync;
 
 fn main() {
@@ -19,6 +20,8 @@ fn main() {
             }
         }
         Some("sync") => sync::run(),
+        Some("procs") => procs::run(&args[2]),
+        Some("child") => procs::child(&args[2..]),
         Some("memtime") => memtime::run(),
         Some("badthread") => sync::bad_thread(),
         Some("files") => {

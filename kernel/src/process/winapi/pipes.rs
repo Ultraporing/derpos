@@ -1,0 +1,140 @@
+//! Anonymous pipes, what a handle is, and which handles a child process gets.
+
+use super::*;
+use core::sync::atomic::Ordering;
+
+const BROKEN_PIPE: u32 = 109;
+
+impl Process {
+    /// The descriptor behind a file handle.
+    pub(super) fn descriptor_of(&mut self, handle: u64) -> Option<u64> {
+        let descriptor = handle.checked_sub(HANDLE_BASE).filter(|&d| d < OPEN_LIMIT as u64 + 3)?;
+        (descriptor < 3 || self.file(descriptor).is_some()).then_some(descriptor)
+    }
+
+    /// Whether a child gets the handle of `descriptor`; the console's three are always passed on.
+    pub(in crate::process) fn set_inherit(&mut self, descriptor: u64, inherit: bool) {
+        if let Some(slot) = descriptor.checked_sub(3).filter(|&s| s < 64) {
+            self.winx.inherit = self.winx.inherit & !(1 << slot) | (inherit as u64) << slot;
+        }
+    }
+
+    pub(super) fn inherits(&self, descriptor: u64) -> bool {
+        descriptor.checked_sub(3).is_none_or(|slot| slot < 64 && self.winx.inherit >> slot & 1 != 0)
+    }
+
+    /// `bInheritHandle` of the SECURITY_ATTRIBUTES at `attributes`.
+    pub(super) fn asks_inherit(&mut self, attributes: u64) -> bool {
+        attributes != 0 && self.peek32(attributes + 16) != 0
+    }
+
+    fn pipe_end(&mut self, handle: u64) -> Option<PipeEnd> {
+        let descriptor = self.descriptor_of(handle)?;
+        self.file(descriptor).and_then(|f| f.pipe.clone())
+    }
+
+    /// The answer to a call with a handle that is none.
+    pub(super) fn no_such_handle(&mut self) -> Done {
+        self.win_error = 6;
+        Done::Return(0)
+    }
+
+    /// `GetFileType`: 1 a file on disk, 2 a character device (the console), 3 a pipe.
+    pub(super) fn file_type(&mut self, handle: u64) -> u64 {
+        if self.pipe_end(handle).is_some() {
+            return 3;
+        }
+        match handle.checked_sub(HANDLE_BASE) {
+            Some(d @ 0..3) if self.stdio[d as usize].is_none() => 2,
+            _ => 1,
+        }
+    }
+
+    /// The error of a `ReadFile` that got nothing or a `WriteFile` that failed, if the handle is a pipe.
+    pub(super) fn pipe_failed(&mut self, handle: u64, error: u32) -> bool {
+        let pipe = self.pipe_end(handle).is_some();
+        if pipe {
+            self.win_error = error;
+        }
+        pipe
+    }
+
+    fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
+        let Ok((r, w)) = self.new_pipe() else {
+            self.win_error = 4; // too many open files
+            return false;
+        };
+        let inherit = self.asks_inherit(attributes);
+        self.set_inherit(r, inherit);
+        self.set_inherit(w, inherit);
+        self.store_qword(read, r + HANDLE_BASE);
+        self.store_qword(write, w + HANDLE_BASE);
+        true
+    }
+
+    /// `PeekNamedPipe`: what can be read, without taking it or waiting for it.
+    fn peek_pipe(&mut self, rsp: u64, [handle, buffer, size, read]: [u64; 4]) -> bool {
+        let Some(end) = self.pipe_end(handle).filter(|e| !e.write) else {
+            self.win_error = 6;
+            return false;
+        };
+        let (available_at, left_at) = (self.stack_argument(rsp, 0), self.stack_argument(rsp, 1));
+        // the writers first, as when reading: bytes written before the last close still count
+        let open = end.pipe.writers.load(Ordering::Acquire) != 0;
+        let wanted = if buffer == 0 { 0 } else { (size & 0xFFFF_FFFF).min(PIPE_SIZE as u64) };
+        let (available, data) = {
+            let bytes = end.pipe.bytes.lock();
+            (bytes.len(), bytes.iter().take(wanted as usize).copied().collect::<Vec<u8>>())
+        };
+        if available == 0 && !open {
+            self.win_error = BROKEN_PIPE;
+            return false;
+        }
+        if !data.is_empty() {
+            if !self.accessible(buffer, data.len() as u64, true) {
+                self.win_error = 87;
+                return false;
+            }
+            // SAFETY: just checked
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), buffer as *mut u8, data.len()) }
+        }
+        self.store_dword(read, data.len() as u32);
+        self.store_dword(available_at, available as u32);
+        self.store_dword(left_at, 0);
+        true
+    }
+}
+
+pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
+    let boolean = |ok: bool| Done::Return(ok as u64);
+    match name {
+        // CreatePipe(&read, &write, attributes, size)
+        "CreatePipe" => boolean(p.create_pipe(a[0], a[1], a[2])),
+        // PeekNamedPipe(pipe, buffer, size, &read, &available, &left in this message)
+        "PeekNamedPipe" => boolean(p.peek_pipe(rsp, a)),
+        // SetHandleInformation(handle, mask, flags): only HANDLE_FLAG_INHERIT
+        "SetHandleInformation" => {
+            if let Some(descriptor) = p.descriptor_of(a[0]) {
+                if a[1] & 1 != 0 {
+                    p.set_inherit(descriptor, a[2] & 1 != 0);
+                }
+                boolean(true)
+            } else {
+                boolean(p.object_kind(a[0]).is_some())
+            }
+        }
+        "GetHandleInformation" => {
+            let flags = match p.descriptor_of(a[0]) {
+                Some(descriptor) => p.inherits(descriptor) as u32,
+                None if p.object_kind(a[0]).is_some() => 0,
+                None => {
+                    p.win_error = 6;
+                    return boolean(false);
+                }
+            };
+            p.store_dword(a[1], flags);
+            boolean(true)
+        }
+        _ => Done::Next,
+    }
+}

@@ -302,12 +302,12 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             let place = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).and_then(|f| {
                 let base = match a[3] as u32 {
                     0 => 0,
-                    1 => f.at as i64,
+                    1 => f.at() as i64,
                     2 => f.len() as i64,
                     _ => return None,
                 };
                 let at = base.checked_add(a[1] as i64).filter(|&at| at >= 0)?;
-                f.at = at as usize;
+                f.set_at(at as usize);
                 Some(at as u64)
             });
             match place {
@@ -334,7 +334,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             }
             _ => p.failed(87),
         },
-        "SetEndOfFile" => match p.file(fd(a[0])).map(|f| f.at as u64) {
+        "SetEndOfFile" => match p.file(fd(a[0])).map(|f| f.at() as u64) {
             Some(at) if p.truncate(fd(a[0]), at) == 0 => Done::Return(1),
             Some(_) => p.failed(5),
             None => p.failed(6),
