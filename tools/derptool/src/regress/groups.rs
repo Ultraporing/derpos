@@ -173,6 +173,7 @@ pub const GROUPS: &[Group] = &[
             "Windows program: thread local storage of a DLL behaves as on Windows",
             "Windows program: a runtime DLL comes from the installed Windows",
             "Windows program: the path and string functions of shlwapi",
+            "Windows program: one-time initialization behaves as on Windows",
             "Ctrl+C stops a running program with exit code 130",
             "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
             "raw mode without ISIG: Ctrl+C is read as byte 3",

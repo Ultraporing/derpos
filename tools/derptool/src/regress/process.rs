@@ -369,6 +369,7 @@ fn win_steps() -> Vec<Step> {
         "cp testdll.dll Windows/System32/msvcr120.dll",
         "run winstd.exe crtsys",
         "run winstd.exe shlwapi",
+        "run winstd.exe once",
         "run winstd.exe badthread",
         "echo alive",
     ]
@@ -426,6 +427,7 @@ fn win_checks(r: &mut R, owin: &Outs) {
         (27, include_str!("windows/tls.txt"), "Windows program: thread local storage of a DLL behaves as on Windows"),
         (31, include_str!("windows/crtsys.txt"), "Windows program: a runtime DLL comes from the installed Windows"),
         (32, include_str!("windows/shlwapi.txt"), "Windows program: the path and string functions of shlwapi"),
+        (33, include_str!("windows/once.txt"), "Windows program: one-time initialization behaves as on Windows"),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -435,9 +437,9 @@ fn win_checks(r: &mut R, owin: &Outs) {
     }
     r.check(
         "Windows program: a thread function that is no address ends the program only",
-        owin[33].contains("starting a thread nowhere")
-            && !owin[33].contains("still here")
-            && owin[34].contains("alive"),
+        owin[34].contains("starting a thread nowhere")
+            && !owin[34].contains("still here")
+            && owin[35].contains("alive"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",

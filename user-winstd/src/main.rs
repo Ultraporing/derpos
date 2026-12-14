@@ -4,6 +4,7 @@
 mod crt;
 mod files;
 mod memtime;
+mod once;
 mod procs;
 mod shlwapi;
 mod sync;
@@ -25,6 +26,7 @@ fn main() {
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
+        Some("once") => once::run(),
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),

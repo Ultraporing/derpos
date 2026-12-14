@@ -224,6 +224,9 @@ impl Process {
             self.winx.stubs.push((String::from(name), address));
             return Ok(address);
         }
+        if USER_NAMES.contains(&name) {
+            return self.resolve_import("derpbase", name, 0, &mut None).ok_or("derpbase.dll does not load");
+        }
         let address = if NATIVE_NAMES.contains(&name) {
             let code = native_code(name);
             let address = IMAGE + NATIVE + self.winx.natives * 128;
