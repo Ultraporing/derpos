@@ -83,7 +83,7 @@ jobs:
         run: |
           if [ -z "$DB_KEY" ] || [ -z "$DB_PEM" ]; then echo "no DB_KEY/DB_PEM in the release environment, skipping"; else echo "ok=1" >> "$GITHUB_OUTPUT"; fi
       - if: steps.key.outputs.ok == '1'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: steps.key.outputs.ok == '1'
         name: Build derptool (the signer)
         run: cargo build --release --manifest-path tools/derptool/Cargo.toml
