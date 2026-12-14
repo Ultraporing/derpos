@@ -8,13 +8,15 @@ on:
     paths: ['docs/*.md', 'README.md', 'ROADMAP.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', '.github/wiki-sync.sh', '.github/workflows/wiki.yml']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: wiki
   cancel-in-progress: true
 jobs:
   sync:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # the wiki is a repository of its own
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
