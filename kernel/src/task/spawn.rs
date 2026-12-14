@@ -160,7 +160,19 @@ fn start_user(
     let done = Arc::new(AtomicBool::new(false));
     let fpu = VectorState::new();
     let tid = TID.fetch_add(1, Ordering::Relaxed);
-    let user = Box::new(User { fpu, root, compat_root, fs_base, gs_base, process, done: done.clone(), tid, clear_tid });
+    let user = Box::new(User {
+        fpu,
+        root,
+        compat_root,
+        fs_base,
+        gs_base,
+        tls: 0,
+        selectors: [0; 2],
+        process,
+        done: done.clone(),
+        tid,
+        clear_tid,
+    });
     let t = slot();
     start_thread(t, |th| {
         let frame = (th.stack - 256) as *mut Frame;

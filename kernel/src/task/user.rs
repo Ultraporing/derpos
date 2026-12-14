@@ -43,6 +43,17 @@ pub fn set_fs_base(value: u64) {
     cpu::set_fs_base(value);
 }
 
+/// The storage segment of the running 32 bit thread.
+pub fn set_tls(descriptor: u64) {
+    with_local(|rq, cpu| {
+        // SAFETY: the running thread of this CPU, whose queue is locked
+        if let Some(user) = unsafe { (*rq.current).user.as_deref_mut() } {
+            user.tls = descriptor;
+            cpu::set_tls_slot(cpu, descriptor);
+        }
+    });
+}
+
 pub fn gs_base() -> u64 {
     with_user(|u| u.gs_base).unwrap_or(0)
 }

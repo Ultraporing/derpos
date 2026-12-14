@@ -11,6 +11,9 @@ pub(super) const WINDOW32: u64 = 4 << 30;
 const IMAGE32_FIRST: u64 = 0x1_0000;
 const IMAGE32_END: u64 = 0xB000_0000;
 const STACK_TOP32: u64 = 0xC000_0000;
+/// How far the heap may grow, and from where mappings are placed.
+const HEAP_LIMIT32: u64 = 256 << 20;
+const MAPPINGS32: u64 = 0x4000_0000;
 
 impl Process {
     /// The page tables of both views: four page directories in the kernel's window and in the program's own.
@@ -48,7 +51,7 @@ impl Process {
         }
         self.prepare_compat()?;
         let (headers, size, count) = (number(28, 4)?, number(42, 2)?, number(44, 2)?);
-        let mut loaded = false;
+        let (mut loaded, mut end, mut headers_at) = (false, 0, 0);
         for i in 0..count.min(32) {
             let h = headers + i * size; // 32 bit plus 16 bit times 32: no overflow
             if number(h, 4)? != 1 {
@@ -71,12 +74,23 @@ impl Process {
             }
             let data = file.get(offset as usize..(offset + in_file) as usize).ok_or(BAD)?;
             self.copy_in(start, data, write, execute)?;
+            if (offset..offset + in_file).contains(&headers) {
+                headers_at = address + (headers - offset); // the headers are part of this segment
+            }
+            end = end.max(address + in_memory);
             loaded = true;
         }
         let entry = number(24, 4)?;
         if !loaded || !(IMAGE32_FIRST..IMAGE32_END).contains(&entry) {
             return Err(BAD);
         }
+        // the heap follows the program; mappings come after it, up to the stack
+        let heap = end.next_multiple_of(PAGE);
+        let stack = STACK_TOP32 - STACK_SIZE - PAGE;
+        (self.brk, self.brk_limit) = (BASE + heap, BASE + (heap + HEAP_LIMIT32).min(stack));
+        self.next_mapping = BASE + MAPPINGS32.max(heap + HEAP_LIMIT32);
+        self.map_limit = BASE + stack;
+        self.aux[..3].copy_from_slice(&[headers_at, count, entry]); // AT_PHDR, AT_PHNUM, AT_ENTRY
         Ok(entry)
     }
 
@@ -97,7 +111,11 @@ impl Process {
             words.push(top as u32);
         }
         words[0] = words.len() as u32 - 1;
-        words.extend_from_slice(&[0, 0, 6, PAGE as u32, 0, 0]); // argv, envp, AT_PAGESZ, AT_NULL
+        top -= 16;
+        self.copy_in(BASE + top, &super::syscalls::random_bytes::<16>(), true, false)?;
+        let [headers, count, entry, ..] = self.aux.map(|v| v as u32);
+        // argv and envp end; AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY, AT_PAGESZ, AT_RANDOM, AT_NULL
+        words.extend_from_slice(&[0, 0, 3, headers, 4, 32, 5, count, 9, entry, 6, PAGE as u32, 25, top as u32, 0, 0]);
         top = (top - words.len() as u64 * 4) & !15;
         let data: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         self.copy_in(BASE + top, &data, true, false)?;

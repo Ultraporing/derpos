@@ -4,8 +4,10 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 mod entry;
+mod tls;
 use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE, USER_DATA, USER32_CODE};
-pub use entry::{move_to_alias, set_user_mode};
+pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
+pub use tls::{TLS_ENTRY, UserDesc, segments};
 
 pub const TIMER_HZ: u64 = 100;
 const TIMER_VECTOR: u32 = 32;
@@ -162,6 +164,7 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     unsafe {
         if (*next).cs == USER32_CODE {
             (*next).rip &= 0xFFFF_FFFF;
+            (*next).ss = USER_DATA; // else its own segment could be emptied under `iretq`
         } else if (*next).cs & 3 == 3 && (*next).rip >> 47 != 0 {
             (*next).rip = 0;
         }

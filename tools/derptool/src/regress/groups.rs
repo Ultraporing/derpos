@@ -139,6 +139,8 @@ pub const GROUPS: &[Group] = &[
             "32 bit program cannot use syscall",
             "32 bit program cannot read the kernel",
             "64 bit program using int 80h is stopped",
+            "32 bit program with a C library: printf, malloc, errno",
+            "32 bit program: an emptied stack segment and event records",
             "32 bit programs run again afterwards",
             "memmap shows the reserved range",
             "program seeks",

@@ -256,6 +256,9 @@ impl Process {
             }
         };
         let start = if fixed { address } else { self.next_mapping };
+        if !fixed && start + pages * PAGE > self.map_limit {
+            return ENOMEM; // the stack is above
+        }
         let (write, execute) = (protection & 2 != 0, protection & 4 != 0);
         for i in 0..pages {
             let page = start + i * PAGE;
@@ -298,7 +301,7 @@ impl Process {
 
     /// brk: the heap grows in pages and never shrinks.
     pub(super) fn set_brk(&mut self, address: u64) -> i64 {
-        if address > self.brk && address <= BRK_BASE + BRK_LIMIT {
+        if address > self.brk && address <= self.brk_limit {
             let mut page = self.brk.div_ceil(PAGE) * PAGE;
             while page < address {
                 if self.map(page, true, false).is_err() {

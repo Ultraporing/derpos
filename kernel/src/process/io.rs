@@ -262,17 +262,29 @@ impl Process {
         length as i64
     }
 
-    /// readv and writev: the vectors one after the other, stopping at a short transfer.
+    /// readv and writev: the vectors one after the other, stopping at a short transfer. A 32 bit program's vectors
+    /// are two 32 bit words each.
     pub(super) fn vectored(&mut self, write: bool, descriptor: u64, vectors: u64, count: u64) -> i64 {
         if count > 16 {
             return EINVAL;
         }
-        if !self.accessible(vectors, count * 16, false) {
+        let narrow = self.compat_root != 0;
+        let size = if narrow { 8 } else { 16 };
+        if !self.accessible(vectors, count * size, false) {
             return EFAULT;
         }
         let mut total = 0;
         for i in 0..count {
-            let [address, length] = unsafe { (vectors as *const [u64; 2]).add(i as usize).read_unaligned() };
+            let at = vectors + i * size;
+            // SAFETY: inside the range checked above
+            let [address, length] = unsafe {
+                if narrow {
+                    let [address, length] = (at as *const [u32; 2]).read_unaligned();
+                    [BASE + address as u64, length as u64]
+                } else {
+                    (at as *const [u64; 2]).read_unaligned()
+                }
+            };
             if length == 0 {
                 continue;
             }

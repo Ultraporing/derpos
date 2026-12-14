@@ -210,6 +210,8 @@ pub struct Process {
     pages: Vec<u64>,  // everything allocated for it
     next_mapping: u64,
     brk: u64,
+    brk_limit: u64,         // where the heap has to end
+    map_limit: u64,         // and the mappings the kernel places: below the stack
     gs_base: u64,           // a Windows program's TEB
     windows: bool,          // a Windows program: its system calls are Win32 stubs (winapi.rs)
     win_error: u32,         // GetLastError
@@ -326,6 +328,8 @@ impl Process {
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
+            brk_limit: BRK_BASE + BRK_LIMIT,
+            map_limit: STACK_TOP - STACK_SIZE - PAGE,
             gs_base: 0,
             windows: false,
             win_error: 0,
