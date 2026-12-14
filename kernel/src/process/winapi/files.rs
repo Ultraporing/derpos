@@ -19,10 +19,22 @@ impl Process {
             5 => 0x200,
             _ => 0,
         };
-        let result = {
-            let path = self.dos_path(&path, true);
-            self.open_named(path, flags)
-        };
+        let path = self.dos_path(&path, true);
+        let new = disposition == 4 && self.lookup(&path).is_err();
+        let result = self.open_named(path, flags);
+        // a file that was created or emptied is so on the volume at once, as other calls expect
+        if result >= 0
+            && write
+            && (matches!(disposition, 1 | 2 | 5) || new)
+            && let Err(error) = self.flush(result as u64)
+        {
+            if let Some(file) = self.file(result as u64) {
+                file.writing = false; // nothing is stored at close
+            }
+            self.close(result as u64);
+            self.win_error = error;
+            return INVALID_HANDLE as u64;
+        }
         if result < 0 {
             self.win_error = if result == ENOENT {
                 2

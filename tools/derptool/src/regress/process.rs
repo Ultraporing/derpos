@@ -382,6 +382,20 @@ fn win_checks(r: &mut R, owin: &Outs) {
         "remove a full folder: 145",
         "temp: true",
         "files: done, true",
+        "past end: 0",
+        "after cutting: 0",
+        "copy onto itself: 0 32 12345",
+        "move onto itself: 1 12345",
+        "new name in capitals: 1 Ok([\"A.TXT\"])",
+        "move onto a file: 0 183",
+        "replace it: 1 - 12345",
+        "replace with nothing: 0 12345",
+        "delete while open: 0 32",
+        "no information: 0 5",
+        "grow: 1 2097152",
+        "there at once: true",
+        "temp path: true",
+        "edges: done",
     ];
     let missing: Vec<&str> = windows_says.iter().filter(|line| !owin[23].contains(**line)).copied().collect();
     if !missing.is_empty() {

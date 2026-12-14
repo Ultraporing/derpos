@@ -31,6 +31,10 @@ unsafe extern "system" {
     fn CopyFileW(from: *const u16, to: *const u16, fail_if_exists: i32) -> i32;
     fn GetDriveTypeW(root: *const u16) -> u32;
     fn GetLogicalDrives() -> u32;
+    fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    fn DeleteFileW(path: *const u16) -> i32;
+    fn SetFileInformationByHandle(handle: isize, class: u32, info: *const c_void, size: u32) -> i32;
+    fn GetTempPathW(size: u32, buffer: *mut u16) -> u32;
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -73,6 +77,65 @@ fn listing(dir: &str) -> std::io::Result<Vec<String>> {
 
 fn code(result: std::io::Result<()>) -> i32 {
     result.err().and_then(|e| e.raw_os_error()).unwrap_or(0)
+}
+
+/// Cases where a careless implementation loses data or claims a success that did not happen.
+fn edges(dir: &str) -> std::io::Result<()> {
+    let at = |name: &str| format!("{dir}\\{name}");
+    let has = |name: &str| fs::read_to_string(at(name)).unwrap_or_else(|_| String::from("-"));
+    fs::create_dir(dir)?;
+    fs::write(at("a.txt"), "12345")?;
+    let mut file = fs::OpenOptions::new().read(true).write(true).open(at("a.txt"))?;
+    file.seek(SeekFrom::Start(100))?;
+    let mut rest = Vec::new();
+    println!("past end: {}", file.read_to_end(&mut rest)?);
+    file.seek(SeekFrom::Start(0))?;
+    file.read_to_end(&mut rest)?;
+    file.set_len(2)?;
+    rest.clear();
+    println!("after cutting: {}", file.read_to_end(&mut rest)?);
+    drop(file);
+    fs::write(at("a.txt"), "12345")?;
+    unsafe {
+        let (a, alias) = (wide(&at("a.txt")), wide(&at(".\\A.TXT")));
+        println!("copy onto itself: {} {} {}", CopyFileW(a.as_ptr(), alias.as_ptr(), 0), GetLastError(), has("a.txt"));
+        // MOVEFILE_REPLACE_EXISTING
+        let moved = MoveFileExW(wide(&at(".\\a.txt")).as_ptr(), a.as_ptr(), 1);
+        println!("move onto itself: {moved} {}", has("a.txt"));
+        println!("new name in capitals: {} {:?}", MoveFileExW(a.as_ptr(), alias.as_ptr(), 0), find(&at("a.*")));
+        fs::write(at("b.txt"), "old")?;
+        let b = wide(&at("b.txt"));
+        println!("move onto a file: {} {}", MoveFileExW(a.as_ptr(), b.as_ptr(), 0), GetLastError());
+        println!("replace it: {} {} {}", MoveFileExW(a.as_ptr(), b.as_ptr(), 1), has("a.txt"), has("b.txt"));
+        println!("replace with nothing: {} {}", MoveFileExW(a.as_ptr(), b.as_ptr(), 1), has("b.txt"));
+        // GENERIC_READ | GENERIC_WRITE, no sharing, OPEN_EXISTING
+        let handle = CreateFileW(b.as_ptr(), 0xC000_0000, 0, std::ptr::null(), 3, 0x80, 0);
+        println!("delete while open: {} {}", DeleteFileW(b.as_ptr()), GetLastError());
+        let ok = SetFileInformationByHandle(handle, 6, std::ptr::null(), 8);
+        let mut size = 0i64;
+        GetFileSizeEx(handle, &mut size);
+        println!("no information: {ok} {size}");
+        SetFilePointerEx(handle, 2 << 20, std::ptr::null_mut(), 0);
+        let grown = SetEndOfFile(handle);
+        GetFileSizeEx(handle, &mut size);
+        println!("grow: {grown} {size}");
+        CloseHandle(handle);
+        let c = wide(&at("c.txt"));
+        // CREATE_NEW
+        let handle = CreateFileW(c.as_ptr(), 0x4000_0000, 0, std::ptr::null(), 1, 0x80, 0);
+        let path = format!("{}\0", at("c.txt"));
+        println!("there at once: {}", GetFileAttributesA(path.as_ptr()) != u32::MAX);
+        CloseHandle(handle);
+        let mut temp = [0u16; 300];
+        let length = GetTempPathW(300, temp.as_mut_ptr()) as usize;
+        println!("temp path: {}", length > 1 && temp[length - 1] == u16::from(b'\\') && temp[length] == 0);
+    }
+    for name in ["b.txt", "c.txt"] {
+        fs::remove_file(at(name))?;
+    }
+    fs::remove_dir(dir)?;
+    println!("edges: done");
+    Ok(())
 }
 
 pub fn run(dir: &str) -> std::io::Result<()> {
@@ -129,5 +192,6 @@ pub fn run(dir: &str) -> std::io::Result<()> {
     fs::remove_dir(dir)?;
     println!("temp: {}", !std::env::temp_dir().as_os_str().is_empty());
     println!("files: done, {}", fs::metadata(dir).is_err());
+    edges(dir)?;
     Ok(())
 }

@@ -3,9 +3,6 @@
 use super::*;
 use find::attributes_of;
 
-/// How much `CopyFile` moves at a time.
-const COPY_CHUNK: usize = 1 << 20;
-
 /// The Windows error code of a system call error number.
 fn windows_error(errno: i64) -> u32 {
     match errno {
@@ -17,12 +14,19 @@ fn windows_error(errno: i64) -> u32 {
     }
 }
 
+/// A result that already carries the Windows error code.
+type Outcome = Result<(), u32>;
+
+/// What `Request::Same` answers for one spelling and for spellings that differ only in case.
+const SAME: u8 = 2;
+const SAME_BUT_CASE: u8 = 1;
+
 impl Process {
-    /// TRUE for 0, else FALSE with the Windows error of the system call error.
-    fn finish(&mut self, result: Result<(), i64>) -> Done {
+    /// TRUE, or FALSE with the Windows error.
+    fn done(&mut self, result: Outcome) -> Done {
         match result {
             Ok(()) => Done::Return(1),
-            Err(errno) => self.failed(windows_error(errno)),
+            Err(error) => self.failed(error),
         }
     }
 
@@ -32,94 +36,47 @@ impl Process {
     }
 
     /// The path argument at `address` as DerpOS knows it.
-    fn named(&mut self, address: u64, wide: bool) -> Result<String, i64> {
-        let path = self.text_of(address, -1, wide).filter(|p| !p.is_empty()).ok_or(ENOENT)?;
+    fn named(&mut self, address: u64, wide: bool) -> Result<String, u32> {
+        let path = self.text_of(address, -1, wide).filter(|p| !p.is_empty()).ok_or(2u32)?;
         Ok(self.dos_path(&path, true))
     }
 
-    fn request(&mut self, request: Request) -> Result<Vec<u8>, i64> {
-        self.ask(request).map_err(Process::errno)
+    fn request(&mut self, request: Request) -> Result<Vec<u8>, u32> {
+        self.ask(request).map_err(|e| windows_error(Process::errno(e)))
     }
 
-    /// `DeleteFile` (a file) or `RemoveDirectory` (an empty folder).
-    fn remove_named(&mut self, address: u64, wide: bool, folder: bool) -> Done {
-        let result = self.named(address, wide).and_then(|path| {
-            let (kind, _) = self.lookup(&path)?;
-            if (kind == b'd') != folder {
-                return Ok(Some(if folder { 267 } else { 5 }));
+    /// The kind ('d' or 'f') of what is there.
+    fn kind_of(&mut self, path: &str) -> Result<u8, u32> {
+        self.lookup(path).map(|(kind, _)| kind).map_err(windows_error)
+    }
+
+    fn same_place(&mut self, a: &str, b: &str) -> Result<u8, u32> {
+        Ok(self.request(Request::Same(a.into(), b.into()))?.first().copied().unwrap_or(0))
+    }
+
+    /// The descriptors of the files the program has open for writing under this name.
+    fn writers(&mut self, path: &str) -> Result<Vec<u64>, u32> {
+        let open: Vec<(u64, String)> = (3..)
+            .zip(&self.files)
+            .filter_map(|(d, f)| f.as_ref().filter(|f| f.writing).map(|f| (d, f.path.clone())))
+            .collect();
+        let mut writers = Vec::new();
+        for (descriptor, other) in open {
+            if self.same_place(path, &other)? != 0 {
+                writers.push(descriptor);
             }
-            self.request(Request::Remove(path)).map(|_| None)
-        });
-        match result {
-            Ok(Some(error)) => self.failed(error),
-            Ok(None) => Done::Return(1),
-            Err(errno) => self.finish(Err(errno)),
         }
+        Ok(writers)
     }
 
-    fn move_file(&mut self, from: u64, to: u64, wide: bool, replace: bool) -> Done {
-        let result = self.named(from, wide).and_then(|from| {
-            let to = self.named(to, wide)?;
-            let (kind, _) = self.lookup(&from)?;
-            // renaming to the same file with another case is not replacing it
-            if !from.eq_ignore_ascii_case(&to)
-                && let Ok((existing, _)) = self.lookup(&to)
-            {
-                if !replace || existing == b'd' || kind == b'd' {
-                    return Err(EEXIST);
-                }
-                self.request(Request::Remove(to.clone()))?;
-            }
-            self.request(Request::Rename(from, to)).map(|_| ())
-        });
-        self.finish(result)
-    }
-
-    /// `CopyFile`: in chunks, so that a big file does not have to fit into memory.
-    fn copy_file(&mut self, from: u64, to: u64, wide: bool, only_new: bool) -> Done {
-        let paths = self.named(from, wide).and_then(|from| Ok((from, self.named(to, wide)?)));
-        let (from, to) = match paths {
-            Ok(paths) => paths,
-            Err(errno) => return self.finish(Err(errno)),
-        };
-        if from.eq_ignore_ascii_case(&to) {
-            return self.failed(32);
-        }
-        match self.lookup(&from) {
-            Ok((b'd', _)) => return self.failed(5),
-            Ok(_) => {}
-            Err(errno) => return self.finish(Err(errno)),
-        }
-        if only_new && self.lookup(&to).is_ok() {
-            return self.failed(80);
-        }
-        let result = self.request(Request::Store(to.clone(), Vec::new())).and_then(|_| {
-            let mut at = 0u64;
-            loop {
-                let chunk = self.request(Request::ReadAt(from.clone(), at, COPY_CHUNK))?;
-                let length = chunk.len();
-                if length > 0 {
-                    self.request(Request::WriteAt(to.clone(), at, chunk))?;
-                }
-                at += length as u64;
-                if length < COPY_CHUNK {
-                    return Ok(());
-                }
-            }
-        });
-        self.finish(result)
-    }
-
-    /// `GetFileAttributes`: INVALID_FILE_ATTRIBUTES if there is nothing of that name.
-    fn attributes(&mut self, address: u64, wide: bool) -> Result<(u32, u64), i64> {
-        let path = self.named(address, wide)?;
-        let (kind, size) = self.lookup(&path)?;
-        Ok((attributes_of(kind), if kind == b'd' { 0 } else { size }))
+    /// An open file would be written back under its old name at close: it cannot be removed or renamed meanwhile.
+    fn not_in_use(&mut self, path: &str) -> Outcome {
+        if self.writers(path)?.is_empty() { Ok(()) } else { Err(32) }
     }
 
     /// Stores what was written to a file so far, as `FlushFileBuffers` promises.
-    fn flush(&mut self, descriptor: u64) -> Result<(), i64> {
-        let file = self.file(descriptor).ok_or(EBADF)?;
+    pub(super) fn flush(&mut self, descriptor: u64) -> Outcome {
+        let file = self.file(descriptor).ok_or(6u32)?;
         // a file opened by range is on the volume already
         if !file.writing || file.ranged.is_some() {
             return Ok(());
@@ -128,10 +85,149 @@ impl Process {
         self.request(Request::Store(path, data)).map(|_| ())
     }
 
+    /// `DeleteFile` (a file) or `RemoveDirectory` (an empty folder).
+    fn remove_named(&mut self, address: u64, wide: bool, folder: bool) -> Outcome {
+        let path = self.named(address, wide)?;
+        if (self.kind_of(&path)? == b'd') != folder {
+            return Err(if folder { 267 } else { 5 });
+        }
+        self.not_in_use(&path)?;
+        self.request(Request::Remove(path)).map(|_| ())
+    }
+
+    /// Does `make` for a target that may exist: the old one is set aside first, removed when `make` succeeded and put
+    /// back when it did not, so that nothing is lost on the way.
+    fn replacing(&mut self, to: &str, make: impl FnOnce(&mut Process) -> Outcome) -> Outcome {
+        if self.lookup(to).is_err() {
+            return make(self);
+        }
+        self.not_in_use(to)?;
+        let aside = alloc::format!("{to}.~old");
+        if self.lookup(&aside).is_ok() {
+            return Err(183);
+        }
+        self.request(Request::Rename(to.into(), aside.clone()))?;
+        match make(self) {
+            Ok(()) => self.request(Request::Remove(aside)).map(|_| ()),
+            Err(error) => {
+                // a copy that failed half way is in the way of the old file
+                if self.lookup(to).is_ok() {
+                    let _ = self.request(Request::Remove(to.into()));
+                }
+                let _ = self.request(Request::Rename(aside, to.into()));
+                Err(error)
+            }
+        }
+    }
+
+    /// Renames; to another volume a file is copied and then removed, if the caller allows that.
+    fn rename_or_copy(&mut self, from: String, to: String, kind: u8, may_copy: bool) -> Outcome {
+        match self.ask(Request::Rename(from.clone(), to.clone())) {
+            Ok(_) => Ok(()),
+            Err("cannot move between volumes") => {
+                if !may_copy || kind == b'd' {
+                    return Err(17);
+                }
+                self.request(Request::Copy(from.clone(), to))?;
+                self.request(Request::Remove(from)).map(|_| ())
+            }
+            Err(e) => Err(windows_error(Process::errno(e))),
+        }
+    }
+
+    fn move_file(&mut self, from: u64, to: u64, wide: bool, replace: bool, may_copy: bool) -> Outcome {
+        let (from, to) = (self.named(from, wide)?, self.named(to, wide)?);
+        let kind = self.kind_of(&from)?;
+        self.not_in_use(&from)?;
+        match self.same_place(&from, &to)? {
+            SAME => Ok(()),
+            // only the case differs: by way of another name, as the file systems see one and the same file
+            SAME_BUT_CASE => {
+                let between = alloc::format!("{from}.~case");
+                if self.lookup(&between).is_ok() {
+                    return Err(183);
+                }
+                self.request(Request::Rename(from.clone(), between.clone()))?;
+                let result = self.request(Request::Rename(between.clone(), to)).map(|_| ());
+                if result.is_err() {
+                    let _ = self.request(Request::Rename(between, from));
+                }
+                result
+            }
+            _ => {
+                if let Ok((existing, _)) = self.lookup(&to) {
+                    if !replace {
+                        return Err(183);
+                    }
+                    if existing == b'd' || kind == b'd' {
+                        return Err(5);
+                    }
+                }
+                let target = to.clone();
+                self.replacing(&target, |p| p.rename_or_copy(from, to, kind, may_copy))
+            }
+        }
+    }
+
+    fn copy_file(&mut self, from: u64, to: u64, wide: bool, only_new: bool) -> Outcome {
+        let (from, to) = (self.named(from, wide)?, self.named(to, wide)?);
+        if self.same_place(&from, &to)? != 0 {
+            return Err(32);
+        }
+        // what the program has written but not closed is part of the file
+        for descriptor in self.writers(&from)? {
+            self.flush(descriptor)?;
+        }
+        if self.kind_of(&from)? == b'd' {
+            return Err(5);
+        }
+        match self.lookup(&to) {
+            Ok(_) if only_new => return Err(80),
+            Ok((b'd', _)) => return Err(5),
+            _ => {}
+        }
+        let target = to.clone();
+        self.replacing(&target, |p| p.request(Request::Copy(from, to)).map(|_| ()))
+    }
+
+    /// Kind and size for `GetFileAttributes`.
+    fn attributes(&mut self, address: u64, wide: bool) -> Result<(u32, u64), u32> {
+        let path = self.named(address, wide)?;
+        // the root of another drive has no folder above it to be looked up in
+        let root = crate::files::route::split_volume(path.trim_end_matches('/')).is_some_and(|(_, rest)| rest == "/");
+        if root {
+            self.request(Request::List(path))?;
+            return Ok((attributes_of(b'd'), 0));
+        }
+        let (kind, size) = self.lookup(&path).map_err(windows_error)?;
+        Ok((attributes_of(kind), if kind == b'd' { 0 } else { size }))
+    }
+
     /// The text of `GetTempPath`: the installation's folder for temporary files, else the root of the volume.
     fn temp_path(&mut self) -> String {
         let temp = self.variable("temp").map(|t| alloc::format!("{t}\\"));
         temp.unwrap_or_else(|| String::from("C:\\"))
+    }
+
+    /// `GetTempPath(size, buffer)`: the length written without NUL, or with it the length needed.
+    fn get_temp_path(&mut self, size: u64, buffer: u64, wide: bool) -> u64 {
+        let path = self.temp_path();
+        if wide {
+            return self.put_wide(buffer, size, &path);
+        }
+        let needed = path.len() as u64 + 1;
+        if size < needed {
+            return needed;
+        }
+        if !self.accessible(buffer, needed, true) {
+            self.win_error = 87;
+            return 0;
+        }
+        unsafe {
+            core::ptr::copy_nonoverlapping(path.as_ptr(), buffer as *mut u8, path.len());
+            *(buffer as *mut u8).add(path.len()) = 0;
+        }
+        needed - 1
     }
 }
 
@@ -142,22 +238,37 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "CreateDirectoryA" | "CreateDirectoryW" => {
             let result = p.named(a[0], wide).and_then(|path| {
                 if p.lookup(&path).is_ok() {
-                    return Err(EEXIST);
+                    return Err(183);
                 }
                 p.request(Request::Mkdir(path)).map(|_| ())
             });
-            p.finish(result)
+            p.done(result)
         }
-        "DeleteFileA" | "DeleteFileW" => p.remove_named(a[0], wide, false),
-        "RemoveDirectoryA" | "RemoveDirectoryW" => p.remove_named(a[0], wide, true),
-        "MoveFileA" | "MoveFileW" => p.move_file(a[0], a[1], wide, false),
-        // MOVEFILE_REPLACE_EXISTING is 1
-        "MoveFileExA" | "MoveFileExW" => p.move_file(a[0], a[1], wide, a[2] & 1 != 0),
-        "CopyFileA" | "CopyFileW" => p.copy_file(a[0], a[1], wide, a[2] as u32 != 0),
+        "DeleteFileA" | "DeleteFileW" => {
+            let result = p.remove_named(a[0], wide, false);
+            p.done(result)
+        }
+        "RemoveDirectoryA" | "RemoveDirectoryW" => {
+            let result = p.remove_named(a[0], wide, true);
+            p.done(result)
+        }
+        "MoveFileA" | "MoveFileW" => {
+            let result = p.move_file(a[0], a[1], wide, false, true);
+            p.done(result)
+        }
+        // MOVEFILE_REPLACE_EXISTING is 1, MOVEFILE_COPY_ALLOWED is 2
+        "MoveFileExA" | "MoveFileExW" => {
+            let result = p.move_file(a[0], a[1], wide, a[2] & 1 != 0, a[2] & 2 != 0);
+            p.done(result)
+        }
+        "CopyFileA" | "CopyFileW" => {
+            let result = p.copy_file(a[0], a[1], wide, a[2] as u32 != 0);
+            p.done(result)
+        }
         "GetFileAttributesA" | "GetFileAttributesW" => match p.attributes(a[0], wide) {
             Ok((attributes, _)) => Done::Return(attributes as u64),
-            Err(errno) => {
-                p.win_error = windows_error(errno);
+            Err(error) => {
+                p.win_error = error;
                 Done::Return(0xFFFF_FFFF)
             }
         },
@@ -172,7 +283,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 Done::Return(1)
             }
             Ok(_) => p.failed(87),
-            Err(errno) => p.finish(Err(errno)),
+            Err(error) => p.failed(error),
         },
         "GetFileSizeEx" => match p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).map(|f| f.len()) {
             Some(size) => {
@@ -207,6 +318,9 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "SetFileInformationByHandle" => match a[1] as u32 {
             0 => Done::Return(1),
             6 if a[3] as u32 >= 8 => {
+                if !p.accessible(a[2], 8, false) {
+                    return p.failed(998);
+                }
                 let length = p.peek64(a[2]);
                 match p.truncate(fd(a[0]), length) {
                     0 => Done::Return(1),
@@ -222,26 +336,9 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         },
         "FlushFileBuffers" => {
             let result = p.flush(fd(a[0]));
-            p.finish(result)
+            p.done(result)
         }
-        // GetTempPath(size, buffer): the length without NUL, or with it if the buffer is too small
-        "GetTempPathA" | "GetTempPathW" => {
-            let path = p.temp_path();
-            let size = a[0] & 0xFFFF_FFFF;
-            let needed = if wide {
-                p.put_wide(a[1], size, &path)
-            } else {
-                let needed = path.len() as u64 + 1;
-                if size >= needed && p.accessible(a[1], needed, true) {
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(path.as_ptr(), a[1] as *mut u8, path.len());
-                        *(a[1] as *mut u8).add(path.len()) = 0;
-                    }
-                }
-                needed
-            };
-            Done::Return(if size >= needed { needed - 1 } else { needed })
-        }
+        "GetTempPathA" | "GetTempPathW" => Done::Return(p.get_temp_path(a[0] & 0xFFFF_FFFF, a[1], wide)),
         // GetDriveType(root): a fixed disk for the letters this Windows has, else no such folder
         "GetDriveTypeA" | "GetDriveTypeW" => {
             let root = p.text_of(a[0], -1, wide).unwrap_or_default();

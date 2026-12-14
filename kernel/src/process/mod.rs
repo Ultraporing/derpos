@@ -92,6 +92,10 @@ pub enum Request {
     WriteAt(String, u64, Vec<u8>),
     /// Cuts the file or extends it with zeros.
     SetLen(String, u64),
+    /// Whether two paths name the same place (1 byte, `Files::same_place`).
+    Same(String, String),
+    /// Copies a file to a name that is not taken.
+    Copy(String, String),
     /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
     Installation,
 }

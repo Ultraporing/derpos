@@ -35,7 +35,9 @@ impl Process {
                 data[44 + i * 2..46 + i * 2].copy_from_slice(&unit.to_le_bytes());
             }
         } else {
-            let name = &entry.0.as_bytes()[..entry.0.len().min(259)];
+            // cut at a character, not inside one
+            let end = (0..=entry.0.len().min(259)).rev().find(|&i| entry.0.is_char_boundary(i)).unwrap_or(0);
+            let name = &entry.0.as_bytes()[..end];
             data[44..44 + name.len()].copy_from_slice(name);
         }
         unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, length) }
@@ -56,7 +58,9 @@ impl Process {
         };
         entries.retain(|e| e.0 != "." && e.0 != ".." && wildcard::matches(pattern, &e.0));
         // like Windows: below the root, a search for everything also finds the folder itself and the one above
-        if !matches!(folder, "/" | ".") {
+        let root =
+            folder == "." || crate::files::route::split_volume(folder).map_or(folder == "/", |(_, rest)| rest == "/");
+        if !root {
             let dots = [".", ".."].into_iter().filter(|d| wildcard::matches(pattern, d));
             entries.splice(0..0, dots.map(|d| (String::from(d), b'd', 0)));
         }
@@ -91,7 +95,13 @@ impl Process {
             self.win_error = 18;
             return false;
         };
-        find.at += 1;
+        if !self.accessible(data, if wide { 592 } else { 320 }, true) {
+            self.win_error = 87;
+            return false;
+        }
+        if let Some(Some(find)) = self.find_slot(handle) {
+            find.at += 1;
+        }
         self.find_data(data, &entry, wide)
     }
 }

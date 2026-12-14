@@ -19,6 +19,9 @@ pub struct DirEntry {
     pub size: u64,
 }
 
+/// The biggest file a driver without ranged access builds in memory: the sizes come from programs.
+const WHOLE_LIMIT: usize = 1 << 30;
+
 pub trait FileSystem: Send {
     fn name(&self) -> &'static str;
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>>;
@@ -80,6 +83,10 @@ pub trait FileSystem: Send {
     fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
         let mut file = self.read_file(path)?;
         let end = (offset as usize).checked_add(data.len()).ok_or("file too large")?;
+        if end > WHOLE_LIMIT {
+            return Err("file too large");
+        }
+        file.try_reserve_exact(end.saturating_sub(file.len())).map_err(|_| "file too large")?;
         if file.len() < end {
             file.resize(end, 0);
         }
@@ -90,7 +97,9 @@ pub trait FileSystem: Send {
     /// Cuts the file to `len` bytes or extends it with zeros.
     fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
         let mut file = self.read_file(path)?;
-        file.resize(len as usize, 0);
+        let len = usize::try_from(len).ok().filter(|&len| len <= WHOLE_LIMIT).ok_or("file too large")?;
+        file.try_reserve_exact(len.saturating_sub(file.len())).map_err(|_| "file too large")?;
+        file.resize(len, 0);
         self.write_file(path, &file)
     }
 

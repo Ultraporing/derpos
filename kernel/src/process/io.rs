@@ -59,7 +59,9 @@ impl Process {
             }
             return n as i64;
         }
-        let (at, available) = (file.at, file.data.len().saturating_sub(file.at));
+        // the position may lie past the end (seek, or the file was cut): nothing is there
+        let at = file.at.min(file.data.len());
+        let available = file.data.len() - at;
         let length = (length as usize).min(available);
         if !self.accessible(address, length as u64, true) {
             return EFAULT;

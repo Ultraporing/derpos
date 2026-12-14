@@ -19,6 +19,46 @@ pub fn volume_path(id: &str, rest: &str) -> String {
 }
 
 impl Files {
+    /// Whether two paths of a program name the same place: 2 the same spelling, 1 another spelling (case), 0 not.
+    pub fn same_place(&mut self, a: &str, b: &str) -> u8 {
+        let current = self.mounted_volume.as_ref().map(|(m, _)| m.clone());
+        let place = |files: &Files, path: &str| match split_volume(path) {
+            Some((id, rest)) => (Some(String::from(id)), files.absolute(&rest)),
+            None => (current.clone(), files.absolute(path)),
+        };
+        let (a, b) = (place(self, a), place(self, b));
+        let lower = |p: &str| p.chars().flat_map(char::to_lowercase).collect::<String>();
+        match (a.0 == b.0, a.1 == b.1) {
+            (true, true) => 2,
+            (true, false) if lower(&a.1) == lower(&b.1) => 1,
+            _ => 0,
+        }
+    }
+
+    /// Copies a file to a name that is not taken, also from one volume to another.
+    pub fn copy_routed(&mut self, from: &str, to: &str) -> crate::block::Result<()> {
+        match (split_volume(from), split_volume(to)) {
+            (None, None) => self.copy_any(from, to),
+            (Some((a, from)), Some((b, to))) if a == b => {
+                self.on_volume(a, |f| f.copy_any(&from, &to)).unwrap_or(Err("that volume is not mounted"))
+            }
+            (source, target) => {
+                let data = match source {
+                    Some((id, path)) => {
+                        self.on_volume(id, |f| f.read(&path)).unwrap_or(Err("that volume is not mounted"))
+                    }
+                    None => self.read(from),
+                }?;
+                match target {
+                    Some((id, path)) => {
+                        self.on_volume(id, |f| f.write(&path, &data)).unwrap_or(Err("that volume is not mounted"))
+                    }
+                    None => self.write(to, &data),
+                }
+            }
+        }
+    }
+
     /// Runs `f` with volume `id` as the current one, then puts the previous current volume back. `None` if that
     /// volume is not mounted here (or its medium is gone). Nothing is read from or written to a disk by the switch.
     pub fn on_volume<R>(&mut self, id: &str, f: impl FnOnce(&mut Files) -> R) -> Option<R> {
