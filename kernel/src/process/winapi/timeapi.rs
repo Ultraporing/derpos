@@ -49,6 +49,20 @@ fn offset(time: i64) -> i64 {
     local::offset_at(zone, time / PER_SECOND - EPOCH).seconds * PER_SECOND
 }
 
+/// `StandardDate` and `DaylightDate` of a zone, as "the nth Sunday of a month" (5: the last); empty without a rule.
+fn changes_of(zone: &zones::Zone) -> [SystemTime; 2] {
+    let hours = zone.minutes / 60;
+    // (month, week, local hour) of the start of daylight saving time and of its end
+    let (start, end) = match zone.rule {
+        zones::Rule::None => return [[0; 8]; 2],
+        zones::Rule::Eu => ((3, 5, 1 + hours), (10, 5, 2 + hours)),
+        zones::Rule::Us => ((3, 2, 2), (11, 1, 2)),
+        zones::Rule::AuSouth => ((10, 1, 2), (4, 1, 3)),
+        zones::Rule::Nz => ((9, 5, 2), (4, 1, 3)),
+    };
+    [end, start].map(|(month, week, hour): (u16, u16, i32)| [0, month, 0, week, hour.rem_euclid(24) as u16, 0, 0, 0])
+}
+
 impl Process {
     fn read_system_time(&mut self, address: u64) -> Option<SystemTime> {
         self.accessible(address, 16, false).then(|| unsafe { (address as *const SystemTime).read_unaligned() })
@@ -83,6 +97,12 @@ impl Process {
             }
         }
         data[168..172].copy_from_slice(&(if changes { -60i32 } else { 0 }).to_le_bytes());
+        // without the dates the C runtime takes it that there is no daylight saving
+        for (at, date) in [68, 152].into_iter().zip(changes_of(zone)) {
+            for (i, value) in date.into_iter().enumerate() {
+                data[at + i * 2..at + i * 2 + 2].copy_from_slice(&value.to_le_bytes());
+            }
+        }
         // SAFETY: just checked
         unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), out as *mut u8, 172) }
         match (changes, current.dst) {

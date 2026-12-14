@@ -222,9 +222,42 @@ fn locale() {
     }
 }
 
+/// What allocators of real programs rely on.
+fn allocator() {
+    unsafe {
+        let take = |size: usize| VirtualAlloc(std::ptr::null(), size, 0x3000, 4);
+        let (a, b) = (take(0x1000), take(0x10000));
+        println!("aligned: {} {}", a % 0x10000, b % 0x10000);
+        VirtualFree(a, 0, 0x8000);
+        VirtualFree(b, 0, 0x8000);
+        // a buffer taken and given back again and again, more in all than a program may have at once
+        let mut fine = true;
+        for round in 0..700 {
+            let p = take(1 << 20) as *mut u8;
+            fine = !p.is_null() && *p == 0 && *p.add((1 << 20) - 1) == 0;
+            if !fine {
+                println!("churn stopped at {round}");
+                break;
+            }
+            p.write(1);
+            p.add((1 << 20) - 1).write(1);
+            VirtualFree(p as usize, 0, 0x8000);
+        }
+        println!("churn: {fine}");
+        let too_big = take(1 << 45);
+        println!("too big: {too_big} {}", take(1 << 20) != 0);
+        println!("huge global: {} {}", GlobalAlloc(0, usize::MAX), GlobalAlloc(0, usize::MAX - 32));
+        let mut zone: TimeZone = std::mem::zeroed();
+        GetTimeZoneInformation(&mut zone);
+        let dated = zone.daylight_date.month != 0 && zone.standard_date.month != 0;
+        println!("dates: {}", (zone.daylight_bias != 0) == dated);
+    }
+}
+
 pub fn run() {
     memory();
     time();
     locale();
+    allocator();
     println!("memtime: done");
 }

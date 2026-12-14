@@ -17,6 +17,8 @@ const MEM_PRIVATE: u32 = 0x2_0000;
 const MEM_IMAGE: u32 = 0x100_0000;
 /// The most allocations and single pages with rights of their own that are remembered.
 const KEPT: usize = 1 << 16;
+/// Allocations start at multiples of this many pages (64 KiB).
+const GRANULE: usize = 16;
 /// How far `VirtualQuery` looks for the end of a region outside the allocations.
 const SCAN: u64 = 1 << 16;
 
@@ -24,6 +26,7 @@ const SCAN: u64 = 1 << 16;
 struct Region {
     allocation: u32, // the protection it was made with
     pages: Vec<u32>, // the protection asked for, page by page
+    span: usize,     // the pages that are mapped from its start
     released: bool,
 }
 
@@ -71,6 +74,34 @@ impl Process {
         Some(self.winx.memory.others.get(&page).copied().unwrap_or(mapped))
     }
 
+    /// Gives a released allocation that is big enough again, zeroed: a program that takes and frees a buffer all
+    /// the time must not run out. What is left over stays released, at the next 64 KiB.
+    fn reuse(&mut self, count: usize, bits: u64, protect: u32) -> Option<u64> {
+        let fits = self.winx.memory.regions.iter().filter(|(_, r)| r.released && r.span >= count);
+        let base = fits.min_by_key(|(_, r)| r.span).map(|(&base, _)| base)?;
+        for page in 0..count as u64 {
+            let physical = self.translate(base + page * PAGE, false)?;
+            // SAFETY: a mapped page of this process
+            unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
+        }
+        if self.protect(base, count as u64 * PAGE, bits) != 0 {
+            return None;
+        }
+        let region = self.winx.memory.regions.get_mut(&base)?;
+        let used = count.next_multiple_of(GRANULE);
+        let rest = region.span.saturating_sub(used);
+        if rest > 0 {
+            region.span = used;
+        }
+        (region.allocation, region.released) = (protect, false);
+        region.pages = alloc::vec![protect; count];
+        if rest > 0 && self.winx.memory.regions.len() < KEPT {
+            let left = Region { allocation: protect, pages: alloc::vec![protect; rest], span: rest, released: true };
+            self.winx.memory.regions.insert(base + used as u64 * PAGE, left);
+        }
+        Some(base)
+    }
+
     fn virtual_alloc(&mut self, address: u64, size: u64, kind: u64, protect: u64) -> Done {
         let Some(bits) = rights(protect) else { return self.fail_with(87) };
         if size == 0 || size > PAGE_LIMIT as u64 * PAGE || kind & (MEM_COMMIT | MEM_RESERVE) == 0 {
@@ -78,13 +109,18 @@ impl Process {
         }
         let protect = protect as u32 & 0xFF;
         if address == 0 {
+            let count = size.div_ceil(PAGE) as usize;
+            if let Some(base) = self.reuse(count, bits, protect) {
+                return Done::Return(base);
+            }
+            self.next_mapping = self.next_mapping.next_multiple_of(GRANULE as u64 * PAGE);
             let start = self.mmap(0, size, bits, 0x22, u64::MAX, 0);
             if start < 0 {
                 return self.fail_with(8);
             }
             if self.winx.memory.regions.len() < KEPT {
-                let pages = alloc::vec![protect; size.div_ceil(PAGE) as usize];
-                let region = Region { allocation: protect, pages, released: false };
+                let pages = alloc::vec![protect; count];
+                let region = Region { allocation: protect, pages, span: count, released: false };
                 self.winx.memory.regions.insert(start as u64, region);
             }
             return Done::Return(start as u64);
@@ -122,7 +158,8 @@ impl Process {
             // what is committed again afterwards starts as zeros
             let Some((base, i)) = found else { return self.fail_with(487) };
             let pages = self.winx.memory.regions[&base].pages.len();
-            let count = if size == 0 { pages - i } else { (size.div_ceil(PAGE) as usize).min(pages - i) };
+            let asked = (address % PAGE).saturating_add(size).div_ceil(PAGE) as usize;
+            let count = if size == 0 { pages - i } else { asked.min(pages - i) };
             for page in 0..count as u64 {
                 if let Some(physical) = self.translate((address & !(PAGE - 1)) + page * PAGE, false) {
                     // SAFETY: a mapped page of this process
@@ -181,7 +218,10 @@ impl Process {
         }
         let page = address & !(PAGE - 1);
         // allocation base, its protection, size, state, protection, type
+        // outside the window of programs there is nothing: one free region up to it
+        let beyond = !self.user_address(page);
         let (base, allocation, size, state, protect, kind) = match self.winx.memory.find(page) {
+            _ if beyond => (0, 0, if page < BASE { BASE - page } else { END - page }, MEM_FREE, 1, 0),
             Some((base, i)) => {
                 let region = &self.winx.memory.regions[&base];
                 let same = region.pages[i..].iter().take_while(|&&p| p == region.pages[i]).count();
@@ -234,17 +274,16 @@ impl Process {
         }
         let (free, total) = crate::mem::stats();
         let (free, total) = (free as u64, (total as u64).max(1));
+        // a program gets no more than PAGE_LIMIT pages: what is promised beyond that would fail
+        let left = (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64 * PAGE).min(free);
         let load = (total - free.min(total)) * 100 / total;
         self.store_dword(out + 4, load as u32);
-        for (i, value) in [total, free, total, free, END, END - BRK, 0].into_iter().enumerate() {
+        for (i, value) in [total, left, total, left, END, left, 0].into_iter().enumerate() {
             self.store_qword(out + 8 + i as u64 * 8, value);
         }
         Done::Return(1)
     }
 }
-
-/// What of the address space counts as used by every program.
-const BRK: u64 = 0x10000;
 
 pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done {
     match name {

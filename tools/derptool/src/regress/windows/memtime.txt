@@ -37,4 +37,9 @@ as number: 2 1252
 narrow: 2 .
 unknown: 0 1004
 types: 1 [381, 382, 284, 248, 210, 228]
+aligned: 0 0
+churn: true
+too big: 0 true
+huge global: 0 0
+dates: true
 memtime: done

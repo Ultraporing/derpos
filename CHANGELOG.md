@@ -2,6 +2,7 @@
 
 ## Unreleased
 - Windows programs (#81): `VirtualAlloc`/`VirtualProtect`/`VirtualQuery`/`VirtualFree`, `GlobalAlloc`/`LocalAlloc`, the memory status, `FILETIME` and `SYSTEMTIME` conversions, time zones, `CompareString`, `LCMapString`, `GetLocaleInfo` (invariant and English) and `GetStringType`; checked against the same program on Windows. `VirtualAlloc` with an address commits inside its reservation now instead of returning other memory.
+- Fixed: a huge allocation size from a Windows program, or `mprotect` at the top of the address space from a Linux program, crashed the kernel. A mapping that cannot fit is refused before it takes pages.
 - Windows programs (#80): events, semaphores, mutexes (named and abandoned ones too), `WaitForSingleObject`/`WaitForMultipleObjects`, `DuplicateHandle`, suspended threads with `ResumeThread`, thread exit codes and priorities; checked against the same program on Windows.
 - Fixed: a program could crash the kernel by having a thread, signal handler or callback start at an address outside its address space (Linux and Windows programs).
 - Windows programs (#79): `FindFirstFile`/`FindNextFile`/`FindClose` with wildcards, folders and files (create, delete, move, copy), attributes and sizes, `SetFilePointerEx`, `SetEndOfFile`, `FlushFileBuffers`, `GetTempPath`, `GetDriveType`, `GetLogicalDrives`; checked line by line against the output of the same program on Windows. `SetFileInformationByHandle` cuts files now instead of only claiming success.

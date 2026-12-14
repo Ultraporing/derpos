@@ -78,6 +78,10 @@ impl Process {
 
     /// Memory for the program's heap: a bump allocator over pages, nothing is reused.
     pub(super) fn heap_alloc(&mut self, size: u64) -> u64 {
+        // the size comes from the program: more than it may ever have must not overflow the arithmetic
+        if size > PAGE_LIMIT as u64 * PAGE {
+            return 0;
+        }
         let need = size.max(1).div_ceil(16) * 16 + 16;
         if self.winx.heap_cur + need > self.winx.heap_end {
             let chunk = need.max(HEAP_CHUNK).div_ceil(PAGE) * PAGE;
