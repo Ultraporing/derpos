@@ -221,3 +221,18 @@ pub fn scroll(lines: isize) {
 pub fn scrollback_lines() -> usize {
     mine(|c| c.back.len())
 }
+
+/// Draws straight onto the screen, past the console's own picture (the boot screen). `job` gets the screen's size and
+/// a function that sets a pixel to `0x00RRGGBB`. Only while the screen is neither turned nor zoomed.
+pub fn overlay(job: impl FnOnce(usize, usize, &mut dyn FnMut(usize, usize, u32))) {
+    let c = CONSOLE.lock();
+    if c.fb.is_null() || c.mode != screen::Mode::PLAIN {
+        return;
+    }
+    let (width, height, stride) = (c.width, c.height, c.stride);
+    job(width, height, &mut |x, y, rgb| {
+        if x < width && y < height {
+            unsafe { c.fb.add(y * stride + x).write_volatile(c.pixel(rgb)) };
+        }
+    });
+}
