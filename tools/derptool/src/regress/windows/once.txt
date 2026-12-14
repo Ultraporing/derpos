@@ -18,4 +18,13 @@ async late: 0 31
 async check: 1 0 80 0
 threads: true
 events: 0 true 0 0
+timer 0: true unset 102 set 1 early 102 fired 0 again 102
+cancelled true 102
+past 1 0
+periodic 1 0 0
+timer 1: true unset 102 set 1 early 102 fired 0 again 0
+cancelled true 102
+past 1 0
+periodic 1 0 0
+slept: true
 once done
