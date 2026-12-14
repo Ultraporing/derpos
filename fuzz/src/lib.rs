@@ -14,7 +14,7 @@ pub mod cpu {
     pub fn xsave_mask() -> u64 {
         0
     }
-    pub fn xsave_size() -> u32 {
+    pub fn xsave_size() -> usize {
         0
     }
     pub fn interrupts_enabled() -> bool {
