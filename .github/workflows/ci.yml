@@ -20,7 +20,12 @@ jobs:
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
-      - uses: actions/checkout@v7
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build derptool (the Rust test tools)
         run: cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Check formatting
@@ -81,7 +86,7 @@ jobs:
             user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi stage/
           cp -r stage-drivers stage/
           find stage -type f
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build
           path: stage
@@ -95,8 +100,13 @@ jobs:
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
           path: ${{ github.workspace }}
@@ -193,7 +203,7 @@ jobs:
           ! grep "tmp_to_remove" listing
           mdir -i "$img@@1048576" ::/Copy_of_the_folder | grep "Datei_äöü_€.txt"
           mtype -i "$img@@1048576" ::/Dokumente_und_Bilder/Datei_äöü_€.txt | grep two
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-programs
           path: winprog
@@ -217,8 +227,13 @@ jobs:
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
           path: ${{ github.workspace }}
@@ -290,7 +305,7 @@ jobs:
           "$DT" ntfs-check after.img 0 "" reused.txt newdir
           ntfsfix --no-action after.img
           qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ntfs-written
           path: ${{ runner.temp }}/ntfs-write/ntfs.vhd
@@ -351,8 +366,13 @@ jobs:
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
           path: ${{ github.workspace }}
@@ -571,8 +591,13 @@ jobs:
     env:
       DT: ${{ github.workspace }}/tools/derptool/target/release/derptool
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
           path: ${{ github.workspace }}
@@ -662,7 +687,12 @@ jobs:
   windows-build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the test programs
         shell: pwsh
         run: |
@@ -694,7 +724,7 @@ jobs:
           if ($r -ne 'dllrt: counter 101 102') { throw "unexpected: $r" }
           if ($t -ne 'threads 12: shared 71994000, joined 71994000, received 71994000') { throw "unexpected: $t" }
           Remove-Item HELLO.TXT
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-programs
           path: out
@@ -704,7 +734,12 @@ jobs:
     needs: ntfs-xfs
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v8
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ntfs-written
       - name: Check the volume with chkdsk
@@ -732,7 +767,12 @@ jobs:
     if: github.ref_name == 'development' || github.ref_name == 'master'
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v7
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Observe macOS behaviour
         run: |
           clang -Wall -Werror -o syscall tools/macref/syscall.c
