@@ -10,6 +10,7 @@ with their own installations, kernels and drivers, as close to native as possibl
 ## Status
 The port from C to Rust is complete; the C kernel is kept under the tag `c-reference`.
 Test with `derptool regress <build dir> <work dir> [image]`.
+`derptool pescan <folder>` lists, without changing anything, what keeps the Windows programs in a folder from running.
 
 | Part | State (tested in QEMU) |
 |---|---|
@@ -50,7 +51,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 - **DOS programs:** `dos` runs console `.COM`/`.EXE` programs in an AMD-V real mode guest (docs/dos.md); next: timer and keyboard interrupts, VGA mode 13h, mouse, protected mode for DOS extenders.
 - **Per-program route:** a Linux system call layer that runs programs from an
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
-  MSVC runtime, threads, DLLs from files, registry hives read only, and windows on the desktop with
+  MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), registry hives read only, and windows on the desktop with
   a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 

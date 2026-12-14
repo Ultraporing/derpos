@@ -23,7 +23,6 @@ pub(super) const WIN_AREA: u64 = BASE + 0x1_0000;
 const SCRATCH: u64 = WIN_AREA + 0x2000;
 const TLS_ARRAY: u64 = WIN_AREA + 0x3000;
 const TLS_BLOCK: u64 = WIN_AREA + 0x4000;
-const TLS_LIMIT: u64 = 0x10_0000;
 const HEAP_CHUNK: u64 = 1 << 20;
 
 /// What a Windows program's process keeps besides the common fields.
@@ -45,6 +44,7 @@ pub(super) struct State {
     keys: Vec<(usize, u32)>, // open registry keys: hive and key cell
     init: Vec<(u64, u64)>,   // DllMain and module of the DLLs loaded with the program, in the order they start
     dll_main: u64,           // the DllMain of the DLL that was just loaded (0: none)
+    folder: String,          // where the program lies, with its separator ("" for the current folder)
     absent: Vec<String>,     // modules that are not files (system DLLs), so that they are asked for once
     tls_data: Vec<u8>,       // what a new thread's thread local storage starts with
     tls_size: u64,
@@ -62,6 +62,7 @@ pub(super) struct Dll {
     exports: Vec<(String, u64)>,
 }
 
+mod apinames;
 mod blit;
 mod coninput;
 mod dll;
@@ -70,6 +71,7 @@ mod gdi;
 mod native;
 pub(super) mod paths;
 mod pe;
+mod pecheck;
 mod registry;
 mod runtime;
 mod system;
@@ -78,7 +80,9 @@ mod threads;
 mod usermem;
 mod window;
 
+use apinames::*;
 use native::*;
+use pecheck::{IMPORT_DLLS, IMPORT_LIMIT, TLS_LIMIT};
 use tables::*;
 
 enum Done {

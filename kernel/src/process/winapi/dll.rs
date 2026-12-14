@@ -1,6 +1,7 @@
 //! Loading DLLs and finding exports.
 
 use super::*;
+use pecheck::DLL_ROOM;
 
 impl Process {
     /// Which DLL an address of a Windows program lies in, as `name+offset`.
@@ -40,6 +41,31 @@ impl Process {
         list
     }
 
+    /// The folder the program was started from: its DLLs are looked for there first, as Windows does.
+    pub(in crate::process) fn set_program_folder(&mut self, program: &str) {
+        self.winx.folder = String::from(program.rfind(['/', '\\']).map_or("", |end| &program[..=end]));
+    }
+
+    /// A DLL's file: a bare name is looked for beside the program, then in the current folder.
+    fn fetch_dll(&mut self, name: &str, fetch: &mut Fetch<'_>) -> Option<Vec<u8>> {
+        let bare = !name.contains(['/', '\\', ':']);
+        let beside = (bare && !self.winx.folder.is_empty()).then(|| alloc::format!("{}{name}", self.winx.folder));
+        for name in beside.iter().map(String::as_str).chain([name]) {
+            let mut path = self.dos_path(name, fetch.is_none());
+            if !path.rsplit('/').next().unwrap_or("").contains('.') {
+                path.push_str(".dll");
+            }
+            let file = match fetch {
+                Some(fetch) => fetch(&path),
+                None => self.ask(Request::Load(path)).ok(),
+            };
+            if file.is_some() {
+                return file;
+            }
+        }
+        None
+    }
+
     /// Loads a DLL from a file (once), or finds it if it is loaded; None for the system's modules and missing files.
     pub(super) fn load_library(&mut self, name: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
         let mut stem = Self::module_stem(name);
@@ -58,15 +84,7 @@ impl Process {
         {
             return None;
         }
-        let mut path = self.dos_path(name, fetch.is_none());
-        if !path.rsplit('/').next().unwrap_or("").contains('.') {
-            path.push_str(".dll");
-        }
-        let file = match fetch {
-            Some(fetch) => fetch(&path),
-            None => self.ask(Request::Load(path)).ok(),
-        };
-        let Some(file) = file else {
+        let Some(file) = self.fetch_dll(name, fetch) else {
             self.winx.absent.push(stem);
             return None;
         };
@@ -74,12 +92,16 @@ impl Process {
         let size = u32::from_le_bytes(file.get(pe + 24 + 56..pe + 24 + 60)?.try_into().ok()?) as u64;
         let base = if self.winx.next_dll == 0 { DLL_AREA } else { self.winx.next_dll };
         let next = base + size.div_ceil(0x1_0000) * 0x1_0000;
-        if next >= STUBS + IMAGE {
+        if next >= DLL_AREA + DLL_ROOM {
             return None;
         }
         self.winx.next_dll = next;
         let loaded_by_program = fetch.is_none();
-        let (entry, _) = self.map_image(&file, base, false, depth + 1, fetch).ok()?;
+        let Ok((entry, _)) = self.map_image(&file, base, false, depth + 1, fetch) else {
+            // once is enough: a refused DLL is not fetched and mapped again for every function
+            self.winx.absent.push(stem);
+            return None;
+        };
         if entry != base {
             if loaded_by_program {
                 self.winx.dll_main = entry;

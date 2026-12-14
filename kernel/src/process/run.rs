@@ -28,6 +28,9 @@ pub(super) fn run_with(
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
+    if let Some(program) = arguments.first() {
+        process.set_program_folder(program);
+    }
     let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
