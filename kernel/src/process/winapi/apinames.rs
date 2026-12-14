@@ -381,4 +381,12 @@ pub(super) const API: &[&str] = &[
     "GetStringTypeW",
     "GetUserDefaultLocaleName",
     "GetSystemDefaultLocaleName",
+    "CreateProcessA",
+    "CreateProcessW",
+    "OpenProcess",
+    "GetExitCodeProcess",
+    "CreatePipe",
+    "PeekNamedPipe",
+    "SetHandleInformation",
+    "GetHandleInformation",
 ];

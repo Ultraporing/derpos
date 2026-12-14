@@ -7,7 +7,7 @@ use super::*;
 use alloc::format;
 
 /// What the shell told: the volume the program runs from, and the installation's letters, system volume and user.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Install {
     volume: String,
     system: Option<String>,
@@ -156,7 +156,7 @@ impl Process {
     }
 }
 
-pub(in crate::process) fn selftest() -> bool {
+pub(super) fn selftest() -> bool {
     let install = Install::parse(
         "volume=d0p2\nname=Windows\nsystem=d0p2\nletter=c d0p2\nletter=D d1p1\nprofile=Anna\nletter=x\n",
     );

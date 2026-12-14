@@ -61,7 +61,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             Done::Return(0)
         }
         // 1: a file on disk, 2: a character device (the console)
-        "GetFileType" => Done::Return(if a[0] <= HANDLE_BASE + 2 { 2 } else { 1 }),
+        "GetFileType" => Done::Return(p.file_type(a[0])),
         "GetOEMCP" | "GetConsoleCP" => Done::Return(65001),
         "IsValidCodePage" => Done::Return(u64::from(a[0] == 65001)),
         // CPINFO: the most bytes of a character, the default character, no lead byte ranges
