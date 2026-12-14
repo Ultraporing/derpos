@@ -18,6 +18,7 @@ fn main() {
             }
         }
         Some("sync") => sync::run(),
+        Some("badthread") => sync::bad_thread(),
         Some("files") => {
             if let Err(e) = files::run(&args[2]) {
                 println!("files: {e}");

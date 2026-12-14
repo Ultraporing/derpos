@@ -360,7 +360,9 @@ fn win_steps() -> Vec<Step> {
         "rm APP/winstd.exe",
         "rm APP",
         "run winstd.exe files T",
-        "run winstd.exe sync"
+        "run winstd.exe sync",
+        "run winstd.exe badthread",
+        "echo alive"
     ]
 }
 
@@ -433,7 +435,13 @@ fn win_checks(r: &mut R, owin: &Outs) {
         duplicate: 1 0\n\
         myself: 1 258 259\n\
         priority: 1 2\n\
-        sync: done";
+        duplicated file: abcd\n\
+        duplicated output: 1\n\
+        event before file: 0\n\
+        nothing: 4294967295 6\n\
+        twice: 4294967295 87\n\
+        sync: done\n\
+        main thread: 0 3";
     r.check(
         "Windows program: events, semaphores, waits and threads behave as on Windows",
         owin[24].contains(windows_sync),
@@ -441,6 +449,12 @@ fn win_checks(r: &mut R, owin: &Outs) {
     if !owin[24].contains(windows_sync) {
         println!("sync: not as on Windows:\n{}", owin[24]);
     }
+    r.check(
+        "Windows program: a thread function that is no address ends the program only",
+        owin[25].contains("starting a thread nowhere")
+            && !owin[25].contains("still here")
+            && owin[26].contains("alive"),
+    );
     r.check(
         "Windows program: DLLs are found beside the program first",
         owin[18].contains("dll: add 42, counter 101 102") && owin[19].contains("dllimport: add 42"),

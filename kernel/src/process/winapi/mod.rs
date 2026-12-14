@@ -81,6 +81,7 @@ mod runtime;
 mod sync;
 mod system;
 mod tables;
+mod threadobj;
 mod threads;
 mod usermem;
 mod wildcard;
@@ -192,13 +193,15 @@ fn system_color(index: u32) -> u32 {
 /// The time in ticks at which a wait of `milliseconds` ends; None for INFINITE.
 fn deadline_in(milliseconds: u64) -> Option<u64> {
     let ms = milliseconds & 0xFFFF_FFFF;
-    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + ms.min(1 << 30) * cpu::TIMER_HZ / 1000)
+    // rounded up: a wait shorter than a tick must not turn into none
+    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + (ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000))
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 12] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 13] = [
     runtime::call,
     sync::call,
+    threadobj::call,
     files::call,
     fileops::call,
     find::call,

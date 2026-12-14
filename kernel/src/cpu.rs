@@ -260,6 +260,19 @@ impl Deadline {
 static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
 
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
+    let next = handle(pointer);
+    // A program chooses where its threads, handlers and callbacks start. `iretq` to an address that is none would
+    // fault in the kernel: such a program faults in its own mode instead.
+    // SAFETY: the frame that is about to be resumed
+    unsafe {
+        if (*next).cs & 3 == 3 && (*next).rip >> 47 != 0 {
+            (*next).rip = 0;
+        }
+    }
+    next
+}
+
+fn handle(pointer: *mut Frame) -> *mut Frame {
     let frame = unsafe { &*pointer };
     let vector = frame.vector as u32;
     let from_user = frame.cs & 3 == 3;

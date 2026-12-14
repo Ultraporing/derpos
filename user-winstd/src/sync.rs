@@ -43,6 +43,8 @@ unsafe extern "system" {
     fn Sleep(milliseconds: u32);
     fn GetLastError() -> u32;
     fn SetLastError(error: u32);
+    fn GetStdHandle(which: u32) -> Handle;
+    fn ExitThread(code: u32) -> !;
 }
 
 const INFINITE: u32 = u32::MAX;
@@ -171,9 +173,70 @@ fn thread_control() {
     }
 }
 
+extern "system" fn after_main(main: usize) -> u32 {
+    let waited = wait(main as Handle, INFINITE);
+    println!("main thread: {waited} {}", exit_code(main as Handle));
+    std::process::exit(0)
+}
+
+fn other_handles() {
+    use std::io::Write;
+    use std::os::windows::io::AsRawHandle;
+    unsafe {
+        let mut file = std::fs::File::create("sync.tmp").unwrap();
+        file.write_all(b"ab").unwrap();
+        let mut copy = file.try_clone().unwrap();
+        file.write_all(b"cd").unwrap();
+        drop(file);
+        copy.flush().unwrap();
+        drop(copy);
+        println!("duplicated file: {}", std::fs::read_to_string("sync.tmp").unwrap());
+
+        let process = GetCurrentProcess();
+        let mut output = 0;
+        let ok = DuplicateHandle(process, GetStdHandle(-11i32 as u32), process, &mut output, 0, 0, 2);
+        println!("duplicated output: {ok}");
+
+        let event = CreateEventW(std::ptr::null(), 1, 1, std::ptr::null());
+        let file = std::fs::File::open("sync.tmp").unwrap();
+        let both = [event, file.as_raw_handle() as Handle];
+        println!("event before file: {}", WaitForMultipleObjects(2, both.as_ptr(), 0, 0));
+        SetLastError(0);
+        println!("nothing: {} {}", wait(0, 0), GetLastError());
+        let twice = [event, event];
+        println!("twice: {} {}", WaitForMultipleObjects(2, twice.as_ptr(), 1, 0), GetLastError());
+        drop(file);
+        CloseHandle(event);
+    }
+    std::fs::remove_file("sync.tmp").unwrap();
+}
+
+/// The first thread ends on its own: who waits for it goes on.
+fn leave_main_thread() -> ! {
+    unsafe {
+        let process = GetCurrentProcess();
+        let mut main = 0;
+        DuplicateHandle(process, GetCurrentThread(), process, &mut main, 0, 0, 2);
+        start(after_main, main as usize, 0);
+        ExitThread(3)
+    }
+}
+
+/// A thread function that is no address ends the program, nothing more.
+pub fn bad_thread() {
+    unsafe {
+        let nowhere: extern "system" fn(usize) -> u32 = std::mem::transmute(0x8000_0000_0000usize);
+        println!("starting a thread nowhere");
+        wait(start(nowhere, 0, 0), 2000);
+        println!("still here");
+    }
+}
+
 pub fn run() {
     events();
     semaphores_and_mutexes();
     thread_control();
+    other_handles();
     println!("sync: done");
+    leave_main_thread();
 }
