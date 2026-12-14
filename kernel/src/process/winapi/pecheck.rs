@@ -8,6 +8,11 @@ use alloc::vec::Vec;
 pub const IMAGE_LIMIT: u64 = 1 << 26;
 /// The most thread local storage a program may bring.
 pub const TLS_LIMIT: u64 = 0x10_0000;
+/// The most DLLs one image may import from, and the most functions from all of them.
+pub const IMPORT_DLLS: u64 = 1024;
+pub const IMPORT_LIMIT: u64 = 65536;
+/// The room all DLLs loaded from files share, each rounded up to 64 KiB.
+pub const DLL_ROOM: u64 = 0x500_0000;
 /// The most sections Windows itself accepts.
 const SECTION_LIMIT: u64 = 96;
 
@@ -48,6 +53,10 @@ pub fn number(file: &[u8], at: u64, n: u64) -> Option<u64> {
 pub fn parse(file: &[u8]) -> Result<Header, &'static str> {
     const SHORT: &str = "damaged PE file: the headers are cut off";
     let number = |at: u64, n: u64| number(file, at, n).ok_or(SHORT);
+    // without it the file is taken for a Linux program
+    if bytes(file, 0, 2) != Some(&b"MZ"[..]) {
+        return Err("not a Windows program: no MZ header");
+    }
     let pe = number(0x3C, 4).unwrap_or(u64::MAX);
     // an MZ file without a PE header is a DOS program (DOS extender games too)
     if bytes(file, pe, 4) != Some(&b"PE\0\0"[..]) {

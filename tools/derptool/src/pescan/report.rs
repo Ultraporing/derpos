@@ -13,7 +13,7 @@ const KINDS: [(Kind, &str); 5] = [
     (Kind::Runtime, "C/C++ runtime functions (a natively loaded runtime DLL would cover them)"),
     (Kind::Ordinal, "imports by ordinal (the loader cannot resolve them)"),
     (Kind::System, "functions of other DLLs of Windows"),
-    (Kind::Absent, "DLLs found neither beside the program nor in Windows"),
+    (Kind::Absent, "DLLs or their exports found neither beside the program nor in Windows"),
 ];
 
 /// How often each name occurs, most often first.

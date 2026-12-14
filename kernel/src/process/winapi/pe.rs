@@ -37,23 +37,24 @@ impl Process {
             }
         }
         // base relocations: the image does not lie where it was linked to
+        const RELOCATION: &str = "damaged PE file: the relocation table is broken";
         let delta = image.wrapping_sub(image_base);
         let mut at = 0;
         while relocations != 0 && at + 8 <= relocation_size {
             let (page, block) = (
-                self.read_dword(image + relocations + at)? as u64,
-                self.read_dword(image + relocations + at + 4)? as u64,
+                self.read_dword(image + relocations + at).map_err(|_| RELOCATION)? as u64,
+                self.read_dword(image + relocations + at + 4).map_err(|_| RELOCATION)? as u64,
             );
             if block < 8 || at + block > relocation_size {
-                return Err(BAD);
+                return Err(RELOCATION);
             }
             for j in 0..(block - 8) / 2 {
-                let entry = self.read_word16(image + relocations + at + 8 + j * 2)?;
+                let entry = self.read_word16(image + relocations + at + 8 + j * 2).map_err(|_| RELOCATION)?;
                 match entry >> 12 {
                     0 => {}
                     10 => {
                         let target = image + page + (entry as u64 & 0xFFF);
-                        let value = self.read_qword(target)?.wrapping_add(delta);
+                        let value = self.read_qword(target).map_err(|_| RELOCATION)?.wrapping_add(delta);
                         self.write_qword(target, value)?;
                     }
                     _ => return Err("unsupported relocation in the Windows program"),
@@ -62,30 +63,39 @@ impl Process {
             at += block;
         }
         // imports: every function gets a stub
-        let mut descriptor = imports;
+        const IMPORTS: &str = "damaged PE file: the import table is broken";
+        // a bound against hostile tables: descriptors may all point at one long list
+        let (mut descriptor, mut total) = (imports, 0);
         while imports != 0 {
             let (lookup, name, table) = (
-                self.read_dword(image + descriptor)? as u64,
-                self.read_dword(image + descriptor + 12)?,
-                self.read_dword(image + descriptor + 16)? as u64,
+                self.read_dword(image + descriptor).map_err(|_| IMPORTS)? as u64,
+                self.read_dword(image + descriptor + 12).map_err(|_| IMPORTS)?,
+                self.read_dword(image + descriptor + 16).map_err(|_| IMPORTS)? as u64,
             );
             if name == 0 && table == 0 {
                 break;
             }
-            let dll = self.c_string(image + name as u64)?;
+            if descriptor - imports >= IMPORT_DLLS * 20 {
+                return Err("too many imports");
+            }
+            let dll = self.c_string(image + name as u64).map_err(|_| IMPORTS)?;
             let mut index = 0;
             loop {
                 let thunk = if lookup != 0 { lookup } else { table };
-                let value = self.read_qword(image + thunk + index * 8)?;
+                let value = self.read_qword(image + thunk + index * 8).map_err(|_| IMPORTS)?;
                 if value == 0 {
                     break;
+                }
+                total += 1;
+                if total > IMPORT_LIMIT {
+                    return Err("too many imports");
                 }
                 let function = if value >> 63 != 0 {
                     alloc::format!("ordinal {}", value & 0xFFFF)
                 } else {
                     let mut text = Vec::new();
                     for k in 0..256 {
-                        match self.read_byte(image + (value & 0x7FFF_FFFF) + 2 + k)? {
+                        match self.read_byte(image + (value & 0x7FFF_FFFF) + 2 + k).map_err(|_| IMPORTS)? {
                             0 => break,
                             b => text.push(b),
                         }
@@ -120,14 +130,15 @@ impl Process {
         // the process parameters: the C runtime reads their flags (all zero)
         self.write_qword(WIN_AREA + 0x1000 + 0x20, WIN_AREA + 0x1800)?;
         if tls != 0 {
+            const TLS: &str = "damaged PE file: the thread local storage is broken or bigger than 1 MiB";
             // IMAGE_TLS_DIRECTORY64 (its addresses are relocated already): raw data start and end, index, callbacks, zero fill
             let (start, end, zero) = (
-                self.read_qword(image + tls)?,
-                self.read_qword(image + tls + 8)?,
-                self.read_dword(image + tls + 32)? as u64,
+                self.read_qword(image + tls).map_err(|_| TLS)?,
+                self.read_qword(image + tls + 8).map_err(|_| TLS)?,
+                self.read_dword(image + tls + 32).map_err(|_| TLS)? as u64,
             );
             let length =
-                end.checked_sub(start).and_then(|n| n.checked_add(zero)).filter(|&n| n <= TLS_LIMIT).ok_or(BAD)?;
+                end.checked_sub(start).and_then(|n| n.checked_add(zero)).filter(|&n| n <= TLS_LIMIT).ok_or(TLS)?;
             let mut at = TLS_BLOCK;
             while at < TLS_BLOCK + length {
                 self.map(at, true, false)?;
@@ -135,7 +146,7 @@ impl Process {
             }
             let mut data = alloc::vec![0u8; (end - start) as usize];
             for (i, byte) in data.iter_mut().enumerate() {
-                *byte = self.read_byte(start + i as u64)?;
+                *byte = self.read_byte(start + i as u64).map_err(|_| TLS)?;
             }
             self.copy_in(TLS_BLOCK, &data, true, false)?;
             self.write_qword(TLS_ARRAY, TLS_BLOCK)?;

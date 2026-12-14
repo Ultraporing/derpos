@@ -349,11 +349,24 @@ fn win_steps() -> Vec<Step> {
         "run winstd.exe dllimport",
         "run winstd.exe dllrt",
         "reg NTUSER.HIV",
-        "run winstd.exe reg \"Sub One\" \"\""
+        "run winstd.exe reg \"Sub One\" \"\"",
+        // the program and its DLL in a folder that is not the current one
+        "mkdir APP",
+        "cp winstd.exe APP/winstd.exe",
+        "mv testdll.dll APP/testdll.dll",
+        "run APP/winstd.exe dll",
+        "run APP/winstd.exe dllimport",
+        "mv APP/testdll.dll testdll.dll",
+        "rm APP/winstd.exe",
+        "rm APP"
     ]
 }
 
 fn win_checks(r: &mut R, owin: &Outs) {
+    r.check(
+        "Windows program: DLLs are found beside the program first",
+        owin[18].contains("dll: add 42, counter 101 102") && owin[19].contains("dllimport: add 42"),
+    );
     r.check(
         "Windows program with Rust std and the MSVC runtime",
         owin[4].contains("sum 55, args [\"A\", \"B\"]")

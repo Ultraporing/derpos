@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("pescan: no such folder: {}", missing.display());
         return 1;
     }
-    let result = scan::scan(&roots, &|name| system32.join(format!("{name}.dll")).is_file());
+    let result = scan::scan(&roots, &|name| !name.contains(':') && system32.join(format!("{name}.dll")).is_file());
     let summary = report::summary(&result);
     print!("{summary}");
     if let Some(out) = out
