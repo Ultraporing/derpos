@@ -213,8 +213,9 @@ Out of scope for now: physical attacks, side channels between processes on one C
    around every user access (or copies through one checked function).
 2. **No address space randomization**: programs and the window base are at fixed addresses (a program can still
    be linked as PIE). Stack canaries and a hardened allocator inside the kernel are missing.
-3. **Fuzzing is shallow**: random byte damage finds shallow bugs; structure-aware mutation per file system and
-   coverage guidance would find more. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
+3. **Fuzzing is shallow**: the certificate parser and the decompressors are fuzzed with coverage guidance (`fuzz/`,
+   weekly in CI). The file systems only get random byte damage (`derptool fuzz`); structure-aware mutation and
+   coverage guidance would find more there. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
 4. **Limits on work done for untrusted input**: recursion depth, directory sizes and allocation sizes taken from
    disk data need one audit pass (`mem::file_limit()` exists for file reads).
 5. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file

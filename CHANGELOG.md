@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fuzzing: the certificate parser and the decompressors run under libFuzzer every week (`fuzz/`).
 - TLS and certificates: RSA keys under 2048 bits are refused (before: under 1024). RSA PKCS#1 signatures of keys whose length is no multiple of 4 bytes are no longer rejected by mistake.
 - Releases and nightly builds carry a provenance statement (`*.intoto.jsonl`): check a file with `gh attestation verify <file> --repo Ultraporing/derpos`.
 - 32-bit programs (#33, part): static i386 Linux programs, also with a C library (musl), run in compatibility mode, on page tables that hold only their own memory: thread local storage, heap, mappings, `writev`. Not yet: 32-bit threads and signals, dynamically linked programs, 32-bit Windows programs. Fixed on the way: a 64-bit program could `mmap` into its own stack.

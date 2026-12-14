@@ -1,0 +1,29 @@
+# Coverage guided fuzzing (cargo-fuzz / libFuzzer) of parsers that take hostile input. The one crate in the project
+# with an outside dependency: it is a test tool, nothing of it goes into the kernel. See fuzz/src/lib.rs.
+[package]
+name = "derpos-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+
+[workspace]
+
+[[bin]]
+name = "x509"
+path = "fuzz_targets/x509.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decompress"
+path = "fuzz_targets/decompress.rs"
+test = false
+doc = false
+bench = false
