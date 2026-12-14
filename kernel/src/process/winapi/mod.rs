@@ -52,6 +52,7 @@ pub(super) struct State {
     install: Option<paths::Install>, // the Windows installation the program belongs to, asked for when first needed
     finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
+    memory: memapi::Regions,
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -72,6 +73,8 @@ mod fileops;
 mod files;
 mod find;
 mod gdi;
+mod locale;
+mod memapi;
 mod native;
 pub(super) mod paths;
 mod pe;
@@ -83,6 +86,7 @@ mod system;
 mod tables;
 mod threadobj;
 mod threads;
+mod timeapi;
 mod usermem;
 mod wildcard;
 mod window;
@@ -198,10 +202,13 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 13] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 16] = [
     runtime::call,
     sync::call,
     threadobj::call,
+    memapi::call,
+    timeapi::call,
+    locale::call,
     files::call,
     fileops::call,
     find::call,

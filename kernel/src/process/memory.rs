@@ -16,6 +16,12 @@ impl Process {
         Ok(page)
     }
 
+    /// How many pages the program may still get.
+    fn page_budget(&self) -> u64 {
+        let free = crate::mem::stats().0 as u64 / PAGE;
+        (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64).min(free)
+    }
+
     /// The page table entry for `address`; `None` if there is no table and
     /// `create` is off.
     fn entry(&mut self, address: u64, create: bool) -> Result<Option<*mut u64>, &'static str> {
@@ -45,7 +51,7 @@ impl Process {
 
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
-    fn user_address(&self, address: u64) -> bool {
+    pub(super) fn user_address(&self, address: u64) -> bool {
         (BASE..END).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
     }
 
@@ -92,6 +98,23 @@ impl Process {
             }
             Ok(*entry & ADDRESS)
         }
+    }
+
+    /// The `PAGE_*` value of Windows for a page as the page table has it, None if nothing is mapped there.
+    pub(super) fn page_protection(&mut self, address: u64) -> Option<u32> {
+        if !self.user_address(address) {
+            return None;
+        }
+        let entry = unsafe { *self.entry(address, false).ok()?? };
+        if entry & (PRESENT | USER) != PRESENT | USER {
+            return None;
+        }
+        Some(match (entry & WRITABLE != 0, entry & NO_EXECUTE == 0) {
+            (true, true) => 0x40,
+            (true, false) => 0x04,
+            (false, true) => 0x20,
+            (false, false) => 0x02,
+        })
     }
 
     /// The physical address of a byte the program may read (and write).
@@ -208,6 +231,10 @@ impl Process {
         if pages == 0 || pages > PAGE_LIMIT as u64 || offset % PAGE != 0 || (fixed && address % PAGE != 0) {
             return EINVAL;
         }
+        // what cannot fit is refused before anything is mapped: pages of a failed mapping would stay taken
+        if !fixed && pages + pages / 512 + 4 > self.page_budget() {
+            return ENOMEM;
+        }
         let content = if anonymous {
             Vec::new()
         } else {
@@ -251,7 +278,8 @@ impl Process {
             return EINVAL;
         }
         let mut page = address;
-        while page < address + length.div_ceil(PAGE) * PAGE {
+        let Some(end) = address.checked_add(length.div_ceil(PAGE) * PAGE) else { return ENOMEM };
+        while page < end {
             if !self.user_address(page) {
                 return ENOMEM;
             }

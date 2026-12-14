@@ -298,7 +298,7 @@ fn bg_steps() -> Vec<Step> {
         Step::U("[2] musl.elf finished", 30.0),
         "ps",
         "kill 99",
-        "echo alive"
+        "echo alive",
     ]
 }
 
@@ -361,8 +361,9 @@ fn win_steps() -> Vec<Step> {
         "rm APP",
         "run winstd.exe files T",
         "run winstd.exe sync",
+        "run winstd.exe memtime",
         "run winstd.exe badthread",
-        "echo alive"
+        "echo alive",
     ]
 }
 
@@ -406,54 +407,26 @@ fn win_checks(r: &mut R, owin: &Outs) {
         println!("files: not as on Windows: {missing:?}\n{}", owin[23]);
     }
     r.check("Windows program: files and folders behave as on Windows", missing.is_empty());
-    // as printed by the same program on Windows
-    let windows_sync = "unset event: 258\n\
-        auto reset: 0 258\n\
-        manual: 0 0\n\
-        after reset: 258\n\
-        still waiting: 258\n\
-        one released: 258\n\
-        running: 259\n\
-        both: 0\n\
-        codes: 81\n\
-        any: 1\n\
-        all, one missing: 258\n\
-        kept: 0\n\
-        semaphore: 0 258\n\
-        release 2: 1 0\n\
-        too many: 0 298\n\
-        taken: 0 0 258\n\
-        named mutex: true 0\n\
-        same name: true 183\n\
-        recursive: 0 0\n\
-        release: 1 1 0\n\
-        abandoned: 128\n\
-        suspended: 0 259 258\n\
-        resume: 1\n\
-        ran: 0 99 7\n\
-        resume an ended thread: 0\n\
-        duplicate: 1 0\n\
-        myself: 1 258 259\n\
-        priority: 1 2\n\
-        duplicated file: abcd\n\
-        duplicated output: 1\n\
-        event before file: 0\n\
-        nothing: 4294967295 6\n\
-        twice: 4294967295 87\n\
-        sync: done\n\
-        main thread: 0 3";
-    r.check(
-        "Windows program: events, semaphores, waits and threads behave as on Windows",
-        owin[24].contains(windows_sync),
-    );
-    if !owin[24].contains(windows_sync) {
-        println!("sync: not as on Windows:\n{}", owin[24]);
+    // the files in windows/ are what the same program printed on Windows
+    let as_on_windows = [
+        (
+            24,
+            include_str!("windows/sync.txt"),
+            "Windows program: events, semaphores, waits and threads behave as on Windows",
+        ),
+        (25, include_str!("windows/memtime.txt"), "Windows program: memory, time and locale behave as on Windows"),
+    ];
+    for (step, expected, check) in as_on_windows {
+        if !owin[step].contains(expected) {
+            println!("not as on Windows:\n{}", owin[step]);
+        }
+        r.check(check, owin[step].contains(expected));
     }
     r.check(
         "Windows program: a thread function that is no address ends the program only",
-        owin[25].contains("starting a thread nowhere")
-            && !owin[25].contains("still here")
-            && owin[26].contains("alive"),
+        owin[26].contains("starting a thread nowhere")
+            && !owin[26].contains("still here")
+            && owin[27].contains("alive"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",

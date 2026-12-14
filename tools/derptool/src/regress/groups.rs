@@ -168,6 +168,7 @@ pub const GROUPS: &[Group] = &[
             "Windows program: files and folders behave as on Windows",
             "Windows program: events, semaphores, waits and threads behave as on Windows",
             "Windows program: a thread function that is no address ends the program only",
+            "Windows program: memory, time and locale behave as on Windows",
             "Ctrl+C stops a running program with exit code 130",
             "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
             "raw mode without ISIG: Ctrl+C is read as byte 3",

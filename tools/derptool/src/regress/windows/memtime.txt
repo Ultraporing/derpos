@@ -1,0 +1,45 @@
+new: 0 0 3000 1000 4 20000
+inside: 1000 0 2000 1000 4 20000
+read only: 1 4
+first: 0 0 1000 1000 4 20000
+second: 1000 0 1000 1000 2 20000
+third: 2000 0 1000 1000 4 20000
+back: 1 2
+whole again: 0 0 3000 1000 4 20000
+nowhere: 0 487
+free: 10000
+code: 1000 1000000 true
+release: 1
+global: true true 0
+global kept: 7 0
+local: 0 0
+status: 1 true
+to system time: 1 2020-12-2 21:1:35.123 day 3
+to file time: 1 132514164951230000
+after: 132514164951230000
+bad file time: 0 87
+no such day: 0 87
+local and back: true
+compare: -1 0 1
+now: true true true
+ticks: true
+compare: 2 1 3
+linguistic: 1 1 1
+counted: 2
+upper: 10 10 HALLO Ä 1
+lower: 10 10 hallo ä 1
+locale e: 2 .
+locale f: 2 ,
+locale 59: 3 iv
+locale 1004: 5 1252
+locale 1f: 11 MM/dd/yyyy
+as number: 2 1252
+narrow: 2 .
+unknown: 0 1004
+types: 1 [381, 382, 284, 248, 210, 228]
+aligned: 0 0
+churn: true
+too big: 0 true
+huge global: 0 0
+dates: true
+memtime: done

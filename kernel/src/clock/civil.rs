@@ -36,13 +36,18 @@ pub fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
     if !(1..=days_in_month(year, month)).contains(&day) {
         return None;
     }
+    Some(days_of(year, month, day))
+}
+
+/// The same for any year, without looking whether the date exists.
+pub fn days_of(year: i64, month: u32, day: u32) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
-    let era = y / 400;
+    let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let m = month as i64;
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i64 - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era.checked_mul(146097)?.checked_add(doe)?.checked_sub(719468)
+    era * 146097 + doe - 719468
 }
 
 /// The date of a day number (days since 1970-01-01; negative days are before 1970).

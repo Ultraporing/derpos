@@ -32,20 +32,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         // VirtualAlloc(address, size, type, protection)
-        "VirtualAlloc" => {
-            let protection = match a[3] as u32 & 0xFF {
-                0x01 => 0,
-                0x02 => 1,
-                0x04 => 3,
-                0x10 => 4,
-                0x20 => 5,
-                0x40 => 7,
-                _ => 3,
-            };
-            let result = p.mmap(0, a[1], protection, 0x22, u64::MAX, 0);
-            Done::Return(if result < 0 { 0 } else { result as u64 })
-        }
-        "VirtualFree" | "HeapFree" | "free" => Done::Return(1),
+        "HeapFree" | "free" => Done::Return(1),
         "GetProcessHeap" => Done::Return(0x1000),
         "HeapAlloc" => Done::Return(p.heap_alloc(a[2])),
         // HeapReAlloc(heap, flags, memory, size)
