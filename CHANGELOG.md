@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Windows programs (#77): a refused program now says which check failed (32-bit, image over 64 MiB, which table is broken) instead of "damaged PE file"; DLLs are looked for beside the program first; the import loop is bounded. New `derptool pescan <folder>` lists, read only, what keeps the programs of a folder from running.
+
 ## Nightly (2026-12-11)
 - A manual workflow `nightly` (`.github/workflows/nightly.yml`) builds the kernel of a branch (default `development`) and replaces the pre-release `nightly` with it: one release, one `BOOTX64.EFI` (unsigned) and its checksum, built on a free runner only when started; then `release.yml` runs on the tag `nightly` and adds the signed Secure Boot stick and the scan, like for a version (`release.yml` accepts the tag `nightly` now).
 - Batch files (`.BAT` of DOS, `.CMD` of Windows): `kernel/src/batch.rs` interprets them (`@`, `REM`, `:label`, `ECHO`, `SET`, `%0`-`%9`, `%*`, `%VAR%`, `SHIFT`, `GOTO`, `CALL file` and `CALL :label`, `IF [NOT] ERRORLEVEL/EXIST/==`, `FOR %%v IN (...) DO`, `PAUSE`, `CLS`, `CD`, `EXIT [/B]`, `LH`; `>nul` is dropped, other redirection and pipes are reported); `shellcmd/batchrun.rs` runs the programs it names by kind: `.COM` and DOS `.EXE` in the DOS machine, Windows and DerpOS programs like `run`; the exit code is the ERRORLEVEL. `dos file.bat`, `run file.bat`, and Run in the explorer start one. Hostile files are bounded (steps, line length, variables, call depth). `selftest` 87 tests; two checks in the `dos` group. Not yet: `&`, `&&`, `||`, parentheses blocks, `SET /A`, `%~` modifiers, `SETLOCAL`. Reference: Wikibooks "Windows Batch Scripting".
