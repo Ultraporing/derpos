@@ -128,7 +128,9 @@ pub(super) struct User {
     pub root: u64,        // page tables
     pub compat_root: u64, // a 32 bit program's own view of them (0: a 64 bit program)
     pub fs_base: u64,
-    pub gs_base: u64, // a Windows program's TEB
+    pub gs_base: u64,        // a Windows program's TEB
+    pub tls: u64,            // a 32 bit program's segment (cpu/tls.rs), 0: none
+    pub selectors: [u16; 2], // its FS and GS
     pub process: usize,
     pub done: Arc<AtomicBool>,
     pub tid: u32,

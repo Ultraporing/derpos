@@ -18,6 +18,7 @@ pub use switch::{charge, switch};
 pub use thread::new_stack;
 pub use user::{
     clear_tid, current_process, current_tid, fs_base, gs_base, set_clear_tid, set_fs_base, set_gs_base, set_root,
+    set_tls,
 };
 pub use wait::{cancel_wait, prepare_wait, sleep, sleep_us, wait, wait_us, wake};
 

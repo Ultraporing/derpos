@@ -7,7 +7,7 @@
 //! the thread's kernel stack; the way back is the reverse. The 32 bit code descriptor is present only while a 32 bit
 //! thread runs, the 64 bit one and `syscall` are off then: there is no other way into the kernel from such a program.
 
-use super::{rdmsr, wrmsr};
+use super::{rdmsr, tls, wrmsr};
 use crate::paging::{self, alias};
 use crate::task::MAX_CPUS;
 use alloc::boxed::Box;
@@ -187,6 +187,10 @@ const TSS_INITIAL: Tss =
 #[repr(C, align(4096))]
 struct Stack([u8; 8192]);
 
+/// A table with pages of its own: the 32 bit view then holds nothing that lies beside it.
+#[repr(C, align(4096))]
+struct Alone<T>(T);
+
 /// Where the CPU puts the frame of an interrupt from a 32 bit program, and on top of it what the stubs need:
 /// the kernel's page tables, the thread's kernel stack and the program's page tables.
 #[repr(C, align(4096))]
@@ -208,8 +212,10 @@ struct IdtEntry {
 }
 
 const PRESENT: u64 = 1 << 47; // of a segment descriptor
-// null, kernel code and data, TSS (two slots), user data, 64 bit user code, 32 bit user code (absent)
-const GDT_INITIAL: [u64; 8] = [
+// null, kernel code and data, TSS (two slots), user data, 64 bit user code, 32 bit user code (absent), the slot of a
+// 32 bit thread's storage (tls.rs)
+type Gdt = [u64; 9];
+const GDT_INITIAL: Gdt = [
     0,
     0x00AF9A000000FFFF,
     0x00CF92000000FFFF,
@@ -218,10 +224,11 @@ const GDT_INITIAL: [u64; 8] = [
     0x00CFF2000000FFFF,
     0x00AFFA000000FFFF,
     0x00CFFA000000FFFF & !PRESENT,
+    0,
 ];
 
-static mut GDT: [u64; 8] = GDT_INITIAL;
-static mut TSS: Tss = TSS_INITIAL;
+static mut GDT: Alone<Gdt> = Alone(GDT_INITIAL);
+static mut TSS: Alone<Tss> = Alone(TSS_INITIAL);
 static mut FAULT_STACK: Stack = Stack([0; 8192]);
 static mut IDT: [IdtEntry; 256] =
     [IdtEntry { offset_low: 0, selector: 0, ist: 0, flags: 0, offset_mid: 0, offset_high: 0, zero: 0 }; 256];
@@ -237,7 +244,7 @@ struct CpuEntry {
 static ENTRIES: [CpuEntry; MAX_CPUS] =
     [const { CpuEntry { kernel: AtomicU64::new(0), user: AtomicU64::new(0), entry_top: AtomicU64::new(0) } }; MAX_CPUS];
 static TSS_OF: [AtomicPtr<Tss>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
-static GDT_OF: [AtomicPtr<[u64; 8]>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
+static GDT_OF: [AtomicPtr<Gdt>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
 static SLOTS_OF: [AtomicPtr<u64>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
 static COMPAT: [AtomicBool; MAX_CPUS] = [const { AtomicBool::new(false) }; MAX_CPUS];
 
@@ -257,13 +264,13 @@ fn syscall_init(cpu: usize) {
 
 /// Fills in the TSS descriptor and loads GDT, segments and task register. `at` is added to the addresses the CPU
 /// keeps (0, or the alias once it exists).
-unsafe fn load_gdt(gdt: *mut [u64; 8], tss: *const Tss, at: fn(u64) -> u64) {
+unsafe fn load_gdt(gdt: *mut Gdt, tss: *const Tss, at: fn(u64) -> u64) {
     let base = at(tss as u64);
     let limit = size_of::<Tss>() as u64 - 1;
     unsafe {
         (*gdt)[3] = limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
         (*gdt)[4] = base >> 32;
-        let gdtr = TablePointer { limit: 63, base: at(gdt as u64) };
+        let gdtr = TablePointer { limit: size_of::<Gdt>() as u16 - 1, base: at(gdt as u64) };
         asm!(
             "lgdt [{gdtr}]",
             "push 0x08",
@@ -315,11 +322,11 @@ fn same(address: u64) -> u64 {
 /// The boot CPU's tables, before the kernel has page tables of its own. Interrupts are off.
 pub(super) unsafe fn load_tables() {
     unsafe {
-        let tss = &raw mut TSS;
+        let (gdt, tss) = (&raw mut GDT.0, &raw mut TSS.0);
         (*tss).ist[0] = (&raw mut FAULT_STACK) as u64 + 8192;
         TSS_OF[0].store(tss, Ordering::Relaxed);
-        GDT_OF[0].store(&raw mut GDT, Ordering::Relaxed);
-        load_gdt(&raw mut GDT, tss, same);
+        GDT_OF[0].store(gdt, Ordering::Relaxed);
+        load_gdt(gdt, tss, same);
         syscall_init(0);
         fill_idt(same);
         load_idt(same);
@@ -336,10 +343,10 @@ fn show(address: u64, length: usize, execute: bool) {
 }
 
 /// Moves a CPU's tables to the alias. The kernel's page tables must be active.
-unsafe fn move_tables(cpu: usize, gdt: *mut [u64; 8], tss: *mut Tss, fault_stack: u64) {
+unsafe fn move_tables(cpu: usize, gdt: *mut Gdt, tss: *mut Tss, fault_stack: u64) {
     let entry = Box::leak(Box::new(EntryStack { space: [0; 4096 - 64], slots: [0; 8] }));
     show(entry as *const EntryStack as u64, size_of::<EntryStack>(), false);
-    show(gdt as u64, 64, false);
+    show(gdt as u64, size_of::<Gdt>(), false);
     show(tss as u64, size_of::<Tss>(), false);
     show(fault_stack, 8192, false);
     SLOTS_OF[cpu].store(entry.slots.as_mut_ptr(), Ordering::Relaxed);
@@ -361,7 +368,7 @@ pub fn move_to_alias() {
     let flags = super::interrupts_enabled();
     super::cli();
     unsafe {
-        move_tables(0, &raw mut GDT, &raw mut TSS, &raw mut FAULT_STACK as u64);
+        move_tables(0, &raw mut GDT.0, &raw mut TSS.0, &raw mut FAULT_STACK as u64);
         fill_idt(alias);
         load_idt(alias);
     }
@@ -372,11 +379,11 @@ pub fn move_to_alias() {
 
 /// Tables of an additional CPU; each has its own TSS, and so its own GDT and fault stack.
 pub(super) fn load_ap_tables(cpu: usize) {
-    let tss = Box::leak(Box::new(TSS_INITIAL));
+    let tss = Box::leak(Box::new(Alone(TSS_INITIAL)));
     let stack = Box::leak(Box::new(Stack([0; 8192])));
-    let gdt = Box::leak(Box::new(GDT_INITIAL));
+    let gdt = Box::leak(Box::new(Alone(GDT_INITIAL)));
     unsafe {
-        move_tables(cpu, gdt, tss, stack as *mut Stack as u64);
+        move_tables(cpu, &mut gdt.0, &mut tss.0, stack as *mut Stack as u64);
         syscall_init(cpu);
         load_idt(alias);
     }
@@ -412,8 +419,23 @@ pub fn set_user_mode(cpu: usize, kernel_stack: u64, compat: Option<(u64, u64)>) 
             } else {
                 (*gdt)[6] |= PRESENT;
                 (*gdt)[7] &= !PRESENT;
+                (*gdt)[8] = 0;
+                tls::load(0, [0, 0]);
                 wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1);
             }
         }
     }
+}
+
+/// The segment of the 32 bit thread on this CPU (0: none).
+pub fn set_tls_slot(cpu: usize, descriptor: u64) {
+    let gdt = GDT_OF[cpu].load(Ordering::Relaxed);
+    // SAFETY: this CPU's table, and no register holds this slot while it changes under the kernel
+    unsafe { (*gdt)[tls::TLS_ENTRY as usize] = descriptor }
+}
+
+/// For the 32 bit thread that enters this CPU: its segment, then FS and GS.
+pub fn load_segments(cpu: usize, descriptor: u64, selectors: [u16; 2]) {
+    set_tls_slot(cpu, descriptor);
+    tls::load(descriptor, selectors);
 }

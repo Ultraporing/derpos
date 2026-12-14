@@ -66,6 +66,70 @@ impl Asm {
         self.put(&[0xCD, 0x80]);
     }
 
+    /// int 0x80 with the number in eax
+    fn call(&mut self, number: u32) {
+        self.mov(0, number);
+        self.put(&[0xCD, 0x80]);
+    }
+
+    /// Leaves through `bad` unless eax is below the end of a 32 bit program's memory.
+    fn in_memory(&mut self) {
+        self.cmp_eax(0xC000_0000);
+        self.jump(&[0x0F, 0x83], "bad"); // jae
+    }
+
+    /// set_thread_area with the descriptor at esp: entry, base esp + 16, limit and flags; `result` is expected.
+    fn thread_area(&mut self, entry: u32, flags: u32, result: i32) {
+        self.put(&[0xC7, 0x04, 0x24]); // mov dword [esp], entry
+        self.put(&entry.to_le_bytes());
+        self.put(&[0x8D, 0x44, 0x24, 0x10]); // lea eax, [esp+16]
+        self.put(&[0x89, 0x44, 0x24, 0x04]); // mov [esp+4], eax
+        self.put(&[0xC7, 0x44, 0x24, 0x08, 0xFF, 0xFF, 0x0F, 0x00]); // the limit: 0xFFFFF pages
+        self.put(&[0xC7, 0x44, 0x24, 0x0C]);
+        self.put(&flags.to_le_bytes());
+        self.put(&[0x89, 0xE3]); // mov ebx, esp
+        self.call(243);
+        self.cmp_eax(result as u32);
+        self.jne("bad");
+    }
+
+    /// brk and mmap2 give writable memory below 3 GiB; writev takes 32 bit vectors.
+    fn memory(&mut self) {
+        self.mov(3, 0);
+        self.call(45); // brk(0)
+        self.put(&[0x89, 0xC6]); // mov esi, eax
+        self.put(&[0x8D, 0x9E, 0x00, 0x30, 0x00, 0x00]); // lea ebx, [esi+0x3000]
+        self.call(45);
+        self.put(&[0x39, 0xD8]); // cmp eax, ebx
+        self.jne("bad");
+        self.in_memory();
+        self.put(&[0xC7, 0x86, 0x00, 0x20, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00]); // mov dword [esi+0x2000], 5
+        for (register, value) in [(3, 0), (1, 0x2000), (2, 3), (6, 0x22), (7, u32::MAX), (5, 0)] {
+            self.mov(register, value);
+        }
+        self.call(192); // mmap2
+        self.in_memory();
+        self.put(&[0xC7, 0x00, 0x05, 0x00, 0x00, 0x00]); // mov dword [eax], 5
+        self.mov(3, 0);
+        self.mov(1, 0x8000_0000); // more than a program may have
+        self.call(192);
+        self.cmp_eax(-22i32 as u32);
+        self.jne("bad");
+        self.write("t_memory", MEMORY.len() as u32);
+        for (label, length) in [("t_vector2", VECTOR[1].len()), ("t_vector1", VECTOR[0].len())] {
+            self.put(&[0x68]); // push length
+            self.put(&(length as u32).to_le_bytes());
+            self.address(&[0x68], label); // push address
+        }
+        self.mov(3, 1);
+        self.put(&[0x89, 0xE1]); // mov ecx, esp
+        self.mov(2, 2);
+        self.call(146); // writev
+        self.cmp_eax((VECTOR[0].len() + VECTOR[1].len()) as u32);
+        self.jne("bad");
+        self.put(&[0x83, 0xC4, 0x10]); // add esp, 16
+    }
+
     /// cmp eax, imm32
     fn cmp_eax(&mut self, value: u32) {
         self.put(&[0x3D]);
@@ -91,6 +155,11 @@ const EFAULT: &str = "kernel pointer refused\n";
 const SLEPT: &str = "registers kept\n";
 const BAD: &str = "NOT OK\n";
 const STILL: &str = "NOT STOPPED\n";
+const MEMORY: &str = "heap and mappings work\n";
+const VECTOR: [&str; 2] = ["vectors ", "written\n"];
+const STORAGE: &str = "thread storage kept\n";
+/// What the program writes through GS.
+const VALUE: u32 = 0x1122_3344;
 
 fn code() -> Vec<u8> {
     let mut a = Asm::default();
@@ -112,6 +181,20 @@ fn code() -> Vec<u8> {
         a.jne("bad");
     }
     a.write("t_efault", EFAULT.len() as u32);
+    a.memory();
+    a.put(&[0x83, 0xEC, 0x20]); // sub esp, 32: the descriptor and, at esp + 16, the thread's own storage
+    a.thread_area(6, 0x51, -22); // a slot of the kernel
+    a.thread_area(u32::MAX, 0x55, -22); // a code segment
+    a.thread_area(u32::MAX, 0xD1, -22); // a 64 bit segment
+    a.thread_area(u32::MAX, 0x51, 0); // data, 32 bit, limit in pages
+    a.put(&[0x83, 0x3C, 0x24, 0x08]); // cmp dword [esp], 8: the entry handed out
+    a.jne("bad");
+    a.put(&[0x66, 0xB8, 0x43, 0x00, 0x8E, 0xE8]); // mov ax, 0x43; mov gs, ax
+    a.put(&[0x65, 0xC7, 0x05, 0, 0, 0, 0]); // mov dword gs:[0], VALUE
+    a.put(&VALUE.to_le_bytes());
+    a.put(&[0x81, 0x7C, 0x24, 0x10]); // cmp dword [esp+16], VALUE
+    a.put(&VALUE.to_le_bytes());
+    a.jne("bad");
     // long enough to be preempted: registers and the stack must survive
     a.mov(6, 0x5A5A_1234); // esi
     a.mov(7, 0x0BAD_CAFE); // edi
@@ -127,6 +210,10 @@ fn code() -> Vec<u8> {
     a.put(&0x0BAD_CAFEu32.to_le_bytes());
     a.jne("bad");
     a.write("t_slept", SLEPT.len() as u32);
+    a.put(&[0x65, 0x81, 0x3D, 0, 0, 0, 0]); // cmp dword gs:[0], VALUE
+    a.put(&VALUE.to_le_bytes());
+    a.jne("bad");
+    a.write("t_storage", STORAGE.len() as u32);
     a.exit(7);
 
     a.label("modes");
@@ -154,9 +241,17 @@ fn code() -> Vec<u8> {
     a.write("t_still", STILL.len() as u32);
     a.exit(2);
 
-    for (label, text) in
-        [("t_hello", HELLO), ("t_efault", EFAULT), ("t_slept", SLEPT), ("t_bad", BAD), ("t_still", STILL)]
-    {
+    for (label, text) in [
+        ("t_hello", HELLO),
+        ("t_efault", EFAULT),
+        ("t_slept", SLEPT),
+        ("t_bad", BAD),
+        ("t_still", STILL),
+        ("t_memory", MEMORY),
+        ("t_storage", STORAGE),
+        ("t_vector1", VECTOR[0]),
+        ("t_vector2", VECTOR[1]),
+    ] {
         a.label(label);
         a.put(text.as_bytes());
     }

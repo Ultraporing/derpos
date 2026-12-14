@@ -488,7 +488,17 @@ fn bits32_steps() -> Vec<Step> {
 
 fn bits32_checks(r: &mut R, o: &Outs) {
     let works = |out: &str| {
-        ["hello from 32 bit", "kernel pointer refused", "registers kept", "exit code 7"].iter().all(|w| out.contains(w))
+        [
+            "hello from 32 bit",
+            "kernel pointer refused",
+            "heap and mappings work",
+            "vectors written",
+            "registers kept",
+            "thread storage kept",
+            "exit code 7",
+        ]
+        .iter()
+        .all(|w| out.contains(w))
     };
     r.check("32 bit program: system calls, preemption, exit code", works(&o[1]));
     let stopped = |out: &str, exception: &str| out.contains(exception) && !out.contains("NOT STOPPED");
