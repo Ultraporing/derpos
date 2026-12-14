@@ -70,6 +70,10 @@ To attach a test disk (FAT32 and an empty Linux partition):
 
 Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk).
 
+To see the real disks of the PC (partitions and installed systems), start `kernel\run-hardware.bat` with "Run as
+administrator"; `run-hardware.bat 0 2` attaches only those disks. Nothing is written to them: QEMU keeps writes in a
+temporary file (`snapshot=on`).
+
 ## Features
 - Boots with Secure Boot enabled once your key is trusted; signing tool included
   (tested in QEMU only), see [docs/secureboot.md](docs/secureboot.md)
