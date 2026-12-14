@@ -8,7 +8,9 @@ pub(super) const REG_BASE: u64 = 0x5000_0000;
 /// Where DLLs are placed: after the program's image, before the import stubs.
 pub(super) const DLL_AREA: u64 = IMAGE + 0x400_0000;
 /// The DllMain functions to call at the start (entry, module; ends with 0), and before it the program's entry.
-pub(super) const DLL_TABLE: u64 = WIN_AREA + 0x1800;
+pub(super) const DLL_TABLE: u64 = TLS_ARRAY + 0x800; // behind the TLS array; 0x1800 holds the process parameters
+/// The most entries of the table (the page's second half, with the end mark).
+pub(super) const DLL_CALLS: usize = 127;
 
 /// Win32 functions that wait or that touch only the caller's own data: they run without the process lock,
 /// so that a thread that waits does not hold up the others.

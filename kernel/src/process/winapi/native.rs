@@ -152,12 +152,6 @@ core::arch::global_asm!(
     "4:",
     "mov rax, rcx",
     "ret",
-    // where DllMain returns to: rax = the module (kept on the stack), then back to the caller of LoadLibrary
-    ".global win_dllret",
-    "win_dllret:",
-    "mov rax, [rsp+0x20]",
-    "add rsp, 0x28",
-    "ret",
     ".global win_native_end",
     "win_native_end:",
 );
@@ -171,7 +165,6 @@ unsafe extern "C" {
     static win_strlen: u8;
     static win_strcmp: u8;
     static win_memchr: u8;
-    static win_dllret: u8;
     static win_native_end: u8;
 }
 
@@ -186,7 +179,6 @@ pub(super) fn native_code(name: &str) -> &'static [u8] {
         &raw const win_strlen,
         &raw const win_strcmp,
         &raw const win_memchr,
-        &raw const win_dllret,
         &raw const win_native_end,
     ];
     let n = NATIVE_NAMES.iter().position(|x| *x == name).unwrap_or(0);

@@ -9,7 +9,7 @@ impl Process {
     pub(super) fn call_chain(&mut self, rsp: u64, calls: &[(u64, [u64; 4])], result: Option<u64>) -> Done {
         let Some(first) = calls.first() else { return Done::Return(result.unwrap_or(0)) };
         let size = (0x48 + 40 * calls.len() as u64).div_ceil(16) * 16;
-        let at = rsp - size;
+        let Some(at) = rsp.checked_sub(size) else { return Done::Return(0) };
         let Ok(stub) = self.stub_for("$chain_next") else { return Done::Return(0) };
         let mut data = alloc::vec![0u8; size as usize];
         data[0..8].copy_from_slice(&stub.to_le_bytes());
@@ -75,7 +75,8 @@ impl Process {
         let stack_size =
             if stack_size == 0 { 1 << 20 } else { stack_size.clamp(1 << 16, 64 << 20) }.div_ceil(PAGE) * PAGE;
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
-        let block_size = 0x2000 + self.winx.tls_size.div_ceil(PAGE) * PAGE;
+        // the thread environment block and the array of its thread local storage
+        let block_size = 0x2000;
         let block = self.mmap(0, block_size, 3, 0x22, u64::MAX, 0);
         let suspended = flags & 4 != 0;
         let done = self.new_thread_object(function, suspended);
@@ -88,7 +89,6 @@ impl Process {
             Ok(a) => a,
             Err(_) => return fail(self, 8),
         };
-        let data = core::mem::take(&mut self.winx.tls_data);
         let ok = (|| -> Result<(), &'static str> {
             self.write_qword(block + 0x08, top)?;
             self.write_qword(block + 0x10, stack)?;
@@ -96,11 +96,9 @@ impl Process {
             self.write_qword(block + 0x40, self.id as u64)?;
             self.write_qword(block + 0x58, block + 0x1000)?;
             self.write_qword(block + 0x60, WIN_AREA + 0x1000)?;
-            self.write_qword(block + 0x1000, block + 0x2000)?;
-            self.copy_in(block + 0x2000, &data, true, false)?;
+            self.tls_thread(block + 0x1000)?;
             self.write_qword(top - 0x28, return_stub)
         })();
-        self.winx.tls_data = data;
         if ok.is_err() {
             return fail(self, 8);
         }
