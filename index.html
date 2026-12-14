@@ -39,10 +39,13 @@
   .bar span:last-child { display: flex; gap: 0.2rem; }
   .bar i { display: grid; place-items: center; width: 1.3rem; height: 1.3rem; background: var(--face);
     color: var(--ink); font-style: normal; font-size: 0.8rem; line-height: 1; }
-  .window img { display: block; width: 100%; height: auto; }
-  .window img.rat { display: none; }
-  :root:has(#rat:checked) .window img.rat { display: block; }
-  :root:has(#rat:checked) .window img.classic { display: none; }
+  .window img { width: 100%; height: auto; }
+  .switch.second { margin-left: 0.5rem; }
+  .window img { display: none; }
+  :root:not(:has(#rat:checked)):not(:has(#bare:checked)) .window img.classic.open { display: block; }
+  :root:not(:has(#rat:checked)):has(#bare:checked) .window img.classic.bare { display: block; }
+  :root:has(#rat:checked):not(:has(#bare:checked)) .window img.rat.open { display: block; }
+  :root:has(#rat:checked):has(#bare:checked) .window img.rat.bare { display: block; }
 
   main { padding: 1rem 0 3rem; }
   h2 { font-size: 1.7rem; line-height: 1.25; margin: 3.5rem 0 1rem; }
@@ -71,13 +74,17 @@
       <a class="button" href="https://github.com/Ultraporing/derpos">Source on GitHub</a>
       <a class="button" href="#try">Try it in QEMU</a>
       <label class="switch"><input type="checkbox" id="rat"> Rat theme</label>
+      <label class="switch second"><input type="checkbox" id="bare"> Hide windows</label>
     </div>
     <div class="window">
       <div class="bar"><span>DerpOS desktop</span><span aria-hidden="true"><i>_</i><i>□</i><i>x</i></span></div>
-      <img class="classic" src="img/explorer-os.png" width="1280" height="800"
+      <img class="classic open" src="img/explorer-os.png" width="1280" height="800"
         alt="DerpOS desktop with a terminal and the file explorer, which lists a detected Windows installation">
-      <img class="rat" src="img/start-menu-rat.png" width="1280" height="800"
-        alt="DerpOS desktop in the rat theme, with a drawn rat and a piece of cheese on the wallpaper">
+      <img class="rat open" src="img/rat-windows.png" width="1280" height="800"
+        alt="DerpOS desktop in the rat theme with a terminal and the file explorer over the wallpaper">
+      <img class="classic bare" src="img/desktop-classic.png" width="1280" height="800" alt="DerpOS desktop without windows">
+      <img class="rat bare" src="img/desktop-rat.png" width="1280" height="800"
+        alt="DerpOS desktop in the rat theme without windows: a rat with a bike helmet and its cheese on a kitchen counter">
     </div>
   </div>
 </header>
@@ -110,6 +117,16 @@
     </div>
   </div>
 
+  <h2>The rat</h2>
+  <div class="shots">
+    <figure><img loading="lazy" src="img/boot.png" width="1280" height="800" alt="Boot screen: a rat with a bike helmet and the name DerpOS">
+      <figcaption>The boot screen.</figcaption></figure>
+    <figure><img loading="lazy" src="img/desktop-rat.png" width="1280" height="800" alt="Desktop in the rat theme without windows">
+      <figcaption>The desktop in the rat theme.</figcaption></figure>
+    <figure><a href="img/wallpaper.jpg"><img loading="lazy" src="img/wallpaper.jpg" width="1280" height="800" alt="Wallpaper: the rat with its cheese in a kitchen at night"></a>
+      <figcaption>The wallpaper. Select it for the full picture.</figcaption></figure>
+  </div>
+
   <h2>A look around</h2>
   <div class="shots">
     <figure><img loading="lazy" src="img/taskmgr-processes.png" width="1280" height="800" alt="Task manager listing programs">
@@ -126,7 +143,7 @@
   <p>You need <a href="https://www.qemu.org/">QEMU</a> and <a href="https://rustup.rs">rustup</a> on Windows.</p>
   <pre>git clone https://github.com/Ultraporing/derpos
 cd derpos
-rustup target add x86_64-unknown-uefi x86_64-unknown-none
+rustup target add x86_64-unknown-uefi x86_64-unknown-none x86_64-pc-windows-msvc
 kernel\run.bat</pre>
   <p class="warning">DerpOS is experimental. Do not give it write access to disks with data you care about.</p>
 </main>
@@ -135,7 +152,7 @@ kernel\run.bat</pre>
   <div class="wrap">
     DerpOS is free software under the GNU GPL, version 2 or later. Copyright 2026 Tobias Lenz.
     The heading is drawn with <a href="https://unifoundry.com/unifont/">GNU Unifont</a>, the font of DerpOS itself
-    (<a href="unifont-LICENSE.txt">licence</a>). This page was written by Claude (AI) for the project. It loads nothing
+    (<a href="unifont-LICENSE.txt">licence</a>). This page was written by Claude (AI) for the project, which also made the rat pictures with the image model FLUX.2 klein. It loads nothing
     from other servers and sets no cookies.
   </div>
 </footer>
