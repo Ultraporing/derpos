@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Fixed: on a processor with the SHA instructions, HTTPS (and other hashing of large data) stopped the kernel with a protection fault.
+- `run.bat` and `run-hardware.bat` give DerpOS a current processor (`-cpu max`), so it has hardware random numbers, AVX, AES and SHA in QEMU.
 - Volume names: NTFS and exFAT volumes show their label (they showed only their number, `d0p2`).
 - Windows programs (#34): the real C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) run; a runtime that does not lie beside the program is taken read-only from `\Windows\System32` of the installed Windows the program belongs to. No Microsoft file ships with DerpOS. About 30 more Windows functions, among them `RtlPcToFileHeader`, `GetVersionEx` and `HeapCreate`.
 - Windows programs (#91): DLLs get their own implicit thread local storage (`__declspec(thread)`) and TLS callbacks, also in threads that existed before the DLL was loaded; up to 16 MiB for all modules together. Before, a DLL read the program's storage or nothing and crashed. `GetModuleHandleEx` (by name or by an address) and `DisableThreadLibraryCalls`; checked against the same program on Windows. A DLL loaded by `LoadLibrary` whose dependencies are loaded with it now runs their `DllMain` too.
