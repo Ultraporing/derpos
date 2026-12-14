@@ -9,6 +9,7 @@ extern crate alloc;
 mod acpi;
 mod ahci;
 mod arith;
+mod art;
 mod autostart;
 mod batch;
 mod bench;
@@ -70,6 +71,7 @@ mod shell;
 mod shellcmd;
 mod sleepcheck;
 mod smp;
+mod splash;
 mod sync;
 mod task;
 mod testlog;
@@ -192,6 +194,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
 extern "win64" fn run(boot: &'static Boot) -> ! {
     mem::reclaim_boot_services(boot.map, boot.descriptor_size);
     console::enable_shadow();
+    let boot_screen = splash::show();
     task::init();
     cpu::sti();
     smp::init(boot.low_page);
@@ -203,6 +206,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     input::init();
     display::init();
 
+    splash::done(boot_screen);
     console::set_color(console::WHITE, console::BLUE);
     println!(" DerpOS 0.18 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);

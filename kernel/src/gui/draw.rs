@@ -71,6 +71,14 @@ impl Canvas {
         }
     }
 
+    /// The pixel at (x, y) of the picture being drawn (0 outside it).
+    pub fn get(&self, x: i32, y: i32) -> u32 {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return 0;
+        }
+        self.back.get((y * self.width + x) as usize).copied().unwrap_or(0)
+    }
+
     pub fn fill(&mut self, r: Rect, color: u32) {
         let (x0, x1) = (r.x.max(0), (r.x + r.w).min(self.width));
         if x0 >= x1 {
