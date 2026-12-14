@@ -11,10 +11,12 @@
 //! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
 //! program's private page tables map its pages there in place of the identity map.
 
+mod elf32;
 mod evdev;
 mod events;
 mod family;
 mod files;
+mod i386;
 mod io;
 mod jobs;
 mod loader;
@@ -32,6 +34,7 @@ pub fn winapi_selftest() -> bool {
     winapi::selftest()
 }
 
+pub use i386::syscall32;
 pub use jobs::{
     answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,
     job_info, job_list, kill_job, next_background_request, start_background, start_interactive, take_finished,
@@ -202,8 +205,9 @@ const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,       // the first GiB of its page tables is private (see mem::LOW_START)
-    pages: Vec<u64>, // everything allocated for it
+    low: bool,        // the first GiB of its page tables is private (see mem::LOW_START)
+    compat_root: u64, // a 32 bit program: its own view of its memory (elf32.rs), else 0
+    pages: Vec<u64>,  // everything allocated for it
     next_mapping: u64,
     brk: u64,
     gs_base: u64,           // a Windows program's TEB
@@ -318,6 +322,7 @@ impl Process {
         let mut p = Box::new(Process {
             root: 0,
             low: false,
+            compat_root: 0,
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,

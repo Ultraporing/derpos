@@ -15,6 +15,9 @@ impl Process {
         if file.starts_with(b"MZ") {
             return self.load_pe(file, &mut Some(fetch));
         }
+        if file.starts_with(b"\x7fELF\x01") {
+            return self.load_elf32(file);
+        }
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
             file.get(usize::try_from(at).map_err(|_| BAD)?..usize::try_from(end).map_err(|_| BAD)?).ok_or(BAD)
@@ -191,6 +194,9 @@ impl Process {
 
     /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
     pub(super) fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+        if self.compat_root != 0 {
+            return self.compat_stack(arguments);
+        }
         self.map_stack()?;
         let mut top = STACK_TOP;
         if self.windows {

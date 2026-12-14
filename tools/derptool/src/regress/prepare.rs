@@ -54,6 +54,8 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let winexe = windows("user-win", "hello-win.exe");
     let winstd = root.join("user-winstd").join("target").join("release").join("hello-winstd.exe");
     let testdll = windows("user-windll", "testdll.dll");
+    let i386 = work.join("i386.elf");
+    fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write i386.elf: {e}")));
     let tone = work.join("tone.wav");
     fs::write(&tone, tone_wav()).unwrap_or_else(|e| fatal(&format!("cannot write tone.wav: {e}")));
     let _ = fs::remove_file(udisk);
@@ -67,6 +69,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("DEMO.ELF={}", demo.display()),
             format!("MUSL.ELF={}", musl.display()),
             format!("NOPIE.ELF={}", nopie.display()),
+            format!("I386.ELF={}", i386.display()),
             format!("TONE.WAV={}", tone.display()),
             format!("WIN.EXE={}", winexe.display()),
             format!("WINSTD.EXE={}", winstd.display()),
