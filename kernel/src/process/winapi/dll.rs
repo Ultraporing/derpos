@@ -1,6 +1,9 @@
 //! Loading DLLs and finding exports.
 
 use super::*;
+
+/// `user-shlwapi`, built by build.rs.
+static SHLWAPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shlwapi.dll"));
 use pecheck::DLL_ROOM;
 
 impl Process {
@@ -120,7 +123,9 @@ impl Process {
         {
             return None;
         }
-        let Some(file) = self.fetch_dll(name, fetch) else {
+        // DerpOS's own, whatever lies beside the program
+        let own = (stem == "shlwapi").then(|| SHLWAPI.to_vec());
+        let Some(file) = own.or_else(|| self.fetch_dll(name, fetch)) else {
             self.winx.absent.push(stem);
             return None;
         };

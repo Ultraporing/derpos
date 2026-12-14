@@ -36,7 +36,7 @@ jobs:
       - name: Build the Rust kernel
         working-directory: kernel
         run: |
-          rustup target add x86_64-unknown-uefi
+          rustup target add x86_64-unknown-uefi x86_64-pc-windows-msvc
           cargo build --release
           cargo build --release --features readonly --target-dir target/readonly
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" cargo build --release --features linux-drivers --target-dir target/lx

@@ -21,7 +21,7 @@ jobs:
           ls -l /dev/kvm || echo "no /dev/kvm: the numbers will be from software emulation"
       - name: Build
         run: |
-          (cd kernel && rustup target add x86_64-unknown-uefi && cargo build --release)
+          (cd kernel && rustup target add x86_64-unknown-uefi x86_64-pc-windows-msvc && cargo build --release)
           cargo build --release --manifest-path tools/derptool/Cargo.toml
       - name: Run bench algos in DerpOS
         run: |
