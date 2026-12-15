@@ -1,0 +1,39 @@
+# Coverage guided fuzzing of the certificate parser and the decompressors (fuzz/). Runs weekly and when the fuzzed
+# code changes. A finding fails the job; the log shows the input (base64).
+name: fuzz
+
+on:
+  push:
+    branches: [development, master]
+    paths: ['fuzz/**', 'kernel/src/crypto/**', 'kernel/src/hw/**', '.github/workflows/fuzz.yml']
+  schedule:
+    - cron: '0 3 * * 3' # weekly
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x509, decompress]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+      - name: Fuzz
+        working-directory: kernel # cargo-fuzz wants a cargo project to start from
+        run: |
+          mkdir -p ../fuzz/corpus/${{ matrix.target }} ../fuzz/seeds/${{ matrix.target }}
+          cargo +nightly fuzz run --fuzz-dir ../fuzz ${{ matrix.target }} ../fuzz/corpus/${{ matrix.target }} ../fuzz/seeds/${{ matrix.target }} -- -max_total_time=600 -max_len=16384 -timeout=30

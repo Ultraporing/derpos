@@ -46,3 +46,9 @@ updates:
     target-branch: development
     schedule:
       interval: monthly
+
+  - package-ecosystem: cargo
+    directory: /fuzz
+    target-branch: development
+    schedule:
+      interval: monthly
