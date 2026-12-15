@@ -374,6 +374,8 @@ fn win_steps() -> Vec<Step> {
         "run winstd.exe once",
         "run winstd.exe badthread",
         "echo alive",
+        "run winstd.exe race",
+        "echo alive",
     ]
 }
 
@@ -444,6 +446,10 @@ fn win_checks(r: &mut R, owin: &Outs) {
             && owin[35].contains("alive"),
     );
     r.check(
+        "Windows program: window classes and brushes from four threads",
+        owin[36].contains("race: done, 4 threads") && owin[37].contains("alive"),
+    );
+    r.check(
         "Windows program: DLLs are found beside the program first",
         owin[18].contains("dll: add 42, counter 101 102") && owin[19].contains("dllimport: add 42"),
     );
@@ -484,6 +490,7 @@ fn bits32_steps() -> Vec<Step> {
         "run xlibc.elf",
         "run x86.elf tls",
         "run x86.elf",
+        "run xbad.elf",
         "echo alive"
     ]
 }
@@ -512,5 +519,6 @@ fn bits32_checks(r: &mut R, o: &Outs) {
     r.check("32 bit program with a C library: printf, malloc, errno", libc.iter().all(|w| o[6].contains(w)));
     let taken_back = o[7].contains("stack segment taken back") && o[7].contains("exit code 3");
     r.check("32 bit program: an emptied stack segment and event records", taken_back);
-    r.check("32 bit programs run again afterwards", works(&o[8]) && o[9].contains("alive"));
+    r.check("32 bit programs run again afterwards", works(&o[8]) && o[10].contains("alive"));
+    r.check("an interpreter with damaged headers is refused", o[9].contains("damaged interpreter"));
 }

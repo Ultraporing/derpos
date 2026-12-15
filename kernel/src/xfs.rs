@@ -6,6 +6,7 @@
 //! from the disk is untrusted.
 
 use crate::block::Result;
+use crate::fs::Walk;
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::Volume;
 use alloc::boxed::Box;
@@ -400,11 +401,13 @@ impl Xfs {
 
     fn lookup(&self, path: &str) -> Result<Inode> {
         let mut inode = self.inode(self.root)?;
+        let mut walk = Walk::new(self.root);
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if inode.mode & TYPE_MASK != TYPE_DIR {
                 return Err("not a directory");
             }
             let number = self.entries(&inode)?.into_iter().find(|(name, _)| name == part).ok_or("not found")?.1;
+            walk.enter(number)?;
             inode = self.inode(number)?;
         }
         Ok(inode)

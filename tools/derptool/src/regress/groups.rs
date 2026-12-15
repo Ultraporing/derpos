@@ -142,6 +142,8 @@ pub const GROUPS: &[Group] = &[
             "32 bit program with a C library: printf, malloc, errno",
             "32 bit program: an emptied stack segment and event records",
             "32 bit programs run again afterwards",
+            "an interpreter with damaged headers is refused",
+            "Windows program: window classes and brushes from four threads",
             "memmap shows the reserved range",
             "program seeks",
             "big file (3 MiB) written in pieces, patched, read back by range",
@@ -192,6 +194,17 @@ pub const GROUPS: &[Group] = &[
             "mount explains an unsupported volume",
         ],
         run: g_stick,
+    },
+    Group {
+        name: "hostile-disk",
+        needs: PROGS,
+        heavy: false,
+        weight: 30,
+        checks: &[
+            "hostile disk: a name with a slash is not listed",
+            "hostile disk: removing a folder that is the root again keeps the other files",
+        ],
+        run: super::hostile::g_hostile,
     },
     Group {
         name: "time-script",

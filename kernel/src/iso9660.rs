@@ -2,6 +2,7 @@
 //! without Joliet show their 8.3 names (the ";1" version and a trailing dot are dropped).
 
 use crate::block::Result;
+use crate::fs::Walk;
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::Volume;
 use alloc::boxed::Box;
@@ -119,6 +120,7 @@ impl Iso {
     fn resolve(&self, path: &str) -> Result<Option<Entry>> {
         let mut dir = self.root;
         let mut found = None;
+        let mut walk = Walk::new(dir.0 as u64);
         for part in path.split('/').filter(|p| !p.is_empty()) {
             let entry = self
                 .entries(dir.0, dir.1)?
@@ -126,6 +128,7 @@ impl Iso {
                 .find(|e| e.name.eq_ignore_ascii_case(part))
                 .ok_or("no such file or directory")?;
             if entry.directory {
+                walk.enter(entry.extent as u64)?;
                 dir = (entry.extent, entry.size);
             }
             found = Some(entry);

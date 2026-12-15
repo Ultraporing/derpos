@@ -22,6 +22,26 @@ pub struct DirEntry {
 /// The biggest file a driver without ranged access builds in memory: the sizes come from programs.
 const WHOLE_LIMIT: usize = 1 << 30;
 
+// The folders along a path, by the number the file system has for them.
+
+/// A folder that is met again (or is the root again) means the disk is damaged or built to mislead: removing or copying
+/// the tree below it would leave that tree, so the path is refused.
+pub struct Walk(Vec<u64>);
+
+impl Walk {
+    pub fn new(root: u64) -> Walk {
+        Walk(alloc::vec![root])
+    }
+
+    pub fn enter(&mut self, folder: u64) -> Result<()> {
+        if self.0.len() > 256 || self.0.contains(&folder) {
+            return Err("directory loop on the disk");
+        }
+        self.0.push(folder);
+        Ok(())
+    }
+}
+
 pub trait FileSystem: Send {
     fn name(&self) -> &'static str;
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>>;

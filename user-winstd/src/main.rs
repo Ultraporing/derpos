@@ -6,6 +6,7 @@ mod files;
 mod memtime;
 mod once;
 mod procs;
+mod race;
 mod shlwapi;
 mod sync;
 mod tls;
@@ -23,6 +24,7 @@ fn main() {
                 Err(e) => println!("copy failed: {e}"),
             }
         }
+        Some("race") => race::run(),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),

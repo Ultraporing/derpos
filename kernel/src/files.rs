@@ -176,13 +176,16 @@ impl Files {
     /// `path` must be absolute and normalized.
     pub fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         let first = self.fs()?.list(path);
-        match first {
+        let mut entries = match first {
             Err(e) => match self.resolve(path)? {
                 resolved if resolved != path => self.fs()?.list(&resolved),
                 _ => Err(e),
             },
             ok => ok,
-        }
+        }?;
+        // a name with a slash would be a path: no file system allows it, a made disk can hold it
+        entries.retain(|e| !e.name.is_empty() && !e.name.contains(['/', '\0']));
+        Ok(entries)
     }
 
     /// The entries of a directory, `path` relative to the current one or absolute.
