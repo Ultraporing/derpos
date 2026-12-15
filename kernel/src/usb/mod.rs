@@ -106,6 +106,9 @@ pub fn poll_input() -> u64 {
                 mice.retain(|m| !m.is(index, gone));
             }
             for device in core::mem::take(&mut c.fresh) {
+                // an entry that is new again has no driver of the old device: never two on one entry
+                keyboards.retain(|k| !k.is(index, device));
+                mice.retain(|m| !m.is(index, device));
                 if let Some(k) = keyboard::start(c, index, device) {
                     keyboards.push(k);
                 }
