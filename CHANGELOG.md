@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Security (code review): a DOS program no longer sees or changes the x87, SSE and AVX registers of the thread that runs it; the guest has its own vector state.
 - Security (code review): `mkfs`, `scrub` and `fsck` take the volume exclusively before they touch it: a volume mounted on another console is no longer formatted underneath its owner, and nobody can mount it while they run.
 - Security (code review): receiving on a virtio network card no longer recurses on empty buffers.
 - Security (code review): the login gate stays closed when the account file or the boot volume cannot be read (it opened before); `logout` forgets the keys of unlocked volumes and the session's variables even when writing the volume back fails.
