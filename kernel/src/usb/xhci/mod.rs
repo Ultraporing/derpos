@@ -174,6 +174,9 @@ pub struct Device {
     hub_multi: bool,
     speed: u32,
     pub dead: bool,
+    /// Counts the devices that used this entry: whoever holds the entry's number (a disk) compares it, so a new
+    /// device in a reused entry is not taken for the old one.
+    pub generation: u32,
     /// Unplugged: no longer listed.
     pub gone: bool,
     input: Dma,

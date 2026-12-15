@@ -116,6 +116,7 @@ impl Controller {
             hub_multi: false,
             speed,
             dead: false,
+            generation: self.devices.get(entry).map_or(1, |d| d.generation.wrapping_add(1)),
             gone: false,
             input,
             output,
