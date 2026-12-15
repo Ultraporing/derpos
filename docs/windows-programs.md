@@ -1,0 +1,51 @@
+# Windows programs
+
+DerpOS runs 64-bit Windows programs (PE `.exe`) from a mounted volume. This is its own Win32 layer, written for DerpOS:
+no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far from complete.
+
+## Starting a program
+
+    run [--as <user>] <file> [args]
+
+In the file explorer, double-click it, or right-click and pick "Run as <name>". `--as` gives the program that Windows
+user's folder ([volumes.md](volumes.md)). Ctrl+C stops the program, Ctrl+Alt+Del stops it for sure.
+
+## Where DLLs come from
+
+1. DerpOS's own: the system functions (kernel32 and friends) and `shlwapi.dll`. These are never read from a file.
+2. A file beside the program.
+3. C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) that do not lie beside the
+   program: read only from `\Windows\System32` of the installed Windows the program belongs to.
+4. A file in the current folder.
+
+A DLL is a foreign program like the `.exe`: it runs in the program's own memory with the program's rights.
+
+## What works
+
+- Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance)
+- Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`
+- Threads with thread local storage, also in DLLs; TLS callbacks
+- Events, semaphores, mutexes, waitable timers, `WaitForSingleObject`/`WaitForMultipleObjects`
+- One-time initialization (`InitOnce...`)
+- Time, time zones, a small set of locale functions (invariant and English)
+- Path and string functions of `shlwapi`
+- Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded
+
+## What does not work yet
+
+- 32-bit and 16-bit programs
+- Most programs with windows of their own, and 3D games
+- Thread pools, `SignalObjectAndWait`, completion routines of timers, named pipes, file mappings
+- `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
+
+A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.
+
+## Finding out why a program does not run
+
+`derptool pescan <folder>` reads the programs in a folder on the host PC, changes nothing and runs nothing, and lists
+what would keep them from running (missing functions, DLLs, 32-bit). The report stays on your machine.
+
+## How it is tested
+
+Each feature has a mode in the test program `user-winstd` (`hello-winstd <mode>`). Its output on real Windows is stored
+in `tools/derptool/src/regress/windows/`, and `derptool regress` compares the output under DerpOS with it.

@@ -1,6 +1,7 @@
 //! Directory loading, entry set parsing and path resolution.
 
 use super::*;
+use crate::fs::Walk;
 
 impl ExFat {
     /// Parses the entry set starting at `slot`; None if it is not a sound one.
@@ -94,9 +95,13 @@ impl ExFat {
     /// The directory named by `path`.
     pub(super) fn directory(&mut self, path: &str) -> Result<Dir> {
         let mut dir = self.root_dir()?;
+        let mut walk = Walk::new(dir.clusters.first().map_or(0, |&c| c as u64));
         for part in path.split('/').filter(|p| !p.is_empty()) {
             let e = self.find(&dir, part).ok_or("not found")?;
             dir = self.open_dir(&dir, &e)?;
+            if let Some(&first) = dir.clusters.first() {
+                walk.enter(first as u64)?;
+            }
         }
         Ok(dir)
     }

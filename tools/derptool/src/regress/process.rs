@@ -1,6 +1,12 @@
 //! process
 
+mod bits32;
+mod windows;
+
 use super::*;
+
+use bits32::{bits32_checks, bits32_steps};
+use windows::{win_checks, win_steps};
 
 /// One boot with the demo stick (user.img, the group's own copy) and the default CPU for everything that runs
 /// programs from it. Every part starts with its own `mount`, which also sets read-only or writable again.
@@ -12,6 +18,7 @@ pub fn g_stick(r: &mut R) {
     let main = p.add(process_steps());
     let noavx = p.add(steps!["mount d0p1", "run musl.elf avx"]);
     let nopie = p.add(nopie_steps());
+    let bits32 = p.add(bits32_steps());
     let bg = p.add(bg_steps());
     let win = p.add(win_steps());
     let keys = p.add(input_steps());
@@ -21,6 +28,7 @@ pub fn g_stick(r: &mut R) {
     let all = r.boot(extra, p.steps);
     shell_pipes_checks(r, &all.seg(pipes));
     process_checks(r, &all.seg(main), &all.seg(noavx), &all.seg(nopie));
+    bits32_checks(r, &all.seg(bits32));
     process_bg_checks(r, &all.seg(bg));
     win_checks(r, &all.seg(win));
     input_checks(r, &all.seg(keys));
@@ -298,7 +306,7 @@ fn bg_steps() -> Vec<Step> {
         Step::U("[2] musl.elf finished", 30.0),
         "ps",
         "kill 99",
-        "echo alive"
+        "echo alive",
     ]
 }
 
@@ -330,51 +338,5 @@ fn process_bg_checks(r: &mut R, ob: &Outs) {
     r.check(
         "kill: unknown number refused, shell alive",
         bgall.contains("no such program") && last_nonempty.contains("alive"),
-    );
-}
-
-fn win_steps() -> Vec<Step> {
-    steps![
-        "mount d0p1 -w",
-        "run win.exe one \"two three\"",
-        "cat WINOUT.TXT",
-        "rm WINOUT.TXT",
-        "run winstd.exe a b",
-        "run winstd.exe size HELLO.TXT",
-        "run winstd.exe copy HELLO.TXT W.TXT",
-        "cat W.TXT",
-        "rm W.TXT",
-        "run winstd.exe threads 12",
-        "run winstd.exe dll",
-        "run winstd.exe dllimport",
-        "run winstd.exe dllrt",
-        "reg NTUSER.HIV",
-        "run winstd.exe reg \"Sub One\" \"\""
-    ]
-}
-
-fn win_checks(r: &mut R, owin: &Outs) {
-    r.check(
-        "Windows program with Rust std and the MSVC runtime",
-        owin[4].contains("sum 55, args [\"A\", \"B\"]")
-            && owin[5].contains("HELLO.TXT is 18 bytes")
-            && owin[6].contains("copied 18 bytes")
-            && owin[7].contains("Hello from FAT32!")
-            && owin[9].contains("threads 12: shared 71994000, joined 71994000, received 71994000")
-            && owin[10].contains("dll: add 42, counter 101 102, greeting \"hello from a DLL\", missing null true")
-            && owin[11].contains("dllimport: add 42")
-            && owin[12].contains("dllrt: counter 101 102")
-            && owin[13].contains("Answer = REG_DWORD    42 (0x2a)")
-            && owin[14]
-                .contains("reg: status 0 kind 0 Greeting=\"Hello Registry\" missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]")
-            && owin[14].contains("reg: subkeys [\"Sub One\", \"Sub Two\"]"),
-    );
-    r.check(
-        "Windows program: PE loaded, kernel32 calls, files",
-        owin[1].contains("Hello from a Windows program")
-            && owin[1].contains("command line: win.exe one \"two three\"")
-            && owin[1].contains("HELLO.TXT has 18 bytes: Hello from FAT32!")
-            && owin[1].contains("exit code 7")
-            && owin[2].contains("written by a Windows program"),
     );
 }

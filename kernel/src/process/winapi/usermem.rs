@@ -53,17 +53,9 @@ impl Process {
         needed - 1
     }
 
-    /// A Windows path as DerpOS knows it: slashes, no drive letter.
-    pub(super) fn convert_path(path: &str) -> String {
-        let path = path.replace('\\', "/");
-        let path = path.strip_prefix("//?/").unwrap_or(&path);
-        let path = if path.as_bytes().get(1) == Some(&b':') { &path[2..] } else { path };
-        String::from(path)
-    }
-
     pub(super) fn windows_path(&mut self, address: u64) -> Option<String> {
         let path = self.path(address)?;
-        Some(Self::convert_path(&path))
+        Some(self.dos_path(&path, true))
     }
 
     pub(super) fn store_dword(&mut self, address: u64, value: u32) {
@@ -80,12 +72,16 @@ impl Process {
 
     /// The fifth and later arguments lie on the stack, after the return address and the shadow space.
     pub(super) fn stack_argument(&mut self, rsp: u64, n: u64) -> u64 {
-        let at = rsp + 0x28 + n * 8;
+        let at = rsp.wrapping_add(0x28 + n * 8);
         if self.accessible(at, 8, false) { unsafe { (at as *const u64).read_unaligned() } } else { 0 }
     }
 
     /// Memory for the program's heap: a bump allocator over pages, nothing is reused.
     pub(super) fn heap_alloc(&mut self, size: u64) -> u64 {
+        // the size comes from the program: more than it may ever have must not overflow the arithmetic
+        if size > PAGE_LIMIT as u64 * PAGE {
+            return 0;
+        }
         let need = size.max(1).div_ceil(16) * 16 + 16;
         if self.winx.heap_cur + need > self.winx.heap_end {
             let chunk = need.max(HEAP_CHUNK).div_ceil(PAGE) * PAGE;

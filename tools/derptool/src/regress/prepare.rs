@@ -54,6 +54,12 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let winexe = windows("user-win", "hello-win.exe");
     let winstd = root.join("user-winstd").join("target").join("release").join("hello-winstd.exe");
     let testdll = windows("user-windll", "testdll.dll");
+    let i386 = work.join("x86.elf");
+    fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
+    let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
+    fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));
+    fs::write(&bad_interpreter, crate::badelf::interpreter())
+        .unwrap_or_else(|e| fatal(&format!("cannot write xbadld.so: {e}")));
     let tone = work.join("tone.wav");
     fs::write(&tone, tone_wav()).unwrap_or_else(|e| fatal(&format!("cannot write tone.wav: {e}")));
     let _ = fs::remove_file(udisk);
@@ -67,6 +73,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("DEMO.ELF={}", demo.display()),
             format!("MUSL.ELF={}", musl.display()),
             format!("NOPIE.ELF={}", nopie.display()),
+            format!("X86.ELF={}", i386.display()),
+            format!("XLIBC.ELF={}", root.join("tools").join("fixtures").join("libc32.elf").display()),
+            format!("XBAD.ELF={}", bad.display()),
+            format!("XBADLD.SO={}", bad_interpreter.display()),
             format!("TONE.WAV={}", tone.display()),
             format!("WIN.EXE={}", winexe.display()),
             format!("WINSTD.EXE={}", winstd.display()),
@@ -82,4 +92,5 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         fatal(&format!("mkdisk failed: {}", String::from_utf8_lossy(&out.stderr)));
     }
     make_script_disk(root, tmp, work);
+    super::hostile::make_hostile_disk(tmp, work);
 }

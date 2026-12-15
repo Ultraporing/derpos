@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// `user-shlwapi`, built by build.rs.
+static SHLWAPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shlwapi.dll"));
+/// `user-winbase`: the functions of `USER_NAMES`.
+static DERPBASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase.dll"));
+use pecheck::DLL_ROOM;
+
 impl Process {
     /// Which DLL an address of a Windows program lies in, as `name+offset`.
     pub(in crate::process) fn dll_at(&self, address: u64) -> Option<String> {
@@ -40,6 +46,67 @@ impl Process {
         list
     }
 
+    /// The folder the program was started from: its DLLs are looked for there first, as Windows does.
+    pub(in crate::process) fn set_program_folder(&mut self, program: &str) {
+        self.winx.folder = String::from(program.rfind(['/', '\\']).map_or("", |end| &program[..=end]));
+    }
+
+    /// A DLL's file: a bare name is looked for beside the program, a runtime DLL then in the installed Windows, then in
+    /// the current folder.
+    fn fetch_dll(&mut self, name: &str, fetch: &mut Fetch<'_>) -> Option<Vec<u8>> {
+        let bare = !name.contains(['/', '\\', ':']);
+        let beside = (bare && !self.winx.folder.is_empty()).then(|| alloc::format!("{}{name}", self.winx.folder));
+        let runtime = bare && RUNTIME_DLLS.contains(&Self::module_stem(name).as_str());
+        let installed = runtime.then(|| alloc::format!("/@windows/{name}"));
+        // as Windows searches: the installed runtime before the current folder, unless that is the program's folder
+        let current = [Some(name), installed.as_deref()];
+        let order = match beside.as_deref() {
+            Some(beside) => [Some(beside), current[1], current[0]],
+            None => [current[0], current[1], None],
+        };
+        for name in order.into_iter().flatten() {
+            let mut path = self.dos_path(name, fetch.is_none());
+            if !path.rsplit('/').next().unwrap_or("").contains('.') {
+                path.push_str(".dll");
+            }
+            let file = match fetch {
+                Some(fetch) => fetch(&path),
+                None => self.ask(Request::Load(path)).ok(),
+            };
+            if file.is_some() {
+                return file;
+            }
+        }
+        None
+    }
+
+    /// The module an address lies in: a DLL, or the program.
+    fn module_at(&self, address: u64) -> Option<u64> {
+        let dll = self.winx.dlls.iter().find(|d| (d.base..d.base + d.size).contains(&address)).map(|d| d.base);
+        dll.or_else(|| (IMAGE..DLL_AREA).contains(&address).then_some(IMAGE))
+    }
+
+    /// `GetModuleHandleEx(flags, name or address, &module)`: the module by its name, or the one an address lies in.
+    fn module_handle_ex(&mut self, [flags, what, out, _]: [u64; 4], wide: bool) -> bool {
+        const FROM_ADDRESS: u64 = 4;
+        let module = if what == 0 {
+            Some(IMAGE)
+        } else if flags & FROM_ADDRESS != 0 {
+            self.module_at(what)
+        } else {
+            let name = if wide { self.wide(what, 260) } else { self.path(what) };
+            let stem = name.map(|n| Self::module_stem(&n)).unwrap_or_default();
+            let dll = self.winx.dlls.iter().find(|d| d.stem == stem).map(|d| d.base);
+            // the system's modules are not files: they stand in as the program, as for GetModuleHandle
+            dll.or_else(|| (SYSTEM_DLLS.contains(&stem.as_str()) || stem.starts_with("api-ms-")).then_some(IMAGE))
+        };
+        self.store_qword(out, module.unwrap_or(0));
+        if module.is_none() {
+            self.win_error = 126;
+        }
+        module.is_some()
+    }
+
     /// Loads a DLL from a file (once), or finds it if it is loaded; None for the system's modules and missing files.
     pub(super) fn load_library(&mut self, name: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
         let mut stem = Self::module_stem(name);
@@ -58,37 +125,36 @@ impl Process {
         {
             return None;
         }
-        let mut path = Self::convert_path(name);
-        if !path.rsplit('/').next().unwrap_or("").contains('.') {
-            path.push_str(".dll");
-        }
-        let file = match fetch {
-            Some(fetch) => fetch(&path),
-            None => self.ask(Request::Load(path)).ok(),
+        // DerpOS's own, whatever lies beside the program
+        let own = match stem.as_str() {
+            "shlwapi" => Some(SHLWAPI.to_vec()),
+            "derpbase" => Some(DERPBASE.to_vec()),
+            _ => None,
         };
-        let Some(file) = file else {
+        let Some(file) = own.or_else(|| self.fetch_dll(name, fetch)) else {
             self.winx.absent.push(stem);
             return None;
         };
-        let pe = u32::from_le_bytes(file.get(0x3C..0x40)?.try_into().ok()?) as usize;
-        let size = u32::from_le_bytes(file.get(pe + 24 + 56..pe + 24 + 60)?.try_into().ok()?) as u64;
+        let word = |at: usize| file.get(at..at + 4).and_then(|b| Some(u32::from_le_bytes(b.try_into().ok()?) as usize));
+        let size = word(0x3C).and_then(|pe| word(pe + 24 + 56)).map(|size| size as u64);
         let base = if self.winx.next_dll == 0 { DLL_AREA } else { self.winx.next_dll };
-        let next = base + size.div_ceil(0x1_0000) * 0x1_0000;
-        if next >= STUBS + IMAGE {
+        let next = size.map(|size| base + size.div_ceil(0x1_0000) * 0x1_0000);
+        let (Some(size), Some(next)) = (size, next.filter(|&next| next < DLL_AREA + DLL_ROOM)) else {
+            // refused once is refused: the file is not read again for every import
+            self.winx.absent.push(stem);
             return None;
-        }
+        };
         self.winx.next_dll = next;
-        let loaded_by_program = fetch.is_none();
-        let (entry, _) = self.map_image(&file, base, false, depth + 1, fetch).ok()?;
+        let Ok((entry, _)) = self.map_image(&file, base, false, depth + 1, fetch) else {
+            // once is enough: a refused DLL is not fetched and mapped again for every function
+            self.winx.absent.push(stem);
+            return None;
+        };
         if entry != base {
-            if loaded_by_program {
-                self.winx.dll_main = entry;
-            } else {
-                self.winx.init.push((entry, base));
-            }
+            self.winx.init.push((entry, base));
         }
         let exports = self.exports(base);
-        self.winx.dlls.push(Dll { stem, base, exports });
+        self.winx.dlls.push(Dll { stem, base, size, exports });
         Some(base)
     }
 }
@@ -106,9 +172,14 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(IMAGE)
         }
-        "GetModuleHandleExW" => {
-            p.store_qword(a[2], IMAGE);
-            Done::Return(1)
+        "GetModuleHandleExA" | "GetModuleHandleExW" => Done::Return(p.module_handle_ex(a, name.ends_with('W')) as u64),
+        // DLLs get no thread notifications anyway
+        "DisableThreadLibraryCalls" => Done::Return(1),
+        // RtlPcToFileHeader(pc, &base): a C++ throw finds its module with it, msvcrt.dll already when it starts
+        "RtlPcToFileHeader" => {
+            let base = p.module_at(a[0]).unwrap_or(0);
+            p.store_qword(a[1], base);
+            Done::Return(base)
         }
         "GetModuleFileNameW" => {
             let n = p.put_wide(a[1], a[2], "C:\\program.exe");
@@ -118,23 +189,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "LoadLibraryA" | "LoadLibraryW" | "LoadLibraryExW" => {
             let module = if name == "LoadLibraryA" { p.path(a[0]) } else { p.wide(a[0], 260) };
             let Some(module) = module else { return none };
-            p.winx.dll_main = 0;
             if let Some(base) = p.load_library(&module, 0, &mut None) {
-                // a DLL that was just loaded gets DllMain(module, DLL_PROCESS_ATTACH, 0) before LoadLibrary returns:
-                // the stack gets a frame that ends in a stub which hands the module to the caller
-                let entry = core::mem::take(&mut p.winx.dll_main);
-                if entry != 0 {
-                    if let Ok(stub) = p.stub_for("$dll_return") {
-                        let at = rsp - 0x30;
-                        let mut frame = [0u8; 0x30];
-                        frame[0..8].copy_from_slice(&stub.to_le_bytes());
-                        frame[0x28..0x30].copy_from_slice(&base.to_le_bytes());
-                        if p.copy_in(at, &frame[..0x30], true, false).is_ok() {
-                            return Done::Enter(entry, at, [base, 1, 0, 0]);
-                        }
-                    }
-                }
-                return Done::Return(base);
+                // what was just loaded gets its TLS callbacks and DllMain(module, DLL_PROCESS_ATTACH, 0) before
+                // LoadLibrary returns
+                let calls: Vec<(u64, [u64; 4])> =
+                    core::mem::take(&mut p.winx.init).into_iter().map(|(f, m)| (f, [m, 1, 0, 0])).collect();
+                return p.call_chain(rsp, &calls, Some(base));
             }
             p.winx.modules.push(module);
             Done::Return(0x7FFE_0000 + p.winx.modules.len() as u64 * 0x1_0000)
@@ -156,7 +216,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 };
             }
             // a function that is not implemented is not there: the program falls back or does without
-            if !NATIVE_NAMES.contains(&function.as_str()) && !API.contains(&function.as_str()) {
+            if !NATIVE_NAMES.contains(&function.as_str())
+                && !USER_NAMES.contains(&function.as_str())
+                && !API.contains(&function.as_str())
+            {
                 p.win_error = 127;
                 return none;
             }

@@ -266,6 +266,14 @@ pub fn file_limit() -> u64 {
     ((stats().1 / 4) as u64).clamp(32 << 20, 512 << 20)
 }
 
+/// What programs cannot take: the kernel's own allocations have no way to fail gracefully.
+pub const KERNEL_RESERVE: usize = 32 * 1024 * 1024;
+
+/// The free bytes above the kernel's reserve: what a program may ask for.
+pub fn spare() -> usize {
+    stats().0.saturating_sub(KERNEL_RESERVE)
+}
+
 /// (free bytes, total bytes)
 pub fn stats() -> (usize, usize) {
     let heap = HEAP.lock();

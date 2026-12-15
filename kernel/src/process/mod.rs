@@ -11,10 +11,12 @@
 //! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
 //! program's private page tables map its pages there in place of the identity map.
 
+mod elf32;
 mod evdev;
 mod events;
 mod family;
 mod files;
+mod i386;
 mod io;
 mod jobs;
 mod loader;
@@ -27,6 +29,12 @@ mod threads;
 mod tty;
 mod winapi;
 
+/// The self test of the Windows layer's paths and environment (`selftest`).
+pub fn winapi_selftest() -> bool {
+    winapi::selftest()
+}
+
+pub use i386::syscall32;
 pub use jobs::{
     answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,
     job_info, job_list, kill_job, next_background_request, start_background, start_interactive, take_finished,
@@ -87,6 +95,12 @@ pub enum Request {
     WriteAt(String, u64, Vec<u8>),
     /// Cuts the file or extends it with zeros.
     SetLen(String, u64),
+    /// Whether two paths name the same place (1 byte, `Files::same_place`).
+    Same(String, String),
+    /// Copies a file to a name that is not taken.
+    Copy(String, String),
+    /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
+    Installation,
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
@@ -151,15 +165,34 @@ struct OpenFile {
     device: Option<evdev::Device>, // an event device (evdev.rs)
     path: String,
     data: Vec<u8>,
-    at: usize,
+    at: Arc<AtomicUsize>, // the position: copies of a handle (dup, fork, a child's) share it
     writing: bool,
-    dir: bool,           // `data` is a listing, read with getdents
-    ranged: Option<u64>, // a big file, not held in memory: its size; reads and writes go to the volume
+    dir: bool,                      // `data` is a listing, read with getdents
+    ranged: Option<Arc<AtomicU64>>, // a file not held in memory: its size; reads and writes go to the volume
 }
 
 impl OpenFile {
+    fn at(&self) -> usize {
+        self.at.load(Ordering::Acquire)
+    }
+
+    fn set_at(&self, at: usize) {
+        self.at.store(at, Ordering::Release);
+    }
+
+    /// The size of a file that is on the volume, not in memory.
+    fn size(&self) -> Option<u64> {
+        self.ranged.as_ref().map(|s| s.load(Ordering::Acquire))
+    }
+
+    /// From here on the file is read and written on the volume.
+    fn set_ranged(&mut self, size: u64) {
+        self.ranged = Some(Arc::new(AtomicU64::new(size)));
+        self.data = Vec::new();
+    }
+
     fn len(&self) -> u64 {
-        self.ranged.unwrap_or(self.data.len() as u64)
+        self.size().unwrap_or(self.data.len() as u64)
     }
 }
 
@@ -172,10 +205,13 @@ const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,       // the first GiB of its page tables is private (see mem::LOW_START)
-    pages: Vec<u64>, // everything allocated for it
+    low: bool,        // the first GiB of its page tables is private (see mem::LOW_START)
+    compat_root: u64, // a 32 bit program: its own view of its memory (elf32.rs), else 0
+    pages: Vec<u64>,  // everything allocated for it
     next_mapping: u64,
     brk: u64,
+    brk_limit: u64,         // where the heap has to end
+    map_limit: u64,         // and the mappings the kernel places: below the stack
     gs_base: u64,           // a Windows program's TEB
     windows: bool,          // a Windows program: its system calls are Win32 stubs (winapi.rs)
     win_error: u32,         // GetLastError
@@ -216,6 +252,7 @@ struct Own {
     exit_code: AtomicI32,
     busy: AtomicBool,    // the process is inside a system call: one thread at a time
     exiting: AtomicBool, // the whole process is ending
+    ended: AtomicBool,   // the last thread is gone and the exit code is in place
     live: AtomicU32,     // threads that have not ended
     pending: AtomicU64,  // signals sent, not yet delivered (bit n-1 is signal n)
     blocked: AtomicU64,
@@ -287,9 +324,12 @@ impl Process {
         let mut p = Box::new(Process {
             root: 0,
             low: false,
+            compat_root: 0,
             pages: Vec::new(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
+            brk_limit: BRK_BASE + BRK_LIMIT,
+            map_limit: STACK_TOP - STACK_SIZE - PAGE,
             gs_base: 0,
             windows: false,
             win_error: 0,
@@ -319,6 +359,9 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
+        // its `Own` stays in the table for the exit code
+        self.own.pages.store(0, Ordering::Relaxed);
+        self.own.address.store(0, Ordering::Relaxed);
         for &page in &self.pages {
             unsafe { dealloc(page as *mut u8, page_layout()) }
         }

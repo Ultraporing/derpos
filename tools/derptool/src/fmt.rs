@@ -11,12 +11,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Code directories, relative to the repository root.
-const ROOTS: [&str; 7] = [
+const ROOTS: [&str; 9] = [
     "kernel/src",
     "user/src",
     "user-std/src",
     "user-win/src",
     "user-winstd/src",
+    "user-shlwapi/src",
+    "user-winbase/src",
     "user-windll/src",
     "tools/derptool/src",
 ];

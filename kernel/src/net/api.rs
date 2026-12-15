@@ -11,21 +11,41 @@ pub fn init() {
     }
     let mut cards = Vec::new();
     pci::for_each(|f| {
-        // 82540EM and 82545EM, and virtio network cards
-        if matches!(f.read(0), 0x100E_8086 | 0x100F_8086) || crate::virtio::Net::matches(f) {
+        // Intel 82540EM, 82545EM, 82574L (e1000e) and 82576 (igb), Realtek RTL8139, and virtio network cards
+        let id = f.read(0);
+        if matches!(id, 0x100E_8086 | 0x100F_8086 | 0x10D3_8086 | 0x10C9_8086)
+            || super::rtl8139::Rtl8139::matches(id)
+            || crate::virtio::Net::matches(f)
+        {
             cards.push(f);
         }
     });
     for f in cards {
         let nic = if crate::virtio::Net::matches(f) {
             crate::virtio::Net::start(f).map(Nic::Virtio)
+        } else if super::rtl8139::Rtl8139::matches(f.read(0)) {
+            // BAR 1 is the memory one (BAR 0 holds the same registers as I/O ports)
+            let base = (f.read(0x14) & !0xF) as usize;
+            if f.read(0x14) & 1 != 0 || base == 0 {
+                continue;
+            }
+            f.write(4, f.read(4) & 0xFFFF | 6);
+            super::rtl8139::Rtl8139::start(base).map(Nic::Realtek)
         } else {
             let base = (f.read(0x10) & !0xF) as usize;
             if base == 0 {
                 continue;
             }
             f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
-            E1000::start(base).map(Nic::Intel)
+            let model = match f.read(0) {
+                0x10D3_8086 => "e1000e",
+                0x10C9_8086 => "igb",
+                _ => "e1000",
+            };
+            E1000::start(base, model).map(|nic| {
+                nic.interrupt(f);
+                Nic::Intel(nic)
+            })
         };
         match nic {
             Some(nic) => {
@@ -160,9 +180,9 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
         let server = net.dns;
         (server, net.resolve(server).ok_or("no answer from the network (DNS server not reachable)")?)
     };
-    for attempt in 0..2 {
+    for _ in 0..2 {
         let port = super::udp::source_port();
-        let id = (cpu::ticks() as u16).wrapping_add(attempt);
+        let id = u16::from_le_bytes(crate::rng::bytes::<2>()); // random: a forged answer must guess it
         let mut query = Vec::new();
         query.extend_from_slice(&id.to_be_bytes());
         query.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0]); // ask recursively, one question

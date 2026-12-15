@@ -1,0 +1,100 @@
+//! The system calls of 32 bit programs (`int 0x80`, i386 numbers): each is rewritten to the 64 bit one, a pointer to
+//! where the kernel sees it, and handled by `syscall`. Only calls whose structures look the same on both are passed
+//! on; what is not listed answers ENOSYS, which a C library takes as "use the older call".
+
+use super::*;
+use crate::cpu::UserDesc;
+
+/// The i386 number, the 64 bit one and which of the six arguments are pointers (bit n: argument n).
+const CALLS: &[(u32, u64, u8)] = &[
+    (1, 60, 0),    // exit
+    (3, 0, 2),     // read
+    (4, 1, 2),     // write
+    (5, 2, 1),     // open
+    (6, 3, 0),     // close
+    (10, 87, 1),   // unlink
+    (20, 39, 0),   // getpid
+    (33, 21, 1),   // access
+    (38, 82, 3),   // rename
+    (39, 83, 1),   // mkdir
+    (40, 84, 1),   // rmdir
+    (41, 32, 0),   // dup
+    (42, 22, 1),   // pipe
+    (45, 12, 1),   // brk
+    (54, 16, 4),   // ioctl
+    (63, 33, 0),   // dup2
+    (91, 11, 1),   // munmap
+    (122, 63, 1),  // uname
+    (125, 10, 1),  // mprotect
+    (145, 19, 2),  // readv (32 bit vectors, see `vectored`)
+    (146, 20, 2),  // writev
+    (158, 24, 0),  // sched_yield
+    (183, 79, 1),  // getcwd
+    (192, 9, 1),   // mmap2
+    (199, 102, 0), // getuid32
+    (200, 104, 0), // getgid32
+    (201, 107, 0), // geteuid32
+    (202, 108, 0), // getegid32
+    (219, 28, 1),  // madvise
+    (224, 186, 0), // gettid
+    (252, 231, 0), // exit_group
+    (258, 218, 1), // set_tid_address
+    (355, 318, 1), // getrandom
+    (403, 228, 2), // clock_gettime64
+];
+
+/// Handles `int 0x80` from a 32 bit program. True if the thread has ended. Interrupts are off.
+pub fn syscall32(frame: &mut Frame) -> bool {
+    let saved = frame.saved;
+    // eax; arguments ebx, ecx, edx, esi, edi, ebp. The upper halves of the registers mean nothing.
+    let number = saved[14] as u32;
+    let mut a = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
+    let answer = match number {
+        243 => Some(set_thread_area(a[0])),
+        // accepted: no signals are delivered to 32 bit programs yet (rt_sigaction, rt_sigprocmask, set_robust_list)
+        174 | 175 | 311 => Some(0),
+        _ => None,
+    };
+    let call = CALLS.iter().find(|c| c.0 == number);
+    let (None, Some(&(_, native, pointers))) = (answer, call) else {
+        frame.saved[14] = answer.unwrap_or(ENOSYS) as u32 as u64;
+        return killed(frame);
+    };
+    for (i, value) in a.iter_mut().enumerate() {
+        if pointers >> i & 1 != 0 && *value != 0 {
+            *value += BASE; // null stays null
+        }
+    }
+    if number == 192 {
+        a[5] *= PAGE; // mmap2 counts the offset in pages
+    }
+    // rdi, rsi, rdx, r10, r8, r9
+    for (register, value) in [9, 10, 11, 5, 7, 6].into_iter().zip(a) {
+        frame.saved[register] = value;
+    }
+    frame.saved[14] = native;
+    let ended = syscall(frame);
+    if !ended {
+        // the low half is right for addresses too (BASE is a multiple of 4 GiB) and for -errno
+        let result = frame.saved[14] as u32 as u64;
+        frame.saved = saved;
+        frame.saved[14] = result;
+    }
+    ended
+}
+
+/// set_thread_area: the program's thread local storage, a data segment that it then loads into GS.
+fn set_thread_area(pointer: u64) -> i64 {
+    let Some(process) = current() else { return EFAULT };
+    let pointer = BASE + pointer;
+    if !process.accessible(pointer, 16, true) {
+        return EFAULT;
+    }
+    // SAFETY: checked above; a 32 bit program has one thread
+    let [entry, base, limit, flags] = unsafe { (pointer as *const [u32; 4]).read_unaligned() };
+    let Some(descriptor) = (UserDesc { entry, base, limit, flags }).descriptor() else { return EINVAL };
+    task::set_tls(descriptor);
+    // SAFETY: as above
+    unsafe { (pointer as *mut u32).write_unaligned(crate::cpu::TLS_ENTRY) }
+    0
+}

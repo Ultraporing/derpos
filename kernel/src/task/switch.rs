@@ -54,13 +54,21 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     hint.switches.store(hint.switches.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
     if let Some(user) = &mut t.user {
         user.fpu.save();
+        if user.compat_root != 0 {
+            user.selectors = cpu::segments();
+        }
     }
     match &n.user {
         Some(user) => {
             user.fpu.restore();
-            cpu::set_fs_base(user.fs_base);
-            cpu::set_gs_base(user.gs_base);
-            cpu::set_kernel_stack(cpu, n.stack as u64);
+            let compat = (user.compat_root != 0).then_some((user.root, user.compat_root));
+            cpu::set_user_mode(cpu, n.stack as u64, compat);
+            if compat.is_some() {
+                cpu::load_segments(cpu, user.tls, user.selectors); // the bases come from the descriptors
+            } else {
+                cpu::set_fs_base(user.fs_base);
+                cpu::set_gs_base(user.gs_base);
+            }
             load_root(user.root);
         }
         None => load_root(kernel_root()),

@@ -13,9 +13,11 @@ Workflow:
    plus the feature's own tests.
 4. `git push -u origin feature/<name>` (GitHub Actions does not run for topic branches: the local
    `derptool regress` run in step 3 is the test, so it must pass before anyone pushes, agents included)
-5. `git switch development`, `git merge --no-ff feature/<name>`, test again, push. The CI runs on
+5. Open a pull request against `development` (`gh pr create --base development`) and merge it with a merge commit
+   (`gh pr merge --merge --delete-branch`). `development` and `master` are protected: they take changes only through
+   pull requests, and no force push or deletion, for owners and agents alike. The CI runs on
    `development` and `master` only, so a merge is the one moment the runners start.
-6. Delete the merged branch.
+6. Delete the merged branch locally, too.
 
 Published history is never rewritten (no force push).
 

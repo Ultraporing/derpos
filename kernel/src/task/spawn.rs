@@ -126,6 +126,11 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_bas
     spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base).0
 }
 
+/// The first thread of a 32 bit program: `root` is the kernel's view of its memory, `compat_root` its own.
+pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> Handle {
+    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0).0
+}
+
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
 pub fn spawn_thread(frame: Frame, root: u64, process: usize, fs_base: u64, clear_tid: u64) -> (Handle, u32) {
     spawn_frame(frame, root, process, fs_base, clear_tid, cpu::gs_base_now())
@@ -139,11 +144,35 @@ pub fn spawn_frame(
     clear_tid: u64,
     gs_base: u64,
 ) -> (Handle, u32) {
+    start_user(first, root, 0, process, fs_base, clear_tid, gs_base)
+}
+
+fn start_user(
+    first: Frame,
+    root: u64,
+    compat_root: u64,
+    process: usize,
+    fs_base: u64,
+    clear_tid: u64,
+    gs_base: u64,
+) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
     let fpu = VectorState::new();
     let tid = TID.fetch_add(1, Ordering::Relaxed);
-    let user = Box::new(User { fpu, root, fs_base, gs_base, process, done: done.clone(), tid, clear_tid });
+    let user = Box::new(User {
+        fpu,
+        root,
+        compat_root,
+        fs_base,
+        gs_base,
+        tls: 0,
+        selectors: [0; 2],
+        process,
+        done: done.clone(),
+        tid,
+        clear_tid,
+    });
     let t = slot();
     start_thread(t, |th| {
         let frame = (th.stack - 256) as *mut Frame;

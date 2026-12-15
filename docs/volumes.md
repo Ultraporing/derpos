@@ -7,6 +7,51 @@ name.
 
 ![File explorer: the places with the aliases Docs and Archive, the id below each name, no Eject on the boot volume](screenshots/explorer-volumes.png)
 
+## Installed systems (#74)
+
+`lsos` and the explorer's top list show the operating systems found on the volumes: Windows (the kernel
+`ntoskrnl.exe` and the `config\SYSTEM` hive, found by listing) and Linux (the name in `/etc/os-release`). Same names
+get a number (`Windows #2`). A click on a system mounts all of its drives read-only (the first stays shown, the
+others stay mounted in the background); below, the **Drives** list shows every volume, and a drive that is mounted
+says `via <system>`. A drive can belong to several systems. A Windows lists the volume it was found on and the drives of its own `HKLM\SYSTEM\MountedDevices` (`lsos` prints
+`C: d0p2, D: d1p1`, the letters of that installation; another Windows may use other letters for the same
+partitions); A Linux lists the volumes of its `/etc/fstab` (`PARTUUID=`, `UUID=` and `LABEL=` entries; `lsos` prints `/home: d1p3`).
+The Windows is named by the file version of its `ntoskrnl.exe` (Windows 7, 8, 8.1, 10, 11; 11 by build number 22000). Detection only reads; every volume is opened read-only.
+
+![File explorer: the detected Windows with its user (as Bob) above the Drives list, the right-click menu lists the users of that Windows](screenshots/explorer-os.png)
+
+### Users of a system
+
+Each detected Windows lists its user folders (`C:\Users\<name>`, not `Public`/`Default`/`All Users`; read when the
+system is detected, no mount needed). The explorer shows which one its programs run as (`(d0p1) as Bob`):
+- **Right-click the system** lists its users; "Use <name>" makes that one the default (marked `*`) for programs started
+  the normal way. Until DerpOS is started again; not saved yet.
+- **Right-click a program, "Run as <name>"** starts that one program as that user; in the shell `run --as <name> file`.
+- Without a choice: the user named like the logged-in DerpOS user, else the only one.
+
+This is a choice of folder (`%APPDATA%`, `%USERPROFILE%`, ...), prepared for a real login with the guest system's own
+accounts (docs/security.md, guest identities); it logs in to nothing and checks no rights.
+
+### Windows programs and their drive letters
+
+A Windows program gets the drive letters of **its own** installation: the system found on the volume the program
+was started from (or the one whose drives list that volume) tells which volume is `C:`, `D:` and so on, so a game
+on `D:` that reads `C:\Users\<you>\AppData` finds the folder of that Windows, and a second Windows with other
+letters for the same partitions gets its own map. The program's file requests name a volume as `/@d1p2/path`
+(`kernel/src/files/route.rs`): a volume that is not mounted yet is mounted **read-only** the first time (login
+needed), the volume the program runs from stays current, and a write to such a volume is refused like everywhere
+else. A letter the installation does not have gives "not found". Without a detected installation a drive letter is
+dropped as before (everything lands on the one volume).
+
+`%SystemRoot%`/`windir`, `%SystemDrive%`, `%ProgramFiles%`, `%ProgramData%`, `PATH`, and, when a user folder (profile, `C:\Users\<name>`) is
+chosen, `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%` and `%USERNAME%` are answered from that
+installation by `GetEnvironmentVariableW` and `ExpandEnvironmentStringsW`. The profile is the only one under `\Users`,
+or with several the one named like the logged-in DerpOS user (a convenience that only picks the folder; it is no login to
+Windows and checks no rights). Not yet: the folder names from the
+installation's registry (`ProfileList`), a real login with the Windows account (guest identity, docs/security.md), `\\server\share` paths, asking which installation
+when a volume belongs to several: the Windows lying on the volume wins, then the one picked last in the explorer
+(its list entry was clicked), else the first in `lsos` order.
+
 ## Which name is shown
 
 The first that applies:

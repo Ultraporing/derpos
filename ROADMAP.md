@@ -10,6 +10,7 @@ with their own installations, kernels and drivers, as close to native as possibl
 ## Status
 The port from C to Rust is complete; the C kernel is kept under the tag `c-reference`.
 Test with `derptool regress <build dir> <work dir> [image]`.
+`derptool pescan <folder>` lists, without changing anything, what keeps the Windows programs in a folder from running.
 
 | Part | State (tested in QEMU) |
 |---|---|
@@ -21,7 +22,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
 | Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | `e1000`, `e1000e`, `igb` of Linux 6.18 run unchanged, polled (QEMU only); `igc` loads, untested; next: interrupts, more drivers (`igc`) |
-| User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control) |
+| User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control); static i386 programs, also with a C library (musl), run in compatibility mode (#33; no 32-bit threads or signals yet) |
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | done: MSI/MSI-X for NVMe, AHCI, xHCI, HDA, virtio-net; IOAPIC (MADT overrides) for PS/2 and COM1; e1000 still polled (no MSI, INTx needs _PRT) |
 | Device interrupts | done for all built-in devices except the e1000 (tick polled) and the virtio-gpu control queue (answers within microseconds); `irq` counts per source; a slow look stays as fallback |
@@ -50,7 +51,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 - **DOS programs:** `dos` runs console `.COM`/`.EXE` programs in an AMD-V real mode guest (docs/dos.md); next: timer and keyboard interrupts, VGA mode 13h, mouse, protected mode for DOS extenders.
 - **Per-program route:** a Linux system call layer that runs programs from an
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
-  MSVC runtime, threads, DLLs from files, registry hives read only, and windows on the desktop with
+  MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives read only, and windows on the desktop with
   a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 
@@ -84,10 +85,10 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 | 0.16 | DOS games and old media | released as v0.16.0: #31 DOS programs and games, #46 floppy and CD-ROM drives, #30 Doom, #48 audio streaming, #49 DOS sound (speaker, OPL2, Sound Blaster), #50 DPMI host |
 | 0.17 | Speed, input and graphics | released as v0.17.0: #40 scheduler, #51 top, #25 event device, #37 graphics, #36 I/O stack |
 | 0.18 | Security and encryption | released as v0.18.0: #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password, #70 scrub freed DerpFS blocks for the duress wipe |
-| 0.19 | Real hardware and drivers | #8, #9, #10 USB (hubs, hot unplug, key repeat settings done), #11 network cards, #12 sound, #39 Linux drivers, #66 real GPUs, #67 async block layer |
-| 0.20 | Programs and 32-bit compatibility | #65 DOS follow-ups, #33 32-bit, #14, #15, #16, #17, #18, #34, #43 scripting, #68 gui-dos flaky regress |
-| 0.21 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
-| 0.22 | Desktop and settings | done, released after 0.18–0.21: #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #29, #24, #23, #22 |
+| 0.19 | Programs and desktop | released as v0.19.0: Windows programs (#79, #80, #81, #82, #90, #91), installed systems detected (#74), #17, #73; desktop and settings: #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #32, #29, #24, #23, #22 |
+| 0.20 | Real hardware and drivers | #8, #9, #10 USB (hubs, hot unplug, key repeat settings done), #11 network cards, #12 sound, #39 Linux drivers, #66 real GPUs, #67 async block layer, #72, #78 I225-V, #93 display resolution, #94 CPUs |
+| 0.21 | Programs and 32-bit compatibility | #33 32-bit (first steps done), #77, #34, #65 DOS follow-ups, #83 to #89, #92, #95, #96, #14, #15, #16, #18, #43 scripting, #68 gui-dos flaky regress |
+| 0.22 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
 | 0.23 | Filesystems | #35, #21, #20, #19, #71 installer migration to DSystem |
 | 0.24 | Desktop follow-ups | #69 leftovers of the 0.22 desktop issues |
 | 1.0 | Remote and platforms | #47 headless server and viewers, #13 ARM64 |

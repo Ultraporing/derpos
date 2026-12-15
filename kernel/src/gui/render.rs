@@ -21,13 +21,16 @@ impl Desktop<'_> {
         if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
         }
+        if self.tray.recording_changed() {
+            trace::line(if self.tray.recording() { "gui: REC shown" } else { "gui: REC gone" });
+        }
         let (width, height) = (self.canvas.width, self.canvas.height);
         if let Some(name) = super::theme::changed() {
             trace::line(&format!("gui: theme {name}"));
         }
         let theme = super::theme::palette();
         super::theme::paint_desktop(&mut self.canvas, &mut self.wallpaper);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.18", 11, theme.desktop_text);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.19", 11, theme.desktop_text);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);

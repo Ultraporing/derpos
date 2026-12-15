@@ -20,10 +20,17 @@ GRUB/Bochs version remains in the history (branch `master` up to commit 805f677)
 **Experimental.** Tested in QEMU only. Do not give it write access to disks with
 data you care about.
 
-| Desktop | Text mode |
+| **Desktop** | **Installed systems in the explorer** |
 |---|---|
-| ![Desktop with a terminal and the file explorer](docs/screenshots/desktop.png) | ![Text mode: disks, files, four CPUs](docs/screenshots/text-mode.png) |
+| ![Desktop with a terminal and the file explorer](docs/screenshots/desktop.png) | ![File explorer: the detected Windows above the Drives list](docs/screenshots/explorer-os.png) |
+| **Task Manager: processes** | **Text mode** |
+| ![Task Manager: programs with PID, owner, CPU, memory, threads and state, End task](docs/screenshots/taskmgr-processes.png) | ![Text mode: disks, files, four CPUs](docs/screenshots/text-mode.png) |
+
+<details>
+<summary>More Screenshots</summary>
+
 | **Start menu** | **Keyboard settings** |
+|---|---|
 | ![Start menu with task manager, terminal, file explorer, settings, text editor and power](docs/screenshots/start-menu.png) | ![Settings: keyboard languages and layouts](docs/screenshots/settings-keyboard.png) |
 | **Date and time** | **Time zone** |
 | ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
@@ -38,17 +45,19 @@ data you care about.
 | **Virtual consoles** | **Colored output** |
 | ![Console 2 with its own prompt, variables and the tty list](docs/screenshots/consoles.png) | ![ls, cat of a DerpScript and an INI file, grep and the command line in color](docs/screenshots/highlight.png) |
 | **Rat theme** | **German desktop** |
-| ![The rat theme: brown window frames, pink accents, a rat and a wedge of cheese drawn on the wallpaper, rat head on the start button](docs/screenshots/start-menu-rat.png) | ![Start menu, taskbar clock and window titles in German](docs/screenshots/start-menu-de.png) |
+| ![The rat theme: brown window frames and pink accents, a rat with a bike helmet and its cheese on a kitchen counter as wallpaper, the rat's head on the start button](docs/screenshots/start-menu-rat.png) | ![Start menu, taskbar clock and window titles in German](docs/screenshots/start-menu-de.png) |
 | **Volume names and aliases** | **Terminal multiplexer (`mux`)** |
 | ![File explorer: places named by alias (Docs, Archive) with the id below, no Eject on the boot volume](docs/screenshots/explorer-volumes.png) | ![mux: three panes with their own shells, borders and the status line](docs/screenshots/mux.png) |
-| **Task Manager: processes** | **Task Manager: performance** |
-| ![Task Manager: programs with PID, owner, CPU, memory, threads and state, End task](docs/screenshots/taskmgr-processes.png) | ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) |
+| **Task Manager: performance** | **Boot screen** |
+| ![Task Manager: graphs of the last minute for every CPU, memory, disk and network](docs/screenshots/taskmgr-performance.png) | ![Boot screen: the rat with its bike helmet and the name DerpOS](docs/screenshots/boot.png) |
+
+</details>
 
 More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
-- [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none`
+- [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none x86_64-pc-windows-msvc`
 - Test tools: derptool (Rust, std only; `cargo build --release --manifest-path tools/derptool/Cargo.toml`)
 
 An earlier C version of the kernel is kept under the tag `c-reference`.
@@ -63,10 +72,15 @@ To attach a test disk (FAT32 and an empty Linux partition):
 
 Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk).
 
+To see the real disks of the PC (partitions and installed systems), start `kernel\run-hardware.bat` with "Run as
+administrator"; `run-hardware.bat 0 2` attaches only those disks. Nothing is written to them: QEMU keeps writes in a
+temporary file (`snapshot=on`).
+
 ## Features
 - Boots with Secure Boot enabled once your key is trusted; signing tool included
   (tested in QEMU only), see [docs/secureboot.md](docs/secureboot.md)
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
+- Boot screen with the DerpOS rat while the drivers start (at least 1.5 seconds). The rat pictures were made by Claude with the image model FLUX.2 klein 4B
 - Display: the firmware's framebuffer, or the virtio-gpu (QEMU `virtio-vga`/`virtio-gpu-pci`) with only changed
   rectangles sent and the resolution changed at run time (`display mode 1024x768`, Settings > Display on a 15 s
   trial that goes back unless kept); several screens of the device are listed and mirrored
@@ -80,9 +94,13 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   exit, mmap (anonymous),
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
+- 32-bit programs (Linux): static i386 ELF programs with a C library (musl) run in compatibility mode, on page tables
+  that hold nothing but their own memory: `int 0x80`, thread local storage, heap and mappings. Not yet: 32-bit threads
+  and signals, dynamically linked programs, 32-bit Windows programs (#33)
+- Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
-- Sound: Intel HD Audio driver (QEMU's `hda-output` (also `hda-duplex`)); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games
-- Network: drivers for the e1000 card QEMU emulates and for virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, stop and wait), a DHCP
+- Sound (docs/sound.md): Intel HD Audio driver with a generic codec graph (output and input paths, headphone jacks), a kernel mixer (channels, rate conversion, class and master volumes); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit), `volume`, `record file.wav [s]` (REC on the taskbar); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games
+- Network: drivers for the e1000 (82540EM/82545EM), the 82574L (e1000e) and 82576 (igb), received frames by MSI, the Realtek RTL8139 and virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, sending with a window of up to 16 KiB, random initial sequence numbers), a DHCP
   client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`, `https <[name@]host[:port]> [path]`, `trust [file]`, `fetch <url> [file]`.
   In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
@@ -103,12 +121,12 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   [docs/terminals.md](docs/terminals.md)
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
-- Shell: variables (`set NAME=value`, `$NAME`, `$?`) and DerpScript (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`); autostart scripts `boot.ds`, `terminal.ds`, `gui.ds` on the boot partition (`docs/autostart.md`, `Autostart.Enabled`)
+- Shell: variables (`set NAME=value`, `$NAME`, `$?`), arithmetic `$(( ))` and DerpScript with functions (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`); autostart scripts `boot.ds`, `terminal.ds`, `gui.ds` on the boot partition (`docs/autostart.md`, `Autostart.Enabled`)
 - GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Languages: English and German for day and month names (`date`, `cal`, taskbar clock) and the main desktop texts
   (start menu, window titles, Settings sidebar, explorer); `locale language de` or Settings > Region & Language
-- Desktop themes: `classic` and `rat` (wallpaper, colours, start button and pointer drawn in code), Settings > Display
+- Desktop themes: `classic` and `rat` (`rat` with its own wallpaper, colours, start button and pointer), Settings > Display
   or `settings set Display.DesktopTheme rat`
 - Shell: `find`, `du`, `stat`, `hexdump`, `cmp`
 - Shell: programs in the background (`run file &`, `ps`, `kill n`)
@@ -152,7 +170,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
   (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
   dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
-- XFS (versions 4 and 5; existing files can be overwritten), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
+- XFS (versions 4 and 5; existing files can be overwritten; refused while the log holds unwritten changes), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
   existing files up to 2 KiB, not in subvolumes with snapshots) and
   HFS+/HFSX (macOS Extended) can be read; XFS and btrfs can be written only to overwrite
   existing files (CI checks the result with `xfs_repair`, `btrfs check` and a Linux mount); all three are tested against images made by
@@ -186,6 +204,7 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
 | `mux`, `mux attach`, `mux ls` | terminal multiplexer: panes and windows on a console; Ctrl+B then `%` or `"` split, arrows focus, `x` close, `z` zoom, `c` new window, `n`/`p` change, `d` detach (see [docs/mux.md](docs/mux.md)) |
 | `mount <volume> [-w]`, `mount`, `umount [<volume>]` | mount (read-only unless `-w`; the volume by id `d1p2`, alias or label, the boot partition also as `DBoot`, the system volume as `DSystem`); `settings set Storage.Mount "<volume> -w, <other>"` mounts a list at every start, the first current and the others in the background (`settings save` keeps it; [docs/volumes.md](docs/volumes.md)); `mount` lists what is mounted, `mount <held volume>` switches to it, `umount <volume>` unmounts one |
+| `lsos` | list the installed operating systems (Windows, Linux) found on the volumes, with the volume each was found on |
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it; refused for the boot partition and DSystem) |
@@ -200,8 +219,8 @@ Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk)
 | `gui` | start the desktop (Ctrl+Alt+Q returns to text mode; Esc belongs to the program in the window; the start menu's power button, entry Shell, does too). `gui trace` also reports menus, mounts, messages and the clock on the serial port, for the tests |
 | `cpus`, `threadtest`, `sleeptest`, `schedbench` | CPU cores and stolen threads; run threads on all of them; check sleeps finer than 10 ms; scheduler speed (yields, wake-up round trips per second) |
 | `top [-n frames] [-d seconds] [-s cpu\|time\|state]` | live screen (htop-like): load bar per CPU, memory, uptime, threads with state, level, CPU % of the last interval and CPU time, programs in the background; `q` or Ctrl+C ends, `s` changes the sorting; `top -n 1` prints one frame and ends |
-| `run <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset) program from the mounted volume (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B; Linux programs can read key and mouse events from `/dev/input/event0` and `event1`, Windows programs console input records with `ReadConsoleInputW`, see [docs/input.md](docs/input.md)) |
-| `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com` or `.exe`) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V, console programs so far; `docs/dos.md`) |
+| `run [--as <user>] <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset; its DLLs are looked for beside it first) program from the mounted volume (`--as`: the Windows user folder it gets, docs/volumes.md) (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B; Linux programs can read key and mouse events from `/dev/input/event0` and `event1`, Windows programs console input records with `ReadConsoleInputW`, see [docs/input.md](docs/input.md)) |
+| `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com`, `.exe` or batch file `.bat`/`.cmd`, whose programs run by kind) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |
 | `int3`, `crash` | test exception handling |

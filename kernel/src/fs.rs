@@ -19,6 +19,29 @@ pub struct DirEntry {
     pub size: u64,
 }
 
+/// The biggest file a driver without ranged access builds in memory: the sizes come from programs.
+const WHOLE_LIMIT: usize = 1 << 30;
+
+// The folders along a path, by the number the file system has for them.
+
+/// A folder that is met again (or is the root again) means the disk is damaged or built to mislead: removing or copying
+/// the tree below it would leave that tree, so the path is refused.
+pub struct Walk(Vec<u64>);
+
+impl Walk {
+    pub fn new(root: u64) -> Walk {
+        Walk(alloc::vec![root])
+    }
+
+    pub fn enter(&mut self, folder: u64) -> Result<()> {
+        if self.0.len() > 256 || self.0.contains(&folder) {
+            return Err("directory loop on the disk");
+        }
+        self.0.push(folder);
+        Ok(())
+    }
+}
+
 pub trait FileSystem: Send {
     fn name(&self) -> &'static str;
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>>;
@@ -80,6 +103,10 @@ pub trait FileSystem: Send {
     fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
         let mut file = self.read_file(path)?;
         let end = (offset as usize).checked_add(data.len()).ok_or("file too large")?;
+        if end > WHOLE_LIMIT {
+            return Err("file too large");
+        }
+        file.try_reserve_exact(end.saturating_sub(file.len())).map_err(|_| "file too large")?;
         if file.len() < end {
             file.resize(end, 0);
         }
@@ -90,7 +117,9 @@ pub trait FileSystem: Send {
     /// Cuts the file to `len` bytes or extends it with zeros.
     fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
         let mut file = self.read_file(path)?;
-        file.resize(len as usize, 0);
+        let len = usize::try_from(len).ok().filter(|&len| len <= WHOLE_LIMIT).ok_or("file too large")?;
+        file.try_reserve_exact(len.saturating_sub(file.len())).map_err(|_| "file too large")?;
+        file.resize(len, 0);
         self.write_file(path, &file)
     }
 
@@ -104,4 +133,33 @@ pub trait FileSystem: Send {
     fn sync(&mut self) -> Result<()> {
         Ok(())
     }
+}
+
+/// A driver without ranged access must refuse the sizes a program may ask for instead of building them in memory.
+pub fn selftest() -> bool {
+    struct One(Vec<u8>);
+    impl FileSystem for One {
+        fn name(&self) -> &'static str {
+            "one file in memory"
+        }
+        fn list(&mut self, _path: &str) -> Result<Vec<DirEntry>> {
+            Ok(Vec::new())
+        }
+        fn read_file(&mut self, _path: &str) -> Result<Vec<u8>> {
+            Ok(self.0.clone())
+        }
+        fn write_file(&mut self, _path: &str, data: &[u8]) -> Result<()> {
+            self.0 = data.to_vec();
+            Ok(())
+        }
+    }
+    let mut one = One(Vec::from(*b"abc"));
+    one.write_at("/f", 1 << 40, b"x").is_err()
+        && one.write_at("/f", u64::MAX, b"x").is_err()
+        && one.set_len("/f", 1 << 40).is_err()
+        && one.0 == b"abc"
+        && one.write_at("/f", 4, b"x").is_ok()
+        && one.0 == b"abc\0x"
+        && one.set_len("/f", 2).is_ok()
+        && one.0 == b"ab"
 }

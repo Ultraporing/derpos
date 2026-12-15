@@ -101,7 +101,9 @@ impl<H: Host> Dos<H> {
         }
         let Some(Some(file)) = self.files.get_mut(handle) else { return self.fail(BAD_HANDLE) };
         let n = count.min(file.data.len() - file.position.min(file.data.len()));
-        let chunk = file.data[file.position..file.position + n].to_vec();
+        // a position behind the end (a seek may set it) reads nothing
+        let start = file.position.min(file.data.len());
+        let chunk = file.data[start..start + n].to_vec();
         match self.client(segment, offset, n) {
             Some(target) => {
                 target.copy_from_slice(&chunk);

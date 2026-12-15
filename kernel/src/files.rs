@@ -3,19 +3,26 @@
 mod alias;
 mod claims;
 mod commands;
+mod drivemap;
+mod fstab;
 mod guard;
 mod held;
+pub mod installs;
 mod label;
 pub mod names;
+mod osdetect;
 mod places;
+pub use osdetect::System;
 pub use places::Place;
 mod range;
+pub mod route;
 mod scrubcmd;
 mod shared;
 pub use shared::Shared;
 mod unlock;
 pub use unlock::volumes_generation;
 mod volcmd;
+mod winver;
 mod write;
 
 use crate::block::Result;
@@ -52,6 +59,7 @@ pub struct Files {
     mounted_boot: bool,                      // the mounted volume is the one the system started from
     force: bool,                             // the shell's -f for this one command: boot files may be changed
     held: Vec<held::Held>,                   // mounted volumes besides the current one (held.rs)
+    run_as: Option<String>,                  // the user the requests being served are for (installs.rs)
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -86,6 +94,7 @@ impl Files {
             mounted_boot: false,
             force: false,
             held: Vec::new(),
+            run_as: None,
         };
         files.idents(); // read once here, so that Tab completion has the names without reading a disk
         files
@@ -167,13 +176,16 @@ impl Files {
     /// `path` must be absolute and normalized.
     pub fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         let first = self.fs()?.list(path);
-        match first {
+        let mut entries = match first {
             Err(e) => match self.resolve(path)? {
                 resolved if resolved != path => self.fs()?.list(&resolved),
                 _ => Err(e),
             },
             ok => ok,
-        }
+        }?;
+        // a name with a slash would be a path: no file system allows it, a made disk can hold it
+        entries.retain(|e| !e.name.is_empty() && !e.name.contains(['/', '\0']));
+        Ok(entries)
     }
 
     /// The entries of a directory, `path` relative to the current one or absolute.
@@ -478,5 +490,11 @@ impl Files {
 
 /// Checks of the volume names and of the boot file guard, for `selftest`.
 pub fn selftest() -> bool {
-    guard::selftest() && names::selftest()
+    guard::selftest()
+        && names::selftest()
+        && drivemap::selftest()
+        && route::selftest()
+        && winver::selftest()
+        && fstab::selftest()
+        && installs::selftest()
 }

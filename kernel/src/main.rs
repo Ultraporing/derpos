@@ -8,7 +8,10 @@ extern crate alloc;
 
 mod acpi;
 mod ahci;
+mod arith;
+mod art;
 mod autostart;
+mod batch;
 mod bench;
 mod bitlocker;
 mod block;
@@ -68,6 +71,7 @@ mod shell;
 mod shellcmd;
 mod sleepcheck;
 mod smp;
+mod splash;
 mod sync;
 mod task;
 mod testlog;
@@ -159,6 +163,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, fb_base, fb_size);
+    cpu::move_to_alias();
     // Copies what it needs before boot services memory is reclaimed.
     acpi::init(rsdp, memory, descriptor_size);
 
@@ -190,6 +195,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
 extern "win64" fn run(boot: &'static Boot) -> ! {
     mem::reclaim_boot_services(boot.map, boot.descriptor_size);
     console::enable_shadow();
+    let boot_screen = splash::show();
     task::init();
     cpu::sti();
     smp::init(boot.low_page);
@@ -201,8 +207,9 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     input::init();
     display::init();
 
+    splash::done(boot_screen);
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.18 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.19 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!(
         "Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.",

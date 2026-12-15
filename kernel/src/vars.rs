@@ -51,6 +51,38 @@ pub fn variable_unset(name: &str) {
 /// Replaces `$NAME`, `${NAME}`, `$?` (status of the last command) and `$#` (script arguments) by their value
 /// (nothing if unset), except inside 'single quotes'.
 pub fn expand(line: &str) -> String {
+    expand_checked(line).unwrap_or_else(|error| {
+        println!("{error}");
+        script::fail();
+        String::new()
+    })
+}
+
+/// The end of `$(( ... ))` whose text starts at `from`: the index of its first closing `)`, parentheses inside counted.
+fn arithmetic_end(chars: &[char], from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = from;
+    while i < chars.len() {
+        match chars[i] {
+            '(' => depth += 1,
+            ')' if depth == 0 => return (chars.get(i + 1) == Some(&')')).then_some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `expand`, with an error for a bad `$(( ... ))` (the line must then not run).
+pub fn expand_checked(line: &str) -> Result<String, String> {
+    expand_at(line, 0)
+}
+
+fn expand_at(line: &str, depth: usize) -> Result<String, String> {
+    if depth > 8 {
+        return Err(String::from("arithmetic: nested too deeply"));
+    }
     let mut out = String::new();
     let chars: Vec<char> = line.chars().collect();
     let (mut i, mut single) = (0, false);
@@ -61,6 +93,16 @@ pub fn expand(line: &str) -> String {
         if chars[i] != '$' || single {
             out.push(chars[i]);
             i += 1;
+            continue;
+        }
+        if chars.get(i + 1) == Some(&'(') && chars.get(i + 2) == Some(&'(') {
+            let end = arithmetic_end(&chars, i + 3).ok_or_else(|| String::from("arithmetic: missing ))"))?;
+            let text: String = chars[i + 3..end].iter().collect();
+            // `$NAME` inside is replaced first, names without `$` are looked up by the evaluator
+            let text = expand_at(&text, depth + 1)?;
+            let value = crate::arith::eval(&text, &variable_get).map_err(|e| alloc::format!("arithmetic: {e}"))?;
+            out.push_str(&alloc::format!("{value}"));
+            i = end + 2;
             continue;
         }
         let braced = chars.get(i + 1) == Some(&'{');
@@ -86,7 +128,7 @@ pub fn expand(line: &str) -> String {
         }
         i = end + braced as usize;
     }
-    out
+    Ok(out)
 }
 
 /// `set`, `set NAME=value`, `unset NAME`.

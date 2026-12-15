@@ -109,6 +109,32 @@ extern "sysv64" fn dk_pci_bar(index: u32, bar: u32, start: *mut u64, io: *mut i3
     size
 }
 
+/// A Linux driver's device sends one MSI message. It may come at any time, so the DerpOS handler only wakes the
+/// network's waiter (which then runs the driver's handler under `lx::CODE`); it cannot ask the device whether the
+/// message is its own, so it always claims it.
+fn lx_message(_: u64) -> crate::irq::Claim {
+    crate::net::arrived()
+}
+
+/// Devices whose MSI is routed already (bit per index): drivers enable it again after a self-test, which must not
+/// take another vector each time (`pci_disable_msi` leaves it routed).
+static MSI_ROUTED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+extern "sysv64" fn dk_pci_msi(index: u32) -> i32 {
+    use core::sync::atomic::Ordering;
+    let Some(f) = function(index) else { return -1 };
+    let bit = 1u64.checked_shl(index).unwrap_or(0);
+    if bit != 0 && MSI_ROUTED.load(Ordering::Acquire) & bit != 0 {
+        return 0;
+    }
+    if bit == 0 || f.capability(0x05).is_none() || f.msi_interrupt("linux driver", lx_message, 0).is_none() {
+        return -1;
+    }
+    MSI_ROUTED.fetch_or(bit, Ordering::AcqRel);
+    crate::net::set_interrupt(true);
+    0
+}
+
 extern "sysv64" fn dk_time_ms() -> u64 {
     crate::cpu::rdtsc() / (crate::cpu::tsc_per_second() / 1000).max(1)
 }
@@ -154,6 +180,7 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_net_receive" => dk_net_receive as *const () as u64,
         "dk_pci_get" => dk_pci_get as *const () as u64,
         "dk_pci_bar" => dk_pci_bar as *const () as u64,
+        "dk_pci_msi" => dk_pci_msi as *const () as u64,
         _ => return None,
     })
 }

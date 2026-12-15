@@ -1,10 +1,10 @@
 //! Page tables, the program's memory, mmap, mprotect and brk.
 
-use super::*;
+use super::{elf32, *};
 
 impl Process {
     pub(super) fn page(&mut self) -> Result<u64, &'static str> {
-        if self.pages.len() >= PAGE_LIMIT {
+        if self.pages.len() >= PAGE_LIMIT || crate::mem::spare() < PAGE as usize {
             return Err("program uses too much memory");
         }
         let page = unsafe { alloc_zeroed(page_layout()) } as u64;
@@ -14,6 +14,12 @@ impl Process {
         self.pages.push(page);
         self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         Ok(page)
+    }
+
+    /// How many pages the program may still get.
+    fn page_budget(&self) -> u64 {
+        let free = crate::mem::spare() as u64 / PAGE;
+        (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64).min(free)
     }
 
     /// The page table entry for `address`; `None` if there is no table and
@@ -45,8 +51,13 @@ impl Process {
 
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
-    fn user_address(&self, address: u64) -> bool {
-        (BASE..END).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+    pub(super) fn user_address(&self, address: u64) -> bool {
+        (BASE..self.window_end()).contains(&address) || (self.low && (LOW_START..mem::low_end()).contains(&address))
+    }
+
+    /// Where the program's window ends: a 32 bit program has all of its 4 GiB there.
+    fn window_end(&self) -> u64 {
+        if self.compat_root != 0 { BASE + elf32::WINDOW32 } else { END }
     }
 
     /// Private page tables for the first GiB, where programs that are not position independent live.
@@ -94,6 +105,23 @@ impl Process {
         }
     }
 
+    /// The `PAGE_*` value of Windows for a page as the page table has it, None if nothing is mapped there.
+    pub(super) fn page_protection(&mut self, address: u64) -> Option<u32> {
+        if !self.user_address(address) {
+            return None;
+        }
+        let entry = unsafe { *self.entry(address, false).ok()?? };
+        if entry & (PRESENT | USER) != PRESENT | USER {
+            return None;
+        }
+        Some(match (entry & WRITABLE != 0, entry & NO_EXECUTE == 0) {
+            (true, true) => 0x40,
+            (true, false) => 0x04,
+            (false, true) => 0x20,
+            (false, false) => 0x02,
+        })
+    }
+
     /// The physical address of a byte the program may read (and write).
     pub(super) fn translate(&mut self, address: u64, write: bool) -> Option<u64> {
         if !self.user_address(address) {
@@ -107,7 +135,7 @@ impl Process {
     /// Is every byte of the range accessible to the program?
     pub(super) fn accessible(&mut self, address: u64, length: u64, write: bool) -> bool {
         let Some(end) = address.checked_add(length) else { return false };
-        if !(address >= BASE && end <= END || self.low && address >= LOW_START && end <= mem::low_end()) {
+        if !(address >= BASE && end <= self.window_end() || self.low && address >= LOW_START && end <= mem::low_end()) {
             return false;
         }
         let mut page = address & !(PAGE - 1);
@@ -208,6 +236,14 @@ impl Process {
         if pages == 0 || pages > PAGE_LIMIT as u64 || offset % PAGE != 0 || (fixed && address % PAGE != 0) {
             return EINVAL;
         }
+        // what cannot fit is refused before anything is mapped: pages of a failed mapping would stay taken
+        if !fixed && pages + pages / 512 + 4 > self.page_budget() {
+            return ENOMEM;
+        }
+        // a file is read into the kernel first: that copy has to fit too
+        if !anonymous && pages > self.page_budget() {
+            return ENOMEM;
+        }
         let content = if anonymous {
             Vec::new()
         } else {
@@ -220,10 +256,19 @@ impl Process {
                 }
             } else {
                 let from = (offset as usize).min(file.data.len());
-                file.data[from..file.data.len().min(from + length as usize)].to_vec()
+                let part = &file.data[from..file.data.len().min(from + length as usize)];
+                let mut content = Vec::new();
+                if content.try_reserve_exact(part.len()).is_err() {
+                    return ENOMEM;
+                }
+                content.extend_from_slice(part);
+                content
             }
         };
         let start = if fixed { address } else { self.next_mapping };
+        if !fixed && start + pages * PAGE > self.map_limit {
+            return ENOMEM; // the stack is above
+        }
         let (write, execute) = (protection & 2 != 0, protection & 4 != 0);
         for i in 0..pages {
             let page = start + i * PAGE;
@@ -251,7 +296,8 @@ impl Process {
             return EINVAL;
         }
         let mut page = address;
-        while page < address + length.div_ceil(PAGE) * PAGE {
+        let Some(end) = address.checked_add(length.div_ceil(PAGE) * PAGE) else { return ENOMEM };
+        while page < end {
             if !self.user_address(page) {
                 return ENOMEM;
             }
@@ -265,7 +311,7 @@ impl Process {
 
     /// brk: the heap grows in pages and never shrinks.
     pub(super) fn set_brk(&mut self, address: u64) -> i64 {
-        if address > self.brk && address <= BRK_BASE + BRK_LIMIT {
+        if address > self.brk && address <= self.brk_limit {
             let mut page = self.brk.div_ceil(PAGE) * PAGE;
             while page < address {
                 if self.map(page, true, false).is_err() {

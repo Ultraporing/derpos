@@ -62,8 +62,16 @@ impl Process {
                 data.extend_from_slice(&(name.len() as u16).to_le_bytes());
                 data.extend_from_slice(name.as_bytes());
             }
-            let file =
-                Some(OpenFile { pipe: None, device: None, path, data, at: 0, writing: false, dir: true, ranged: None });
+            let file = Some(OpenFile {
+                pipe: None,
+                device: None,
+                path,
+                data,
+                at: Arc::default(),
+                writing: false,
+                dir: true,
+                ranged: None,
+            });
             return self.add_file(file, free);
         }
         if let Some(result) = self.open_device(&path, flags, free) {
@@ -91,10 +99,10 @@ impl Process {
                             device: None,
                             path,
                             data: Vec::new(),
-                            at,
+                            at: Arc::new(AtomicUsize::new(at)),
                             writing,
                             dir: false,
-                            ranged: Some(size),
+                            ranged: Some(Arc::new(AtomicU64::new(size))),
                         }),
                         free,
                     );
@@ -132,12 +140,22 @@ impl Process {
         };
         let at = if writing && flags & 0x400 != 0 { data.len() } else { 0 };
         self.add_file(
-            Some(OpenFile { pipe: None, device: None, path, data, at, writing, dir: false, ranged: None }),
+            Some(OpenFile {
+                pipe: None,
+                device: None,
+                path,
+                data,
+                at: Arc::new(AtomicUsize::new(at)),
+                writing,
+                dir: false,
+                ranged: None,
+            }),
             free,
         )
     }
 
     pub(super) fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
+        self.set_inherit(free as u64 + 3, false); // a new handle is private until asked otherwise
         if free == self.files.len() {
             self.files.push(file);
         } else {
@@ -147,7 +165,7 @@ impl Process {
     }
 
     /// A directory's entries: (name, kind, size). Err is a system call error number.
-    fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
+    pub(super) fn list(&mut self, path: &str) -> Result<Vec<(String, u8, u64)>, i64> {
         let data = match self.ask(Request::List(path.into())) {
             Ok(data) => data,
             Err("not found") => return Err(ENOENT),
@@ -201,9 +219,11 @@ impl Process {
         }
         let Some(file) = self.file(descriptor).filter(|f| f.dir) else { return EBADF };
         let mut out: Vec<u8> = Vec::new();
-        while file.at + 11 <= file.data.len() {
-            let name_length = u16::from_le_bytes([file.data[file.at + 9], file.data[file.at + 10]]) as usize;
-            let name = &file.data[file.at + 11..file.at + 11 + name_length];
+        let mut at = file.at();
+        while at + 11 <= file.data.len() {
+            let name_length = u16::from_le_bytes([file.data[at + 9], file.data[at + 10]]) as usize;
+            // `lseek` may have left the position in the middle of an entry
+            let Some(name) = file.data.get(at + 11..at + 11 + name_length) else { return EINVAL };
             let record = (19 + name_length + 1).div_ceil(8) * 8;
             if out.len() + record > length {
                 if out.is_empty() {
@@ -213,17 +233,18 @@ impl Process {
             }
             let start = out.len();
             out.resize(start + record, 0);
-            out[start..start + 8].copy_from_slice(&(file.at as u64 + 2).to_le_bytes()); // inode: any number
-            out[start + 8..start + 16].copy_from_slice(&((file.at + 11 + name_length) as u64).to_le_bytes());
+            out[start..start + 8].copy_from_slice(&(at as u64 + 2).to_le_bytes()); // inode: any number
+            out[start + 8..start + 16].copy_from_slice(&((at + 11 + name_length) as u64).to_le_bytes());
             out[start + 16..start + 18].copy_from_slice(&(record as u16).to_le_bytes());
-            out[start + 18] = match file.data[file.at] {
+            out[start + 18] = match file.data[at] {
                 b'd' => 4,
                 b'l' => 10,
                 _ => 8,
             };
             out[start + 19..start + 19 + name_length].copy_from_slice(name);
-            file.at += 11 + name_length;
+            at += 11 + name_length;
         }
+        file.set_at(at);
         unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), address as *mut u8, out.len()) }
         out.len() as i64
     }
@@ -317,12 +338,31 @@ impl Process {
                 return EIO;
             }
             if let Some(file) = self.file(descriptor) {
-                file.ranged = Some(length);
+                if let Some(size) = &file.ranged {
+                    size.store(length, Ordering::Release);
+                }
             }
             return 0;
         }
-        if length as usize > FILE_LIMIT {
-            return EFBIG;
+        if length > FILE_LIMIT as u64 {
+            // grown past what is held in memory: stored, from here on the volume keeps it
+            let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+            let size = contents.len() as u64;
+            if self.ask(Request::Store(path.clone(), contents)).is_err() {
+                return EIO;
+            }
+            if let Some(file) = self.file(descriptor) {
+                file.set_ranged(size);
+            }
+            if self.ask(Request::SetLen(path, length)).is_err() {
+                return EIO;
+            }
+            if let Some(file) = self.file(descriptor) {
+                if let Some(size) = &file.ranged {
+                    size.store(length, Ordering::Release);
+                }
+            }
+            return 0;
         }
         file.data.resize(length as usize, 0);
         0
@@ -361,14 +401,14 @@ impl Process {
         let Some(file) = self.file(descriptor) else { return EBADF };
         let base = match whence {
             0 => 0,
-            1 => file.at,
+            1 => file.at(),
             2 => file.len() as usize,
             _ => return EINVAL,
         };
         let limit = if file.ranged.is_some() { i64::MAX } else { FILE_LIMIT as i64 };
         match (base as i64).checked_add(offset as i64) {
             Some(at) if (0..=limit).contains(&at) => {
-                file.at = at as usize;
+                file.set_at(at as usize);
                 at
             }
             _ => EINVAL,

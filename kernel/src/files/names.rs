@@ -43,6 +43,8 @@ pub struct Ident {
     pub label: Option<String>,
     /// The GPT partition GUID as text, for Properties.
     pub guid: Option<String>,
+    /// The file system's serial or UUID as `label.rs` reads it (`ext-<hex>`, `fat-<hex>`, ...), for matching an fstab.
+    pub serial: Option<String>,
     /// The partition the system started from.
     pub boot: bool,
     /// The system volume DSystem (settings/system.rs): found by the kernel, never by a label alone.
@@ -89,6 +91,7 @@ impl Ident {
             key,
             label: usable(found.label).or(part_name),
             guid,
+            serial: found.serial,
             boot,
             system,
         }

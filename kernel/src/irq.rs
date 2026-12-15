@@ -6,6 +6,12 @@
 //!
 //! A handler looks at its device's own status before it acts and says `NotMine` when the device has nothing
 //! pending (a spurious message, or another device on a shared line): those are counted apart in `irq`.
+//!
+//! Interrupt storms: a broken or hostile device can raise interrupts that no handler claims, without end. When 99,900
+//! of a vector's last 100,000 interrupts were not claimed, the vector is switched off: its handler is no longer
+//! called, an IOAPIC line is masked, and the driver goes on with the timer tick fallback of `wait_for`. `irq` says so.
+
+mod storm;
 
 mod isa;
 pub use isa::route as route_isa;
@@ -38,6 +44,10 @@ static COUNTS: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 static UNCLAIMED: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
 /// The source's name for `irq`: a `&'static str` taken apart.
 static NAMES: [(AtomicUsize, AtomicUsize); COUNT] = [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; COUNT];
+/// How to mask a vector's source in a storm (an IOAPIC input, an MSI-X entry, MSI mask bits): a `fn(u64)` and its value.
+static MASKERS: [AtomicUsize; COUNT] = [const { AtomicUsize::new(0) }; COUNT];
+static MASK_DATA: [AtomicU64; COUNT] = [const { AtomicU64::new(0) }; COUNT];
+static STORMS: [storm::Window; COUNT] = [const { storm::Window::new() }; COUNT];
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 static SPURIOUS: AtomicU64 = AtomicU64::new(0);
 
@@ -63,11 +73,33 @@ pub fn dispatch(vector: u32) -> bool {
         SPURIOUS.fetch_add(1, Ordering::Relaxed);
         return false;
     }
+    if STORMS[n].off() {
+        UNCLAIMED[n].fetch_add(1, Ordering::Relaxed);
+        return false;
+    }
     let handler: Handler = unsafe { core::mem::transmute(handler) };
     let claim = handler(DATA[n].load(Ordering::Relaxed));
     let counter = if claim == Claim::NotMine { &UNCLAIMED[n] } else { &COUNTS[n] };
     counter.fetch_add(1, Ordering::Relaxed);
+    if STORMS[n].note(claim != Claim::NotMine) {
+        let masker = MASKERS[n].load(Ordering::Acquire);
+        if masker != 0 {
+            // SAFETY: stored from a `fn(u64)` in `set_mask`
+            let masker: fn(u64) = unsafe { core::mem::transmute(masker) };
+            masker(MASK_DATA[n].load(Ordering::Relaxed));
+        }
+    }
     claim == Claim::Woke
+}
+
+/// Says how to mask the source of `vector` if it storms: `masker(data)` runs once, in interrupt context (short, no
+/// sleeping locks). Without one, a storming vector only stops calling its handler.
+pub fn set_mask(vector: u32, masker: fn(u64), data: u64) {
+    let Some(n) = vector.checked_sub(FIRST).map(|n| n as usize).filter(|&n| n < COUNT) else {
+        return;
+    };
+    MASK_DATA[n].store(data, Ordering::Relaxed);
+    MASKERS[n].store(masker as usize, Ordering::Release);
 }
 
 pub fn handles(vector: u32) -> bool {
@@ -149,8 +181,16 @@ pub fn report() -> alloc::vec::Vec<alloc::string::String> {
         if unclaimed > 0 {
             line.push_str(&alloc::format!(", {unclaimed} not claimed"));
         }
+        if STORMS[n].off() {
+            line.push_str(", switched off after an interrupt storm (the driver polls)");
+        }
         lines.push(line);
     }
     lines.push(alloc::format!("spurious: {}", SPURIOUS.load(Ordering::Relaxed)));
     lines
+}
+
+/// For `selftest`: the storm rule on a window of its own.
+pub fn selftest() -> bool {
+    storm::selftest()
 }

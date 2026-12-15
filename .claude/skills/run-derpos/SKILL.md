@@ -8,7 +8,7 @@ keys and mouse movement through the QEMU monitor and saves PNG screenshots.
 Paths below are relative to the repository root.
 
 ## Prerequisites (Windows, as verified)
-rustup with `rustup target add x86_64-unknown-uefi`, QEMU in `F:\qemu`
+rustup with `rustup target add x86_64-unknown-uefi x86_64-pc-windows-msvc`, QEMU in `F:\qemu`
 (override with the `QEMU`, `OVMF_CODE`, `OVMF_VARS` variables). CI runs the same
 driver on Ubuntu with the `qemu-system-x86` and `ovmf` packages.
 

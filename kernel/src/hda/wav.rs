@@ -60,3 +60,36 @@ pub fn parse_wav(data: &[u8]) -> Result<(Vec<i16>, u32), &'static str> {
     }
     Ok((out, rate))
 }
+
+/// A WAV file of interleaved 16-bit stereo samples at `rate`.
+pub fn wav_file(samples: &[i16], rate: u32) -> Vec<u8> {
+    let data = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 4).to_le_bytes());
+    out.extend_from_slice(&4u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    samples.iter().for_each(|s| out.extend_from_slice(&s.to_le_bytes()));
+    out
+}
+
+/// A written WAV file reads back the same; a hostile one (a size past the end) is cut, not trusted.
+pub fn selftest() -> bool {
+    let samples = [1i16, -2, 300, -400, i16::MAX, i16::MIN];
+    let file = wav_file(&samples, 48_000);
+    let back = parse_wav(&file);
+    let mut hostile = file.clone();
+    hostile[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+    file.len() == 44 + 12
+        && back.is_ok_and(|(s, r)| s == samples && r == 48_000)
+        && parse_wav(&hostile).is_ok_and(|(s, _)| s == samples)
+        && parse_wav(&file[..30]).is_err()
+}

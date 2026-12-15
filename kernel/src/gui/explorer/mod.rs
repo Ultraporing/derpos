@@ -80,6 +80,7 @@ pub struct Browser {
     renaming: Option<(String, String)>, // path being renamed, the new name typed so far
     grabbed: Option<usize>,             // the row the mouse button went down on
     pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
+    pub launch_as: Option<String>,      // the user it was started as ("Run as"), None: the default user
     open_on_release: bool,              // it was already selected: a click without dragging opens it
     menu: Option<context::Menu>,        // the right-click menu
     unlock: Option<unlock::Dialog>,     // the passphrase box of a LUKS volume
@@ -118,6 +119,7 @@ impl Browser {
             renaming: None,
             grabbed: None,
             launch: None,
+            launch_as: None,
             open_on_release: false,
             menu: None,
             unlock: None,
@@ -137,7 +139,7 @@ impl Browser {
         files.sync_volumes();
         // with a volume mounted the list stays as it is until it is unmounted (a probe would mount it a second time)
         if !self.mounted || !self.places.is_probed() {
-            self.places.probe(crate::files::volumes_generation(), || files.places());
+            self.places.probe(crate::files::volumes_generation(), || (files.places(), files.systems()));
         }
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
         self.writable = volume.as_ref().is_some_and(|v| v.1);

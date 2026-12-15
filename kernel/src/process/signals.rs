@@ -132,13 +132,18 @@ fn deliver(p: &mut Process, frame: &mut Frame) -> bool {
                 return true;
             }
             handler => {
-                let info = (frame.rsp.wrapping_sub(128 + 128)) & !15; // siginfo, below the red zone
-                let context = info.wrapping_sub(CONTEXT_WORDS * 8) & !15;
-                let start = context.wrapping_sub(8); // the return address: the restorer
-                if !p.accessible(start, info + 128 - start, true) {
+                // siginfo below the red zone, the context below that, then the return address: the restorer. The stack
+                // pointer is the program's and may leave no room
+                let room = frame.rsp.checked_sub(128 + 128).map(|a| a & !15).and_then(|info| {
+                    let context = info.checked_sub(CONTEXT_WORDS * 8)? & !15;
+                    Some((info, context, context.checked_sub(8)?))
+                });
+                let Some((info, context, start)) =
+                    room.filter(|&(info, _, start)| p.accessible(start, info + 128 - start, true))
+                else {
                     end(139);
                     return true;
-                }
+                };
                 let mut words = [0u64; CONTEXT_WORDS as usize];
                 words[..15].copy_from_slice(&frame.saved);
                 (words[15], words[16], words[17]) = (frame.rip, frame.rsp, frame.rflags);

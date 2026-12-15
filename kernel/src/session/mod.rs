@@ -32,6 +32,8 @@ pub enum Right {
     Network,
     Config,
     Account,
+    /// Recording sound (the microphone) and changing the volumes.
+    Audio,
 }
 
 pub struct Refusal;

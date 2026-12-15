@@ -1,20 +1,30 @@
-//! Sound: an Intel High Definition Audio controller and its codec, playing 16-bit
-//! stereo at 48 kHz (other rates are converted). Played buffers raise an MSI message
-//! (`interrupt`), so the players sleep until then; without MSI they look every tick. The codec's
-//! widgets are walked to find an output pin and the converter behind it; every
-//! output pin that is connected gets switched on.
+//! Sound: an Intel High Definition Audio controller and its codecs, playing and recording 16-bit stereo at 48 kHz.
+//! Every sound is a channel of the kernel mixer (`channel`, `mixer`), which converts the rates, applies the volumes
+//! and owns the device's output ring (`stream`). Played buffers raise an MSI message (`interrupt`), so the mixer
+//! sleeps until then; without MSI it looks every tick. Each codec's widget graph is read generically (`codec`), the
+//! paths from the DACs to the output pins and from the input pins to an ADC are searched and switched on (`paths`),
+//! known codecs get their fixes (`quirks`), headphone jacks are watched (`jack`) and the microphone or line input
+//! can be recorded (`capture`).
 
+mod capture;
+mod channel;
+mod codec;
 mod interrupt;
+mod jack;
+pub mod mixer;
+mod paths;
+mod quirks;
+mod setup;
 mod stream;
 mod wav;
 
-pub use stream::{stream_drain, stream_push, stream_room, stream_start, stream_stop, stream_wait};
-pub use wav::{parse_wav, tone};
+pub use capture::{MAX_SECONDS, RECORDING, record, source as record_source};
+pub use channel::{CLASS_NAMES, Class, Stream, list as channels};
+pub use wav::{parse_wav, tone, wav_file};
 
 use crate::dma::Dma;
 use crate::sync::Mutex;
 use crate::{cpu, pci, println, task};
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -35,9 +45,6 @@ const SD_FMT: usize = 0x12;
 const SD_BDLPL: usize = 0x18;
 const SD_BDLPU: usize = 0x1C;
 
-const MAX_BYTES: usize = 8 << 20;
-const CHUNK: usize = 64 << 10;
-
 /// A running stream over a ring buffer that the caller keeps filling (`stream_push`).
 struct Ring {
     data: Dma,
@@ -54,9 +61,14 @@ struct Ring {
 struct Hda {
     ring: Option<Ring>,
     base: usize,
-    codec: u32,
     output_stream: usize, // register offset of the first output stream
-    dac: u8,
+    /// Register offset of the first input stream, if the controller has one.
+    input_stream: Option<usize>,
+    /// Every codec's graph, the output paths (graph index, path) and the input chosen for recording.
+    graphs: Vec<codec::Graph>,
+    outputs: Vec<(usize, paths::Path)>,
+    input: Option<(usize, paths::Path)>,
+    jacks: jack::Jacks,
     description: String,
 }
 
@@ -101,173 +113,25 @@ impl Hda {
         Some(self.r32(IRII))
     }
 
-    /// A verb with a 12-bit id and an 8-bit payload.
-    fn verb(&self, nid: u8, verb: u32, payload: u32) -> u32 {
-        self.command(self.codec << 28 | (nid as u32) << 20 | verb << 8 | (payload & 0xFF)).unwrap_or(0)
+    /// A verb with a 12-bit id and an 8-bit payload to the codec at `addr`.
+    fn verb_at(&self, addr: u32, nid: u8, verb: u32, payload: u32) -> u32 {
+        self.command((addr & 0xF) << 28 | (nid as u32) << 20 | verb << 8 | (payload & 0xFF)).unwrap_or(0)
     }
 
     /// A verb with a 4-bit id and a 16-bit payload.
-    fn verb16(&self, nid: u8, verb: u32, payload: u32) {
-        self.command(self.codec << 28 | (nid as u32) << 20 | verb << 16 | (payload & 0xFFFF));
+    fn verb16_at(&self, addr: u32, nid: u8, verb: u32, payload: u32) {
+        self.command((addr & 0xF) << 28 | (nid as u32) << 20 | verb << 16 | (payload & 0xFFFF));
     }
 
-    fn parameter(&self, nid: u8, id: u32) -> u32 {
-        self.verb(nid, 0xF00, id)
+    fn parameter_at(&self, addr: u32, nid: u8, id: u32) -> u32 {
+        self.verb_at(addr, nid, 0xF00, id)
     }
 
-    /// Unmutes the amplifiers of a node at 0 dB.
-    fn unmute(&self, nid: u8, caps: u32, function: u8) {
-        if caps & 4 != 0 {
-            let amp = match self.parameter(nid, 0x12) {
-                0 => self.parameter(function, 0x12),
-                a => a,
-            };
-            self.verb16(nid, 0x3, 0xB000 | (amp & 0x7F)); // output, left and right, gain
-        }
-        if caps & 2 != 0 {
-            let amp = match self.parameter(nid, 0x0D) {
-                0 => self.parameter(function, 0x0D),
-                a => a,
-            };
-            for index in 0..8 {
-                self.verb16(nid, 0x3, 0x7000 | index << 8 | (amp & 0x7F)); // input, left and right
-            }
-        }
-    }
-
-    /// The first entry of a node's connection list.
-    fn source(&self, nid: u8) -> Option<u8> {
-        let list = self.parameter(nid, 0x0E);
-        if list & 0x7F == 0 {
-            return None;
-        }
-        let entries = self.verb(nid, 0xF02, 0);
-        Some(if list & 0x80 != 0 { entries as u16 as u8 } else { entries as u8 })
-    }
-
-    fn start(base: usize) -> Option<Hda> {
-        let mut hda = Hda { ring: None, base, codec: 0, output_stream: 0, dac: 0, description: String::new() };
-        let wait = |hda: &Hda, set: bool| {
-            let end = cpu::Deadline::after_ms(100);
-            while (hda.r32(GCTL) & 1 != 0) != set {
-                if end.expired() {
-                    return false;
-                }
-            }
-            true
-        };
-        hda.w32(GCTL, 0);
-        if !wait(&hda, false) {
-            return None;
-        }
-        hda.w32(GCTL, 1);
-        if !wait(&hda, true) {
-            return None;
-        }
-        // the codecs announce themselves some time after the reset
-        let end = cpu::Deadline::after_ms(200);
-        while hda.r16(STATESTS) & 0x7FFF == 0 && !end.expired() {}
-        let present = hda.r16(STATESTS) & 0x7FFF;
-        if present == 0 {
-            return None;
-        }
-        hda.codec = present.trailing_zeros();
-        let inputs = (hda.r16(GCAP) >> 8 & 0xF) as usize;
-        let outputs = (hda.r16(GCAP) >> 12 & 0xF) as usize;
-        if outputs == 0 {
-            return None;
-        }
-        hda.output_stream = 0x80 + 0x20 * inputs;
-
-        // the audio function group
-        let root = hda.parameter(0, 4);
-        let (first, count) = ((root >> 16 & 0xFF) as u8, (root & 0xFF) as u8);
-        let function = (first..first.saturating_add(count)).find(|&n| hda.parameter(n, 5) & 0xFF == 1)?;
-        hda.verb(function, 0x705, 0); // power on
-        let widgets = hda.parameter(function, 4);
-        let (first, count) = ((widgets >> 16 & 0xFF) as u8, (widgets & 0xFF) as u8);
-        let nodes: Vec<(u8, u32)> = (first..first.saturating_add(count)).map(|n| (n, hda.parameter(n, 9))).collect();
-        let kind = |n: u8| nodes.iter().find(|w| w.0 == n).map_or(0xFF, |w| (w.1 >> 20 & 0xF) as u8);
-        let caps_of = |n: u8| nodes.iter().find(|w| w.0 == n).map_or(0, |w| w.1);
-
-        let mut converters: Vec<u8> = Vec::new();
-        let mut pins = 0;
-        for &(pin, caps) in nodes.iter().filter(|w| w.1 >> 20 & 0xF == 4) {
-            if hda.parameter(pin, 0x0C) & 0x10 == 0 {
-                continue; // cannot output
-            }
-            let config = hda.verb(pin, 0xF1C, 0);
-            if config >> 30 == 1 {
-                continue; // nothing connected
-            }
-            // follow the first connections to the converter
-            let mut path = alloc::vec![pin];
-            let mut node = pin;
-            while kind(node) != 0 && path.len() < 6 {
-                match hda.source(node) {
-                    Some(next) if kind(next) != 0xFF => {
-                        node = next;
-                        path.push(node);
-                    }
-                    _ => break,
-                }
-            }
-            if kind(node) != 0 {
-                continue;
-            }
-            for &n in &path {
-                hda.verb(n, 0x705, 0);
-                hda.unmute(n, caps_of(n), function);
-            }
-            let headphone = config >> 20 & 0xF == 2;
-            hda.verb(pin, 0x707, if headphone { 0xC0 } else { 0x40 });
-            if hda.parameter(pin, 0x0C) & 0x10000 != 0 {
-                hda.verb(pin, 0x70C, 2); // external amplifier on
-            }
-            let _ = caps;
-            if !converters.contains(&node) {
-                converters.push(node);
-            }
-            pins += 1;
-        }
-        // one converter drives the stream; with several, they all listen to it
-        let dac = *converters.first()?;
-        hda.dac = dac;
-        for &c in &converters {
-            hda.verb(c, 0x706, 1 << 4); // stream tag 1, channel 0
-        }
-        hda.description = format!("HDA codec {} with {pins} output(s)", hda.codec);
-        // all converters must listen: the others are remembered by their stream tag setting above
-        Some(hda)
-    }
-
-    /// Plays 16-bit stereo samples (interleaved) at 48 kHz.
-    fn play(&self, samples: &[i16]) -> Result<(), &'static str> {
-        let mut bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
-        // a little silence behind the sound, so that nothing is cut off
-        bytes.extend(core::iter::repeat(0u8).take(48 * 4 * 20));
-        let total = bytes.len().div_ceil(128) * 128;
-        if total > MAX_BYTES {
-            return Err("sound too long");
-        }
-        bytes.resize(total, 0);
-        let mut data = Dma::new(total).ok_or("out of memory")?;
-        data.bytes().copy_from_slice(&bytes);
-        let entries = total.div_ceil(CHUNK);
-        let mut list = Dma::aligned(entries * 16, 128).ok_or("out of memory")?;
-        for i in 0..entries {
-            let length = CHUNK.min(total - i * CHUNK);
-            let at = i * 16;
-            list.write32(at, (data.addr() + (i * CHUNK) as u64) as u32);
-            list.write32(at + 4, ((data.addr() + (i * CHUNK) as u64) >> 32) as u32);
-            list.write32(at + 8, length as u32);
-            list.write32(at + 12, (i == entries - 1) as u32); // interrupt on completion of the last
-        }
-        let sd = self.output_stream;
-        // reset the stream
+    /// Resets a stream descriptor (output or input) and leaves it stopped.
+    fn reset_stream(&self, sd: usize) {
         self.w8(sd + SD_CTL, 0);
         let end = cpu::Deadline::after_ms(50);
-        while self.r8(sd + SD_CTL) & 1 != 0 && !end.expired() {}
+        while self.r8(sd + SD_CTL) & 2 != 0 && !end.expired() {}
         self.w8(sd + SD_CTL, 1);
         let end = cpu::Deadline::after_ms(50);
         while self.r8(sd + SD_CTL) & 1 == 0 && !end.expired() {}
@@ -275,21 +139,13 @@ impl Hda {
         let end = cpu::Deadline::after_ms(50);
         while self.r8(sd + SD_CTL) & 1 != 0 && !end.expired() {}
         self.w8(sd + SD_STS, 0x1C);
-        self.w8(sd + SD_CTL + 2, 1 << 4); // stream tag 1
-        self.w32(sd + SD_CBL, total as u32);
-        self.w16(sd + SD_LVI, (entries - 1) as u16);
-        self.w16(sd + SD_FMT, 0x0011); // 48 kHz, 16 bit, two channels
-        self.w32(sd + SD_BDLPL, list.addr() as u32);
-        self.w32(sd + SD_BDLPU, (list.addr() >> 32) as u32);
-        self.verb16(self.dac, 0x2, 0x0011);
-        let seen = interrupt::completions();
-        self.w8(sd + SD_CTL, 2 | (interrupt::on() as u8) << 2); // run, interrupt on completion
-        let milliseconds = (total as u64) / (48 * 4) + 500;
-        // the last entry completes: the handler counts it (and clears the flag), or the flag is seen here
-        let done = interrupt::wait_until(seen, milliseconds, || self.r8(sd + SD_STS) & 4 != 0);
-        self.w8(sd + SD_CTL, 0);
-        self.w8(sd + SD_STS, 0x1C);
-        if done { Ok(()) } else { Err("the sound did not finish (no output?)") }
+    }
+
+    /// Tells every DAC of the output paths the stream format (48 kHz, 16 bit, stereo).
+    fn set_output_format(&self) {
+        for (g, path) in &self.outputs {
+            self.verb16_at(self.graphs[*g].addr, path.converter(), 0x2, 0x0011);
+        }
     }
 }
 
@@ -318,28 +174,26 @@ pub fn init() {
     }
 }
 
+/// The first line: the card; then one line per codec and path.
 pub fn status() -> Option<String> {
     HDA.lock().as_ref().map(|h| h.description.clone())
 }
 
-/// Plays interleaved 16-bit stereo samples at `rate` (converted to 48 kHz if different).
+/// Checks of the mixer and the codec graph search, for `selftest`.
+pub fn selftest() -> bool {
+    mixer::selftest() && paths::selftest() && wav::selftest()
+}
+
+/// Is there a sound card with an output?
+pub fn present() -> bool {
+    HDA.lock().is_some()
+}
+
+/// Plays interleaved 16-bit stereo samples at `rate` through a channel of the mixer and returns when they have been
+/// played (other sounds keep playing meanwhile).
 pub fn play(samples: &[i16], rate: u32) -> Result<(), &'static str> {
-    let guard = HDA.lock();
-    let hda = guard.as_ref().ok_or("no sound card (QEMU: -device intel-hda -device hda-duplex)")?;
-    if rate == 48000 {
-        return hda.play(samples);
-    }
-    if rate < 4000 || rate > 192_000 {
-        return Err("unsupported sample rate");
-    }
-    // nearest neighbour: crude, but good enough for speech and effects
-    let frames = samples.len() / 2;
-    let out_frames = (frames as u64 * 48000 / rate as u64) as usize;
-    let mut converted = Vec::with_capacity(out_frames * 2);
-    for i in 0..out_frames {
-        let from = ((i as u64 * rate as u64 / 48000) as usize).min(frames.saturating_sub(1));
-        converted.push(samples[from * 2]);
-        converted.push(samples[from * 2 + 1]);
-    }
-    hda.play(&converted)
+    let stream = Stream::open(Class::System, rate)?;
+    stream.push_all(samples, rate);
+    stream.drain();
+    Ok(())
 }

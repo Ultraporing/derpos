@@ -28,6 +28,9 @@ pub(super) fn run_with(
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
+    if let Some(program) = arguments.first() {
+        process.set_program_folder(program);
+    }
     let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
     let stack = process.build_stack(arguments)?;
     let shared = process.shared.clone();
@@ -48,7 +51,10 @@ pub(super) fn run_with(
         tty::set_foreground(target, output_terminal, &shared);
     }
     shared.events.start(keys, process.windows);
-    let handle = task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base);
+    let handle = match process.compat_root {
+        0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
+        own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
+    };
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
     let over = || {

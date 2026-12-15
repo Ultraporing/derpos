@@ -3,6 +3,7 @@
 *.ko
 *.obj
 *.elf
+!tools/fixtures/libc32.elf
 
 # Precompiled Headers
 *.gch

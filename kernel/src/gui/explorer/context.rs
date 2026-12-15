@@ -3,17 +3,21 @@
 //! the volume needs it mounted read-write: on a read-only volume those entries are greyed with a hint, and
 //! "Remount read-write" is offered (after a question, never silently). Delete asks again.
 
-use super::{Browser, numbered, type_name};
+mod actions;
+
+use super::{Browser, type_name};
 use crate::files::Files;
 use crate::fs::{DirEntry, Kind};
 use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
 use crate::gui::trace;
-use crate::gui::viewer::{VIEW_LIMIT, Viewer};
+use crate::gui::viewer::Viewer;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 const ITEM: i32 = 20;
+/// Most users offered in a menu.
+const MAX_USERS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
@@ -34,6 +38,10 @@ enum Act {
     LockPlace,
     UnlockPlace,
     MountPlace,
+    /// "Run as <user>": the user's number in the list of the system's profiles
+    RunAs(u8),
+    /// "Use <user>" on a system: the default user of its programs
+    UseUser(u8),
     AliasPlace,
     PlaceProperties,
     /// the confirmed change of a boot file (`Browser::pending`)
@@ -80,9 +88,8 @@ fn runnable(e: &DirEntry) -> bool {
 pub(super) fn script_kind(name: &str) -> Option<&'static str> {
     let name = name.to_ascii_lowercase();
     match name.rsplit_once('.').map_or("", |(_, x)| x) {
-        "exe" | "elf" | "ds" => Some(""),
+        "exe" | "elf" | "ds" | "bat" | "cmd" => Some(""),
         "sh" => Some("shell script"),
-        "bat" => Some("batch file"),
         "ps1" => Some("PowerShell script"),
         _ => None,
     }
@@ -149,9 +156,11 @@ impl Browser {
     /// Right button on a place: LUKS volumes get Unlock... or Lock (and Mount when unlocked and not mounted) first,
     /// every volume Set alias... and Properties.
     fn open_place_menu(&mut self, side: Rect, x: i32, y: i32, screen: (i32, i32)) {
-        let Some(super::places::Hit::Place(n)) = self.places.hit(side, self.mounted_name.as_deref(), x, y) else {
-            return;
-        };
+        let hit = self.places.hit(side, self.mounted_name.as_deref(), x, y);
+        if let Some(super::places::Hit::Os(i)) = hit {
+            return self.open_system_menu(i, x, y, screen);
+        }
+        let Some(super::places::Hit::Place(n)) = hit else { return };
         let Some(place) = self.places.list.get(n) else { return };
         let name = place.name.clone();
         let item = |label: &str, act| Item { label: String::from(label), act, enabled: true };
@@ -170,6 +179,38 @@ impl Browser {
             trace::line(&format!("gui: place menu {name}: {}", list.join(", ")));
         }
         self.open_items(x, y, screen, items, Some(name));
+    }
+
+    /// Right button on a detected system: the user its programs run as by default (the current one is marked).
+    fn open_system_menu(&mut self, i: usize, x: i32, y: i32, screen: (i32, i32)) {
+        let Some(system) = self.places.systems.get(i) else { return };
+        let current = crate::files::installs::user_of(system);
+        let mut items: Vec<Item> = system
+            .profiles
+            .iter()
+            .take(MAX_USERS)
+            .enumerate()
+            .map(|(k, p)| {
+                let mark = if current.as_deref() == Some(p.as_str()) { "* " } else { "  " };
+                Item { label: format!("{mark}Use {p}"), act: Act::UseUser(k as u8), enabled: true }
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(Item { label: String::from("no user folders found"), act: Act::Cancel, enabled: false });
+        }
+        if trace::on() {
+            let list: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+            trace::line(&format!("gui: system menu {}: {}", system.name, list.join(", ")).replace("  ", " "));
+        }
+        let name = system.name.clone();
+        self.open_items(x, y, screen, items, Some(name));
+    }
+
+    /// The user folders of the system the mounted volume belongs to (for "Run as").
+    fn run_as_users(&self) -> Vec<String> {
+        let system =
+            self.mounted_name.as_deref().and_then(|v| crate::files::installs::system_for(&self.places.systems, v));
+        system.map(|s| s.profiles.iter().take(MAX_USERS).cloned().collect()).unwrap_or_default()
     }
 
     fn open_items(&mut self, x: i32, y: i32, screen: (i32, i32), items: Vec<Item>, target: Option<String>) {
@@ -193,7 +234,12 @@ impl Browser {
         match e.kind {
             Kind::Directory => items.push(plain("Open", Act::Open)),
             Kind::Symlink(_) => {}
-            Kind::File if runnable(e) => items.push(plain("Run", Act::Run)),
+            Kind::File if runnable(e) => {
+                items.push(plain("Run", Act::Run));
+                for (k, user) in self.run_as_users().into_iter().enumerate() {
+                    items.push(Item { label: format!("Run as {user}"), act: Act::RunAs(k as u8), enabled: true });
+                }
+            }
             Kind::File => items.push(plain("Open", Act::Open)),
         }
         if matches!(e.kind, Kind::File) && type_name(e) != "Image" {
@@ -285,9 +331,22 @@ impl Browser {
                 };
                 trace::line(&format!("gui: context deleted {path}: {}", self.status));
             }
-            (Act::Run, Some(e), Some(path)) => match script_kind(&e.name) {
+            (Act::UseUser(k), ..) => {
+                let name = target.unwrap_or_default();
+                if let Some(system) = self.places.systems.iter().find(|s| s.name == name)
+                    && let Some(user) = system.profiles.get(k as usize)
+                {
+                    crate::files::installs::set_user(system, user);
+                    trace::line(&format!("gui: system {name} runs programs as {user}"));
+                }
+            }
+            (Act::Run | Act::RunAs(_), Some(e), Some(path)) => match script_kind(&e.name) {
                 Some("") => {
                     self.status = format!("running {}", e.name);
+                    if let Act::RunAs(k) = act {
+                        self.launch_as = self.run_as_users().get(k as usize).cloned();
+                        trace::line(&format!("gui: run as {}", self.launch_as.as_deref().unwrap_or("?")));
+                    }
                     self.launch = Some(path);
                 }
                 Some(kind) => {
@@ -311,101 +370,6 @@ impl Browser {
         None
     }
 
-    fn open_file(&mut self, files: &mut Files, e: &DirEntry, path: &str, view_only: bool) -> Option<Viewer> {
-        if e.size > VIEW_LIMIT {
-            self.status = String::from("file too large to view");
-            return None;
-        }
-        match files.read(path) {
-            Ok(data) => {
-                let mut viewer = Viewer::new(e.name.clone(), String::from(path), &data);
-                if view_only {
-                    viewer.lock();
-                }
-                Some(viewer)
-            }
-            Err(error) => {
-                self.status = format!("error: {error}");
-                None
-            }
-        }
-    }
-
-    fn properties(&mut self, files: &mut Files, e: &DirEntry, path: &str) {
-        let size = match e.kind {
-            Kind::Directory => match files.list_dir(path) {
-                Ok(list) => format!("{} entries", list.iter().filter(|x| x.name != "." && x.name != "..").count()),
-                Err(_) => String::from("unknown"),
-            },
-            Kind::File => format!("{} bytes", e.size),
-            Kind::Symlink(_) => String::from("a link"),
-        };
-        let id = self.mounted_name.clone().unwrap_or_default();
-        let shown = files.display_name(&id);
-        let volume = if shown == id { id } else { format!("{shown} {id}") };
-        let access = if self.writable { "read-write" } else { "read-only" };
-        self.say(
-            "Properties",
-            format!("{}  Type: {}  Size: {size}  Path: {path}  Volume: {volume} ({access})", e.name, type_name(e)),
-        );
-    }
-
-    fn unique(&self, files: &mut Files, name: &str, numbered_name: bool) -> String {
-        let mut candidate = String::from(name);
-        let mut n = 1;
-        while files.exists(&self.entry_path(&candidate)) {
-            n += 1;
-            candidate = if numbered_name { numbered(name, n) } else { format!("{name}{n}") };
-        }
-        candidate
-    }
-
-    fn new_folder(&mut self, files: &mut Files) {
-        if !self.writable {
-            return self.read_only_notice();
-        }
-        let name = self.unique(files, "NewDir", false);
-        let result = files.make_dir(&self.entry_path(&name));
-        self.refresh(files);
-        self.status = match &result {
-            Ok(()) => format!("created {name}"),
-            Err(e) => format!("error: {e}"),
-        };
-        trace::line(&format!("gui: context new folder {name}: {}", self.status));
-    }
-
-    /// Creates an empty file and opens it in the editor.
-    fn new_file(&mut self, files: &mut Files) -> Option<Viewer> {
-        if !self.writable {
-            self.read_only_notice();
-            return None;
-        }
-        let name = self.unique(files, "New.txt", true);
-        let path = self.entry_path(&name);
-        let result = files.write(&path, b"");
-        self.refresh(files);
-        match result {
-            Ok(()) => {
-                self.status = format!("created {name}");
-                trace::line(&format!("gui: context new file {name}"));
-                Some(Viewer::new(name, path, b""))
-            }
-            Err(e) => {
-                self.status = format!("error: {e}");
-                None
-            }
-        }
-    }
-
-    /// The user confirmed: unmount (writes back) and mount the same volume read-write.
-    fn remount(&mut self, files: &mut Files) {
-        match super::mounts::remount_writable(files) {
-            Ok(name) => trace::line(&format!("gui: explorer remounted {name} rw")),
-            Err(e) => self.say("Cannot remount", e),
-        }
-        self.refresh(files);
-    }
-
     /// A change of a boot file of the boot volume: asks first, at the place of the last click (`files::guard`).
     pub(super) fn ask_boot(&mut self, pending: Pending) {
         let path = match &pending {
@@ -422,22 +386,6 @@ impl Browser {
         ];
         let (at, screen) = (self.last, self.screen);
         self.open_items(at.0, at.1, screen, items, None);
-    }
-
-    /// The user confirmed: the waiting change is done with the guard open.
-    fn change_boot_file(&mut self, files: &mut Files) {
-        let Some(pending) = self.pending.take() else { return };
-        let result = files.forced(|f| match &pending {
-            Pending::Remove(path) => f.remove_all(path),
-            Pending::Move(from, to) => f.move_any(from, to),
-            Pending::Copy(from, to) => f.copy_any(from, to),
-        });
-        self.refresh(files);
-        self.status = match result {
-            Ok(()) => String::from("boot file changed"),
-            Err(e) => format!("error: {e}"),
-        };
-        trace::line(&format!("gui: explorer boot file: {}", self.status));
     }
 
     pub fn draw_menu(&self, canvas: &mut Canvas, pointer: (i32, i32)) {

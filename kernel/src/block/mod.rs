@@ -105,6 +105,12 @@ pub fn changed() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// A device can report any size. Beyond this many sectors (no real drive comes near) sizes in bytes no longer fit, so
+/// the answer is not believed: the drive counts as empty.
+pub fn believable(sectors: u64) -> u64 {
+    if sectors > 1 << 48 { 0 } else { sectors }
+}
+
 pub fn register(device: Arc<dyn BlockDevice>) {
     #[cfg(feature = "readonly")]
     let device = readonly::wrap(device);

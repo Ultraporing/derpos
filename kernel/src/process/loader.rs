@@ -15,6 +15,9 @@ impl Process {
         if file.starts_with(b"MZ") {
             return self.load_pe(file, &mut Some(fetch));
         }
+        if file.starts_with(b"\x7fELF\x01") {
+            return self.load_elf32(file);
+        }
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
             file.get(usize::try_from(at).map_err(|_| BAD)?..usize::try_from(end).map_err(|_| BAD)?).ok_or(BAD)
@@ -126,22 +129,26 @@ impl Process {
     /// Maps a shared object (the dynamic linker) at `base`; returns its entry point.
     fn map_interpreter(&mut self, file: &[u8], base: u64) -> Result<u64, &'static str> {
         const BAD: &str = "damaged interpreter";
-        let word = |at: usize, n: usize| -> Result<u64, &'static str> {
-            let b = file.get(at..at + n).ok_or(BAD)?;
-            Ok(b.iter().rev().fold(0, |v, &x| v << 8 | x as u64))
+        // every number of the file may be anything: no offset is added without a check
+        let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
+            let end = at.checked_add(n).ok_or(BAD)?;
+            file.get(usize::try_from(at).map_err(|_| BAD)?..usize::try_from(end).map_err(|_| BAD)?).ok_or(BAD)
+        };
+        let word = |at: u64, n: u64| -> Result<u64, &'static str> {
+            Ok(bytes(at, n)?.iter().rev().fold(0, |v, &x| v << 8 | x as u64))
         };
         if file.get(..6) != Some(b"ELF") || word(18, 2)? != 0x3E || word(16, 2)? != 3 {
             return Err("the interpreter is not a 64-bit x86 shared object");
         }
-        let (headers, size, count) = (word(32, 8)? as usize, word(54, 2)? as usize, word(56, 2)? as usize);
+        let (headers, size, count) = (word(32, 8)?, word(54, 2)?, word(56, 2)?);
         for i in 0..count.min(64) {
-            let h = headers + i * size;
+            let h = headers.checked_add(i * size).filter(|&h| h < 1 << 32).ok_or(BAD)?;
             if word(h, 4)? != 1 {
                 continue;
             }
-            let (flags, offset, address) = (word(h + 4, 4)?, word(h + 8, 8)? as usize, word(h + 16, 8)?);
-            let (in_file, in_memory) = (word(h + 32, 8)? as usize, word(h + 40, 8)?);
-            if in_file as u64 > in_memory || in_memory > 1 << 26 || address > 1 << 26 {
+            let (flags, offset, address) = (word(h + 4, 4)?, word(h + 8, 8)?, word(h + 16, 8)?);
+            let (in_file, in_memory) = (word(h + 32, 8)?, word(h + 40, 8)?);
+            if in_file > in_memory || in_memory > 1 << 26 || address > 1 << 26 {
                 return Err(BAD);
             }
             let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
@@ -151,26 +158,52 @@ impl Process {
                 self.map(page, write, execute)?;
                 page += PAGE;
             }
-            self.copy_in(start, file.get(offset..offset + in_file).ok_or(BAD)?, write, execute)?;
+            self.copy_in(start, bytes(offset, in_file)?, write, execute)?;
         }
-        let entry = base + word(24, 8)?;
+        let entry = base.checked_add(word(24, 8)?).ok_or(BAD)?;
         if entry >= MAPPINGS {
             return Err(BAD);
         }
         Ok(entry)
     }
 
-    /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
-    pub(super) fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+    /// A Windows program's stack with the command line exactly as given (`CreateProcess`).
+    pub(super) fn windows_stack(&mut self, arguments: &[&str], line: &str) -> Result<u64, &'static str> {
+        self.map_stack()?;
+        self.command_line(arguments, line)
+    }
+
+    fn map_stack(&mut self) -> Result<(), &'static str> {
         let mut at = STACK_TOP - STACK_SIZE;
         while at < STACK_TOP {
             self.map(at, true, false)?;
             at += PAGE;
         }
+        Ok(())
+    }
+
+    /// The command line (GetCommandLineA), then the stack as a Win64 entry point expects it: a return address
+    /// (none), 32 bytes of shadow space, and rsp + 8 aligned to 16.
+    fn command_line(&mut self, arguments: &[&str], line: &str) -> Result<u64, &'static str> {
+        let mut text = line.as_bytes().to_vec();
+        text.truncate(1000);
+        text.push(0);
+        let top = (STACK_TOP - 16 - text.len() as u64) & !15;
+        self.copy_in(top, &text, true, false)?;
+        self.cmdline = top;
+        self.set_arguments(arguments, &String::from_utf8_lossy(&text[..text.len() - 1]))?;
+        let rsp = (top - 0x40) & !15;
+        Ok(rsp - 8)
+    }
+
+    /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
+    pub(super) fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+        if self.compat_root != 0 {
+            return self.compat_stack(arguments);
+        }
+        self.map_stack()?;
         let mut top = STACK_TOP;
         if self.windows {
-            // the command line (GetCommandLineA), then the stack as a Win64 entry point expects it:
-            // a return address (none), 32 bytes of shadow space, and rsp + 8 aligned to 16
             let mut line = String::new();
             for (i, argument) in arguments.iter().take(32).enumerate() {
                 if i > 0 {
@@ -184,15 +217,7 @@ impl Process {
                     line.push_str(argument);
                 }
             }
-            let mut text = line.into_bytes();
-            text.truncate(1000);
-            text.push(0);
-            top = (top - 16 - text.len() as u64) & !15;
-            self.copy_in(top, &text, true, false)?;
-            self.cmdline = top;
-            self.set_arguments(arguments, &String::from_utf8_lossy(&text[..text.len() - 1]))?;
-            let rsp = (top - 0x40) & !15;
-            return Ok(rsp - 8);
+            return self.command_line(arguments, &line);
         }
         let mut pointers = Vec::new();
         for argument in arguments.iter().take(32) {

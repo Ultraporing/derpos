@@ -8,6 +8,7 @@ impl Process {
         if self.own.live.load(Ordering::Acquire) != 1 {
             return ENOSYS; // not with several threads
         }
+        self.sweep();
         if self.shared.family.lock().iter().filter(|c| !c.reaped).count() >= 16 {
             return EAGAIN;
         }
@@ -62,6 +63,9 @@ impl Process {
         let Ok(mut new) = Process::new() else { return ENOMEM };
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let Ok(entry) = new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) else { return ENOEXEC };
+        if new.compat_root != 0 {
+            return ENOEXEC; // replacing a 64 bit program by a 32 bit one needs other threads
+        }
         let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
@@ -84,6 +88,18 @@ impl Process {
         frame.rsp = stack;
         drop(new);
         0
+    }
+
+    /// Gives back the memory of children that were waited for and whose threads are over.
+    fn sweep(&self) {
+        let over = |c: &Child| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished());
+        let gone: Vec<Child> = {
+            let mut family = self.shared.family.lock();
+            let (gone, kept) = core::mem::take(&mut *family).into_iter().partition(|c| c.reaped && over(c));
+            *family = kept;
+            gone
+        };
+        drop(gone); // freed outside the lock
     }
 
     /// wait4 for a child made by fork.
@@ -114,6 +130,7 @@ impl Process {
                     };
                     unsafe { (status as *mut u32).write_unaligned(value) }
                 }
+                self.sweep();
                 return id as i64;
             }
             if !any {

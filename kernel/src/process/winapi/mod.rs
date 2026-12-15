@@ -22,8 +22,6 @@ const INVALID_HANDLE: i64 = -1;
 pub(super) const WIN_AREA: u64 = BASE + 0x1_0000;
 const SCRATCH: u64 = WIN_AREA + 0x2000;
 const TLS_ARRAY: u64 = WIN_AREA + 0x3000;
-const TLS_BLOCK: u64 = WIN_AREA + 0x4000;
-const TLS_LIMIT: u64 = 0x10_0000;
 const HEAP_CHUNK: u64 = 1 << 20;
 
 /// What a Windows program's process keeps besides the common fields.
@@ -42,13 +40,18 @@ pub(super) struct State {
     quit: AtomicU64,                          // PostQuitMessage: 0 not asked, else the code plus 1
     hives: Vec<(String, Vec<u8>)>,            // registry hive files read so far
     hives_missing: Vec<String>,
-    keys: Vec<(usize, u32)>, // open registry keys: hive and key cell
-    init: Vec<(u64, u64)>,   // DllMain and module of the DLLs loaded with the program, in the order they start
-    dll_main: u64,           // the DllMain of the DLL that was just loaded (0: none)
-    absent: Vec<String>,     // modules that are not files (system DLLs), so that they are asked for once
-    tls_data: Vec<u8>,       // what a new thread's thread local storage starts with
-    tls_size: u64,
+    keys: Vec<(usize, u32)>,          // open registry keys: hive and key cell
+    init: Vec<(u64, u64)>,            // TLS callbacks and DllMain with their module, to call for the DLLs just loaded
+    folder: String,                   // where the program lies, with its separator ("" for the current folder)
+    absent: Vec<String>,              // modules that are not files (system DLLs), so that they are asked for once
+    tls_modules: Vec<(Vec<u8>, u64)>, // each module's thread local storage: the data and the whole length (tls.rs)
+    tls_arrays: Vec<u64>,             // the arrays of the threads, for modules loaded later
     tls_slots: u64,
+    install: Option<paths::Install>, // the Windows installation the program belongs to, asked for when first needed
+    finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
+    waitable: sync::Objects,         // events, semaphores, mutexes, threads
+    memory: memapi::Regions,
+    pub(super) inherit: u64, // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -58,25 +61,45 @@ type Fetch<'a> = Option<&'a mut dyn FnMut(&str) -> Option<Vec<u8>>>;
 pub(super) struct Dll {
     stem: String,
     base: u64,
+    size: u64, // of the image
     exports: Vec<(String, u64)>,
 }
 
+mod apinames;
 mod blit;
+mod cmdline;
 mod coninput;
+mod crtsup;
 mod dll;
+mod fileops;
 mod files;
+mod find;
 mod gdi;
+mod locale;
+mod memapi;
 mod native;
+pub(super) mod paths;
 mod pe;
+mod pecheck;
+mod pipes;
+mod processes;
 mod registry;
 mod runtime;
+mod sync;
 mod system;
 mod tables;
+mod threadobj;
 mod threads;
+mod timeapi;
+mod timers;
+mod tls;
 mod usermem;
+mod wildcard;
 mod window;
 
+use apinames::*;
 use native::*;
+use pecheck::{IMPORT_DLLS, IMPORT_LIMIT};
 use tables::*;
 
 enum Done {
@@ -108,8 +131,16 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
     };
     match done {
         Done::Exit(code) | Done::ThreadExit(code) => {
-            process.thread_exit(matches!(done, Done::Exit(_)), code & 0xFF);
-            unlock();
+            // ending a thread changes the process: take the lock that a waiting function ran without
+            if free {
+                own.lock();
+            }
+            if matches!(done, Done::ThreadExit(_)) {
+                process.thread_ends(code as u32);
+            }
+            // all 32 bits: GetExitCodeProcess gives them back
+            process.thread_exit(matches!(done, Done::Exit(_)), code);
+            own.unlock();
             cpu::cli();
             task::exit_user();
             true
@@ -144,17 +175,32 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
 const WND_BASE: u64 = 0x200_0000;
 const DC_BASE: u64 = 0x6000_0000;
 const OBJECT_BASE: u64 = 0x7100_0000;
+/// How many window classes and GDI objects a program may make: it decides the number, the kernel holds the list.
+const KEPT_CLASSES: usize = 1024;
+const KEPT_OBJECTS: usize = 16 * 1024;
 
 fn a_stack(p: &mut Process, rsp: u64, n: u64) -> i32 {
     p.stack_argument(rsp, n) as i32
 }
 
-fn window_of(handle: u64) -> Option<u32> {
-    handle.checked_sub(WND_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+/// A program reaches its own windows only: handles are easy to guess.
+fn own(owner: u32, id: u64) -> Option<u32> {
+    let id = u32::try_from(id).ok()?;
+    (crate::gui::native::owner(id) == Some(owner)).then_some(id)
 }
 
-fn context_of(handle: u64) -> Option<u32> {
-    handle.checked_sub(DC_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+fn window_of(p: &Process, handle: u64) -> Option<u32> {
+    own(p.id, handle.checked_sub(WND_BASE)?)
+}
+
+fn context_of(p: &Process, handle: u64) -> Option<u32> {
+    own(p.id, handle.checked_sub(DC_BASE)?)
+}
+
+/// The handle of a control in a window of the program.
+fn control_of(p: &Process, handle: u64) -> Option<u64> {
+    let index = handle.checked_sub(crate::gui::native::CHILD_BASE).filter(|_| handle < DC_BASE)?;
+    own(p.id, index / 256).map(|_| handle)
 }
 
 /// COLORREF (0x00BBGGRR) to 0xRRGGBB.
@@ -177,13 +223,24 @@ fn system_color(index: u32) -> u32 {
 /// The time in ticks at which a wait of `milliseconds` ends; None for INFINITE.
 fn deadline_in(milliseconds: u64) -> Option<u64> {
     let ms = milliseconds & 0xFFFF_FFFF;
-    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + ms.min(1 << 30) * cpu::TIMER_HZ / 1000)
+    // rounded up: a wait shorter than a tick must not turn into none
+    (ms != 0xFFFF_FFFF).then(|| cpu::ticks() + (ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000))
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 9] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 20] = [
     runtime::call,
+    sync::call,
+    timers::call,
+    processes::call,
+    pipes::call,
+    threadobj::call,
+    memapi::call,
+    timeapi::call,
+    locale::call,
     files::call,
+    fileops::call,
+    find::call,
     coninput::call,
     window::call,
     gdi::call,
@@ -191,6 +248,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 9] = [
     registry::call,
     dll::call,
     system::call,
+    crtsup::call,
 ];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
@@ -208,4 +266,9 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
     }
     console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} has no code\n"));
     Done::Exit(127)
+}
+
+/// The parts of the Windows layer that can be checked without a program (`selftest`).
+pub(super) fn selftest() -> bool {
+    paths::selftest() && cmdline::selftest()
 }

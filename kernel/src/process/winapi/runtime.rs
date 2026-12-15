@@ -10,7 +10,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
         "ExitProcess" | "exit" | "_exit" | "terminate" => Done::Exit(a[0] as i32),
-        "TerminateProcess" => Done::Exit(a[1] as i32),
         // a few features the C runtime asks about: SSE2 and the ones every x86-64 CPU has; no fast fail
         "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
         "GetStartupInfoW" => {
@@ -21,7 +20,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
-        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RtlPcToFileHeader" | "RaiseException" => none,
+        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RaiseException" => none,
+        "GetEnvironmentVariableW" => Done::Return(p.environment_variable(a[0], a[1], a[2])),
+        "ExpandEnvironmentStringsW" => Done::Return(p.expand_environment(a[0], a[1], a[2])),
         "GetCommandLineA" => Done::Return(p.cmdline),
         "GetCommandLineW" => Done::Return(SCRATCH + 0x800),
         "GetLastError" => Done::Return(p.win_error as u64),
@@ -30,20 +31,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         // VirtualAlloc(address, size, type, protection)
-        "VirtualAlloc" => {
-            let protection = match a[3] as u32 & 0xFF {
-                0x01 => 0,
-                0x02 => 1,
-                0x04 => 3,
-                0x10 => 4,
-                0x20 => 5,
-                0x40 => 7,
-                _ => 3,
-            };
-            let result = p.mmap(0, a[1], protection, 0x22, u64::MAX, 0);
-            Done::Return(if result < 0 { 0 } else { result as u64 })
-        }
-        "VirtualFree" | "HeapFree" | "free" => Done::Return(1),
+        "HeapFree" | "free" => Done::Return(1),
         "GetProcessHeap" => Done::Return(0x1000),
         "HeapAlloc" => Done::Return(p.heap_alloc(a[2])),
         // HeapReAlloc(heap, flags, memory, size)
@@ -75,7 +63,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             p.store_qword(a[0], crate::clock::unix_time() * 10_000_000 + 116_444_736_000_000_000);
             none
         }
-        "Sleep" => {
+        "Sleep" | "SleepEx" => {
             let until = cpu::ticks() + (a[0] & 0xFFFF_FFFF).min(3_600_000) * cpu::TIMER_HZ / 1000;
             while cpu::ticks() < until && !p.interrupted() {
                 task::sleep(1);
@@ -175,7 +163,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // GetConsoleMode: no handle is a console, so programs write with WriteFile
         "GetConsoleMode" => ok(false, p),
         "GetConsoleOutputCP" | "GetACP" => Done::Return(65001),
-        "CreateMutexA" | "ReleaseMutex" | "SetFileInformationByHandle" | "SetFileTime" => Done::Return(1),
+        "SetFileTime" => Done::Return(1),
         "IsThreadAFiber"
         | "IsDebuggerPresent"
         | "SetUnhandledExceptionFilter"
@@ -183,7 +171,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         | "RtlLookupFunctionEntry"
         | "RtlVirtualUnwind"
         | "FormatMessageW"
-        | "GetEnvironmentVariableW"
         | "GetProcessAffinityMask" => none,
         "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
         "InitializeSListHead" => {

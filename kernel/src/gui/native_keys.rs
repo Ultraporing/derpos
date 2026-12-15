@@ -44,6 +44,12 @@ fn modifier(source: Source, code: u16) -> u32 {
     }
 }
 
+/// The keys go elsewhere now (login screen, passphrase box): what is held is forgotten, so that no release of a key typed
+/// there reaches a program.
+pub fn forget() {
+    HELD.lock().clear();
+}
+
 /// A key event while program window `id` has the keyboard.
 pub fn track(id: u32, key: &KeyEvent) {
     if key.source == Source::Serial {

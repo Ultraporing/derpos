@@ -69,6 +69,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
         "timedatectl" => matches!(first, "" | "status" | "list-timezones"),
         "locale" => matches!(first, "" | "show" | "list"),
         "kbd" => matches!(first, "" | "list"),
+        "volume" => first.is_empty(),
         "settings" => matches!(first, "" | "get" | "list" | "path"),
         "display" => matches!(first, "" | "modes"),
         "alias" => first.is_empty(),
@@ -90,6 +91,7 @@ pub fn right_for(command: &str, args: &str) -> Option<Right> {
             Right::Network
         }
         "user" | "passwd" | "duress" => Right::Account,
+        "record" | "volume" => Right::Audio,
         // everything else is a file command (or unknown): edit writes files, less and more read them, all need the file right
         _ => Right::Files,
     })
@@ -147,5 +149,8 @@ pub fn selftest() -> bool {
         && needs("more", "") == Some(Right::Files)
         && needs("nosuchcommand", "") == Some(Right::Files)
         && needs("duress", "set") == Some(Right::Account)
+        && needs("record", "x.wav 5") == Some(Right::Audio)
+        && needs("volume", "").is_none()
+        && needs("volume", "50") == Some(Right::Audio)
         && needs("shutdown", "").is_none()
 }

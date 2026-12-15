@@ -85,7 +85,7 @@ impl Process {
             device: Some(device),
             path: path.into(),
             data: Vec::new(),
-            at: 0,
+            at: Arc::default(),
             writing: false,
             dir: false,
             ranged: None,
@@ -116,15 +116,21 @@ impl Process {
 
     /// read on an event device: whole records, at least one (or EAGAIN without waiting).
     pub(super) fn read_device(&mut self, which: usize, nonblock: bool, address: u64, length: u64) -> i64 {
-        if length < EVENT_SIZE as u64 {
+        // a 32 bit program's records have a time of two 32 bit words: 8 bytes less
+        let narrow = self.compat_root != 0;
+        let size = if narrow { EVENT_SIZE - 8 } else { EVENT_SIZE };
+        if length < size as u64 {
             return EINVAL;
         }
-        let records = (length as usize / EVENT_SIZE).min(64);
+        let records = (length as usize / size).min(64);
         loop {
-            if !self.accessible(address, (records * EVENT_SIZE) as u64, true) {
+            if !self.accessible(address, (records * size) as u64, true) {
                 return EFAULT;
             }
-            let data = self.shared.events.take(which, records);
+            let mut data = self.shared.events.take(which, records);
+            if narrow {
+                data = data.chunks_exact(EVENT_SIZE).flat_map(|r| [&r[..4], &r[8..12], &r[16..]].concat()).collect();
+            }
             if !data.is_empty() {
                 // SAFETY: `accessible` checked that these bytes of the program's memory are mapped and writable,
                 // and `data` holds at most `records` records.

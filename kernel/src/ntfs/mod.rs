@@ -22,17 +22,20 @@ mod dir;
 mod format;
 mod fs_impl;
 mod index;
+pub mod logfile;
 mod modify;
 mod read;
 mod resize;
 
 use format::*;
 
+const REC_VOLUME: u64 = 3;
 const REC_BITMAP: u64 = 6;
 const REC_UPCASE: u64 = 10;
 const AT_STANDARD_INFO: u32 = 0x10;
 const AT_FILE_NAME: u32 = 0x30;
 const AT_SECURITY: u32 = 0x50;
+const AT_VOLUME_NAME: u32 = 0x60;
 const AT_BITMAP: u32 = 0xB0;
 const AT_ATTRIBUTE_LIST: u32 = 0x20;
 const AT_VOLUME_INFO: u32 = 0x70;
@@ -114,8 +117,16 @@ struct Index {
     entries: Vec<(String, u64, u64)>,
 }
 
-/// Ok(None) means "this is not NTFS".
-pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSystem>>> {
+/// The volume's name (`$VOLUME_NAME` of the $Volume record), read without mounting anything for writing.
+pub fn label(volume: &Volume) -> Option<String> {
+    let fs = open(volume, false).ok()??;
+    let name = fs.attr(REC_VOLUME, AT_VOLUME_NAME, "").ok()??;
+    let units: Vec<u16> = name.value.chunks_exact(2).take(128).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+    (name.resident && !units.is_empty()).then(|| String::from_utf16_lossy(&units))
+}
+
+/// Reads the boot sector and the start of the MFT; Ok(None): this is not NTFS.
+fn open(volume: &Volume, writable: bool) -> Result<Option<Ntfs>> {
     const BOOT: &str = "damaged NTFS boot sector";
     if volume.sectors < 16 {
         return Ok(None);
@@ -195,6 +206,12 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if le(&root, 0x16, 2)? & REC_IS_DIR == 0 {
         return Err("damaged NTFS: no root directory");
     }
+    Ok(Some(fs))
+}
+
+/// Ok(None) means "this is not NTFS".
+pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSystem>>> {
+    let Some(fs) = open(volume, writable)? else { return Ok(None) };
     let clean = fs.check_state();
     if writable {
         if !clean {

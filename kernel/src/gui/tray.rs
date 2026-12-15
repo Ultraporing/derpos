@@ -34,11 +34,23 @@ pub struct Tray {
     changes: u32, // the settings generation they were made for
     time: String,
     date: String,
+    /// A recording runs (`hda::RECORDING`): the layout button shows a red REC instead.
+    recording: bool,
 }
 
 impl Tray {
     pub fn new() -> Tray {
-        Tray { second: u64::MAX, changes: u32::MAX, time: String::new(), date: String::new() }
+        Tray { second: u64::MAX, changes: u32::MAX, time: String::new(), date: String::new(), recording: false }
+    }
+
+    /// A recording started or ended since the last look (then the tray must be drawn again).
+    pub fn recording_changed(&mut self) -> bool {
+        let now = crate::hda::RECORDING.load(core::sync::atomic::Ordering::Acquire);
+        core::mem::replace(&mut self.recording, now) != now
+    }
+
+    pub fn recording(&self) -> bool {
+        self.recording
     }
 
     /// Reads the clock again if `second` (uptime) is a new one or the settings changed. True if the text changed.
@@ -80,7 +92,11 @@ impl Tray {
         } else {
             theme.face
         };
-        canvas.button(button, layout_code(), color);
+        if self.recording {
+            canvas.button(button, "REC", 0xE02020); // the microphone is on: always visible, whatever else is open
+        } else {
+            canvas.button(button, layout_code(), color);
+        }
         let clock = Self::clock_button(bar);
         if clock_hover {
             canvas.fill(clock, if pressed { theme.face_on } else { theme.tint });

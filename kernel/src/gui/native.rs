@@ -75,12 +75,26 @@ pub struct Native {
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
+/// What one program may have open at once.
+const WINDOWS_PER_PROGRAM: usize = 64;
+const PIXELS_PER_PROGRAM: usize = 24 * 1024 * 1024;
 /// Counts every change of a window, so that the desktop redraws.
 static VERSION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 
+/// A program may give any coordinate: kept where sums and differences of them fit.
+pub fn near(v: i32) -> i32 {
+    v.clamp(-32768, 32767)
+}
+
+/// The program that made the window.
+pub fn owner(id: u32) -> Option<u32> {
+    TABLE.lock().iter().find(|w| w.id == id && !w.closed).map(|w| w.owner)
+}
+
 pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, background: Option<u32>) -> u32 {
     let (width, height) = (width.clamp(16, 4096), height.clamp(16, 4096));
+    let Some(pixels) = surface(owner, (width * height) as usize, background.unwrap_or(0xFFFFFF)) else { return 0 };
     let id = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let context =
         Context { text: 0, background: 0xFFFFFF, transparent: false, brush: Some(0xFFFFFF), pen: Some(0), at: (0, 0) };
@@ -90,7 +104,7 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         title,
         width,
         height,
-        pixels: alloc::vec![background.unwrap_or(0xFFFFFF); (width * height) as usize],
+        pixels,
         events: VecDeque::new(),
         paint: true,
         closed: false,
@@ -111,6 +125,22 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
 
 pub fn version() -> u64 {
     VERSION.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Room for the pixels of a new window of the program; `None` if it has had its share or memory is short.
+fn surface(owner: u32, size: usize, color: u32) -> Option<Vec<u32>> {
+    let (count, used) = TABLE
+        .lock()
+        .iter()
+        .filter(|w| w.owner == owner && !w.closed)
+        .fold((0, 0), |(count, used), w| (count + 1, used + w.pixels.len()));
+    if count >= WINDOWS_PER_PROGRAM || used + size > PIXELS_PER_PROGRAM || crate::mem::spare() / 4 < size {
+        return None;
+    }
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(size).ok()?;
+    pixels.resize(size, color);
+    Some(pixels)
 }
 
 /// Runs `act` on the window if it exists and is not closed.
@@ -153,6 +183,7 @@ pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), te
             return 0;
         }
         let handle = CHILD_BASE + id as u64 * 256 + w.children.len() as u64;
+        let rect = (near(rect.0), near(rect.1), near(rect.2), near(rect.3));
         w.children.push(Child { handle, control, kind, checked: false, rect, text });
         handle
     })
@@ -293,6 +324,7 @@ pub fn pixels(id: u32, mut copy: impl FnMut(i32, &[u32])) {
 pub fn close(id: u32) {
     if let Some(w) = TABLE.lock().iter_mut().find(|w| w.id == id) {
         w.closed = true;
+        w.pixels = Vec::new(); // the entry stays until the desktop has seen it
     }
 }
 
@@ -304,6 +336,7 @@ pub fn of_process(owner: u32, mut act: impl FnMut(&mut Native)) {
 pub fn close_all(owner: u32) {
     for w in TABLE.lock().iter_mut().filter(|w| w.owner == owner) {
         w.closed = true;
+        w.pixels = Vec::new();
     }
 }
 
@@ -352,7 +385,8 @@ impl Native {
     }
 
     pub fn line(&mut self, from: (i32, i32), to: (i32, i32), color: u32) {
-        let (mut x, mut y) = from;
+        let (mut x, mut y) = (near(from.0), near(from.1));
+        let to = (near(to.0), near(to.1));
         let (dx, dy) = ((to.0 - x).abs(), -(to.1 - y).abs());
         let (sx, sy) = (if x < to.0 { 1 } else { -1 }, if y < to.1 { 1 } else { -1 });
         let mut error = dx + dy;
@@ -376,6 +410,7 @@ impl Native {
     /// Text in the 8x16 font; the background is painted unless the context is transparent.
     pub fn text(&mut self, x: i32, y: i32, chars: impl IntoIterator<Item = char>) {
         let context = self.context;
+        let (x, y) = (near(x), near(y));
         let mut column = 0;
         for c in chars {
             let g = text::glyph(c);

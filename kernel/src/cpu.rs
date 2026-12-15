@@ -1,7 +1,13 @@
 //! Port I/O, GDT/TSS, IDT, local APIC timer.
 
-use core::arch::{asm, global_asm};
+use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+mod entry;
+mod tls;
+use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE, USER_DATA, USER32_CODE};
+pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
+pub use tls::{TLS_ENTRY, UserDesc, segments};
 
 pub const TIMER_HZ: u64 = 100;
 const TIMER_VECTOR: u32 = 32;
@@ -56,63 +62,6 @@ pub fn wrmsr(msr: u32, value: u64) {
     unsafe { asm!("wrmsr", in("ecx") msr, in("eax") value as u32, in("edx") (value >> 32) as u32) }
 }
 
-// Every stub is 16 bytes apart, so stub n lives at isr_stubs + 16 * n.
-global_asm!(
-    ".balign 16",
-    ".global isr_stubs",
-    "isr_stubs:",
-    ".set vector, 0",
-    ".rept 256",
-    ".balign 16",
-    ".if (vector == 8) || ((vector >= 10) && (vector <= 14)) || (vector == 17) || (vector == 21) || (vector == 29) || (vector == 30)",
-    ".else",
-    "push 0",
-    ".endif",
-    "push vector",
-    "jmp isr_common",
-    ".set vector, vector + 1",
-    ".endr",
-    "isr_common:",
-    "push rax", "push rbx", "push rcx", "push rdx", "push rsi", "push rdi", "push rbp",
-    "push r8", "push r9", "push r10", "push r11", "push r12", "push r13", "push r14", "push r15",
-    "cld",
-    "mov rcx, rsp",
-    "sub rsp, 32",
-    "call {handler}",
-    "mov rsp, rax", // the frame to resume, possibly another thread's
-    // after a switch the error slot points to the old thread's on_cpu flag
-    "mov rax, [rsp + 128]",
-    "test rax, rax",
-    "jz 3f",
-    "mov byte ptr [rax], 0",
-    "3:",
-    // A frame made by `syscall` (vector 0x80) goes back with sysret, which is
-    // faster than iretq. rcx and r11 are free then, by the syscall ABI. Not for
-    // a return address above the lower half of the address space.
-    "cmp qword ptr [rsp + 120], 0x80",
-    "jne 5f",
-    "mov rax, [rsp + 136]",
-    "shr rax, 47",
-    "jnz 5f",
-    "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
-    "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
-    "add rsp, 16",
-    "mov rcx, [rsp]",      // rip
-    "mov r11, [rsp + 16]", // rflags
-    "mov rsp, [rsp + 24]", // the user stack
-    "sysretq",
-    "5:",
-    "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
-    "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
-    "add rsp, 16",
-    "iretq",
-    handler = sym interrupt,
-);
-
-unsafe extern "C" {
-    static isr_stubs: u8;
-}
-
 /// Registers of an interrupted task, as pushed by the CPU and the stubs.
 #[repr(C)]
 pub struct Frame {
@@ -138,9 +87,6 @@ impl Frame {
 
 const YIELD_VECTOR: u32 = 0x81;
 const WAKE_VECTOR: u32 = 0x82; // IPI: look for runnable threads
-const SYSCALL_VECTOR: u32 = 0x80; // only made by the syscall entry
-const USER_CODE: u64 = 0x33; // as on Linux
-const USER_DATA: u64 = 0x2B;
 
 impl Frame {
     /// The registers of a new thread made by `clone`: the same, except that it
@@ -149,6 +95,11 @@ impl Frame {
         let mut saved = self.saved;
         saved[14] = 0;
         Frame { saved, vector: 0, error: 0, rip: self.rip, cs: self.cs, rflags: self.rflags, rsp: stack, ss: self.ss }
+    }
+
+    /// A thread of a 32 bit program, at the start of it.
+    pub fn user32(entry: u64, stack: u64) -> Frame {
+        Frame { cs: USER32_CODE, ..Frame::user(entry, stack) }
     }
 
     /// A thread that starts in user mode.
@@ -163,60 +114,6 @@ impl Frame {
             rsp: stack,
             ss: USER_DATA,
         }
-    }
-}
-
-// `syscall` leaves the user stack in place: switch to the thread's kernel stack
-// and build the same frame an interrupt would. GS is swapped back at once, so
-// nothing else has to care about it. The return path is iretq.
-global_asm!(
-    ".global syscall_entry",
-    "syscall_entry:",
-    "swapgs",
-    "mov qword ptr gs:[8], rsp",
-    "mov rsp, qword ptr gs:[0]",
-    "push 0x2B",
-    "push qword ptr gs:[8]",
-    "push r11",
-    "push 0x33",
-    "push rcx",
-    "push 0",
-    "push 0x80",
-    "swapgs",
-    "jmp isr_common",
-);
-
-/// Per CPU: kernel stack for `syscall`, scratch for the user stack pointer.
-#[repr(C)]
-struct SyscallStack {
-    kernel: AtomicU64,
-    user: AtomicU64,
-}
-
-static SYSCALL_STACKS: [SyscallStack; crate::task::MAX_CPUS] =
-    [const { SyscallStack { kernel: AtomicU64::new(0), user: AtomicU64::new(0) } }; crate::task::MAX_CPUS];
-static TSS_OF: [AtomicU64; crate::task::MAX_CPUS] = [const { AtomicU64::new(0) }; crate::task::MAX_CPUS];
-
-/// Enables `syscall` on this CPU and remembers its TSS.
-fn syscall_init(cpu: usize, tss: *const Tss) {
-    unsafe extern "C" {
-        fn syscall_entry();
-    }
-    TSS_OF[cpu].store(tss as u64, Ordering::Relaxed);
-    wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1); // EFER.SCE
-    // kernel segments on entry (0x08), and for sysret user code 0x23 + 16 = 0x33, stack 0x23 + 8 = 0x2B
-    wrmsr(0xC000_0081, 0x23 << 48 | 0x08 << 32);
-    wrmsr(0xC000_0082, syscall_entry as *const () as u64);
-    wrmsr(0xC000_0084, 0x4_7700); // clear IF, DF, TF, IOPL, NT, AC
-    wrmsr(0xC000_0102, &SYSCALL_STACKS[cpu] as *const SyscallStack as u64);
-}
-
-/// Where this CPU goes when it leaves user mode.
-pub fn set_kernel_stack(cpu: usize, top: u64) {
-    SYSCALL_STACKS[cpu].kernel.store(top, Ordering::Relaxed);
-    let tss = TSS_OF[cpu].load(Ordering::Relaxed) as *mut Tss;
-    if !tss.is_null() {
-        unsafe { (&raw mut (*tss).rsp).cast::<u64>().write_unaligned(top) }
     }
 }
 
@@ -260,14 +157,36 @@ impl Deadline {
 static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
 
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
+    let next = handle(pointer);
+    // A program chooses where its threads, handlers and callbacks start. `iretq` to an address that is none would
+    // fault in the kernel: such a program faults in its own mode instead.
+    // SAFETY: the frame that is about to be resumed
+    unsafe {
+        if (*next).cs == USER32_CODE {
+            (*next).rip &= 0xFFFF_FFFF;
+            (*next).ss = USER_DATA; // else its own segment could be emptied under `iretq`
+        } else if (*next).cs & 3 == 3 && (*next).rip >> 47 != 0 {
+            (*next).rip = 0;
+        }
+    }
+    next
+}
+
+fn handle(pointer: *mut Frame) -> *mut Frame {
     let frame = unsafe { &*pointer };
     let vector = frame.vector as u32;
     let from_user = frame.cs & 3 == 3;
-    if vector == SYSCALL_VECTOR && from_user {
+    let int80 = vector == INT80_VECTOR && from_user;
+    if int80 && frame.cs == USER32_CODE {
+        let ended = crate::process::syscall32(unsafe { &mut *pointer });
+        return if ended { crate::task::switch(pointer) } else { pointer };
+    }
+    if vector == SYSCALL_MARK && from_user {
         let ended = crate::process::syscall(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
     }
-    if vector < 32 && from_user && vector != 2 && vector != 8 {
+    // `int 0x80` from a 64 bit program is a fault like any other
+    if int80 || vector < 32 && from_user && vector != 2 && vector != 8 {
         let address: u64;
         unsafe { asm!("mov {}, cr2", out(reg) address) }
         crate::process::fault(frame, address);
@@ -355,104 +274,6 @@ pub fn timer_arm_before(deadline: u64) {
     if current == 0 || count < current {
         apic_write(0x380, count);
     }
-}
-
-#[repr(C, packed)]
-struct TablePointer {
-    limit: u16,
-    base: u64,
-}
-
-#[repr(C, packed)]
-struct Tss {
-    reserved0: u32,
-    rsp: [u64; 3],
-    reserved1: u64,
-    ist: [u64; 7],
-    reserved2: u64,
-    reserved3: u16,
-    iomap_base: u16,
-}
-
-#[repr(C, align(16))]
-struct Stack([u8; 8192]);
-
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct IdtEntry {
-    offset_low: u16,
-    selector: u16,
-    ist: u8,
-    flags: u8,
-    offset_mid: u16,
-    offset_high: u32,
-    zero: u32,
-}
-
-// null, kernel code and data, TSS (two slots), user data and code
-const GDT_INITIAL: [u64; 7] = [0, 0x00AF9A000000FFFF, 0x00CF92000000FFFF, 0, 0, 0x00CFF2000000FFFF, 0x00AFFA000000FFFF];
-static mut GDT: [u64; 7] = GDT_INITIAL;
-static mut TSS: Tss =
-    Tss { reserved0: 0, rsp: [0; 3], reserved1: 0, ist: [0; 7], reserved2: 0, reserved3: 0, iomap_base: 104 };
-static mut FAULT_STACK: Stack = Stack([0; 8192]);
-static mut IDT: [IdtEntry; 256] =
-    [IdtEntry { offset_low: 0, selector: 0, ist: 0, flags: 0, offset_mid: 0, offset_high: 0, zero: 0 }; 256];
-
-/// Fills in the TSS descriptor and loads GDT, segments and task register.
-unsafe fn load_gdt(gdt: &mut [u64; 7], tss: &Tss) {
-    let base = tss as *const Tss as u64;
-    let limit = size_of::<Tss>() as u64 - 1;
-    gdt[3] = limit | (base & 0xFF_FFFF) << 16 | 0x89 << 40 | (base >> 24 & 0xFF) << 56;
-    gdt[4] = base >> 32;
-    unsafe {
-        let gdtr = TablePointer { limit: 55, base: gdt.as_ptr() as u64 };
-        asm!(
-            "lgdt [{gdtr}]",
-            "push 0x08",
-            "lea {tmp}, [rip + 2f]",
-            "push {tmp}",
-            "retfq",
-            "2:",
-            "mov ax, 0x10",
-            "mov ds, ax", "mov es, ax", "mov ss, ax", "mov fs, ax", "mov gs, ax",
-            "mov ax, 0x18",
-            "ltr ax",
-            gdtr = in(reg) &gdtr,
-            tmp = out(reg) _,
-            out("rax") _,
-        );
-    }
-}
-
-/// Must run once, with interrupts disabled.
-unsafe fn load_tables() {
-    unsafe {
-        let tss = &raw mut TSS;
-        (*tss).ist[0] = (&raw mut FAULT_STACK) as u64 + 8192;
-        load_gdt(&mut *(&raw mut GDT), &*tss);
-        syscall_init(0, tss);
-
-        let idt = &raw mut IDT;
-        let stubs = &raw const isr_stubs as u64;
-        for n in 0..256 {
-            let handler = stubs + 16 * n as u64;
-            (*idt)[n] = IdtEntry {
-                offset_low: handler as u16,
-                selector: 0x08,
-                ist: (n == 8) as u8,
-                flags: 0x8E,
-                offset_mid: (handler >> 16) as u16,
-                offset_high: (handler >> 32) as u32,
-                zero: 0,
-            };
-        }
-        load_idt();
-    }
-}
-
-unsafe fn load_idt() {
-    let idtr = TablePointer { limit: 4095, base: &raw const IDT as u64 };
-    unsafe { asm!("lidt [{}]", in(reg) &idtr) }
 }
 
 fn apic_write(reg: u32, value: u32) {
@@ -564,24 +385,7 @@ fn timer_start() {
 
 /// Tables, local APIC and timer of an additional CPU. Interrupts are off.
 pub fn init_ap(cpu: usize) {
-    // each CPU needs its own TSS, and so its own GDT and fault stack
-    let tss = alloc::boxed::Box::leak(alloc::boxed::Box::new(Tss {
-        reserved0: 0,
-        rsp: [0; 3],
-        reserved1: 0,
-        ist: [0; 7],
-        reserved2: 0,
-        reserved3: 0,
-        iomap_base: 104,
-    }));
-    let stack = alloc::boxed::Box::leak(alloc::boxed::Box::new(Stack([0; 8192])));
-    tss.ist[0] = stack as *mut Stack as u64 + 8192;
-    let gdt = alloc::boxed::Box::leak(alloc::boxed::Box::new(GDT_INITIAL));
-    unsafe {
-        load_gdt(gdt, tss);
-        syscall_init(cpu, tss);
-        load_idt();
-    }
+    entry::load_ap_tables(cpu);
     harden();
     if xsave_size() != 0 {
         enable_xsave(xsave_mask());
@@ -689,6 +493,6 @@ pub fn init(tsc_per_second: u64) {
     harden();
     init_vectors();
     TSC_PER_SECOND.store(tsc_per_second, Ordering::Relaxed);
-    unsafe { load_tables() }
+    unsafe { entry::load_tables() }
     timer_init(tsc_per_second);
 }

@@ -19,7 +19,22 @@ impl Process {
             5 => 0x200,
             _ => 0,
         };
-        let result = self.open_named(Self::convert_path(&path), flags);
+        let path = self.dos_path(&path, true);
+        let new = disposition == 4 && self.lookup(&path).is_err();
+        let result = self.open_named(path, flags);
+        // a file that was created or emptied is so on the volume at once, as other calls expect
+        if result >= 0
+            && write
+            && (matches!(disposition, 1 | 2 | 5) || new)
+            && let Err(error) = self.flush(result as u64)
+        {
+            if let Some(file) = self.file(result as u64) {
+                file.writing = false; // nothing is stored at close
+            }
+            self.close(result as u64);
+            self.win_error = error;
+            return INVALID_HANDLE as u64;
+        }
         if result < 0 {
             self.win_error = if result == ENOENT {
                 2
@@ -55,6 +70,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let n = p.write(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
+            }
+            if n == EPIPE && p.pipe_failed(a[0], 232) {
+                p.store_dword(a[3], 0);
+                return none;
+            }
+            if n == EBADF && p.descriptor_of(a[0]).is_none() {
+                return p.no_such_handle();
             }
             ok(n >= 0, p)
         }
@@ -97,6 +119,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
             }
+            // the end of a pipe is an error on Windows, not a read of nothing
+            if n == 0 && a[2] & 0xFFFF_FFFF != 0 && p.pipe_failed(a[0], 109) {
+                return none;
+            }
+            if n == EBADF && p.descriptor_of(a[0]).is_none() {
+                return p.no_such_handle();
+            }
             ok(n >= 0, p)
         }
         // NtWriteFile and NtReadFile(handle, event, apc, context, &status block, buffer, length, &offset, key)
@@ -108,12 +137,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.stack_argument(rsp, 3),
             );
             let handle = fd(a[0]);
-            let restore = p.file(handle).map(|f| f.at);
+            let restore = p.file(handle).map(|f| f.at());
             if offset != 0 && p.accessible(offset, 8, false) {
                 let at = unsafe { (offset as *const i64).read_unaligned() };
                 if at >= 0 {
                     if let Some(f) = p.file(handle) {
-                        f.at = at as usize;
+                        f.set_at(at as usize);
                     }
                 }
             }
@@ -121,7 +150,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 if name == "NtWriteFile" { p.write(handle, buffer, length) } else { p.read(handle, buffer, length) };
             if offset != 0 {
                 if let (Some(at), Some(f)) = (restore, p.file(handle)) {
-                    f.at = at;
+                    f.set_at(at);
                 }
             }
             let status: u64 = if n < 0 {
@@ -132,7 +161,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 0
             };
             p.store_qword(block, status);
-            p.store_qword(block + 8, if n > 0 { n as u64 } else { 0 });
+            p.store_qword(block.wrapping_add(8), if n > 0 { n as u64 } else { 0 });
             Done::Return(status)
         }
         // CreateFileA/W(name, access, share, security, disposition, flags, template)
@@ -143,9 +172,16 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.win_error = 87;
                 return Done::Return(INVALID_HANDLE as u64);
             };
-            Done::Return(p.create_file(path, a[1], disposition))
+            let handle = p.create_file(path, a[1], disposition);
+            if handle != INVALID_HANDLE as u64 && p.asks_inherit(a[3]) {
+                p.set_inherit(handle - HANDLE_BASE, true);
+            }
+            Done::Return(handle)
         }
-        "CloseHandle" if a[0] >= BASE => Done::Return(1),
+        "CloseHandle" if a[0] >= BASE => {
+            p.close_object(a[0]);
+            Done::Return(1)
+        }
         "CloseHandle" => {
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
@@ -157,12 +193,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let place = p.file(fd(a[0])).filter(|f| !f.dir && f.pipe.is_none()).and_then(|f| {
                 let base = match a[3] as u32 {
                     0 => 0,
-                    1 => f.at as i64,
+                    1 => f.at() as i64,
                     2 => f.len() as i64,
                     _ => return None,
                 };
                 let at = base.checked_add(offset).filter(|&at| (0..=u32::MAX as i64).contains(&at))?;
-                f.at = at as usize;
+                f.set_at(at as usize);
                 Some(at as u64)
             });
             if let (Some(at), true) = (place, a[2] != 0) {
@@ -231,22 +267,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }
             ok(true, p)
-        }
-        "DeleteFileA" | "RemoveDirectoryA" => {
-            let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
-            let result = match p.ask(Request::Remove(path)) {
-                Ok(_) => 0,
-                Err(e) => Process::errno(e),
-            };
-            ok(result == 0, p)
-        }
-        "CreateDirectoryA" => {
-            let Some(path) = p.windows_path(a[0]) else { return Done::Return(0) };
-            let result = match p.ask(Request::Mkdir(path)) {
-                Ok(_) => 0,
-                Err(e) => Process::errno(e),
-            };
-            ok(result == 0, p)
         }
         "GetCurrentDirectoryW" => Done::Return(p.put_wide(a[1], a[0], "C:\\")),
         "GetCurrentDirectoryA" => {

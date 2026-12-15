@@ -8,7 +8,23 @@ use std::path::PathBuf;
 
 const DRIVERS: [&str; 4] = ["e1000", "e1000e", "igb", "igc"];
 
+/// A DLL of DerpOS's own (`source` is a crate without dependencies), which the loader serves to Windows programs.
+fn user_dll(source: &str, name: &str, entry: &str) {
+    println!("cargo:rerun-if-changed=../{source}/src");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join(format!("{name}.dll"));
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let mut command = std::process::Command::new(rustc);
+    command.args(["--edition", "2024", "--target", "x86_64-pc-windows-msvc", "--crate-type", "cdylib"]);
+    command.args(["--crate-name", name, "-C", "panic=abort", "-C", "opt-level=s", "-C", "debuginfo=0"]);
+    command.args(["-C", "linker=rust-lld", "-C", entry, "-C", "link-arg=/NODEFAULTLIB"]);
+    command.args(["-C", "link-arg=/DYNAMICBASE", "-o"]).arg(out).arg(format!("../{source}/src/lib.rs"));
+    let built = command.status().is_ok_and(|s| s.success());
+    assert!(built, "cannot build {name}.dll (needs: rustup target add x86_64-pc-windows-msvc)");
+}
+
 fn main() {
+    user_dll("user-shlwapi", "shlwapi", "link-arg=/ENTRY:DllMain");
+    user_dll("user-winbase", "derpbase", "link-arg=/NOENTRY");
     for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
         println!("cargo:rerun-if-env-changed={name}");
     }

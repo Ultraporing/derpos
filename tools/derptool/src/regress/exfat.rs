@@ -67,6 +67,12 @@ pub fn make_exfat_disk(path: &Path) {
     vol[r + 36..r + 40].copy_from_slice(&usum.to_le_bytes());
     vol[r + 52..r + 56].copy_from_slice(&3u32.to_le_bytes());
     vol[r + 56..r + 64].copy_from_slice(&(upcase.len() as u64).to_le_bytes());
+    // the volume label entry
+    vol[r + 64] = 0x83;
+    vol[r + 65] = 9;
+    for (i, unit) in "Stick One".encode_utf16().enumerate() {
+        vol[r + 66 + i * 2..r + 68 + i * 2].copy_from_slice(&unit.to_le_bytes());
+    }
     let mut mbr = vec![0u8; 512];
     mbr[446 + 4] = 0x07;
     mbr[446 + 8..446 + 12].copy_from_slice(&2048u32.to_le_bytes());

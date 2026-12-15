@@ -1,0 +1,31 @@
+# math.ds: arithmetic with $(( )) and functions. Run: ds math.ds [n]
+@trace off
+function square
+  echo $1 squared is $(( $1 * $1 ))
+end
+function fact
+  if test $1 -le 1
+    set F=1
+    return 0
+  end
+  fact $(( $1 - 1 ))
+  set F=$(( F * $1 ))
+end
+function fails
+  return 3
+end
+set N=5
+if test $# -gt 0
+  set N=$1
+end
+square $N
+fact $N
+echo $N! = $F
+set SUM=0
+repeat 10 i
+  set SUM=$(( SUM + i ))
+end
+echo sum 1..10 = $SUM
+-fails
+echo fails gave $?
+echo after $0 $1

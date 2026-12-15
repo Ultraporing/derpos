@@ -221,6 +221,11 @@ impl Queue {
     }
 
     /// Where the device's used ring lies: its index (offset 2) grows with every buffer the device hands back.
+    /// The used index up to which `pop` has taken answers.
+    pub fn last_used(&self) -> u16 {
+        self.last_used
+    }
+
     pub fn used_ring(&self) -> usize {
         self.used.addr() as usize
     }

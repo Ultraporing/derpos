@@ -1,6 +1,7 @@
 //! Directory walking, path lookup and the state checks.
 
 use super::*;
+use crate::fs::Walk;
 
 impl Ntfs {
     /// Walks one index node in order: subnode first, then the entry.
@@ -88,6 +89,7 @@ impl Ntfs {
     pub(super) fn lookup(&self, path: &str) -> Result<(u64, Vec<u8>)> {
         let mut reference = REC_ROOT;
         let mut record = self.entry_record(reference)?;
+        let mut walk = Walk::new(REC_ROOT & REF_MASK);
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if le(&record, 0x16, 2)? & REC_IS_DIR == 0 {
                 return Err("not a directory");
@@ -96,6 +98,7 @@ impl Ntfs {
             let wanted = folded(part);
             reference =
                 self.entries(reference & REF_MASK)?.into_iter().find(|e| folded(&e.0) == wanted).ok_or("not found")?.1;
+            walk.enter(reference & REF_MASK)?;
             record = self.entry_record(reference)?;
         }
         Ok((reference & REF_MASK, record))
@@ -156,6 +159,20 @@ impl Ntfs {
                 );
                 clean = false;
             }
+        }
+        // record 2 is $LogFile: only its two restart pages are needed
+        let mut log = alloc::vec![0u8; 8192];
+        let read = match self.attr(2, AT_DATA, "") {
+            Ok(Some(a)) if a.size >= 8192 && a.flags & COMPRESSED_OR_ENCRYPTED == 0 => {
+                self.read_attr(&a, 0, &mut log).is_ok()
+            }
+            _ => false,
+        };
+        if !read || !super::logfile::clean(&log) {
+            println!(
+                "NTFS warning: the log ($LogFile) holds changes that are not written yet (let Windows mount and eject it)"
+            );
+            clean = false;
         }
         clean
     }

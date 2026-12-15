@@ -199,6 +199,7 @@ impl R {
         let mut outputs = Vec::new();
         let mut carry = String::new();
         let mut mon: Option<TcpStream> = None;
+        let mut unanswered = 0; // commands in a row after which no prompt came
         for step in steps {
             let (bytes, echo) = match step {
                 Step::W(secs) => {
@@ -251,8 +252,20 @@ impl R {
             let start = c.log.len();
             let _ = c.stream.write_all(&line);
             let out = c.wait_from(start, echo.as_deref(), b"derp> ", 60.0);
+            if c.after > start {
+                unanswered = 0;
+            } else {
+                unanswered += 1;
+                let typed = String::from_utf8_lossy(&line);
+                eprintln!("[{}] no prompt after: {} ({} bytes came)", self.name, typed.trim(), out.len());
+            }
             outputs.push(carry + &out);
             carry = String::new();
+            if unanswered == 3 || c.closed {
+                // a crashed or hung kernel: every further step would only wait out its time
+                eprintln!("[{}] FAILED: the VM does not answer any more, its remaining steps are skipped", self.name);
+                break;
+            }
         }
         if let Ok(path) = std::env::var("DERP_SERIAL_DUMP") {
             let _ = fs::write(path, &c.log);

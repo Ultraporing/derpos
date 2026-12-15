@@ -1,7 +1,6 @@
 //! Machine code for the C functions a program calls without a system call.
 
-pub(super) const NATIVE_NAMES: [&str; 9] =
-    ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr", "$dll_return"];
+use super::apinames::NATIVE_NAMES;
 
 // Functions a Windows program calls like C: no system call, machine code in the program's window.
 // rdi and rsi are saved: they are not volatile in the Windows calling convention.
@@ -153,12 +152,6 @@ core::arch::global_asm!(
     "4:",
     "mov rax, rcx",
     "ret",
-    // where DllMain returns to: rax = the module (kept on the stack), then back to the caller of LoadLibrary
-    ".global win_dllret",
-    "win_dllret:",
-    "mov rax, [rsp+0x20]",
-    "add rsp, 0x28",
-    "ret",
     ".global win_native_end",
     "win_native_end:",
 );
@@ -172,7 +165,6 @@ unsafe extern "C" {
     static win_strlen: u8;
     static win_strcmp: u8;
     static win_memchr: u8;
-    static win_dllret: u8;
     static win_native_end: u8;
 }
 
@@ -187,7 +179,6 @@ pub(super) fn native_code(name: &str) -> &'static [u8] {
         &raw const win_strlen,
         &raw const win_strcmp,
         &raw const win_memchr,
-        &raw const win_dllret,
         &raw const win_native_end,
     ];
     let n = NATIVE_NAMES.iter().position(|x| *x == name).unwrap_or(0);

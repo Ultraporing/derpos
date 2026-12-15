@@ -194,6 +194,18 @@ fn script_checks(r: &mut R, o: &Outs) {
         "test: numbers, strings, files",
         o[22].contains("lt=0") && o[24].contains("eq=1") && o[26].contains("dir=0") && o[28].contains("f=1"),
     );
+    r.check(
+        "DerpScript functions: arguments, recursion, return codes, arithmetic in repeat",
+        has_all(&o[29], &["6 squared is 36", "6! = 720", "sum 1..10 = 55", "fails gave 3", "after math.ds 6"])
+            && o[30].contains("exit=0"),
+    );
+    r.check(
+        "$(( )): precedence, hex, negative; division by zero stops the line",
+        o[31].contains("14 -32")
+            && o[32].contains("arithmetic: division by zero")
+            && !o[32].lines().any(|l| l.trim() == "never")
+            && o[33].contains("st=1"),
+    );
 }
 
 /// Keys sent through the QEMU monitor go through the PS/2 path and the layout tables.

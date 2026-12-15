@@ -43,13 +43,17 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 - PC speaker: PIT channel 2 and port 61h (bits 0 and 1) make a square wave in the host's audio stream (HDA), started
   when a program first switches the speaker on.
 - AdLib (OPL2, ports 388h/389h): registers, the two timers (card detection) and a tone generator in integer arithmetic: nine channels
-  of two operators, four waveforms, envelopes, feedback, FM and additive connection. No vibrato, tremolo, key scaling
-  or rhythm section yet. Sound Blaster is not announced on purpose: a game that finds one waits for its DMA and interrupts
-  (issue #49).
-- Sound Blaster 2.0 (220h, IRQ 7, DMA 1, announced by BLASTER=A220 I7 D1 T2): DSP reset, version, time constant, 8-bit
-  mono playback by single-cycle and auto-init DMA (8237 emulation), direct DAC, speaker on/off, interrupts at the end
-  of blocks in real time (by the audio stream, or by the clock without a sound card). No recording, no 16-bit/stereo
-  (Pro/16), no ADPCM yet.
+  of two operators, four waveforms, envelopes, feedback, FM and additive connection, vibrato, tremolo, key scale
+  level and the rhythm section (register BDh: bass drum, snare, tom-tom, cymbal, hi-hat; the noisy instruments are
+  approximated by an operator's envelope on noise). No key scale rate.
+- Sound Blaster 16 (220h, IRQ 7, 8-bit DMA 1, 16-bit DMA 5, announced by BLASTER=A220 I7 D1 H5 T6; DSP 4.05): DSP
+  reset, version, time constant or output rate (41h/42h), 8- and 16-bit, mono and stereo, signed and unsigned playback
+  by single-cycle and auto-init DMA (the SB 2.0 commands 14h/1Ch/90h/91h and the SB16 commands Bxh/Cxh, pause,
+  continue and exit auto-init for both widths), both 8237 controllers (channels 0-7), direct DAC, speaker on/off,
+  the mixer (index 224h, data 225h: IRQ and DMA set-up in 80h/81h, the interrupt source in 82h, master and voice
+  volumes 30h-33h, also set through the SB Pro registers 22h/04h), separate interrupt acknowledges (22Eh 8-bit, 22Fh 16-bit), interrupts at the end of blocks in real
+  time (by the audio stream, or by the clock without a sound card). SB Pro stereo for the old commands (mixer 0Eh bit 1). No recording, no
+  ADPCM yet.
 - Interrupt controller: mask registers (21h, A1h), the in-service register (read after OCW3) for the timer, keyboard and
   Sound Blaster lines, end-of-interrupt, and the vector base set by ICW1-4 (extenders move it off 8-15).
 - DPMI 0.9 host, stage 1 (`dos -p <program>`; off by default because DOS extenders such as DOS/4GW then take it instead of their own switching): INT 2Fh 1687h, the switch entry, host-owned GDT/IDT/LDT, INT 31h descriptors (0000-000C), real-mode vectors, protected-mode vectors, version, memory (0500-0502) from the XMS pool; INT 21h and the other BIOS/DOS services work from protected mode. DOS memory (0100/0101) and real-mode interrupt calls (0300) of host-served vectors work. The environment segment in the PSP (word 2Ch) is a selector while the program runs and is restored at its end; DJGPP programs start (tested with DOjS 1.14). Not yet: exceptions to the program, real-mode calls of the program's own code (0301/0302), callbacks, hardware interrupt reflection.
@@ -77,6 +81,10 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   while ticks wait) the next one goes in, up to 8 behind, so 140 Hz and more arrive in full. Other ports read 0xFF, writes are dropped.
 - Programs: `.COM` (one segment, at most 65280 bytes) and `.EXE` (MZ, relocations). PSP at `0800:0000`, memory to 640 KiB.
 - Ctrl+C stops the program.
+
+## Batch files
+
+Old DOS games often start through a `.BAT`, and Windows has `.CMD`; both run with `dos file.bat [args]`, `run file.bat` or Run in the explorer. `kernel/src/batch.rs` is the interpreter (it knows no machine), `kernel/src/shellcmd/batchrun.rs` the host: a `.COM` or DOS `.EXE` runs in the DOS machine with the options given to `dos` (`-a`, `-d`, `-p`), a Windows (PE) or DerpOS (ELF) program like `run` does, `CALL x.bat` runs a nested batch file, one started without `CALL` does not return. The exit code of a program is the `ERRORLEVEL`; `CD` changes the shell's folder. Served: `@`, `REM`, `::`, `:label`, `ECHO`, `SET`, `%0`-`%9`, `%*`, `%VAR%`, `%%`, `SHIFT`, `GOTO` (`:EOF`), `CALL :label`, `IF [NOT] ERRORLEVEL n | EXIST f | a==b`, `FOR %%v IN (...) DO`, `PAUSE`, `CLS`, `EXIT [/B] [n]`, `LH`; `PATH`, `PROMPT`, `MODE`, `VER` and the like do nothing, `>nul` is dropped. Reported and skipped: other redirection and pipes. Missing: `&`, `&&`, `||`, parentheses blocks, `SET /A`, `SETLOCAL`, `%~` modifiers. The file is untrusted: at most 256 KiB, 4000 lines, 20000 steps, 64 variables, 8 `CALL :label` levels, 6 nested files. Reference for the semantics: Wikibooks "Windows Batch Scripting" (cmd.exe; DOS's COMMAND.COM is simpler).
 
 ## Not there yet (in this order)
 

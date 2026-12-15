@@ -292,3 +292,13 @@ int pcix_set_mmrbc(struct pci_dev *dev, int bytes)
 
 MODULE_DESCRIPTION("DerpOS: Linux driver interfaces");
 MODULE_LICENSE("GPL");
+
+// One MSI message: DerpOS routes it and only wakes whoever waits for the network; the driver's handler still runs
+// from lx_run under DerpOS's lock, never in interrupt context. dev->irq stays the number request_irq gets.
+int pci_enable_msi(struct pci_dev *dev)
+{
+	if (dk_pci_msi(index_of(dev)) != 0)
+		return -ENOSYS;
+	dev->msi_enabled = 1;
+	return 0;
+}

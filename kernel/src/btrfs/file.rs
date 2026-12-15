@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::crypto::{inflate, lzo, zstd};
+use crate::fs::Walk;
 
 impl Btrfs {
     pub(super) fn inode(&mut self, node: Node) -> Result<Inode> {
@@ -37,11 +38,15 @@ impl Btrfs {
 
     pub(super) fn lookup(&mut self, path: &str) -> Result<Node> {
         let mut node = Node { tree: self.default_subvolume, ino: 256 };
+        // inode numbers repeat in every subvolume: the folder is the pair
+        let key = |n: Node| n.tree.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ n.ino;
+        let mut walk = Walk::new(key(node));
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if self.inode(node)?.mode & 0xF000 != 0x4000 {
                 return Err("not a directory");
             }
             node = self.entries(node)?.into_iter().find(|(name, _)| name == part).ok_or("not found")?.1;
+            walk.enter(key(node))?;
         }
         Ok(node)
     }

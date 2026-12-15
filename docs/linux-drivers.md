@@ -43,8 +43,11 @@ interrupt handler of DerpOS may only set a flag or wake; the Linux interrupt han
 lock, never in interrupt context.
 
 Limits so far:
-- Interrupts are not delivered. The handler is asked whenever the network stack looks for packets, as DerpOS's own
-  drivers are polled. MSI is next; the pin interrupt would need ACPI routing.
+- Interrupts: a driver that enables MSI (`pci_enable_msi`, e1000e and igb do) gets one message routed by DerpOS
+  (`dk_pci_msi`, once per device). Its DerpOS handler only wakes the network's waiter, which then runs the driver's
+  handler under `lx::CODE`, so the network sleeps until a frame arrives instead of looking every tick. MSI-X is not
+  offered (one vector per queue); without MSI (e1000) the handler is asked whenever the network looks for packets.
+  The pin interrupt would need ACPI routing.
 - XDP, traffic shaping, IPv6 checksum offload and flash access stop with the name of the missing function. ethtool,
   module parameters and power management do nothing.
 - `WARN_ON` is reported with its source line and the driver goes on; `BUG_ON` stops the system, as it would in
@@ -82,7 +85,7 @@ loads nothing. Not yet done: running it by itself at start and on hot plug, and 
     derptool bootstick <img> <BOOTX64.EFI> - - drivers=<out>   # a test stick with /DRIVERS
 
 CI builds a kernel with only e1000 inside and a key of that run, boots it with an e1000e card from a stick with the
-signed set (the network works), and with the serial changed after signing (no card, nothing loaded).
+signed set (the network works), and with the serial changed after signing (nothing loaded, DerpOS's own e1000e driver takes the card).
 
 ## Planned: finding, fetching and updating drivers
 

@@ -146,6 +146,9 @@ impl<H: Host> Dos<H> {
         if let Some(value) = self.sb_in(port) {
             return value;
         }
+        if let Some(value) = self.dma.port_in(port) {
+            return value as u32;
+        }
         match port {
             0x40 => {
                 let current = self.timer.counter();
@@ -177,7 +180,7 @@ impl<H: Host> Dos<H> {
         if self.vga_out(port, value, bytes) {
             return;
         }
-        if self.opl_out(port, value as u8) || self.sb_out(port, value as u8) {
+        if self.opl_out(port, value as u8) || self.sb_out(port, value as u8) || self.dma.port_out(port, value as u8) {
             return;
         }
         let value = value as u8;

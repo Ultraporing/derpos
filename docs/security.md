@@ -204,7 +204,9 @@ Out of scope for now: physical attacks, side channels between processes on one C
   damaged structures instead of trusting sizes, counts and offsets. Tools: `derptool fuzz` damages images at
   random and checks that mounting and walking never panics.
 - **TLS**: certificate chains are verified against built-in roots (`tls.rs`, `crypto/`); the crypto code has self
-  tests with known vectors (`crypto/selftest.rs`).
+  tests with known vectors (`crypto/selftest.rs`). RSA keys under 2048 bits are refused. An authority
+  restricted to certain names or uses is held to them (name constraints, extended key usage), and a critical extension
+  that is not understood refuses the certificate. Revocation and policies are not checked.
 - **No third-party code**: the kernel has no external crates, so there is no supply chain below the compiler.
 
 ## Known gaps (worked on in this order)
@@ -213,8 +215,9 @@ Out of scope for now: physical attacks, side channels between processes on one C
    around every user access (or copies through one checked function).
 2. **No address space randomization**: programs and the window base are at fixed addresses (a program can still
    be linked as PIE). Stack canaries and a hardened allocator inside the kernel are missing.
-3. **Fuzzing is shallow**: random byte damage finds shallow bugs; structure-aware mutation per file system and
-   coverage guidance would find more. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
+3. **Fuzzing is shallow**: the certificate parser and the decompressors are fuzzed with coverage guidance (`fuzz/`,
+   weekly in CI). The file systems only get random byte damage (`derptool fuzz`); structure-aware mutation and
+   coverage guidance would find more there. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
 4. **Limits on work done for untrusted input**: recursion depth, directory sizes and allocation sizes taken from
    disk data need one audit pass (`mem::file_limit()` exists for file reads).
 5. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file
@@ -222,8 +225,12 @@ Out of scope for now: physical attacks, side channels between processes on one C
 6. **Interrupt handlers and DMA**: devices can write anywhere in memory (no IOMMU use). Needs VT-d/AMD-Vi
    (not usable on the development PC: virtualization is off there) or bounce buffers only. The handlers themselves
    (`irq`, #9) use nothing a device wrote except one status register or ring index to decide whether the message
-   is theirs; a device that sends messages without cause only costs wake-ups and shows up as "not claimed" in `irq`
-   (no storm protection yet: a flood of messages is not masked).
+   is theirs; a device that sends messages without cause only costs wake-ups and shows up as "not claimed" in `irq`.
+   Storm protection (`kernel/src/irq/storm.rs`): when at most 100 of a vector's last 100,000 interrupts were
+   claimed, the vector is switched off for good (its handler is no longer called, the source is masked: the IOAPIC
+   line, the MSI-X table entry or the MSI mask bit; the driver falls back to the timer tick) and `irq` says so. An MSI
+   device without per-vector masking cannot be masked at the source: its flood still costs the interrupt entry, but
+   no handler work.
 7. **No code signing of programs, and no privilege levels between programs** (see "Guests keep working": they
    must follow the guest's own permissions, not a DerpOS invention).
 8. **The `run` of foreign programs trusts the installed system**: when real Windows or Linux libraries are used,
@@ -288,6 +295,9 @@ after the header copies and the key slot areas (checked when the header is parse
 header or the key slots; `flush` goes through to the disk. The rules of plain volumes apply unchanged: nothing is
 written unless the volume is mounted with `-w` or the tick box, and a driver that refuses writes (dirty NTFS, ...)
 says so.
+
+NTFS is written only when the volume is not marked dirty, Windows is not hibernated and `$LogFile` has nothing left to
+replay. An XFS volume is written only when the last thing in its log is the record of a clean unmount.
 
 Checked once against the real tools (Alpine VM, cryptsetup 2.8.8, e2fsprogs 1.47.4, dosfstools 4.2): cryptsetup made
 a LUKS2 container (4096-byte sectors, pbkdf2) with ext4 and a LUKS1 container with FAT32 and wrote a file into each;

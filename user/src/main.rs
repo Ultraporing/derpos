@@ -6,6 +6,8 @@
 
 use core::arch::{asm, global_asm};
 
+mod hostile;
+
 const READ: u64 = 0;
 const WRITE: u64 = 1;
 const OPEN: u64 = 2;
@@ -158,10 +160,24 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             unsafe { core::ptr::read_volatile(0x10_0000 as *const u64) };
             print("NOT STOPPED\n");
         }
+        b"int80" => {
+            print("calling int 80h\n");
+            unsafe { asm!("int 0x80", in("eax") 1) };
+            print("NOT STOPPED\n");
+        }
         b"priv" => {
             print("executing cli\n");
             unsafe { asm!("cli") };
             print("NOT STOPPED\n");
+        }
+        b"hostile" => {
+            hostile::calls();
+            exit(0)
+        }
+        b"badstack" => hostile::bad_stack(),
+        b"eatmem" => {
+            hostile::memory();
+            exit(0)
         }
         b"badptr" => {
             // the kernel must refuse to read its own memory for a program

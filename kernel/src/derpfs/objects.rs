@@ -1,6 +1,7 @@
 //! Inodes, directories, path resolution and file data.
 
 use super::*;
+use crate::fs::Walk;
 
 impl DerpFs {
     // ------------------------------------------------------------ objects
@@ -48,6 +49,7 @@ impl DerpFs {
             return Err("damaged DerpFS volume (root is not a directory)");
         }
         let mut o = Object { oid: ROOT_OID, size, kind };
+        let mut walk = Walk::new(ROOT_OID);
         for (depth, name) in path.split('/').filter(|p| !p.is_empty()).enumerate() {
             if o.kind != KIND_DIR {
                 return Err("not a directory");
@@ -60,6 +62,7 @@ impl DerpFs {
             if kind != entry.kind {
                 return Err("damaged DerpFS volume (entry kind mismatch)");
             }
+            walk.enter(entry.child)?;
             o = Object { oid: entry.child, size, kind };
         }
         Ok(o)

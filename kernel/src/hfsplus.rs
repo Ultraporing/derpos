@@ -6,6 +6,7 @@
 //! a journal that needs replay. Every on-disk value is untrusted.
 
 use crate::block::Result;
+use crate::fs::Walk;
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::Volume;
 use alloc::boxed::Box;
@@ -235,12 +236,14 @@ impl Hfs {
     fn lookup(&self, path: &str) -> Result<Option<Entry>> {
         let mut folder = ROOT;
         let mut current = None;
+        let mut walk = Walk::new(ROOT as u64);
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if current.as_ref().is_some_and(|e: &Entry| !e.folder) {
                 return Err("not a directory");
             }
             let entry = self.entries(folder)?.into_iter().find(|e| self.same(&e.name, part)).ok_or("not found")?;
             folder = entry.id;
+            walk.enter(folder as u64)?;
             current = Some(entry);
         }
         Ok(current)

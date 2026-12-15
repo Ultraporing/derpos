@@ -37,7 +37,7 @@ impl Net {
 
     /// Asks a DHCP server for an address. True if the answer was applied.
     pub(super) fn dhcp(&mut self) -> bool {
-        let xid = (cpu::ticks() as u32).wrapping_mul(2654435761) ^ 0x4445_5250;
+        let xid = u32::from_le_bytes(crate::rng::bytes::<4>()); // random: a forged offer must guess it
         let old = self.ip;
         self.ip = [0; 4];
         self.udp.clear();

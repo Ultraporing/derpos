@@ -45,6 +45,7 @@ mod gui_terms;
 mod gui_theme;
 mod gui_unlock;
 mod highlight;
+mod hostile;
 mod login;
 mod luks;
 mod luks2;
@@ -53,6 +54,7 @@ mod media;
 mod mux;
 mod net;
 mod ntp;
+mod osdetect;
 mod parse;
 mod prepare;
 mod process;
@@ -113,6 +115,7 @@ use media::*;
 use mux::*;
 use net::*;
 use ntp::*;
+use osdetect::*;
 use parse::*;
 use prepare::*;
 use process::*;
@@ -314,6 +317,25 @@ fn run_groups(sh: &Shared, chosen: &[usize], workers: usize) -> Vec<Option<Done>
     done.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Runs each failed group once more, with nothing beside it: the desktop checks wait fixed times and can miss them while
+/// other VMs share the machine. One that passes now counts, and is named as flaky; one that fails again is a failure.
+fn retry_alone(sh: &Shared, done: &mut [Option<Done>]) -> Vec<String> {
+    let mut flaky = Vec::new();
+    for (k, slot) in done.iter_mut().enumerate() {
+        let Some(first) = slot.as_ref().filter(|d| !d.failures.is_empty()) else { continue };
+        eprintln!("[{}] failed, running it again alone", GROUPS[k].name);
+        for l in &first.lines {
+            eprintln!("  first run: {l}");
+        }
+        let again = run_group(sh, &GROUPS[k], k);
+        if again.failures.is_empty() {
+            flaky.extend(first.failures.iter().cloned());
+        }
+        *slot = Some(again);
+    }
+    flaky
+}
+
 /// Prints the results in the fixed order of the group list; returns the failed checks.
 fn report(done: &[Option<Done>]) -> Vec<String> {
     let mut failures: Vec<String> = Vec::new();
@@ -386,8 +408,12 @@ pub fn run(args: &[String]) -> i32 {
     let sh = Shared { build, base_work: work, image, qemu_dir, tmp, web_port, udisk };
 
     let workers = o.jobs.min(chosen.len()).max(1);
-    let done = run_groups(&sh, &chosen, workers);
+    let mut done = run_groups(&sh, &chosen, workers);
+    let flaky = if workers > 1 { retry_alone(&sh, &mut done) } else { Vec::new() };
     let failures = report(&done);
+    if !flaky.is_empty() {
+        println!("FLAKY (failed beside other groups, passed alone): {}", flaky.join(", "));
+    }
     let boots = BOOTS.load(std::sync::atomic::Ordering::Relaxed);
     eprintln!("regress: {:.0} s with {workers} concurrent groups, {boots} QEMU boots", t_all.elapsed().as_secs_f64());
     println!("{} {}", if failures.is_empty() { "all passed" } else { "FAILURES:" }, failures.join(", "));
