@@ -84,6 +84,20 @@ fn use_card(nic: Nic) {
     }
 }
 
+/// A USB Ethernet adapter was found: it becomes the network card if there is none yet.
+pub fn attach_usb(card: crate::usb::EthernetCard) {
+    if NET.lock().is_some() {
+        println!("usb-ethernet: {} found, the network card in use stays", ip_mac(card.mac));
+        return;
+    }
+    println!("usb-ethernet: {}", ip_mac(card.mac));
+    use_card(Nic::Usb(card));
+}
+
+fn ip_mac(m: Mac) -> String {
+    alloc::format!("{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}", m[0], m[1], m[2], m[3], m[4], m[5])
+}
+
 /// Is there a network card?
 pub fn present() -> bool {
     NET.lock().is_some()

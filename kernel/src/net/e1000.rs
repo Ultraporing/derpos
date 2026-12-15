@@ -252,6 +252,7 @@ pub(super) enum Nic {
     Intel(E1000),
     Virtio(crate::virtio::Net),
     Realtek(super::rtl8139::Rtl8139),
+    Usb(crate::usb::EthernetCard),
     #[cfg(feature = "linux-drivers")]
     Linux(crate::lx::net::Card),
 }
@@ -262,6 +263,7 @@ impl Nic {
             Nic::Intel(n) => n.mac,
             Nic::Virtio(n) => n.mac,
             Nic::Realtek(n) => n.mac,
+            Nic::Usb(n) => n.mac,
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(n) => n.mac,
         }
@@ -272,16 +274,18 @@ impl Nic {
             Nic::Intel(n) => n.model,
             Nic::Virtio(_) => "virtio-net",
             Nic::Realtek(_) => "rtl8139",
+            Nic::Usb(_) => "USB Ethernet (CDC ECM)",
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(_) => "Intel e1000 family, Linux driver",
         }
     }
 
-    pub(super) fn link_up(&self) -> bool {
+    pub(super) fn link_up(&mut self) -> bool {
         match self {
             Nic::Intel(n) => n.link_up(),
             Nic::Virtio(_) => true,
             Nic::Realtek(n) => n.link_up(),
+            Nic::Usb(n) => n.link_up(),
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(n) => n.link_up(),
         }
@@ -292,6 +296,7 @@ impl Nic {
             Nic::Intel(n) => n.send(frame),
             Nic::Virtio(n) => n.send(frame),
             Nic::Realtek(n) => n.send(frame),
+            Nic::Usb(n) => n.send(frame),
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(n) => n.send(frame),
         };
@@ -306,6 +311,7 @@ impl Nic {
             Nic::Intel(n) => n.receive(),
             Nic::Virtio(n) => n.receive(),
             Nic::Realtek(n) => n.receive(),
+            Nic::Usb(n) => n.receive(),
             #[cfg(feature = "linux-drivers")]
             Nic::Linux(n) => n.receive(),
         };

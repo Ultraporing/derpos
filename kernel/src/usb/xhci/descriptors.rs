@@ -13,6 +13,11 @@ impl Interface {
 }
 
 pub fn interfaces(config: &[u8]) -> Vec<Interface> {
+    interfaces_with_alt(config, 0)
+}
+
+/// The interfaces in their alternate setting `alt` (a USB network card has its bulk endpoints in setting 1).
+pub fn interfaces_with_alt(config: &[u8], alt: u8) -> Vec<Interface> {
     let mut out: Vec<Interface> = Vec::new();
     let (mut at, mut active) = (0, false);
     while at + 2 <= config.len() {
@@ -23,7 +28,7 @@ pub fn interfaces(config: &[u8]) -> Vec<Interface> {
         let d = &config[at..at + len];
         match d[1] {
             4 if len >= 9 => {
-                active = d[3] == 0;
+                active = d[3] == alt;
                 if active {
                     out.push(Interface { number: d[2], class: [d[5], d[6], d[7]], endpoints: Vec::new() });
                 }

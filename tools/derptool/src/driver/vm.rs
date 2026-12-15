@@ -115,7 +115,18 @@ impl Vm {
             a.extend(["-cpu".into(), c.clone()]);
         }
         if cfg.net {
-            a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);
+            // a USB network card (`--nic usb-net`) sits on a controller of its own
+            if cfg.nic.starts_with("usb-") {
+                a.extend(["-device".into(), "qemu-xhci,id=usbnet".into()]);
+                a.extend([
+                    "-netdev".into(),
+                    "user,id=n0".into(),
+                    "-device".into(),
+                    format!("{},netdev=n0,bus=usbnet.0", cfg.nic),
+                ]);
+            } else {
+                a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);
+            }
         } else {
             a.extend(["-net".into(), "none".into()]);
         }

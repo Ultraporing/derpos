@@ -169,6 +169,8 @@ pub const NET_CARDS: Group = Group {
         "igb: received frames raise its MSI message",
         "rtl8139: found, address by DHCP",
         "rtl8139: ping and a 60 KB page over TCP",
+        "usb-net: found as a USB Ethernet adapter, address by DHCP",
+        "usb-net: ping and a 60 KB page over TCP",
     ],
     run: g_net_cards,
 };
