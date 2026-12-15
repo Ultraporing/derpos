@@ -113,7 +113,7 @@ own address space) so that a hole in a driver is not a hole in the kernel.
 ## Licence
 
 The modules are built from Linux (GPL-2.0 only). DerpOS is GPL-2.0-or-later, so a kernel with embedded modules is
-distributed under GPL-2.0, together with the pinned Linux source; the normal build embeds none.
+distributed under GPL-2.0, together with the pinned Linux source. The nightly and release builds embed the network drivers (so there is always a network); a plain `cargo build` embeds none.
 
 ## How drivers reach a machine (plan)
 
