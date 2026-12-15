@@ -10,6 +10,7 @@
   programs mapping everything).
 - Security (code review): no program window sees what is typed at the login screen or the unlock box; a DOS program
   can no longer halt the machine or drop the host's cache; absurd USB mouse movements and disk sizes are refused.
+- Security (code review): `-w` is refused while an NTFS or XFS volume has changes in its log that are not written yet.
 - Fuzzing: the certificate parser and the decompressors run under libFuzzer every week (`fuzz/`).
 - TLS and certificates: RSA keys under 2048 bits are refused (before: under 1024). RSA PKCS#1 signatures of keys whose length is no multiple of 4 bytes are no longer rejected by mistake.
 - Releases and nightly builds carry a provenance statement (`*.intoto.jsonl`): check a file with `gh attestation verify <file> --repo Ultraporing/derpos`.
