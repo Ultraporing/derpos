@@ -1,9 +1,13 @@
 //! X.509 certificates (RFC 5280) as far as TLS needs them: parse, check the
 //! signatures along a chain up to a trusted root, validity times, the CA flag
-//! and path length, and the host name. Input is untrusted.
+//! and path length, the host name, what an authority is restricted to (name
+//! constraints, extended key usage) and unknown critical extensions. Input is
+//! untrusted.
 //!
-//! Not checked: revocation, name constraints, policies and unknown critical
-//! extensions. Those are limits of this implementation, not of TLS.
+//! Not checked: revocation and policies. Those are limits of this
+//! implementation, not of TLS.
+
+mod limits;
 
 use super::der;
 use super::ecdsa::{self, Curve};
@@ -38,6 +42,7 @@ pub struct Certificate<'a> {
     pub is_ca: bool,
     path_length: Option<u64>,
     key_usage: Option<u8>,
+    limits: limits::Limits<'a>,
 }
 
 const OID_RSA_ENCRYPTION: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
@@ -171,6 +176,7 @@ impl<'a> Certificate<'a> {
             is_ca: false,
             path_length: None,
             key_usage: None,
+            limits: limits::Limits::default(),
         };
         // optional unique ids, then the extensions
         while let Some((tag, content, rest)) = der::read(fields) {
@@ -188,8 +194,10 @@ impl<'a> Certificate<'a> {
             let (extension, rest) = der::expect(list, 0x30)?;
             list = rest;
             let (oid, mut after) = der::expect(extension, 0x06)?;
-            if let Some((_, rest)) = der::expect(after, 0x01) {
-                after = rest; // critical
+            let mut critical = false;
+            if let Some((flag, rest)) = der::expect(after, 0x01) {
+                critical = flag.first().is_some_and(|&b| b != 0);
+                after = rest;
             }
             let (value, _) = der::expect(after, 0x04)?;
             match oid {
@@ -216,7 +224,7 @@ impl<'a> Certificate<'a> {
                     let (bits, _) = der::expect(value, 0x03)?;
                     self.key_usage = bits.get(1).copied();
                 }
-                _ => {}
+                _ => self.limits.extension(oid, value, critical)?,
             }
         }
         Some(())
@@ -284,14 +292,15 @@ pub fn verify_chain(chain: &[&[u8]], host: &str, now: u64, roots: &[&[u8]]) -> R
         roots.iter().filter_map(|r| Certificate::parse(r)).filter(|a| a.valid_at(now)).collect();
     for (k, certificate) in certificates.iter().enumerate() {
         for anchor in &anchors {
+            // the certificate is the trusted one itself, or was issued by it
             if certificate.subject == anchor.subject
                 && certificate.key == anchor.key
                 && certificate.key != Key::Unsupported
             {
-                return Ok(());
+                return limits::check(&certificates[..k], anchor, host);
             }
             if certificate.issuer == anchor.subject && anchor.may_sign_certificates() && certificate.signed_by(anchor) {
-                return Ok(());
+                return limits::check(&certificates[..=k], anchor, host);
             }
         }
         let Some(above) = certificates.get(k + 1) else { break };
