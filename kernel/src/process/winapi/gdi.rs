@@ -1,13 +1,14 @@
 //! Drawing: device contexts, brushes and text.
 
 use super::*;
+use crate::gui::native::near;
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
         // BeginPaint(window, &PAINTSTRUCT): erases with the class background; the structure holds the context and the area
         "BeginPaint" => {
-            let Some(id) = window_of(a[0]) else { return none };
+            let Some(id) = window_of(p, a[0]) else { return none };
             let Some((width, height)) = crate::gui::native::with(id, |w| {
                 w.paint = false;
                 if let Some(color) = w.background {
@@ -29,18 +30,18 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(DC_BASE + id as u64)
         }
         "EndPaint" | "ReleaseDC" | "DeleteObject" => Done::Return(1),
-        "GetDC" => Done::Return(window_of(a[0]).map_or(0, |id| DC_BASE + id as u64)),
+        "GetDC" => Done::Return(window_of(p, a[0]).map_or(0, |id| DC_BASE + id as u64)),
         "TextOutW" | "TextOutA" => {
             // TextOut(context, x, y, text, length)
             let length = p.stack_argument(rsp, 0) as i32;
-            let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[3], length, name == "TextOutW")) else {
+            let (Some(id), Some(text)) = (context_of(p, a[0]), p.text_of(a[3], length, name == "TextOutW")) else {
                 return none;
             };
             crate::gui::native::with(id, |w| w.text(a[1] as i32, a[2] as i32, text.chars()));
             Done::Return(1)
         }
         "SetTextColor" | "SetBkColor" => {
-            let Some(id) = context_of(a[0]) else { return none };
+            let Some(id) = context_of(p, a[0]) else { return none };
             let new = rgb(a[1] as u32);
             let old = crate::gui::native::with(id, |w| {
                 core::mem::replace(
@@ -51,13 +52,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(old.map_or(0, rgb) as u64)
         }
         "SetBkMode" => {
-            let Some(id) = context_of(a[0]) else { return none };
+            let Some(id) = context_of(p, a[0]) else { return none };
             let old = crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.transparent, a[1] == 1));
             Done::Return(if old == Some(true) { 1 } else { 2 })
         }
         // FillRect(context, &rect, brush): the brush is a handle, or a system color index plus 1
         "FillRect" => {
-            let Some(id) = context_of(a[0]) else { return none };
+            let Some(id) = context_of(p, a[0]) else { return none };
             let rect = [
                 p.peek32(a[1]) as i32,
                 p.peek32(a[1].wrapping_add(4)) as i32,
@@ -77,8 +78,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         // Rectangle(context, left, top, right, bottom): filled with the brush, outlined with the pen
         "Rectangle" => {
-            let (left, top, right, bottom) = (a[1] as i32, a[2] as i32, a[3] as i32, p.stack_argument(rsp, 0) as i32);
-            let Some(id) = context_of(a[0]) else { return none };
+            let (left, top) = (near(a[1] as i32), near(a[2] as i32));
+            let (right, bottom) = (near(a[3] as i32), near(p.stack_argument(rsp, 0) as i32));
+            let Some(id) = context_of(p, a[0]) else { return none };
             crate::gui::native::with(id, |w| {
                 let context = w.context;
                 if let Some(color) = context.brush {
@@ -94,7 +96,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "MoveToEx" => {
-            let Some(id) = context_of(a[0]) else { return none };
+            let Some(id) = context_of(p, a[0]) else { return none };
             let old =
                 crate::gui::native::with(id, |w| core::mem::replace(&mut w.context.at, (a[1] as i32, a[2] as i32)));
             if let (Some(old), true) = (old, p.accessible(a[3], 8, true)) {
@@ -106,7 +108,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "LineTo" => {
-            let Some(id) = context_of(a[0]) else { return none };
+            let Some(id) = context_of(p, a[0]) else { return none };
             crate::gui::native::with(id, |w| {
                 let (from, color) = (w.context.at, w.context.pen);
                 if let Some(color) = color {
@@ -118,20 +120,21 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "StretchDIBits" => blit::stretch(p, rsp, a),
         "SetPixel" => {
-            let Some(id) = context_of(a[0]) else { return none };
+            let Some(id) = context_of(p, a[0]) else { return none };
             crate::gui::native::with(id, |w| w.pixel(a[1] as i32, a[2] as i32, rgb(a[3] as u32)));
             Done::Return(a[3] & 0xFF_FFFF)
         }
         // DrawTextW(context, text, length, &rect, format): one line; DT_CENTER (1), DT_RIGHT (2), DT_VCENTER (4)
         "DrawTextW" => {
             let format = p.stack_argument(rsp, 0) as u32;
-            let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[1], a[2] as i32, true)) else { return none };
+            let (Some(id), Some(text)) = (context_of(p, a[0]), p.text_of(a[1], a[2] as i32, true)) else { return none };
             let rect = [
                 p.peek32(a[3]) as i32,
                 p.peek32(a[3].wrapping_add(4)) as i32,
                 p.peek32(a[3].wrapping_add(8)) as i32,
                 p.peek32(a[3].wrapping_add(12)) as i32,
-            ];
+            ]
+            .map(near);
             let line: String = text.chars().take_while(|&c| c != '\n' && c != '\r').collect();
             let columns = crate::gui::native::columns(line.chars());
             let x = if format & 1 != 0 {
@@ -181,7 +184,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(OBJECT_BASE + p.winx.objects.len() as u64 - 1)
         }
         "SelectObject" => {
-            let Some(id) = context_of(a[0]) else { return none };
+            let Some(id) = context_of(p, a[0]) else { return none };
             // (kind, color) of the object: stock objects first
             let object = match a[1] {
                 0x7180_0000 => Some((1, Some(0xFFFFFF))),

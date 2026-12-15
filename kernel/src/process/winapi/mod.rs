@@ -183,12 +183,24 @@ fn a_stack(p: &mut Process, rsp: u64, n: u64) -> i32 {
     p.stack_argument(rsp, n) as i32
 }
 
-fn window_of(handle: u64) -> Option<u32> {
-    handle.checked_sub(WND_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+/// A program reaches its own windows only: handles are easy to guess.
+fn own(owner: u32, id: u64) -> Option<u32> {
+    let id = u32::try_from(id).ok()?;
+    (crate::gui::native::owner(id) == Some(owner)).then_some(id)
 }
 
-fn context_of(handle: u64) -> Option<u32> {
-    handle.checked_sub(DC_BASE).filter(|&id| id > 0 && id < 0x10_0000).map(|id| id as u32)
+fn window_of(p: &Process, handle: u64) -> Option<u32> {
+    own(p.id, handle.checked_sub(WND_BASE)?)
+}
+
+fn context_of(p: &Process, handle: u64) -> Option<u32> {
+    own(p.id, handle.checked_sub(DC_BASE)?)
+}
+
+/// The handle of a control in a window of the program.
+fn control_of(p: &Process, handle: u64) -> Option<u64> {
+    let index = handle.checked_sub(crate::gui::native::CHILD_BASE).filter(|_| handle < DC_BASE)?;
+    own(p.id, index / 256).map(|_| handle)
 }
 
 /// COLORREF (0x00BBGGRR) to 0xRRGGBB.

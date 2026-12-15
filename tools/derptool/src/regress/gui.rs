@@ -139,6 +139,7 @@ pub fn g_gui_win(r: &mut R) {
             "wait:2",
             "type:run winstd.exe gui",
             "wait:3",
+            "expect:foreign window refused",
             "move:200,194",
             "click",
             "wait:1",

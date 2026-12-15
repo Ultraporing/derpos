@@ -6,6 +6,7 @@ mod crt;
 mod files;
 mod memtime;
 mod once;
+mod poke;
 mod procs;
 mod race;
 mod shlwapi;
@@ -26,6 +27,7 @@ fn main() {
             }
         }
         Some("badptr") => badptr::run(),
+        Some("poke") => poke::foreign(&args[2]),
         Some("race") => race::run(),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
@@ -536,6 +538,7 @@ mod gui {
                 std::ptr::null(),
             );
             ShowWindow(hwnd, 1);
+            crate::poke::run(hwnd);
             // RAWINPUTDEVICE: usage page 1 and usage 2 (mouse), no flags, this window
             RegisterRawInputDevices(&[0x0002_0001, 0, hwnd as u32, (hwnd as u64 >> 32) as u32], 1, 16);
             let mut msg: Msg = std::mem::zeroed();

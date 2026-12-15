@@ -39,7 +39,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             let class = if a[1] >= 0x1_0000 { p.wide(a[1], 256).map(|c| c.to_ascii_lowercase()) } else { None };
             // controls of the system: BUTTON and STATIC are children of a window and drawn by the desktop
-            if let (Some(c), Some(parent)) = (class.as_deref(), window_of(p.stack_argument(rsp, 4))) {
+            let parent = p.stack_argument(rsp, 4);
+            if let (Some(c), Some(parent)) = (class.as_deref(), window_of(p, parent)) {
                 if c == "button" || c == "static" || c == "edit" {
                     let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
                     let text = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
@@ -106,12 +107,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         | "SetCapture"
         | "ReleaseCapture" => Done::Return((name != "ShowWindow" && name != "EnableWindow") as u64),
         "IsWindow" | "IsWindowVisible" => {
-            Done::Return(window_of(a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64)
+            Done::Return(window_of(p, a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64)
         }
         "GetFocus" | "GetActiveWindow" | "GetParent" => none,
         "GetDesktopWindow" => Done::Return(1),
         "DestroyWindow" => {
-            let Some(id) = window_of(a[0]) else { return none };
+            let Some(id) = window_of(p, a[0]) else { return none };
             let wndproc = crate::gui::native::with(id, |w| w.wndproc);
             crate::gui::native::close(id);
             match wndproc {
@@ -125,7 +126,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         // GetMessageW(&message, window, min, max) waits; PeekMessageW(&message, window, min, max, flags) does not
         "GetMessageW" | "PeekMessageW" => {
-            let filter = window_of(a[1]);
+            let filter = window_of(p, a[1]);
             loop {
                 let found = crate::gui::native::next_message(p.id as u32, filter, cpu::ticks());
                 let (hwnd, message, wparam, lparam) = match found {
@@ -166,7 +167,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.peek64(a[0].wrapping_add(16)),
                 p.peek64(a[0].wrapping_add(24)),
             );
-            let Some(id) = window_of(hwnd) else { return none };
+            let Some(id) = window_of(p, hwnd) else { return none };
             let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
             // a timer with a function calls that: function(window, WM_TIMER, id, time)
             if message == 0x113 && lparam != 0 {
@@ -174,11 +175,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
         }
-        "SendMessageW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => {
+        "SendMessageW" if control_of(p, a[0]).is_some() => {
             Done::Return(crate::gui::native::child_message(a[0], a[1] as u32, a[2]))
         }
         "IsDlgButtonChecked" | "CheckDlgButton" => {
-            let handle = window_of(a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]));
+            let handle = window_of(p, a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]));
             if handle == 0 {
                 return none;
             }
@@ -189,13 +190,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(crate::gui::native::child_message(handle, 0xF0, 0))
         }
         "SendMessageW" => {
-            let Some(wndproc) = window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else {
+            let Some(wndproc) = window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else {
                 return none;
             };
             p.call_chain(rsp, &[(wndproc, a)], None)
         }
         "PostMessageW" => {
-            let Some(id) = window_of(a[0]) else { return none };
+            let Some(id) = window_of(p, a[0]) else { return none };
             crate::gui::native::post(id, a[1] as u32, a[2], a[3]);
             Done::Return(1)
         }
@@ -230,7 +231,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         // DefWindowProcW(window, message, wparam, lparam)
         "DefWindowProcW" => {
-            let id = window_of(a[0]);
+            let id = window_of(p, a[0]);
             match a[1] as u32 {
                 0x10 => {
                     // WM_CLOSE destroys the window
@@ -254,10 +255,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         // GetWindowTextW(window, buffer, size) and GetWindowTextLengthW(window) of controls and windows
         "GetWindowTextW" | "GetWindowTextLengthW" => {
-            let text = if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE {
+            let text = if control_of(p, a[0]).is_some() {
                 crate::gui::native::child_text(a[0])
             } else {
-                window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| w.title.clone()))
+                window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| w.title.clone()))
             };
             let Some(text) = text else { return none };
             let units: Vec<u16> = text.encode_utf16().collect();
@@ -275,18 +276,18 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(n as u64)
         }
-        "GetDlgItem" => Done::Return(window_of(a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]))),
-        "SetWindowTextW" if a[0] >= crate::gui::native::CHILD_BASE && a[0] < DC_BASE => {
+        "GetDlgItem" => Done::Return(window_of(p, a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]))),
+        "SetWindowTextW" if control_of(p, a[0]).is_some() => {
             let Some(title) = p.wide(a[1], 256) else { return none };
             Done::Return(crate::gui::native::set_child_text(a[0], title) as u64)
         }
         "SetWindowTextW" => {
-            let (Some(id), Some(title)) = (window_of(a[0]), p.wide(a[1], 256)) else { return none };
+            let (Some(id), Some(title)) = (window_of(p, a[0]), p.wide(a[1], 256)) else { return none };
             crate::gui::native::with(id, |w| w.title = title);
             Done::Return(1)
         }
         "SetWindowLongPtrW" | "SetWindowLongW" | "GetWindowLongPtrW" | "GetWindowLongW" => {
-            let Some(id) = window_of(a[0]) else { return none };
+            let Some(id) = window_of(p, a[0]) else { return none };
             let set = name.starts_with("Set");
             let index = a[1] as i32;
             let value = a[2];
@@ -303,7 +304,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "GetClientRect" | "GetWindowRect" => {
             let Some((width, height)) =
-                window_of(a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.width, w.height)))
+                window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.width, w.height)))
             else {
                 return none;
             };
@@ -329,7 +330,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 if p.peek32(at) != 0x0002_0001 {
                     continue;
                 }
-                let (remove, target) = (p.peek32(at.wrapping_add(4)) & 1 != 0, window_of(p.peek64(at.wrapping_add(8))));
+                let (remove, target) = (p.peek32(at.wrapping_add(4)) & 1 != 0, p.peek64(at.wrapping_add(8)));
+                let target = window_of(p, target);
                 crate::gui::native::of_process(p.id as u32, |w| {
                     if target.is_none_or(|id| id == w.id) {
                         w.raw_mouse = !remove;
@@ -373,20 +375,20 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "InvalidateRect" => {
-            if let Some(id) = window_of(a[0]) {
+            if let Some(id) = window_of(p, a[0]) {
                 crate::gui::native::with(id, |w| w.paint = true);
             }
             Done::Return(1)
         }
         "ValidateRect" => {
-            if let Some(id) = window_of(a[0]) {
+            if let Some(id) = window_of(p, a[0]) {
                 crate::gui::native::with(id, |w| w.paint = false);
             }
             Done::Return(1)
         }
         // SetTimer(window, id, milliseconds, function)
         "SetTimer" => {
-            let Some(window) = window_of(a[0]) else { return none };
+            let Some(window) = window_of(p, a[0]) else { return none };
             let id = if a[1] == 0 { 1 } else { a[1] };
             let interval = ((a[2] & 0xFFFF_FFFF).max(10)) * cpu::TIMER_HZ / 1000;
             crate::gui::native::with(window, |w| {
@@ -396,7 +398,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(id)
         }
         "KillTimer" => {
-            if let Some(window) = window_of(a[0]) {
+            if let Some(window) = window_of(p, a[0]) {
                 crate::gui::native::with(window, |w| w.timers.retain(|t| t.0 != a[1]));
             }
             Done::Return(1)

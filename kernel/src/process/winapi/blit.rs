@@ -8,7 +8,7 @@ const LIMIT: i32 = 4096;
 /// `StretchDIBits(context, x, y, w, h, source x, y, w, h, bits, &info, usage, operation)`.
 pub(super) fn stretch(p: &mut Process, rsp: u64, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
-    let Some(id) = context_of(a[0]) else { return none };
+    let Some(id) = context_of(p, a[0]) else { return none };
     let mut arg = [0u64; 9];
     for (n, value) in arg.iter_mut().enumerate() {
         *value = p.stack_argument(rsp, n as u64);
