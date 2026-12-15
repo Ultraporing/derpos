@@ -121,7 +121,9 @@ impl Stick {
         }
         let tag = self.tag.to_le_bytes();
         let csw = &self.io.bytes()[512..525];
-        if r != Ok(13) || &csw[..4] != b"USBS" || csw[4..8] != tag || csw[12] > 1 {
+        // the residue is what the stick did not transfer: more than was asked for is not possible
+        let residue = u32::from_le_bytes([csw[8], csw[9], csw[10], csw[11]]) as usize;
+        if r != Ok(13) || &csw[..4] != b"USBS" || csw[4..8] != tag || csw[12] > 1 || residue > length {
             self.reset_recovery(c);
             return Err("I/O error");
         }
