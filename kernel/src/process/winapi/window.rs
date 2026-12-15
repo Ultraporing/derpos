@@ -79,6 +79,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 (width.max(60) - 16, height.max(60) - 39)
             };
             let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
+            if id == 0 {
+                p.win_error = 8; // not enough memory
+                return none;
+            }
             let hwnd = WND_BASE + id as u64;
             // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
             let create = p.heap_alloc(80);

@@ -560,6 +560,7 @@ mod gui {
                 // further than the window is wide: the movement went on outside it
                 RAW.load(Ordering::Relaxed) > 900
             );
+            crate::poke::windows();
         }
     }
 }

@@ -166,6 +166,7 @@ pub fn g_gui_win(r: &mut R) {
             "wait:1",
             "type:q",
             "expect:buttons 1 edit \"hi\" checked 1 blit 2 keyup 16 right 2 middle 1 raw true",
+            "expect:huge windows survived, some made true, refused some true",
         ],
     );
     r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);

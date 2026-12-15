@@ -175,6 +175,10 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             exit(0)
         }
         b"badstack" => hostile::bad_stack(),
+        b"eatmem" => {
+            hostile::memory();
+            exit(0)
+        }
         b"badptr" => {
             // the kernel must refuse to read its own memory for a program
             let result = syscall(WRITE, 1, 0x10_0000, 16, 0, 0, 0);

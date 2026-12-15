@@ -33,3 +33,37 @@ pub fn bad_stack() -> ! {
         asm!("mov rsp, 0x100", "syscall", "ud2", in("rax") KILL, in("rdi") pid, in("rsi") 10u64, options(noreturn))
     }
 }
+
+const MMAP: u64 = 9;
+const FORK: u64 = 57;
+const WAIT4: u64 = 61;
+const MIB: u64 = 1 << 20;
+
+/// Memory: what ended children used comes back, and a program that takes all it gets leaves the system its own share.
+pub fn memory() {
+    let mut fine = 0;
+    for _ in 0..100 {
+        let pid = syscall(FORK, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            // private, anonymous
+            let area = syscall(MMAP, 0, 8 * MIB, 3, 0x22, u64::MAX, 0);
+            exit(if area > 0 { 0 } else { 1 })
+        }
+        let mut status = 1u32;
+        syscall(WAIT4, pid as u64, &mut status as *mut u32 as u64, 0, 0, 0, 0);
+        fine += u32::from(status == 0);
+    }
+    print(if fine == 100 { "a hundred children, memory came back\n" } else { "MEMORY LOST\n" });
+    // at fixed addresses, one piece after the other, until refused
+    let mut at = 0x10_0000_0000u64 * 8;
+    let mut taken = 0;
+    while taken < 4096 && syscall(MMAP, at, 4 * MIB, 3, 0x32, u64::MAX, 0) == at as i64 {
+        at += 4 * MIB;
+        taken += 1;
+    }
+    // the kernel still has room for its own work
+    for _ in 0..16 {
+        open(b"demo.elf\0".as_ptr(), 0);
+    }
+    print(if taken < 4096 { "all memory asked for: refused in time\n" } else { "NEVER REFUSED\n" });
+}
