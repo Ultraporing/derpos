@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Timers one window may have.
+const MAX_TIMERS: usize = 256;
+
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
@@ -397,7 +400,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let interval = ((a[2] & 0xFFFF_FFFF).max(10)) * cpu::TIMER_HZ / 1000;
             crate::gui::native::with(window, |w| {
                 w.timers.retain(|t| t.0 != id);
-                w.timers.push((id, interval.max(1), cpu::ticks() + interval, a[3]));
+                // a window of a hostile program may ask for new timer ids without end
+                if w.timers.len() < MAX_TIMERS {
+                    w.timers.push((id, interval.max(1), cpu::ticks() + interval, a[3]));
+                }
             });
             Done::Return(id)
         }
