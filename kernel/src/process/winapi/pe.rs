@@ -113,6 +113,23 @@ impl Process {
             descriptor += 20;
         }
         self.register_tls(image, tls)?;
+        // relocations and imports were written into pages that are read-only by the section flags: lock them again
+        // (a page that also belongs to a writable section stays writable)
+        let writes = |page: u64| {
+            header
+                .sections
+                .iter()
+                .any(|s| s.flags & 0x8000_0000 != 0 && page + PAGE > image + s.rva && page < image + s.rva + s.length)
+        };
+        for s in &header.sections {
+            let mut page = (image + s.rva) & !(PAGE - 1);
+            while page < image + s.rva + s.length {
+                if !writes(page) {
+                    self.make_read_only(page);
+                }
+                page += PAGE;
+            }
+        }
         if !main {
             return Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size));
         }
