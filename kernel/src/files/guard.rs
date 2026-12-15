@@ -8,6 +8,9 @@
 //! - removing or renaming `/EFI` or anything in it,
 //! - removing or renaming `derpos.conf` and `derpos.users` (they stay editable: writing them needs no `-f`).
 //!
+//! `derpos.users` and `derpos.conf` hold password hashes and what DerpOS does at start: a program (also a DOS
+//! program) can neither read nor change a file of that name in the root of any volume, with or without `-f`.
+//!
 //! Every way into the files goes through `Files`, so programs, the DOS machine and the editor meet the same guard,
 //! and only the shell's `-f` and the explorer's confirmation (`forced`) open it, for one command.
 
@@ -17,11 +20,22 @@ use crate::block::Result;
 pub const REFUSED: &str =
     "a boot file of the volume the system started from: the system may not start any more (add -f to change it anyway)";
 
+pub const PRIVATE: &str = "DerpOS's own settings and accounts are closed to programs";
+
+/// The path as FAT and NTFS find it: without the dots and spaces at the end of its names, in lower case.
+fn folded(path: &str) -> alloc::string::String {
+    let parts: alloc::vec::Vec<&str> = path.split('/').map(|p| p.trim_end_matches(['.', ' '])).collect();
+    parts.join("/").trim_end_matches('/').chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Is this one of DerpOS's own files that no program may see? `path` is absolute and normalized.
+pub fn private(path: &str) -> bool {
+    matches!(folded(path).as_str(), "/derpos.conf" | "/derpos.users")
+}
+
 /// Would this change touch a boot file? `removal`: `path` is removed or renamed (a folder with all it holds).
 pub fn guarded(path: &str, removal: bool) -> bool {
-    // FAT and NTFS find a name with dots or spaces at its end as the name without them: compare it that way
-    let parts: alloc::vec::Vec<&str> = path.split('/').map(|p| p.trim_end_matches(['.', ' '])).collect();
-    let p = parts.join("/").trim_end_matches('/').to_ascii_lowercase();
+    let p = folded(path);
     let in_efi = p == "/efi" || p.starts_with("/efi/");
     let program = p.starts_with("/efi/") && p.ends_with(".efi");
     let own = p == "/derpos.conf" || p == "/derpos.users";
@@ -39,8 +53,22 @@ impl Files {
         self.mounted_boot && guarded(&self.absolute(path), removal)
     }
 
+    /// Runs `serve` for a request that comes from a program: DerpOS's own files stay closed to it.
+    pub fn for_program<T>(&mut self, serve: impl FnOnce(&mut Files) -> T) -> T {
+        let before = core::mem::replace(&mut self.program, true);
+        let result = serve(self);
+        self.program = before;
+        result
+    }
+
+    /// Refuses a program one of DerpOS's own files.
+    pub(super) fn keep_private(&self, path: &str) -> Result<()> {
+        if self.program && private(path) { Err(PRIVATE) } else { Ok(()) }
+    }
+
     /// Refuses a change of a boot file unless `-f` or a confirmation opened the guard.
     pub(super) fn guard(&self, path: &str, removal: bool) -> Result<()> {
+        self.keep_private(&self.absolute(path))?;
         if !self.force && self.is_guarded(path, removal) { Err(REFUSED) } else { Ok(()) }
     }
 
@@ -67,4 +95,8 @@ pub fn selftest() -> bool {
         && !guarded("/derpos.conf", false)
         && !guarded("/boot.ds", true)
         && !guarded("/efi.txt", true)
+        && private("/derpos.users")
+        && private("/DERPOS.CONF. ")
+        && !private("/derpos.users.bak")
+        && !private("/home/derpos.conf")
 }
