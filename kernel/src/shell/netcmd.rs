@@ -41,7 +41,13 @@ pub(super) fn http(args: &str, secure: bool) {
             match link.receive() {
                 Ok(Some(data)) => answer.extend_from_slice(&data),
                 Ok(None) => break,
-                Err(e) => outcome = if answer.is_empty() { Err(e) } else { Ok(()) },
+                // an error ends the answer: a server that went quiet must not be asked again and again
+                Err(e) => {
+                    if answer.is_empty() {
+                        outcome = Err(e);
+                    }
+                    break;
+                }
             }
         }
         link.close();
