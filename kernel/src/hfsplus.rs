@@ -123,7 +123,8 @@ impl Hfs {
     fn record<'a>(node: &'a [u8], i: usize) -> Result<&'a [u8]> {
         let at = node.len().checked_sub(2 * (i + 1)).ok_or(BAD)?;
         let start = be16(node, at)? as usize;
-        let end = be16(node, at - 2).map(|e| e as usize).unwrap_or(node.len());
+        // the last record has no offset after it (a node of two bytes or fewer must not underflow here)
+        let end = at.checked_sub(2).and_then(|a| be16(node, a).ok()).map_or(node.len(), usize::from);
         node.get(start..end.max(start)).ok_or(BAD)
     }
 
@@ -155,9 +156,13 @@ impl Hfs {
             }
             number = child.ok_or(BAD)?;
         }
-        // along the leaves
-        let mut guard = 0;
+        // along the leaves: a node is visited once, so a chain that runs in a circle ends at the number of nodes
+        let nodes = self.catalog.size / self.node_size as u64;
+        let mut guard = 0u64;
         loop {
+            if u64::from(number) >= nodes || guard > nodes {
+                return Err(BAD);
+            }
             let node = self.node(&self.catalog, number, self.node_size)?;
             if node[8] as i8 != -1 {
                 return Err(BAD);
@@ -178,7 +183,7 @@ impl Hfs {
             }
             number = be32(&node, 0)?; // the next leaf
             guard += 1;
-            if number == 0 || guard > 1 << 22 {
+            if number == 0 {
                 return Ok(());
             }
         }

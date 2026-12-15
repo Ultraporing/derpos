@@ -7,7 +7,7 @@ impl Btrfs {
     pub(super) fn physical(&self, logical: u64) -> Result<u64> {
         for c in &self.chunks {
             if logical >= c.start && logical - c.start < c.length {
-                return Ok(c.physical + (logical - c.start));
+                return c.physical.checked_add(logical - c.start).ok_or("damaged btrfs: unmapped block");
             }
         }
         Err("damaged btrfs: unmapped block")
@@ -37,8 +37,8 @@ impl Btrfs {
             let here = ((chunk.length - (logical - chunk.start)) as usize).min(out.len());
             let (head, rest) = out.split_at_mut(here);
             let start = if second { chunk.mirror.ok_or("damaged btrfs: no second copy")? } else { chunk.physical };
-            self.read_at(start + (logical - chunk.start), head)?;
-            logical += here as u64;
+            self.read_at(start.checked_add(logical - chunk.start).ok_or("damaged btrfs: unmapped block")?, head)?;
+            logical = logical.checked_add(here as u64).ok_or("damaged btrfs: unmapped block")?;
             out = rest;
         }
         Ok(())
