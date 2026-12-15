@@ -45,6 +45,7 @@ const TEXTS: [&str; COUNT] = [
     "Tastatur",
     "Datum & Uhrzeit",
     "Anzeige",
+    "Ton",
     "Info",
     "Auto-Standort",
     "Standardwerte",
