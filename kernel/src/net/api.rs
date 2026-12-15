@@ -14,6 +14,7 @@ pub fn init() {
         // Intel 82540EM, 82545EM, 82574L (e1000e) and 82576 (igb), Realtek RTL8139, and virtio network cards
         let id = f.read(0);
         if matches!(id, 0x100E_8086 | 0x100F_8086 | 0x10D3_8086 | 0x10C9_8086)
+            || is_igc(id)
             || super::rtl8139::Rtl8139::matches(id)
             || crate::virtio::Net::matches(f)
         {
@@ -40,6 +41,7 @@ pub fn init() {
             let model = match f.read(0) {
                 0x10D3_8086 => "e1000e",
                 0x10C9_8086 => "igb",
+                id if is_igc(id) => "igc",
                 _ => "e1000",
             };
             E1000::start(base, model).map(|nic| {
@@ -55,6 +57,11 @@ pub fn init() {
             None => println!("net: the network card could not be started"),
         }
     }
+}
+
+/// Intel I225 (15F2 LM, 15F3 V, 3100 IT, 0D9F IT) and I226 (125B LM, 125C V, 125D IT), the Linux driver `igc`.
+fn is_igc(id: u32) -> bool {
+    id & 0xFFFF == 0x8086 && matches!(id >> 16, 0x15F2 | 0x15F3 | 0x3100 | 0x0D9F | 0x125B | 0x125C | 0x125D)
 }
 
 fn use_card(nic: Nic) {

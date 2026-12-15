@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New: a network driver for the Intel I225 and I226 (2.5 GbE, `igc`): DHCP, ping, TCP like the other cards. QEMU has no model of it, so it is untested until it runs on a real PC (#78).
 - New: Settings has a **Sound** page: what the sound driver found (controller, codecs, outputs), the audio devices on the PCI bus, master volume, mute, the volumes of system sounds, DOS programs and programs, and a test tone. Before, volume and the sound card were only reachable by shell commands.
 - Test stick: `kernel/stick/autorun.txt` also collects PCI devices, the sound card, volume, installed systems, network and DHCP, and plays a test tone; the console output lands in `log.bin`.
 - Security (code review): the XFS extents of a file stay inside their allocation group; a bitmap update past the end of an NTFS bitmap writes nothing; overlapping GPT entries are ignored; LoadLibrary names and the list of missing DLLs are limited; shell variables are cut at 4096 bytes; import stubs are found through a map (no quadratic imports); a TCP segment without ACK on an open connection is dropped; the network poll reads at most 256 frames per call; the USB storage driver pauses a stick that fails three commands in a row; a USB device entry that is used again never keeps a keyboard or mouse driver of the old device; no bulk transfer on endpoint 0; a silent audio codec is not asked again after eight commands.

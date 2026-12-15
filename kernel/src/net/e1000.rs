@@ -1,4 +1,5 @@
-//! The e1000 (82540EM, 82545EM), the 82574L (e1000e) and the 82576 (igb, advanced receive descriptors), received
+//! The e1000 (82540EM, 82545EM), the 82574L (e1000e), the 82576 (igb, advanced receive descriptors) and the I225 and
+//! I226 (igc, advanced descriptors, untested on real hardware: QEMU has no model of it), received
 //! frames by MSI where the card has it, and the NIC wrapper over them and virtio-net.
 
 use super::*;
@@ -106,7 +107,17 @@ impl E1000 {
             }
         }
         nic.write(IMC, !0);
-        nic.write(CTRL, nic.read(CTRL) | 1 << 6 | 1 << 5); // link up, auto speed
+        if nic.igc() {
+            // the I225 loads its settings from the NVM after a reset (MAC address, PHY); its internal PHY negotiates by
+            // itself once the link is set up: no forced speed or duplex (bits 11 and 12)
+            let end = cpu::Deadline::after_ms(20);
+            while !end.expired() {
+                core::hint::spin_loop();
+            }
+            nic.write(CTRL, nic.read(CTRL) & !(1 << 11 | 1 << 12) | 1 << 6);
+        } else {
+            nic.write(CTRL, nic.read(CTRL) | 1 << 6 | 1 << 5); // link up, auto speed
+        }
         let (low, high) = (nic.read(RAL0), nic.read(RAL0 + 4));
         nic.mac = [low as u8, (low >> 8) as u8, (low >> 16) as u8, (low >> 24) as u8, high as u8, (high >> 8) as u8];
         if nic.mac == [0; 6] {
@@ -139,7 +150,9 @@ impl E1000 {
         nic.write(tx + RING_TAIL, 0);
         if nic.igb() {
             nic.write(tx + RING_CONTROL, nic.read(tx + RING_CONTROL) | QUEUE_ENABLE);
-            nic.restart_autonegotiation();
+            if !nic.igc() {
+                nic.restart_autonegotiation();
+            }
         }
         nic.write(TCTL, 1 << 1 | 1 << 3 | 0x10 << 4 | 0x40 << 12);
         nic.write(TIPG, 0x0060_200A);
@@ -150,8 +163,13 @@ impl E1000 {
         self.read(STATUS) & 2 != 0
     }
 
+    /// Advanced descriptors and queue registers at 0xC000/0xE000: the 82576 (igb) and the I225 and I226 (igc).
     fn igb(&self) -> bool {
-        self.model == "igb"
+        matches!(self.model, "igb" | "igc")
+    }
+
+    fn igc(&self) -> bool {
+        self.model == "igc"
     }
 
     /// The receive and transmit ring registers of queue 0.
@@ -181,9 +199,17 @@ impl E1000 {
             core::ptr::copy_nonoverlapping(frame.as_ptr(), buffer, frame.len());
             let descriptor = (self.tx.addr() as usize + slot * 16) as *mut u8;
             (descriptor as *mut u64).write_volatile(buffer as u64);
-            (descriptor.add(8) as *mut u16).write_volatile(length as u16);
-            descriptor.add(11).write_volatile(0x0B); // end of packet, add CRC, report status
-            descriptor.add(12).write_volatile(0);
+            if self.igc() {
+                // an advanced data descriptor: length, type 3, end of packet, add CRC, report status, extended
+                // descriptor; the payload length again in the upper bits of the status word
+                let command = length as u32 | 3 << 20 | 1 << 24 | 1 << 25 | 1 << 27 | 1 << 29;
+                (descriptor.add(8) as *mut u32).write_volatile(command);
+                (descriptor.add(12) as *mut u32).write_volatile((length as u32) << 14);
+            } else {
+                (descriptor.add(8) as *mut u16).write_volatile(length as u16);
+                descriptor.add(11).write_volatile(0x0B); // end of packet, add CRC, report status
+                descriptor.add(12).write_volatile(0);
+            }
             self.tx_at = (slot + 1) % TX;
             self.write(self.rings().1 + RING_TAIL, self.tx_at as u32);
             let end = cpu::Deadline::after_ms(100);
