@@ -131,12 +131,16 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
     };
     match done {
         Done::Exit(code) | Done::ThreadExit(code) => {
+            // ending a thread changes the process: take the lock that a waiting function ran without
+            if free {
+                own.lock();
+            }
             if matches!(done, Done::ThreadExit(_)) {
                 process.thread_ends(code as u32);
             }
             // all 32 bits: GetExitCodeProcess gives them back
             process.thread_exit(matches!(done, Done::Exit(_)), code);
-            unlock();
+            own.unlock();
             cpu::cli();
             task::exit_user();
             true
@@ -171,6 +175,9 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
 const WND_BASE: u64 = 0x200_0000;
 const DC_BASE: u64 = 0x6000_0000;
 const OBJECT_BASE: u64 = 0x7100_0000;
+/// How many window classes and GDI objects a program may make: it decides the number, the kernel holds the list.
+const KEPT_CLASSES: usize = 1024;
+const KEPT_OBJECTS: usize = 16 * 1024;
 
 fn a_stack(p: &mut Process, rsp: u64, n: u64) -> i32 {
     p.stack_argument(rsp, n) as i32

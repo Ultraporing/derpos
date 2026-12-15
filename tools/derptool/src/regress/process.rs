@@ -374,6 +374,8 @@ fn win_steps() -> Vec<Step> {
         "run winstd.exe once",
         "run winstd.exe badthread",
         "echo alive",
+        "run winstd.exe race",
+        "echo alive",
     ]
 }
 
@@ -442,6 +444,10 @@ fn win_checks(r: &mut R, owin: &Outs) {
         owin[34].contains("starting a thread nowhere")
             && !owin[34].contains("still here")
             && owin[35].contains("alive"),
+    );
+    r.check(
+        "Windows program: window classes and brushes from four threads",
+        owin[36].contains("race: done, 4 threads") && owin[37].contains("alive"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",

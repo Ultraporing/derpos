@@ -174,6 +174,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "CreateSolidBrush" | "CreatePen" => {
             let color = rgb(if name == "CreatePen" { a[2] as u32 } else { a[0] as u32 });
             let null = name == "CreatePen" && a[0] == 5;
+            if p.winx.objects.len() >= KEPT_OBJECTS {
+                return none;
+            }
             p.winx.objects.push((if name == "CreatePen" { 2 } else { 1 }, if null { None } else { Some(color) }));
             Done::Return(OBJECT_BASE + p.winx.objects.len() as u64 - 1)
         }

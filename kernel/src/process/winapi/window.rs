@@ -17,6 +17,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     handle.checked_sub(OBJECT_BASE).and_then(|n| p.winx.objects.get(n as usize)).and_then(|o| o.1)
                 }
             };
+            if p.winx.classes.len() >= KEPT_CLASSES {
+                p.win_error = 8;
+                return Done::Return(0);
+            }
             p.winx.classes.push((class_name.to_ascii_lowercase(), wndproc, color));
             Done::Return(0xC000 + p.winx.classes.len() as u64 - 1)
         }
