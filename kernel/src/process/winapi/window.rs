@@ -7,7 +7,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     match name {
         // ---- user32 and gdi32: windows of programs on the desktop
         "RegisterClassExW" | "RegisterClassW" | "RegisterClassExA" => {
-            let (wndproc, background, class) = (p.peek64(a[0] + 8), p.peek64(a[0] + 48), p.peek64(a[0] + 64));
+            let (wndproc, background, class) =
+                (p.peek64(a[0].wrapping_add(8)), p.peek64(a[0].wrapping_add(48)), p.peek64(a[0].wrapping_add(64)));
             let class_name = if name == "RegisterClassExA" { p.path(class) } else { p.wide(class, 256) };
             let Some(class_name) = class_name else { return Done::Return(0) };
             let color = match background {
@@ -159,8 +160,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "TranslateMessage" => none,
         "DispatchMessageW" => {
-            let (hwnd, message, wparam, lparam) =
-                (p.peek64(a[0]), p.peek32(a[0] + 8), p.peek64(a[0] + 16), p.peek64(a[0] + 24));
+            let (hwnd, message, wparam, lparam) = (
+                p.peek64(a[0]),
+                p.peek32(a[0].wrapping_add(8)),
+                p.peek64(a[0].wrapping_add(16)),
+                p.peek64(a[0].wrapping_add(24)),
+            );
             let Some(id) = window_of(hwnd) else { return none };
             let Some(wndproc) = crate::gui::native::with(id, |w| w.wndproc) else { return none };
             // a timer with a function calls that: function(window, WM_TIMER, id, time)
@@ -196,20 +201,32 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "ChainNext" => {
             // the list is on the stack: the stub that called us was entered by `ret` from the function, so the frame is just below
-            let at = rsp - 8;
-            let (index, count, fixed, result) =
-                (p.peek64(at + 0x28) + 1, p.peek64(at + 0x30), p.peek64(at + 0x40), p.peek64(at + 0x38));
+            let at = rsp.wrapping_sub(8);
+            let (index, count, fixed, result) = (
+                p.peek64(at.wrapping_add(0x28)).wrapping_add(1),
+                p.peek64(at.wrapping_add(0x30)),
+                p.peek64(at.wrapping_add(0x40)),
+                p.peek64(at.wrapping_add(0x38)),
+            );
+            if count > 4096 {
+                return none; // the list lies on the program's stack and can say anything
+            }
             let size = (0x48 + 40 * count).div_ceil(16) * 16;
             if index < count {
-                let entry = at + 0x48 + index * 40;
+                let entry = at.wrapping_add(0x48 + index * 40);
                 let (function, args) = (
                     p.peek64(entry),
-                    [p.peek64(entry + 8), p.peek64(entry + 16), p.peek64(entry + 24), p.peek64(entry + 32)],
+                    [
+                        p.peek64(entry.wrapping_add(8)),
+                        p.peek64(entry.wrapping_add(16)),
+                        p.peek64(entry.wrapping_add(24)),
+                        p.peek64(entry.wrapping_add(32)),
+                    ],
                 );
-                p.store_qword(at + 0x28, index);
+                p.store_qword(at.wrapping_add(0x28), index);
                 return Done::Enter(function, at, args);
             }
-            Done::Unwind(if fixed != 0 { result } else { a[0] }, at + size)
+            Done::Unwind(if fixed != 0 { result } else { a[0] }, at.wrapping_add(size))
         }
         // DefWindowProcW(window, message, wparam, lparam)
         "DefWindowProcW" => {
@@ -308,11 +325,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             for n in 0..a[1] {
-                let at = a[0] + n * 16;
+                let at = a[0].wrapping_add(n * 16);
                 if p.peek32(at) != 0x0002_0001 {
                     continue;
                 }
-                let (remove, target) = (p.peek32(at + 4) & 1 != 0, window_of(p.peek64(at + 8)));
+                let (remove, target) = (p.peek32(at.wrapping_add(4)) & 1 != 0, window_of(p.peek64(at.wrapping_add(8))));
                 crate::gui::native::of_process(p.id as u32, |w| {
                     if target.is_none_or(|id| id == w.id) {
                         w.raw_mouse = !remove;

@@ -222,7 +222,8 @@ impl Process {
         let mut at = file.at();
         while at + 11 <= file.data.len() {
             let name_length = u16::from_le_bytes([file.data[at + 9], file.data[at + 10]]) as usize;
-            let name = &file.data[at + 11..at + 11 + name_length];
+            // `lseek` may have left the position in the middle of an entry
+            let Some(name) = file.data.get(at + 11..at + 11 + name_length) else { return EINVAL };
             let record = (19 + name_length + 1).div_ceil(8) * 8;
             if out.len() + record > length {
                 if out.is_empty() {

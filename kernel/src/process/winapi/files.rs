@@ -161,7 +161,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 0
             };
             p.store_qword(block, status);
-            p.store_qword(block + 8, if n > 0 { n as u64 } else { 0 });
+            p.store_qword(block.wrapping_add(8), if n > 0 { n as u64 } else { 0 });
             Done::Return(status)
         }
         // CreateFileA/W(name, access, share, security, disposition, flags, template)

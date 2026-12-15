@@ -376,6 +376,8 @@ fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe race",
         "echo alive",
+        "run winstd.exe badptr",
+        "echo alive",
     ]
 }
 
@@ -450,6 +452,10 @@ fn win_checks(r: &mut R, owin: &Outs) {
         owin[36].contains("race: done, 4 threads") && owin[37].contains("alive"),
     );
     r.check(
+        "Windows program: addresses at the end of memory are refused",
+        owin[38].contains("badptr: done") && owin[39].contains("alive"),
+    );
+    r.check(
         "Windows program: DLLs are found beside the program first",
         owin[18].contains("dll: add 42, counter 101 102") && owin[19].contains("dllimport: add 42"),
     );
@@ -491,6 +497,9 @@ fn bits32_steps() -> Vec<Step> {
         "run x86.elf tls",
         "run x86.elf",
         "run xbad.elf",
+        "echo alive",
+        "run demo.elf hostile",
+        "run demo.elf badstack",
         "echo alive"
     ]
 }
@@ -521,4 +530,12 @@ fn bits32_checks(r: &mut R, o: &Outs) {
     r.check("32 bit program: an emptied stack segment and event records", taken_back);
     r.check("32 bit programs run again afterwards", works(&o[8]) && o[10].contains("alive"));
     r.check("an interpreter with damaged headers is refused", o[9].contains("damaged interpreter"));
+    r.check(
+        "system calls with impossible arguments are refused",
+        o[11].contains("bad thread storage refused") && o[11].contains("bad directory position refused"),
+    );
+    r.check(
+        "a signal without room on the stack ends the program only",
+        o[12].contains("signal without a stack") && o[12].contains("exit code 139") && o[13].contains("alive"),
+    );
 }

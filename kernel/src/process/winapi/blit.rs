@@ -20,8 +20,8 @@ pub(super) fn stretch(p: &mut Process, rsp: u64, a: [u64; 4]) -> Done {
     if !p.accessible(info, 40, false) {
         return none;
     }
-    let (width, height) = (p.peek32(info + 4) as i32, p.peek32(info + 8) as i32);
-    let (depth, compression) = (p.peek32(info + 14) & 0xFFFF, p.peek32(info + 16));
+    let (width, height) = (p.peek32(info.wrapping_add(4)) as i32, p.peek32(info.wrapping_add(8)) as i32);
+    let (depth, compression) = (p.peek32(info.wrapping_add(14)) & 0xFFFF, p.peek32(info.wrapping_add(16)));
     let (top_down, height) = (height < 0, height.unsigned_abs().min(i32::MAX as u32) as i32);
     let sizes = [width, height, to_w, to_h, from_w, from_h];
     if depth != 32 || compression != 0 || sizes.iter().any(|&s| !(1..=LIMIT).contains(&s)) {

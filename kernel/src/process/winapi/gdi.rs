@@ -60,9 +60,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let Some(id) = context_of(a[0]) else { return none };
             let rect = [
                 p.peek32(a[1]) as i32,
-                p.peek32(a[1] + 4) as i32,
-                p.peek32(a[1] + 8) as i32,
-                p.peek32(a[1] + 12) as i32,
+                p.peek32(a[1].wrapping_add(4)) as i32,
+                p.peek32(a[1].wrapping_add(8)) as i32,
+                p.peek32(a[1].wrapping_add(12)) as i32,
             ];
             let color = match a[2] {
                 1..=31 => Some(system_color(a[2] as u32 - 1)),
@@ -128,9 +128,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let (Some(id), Some(text)) = (context_of(a[0]), p.text_of(a[1], a[2] as i32, true)) else { return none };
             let rect = [
                 p.peek32(a[3]) as i32,
-                p.peek32(a[3] + 4) as i32,
-                p.peek32(a[3] + 8) as i32,
-                p.peek32(a[3] + 12) as i32,
+                p.peek32(a[3].wrapping_add(4)) as i32,
+                p.peek32(a[3].wrapping_add(8)) as i32,
+                p.peek32(a[3].wrapping_add(12)) as i32,
             ];
             let line: String = text.chars().take_while(|&c| c != '\n' && c != '\r').collect();
             let columns = crate::gui::native::columns(line.chars());
@@ -206,7 +206,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let c = system_color(a[0] as u32);
             ((c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF)) as u64
         }),
-        "GetSysColorBrush" => Done::Return(a[0] + 1),
+        "GetSysColorBrush" => Done::Return(a[0].wrapping_add(1)),
         _ => Done::Next,
     }
 }
