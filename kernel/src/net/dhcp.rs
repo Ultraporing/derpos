@@ -72,7 +72,10 @@ impl Net {
     }
 
     pub(super) fn poll(&mut self) {
-        while let Some(frame) = self.nic.receive() {
+        // a flood that refills the ring while it is emptied must not keep this loop (and its caller) busy for ever:
+        // what is left is read at the next call
+        for _ in 0..256 {
+            let Some(frame) = self.nic.receive() else { break };
             self.handle(&frame);
         }
     }
