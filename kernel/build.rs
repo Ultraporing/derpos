@@ -22,7 +22,27 @@ fn user_dll(source: &str, name: &str, entry: &str) {
     assert!(built, "cannot build {name}.dll (needs: rustup target add x86_64-pc-windows-msvc)");
 }
 
+/// The earliest time this kernel can be running: `SOURCE_DATE_EPOCH`, else the time of the checked out commit,
+/// else 2024-01-01 (a source archive without git). The same sources give the same value.
+fn build_time() {
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    if std::path::Path::new("../.git/logs/HEAD").exists() {
+        println!("cargo:rerun-if-changed=../.git/logs/HEAD");
+    }
+    let from_git = || {
+        let out = std::process::Command::new("git").args(["log", "-1", "--format=%ct"]).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let seconds = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .or_else(from_git)
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(1_704_153_600);
+    println!("cargo:rustc-env=DERP_BUILD_UNIX={seconds}");
+}
+
 fn main() {
+    build_time();
     user_dll("user-shlwapi", "shlwapi", "link-arg=/ENTRY:DllMain");
     user_dll("user-winbase", "derpbase", "link-arg=/NOENTRY");
     for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {

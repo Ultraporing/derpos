@@ -143,6 +143,8 @@ pub fn connect(host: &str, address: net::Ip, port: u16) -> Result<Session> {
     if now == 0 {
         return Err("the clock does not work, so certificates cannot be checked".into());
     }
+    // a clock set back (or an empty battery) must not make certificates valid again that ran out before this build
+    let now = now.max(clock::sntp::MIN_UNIX as u64);
     let socket = net::tcp_connect(address, port).map_err(String::from)?;
     let result = handshake(socket, host, now);
     if result.is_err() {
@@ -161,7 +163,8 @@ impl Session {
     }
 
     /// Data from the server: Ok(Some) with bytes, Ok(None) when it has ended the
-    /// connection, Err after `ms` without anything or on an error.
+    /// stream with `close_notify`, Err after `ms` without anything or on an error. A connection that just ends is
+    /// an error: anyone on the way can cut it, and what has arrived would pass for all of it.
     pub fn receive(&mut self, ms: u64) -> Result<Option<Vec<u8>>> {
         let _ = ms; // each wait for a record is 10 s
         loop {
@@ -173,7 +176,9 @@ impl Session {
             }
             let (header, body) = match read_record(self.socket, &mut self.inbuf) {
                 Ok(r) => r,
-                Err(e) if e == "the server closed the connection" => return Ok(None),
+                Err(e) if e == "the server closed the connection" => {
+                    return Err("the connection ended without close_notify, the data may be cut off".into());
+                }
                 Err(e) => return Err(e),
             };
             match header[0] {

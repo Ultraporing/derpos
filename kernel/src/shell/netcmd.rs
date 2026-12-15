@@ -37,6 +37,7 @@ pub(super) fn http(args: &str, secure: bool) {
             alloc::format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
         let mut outcome = link.send(request.as_bytes());
         let mut answer = Vec::new();
+        let mut cut = None;
         while outcome.is_ok() && answer.len() < 256 * 1024 {
             match link.receive() {
                 Ok(Some(data)) => answer.extend_from_slice(&data),
@@ -45,16 +46,18 @@ pub(super) fn http(args: &str, secure: bool) {
                 Err(e) => {
                     if answer.is_empty() {
                         outcome = Err(e);
+                    } else {
+                        cut = Some(e);
                     }
                     break;
                 }
             }
         }
         link.close();
-        outcome.map(|()| answer)
+        outcome.map(|()| (answer, cut))
     });
     match result {
-        Ok(answer) => {
+        Ok((answer, cut)) => {
             let text = String::from_utf8_lossy(&answer);
             let shown: String = text.chars().take(8000).collect();
             print!("{}", shown.replace('\r', ""));
@@ -63,6 +66,9 @@ pub(super) fn http(args: &str, secure: bool) {
             }
             if shown.len() < text.len() {
                 println!("[{} bytes in all, the rest is not shown]", answer.len());
+            }
+            if let Some(e) = cut {
+                println!("[incomplete: {e}]");
             }
         }
         Err(e) => {

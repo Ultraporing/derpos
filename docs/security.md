@@ -206,9 +206,13 @@ Out of scope for now: physical attacks, side channels between processes on one C
   damaged structures instead of trusting sizes, counts and offsets. Tools: `derptool fuzz` damages images at
   random and checks that mounting and walking never panics.
 - **TLS**: certificate chains are verified against built-in roots (`tls.rs`, `crypto/`); the crypto code has self
-  tests with known vectors (`crypto/selftest.rs`). RSA keys under 2048 bits are refused. An authority
+  tests with known vectors (`crypto/selftest.rs`). RSA keys under 2048 or over 8192 bits are refused. A stream that ends
+  without `close_notify` is reported as cut off, and a clock set back before the build does not revive certificates that
+  had run out by then (SNTP answers from before the build are refused, too). An authority
   restricted to certain names or uses is held to them (name constraints, extended key usage), and a critical extension
   that is not understood refuses the certificate. Revocation and policies are not checked.
+- **TCP**: a reset ends a connection only when it hits the expected sequence number exactly (RFC 5961); others in the
+  window are answered with the expected number.
 - **No third-party code**: the kernel has no external crates, so there is no supply chain below the compiler.
 
 ## Known gaps (worked on in this order)

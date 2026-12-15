@@ -2,6 +2,9 @@
 
 ## Unreleased
 - Security (code review): programs (also DOS programs) can no longer read or change `derpos.users` and `derpos.conf`.
+- Security (code review): a TCP reset is only obeyed with the exact sequence number (RFC 5961); a TLS stream cut
+  without `close_notify` is reported as incomplete instead of passing for the whole answer; RSA keys over 8192 bits are
+  refused; a time server or a wrong hardware clock cannot turn the date back before the build.
 
 ## 0.19.0
 - Fixed: `http`/`https` no longer hang when a server goes quiet after the first data.
