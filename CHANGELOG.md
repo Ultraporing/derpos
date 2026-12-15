@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Security (code review): a window of a Windows program holds at most 256 timers.
 - Security (code review): `logout` also clears the console screen, its scrollback and the command history; the DOS section of `docs/security.md` now says what a DOS program may write.
 - Security (code review): a DOS program no longer sees or changes the x87, SSE and AVX registers of the thread that runs it; the guest has its own vector state.
 - Security (code review): `mkfs`, `scrub` and `fsck` take the volume exclusively before they touch it: a volume mounted on another console is no longer formatted underneath its owner, and nobody can mount it while they run.
