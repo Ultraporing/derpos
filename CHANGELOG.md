@@ -6,6 +6,8 @@
   longer halt the machine.
 - Security (code review): system calls with impossible arguments are refused instead of halting the machine; Windows
   programs reach only their own windows.
+- Security (code review): running out of memory no longer halts the machine (large windows, ended `fork` children,
+  programs mapping everything).
 - Fuzzing: the certificate parser and the decompressors run under libFuzzer every week (`fuzz/`).
 - TLS and certificates: RSA keys under 2048 bits are refused (before: under 1024). RSA PKCS#1 signatures of keys whose length is no multiple of 4 bytes are no longer rejected by mistake.
 - Releases and nightly builds carry a provenance statement (`*.intoto.jsonl`): check a file with `gh attestation verify <file> --repo Ultraporing/derpos`.

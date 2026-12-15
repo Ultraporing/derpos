@@ -90,3 +90,26 @@ pub fn foreign(hwnd: &str) -> ! {
     };
     std::process::exit(touched as i32)
 }
+
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn DestroyWindow(hwnd: isize) -> i32;
+}
+
+/// More window pixels than there is memory: the system says no at some point and goes on.
+pub fn windows() {
+    let (class, title) = (wide("DerpGui"), wide("big"));
+    let mut made = Vec::new();
+    for _ in 0..40 {
+        let window = unsafe {
+            CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0, 0, 0, 5000, 5000, 0, 0, 0, std::ptr::null())
+        };
+        if window != 0 {
+            made.push(window);
+        }
+    }
+    println!("gui: huge windows survived, some made {}, refused some {}", !made.is_empty(), made.len() < 40);
+    for window in made {
+        unsafe { DestroyWindow(window) };
+    }
+}

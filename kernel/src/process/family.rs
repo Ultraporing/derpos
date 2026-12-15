@@ -8,6 +8,7 @@ impl Process {
         if self.own.live.load(Ordering::Acquire) != 1 {
             return ENOSYS; // not with several threads
         }
+        self.sweep();
         if self.shared.family.lock().iter().filter(|c| !c.reaped).count() >= 16 {
             return EAGAIN;
         }
@@ -89,6 +90,18 @@ impl Process {
         0
     }
 
+    /// Gives back the memory of children that were waited for and whose threads are over.
+    fn sweep(&self) {
+        let over = |c: &Child| c.handle.finished() && c.own.threads.lock().iter().all(|h| h.finished());
+        let gone: Vec<Child> = {
+            let mut family = self.shared.family.lock();
+            let (gone, kept) = core::mem::take(&mut *family).into_iter().partition(|c| c.reaped && over(c));
+            *family = kept;
+            gone
+        };
+        drop(gone); // freed outside the lock
+    }
+
     /// wait4 for a child made by fork.
     pub(super) fn wait(&mut self, pid: u64, status: u64, options: u64) -> i64 {
         let pid = pid as i64 as i32;
@@ -117,6 +130,7 @@ impl Process {
                     };
                     unsafe { (status as *mut u32).write_unaligned(value) }
                 }
+                self.sweep();
                 return id as i64;
             }
             if !any {

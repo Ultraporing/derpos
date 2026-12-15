@@ -145,6 +145,7 @@ pub const GROUPS: &[Group] = &[
             "an interpreter with damaged headers is refused",
             "system calls with impossible arguments are refused",
             "a signal without room on the stack ends the program only",
+            "memory of ended children comes back, and a program cannot take the last of it",
             "Windows program: addresses at the end of memory are refused",
             "Windows program: window classes and brushes from four threads",
             "memmap shows the reserved range",

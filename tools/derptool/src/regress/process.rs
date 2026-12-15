@@ -500,6 +500,8 @@ fn bits32_steps() -> Vec<Step> {
         "echo alive",
         "run demo.elf hostile",
         "run demo.elf badstack",
+        "echo alive",
+        "run demo.elf eatmem",
         "echo alive"
     ]
 }
@@ -533,6 +535,10 @@ fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "system calls with impossible arguments are refused",
         o[11].contains("bad thread storage refused") && o[11].contains("bad directory position refused"),
+    );
+    r.check(
+        "memory of ended children comes back, and a program cannot take the last of it",
+        o[14].contains("memory came back") && o[14].contains("refused in time") && o[15].contains("alive"),
     );
     r.check(
         "a signal without room on the stack ends the program only",

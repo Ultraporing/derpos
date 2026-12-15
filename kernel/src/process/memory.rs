@@ -4,7 +4,7 @@ use super::{elf32, *};
 
 impl Process {
     pub(super) fn page(&mut self) -> Result<u64, &'static str> {
-        if self.pages.len() >= PAGE_LIMIT {
+        if self.pages.len() >= PAGE_LIMIT || crate::mem::spare() < PAGE as usize {
             return Err("program uses too much memory");
         }
         let page = unsafe { alloc_zeroed(page_layout()) } as u64;
@@ -18,7 +18,7 @@ impl Process {
 
     /// How many pages the program may still get.
     fn page_budget(&self) -> u64 {
-        let free = crate::mem::stats().0 as u64 / PAGE;
+        let free = crate::mem::spare() as u64 / PAGE;
         (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64).min(free)
     }
 
@@ -240,6 +240,10 @@ impl Process {
         if !fixed && pages + pages / 512 + 4 > self.page_budget() {
             return ENOMEM;
         }
+        // a file is read into the kernel first: that copy has to fit too
+        if !anonymous && pages > self.page_budget() {
+            return ENOMEM;
+        }
         let content = if anonymous {
             Vec::new()
         } else {
@@ -252,7 +256,13 @@ impl Process {
                 }
             } else {
                 let from = (offset as usize).min(file.data.len());
-                file.data[from..file.data.len().min(from + length as usize)].to_vec()
+                let part = &file.data[from..file.data.len().min(from + length as usize)];
+                let mut content = Vec::new();
+                if content.try_reserve_exact(part.len()).is_err() {
+                    return ENOMEM;
+                }
+                content.extend_from_slice(part);
+                content
             }
         };
         let start = if fixed { address } else { self.next_mapping };
