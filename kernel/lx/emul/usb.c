@@ -240,7 +240,7 @@ static void add_device(int index)
 }
 
 // ---- matching and probing
-static const struct usb_device_id *match(struct usb_interface *intf, const struct usb_device_id *id)
+const struct usb_device_id *lx_usb_match(struct usb_interface *intf, const struct usb_device_id *id)
 {
 	struct usb_device *udev = interface_to_usbdev(intf);
 	struct usb_interface_descriptor *d = &intf->cur_altsetting->desc;
@@ -284,7 +284,7 @@ static void probe_interface(struct usb_interface *intf)
 
 		if (!drivers[i] || !drivers[i]->probe || !drivers[i]->id_table)
 			continue;
-		id = match(intf, drivers[i]->id_table);
+		id = lx_usb_match(intf, drivers[i]->id_table);
 		if (!id)
 			continue;
 		intf->dev.driver = &drivers[i]->driver;
@@ -634,4 +634,12 @@ int lx_usb_control(int index, u8 type, u8 request, u16 value, u16 at, void *buff
 {
 	return dk_usb_control(index, (u64)type | (u64)request << 8 | (u64)value << 16 | (u64)at << 32 | (u64)length << 48,
 			      buffer);
+}
+
+// the two calls of the Linux USB core that other drivers use to test their own id tables
+int usb_match_one_id(struct usb_interface *intf, const struct usb_device_id *id)
+{
+	struct usb_device_id table[2] = { *id };
+
+	return lx_usb_match(intf, table) != NULL;
 }
