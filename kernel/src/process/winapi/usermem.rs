@@ -72,7 +72,7 @@ impl Process {
 
     /// The fifth and later arguments lie on the stack, after the return address and the shadow space.
     pub(super) fn stack_argument(&mut self, rsp: u64, n: u64) -> u64 {
-        let at = rsp + 0x28 + n * 8;
+        let at = rsp.wrapping_add(0x28 + n * 8);
         if self.accessible(at, 8, false) { unsafe { (at as *const u64).read_unaligned() } } else { 0 }
     }
 

@@ -277,9 +277,9 @@ impl Process {
         // a program gets no more than PAGE_LIMIT pages: what is promised beyond that would fail
         let left = (PAGE_LIMIT.saturating_sub(self.pages.len()) as u64 * PAGE).min(free);
         let load = (total - free.min(total)) * 100 / total;
-        self.store_dword(out + 4, load as u32);
+        self.store_dword(out.wrapping_add(4), load as u32);
         for (i, value) in [total, left, total, left, END, left, 0].into_iter().enumerate() {
-            self.store_qword(out + 8 + i as u64 * 8, value);
+            self.store_qword(out.wrapping_add(8 + i as u64 * 8), value);
         }
         Done::Return(1)
     }

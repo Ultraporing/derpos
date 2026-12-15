@@ -147,6 +147,9 @@ impl Process {
             return EAGAIN;
         }
         let tls = if flags & 0x80000 != 0 { tls } else { task::fs_base() };
+        if tls >= END {
+            return EINVAL; // it goes into a CPU register that faults on such a value
+        }
         let clear = if flags & 0x200000 != 0 { child_tid } else { 0 };
         let pointer = self as *mut Process as usize;
         let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);

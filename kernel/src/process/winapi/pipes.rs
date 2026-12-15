@@ -25,7 +25,7 @@ impl Process {
 
     /// `bInheritHandle` of the SECURITY_ATTRIBUTES at `attributes`.
     pub(super) fn asks_inherit(&mut self, attributes: u64) -> bool {
-        attributes != 0 && self.peek32(attributes + 16) != 0
+        attributes != 0 && self.peek32(attributes.wrapping_add(16)) != 0
     }
 
     fn pipe_end(&mut self, handle: u64) -> Option<PipeEnd> {

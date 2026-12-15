@@ -98,7 +98,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             // SAFETY: just checked
             unsafe { core::ptr::write_bytes(a[1] as *mut u8, 0, 20) }
             p.store_dword(a[1], 4);
-            p.store_dword(a[1] + 4, u32::from(b'?'));
+            p.store_dword(a[1].wrapping_add(4), u32::from(b'?'));
             Done::Return(1)
         }
         // an empty environment: two NULs

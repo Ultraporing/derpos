@@ -6,6 +6,8 @@
 
 use core::arch::{asm, global_asm};
 
+mod hostile;
+
 const READ: u64 = 0;
 const WRITE: u64 = 1;
 const OPEN: u64 = 2;
@@ -168,6 +170,11 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
             unsafe { asm!("cli") };
             print("NOT STOPPED\n");
         }
+        b"hostile" => {
+            hostile::calls();
+            exit(0)
+        }
+        b"badstack" => hostile::bad_stack(),
         b"badptr" => {
             // the kernel must refuse to read its own memory for a program
             let result = syscall(WRITE, 1, 0x10_0000, 16, 0, 0, 0);

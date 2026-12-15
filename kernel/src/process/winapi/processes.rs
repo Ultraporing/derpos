@@ -104,12 +104,12 @@ impl Process {
             child.files = (3..).zip(&self.files).map(|(d, f)| f.clone().filter(|_| self.inherits(d))).collect();
             child.winx.inherit = self.winx.inherit;
         }
-        if startup == 0 || self.peek32(startup + 60) & USE_STD_HANDLES == 0 {
+        if startup == 0 || self.peek32(startup.wrapping_add(60)) & USE_STD_HANDLES == 0 {
             child.stdio = self.stdio.clone();
             return true;
         }
         for i in 0..3 {
-            let handle = self.peek64(startup + 80 + i * 8);
+            let handle = self.peek64(startup.wrapping_add(80 + i * 8));
             let Some(descriptor) = self.descriptor_of(handle) else { continue };
             if !self.share_writes(descriptor) {
                 return false;
@@ -177,9 +177,9 @@ impl Process {
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
         // PROCESS_INFORMATION: process handle, thread handle, process id, thread id
         self.store_qword(info, process);
-        self.store_qword(info + 8, thread);
-        self.store_dword(info + 16, id);
-        self.store_dword(info + 20, tid);
+        self.store_qword(info.wrapping_add(8), thread);
+        self.store_dword(info.wrapping_add(16), id);
+        self.store_dword(info.wrapping_add(20), tid);
         Ok(())
     }
 
