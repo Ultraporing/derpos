@@ -9,6 +9,13 @@ static DERPBASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase.dll"
 use pecheck::DLL_ROOM;
 
 impl Process {
+    /// Remember that a module is not available, so that it is not fetched again; the list has a limit.
+    fn note_absent(&mut self, stem: String) {
+        if self.winx.absent.len() < 1024 {
+            self.winx.absent.push(stem);
+        }
+    }
+
     /// Which DLL an address of a Windows program lies in, as `name+offset`.
     pub(in crate::process) fn dll_at(&self, address: u64) -> Option<String> {
         let below = self.winx.dlls.iter().filter(|d| d.base <= address && address < STUBS + IMAGE);
@@ -140,7 +147,7 @@ impl Process {
             _ => None,
         };
         let Some(file) = own.or_else(|| self.fetch_dll(name, fetch)) else {
-            self.winx.absent.push(stem);
+            self.note_absent(stem);
             return None;
         };
         let word = |at: usize| file.get(at..at + 4).and_then(|b| Some(u32::from_le_bytes(b.try_into().ok()?) as usize));
@@ -149,13 +156,13 @@ impl Process {
         let next = size.map(|size| base + size.div_ceil(0x1_0000) * 0x1_0000);
         let (Some(size), Some(next)) = (size, next.filter(|&next| next < DLL_AREA + DLL_ROOM)) else {
             // refused once is refused: the file is not read again for every import
-            self.winx.absent.push(stem);
+            self.note_absent(stem);
             return None;
         };
         self.winx.next_dll = next;
         let Ok((entry, _)) = self.map_image(&file, base, false, depth + 1, fetch) else {
             // once is enough: a refused DLL is not fetched and mapped again for every function
-            self.winx.absent.push(stem);
+            self.note_absent(stem);
             return None;
         };
         if entry != base {
@@ -204,8 +211,19 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     core::mem::take(&mut p.winx.init).into_iter().map(|(f, m)| (f, [m, 1, 0, 0])).collect();
                 return p.call_chain(rsp, &calls, Some(base));
             }
-            p.winx.modules.push(module);
-            Done::Return(0x7FFE_0000 + p.winx.modules.len() as u64 * 0x1_0000)
+            // the same name gives the same handle, and the table has a limit: a program cannot grow it without end
+            let index = match p.winx.modules.iter().position(|m| *m == module) {
+                Some(i) => i + 1,
+                None if p.winx.modules.len() < 1024 => {
+                    p.winx.modules.push(module);
+                    p.winx.modules.len()
+                }
+                None => {
+                    p.win_error = 8;
+                    return none;
+                }
+            };
+            Done::Return(0x7FFE_0000 + index as u64 * 0x1_0000)
         }
         "FreeLibrary" => Done::Return(1),
         "GetProcAddress" => {
