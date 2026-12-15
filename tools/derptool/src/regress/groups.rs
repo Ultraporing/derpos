@@ -196,6 +196,17 @@ pub const GROUPS: &[Group] = &[
         run: g_stick,
     },
     Group {
+        name: "hostile-disk",
+        needs: PROGS,
+        heavy: false,
+        weight: 30,
+        checks: &[
+            "hostile disk: a name with a slash is not listed",
+            "hostile disk: removing a folder that is the root again keeps the other files",
+        ],
+        run: super::hostile::g_hostile,
+    },
+    Group {
         name: "time-script",
         needs: PROGS,
         heavy: false,

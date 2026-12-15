@@ -1,6 +1,7 @@
 //! Directory entries: listing, lookup and creating entries.
 
 use super::*;
+use crate::fs::Walk;
 
 impl Fat32 {
     /// Sector and offset of directory entry `index`.
@@ -114,13 +115,19 @@ impl Fat32 {
             index: 0,
             first_index: 0,
         };
+        let mut walk = Walk::new(self.root as u64);
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if e.attr & DIRECTORY == 0 {
                 return Err("not a directory");
             }
-            // ".." entries pointing at the root store cluster 0
-            let dir = if e.cluster == 0 { self.root } else { e.cluster };
-            e = self.find(dir, part)?.ok_or("not found")?;
+            e = self.find(e.cluster, part)?.ok_or("not found")?;
+            if e.attr & DIRECTORY != 0 {
+                // only ".." may store 0 for the root, and no path holds ".."
+                if e.cluster < 2 {
+                    return Err("directory loop on the disk");
+                }
+                walk.enter(e.cluster as u64)?;
+            }
         }
         Ok(e)
     }

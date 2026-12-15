@@ -92,4 +92,5 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         fatal(&format!("mkdisk failed: {}", String::from_utf8_lossy(&out.stderr)));
     }
     make_script_disk(root, tmp, work);
+    super::hostile::make_hostile_disk(tmp, work);
 }

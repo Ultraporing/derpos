@@ -4,6 +4,7 @@
 mod write;
 
 use crate::block::Result;
+use crate::fs::Walk;
 use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::Volume;
 use alloc::boxed::Box;
@@ -367,11 +368,13 @@ impl Ext4 {
 
     fn lookup(&self, path: &str) -> Result<Inode> {
         let mut inode = self.inode(2)?;
+        let mut walk = Walk::new(2);
         for part in path.split('/').filter(|p| !p.is_empty()) {
             if inode.mode & TYPE_MASK != TYPE_DIR {
                 return Err("not a directory");
             }
             let (number, _) = self.entries(&inode)?.into_iter().find(|e| e.1 == part).ok_or("not found")?;
+            walk.enter(number as u64)?;
             inode = self.inode(number)?;
         }
         Ok(inode)

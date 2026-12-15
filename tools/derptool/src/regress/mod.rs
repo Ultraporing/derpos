@@ -45,6 +45,7 @@ mod gui_terms;
 mod gui_theme;
 mod gui_unlock;
 mod highlight;
+mod hostile;
 mod login;
 mod luks;
 mod luks2;
