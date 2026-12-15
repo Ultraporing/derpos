@@ -450,8 +450,9 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
 
 The DOS machine (`kernel/src/vm`, `docs/dos.md`) runs a hostile real mode program under AMD-V with nested paging: the guest
 sees only its own 1 MiB, every port, MSR, CPUID and SVM instruction leaves it, and the host never trusts what it hands
-over: addresses are checked against the guest's RAM, lengths are bounded, unknown calls end the guest, nothing is
-written to disks. The stub area the guest can overwrite only changes what its own interrupts do.
+over: addresses are checked against the guest's RAM, lengths are bounded, unknown calls end the guest. Its file calls go through the shell's volume like any program's: a volume mounted
+read-only stays untouched, one mounted with `-w` can be changed by the program (that is what the user asked for), and
+`derpos.users` and `derpos.conf` are closed to it. `logout` clears the screen, the scrollback and the command history. The stub area the guest can overwrite only changes what its own interrupts do.
 
 ## Lessons from the CVE records
 

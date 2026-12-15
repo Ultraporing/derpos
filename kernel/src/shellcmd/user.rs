@@ -167,6 +167,9 @@ pub fn logout(files: &mut Files) {
     }
     crate::vars::forget_all(); // what the session set stays with the session
     if session::logout() {
+        // what the user typed and saw (a password in a command line, a file's contents) must not be one key away
+        crate::shell::forget_history();
+        crate::console::wipe();
         println!("logged out");
     } else {
         println!("nobody is logged in");
