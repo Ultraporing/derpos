@@ -155,6 +155,20 @@ pub fn g_net_cards(r: &mut R) {
             r.check(&format!("{model}: received frames raise its MSI message"), named_count(&o[4], model) > 0);
         }
     }
+    // a USB network adapter (CDC ECM in its second configuration; RNDIS comes first): found by the xHCI driver,
+    // polled, DHCP, ping and 60 KB over TCP
+    let o = r.boot(
+        sv!["-device", "qemu-xhci,id=usbnet", "-netdev", "user,id=n0", "-device", "usb-net,netdev=n0,bus=usbnet.0"],
+        steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
+    );
+    r.check(
+        "usb-net: found as a USB Ethernet adapter, address by DHCP",
+        o[1].contains("USB Ethernet") && o[1].contains("link up") && o[1].contains("10.0.2.15"),
+    );
+    r.check(
+        "usb-net: ping and a 60 KB page over TCP",
+        o[2].contains("4 of 4 answered") && o[3].contains("bytes in all"),
+    );
 }
 
 /// https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust.

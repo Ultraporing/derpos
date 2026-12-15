@@ -15,7 +15,7 @@ mod hub;
 mod start;
 mod transfer;
 
-pub use descriptors::interfaces;
+pub use descriptors::{interfaces, interfaces_with_alt};
 pub use hub::selftest as hub_selftest;
 pub use start::start;
 

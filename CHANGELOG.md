@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New: USB Ethernet adapters of the CDC ECM class work as the network card (also behind hubs, also plugged in later): DHCP, ping, DNS and TCP like the other cards. An adapter that offers ECM only in a later configuration (RNDIS or a vendor protocol first) is switched over. Tested with QEMU's `usb-net` (`derptool drive --net --nic usb-net`, regress group `net-cards`). The way to network on a PC whose own chip has no driver yet.
 - New: a network driver for the Intel I225 and I226 (2.5 GbE, `igc`): DHCP, ping, TCP like the other cards. QEMU has no model of it, so it is untested until it runs on a real PC (#78).
 - New: Settings has a **Sound** page: what the sound driver found (controller, codecs, outputs), the audio devices on the PCI bus, master volume, mute, the volumes of system sounds, DOS programs and programs, and a test tone. Before, volume and the sound card were only reachable by shell commands.
 - Test stick: `kernel/stick/autorun.txt` also collects PCI devices, the sound card, volume, installed systems, network and DHCP, and plays a test tone; the console output lands in `log.bin`.
