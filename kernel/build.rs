@@ -53,16 +53,17 @@ fn main() {
     }
     let from = std::env::var("DERP_LX_MODULES").unwrap_or_else(|_| String::from("../.scratch/lxbuild/out"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    for name in ["emul.ko", "probe.ko", "e1000.ko", "e1000e.ko", "igb.ko", "igc.ko", "r8169.ko"] {
+    let builtin = std::env::var("DERP_LX_BUILTIN").unwrap_or_else(|_| DRIVERS.join(","));
+    let mut wanted: Vec<String> = vec![String::from("emul.ko"), String::from("probe.ko")];
+    wanted.extend(builtin.split(',').filter(|n| !n.is_empty()).map(|n| format!("{n}.ko")));
+    for name in &wanted {
         let module = PathBuf::from(&from).join(name);
         println!("cargo:rerun-if-changed={}", module.display());
         let copied = std::fs::copy(&module, out.join(name));
         assert!(copied.is_ok(), "{} is missing: run `derptool lxbuild` (or lx/build.sh)", module.display());
     }
-    let builtin = std::env::var("DERP_LX_BUILTIN").unwrap_or_else(|_| DRIVERS.join(","));
     let mut list = String::from("pub static BUILTIN: &[&[u8]] = &[\n");
     for name in builtin.split(',').filter(|n| !n.is_empty()) {
-        assert!(DRIVERS.contains(&name), "DERP_LX_BUILTIN: unknown driver {name}");
         list += &format!("    include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.ko\")),\n");
     }
     list += "];\n";

@@ -43,7 +43,7 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     // the transfer disk gets the modules only if the build succeeded
     let commands = format!(
         "modprobe ext4; mkdir -p /w; {}mount /dev/sda /w && rm -rf /w/in /w/out && mkdir /w/in && \
-         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/{script} /w /w/out {extra} >/w/log 2>&1; s=$?; tail -40 /w/log; [ $s = 0 ]; }} \
+         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/{script} /w /w/out {extra} >/w/log 2>&1; s=$?; grep -E 'error:' /w/log | head -80; tail -6 /w/log; [ $s = 0 ]; }} \
          && tar -c -C /w/out -f /dev/vda .; r=$?; sync; umount /w; (exit $r)",
         if new { "mkfs.ext4 -q /dev/sda; " } else { "" }
     );
@@ -75,7 +75,9 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
 
 /// `derptool lxbuild`; with `ids` (vendor:device, hex) the drivers for these PCI devices into `.scratch/lxbuild/extra`.
 pub fn run(ids: &[String]) -> i32 {
-    let result = if ids.is_empty() {
+    let result = if ids == ["all"] {
+        build("buildall.sh", "", "all")
+    } else if ids.is_empty() {
         build("build.sh", "", "out")
     } else if ids.iter().all(|i| valid_id(i)) {
         build("buildid.sh", &ids.join(" "), "extra")

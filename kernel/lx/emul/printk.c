@@ -270,3 +270,4 @@ void netdev_printk(const char *level, const struct net_device *dev, const char *
 	say(dev->name, text, args);
 	va_end(args);
 }
+SAYS(netdev_notice, struct net_device, of->name)

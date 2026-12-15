@@ -369,3 +369,8 @@ int pci_status_get_and_clear_errors(struct pci_dev *dev)
 {
 	return 0;
 }
+
+unsigned int lx_pci_index(const struct pci_dev *dev)
+{
+	return index_of(dev);
+}

@@ -37,6 +37,11 @@ DerpOS's own driver does:
 | `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
 | `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
 | `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): one PHY, link polled twice a second, the PHY negotiates by itself. No firmware files. |
+| `pcnet32` | AMD PCnet (also QEMU's `pcnet`) | DHCP, ping (module built outside the image, loaded in a test kernel) |
+| `e100` | Intel 8255x fast ethernet | DHCP, ping (as above) |
+| `8139cp` | Realtek 8139C+ | DHCP, ping (as above) |
+| `ne2k-pci` (with the 8390 core of Linux) | NE2000 compatible | DHCP, ping (as above) |
+| `vmxnet3` | VMware virtual NIC (page pools) | DHCP, ping (as above) |
 
 **The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
 `lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
@@ -131,3 +136,14 @@ distributed under GPL-2.0, together with the pinned Linux source. The nightly an
   prepares the set: modules from the offline set, and for a device without a binary module `derptool lxbuild
   <vendor:device>` finds the driver in the Linux source, builds it on the development side and signs it.
 - **Newest version.** With a network connection `drivers update <https-folder>` replaces the set by a newer signed one.
+
+## Coverage of the Linux sources (translation layer, #39)
+
+`derptool lxbuild all` builds every PCI, USB and virtio network driver of Linux 6.18.67 with `allmodconfig` and lists
+which functions each module imports that `emul.ko` does not provide (`.scratch/lxbuild/all/report.txt`). The layer
+grows in batches (`kernel/lx/emul/batch1.c` to `batch5.c`: register access, PCI helpers, waiting, tasklets, power
+management, clocks, PTP, MDIO bus, DMA pools, page pools, XDP/devlink stubs; the MII library and the 8390 core are
+compiled in from the Linux source). After batch 4, 23 of 173 modules had nothing missing; most of the rest wait for
+the USB core and `usbnet` (about 30 modules) and for server-card extras.
+Drivers are tested in QEMU where QEMU has the card (`derptool drive --nic <model>`; `DRIVE_PCAP=<file>` records the
+card's packets).
