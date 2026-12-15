@@ -192,6 +192,8 @@ impl Net {
                 c.state = 2;
                 self.tcp_segment(at, 0x10, &[], &[]);
             }
+            // a segment of an open connection without ACK is not valid (RFC 9293): no data from it
+            2 if flags & 0x10 == 0 => {}
             2 => {
                 // an acknowledgement moves forward, and never past what was sent
                 if flags & 0x10 != 0 && ack.wrapping_sub(c.una) <= c.seq.wrapping_sub(c.una) {
