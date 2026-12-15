@@ -75,7 +75,9 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
 
 /// `derptool lxbuild`; with `ids` (vendor:device, hex) the drivers for these PCI devices into `.scratch/lxbuild/extra`.
 pub fn run(ids: &[String]) -> i32 {
-    let result = if ids.is_empty() {
+    let result = if ids == ["all"] {
+        build("buildall.sh", "", "all")
+    } else if ids.is_empty() {
         build("build.sh", "", "out")
     } else if ids.iter().all(|i| valid_id(i)) {
         build("buildid.sh", &ids.join(" "), "extra")
