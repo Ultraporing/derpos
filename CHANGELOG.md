@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Linux USB core for the driver translation layer (#39): USB devices, interfaces, URBs and the Linux `usbnet` and `cdc_ether` run on DerpOS's xHCI; QEMU's USB network card works with the unchanged Linux driver (build with `DERP_LX_USB=1`). `derptool lxbuild dir:<folder>` builds a whole driver folder.
 - Linux driver translation layer, batches 1-5 (#39): many more functions (register access, PCI, waiting, power management, clocks, PTP, MDIO, DMA and page pools, XDP stubs); AMD pcnet32, Intel e100, Realtek 8139cp, NE2000 (8390 core) and VMware vmxnet3 now run in QEMU. `derptool lxbuild all` measures the coverage over every network driver of Linux. `derptool drive` shows the first boot message; `DRIVE_PCAP` records packets.
 - Docs: new page `docs/supported-hardware.md` lists by kind of device (network cards, WLAN, storage, USB, input, graphics, sound, processors) what DerpOS has drivers for and what is untested or planned.
 - Changed: the nightly build (and so the Secure Boot stick made from it) now has the Linux network drivers built in (`e1000`, `e1000e`, `igb`, `igc`, `r8169`), so a PC with one of these cards has a network from the first start. DerpOS keeps only the translation layer and these drivers; other drivers are to come from the Linux source after the start (#39).

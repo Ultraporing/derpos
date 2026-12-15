@@ -147,3 +147,18 @@ compiled in from the Linux source). After batch 4, 23 of 173 modules had nothing
 the USB core and `usbnet` (about 30 modules) and for server-card extras.
 Drivers are tested in QEMU where QEMU has the card (`derptool drive --nic <model>`; `DRIVE_PCAP=<file>` records the
 card's packets).
+
+## USB network adapters (the Linux USB core on DerpOS's xHCI)
+
+`kernel/lx/emul/usb.c` is a small USB core for Linux drivers: DerpOS's devices become `struct usb_device` with
+interfaces and endpoints parsed from the descriptors, `usb_register_driver` matches the drivers' ID tables against
+every interface, and URBs are queued per endpoint and run one at a time through the xHCI driver (`kernel/src/usb/lx.rs`,
+`kernel/src/lx/usbdk.rs`); completions run from `lx_run`. `usbnet.c` and `cdc_ether.c` of Linux are compiled into the
+layer (`batch6.c`, `batch7.c`), so every driver that sits on `usbnet` can follow. A device with several configurations
+gets the one with CDC Ethernet (QEMU's usb-net offers RNDIS first).
+
+State: the Linux `cdc_ether` driver runs QEMU's usb-net (DHCP, ping 4 of 4). Not yet: hot plug after boot (the layer
+looks once, after the USB controllers started), isochronous transfers, suspend. By default DerpOS's own CDC ECM
+driver still takes such adapters; a build with `DERP_LX_USB=1` hands them to the Linux driver. Other USB drivers
+(`asix`, `ax88179`, `r8152`, `smsc95xx`, `rndis_host`, `cdc_ncm`, ...) build against the layer; each still lacks a few
+functions, see `derptool lxbuild dir:drivers/net/usb` (writes `<module>.lacks` per module).
