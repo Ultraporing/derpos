@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Security (code review): a damaged or prepared disk can no longer make `rm -r`/`cp -r` leave their folder; a Windows
+  program with several threads can no longer corrupt the kernel heap; a damaged dynamic linker or a batch file can no
+  longer halt the machine.
 - Fuzzing: the certificate parser and the decompressors run under libFuzzer every week (`fuzz/`).
 - TLS and certificates: RSA keys under 2048 bits are refused (before: under 1024). RSA PKCS#1 signatures of keys whose length is no multiple of 4 bytes are no longer rejected by mistake.
 - Releases and nightly builds carry a provenance statement (`*.intoto.jsonl`): check a file with `gh attestation verify <file> --repo Ultraporing/derpos`.
