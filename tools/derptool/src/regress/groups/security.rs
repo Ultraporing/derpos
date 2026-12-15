@@ -1,0 +1,160 @@
+//! Groups of encryption and accounts: LUKS, BitLocker, duress, scrub and login.
+
+use super::*;
+
+pub const LUKS: Group = Group {
+    name: "luks",
+    needs: 0,
+    heavy: false,
+    weight: 30,
+    checks: &[
+        "luks: a locked volume is named and does not mount",
+        "luks: a wrong passphrase is refused",
+        "luks: the right one unlocks, files can be read",
+        "luks: lock forgets the keys",
+    ],
+    run: g_luks,
+};
+
+pub const LUKS2: Group = Group {
+    name: "luks2",
+    needs: 0,
+    heavy: false,
+    weight: 60,
+    checks: &[
+        "luks2: the volumes are named as LUKS",
+        "luks2: a wrong passphrase is refused",
+        "luks2: argon2id (4096-byte sectors) unlocks, files can be read",
+        "luks2: pbkdf2 and argon2i slots unlock (512-byte sectors)",
+        "luks2: a damaged primary header falls back to the secondary copy",
+        "luks2: both header copies damaged is refused",
+        "luks2: cipher_null is refused",
+        "luks2: JSON with a repeated key is refused",
+        "luks2: too much Argon2 memory is refused with a message",
+    ],
+    run: g_luks2,
+};
+
+pub const LUKS_WRITE: Group = Group {
+    name: "luks-write",
+    needs: 0,
+    heavy: false,
+    weight: 60,
+    checks: &[
+        "luks-write: unlock -w mounts the decrypted LUKS1 volume read-write",
+        "luks-write: LUKS1 (512-byte sectors): a written file reads back after lock and unlock",
+        "luks-write: LUKS1: the files that were there stay readable",
+        "luks-write: LUKS2 (4096-byte sectors): mkfs, write, read back after lock and unlock",
+        "luks-write: the LUKS1 and LUKS2 headers and key slots are unchanged",
+        "luks-write: the data areas changed, the written text is not on the disk in plain form",
+    ],
+    run: g_luks_write,
+};
+
+pub const BITLOCKER: Group = Group {
+    name: "bitlocker",
+    needs: 0,
+    heavy: false,
+    weight: 110,
+    checks: &[
+        "bitlocker: volumes made by Windows are named as BitLocker",
+        "bitlocker: a wrong password is refused",
+        "bitlocker: AES-XTS 128 opens with the password and with the recovery password",
+        "bitlocker: AES-XTS 256 opens (recovery password)",
+        "bitlocker: AES-CBC and AES-CBC with the Elephant diffuser open",
+        "bitlocker: 4 KiB sectors and BitLocker To Go (FAT) open",
+        "bitlocker: a suspended volume opens with its clear key",
+        "bitlocker: lsblk shows the unlocked views, lock forgets them",
+        "bitlocker: a damaged first metadata copy falls back to the second",
+        "bitlocker: all three metadata copies damaged is refused",
+        "bitlocker: metadata changed with valid CRCs is refused by the validation hash",
+        "bitlocker: TPM-only volumes are refused with a message (the recovery password is the way)",
+        "bitlocker: smart card protector refused, its recovery password opens the volume",
+        "bitlocker: a volume that is not fully encrypted is refused; no panic",
+        "bitlocker: Windows Vista volumes and volumes being converted are refused",
+        "bitlocker: a FAT written by Linux dm-crypt inside BitLocker mounts and reads (XTS)",
+        "bitlocker: the same with AES-CBC and the Elephant diffuser",
+        "bitlocker: a file system made and written by DerpOS (XTS, Elephant) reads back after lock and unlock",
+        "bitlocker: the metadata and the BitLocker boot sector are unchanged, the text is not on the disk in plain form",
+        "bitlocker: a startup key file (.BEK) opens its volume (unlock --key)",
+        "bitlocker: a Windows 11 startup key file opens its volume, also typed as a path at the passphrase prompt",
+        "bitlocker: the startup key file of another volume is refused",
+        "bitlocker: cut, damaged, oversized and missing startup key files are refused; no panic",
+        "bitlocker: a protector of TPM and startup key is refused with a message",
+    ],
+    run: g_bitlocker,
+};
+
+pub const DURESS: Group = Group {
+    name: "duress",
+    needs: PROGS | COPY,
+    heavy: false,
+    weight: 70,
+    checks: &[
+        "duress: off by default, and the command needs a login",
+        "duress: enabling needs the account password, then a duress PIN and a duress password",
+        "duress: a duress credential equal to the account password is refused, the PIN has digits only",
+        "duress: the real password wins when it equals a duress credential",
+        "duress: the duress PIN at the unlock prompt wipes: accounts, programs and derpos.users gone, LUKS locked",
+        "duress: the store and the settings are overwritten on the stick, no hash is left",
+        "duress: user files on a mounted volume and the encrypted disks stay untouched, the volume stays consistent",
+        "duress: after the wipe the next start has no account",
+        "duress: with duress on, a wrong password gets the same answer and the same backoff",
+        "duress: the duress password at the login prompt wipes too",
+        "duress: the duress password at the passwd prompt wipes too",
+        "duress: no typed credential appears in any output",
+        "duress: the duress password at the desktop's login screen wipes and ends the desktop",
+    ],
+    run: g_duress,
+};
+
+pub const SCRUB: Group = Group {
+    name: "scrub",
+    needs: 0,
+    heavy: false,
+    weight: 60,
+    checks: &[
+        "scrub: rewriting derpos.users and derpos.conf on DSystem leaves only the live copy",
+        "scrub: an ordinary file removed from DSystem and on a plain volume stays in the freed blocks",
+        "scrub: Storage.SecureDelete takes absolute paths and erases the old copy of a file under them",
+        "scrub: scrub <volume> erases the free space of DerpFS, refuses others, the files stay",
+        "scrub: the duress wipe (DSystem mounted) erases all old copies on DSystem, which stays clean",
+    ],
+    run: g_scrub,
+};
+
+pub const LOGIN: Group = Group {
+    name: "login",
+    needs: PROGS | COPY,
+    heavy: false,
+    weight: 60,
+    checks: &[
+        "login: an account is refused when the boot volume cannot be written, the system stays open",
+        "login: without an account everything works, mounting included",
+        "login: an account is not made while a volume is mounted",
+        "login: the first account turns the login on",
+        "login: mount (all forms), ls, run, scripts, gui, clock and settings changes, redirects, pipes, network are refused",
+        "login: a refused command has exit status 1",
+        "login: settings, lsblk, tz list, date, security, whoami, help and cpus work before the login",
+        "login: a wrong password and an unknown name give the same answer",
+        "login: after a wrong password the next try waits and is not checked, even with the right password",
+        "login: the right password logs in",
+        "login: with the session mount, ls and cat work",
+        "login: a second login is refused until logout",
+        "login: user list needs the session",
+        "login: logout ends the session",
+        "login: logout ends the session's programs",
+        "login: after logout everything is refused again, scripts included",
+        "login: more accounts; passwd asks for the old password and changes it",
+        "login: the old password no longer works, the new one does",
+        "login: selftest covers the store parser, the command table and the backoff",
+        "login: a login on console 1 does not log in console 2",
+        "login: a logout on console 1 leaves console 2 logged in, console 1 is locked again",
+        "login: no typed password appears in any output (not echoed, not printed)",
+        "login: derpos.users has names and salted hashes and no password",
+        "login: the desktop shows a login screen after logout; a wrong password is refused, the right one works and mounts",
+        "login: at the next start the login is on and the accounts were read from the boot volume",
+        "login: user del removes accounts; without any account the system is open again",
+    ],
+    run: g_login,
+};
