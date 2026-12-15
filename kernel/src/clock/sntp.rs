@@ -7,9 +7,20 @@ use alloc::vec::Vec;
 
 /// Seconds between 1900-01-01 (NTP) and 1970-01-01 (Unix).
 const NTP_TO_UNIX: u64 = 2_208_988_800;
-/// 2024-01-01 and 2100-01-01 (the RTC covers 2000..2099): no answer outside is believed.
-pub const MIN_UNIX: i64 = 1_704_067_200;
+/// The day before this kernel's last commit (`build.rs`) and 2100-01-01 (the RTC covers 2000..2099): no answer
+/// outside is believed, so the network cannot turn the clock back behind the build and revive old certificates.
+pub const MIN_UNIX: i64 = parse_seconds(env!("DERP_BUILD_UNIX")) - 86_400;
 pub const MAX_UNIX: i64 = 4_102_444_800;
+const fn parse_seconds(text: &str) -> i64 {
+    let (bytes, mut value, mut i) = (text.as_bytes(), 0, 0);
+    while i < bytes.len() {
+        assert!(bytes[i].is_ascii_digit(), "DERP_BUILD_UNIX is not a number");
+        value = value * 10 + (bytes[i] - b'0') as i64;
+        i += 1;
+    }
+    value
+}
+
 /// A round trip longer than this is not trusted.
 pub const MAX_RTT_MS: i64 = 5000;
 /// The servers asked by default, in this order.
@@ -61,7 +72,7 @@ pub fn parse(answer: &[u8], nonce: u64) -> Result<i64, Refused> {
     let ntp = if seconds < 1 << 31 { seconds + (1 << 32) } else { seconds };
     let unix = i64::try_from(ntp.saturating_sub(NTP_TO_UNIX)).unwrap_or(i64::MAX);
     if !(MIN_UNIX..MAX_UNIX).contains(&unix) {
-        return Err(bad("the server's date is not plausible (before 2024 or after 2099)"));
+        return Err(bad("the server's date is not plausible (before this build or after 2099)"));
     }
     Ok(unix * 1000 + ((fraction * 1000) >> 32) as i64)
 }
@@ -124,7 +135,7 @@ fn test_answer(nonce: u64, unix: i64, stratum: u8, leap: u8) -> [u8; 48] {
 
 pub fn selftest() -> bool {
     let nonce = 0x1122_3344_5566_7788;
-    let t = 1_800_000_000; // 2027-01-15
+    let t = MIN_UNIX + 1_000_000;
     let good = parse(&test_answer(nonce, t, 2, 0), nonce) == Ok(t * 1000 + 500);
     let spoofed = parse(&test_answer(nonce, t, 2, 0), nonce + 2).is_err();
     let mut kod = test_answer(nonce, t, 0, 0);
@@ -132,7 +143,7 @@ pub fn selftest() -> bool {
     let kiss = parse(&kod, nonce).err().and_then(|r| r.kiss) == Some(*b"RATE");
     let rejected = parse(&test_answer(nonce, t, 16, 0), nonce).is_err()
         && parse(&test_answer(nonce, t, 2, 3), nonce).is_err()
-        && parse(&test_answer(nonce, 1_000_000_000, 2, 0), nonce).is_err()
+        && parse(&test_answer(nonce, MIN_UNIX - 1, 2, 0), nonce).is_err()
         && parse(&test_answer(nonce, 4_200_000_000, 2, 0), nonce).is_err()
         && parse(&test_answer(nonce, t, 2, 0)[..47], nonce).is_err()
         && parse(&request(nonce), nonce).is_err();

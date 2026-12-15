@@ -143,7 +143,7 @@ pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
 }
 
 /// Received data: Ok(Some) with bytes, Ok(None) when the server has closed,
-/// Err after `ms` without anything.
+/// Err after a reset or after `ms` without anything.
 pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static str> {
     let end = cpu::Deadline::after_ms(ms);
     loop {
@@ -152,15 +152,17 @@ pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static 
             net.poll();
             let c = net.conns.iter_mut().find(|c| c.id == socket.0)?;
             if !c.buffer.is_empty() {
-                Some(Some(core::mem::take(&mut c.buffer)))
-            } else if c.fin || c.state == 0 {
-                Some(None)
+                Some(Ok(Some(core::mem::take(&mut c.buffer))))
+            } else if c.fin {
+                Some(Ok(None))
+            } else if c.state == 0 {
+                Some(Err("the connection was reset"))
             } else {
                 None
             }
         })?;
         if let Some(result) = got {
-            return Ok(result);
+            return result;
         }
         if end.expired() {
             return Err("timed out");

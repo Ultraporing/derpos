@@ -236,9 +236,11 @@ fn tls_setup(r: &R) -> Option<Tls> {
         "-out",
         "leaf.pem",
     ]);
-    let _ = fs::write(tls.join("index.html"), "hello over TLS\r\n");
+    // `-HTTP` sends the files as whole answers: with a length, the client can tell a complete page from a cut one
+    let page = |body: &str| format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    let _ = fs::write(tls.join("index.html"), page("hello over TLS\r\n"));
     let answer = r#"{"country_code":"FR","region":null,"city":null,"timezone":"Asia/Tokyo"}"#;
-    let _ = fs::write(tls.join("loc.json"), answer);
+    let _ = fs::write(tls.join("loc.json"), page(answer));
     let tport = free_port();
     let srv = Command::new("openssl")
         .args([
@@ -252,7 +254,7 @@ fn tls_setup(r: &R) -> Option<Tls> {
             "-tls1_3",
             "-ciphersuites",
             "TLS_CHACHA20_POLY1305_SHA256",
-            "-WWW",
+            "-HTTP",
             "-quiet",
         ])
         .current_dir(&tls)

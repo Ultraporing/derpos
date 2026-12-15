@@ -166,7 +166,13 @@ impl Net {
         }
         let data = &segment[offset..];
         if flags & 4 != 0 {
-            c.state = 0; // reset
+            match reset_action(c.state, flags, seq, ack, c.seq, c.ack) {
+                Reset::Close => c.state = 0,
+                Reset::Challenge => {
+                    self.tcp_segment(at, 0x10, &[], &[]);
+                }
+                Reset::Ignore => {}
+            }
             return;
         }
         if flags & 0x10 != 0 {
@@ -209,6 +215,25 @@ impl Net {
     }
 }
 
+#[derive(PartialEq)]
+enum Reset {
+    Close,
+    /// somewhere in the window: answer with what is expected, so a real peer sends an exact reset (RFC 5961)
+    Challenge,
+    Ignore,
+}
+
+/// What a segment with RST does. Only one that hits the expected number exactly (or, before the connection is up,
+/// acknowledges our SYN) ends the connection: a blind sender has to guess all 32 bits, not just the window.
+fn reset_action(state: u8, flags: u8, seq: u32, ack: u32, our_seq: u32, expected: u32) -> Reset {
+    match state {
+        1 if flags & 0x10 != 0 && ack == our_seq.wrapping_add(1) => Reset::Close,
+        2 if seq == expected => Reset::Close,
+        2 if seq.wrapping_sub(expected) < super::reasm::WINDOW => Reset::Challenge,
+        _ => Reset::Ignore,
+    }
+}
+
 /// The maximum segment size option of a SYN (kind 2, length 4), kept between 64 and 1460 bytes.
 fn mss_option(mut options: &[u8]) -> Option<usize> {
     while let [kind, rest @ ..] = options {
@@ -230,9 +255,17 @@ fn mss_option(mut options: &[u8]) -> Option<usize> {
     None
 }
 
-/// For `selftest`: receive reassembly, and the MSS option parser on good, padded, clamped and broken option lists.
+/// For `selftest`: receive reassembly, which resets count, and the MSS option parser on good, padded, clamped and
+/// broken option lists.
 pub(crate) fn selftest() -> bool {
     super::reasm::selftest()
+        && reset_action(1, 0x14, 0, 8, 7, 0) == Reset::Close
+        && reset_action(1, 0x04, 0, 8, 7, 0) == Reset::Ignore
+        && reset_action(1, 0x14, 0, 9, 7, 0) == Reset::Ignore
+        && reset_action(2, 0x04, 500, 0, 0, 500) == Reset::Close
+        && reset_action(2, 0x04, 501, 0, 0, 500) == Reset::Challenge
+        && reset_action(2, 0x04, 499, 0, 0, 500) == Reset::Ignore
+        && reset_action(2, 0x04, 4, 0, 0, u32::MAX - 3) == Reset::Challenge
         && mss_option(&[2, 4, 0x05, 0xB4]) == Some(1460)
         && mss_option(&[1, 1, 2, 4, 0x02, 0x18]) == Some(536)
         && mss_option(&[2, 4, 0, 10]) == Some(64)
