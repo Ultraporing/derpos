@@ -220,7 +220,7 @@ impl Process {
 
     /// The address of the stub for a function, made on first use.
     pub(super) fn stub_for(&mut self, name: &str) -> Result<u64, &'static str> {
-        if let Some((_, address)) = self.winx.stubs.iter().find(|(n, _)| n == name) {
+        if let Some(address) = self.winx.stubs.get(name) {
             return Ok(*address);
         }
         if name == "$dll_init" {
@@ -238,7 +238,7 @@ impl Process {
             let address = IMAGE + NATIVE + self.winx.natives * 128;
             self.winx.natives += 1;
             self.copy_in(address, &code, false, true)?;
-            self.winx.stubs.push((String::from(name), address));
+            self.winx.stubs.insert(String::from(name), address);
             return Ok(address);
         }
         if USER_NAMES.contains(&name) {
@@ -281,7 +281,7 @@ impl Process {
             self.copy_in(address, &code, false, true)?;
             address
         };
-        self.winx.stubs.push((String::from(name), address));
+        self.winx.stubs.insert(String::from(name), address);
         Ok(address)
     }
 }
