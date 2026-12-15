@@ -59,7 +59,12 @@ impl Net {
                 if sender_ip != [0; 4] {
                     if let Some(entry) = self.arp.iter_mut().find(|e| e.0 == sender_ip) {
                         entry.1 = sender_mac;
-                    } else if self.arp.len() < 64 {
+                    } else {
+                        // a flood of made-up senders pushes the oldest entry out instead of closing the table (the
+                        // gateway's entry is looked up again by a request when it is gone)
+                        if self.arp.len() >= 64 {
+                            self.arp.remove(0);
+                        }
                         self.arp.push((sender_ip, sender_mac));
                     }
                 }
