@@ -146,8 +146,9 @@ impl Control {
         io_map.bytes().fill(0xFF); // every port leaves the guest
         msr_map.bytes().fill(0xFF); // and every MSR
         let mut vmcb = Block::new(4096)?;
-        // INTR, NMI, SMI, INIT, CPUID, HLT, INVLPGA, I/O, MSR, shutdown
-        let first = 0xF | 1 << 18 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
+        // INTR, NMI, SMI, INIT, CPUID, INVD (it would drop the host's unwritten cache lines), HLT, INVLPGA, I/O, MSR,
+        // shutdown
+        let first = 0xF | 1 << 18 | 1 << 22 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
         // VMRUN, VMMCALL, VMLOAD, VMSAVE, STGI, CLGI, SKINIT, MONITOR, MWAIT, XSETBV
         let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
         vmcb.write(INTERCEPTS_1, first);

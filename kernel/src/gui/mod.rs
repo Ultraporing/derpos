@@ -153,12 +153,17 @@ impl Desktop<'_> {
         })
     }
 
+    /// The explorer asks for a passphrase. The box is modal: a window that opens over it gets nothing of what is typed.
+    fn unlock_box_open(&self) -> bool {
+        self.browser.is_unlocking() && !self.running && self.windows.iter().any(|w| w.app == App::Files)
+    }
+
     fn key(&mut self, c: char) {
         if self.login.is_some() {
             return self.login_key(c);
         }
-        // the passphrase box of the explorer takes every key while it is open (nothing else sees the passphrase)
-        if self.browser.is_unlocking() && !self.running && self.windows.last().is_some_and(|w| w.app == App::Files) {
+        // the passphrase box takes every key while it is open (nothing else sees the passphrase)
+        if self.unlock_box_open() {
             return self.browser.key(unsafe { &mut *self.files }, c);
         }
         if self.scroll_key(c) && !self.start.open {

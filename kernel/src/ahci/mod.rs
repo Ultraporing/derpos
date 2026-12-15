@@ -232,7 +232,7 @@ fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'stati
         let depth = if port.ncq { (word(75) & 0x1F) as usize + 1 } else { SLOTS };
         port.slots = slots.min(depth).min(SLOTS);
     }
-    if sectors == 0 {
+    if block::believable(sectors) == 0 {
         regs.write(CMD, regs.read(CMD) & !0x11);
         if !regs.wait_clear(CMD, 0xC000, 1) {
             core::mem::forget(port); // the controller may still write into it

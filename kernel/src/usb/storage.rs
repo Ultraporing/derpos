@@ -139,7 +139,7 @@ impl Stick {
             last = u64::from_be_bytes(reply[0..8].try_into().ok()?);
             block = u32::from_be_bytes(reply[8..12].try_into().ok()?);
         }
-        Some((last.checked_add(1)?, block))
+        Some((block::believable(last.checked_add(1)?), block))
     }
 
     /// The medium is another one now: whoever holds data of the old one (cache, mounted volume) sees the new number.

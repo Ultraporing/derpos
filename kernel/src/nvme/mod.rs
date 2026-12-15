@@ -263,7 +263,7 @@ fn start(function: pci::Function, base: usize) -> Option<()> {
             continue;
         }
         let data = c.bounce.bytes();
-        let sectors = u64::from_le_bytes(data[..8].try_into().unwrap());
+        let sectors = block::believable(u64::from_le_bytes(data[..8].try_into().unwrap()));
         let format = 128 + (data[26] & 0xF) as usize * 4;
         let (metadata, shift) = (u16::from_le_bytes([data[format], data[format + 1]]), data[format + 2]);
         if sectors == 0 {

@@ -133,7 +133,15 @@ pub fn iso_image(data: &[u8]) -> Vec<u8> {
     img
 }
 
+/// Opens HELLO.TXT, seeks behind its end and reads one byte: nothing is read, exit code 33.
+const T28: &[u8] = b"\xB8\x00\x3D\xBA\x24\x01\xCD\x21\x89\xC3\xB8\x00\x42\x31\xC9\xBA\x64\x00\xCD\x21\xB4\x3F\xB9\x01\x00\xBA\x2E\x01\xCD\x21\x04\x21\xB4\x4C\xCD\x21HELLO.TXT\x00";
+/// INVD throws the cache of the whole machine away: the guest is ended, not run on to its exit code 5.
+const T29: &[u8] = b"\x0F\x08\xB8\x05\x4C\xCD\x21";
+
 pub fn g_dos(r: &mut R) {
+    let (t28, t29) = (r.work.join("t28.com"), r.work.join("t29.com"));
+    let _ = fs::write(&t28, T28);
+    let _ = fs::write(&t29, T29);
     let (t1, t2, hello) = (r.work.join("t1.com"), r.work.join("t2.com"), r.work.join("hello.txt"));
     let _ = fs::write(&t1, T1);
     let _ = fs::write(&t2, T2);
@@ -206,6 +214,8 @@ pub fn g_dos(r: &mut R) {
             format!("T25.COM={}", t25.display()),
             format!("T26.COM={}", t26.display()),
             format!("HELLO.TXT={}", hello.display()),
+            format!("T28.COM={}", t28.display()),
+            format!("T29.COM={}", t29.display()),
         ],
     );
     let _ = fs::write(r.work.join("floppy.img"), floppy_image(b"HELLO   COM", T1));
@@ -260,7 +270,9 @@ pub fn g_dos(r: &mut R) {
             "dos -p T24.COM",
             "dos T24.COM",
             "dos -p T25.COM",
-            "dos T26.COM"
+            "dos T26.COM",
+            "dos T28.COM",
+            "dos T29.COM"
         ],
     );
     // without AMD-V (the host's QEMU does not offer it) there is nothing to run
@@ -320,6 +332,11 @@ pub fn g_dos(r: &mut R) {
     r.check(
         "DOS: a Sound Blaster 16 plays a 16-bit stereo block on DMA 5 and reports it",
         o[35].contains("exit code 16"),
+    );
+    r.check("DOS: a read behind the end of a file reads nothing", skip || o[36].contains("exit code 33"));
+    r.check(
+        "DOS: the guest cannot drop the host's cache (INVD)",
+        skip || (o[37].contains("the guest stopped") && !o[37].contains("exit code 5")),
     );
     r.check(
         "DOS: the DPMI host switches a program to protected mode, serves INT 21h and INT 31h",

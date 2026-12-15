@@ -72,6 +72,8 @@ pub const GROUPS: &[Group] = &[
             "DOS: a file is created, written, closed and read back",
             "DOS: an XMS driver reports the extended memory",
             "DOS: a Sound Blaster DMA block ends with its interrupt",
+            "DOS: a read behind the end of a file reads nothing",
+            "DOS: the guest cannot drop the host's cache (INVD)",
             "DOS: a Sound Blaster 16 plays a 16-bit stereo block on DMA 5 and reports it",
             "DOS: the DPMI host switches a program to protected mode, serves INT 21h and INT 31h",
             "DOS: DPMI gives DOS memory and runs a real mode INT 21h call for the program",
