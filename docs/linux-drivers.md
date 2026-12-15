@@ -36,6 +36,7 @@ DerpOS's own driver does:
 | `e1000e` | PCI Express and many Intel onboard chips | DHCP, ping, 100 downloads |
 | `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
 | `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
+| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): one PHY, link polled twice a second, the PHY negotiates by itself. No firmware files. |
 
 **The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
 `lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
@@ -124,8 +125,8 @@ distributed under GPL-2.0, together with the pinned Linux source; the normal bui
   driver and what its Kconfig entry needs (`kconfigdeps.awk`), builds the unchanged source and lists the functions
   the module imports that the emulation layer does not have yet. Result in `.scratch/lxbuild/extra`. Tried with
   `8086:10d3` (e1000e) and `8086:1533` (igb): both found and built, nothing missing; `10ec:8168` (Realtek r8169):
-  found and built, the layer lacks phylib and some device helpers, so it is refused at load time with the first
-  missing name until those exist. On the machine itself `drivers wanted` lists the IDs of the network cards.
+  found and built, and now complete (the PHY library is `emul/phy.c`); it was refused at load time with the first
+  missing name before. On the machine itself `drivers wanted` lists the IDs of the network cards.
 - **Before the first start.** The installer lists the PCI devices of the machine (`drivers wanted` shows the IDs) and
   prepares the set: modules from the offline set, and for a device without a binary module `derptool lxbuild
   <vendor:device>` finds the driver in the Linux source, builds it on the development side and signs it.
