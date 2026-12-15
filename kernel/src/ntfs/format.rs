@@ -65,8 +65,9 @@ pub(super) fn fixup(b: &mut [u8], magic: &[u8; 4]) -> Result<()> {
 }
 /// The write that stores the bits `low..=high` (byte numbers) of a bitmap.
 pub(super) fn bit_update(bitmap: &Attr, bits: &[u8], low: usize, high: usize) -> Update {
-    let first = low & !511;
-    let end = (high + 1).min(bits.len());
+    // a bit number past the bitmap (damaged volume data) writes nothing instead of slicing out of range
+    let end = high.saturating_add(1).min(bits.len());
+    let first = (low & !511).min(end);
     Update { runs: bitmap.runs.clone(), offset: first as u64, data: bits[first..end].to_vec(), protect: false }
 }
 
