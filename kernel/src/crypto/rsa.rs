@@ -13,13 +13,20 @@ pub const SHA384_PREFIX: &[u8] =
 pub const SHA512_PREFIX: &[u8] =
     &[0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40];
 
+/// Longer keys are refused: the work grows with the square of the length and the other side chooses it.
+const MAX_BITS: usize = 8192;
+
 /// signature^e mod n as k bytes. None if the key or signature has a wrong size.
 fn public_operation(modulus: &[u8], exponent: &[u8], signature: &[u8]) -> Option<(Vec<u8>, usize)> {
     let start = modulus.iter().position(|&b| b != 0)?;
     let modulus = &modulus[start..];
     let bits = (modulus.len() - 1) * 8 + (8 - modulus[0].leading_zeros() as usize);
-    if bits < 2048 || signature.len() != modulus.len() || exponent.is_empty() || exponent.len() > 4 {
-        return None; // short keys are not accepted
+    if !(2048..=MAX_BITS).contains(&bits)
+        || signature.len() != modulus.len()
+        || exponent.is_empty()
+        || exponent.len() > 4
+    {
+        return None; // neither short nor huge keys are accepted
     }
     let field = Field::new(modulus)?;
     let s = field.from_bytes_exact(signature)?;

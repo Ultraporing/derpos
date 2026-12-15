@@ -125,8 +125,10 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
         }
     }
     link.close();
-    let end = raw.windows(4).position(|w| w == b"\r\n\r\n");
-    let Some(end) = end else {
+    // the end of the head: an empty line (servers that end lines with a bare LF are served too)
+    let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").map(|at| (at, 4));
+    let head_end = head_end.or_else(|| raw.windows(2).position(|w| w == b"\n\n").map(|at| (at, 2)));
+    let Some((end, gap)) = head_end else {
         return Err(outcome.err().unwrap_or_else(|| "no answer".into()));
     };
     let head = String::from_utf8_lossy(&raw[..end]).into_owned();
@@ -147,7 +149,7 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
             _ => {}
         }
     }
-    let mut body = raw[end + 4..].to_vec();
+    let mut body = raw[end + gap..].to_vec();
     if chunked {
         body = dechunk(&body).ok_or("the chunked answer is damaged or incomplete")?;
     } else if let Some(length) = length {
