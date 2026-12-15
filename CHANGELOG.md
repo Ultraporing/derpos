@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.19.0
+- Fixed: `http`/`https` no longer hang when a server goes quiet after the first data.
 - Security (code review): TLS holds a certificate authority to its name constraints and extended key usage and refuses
   unknown critical extensions.
 - Security (code review): a damaged or prepared disk can no longer make `rm -r`/`cp -r` leave their folder; a Windows
