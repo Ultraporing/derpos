@@ -27,7 +27,7 @@ const HEAP_CHUNK: u64 = 1 << 20;
 /// What a Windows program's process keeps besides the common fields.
 #[derive(Default)]
 pub(super) struct State {
-    stubs: Vec<(String, u64)>,
+    stubs: alloc::collections::BTreeMap<String, u64>, // by name: thousands of imports must not search a list each
     slots: u64,
     natives: u64,
     heap_cur: u64,
