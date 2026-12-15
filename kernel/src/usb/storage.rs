@@ -39,6 +39,8 @@ struct Shared {
 struct Stick {
     controller: usize,
     device: usize,
+    /// `Device::generation` of the entry when this disk started: another number means another device sits there.
+    generation: u32,
     input: u8,
     output: u8,
     interface: u8,
@@ -255,10 +257,13 @@ pub struct Disk {
 }
 
 impl Disk {
-    /// Pulled out? Its entry is never reused (see `free_entry`), so `dead` stays set.
+    /// Pulled out, or its entry holds another device by now?
     fn gone(&self) -> bool {
         let stick = self.stick.lock();
-        USB.lock().controllers.get(stick.controller).is_none_or(|c| c.devices[stick.device].dead)
+        USB.lock().controllers.get(stick.controller).is_none_or(|c| {
+            let d = &c.devices[stick.device];
+            d.dead || d.generation != stick.generation
+        })
     }
 
     fn check(&self, lba: u64, len: usize) -> Result<()> {
@@ -299,7 +304,7 @@ impl BlockDevice for Disk {
         let Some(mut stick) = self.stick.try_lock() else { return };
         let Some(mut usb) = USB.try_lock() else { return };
         let Some(c) = usb.controllers.get_mut(stick.controller) else { return };
-        if !c.devices[stick.device].dead {
+        if !c.devices[stick.device].dead && c.devices[stick.device].generation == stick.generation {
             stick.look(c);
         }
     }
@@ -385,6 +390,7 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
     let mut s = Stick {
         controller,
         device,
+        generation: c.devices[device].generation,
         input,
         output,
         interface: interface.number,

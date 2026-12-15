@@ -71,6 +71,7 @@ pub const USB: Group = Group {
         "usb: a stick plugged in while running appears and mounts",
         "usb: a stick pulled out under its mounted volume unmounts it, the shell goes on",
         "usb: another stick in the same port mounts",
+        "usb: after 18 more plug and pull cycles the next stick still appears and mounts",
     ],
     run: g_usb,
 };
