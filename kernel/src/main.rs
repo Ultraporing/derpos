@@ -209,7 +209,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
 
     splash::done(boot_screen);
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.18 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.19 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!(
         "Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.",
