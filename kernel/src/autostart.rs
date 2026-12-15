@@ -37,6 +37,14 @@ fn path(name: &str) -> String {
 /// Reads the three files from the boot partition (read only, once). The settings must be loaded already.
 pub fn load() {
     let enabled = settings::autostart().0;
+    // the firmware must have named the volume (or DSystem is there): a guessed FAT32 volume with an /EFI folder may be
+    // a foreign stick, and nothing runs automatically from a foreign disk
+    let known = matches!(settings::system::state(), settings::system::State::Ready(..))
+        || crate::efi::BOOT_PART.lock().is_some();
+    if !known {
+        println!("autostart: the boot partition is not known, no script runs");
+        return;
+    }
     let Ok((mut fs, _)) = settings::boot::boot_volume(false) else { return };
     if !enabled {
         if NAMES.iter().any(|n| fs.stat(&path(n)).is_ok()) {

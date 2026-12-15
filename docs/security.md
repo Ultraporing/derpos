@@ -475,7 +475,10 @@ of that topic. First reading (2026-12-09), and what follows for DerpOS:
   and CWE-400/770 (unbounded resources). TLS in DerpOS validates the chain against the roots it carries; no
   fallback to "accept" exists and none may be added. Every table fed by packets has a bound.
 - **Loaders**: CWE-427/426, an uncontrolled search path for libraries, leads by far. The Windows loader must look
-  for system DLLs only in the guest's system folders, not in the current folder or next to the program first.
+  for system DLLs only in the guest's system folders, not in the current folder or next to the program first. For
+  `msvcrt.dll` and `ucrtbase.dll` that is so: the installed Windows' copy wins over one beside the program (which is
+  used only when the installation has none). The other runtimes (`vcruntime140`, `msvcp140`) may be shipped with the
+  program, as Windows allows.
 - **Firmware**: CWE-20/787/121 in parsers and CWE-347 (signature checks that can be bypassed): the kernel reads
   `derpos.res` and the settings file as hostile input (exact forms, bounds) and nothing before `exit_boot_services`
   allocates from a heap.

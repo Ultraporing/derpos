@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Security (code review): the installed Windows' `msvcrt.dll` and `ucrtbase.dll` win over a copy beside a program; pages of a loaded Windows program that hold code or constants are read-only again after relocation; the number of DLLs and their exports is bounded; autostart scripts do not run from a guessed volume when the firmware did not name the boot partition.
 - Security (code review): damaged or prepared disks no longer halt the machine through XFS, btrfs, HFS+, NTFS and ISO 9660 sizes and offsets (overflows, a directory size of 4 GiB, a circle of HFS+ leaf nodes, growing an NTFS file that ends in a hole); a FAT32 read error in a directory no longer grows it until the disk is full and a circular directory chain no longer hangs; NTFS prefers the exact name over a case-insensitive match.
 - Security (code review): programs (also DOS programs) can no longer read or change `derpos.users` and `derpos.conf`.
 - Security (code review): a TCP reset is only obeyed with the exact sequence number (RFC 5961); a TLS stream cut

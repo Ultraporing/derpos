@@ -60,7 +60,11 @@ impl Process {
         let installed = runtime.then(|| alloc::format!("/@windows/{name}"));
         // as Windows searches: the installed runtime before the current folder, unless that is the program's folder
         let current = [Some(name), installed.as_deref()];
+        // the two C runtimes every program trusts (msvcrt is a KnownDLL on Windows) come from the installed Windows
+        // first: a copy planted beside a program must not replace the system's; it is only the fallback
+        let system_first = matches!(Self::module_stem(name).as_str(), "msvcrt" | "ucrtbase") && installed.is_some();
         let order = match beside.as_deref() {
+            Some(beside) if system_first => [current[1], Some(beside), current[0]],
             Some(beside) => [Some(beside), current[1], current[0]],
             None => [current[0], current[1], None],
         };
@@ -118,7 +122,11 @@ impl Process {
         if let Some(dll) = self.winx.dlls.iter().find(|d| d.stem == stem) {
             return Some(dll.base);
         }
+        // every DLL keeps its export list in kernel memory: a program that names hundreds of them must not use it all
+        let exported: usize = self.winx.dlls.iter().map(|d| d.exports.len()).sum();
         if depth > 8
+            || self.winx.dlls.len() >= 128
+            || exported >= 1 << 19
             || stem.starts_with("api-ms-")
             || SYSTEM_DLLS.contains(&stem.as_str())
             || self.winx.absent.contains(&stem)

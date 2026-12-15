@@ -49,6 +49,21 @@ impl Process {
         Ok(Some(unsafe { (table as *mut u64).add((address >> 12 & 511) as usize) }))
     }
 
+    /// Takes the write right away from a mapped page (the loader had to write relocations and imports into it).
+    pub(super) fn make_read_only(&mut self, address: u64) {
+        if !self.user_address(address) {
+            return;
+        }
+        if let Ok(Some(entry)) = self.entry(address, false) {
+            unsafe {
+                if *entry & PRESENT != 0 {
+                    *entry &= !WRITABLE;
+                    core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
+                }
+            }
+        }
+    }
+
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
     pub(super) fn user_address(&self, address: u64) -> bool {
