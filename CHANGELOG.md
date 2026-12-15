@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Security (code review): programs (also DOS programs) can no longer read or change `derpos.users` and `derpos.conf`.
+
 ## 0.19.0
 - Fixed: `http`/`https` no longer hang when a server goes quiet after the first data.
 - Security (code review): TLS holds a certificate authority to its name constraints and extended key usage and refuses

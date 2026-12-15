@@ -199,6 +199,8 @@ Out of scope for now: physical attacks, side channels between processes on one C
   of a DerpFS volume that is not mounted; the duress wipe does it for DSystem. Other files are not erased unless
   scrubbed. The flash limit above applies.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
+- **DerpOS's own files are closed to programs**: no program (also no DOS program) can read or change `derpos.users`
+  or `derpos.conf`, on any volume.
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
   damaged structures instead of trusting sizes, counts and offsets. Tools: `derptool fuzz` damages images at
