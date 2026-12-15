@@ -112,6 +112,7 @@ LX(int, debugfs_change_name, (void *dentry, const char *fmt, ...)) { return 0; }
 LX(long long, ktime_get_real_seconds, (void)) { return dk_time_ms() / 1000; }
 LX(void, ktime_get_real_ts64, (long long *ts)) { ts[0] = dk_time_ms() / 1000; ts[1] = dk_time_ms() % 1000 * 1000000; }
 LX(unsigned long, jiffies_to_usecs, (const unsigned long j)) { return j * (1000000 / HZ); }
+LX(unsigned int, jiffies_to_msecs, (const unsigned long j)) { return j * 1000 / HZ; }
 LX(void, schedule, (void)) { msleep(1); }
 LX(long, schedule_timeout_interruptible, (long timeout)) { msleep(jiffies_to_msecs(timeout)); return 0; }
 LX(void, disable_irq_nosync, (unsigned int irq)) { extern void lx_irq_enable(unsigned int, int); lx_irq_enable(irq, 0); }

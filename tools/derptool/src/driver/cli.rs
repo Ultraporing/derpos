@@ -169,7 +169,9 @@ pub fn run(args: &[String]) -> i32 {
     vm.drain();
     vm.kill();
     let text = vm.log_text();
-    let start = text.find("DerpOS").unwrap_or(0);
+    // from the start of the line that holds the first "DerpOS", so a message before the banner is whole
+    let first = [text.find("DerpOS"), text.find("module needs")].into_iter().flatten().min();
+    let start = first.map_or(0, |i| text[..i].rfind('\n').map_or(0, |n| n + 1));
     println!("{}", &text[start..]);
     if text.contains("kernel panic") || text.contains("CPU exception 14") {
         failed = failed.or(Some("the kernel crashed".into()));

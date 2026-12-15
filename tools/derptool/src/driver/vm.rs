@@ -126,6 +126,13 @@ impl Vm {
                 ]);
             } else {
                 a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);
+                // a packet capture of what the card sends and receives, for finding why a driver is silent
+                if let Some(file) = std::env::var_os("DRIVE_PCAP") {
+                    a.extend([
+                        "-object".into(),
+                        format!("filter-dump,id=f1,netdev=n0,file={}", file.to_string_lossy()),
+                    ]);
+                }
             }
         } else {
             a.extend(["-net".into(), "none".into()]);
