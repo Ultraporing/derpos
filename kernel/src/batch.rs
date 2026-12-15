@@ -17,6 +17,10 @@ use alloc::vec::Vec;
 const MAX_STEPS: usize = 20_000;
 const MAX_LINE: usize = 512;
 const MAX_LINES: usize = 4000;
+/// A line after its variables are put in; values are cut from such lines, so this bounds them too.
+const MAX_EXPANDED: usize = 4096;
+/// `IF` and `LH` run the rest of their line: how often one line may do that (each time costs kernel stack).
+const MAX_NESTED: usize = 32;
 const MAX_VARS: usize = 64;
 const MAX_CALLS: usize = 8;
 /// Commands that change nothing here.
@@ -197,10 +201,13 @@ impl Batch {
             return Step::Nothing;
         }
         let line = strip_nul(&self.expand(line));
+        if line.len() > MAX_EXPANDED {
+            return Step::Error(String::from("line too long after putting in its variables"));
+        }
         if line.contains(['>', '<', '|']) {
             return Step::Print(format!("batch file: redirection and pipes are not supported, line skipped: {line}"));
         }
-        let step = self.run_line(&line, errorlevel, exists);
+        let step = self.run_line(&line, errorlevel, exists, 0);
         if self.echo && !quiet && matches!(step, Step::Run(_) | Step::Call(_) | Step::Cd(_)) {
             self.held = Some(step);
             return Step::Print(line);
@@ -208,7 +215,10 @@ impl Batch {
         step
     }
 
-    fn run_line(&mut self, line: &str, errorlevel: i32, exists: &mut dyn FnMut(&str) -> bool) -> Step {
+    fn run_line(&mut self, line: &str, errorlevel: i32, exists: &mut dyn FnMut(&str) -> bool, depth: usize) -> Step {
+        if depth > MAX_NESTED {
+            return Step::Error(String::from("IF/LH: nested too deep"));
+        }
         let (cmd, rest) = word(line);
         let lower = cmd.to_ascii_lowercase();
         if let Some(tail) = lower.strip_prefix("echo") {
@@ -223,7 +233,7 @@ impl Batch {
         }
         match lower.as_str() {
             "rem" => Step::Nothing,
-            "lh" | "loadhigh" => self.run_line(rest, errorlevel, exists),
+            "lh" | "loadhigh" => self.run_line(rest, errorlevel, exists, depth + 1),
             "set" => self.set(rest),
             "goto" => {
                 let label = rest.trim();
@@ -244,7 +254,7 @@ impl Batch {
                 }
                 Step::Nothing
             }
-            "if" => self.conditional(rest, errorlevel, exists),
+            "if" => self.conditional(rest, errorlevel, exists, depth),
             "for" => self.each(rest),
             "call" => self.call(rest),
             "pause" => Step::Pause,
@@ -290,7 +300,7 @@ impl Batch {
         Step::Nothing
     }
 
-    fn conditional(&mut self, rest: &str, errorlevel: i32, exists: &mut dyn FnMut(&str) -> bool) -> Step {
+    fn conditional(&mut self, rest: &str, errorlevel: i32, exists: &mut dyn FnMut(&str) -> bool, depth: usize) -> Step {
         let (mut first, mut r) = word(rest);
         let not = first.eq_ignore_ascii_case("not");
         if not {
@@ -313,7 +323,7 @@ impl Batch {
             let end = right.find([' ', '\t']).unwrap_or(right.len());
             (left.trim() == &right[..end], right[end..].trim_start())
         };
-        if holds != not { self.run_line(command, errorlevel, exists) } else { Step::Nothing }
+        if holds != not { self.run_line(command, errorlevel, exists, depth + 1) } else { Step::Nothing }
     }
 
     /// `FOR %v IN (a b c) DO command` (the `%%v` of the file arrived as `%v`): one line per item, in the queue.
@@ -381,16 +391,23 @@ pub fn selftest() -> bool {
     let b = drive(game, &["g.bat", "x"], 0, &["a.dat"]);
     let none = drive("@echo off\r\necho a | more\r\necho x>>y\r\nbogus", &[], 0, &[]);
     let looped = drive(":a\r\ngoto a", &[], 0, &[]);
-    a == [
-        print("hello sb"),
-        run("game.exe -v"),
-        print("failed"),
-        print("nodat"),
-        print("f=a"),
-        print("f=b"),
-        print("sub 7"),
-        print("back"),
-    ] && b == [run("game.exe"), print("f=a"), print("f=b"), print("sub 7"), print("back")]
+    // a variable that doubles itself, and a long chain of commands that run the rest of the line
+    let doubling = format!("@echo off\r\nset A=0123456789\r\n{}echo %A%", "set A=%A%%A%\r\n".repeat(12));
+    let grown = drive(&doubling, &[], 0, &[]);
+    let chained = drive(&format!("{}echo x", "lh ".repeat(100)), &[], 0, &[]);
+    grown.last().is_some_and(|s| s.contains("line too long"))
+        && chained.last().is_some_and(|s| s.contains("nested too deep"))
+        && a == [
+            print("hello sb"),
+            run("game.exe -v"),
+            print("failed"),
+            print("nodat"),
+            print("f=a"),
+            print("f=b"),
+            print("sub 7"),
+            print("back"),
+        ]
+        && b == [run("game.exe"), print("f=a"), print("f=b"), print("sub 7"), print("back")]
         && none.len() == 3
         && none[0].contains("not supported")
         && none[2] == run("bogus")

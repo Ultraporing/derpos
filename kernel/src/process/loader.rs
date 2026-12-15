@@ -129,22 +129,26 @@ impl Process {
     /// Maps a shared object (the dynamic linker) at `base`; returns its entry point.
     fn map_interpreter(&mut self, file: &[u8], base: u64) -> Result<u64, &'static str> {
         const BAD: &str = "damaged interpreter";
-        let word = |at: usize, n: usize| -> Result<u64, &'static str> {
-            let b = file.get(at..at + n).ok_or(BAD)?;
-            Ok(b.iter().rev().fold(0, |v, &x| v << 8 | x as u64))
+        // every number of the file may be anything: no offset is added without a check
+        let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
+            let end = at.checked_add(n).ok_or(BAD)?;
+            file.get(usize::try_from(at).map_err(|_| BAD)?..usize::try_from(end).map_err(|_| BAD)?).ok_or(BAD)
+        };
+        let word = |at: u64, n: u64| -> Result<u64, &'static str> {
+            Ok(bytes(at, n)?.iter().rev().fold(0, |v, &x| v << 8 | x as u64))
         };
         if file.get(..6) != Some(b"ELF") || word(18, 2)? != 0x3E || word(16, 2)? != 3 {
             return Err("the interpreter is not a 64-bit x86 shared object");
         }
-        let (headers, size, count) = (word(32, 8)? as usize, word(54, 2)? as usize, word(56, 2)? as usize);
+        let (headers, size, count) = (word(32, 8)?, word(54, 2)?, word(56, 2)?);
         for i in 0..count.min(64) {
-            let h = headers + i * size;
+            let h = headers.checked_add(i * size).filter(|&h| h < 1 << 32).ok_or(BAD)?;
             if word(h, 4)? != 1 {
                 continue;
             }
-            let (flags, offset, address) = (word(h + 4, 4)?, word(h + 8, 8)? as usize, word(h + 16, 8)?);
-            let (in_file, in_memory) = (word(h + 32, 8)? as usize, word(h + 40, 8)?);
-            if in_file as u64 > in_memory || in_memory > 1 << 26 || address > 1 << 26 {
+            let (flags, offset, address) = (word(h + 4, 4)?, word(h + 8, 8)?, word(h + 16, 8)?);
+            let (in_file, in_memory) = (word(h + 32, 8)?, word(h + 40, 8)?);
+            if in_file > in_memory || in_memory > 1 << 26 || address > 1 << 26 {
                 return Err(BAD);
             }
             let (write, execute) = (flags & 2 != 0, flags & 1 != 0);
@@ -154,9 +158,9 @@ impl Process {
                 self.map(page, write, execute)?;
                 page += PAGE;
             }
-            self.copy_in(start, file.get(offset..offset + in_file).ok_or(BAD)?, write, execute)?;
+            self.copy_in(start, bytes(offset, in_file)?, write, execute)?;
         }
-        let entry = base + word(24, 8)?;
+        let entry = base.checked_add(word(24, 8)?).ok_or(BAD)?;
         if entry >= MAPPINGS {
             return Err(BAD);
         }

@@ -3,6 +3,7 @@
 //!
 //!     cargo run --release --manifest-path tools/derptool/Cargo.toml -- <tool> [args...]
 
+mod badelf;
 mod check;
 mod cvescan;
 mod deflate;
