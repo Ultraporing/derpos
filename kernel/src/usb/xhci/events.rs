@@ -90,6 +90,7 @@ impl Controller {
         write32(self.doorbells, 0);
         if !self.wait_events(2000, |c| c.command_result.is_some()) {
             println!("xhci: command {} timed out, controller disabled", control >> 10 & 63);
+            write32(self.op + USBCMD, 0); // stopped: it must not write into buffers that are freed from now on
             self.dead = true;
             return Err(Error::Failed);
         }
@@ -118,6 +119,8 @@ impl Controller {
         if !finished || self.devices[device].endpoints[index].busy {
             println!("usb: transfer timed out, device on port {} disabled", self.devices[device].port);
             self.devices[device].dead = true;
+            // the transfer is still queued and its buffer will be freed: take the slot away from the controller
+            self.remove_device(device);
             return Err(Error::Failed);
         }
         Ok(())

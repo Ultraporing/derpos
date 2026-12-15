@@ -55,6 +55,8 @@ pub fn init() {
         for f in functions {
             let Some(mut controller) = xhci::start(f) else { continue };
             let index = usb.controllers.len();
+            // failed enumerations have left their entries here: a driver started on a reused one must stay
+            controller.removed.clear();
             for device in 0..controller.devices.len() {
                 if let Some(k) = keyboard::start(&mut controller, index, device) {
                     usb.keyboards.push(k);
@@ -68,6 +70,11 @@ pub fn init() {
                 controller.describe_new(device);
             }
             controller.fresh.clear();
+            // devices that stopped answering while their drivers started
+            for gone in core::mem::take(&mut controller.removed) {
+                usb.keyboards.retain(|k| !k.is(index, gone));
+                usb.mice.retain(|m| !m.is(index, gone));
+            }
             usb.controllers.push(controller);
         }
     }
