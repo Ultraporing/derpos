@@ -19,7 +19,8 @@ modules() {
 for dir in e1000 e1000e igc igb; do
     modules "drivers/net/ethernet/intel/$dir" || exit 1
 done
-cp "$work/emul/emul.ko" "$work/probe/probe.ko" drivers/net/ethernet/intel/e1000/e1000.ko drivers/net/ethernet/intel/e1000e/e1000e.ko drivers/net/ethernet/intel/igc/igc.ko drivers/net/ethernet/intel/igb/igb.ko "$out/"
+modules drivers/net/ethernet/realtek || exit 1
+cp "$work/emul/emul.ko" "$work/probe/probe.ko" drivers/net/ethernet/intel/e1000/e1000.ko drivers/net/ethernet/intel/e1000e/e1000e.ko drivers/net/ethernet/intel/igc/igc.ko drivers/net/ethernet/intel/igb/igb.ko drivers/net/ethernet/realtek/r8169.ko "$out/"
 for module in "$out"/*.ko; do
     llvm-strip --strip-debug "$module"
     llvm-nm -u "$module" | awk '{print $2}' >"${module%.ko}.undefined"

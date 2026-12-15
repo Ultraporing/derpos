@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-const DRIVERS: [&str; 4] = ["e1000", "e1000e", "igb", "igc"];
+const DRIVERS: [&str; 5] = ["e1000", "e1000e", "igb", "igc", "r8169"];
 
 /// A DLL of DerpOS's own (`source` is a crate without dependencies), which the loader serves to Windows programs.
 fn user_dll(source: &str, name: &str, entry: &str) {
@@ -53,7 +53,7 @@ fn main() {
     }
     let from = std::env::var("DERP_LX_MODULES").unwrap_or_else(|_| String::from("../.scratch/lxbuild/out"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    for name in ["emul.ko", "probe.ko", "e1000.ko", "e1000e.ko", "igb.ko", "igc.ko"] {
+    for name in ["emul.ko", "probe.ko", "e1000.ko", "e1000e.ko", "igb.ko", "igc.ko", "r8169.ko"] {
         let module = PathBuf::from(&from).join(name);
         println!("cargo:rerun-if-changed={}", module.display());
         let copied = std::fs::copy(&module, out.join(name));

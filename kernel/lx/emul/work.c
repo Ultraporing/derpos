@@ -178,6 +178,7 @@ void lx_run(void)
 		if (handlers[i].handler)
 			handlers[i].handler(handlers[i].irq, handlers[i].data);
 	lx_timers_run();
+	lx_phy_run();
 	lx_netdev_poll();
 	for (i = 0; i < ARRAY_SIZE(queue); i++) {
 		struct work_struct *work = queue[i].work;
