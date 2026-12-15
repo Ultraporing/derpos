@@ -133,7 +133,9 @@ impl Controller {
             self.devices.push(device);
             self.devices.len() - 1
         };
-        self.fresh.push(n);
+        if !self.fresh.contains(&n) {
+            self.fresh.push(n); // an entry can be used twice between two looks
+        }
         if self.enumerate(n, head).is_err() {
             println!("usb: port {}: enumeration failed", hub::path(port, route));
             self.devices[n].dead = true;
