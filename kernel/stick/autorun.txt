@@ -14,4 +14,16 @@ memmap
 memtest
 secureboot
 virt
+echo --- PCI devices
+lspci
+echo --- sound card
+sound
+volume
+echo --- installed systems
+lsos
+echo --- network
+net
+dhcp
+echo --- test tone (listen)
+beep 440 400
 echo FINISHED - type shutdown or hold the power button

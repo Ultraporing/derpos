@@ -109,6 +109,7 @@ texts!(
     Keyboard,
     DateTime,
     Display,
+    Sound,
     About,
     AutoLocalisation,
     ResetDefaults,

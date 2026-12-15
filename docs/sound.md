@@ -17,6 +17,13 @@ DerpOS drives Intel High Definition Audio controllers (`kernel/src/hda/`). It pl
 
 `record` and `volume` need the Audio right of the account. `record` also needs the Files right.
 
+## Settings: Sound
+
+The desktop's Settings app has a **Sound** page. It lists what the driver found (the controller, every codec and its
+output paths), the audio devices on the PCI bus (so a sound chip the driver does not use is visible too), the master
+volume with *Mute*, the volumes of system sounds, DOS programs and programs, and a *Test tone* button. A change applies
+at once, like the `volume` command.
+
 ## Mixer
 
 Every sound is a channel of the kernel mixer: the DOS machine (speaker, AdLib, Sound Blaster), beeps, WAV files and

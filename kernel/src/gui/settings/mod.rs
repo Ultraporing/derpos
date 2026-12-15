@@ -1,4 +1,4 @@
-//! The Settings app: a window with a sidebar (Region & Language, Keyboard, Date & Time, Display, About) and one page at a
+//! The Settings app: a window with a sidebar (Region & Language, Keyboard, Date & Time, Display, Sound, About) and one page at a
 //! time. The pages hold widgets (`gui/widgets`); this file routes the mouse and the keys to them, keeps the
 //! keyboard focus (Tab) and the status line, and saves `derpos.conf` a moment after the last change.
 //!
@@ -13,6 +13,7 @@ mod keyboard;
 mod location;
 mod map;
 mod region;
+mod sound;
 mod timeapi;
 mod timezone;
 mod zonedata;
@@ -31,6 +32,7 @@ use display::Display;
 use keyboard::Keyboard;
 use location::Location;
 use region::Region;
+use sound::Sound;
 
 /// A page of the sidebar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,14 +43,16 @@ pub enum Pg {
     About,
     Location,
     Display,
+    Sound,
 }
 
 /// The pages: sidebar text and the short name the trace uses.
-const PAGES: [(Pg, T, &str); 6] = [
+const PAGES: [(Pg, T, &str); 7] = [
     (Pg::Region, T::RegionLanguage, "region"),
     (Pg::Keyboard, T::Keyboard, "keyboard"),
     (Pg::DateTime, T::DateTime, "datetime"),
     (Pg::Display, T::Display, "display"),
+    (Pg::Sound, T::Sound, "sound"),
     (Pg::About, T::About, "about"),
     (Pg::Location, T::AutoLocalisation, "location"),
 ];
@@ -112,6 +116,7 @@ struct Pages {
     about: About,
     location: Location,
     display: Display,
+    sound: Sound,
 }
 
 impl Pages {
@@ -123,6 +128,7 @@ impl Pages {
             Pg::About => &mut self.about,
             Pg::Location => &mut self.location,
             Pg::Display => &mut self.display,
+            Pg::Sound => &mut self.sound,
         }
     }
 }
@@ -160,6 +166,7 @@ impl SettingsApp {
                 about: About::new(),
                 location: Location::new(),
                 display: Display::new(),
+                sound: Sound::new(),
             },
             sidebar,
             reset: Button::new(tr(T::ResetDefaults)),
