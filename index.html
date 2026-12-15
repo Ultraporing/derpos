@@ -52,6 +52,8 @@
   h3 { font-size: 1.1rem; margin: 0 0 0.25rem; }
   .state { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 2.5rem; }
   ul { padding-left: 1.1rem; margin: 0.5rem 0 1.5rem; }
+  table.hw { border-collapse: collapse; width: 100%; margin: 0.5rem 0 2rem; }
+  table.hw th, table.hw td { text-align: left; padding: 0.35rem 0.6rem; border-bottom: 1px solid rgba(128,128,128,0.35); vertical-align: top; }
   li { margin-bottom: 0.35rem; }
   .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr)); gap: 1.75rem; }
   figure { margin: 0; }
@@ -111,11 +113,34 @@
         <li>32-bit Windows programs; 32-bit Linux programs with threads, signals or shared libraries</li>
         <li>Most Windows programs with windows of their own, and games with 3D graphics</li>
         <li>Graphics drivers for real cards: the picture stays in the resolution the firmware set up</li>
-        <li>Many network cards and other devices of real PCs; testing happens mostly in QEMU</li>
+        <li>Many network cards and other devices of real PCs; testing happens mostly in QEMU (<a href="#hardware">supported hardware</a>)</li>
       </ul>
       <p><a href="https://github.com/Ultraporing/derpos/milestones">Milestones</a> show what comes next.</p>
     </div>
   </div>
+
+  <h2 id="hardware">Supported hardware</h2>
+  <p>By kind of device. <em>Works</em> means it has run on virtual hardware in the automatic tests; <em>untested</em>
+    means the code is there but no real PC has run it yet. DerpOS starts through UEFI on 64-bit PCs, also with
+    Secure Boot. Network cards use the drivers of Linux through a translation layer; the goal is every PC network
+    driver that Linux has, so that there is always a network.
+    <a href="https://github.com/Ultraporing/derpos/blob/development/docs/supported-hardware.md">Full list</a></p>
+  <table class="hw">
+    <tr><th>Device</th><th>State</th></tr>
+    <tr><td>Wired network: Intel e1000, e1000e, igb</td><td>works</td></tr>
+    <tr><td>Wired network: Intel I225/I226, Realtek RTL8111/8125 (r8169)</td><td>untested on a real PC</td></tr>
+    <tr><td>Wired network: Realtek RTL8139, virtio-net, USB Ethernet adapters (CDC ECM)</td><td>works</td></tr>
+    <tr><td>Wired network: all other Linux PC drivers (about 370: Broadcom, Atheros, Marvell, Mellanox, ...)</td><td>being added</td></tr>
+    <tr><td>WLAN with firmware and WPA2/WPA3</td><td>planned</td></tr>
+    <tr><td>Storage: SATA (AHCI), NVMe, USB sticks and disks</td><td>works</td></tr>
+    <tr><td>USB: xHCI controllers, hubs, keyboards, mice, mass storage</td><td>works</td></tr>
+    <tr><td>USB: old EHCI, OHCI, UHCI controllers; audio, cameras, game controllers</td><td>not yet</td></tr>
+    <tr><td>Keyboard and mouse: PS/2 and USB</td><td>works</td></tr>
+    <tr><td>Graphics: the firmware's framebuffer on any PC, virtio-gpu</td><td>works</td></tr>
+    <tr><td>Graphics card drivers with acceleration</td><td>not yet</td></tr>
+    <tr><td>Sound: Intel High Definition Audio</td><td>works in QEMU, untested on a real PC</td></tr>
+    <tr><td>Processors: 64-bit x86, all cores</td><td>works</td></tr>
+  </table>
 
   <h2>The rat</h2>
   <div class="shots">
