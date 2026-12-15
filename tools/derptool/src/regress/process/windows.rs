@@ -1,0 +1,156 @@
+//! Windows programs on the demo stick: the steps and what the same program printed on Windows.
+
+use super::*;
+
+pub(super) fn win_steps() -> Vec<Step> {
+    steps![
+        "mount d0p1 -w",
+        "run win.exe one \"two three\"",
+        "cat WINOUT.TXT",
+        "rm WINOUT.TXT",
+        "run winstd.exe a b",
+        "run winstd.exe size HELLO.TXT",
+        "run winstd.exe copy HELLO.TXT W.TXT",
+        "cat W.TXT",
+        "rm W.TXT",
+        "run winstd.exe threads 12",
+        "run winstd.exe dll",
+        "run winstd.exe dllimport",
+        "run winstd.exe dllrt",
+        "reg NTUSER.HIV",
+        "run winstd.exe reg \"Sub One\" \"\"",
+        // the program and its DLL in a folder that is not the current one
+        "mkdir APP",
+        "cp winstd.exe APP/winstd.exe",
+        "mv testdll.dll APP/testdll.dll",
+        "run APP/winstd.exe dll",
+        "run APP/winstd.exe dllimport",
+        "mv APP/testdll.dll testdll.dll",
+        "rm APP/winstd.exe",
+        "rm APP",
+        "run winstd.exe files T",
+        "run winstd.exe sync",
+        "run winstd.exe memtime",
+        "run winstd.exe procs winstd.exe",
+        "run winstd.exe tls",
+        "mkdir Windows",
+        "mkdir Windows/System32",
+        "cp testdll.dll Windows/System32/msvcr120.dll",
+        "run winstd.exe crtsys",
+        "run winstd.exe shlwapi",
+        "run winstd.exe once",
+        "run winstd.exe badthread",
+        "echo alive",
+        "run winstd.exe race",
+        "echo alive",
+        "run winstd.exe badptr",
+        "echo alive",
+    ]
+}
+
+pub(super) fn win_checks(r: &mut R, owin: &Outs) {
+    let windows_says = [
+        "again: 183",
+        "list: [\"one.txt:5\", \"sub/\", \"two.log:10\"]",
+        "find *.txt: Ok([\"one.txt\"])",
+        "find ?wo.*: Ok([\"two.log\"])",
+        "find none: Err(2)",
+        "kinds: true false",
+        "missing: ffffffff 2",
+        "edit: 456789 012345ab",
+        "handle: 1 5 3 1 1 hel",
+        "copy: 1 0 80",
+        "drive: 3 1",
+        "list: [\"copy.txt:3\", \"moved.log:8\", \"one.txt:3\", \"sub/\"]",
+        "delete a folder: true",
+        "remove a file as folder: true",
+        "remove a full folder: 145",
+        "temp: true",
+        "files: done, true",
+        "past end: 0",
+        "after cutting: 0",
+        "copy onto itself: 0 32 12345",
+        "move onto itself: 1 12345",
+        "new name in capitals: 1 Ok([\"A.TXT\"])",
+        "move onto a file: 0 183",
+        "replace it: 1 - 12345",
+        "replace with nothing: 0 12345",
+        "delete while open: 0 32",
+        "no information: 0 5",
+        "grow: 1 2097152",
+        "big copy: 1 true",
+        "there at once: true",
+        "temp path: true",
+        "edges: done",
+    ];
+    let missing: Vec<&str> = windows_says.iter().filter(|line| !owin[23].contains(**line)).copied().collect();
+    if !missing.is_empty() {
+        println!("files: not as on Windows: {missing:?}\n{}", owin[23]);
+    }
+    r.check("Windows program: files and folders behave as on Windows", missing.is_empty());
+    // the files in windows/ are what the same program printed on Windows
+    let as_on_windows = [
+        (
+            24,
+            include_str!("../windows/sync.txt"),
+            "Windows program: events, semaphores, waits and threads behave as on Windows",
+        ),
+        (25, include_str!("../windows/memtime.txt"), "Windows program: memory, time and locale behave as on Windows"),
+        (26, include_str!("../windows/procs.txt"), "Windows program: child processes and pipes behave as on Windows"),
+        (
+            27,
+            include_str!("../windows/tls.txt"),
+            "Windows program: thread local storage of a DLL behaves as on Windows",
+        ),
+        (31, include_str!("../windows/crtsys.txt"), "Windows program: a runtime DLL comes from the installed Windows"),
+        (32, include_str!("../windows/shlwapi.txt"), "Windows program: the path and string functions of shlwapi"),
+        (33, include_str!("../windows/once.txt"), "Windows program: one-time initialization behaves as on Windows"),
+    ];
+    for (step, expected, check) in as_on_windows {
+        if !owin[step].contains(expected) {
+            println!("not as on Windows:\n{}", owin[step]);
+        }
+        r.check(check, owin[step].contains(expected));
+    }
+    r.check(
+        "Windows program: a thread function that is no address ends the program only",
+        owin[34].contains("starting a thread nowhere")
+            && !owin[34].contains("still here")
+            && owin[35].contains("alive"),
+    );
+    r.check(
+        "Windows program: window classes and brushes from four threads",
+        owin[36].contains("race: done, 4 threads") && owin[37].contains("alive"),
+    );
+    r.check(
+        "Windows program: addresses at the end of memory are refused",
+        owin[38].contains("badptr: done") && owin[39].contains("alive"),
+    );
+    r.check(
+        "Windows program: DLLs are found beside the program first",
+        owin[18].contains("dll: add 42, counter 101 102") && owin[19].contains("dllimport: add 42"),
+    );
+    r.check(
+        "Windows program with Rust std and the MSVC runtime",
+        owin[4].contains("sum 55, args [\"A\", \"B\"]")
+            && owin[5].contains("HELLO.TXT is 18 bytes")
+            && owin[6].contains("copied 18 bytes")
+            && owin[7].contains("Hello from FAT32!")
+            && owin[9].contains("threads 12: shared 71994000, joined 71994000, received 71994000")
+            && owin[10].contains("dll: add 42, counter 101 102, greeting \"hello from a DLL\", missing null true")
+            && owin[11].contains("dllimport: add 42")
+            && owin[12].contains("dllrt: counter 101 102")
+            && owin[13].contains("Answer = REG_DWORD    42 (0x2a)")
+            && owin[14]
+                .contains("reg: status 0 kind 0 Greeting=\"Hello Registry\" missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]")
+            && owin[14].contains("reg: subkeys [\"Sub One\", \"Sub Two\"]"),
+    );
+    r.check(
+        "Windows program: PE loaded, kernel32 calls, files",
+        owin[1].contains("Hello from a Windows program")
+            && owin[1].contains("command line: win.exe one \"two three\"")
+            && owin[1].contains("HELLO.TXT has 18 bytes: Hello from FAT32!")
+            && owin[1].contains("exit code 7")
+            && owin[2].contains("written by a Windows program"),
+    );
+}

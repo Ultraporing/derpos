@@ -1,0 +1,65 @@
+//! 32 bit programs on the demo stick.
+
+use super::*;
+
+/// 32 bit programs in compatibility mode (`elf32.rs`), and what they must not be able to do.
+pub(super) fn bits32_steps() -> Vec<Step> {
+    steps![
+        "mount d0p1",
+        "run x86.elf",
+        "run x86.elf jump",
+        "run x86.elf syscall",
+        "run x86.elf fault",
+        "run demo.elf int80",
+        "run xlibc.elf",
+        "run x86.elf tls",
+        "run x86.elf",
+        "run xbad.elf",
+        "echo alive",
+        "run demo.elf hostile",
+        "run demo.elf badstack",
+        "echo alive",
+        "run demo.elf eatmem",
+        "echo alive"
+    ]
+}
+
+pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
+    let works = |out: &str| {
+        [
+            "hello from 32 bit",
+            "kernel pointer refused",
+            "heap and mappings work",
+            "vectors written",
+            "registers kept",
+            "thread storage kept",
+            "exit code 7",
+        ]
+        .iter()
+        .all(|w| out.contains(w))
+    };
+    r.check("32 bit program: system calls, preemption, exit code", works(&o[1]));
+    let stopped = |out: &str, exception: &str| out.contains(exception) && !out.contains("NOT STOPPED");
+    r.check("32 bit program cannot jump to 64 bit code", stopped(&o[2], "CPU exception 11"));
+    r.check("32 bit program cannot use syscall", stopped(&o[3], "CPU exception 6"));
+    r.check("32 bit program cannot read the kernel", stopped(&o[4], "CPU exception 14"));
+    r.check("64 bit program using int 80h is stopped", stopped(&o[5], "CPU exception 128"));
+    let libc = ["libc: hello 32 2.500", "libc: heap 1000 3145728", "libc: open -1 errno 2", "exit code 7"];
+    r.check("32 bit program with a C library: printf, malloc, errno", libc.iter().all(|w| o[6].contains(w)));
+    let taken_back = o[7].contains("stack segment taken back") && o[7].contains("exit code 3");
+    r.check("32 bit program: an emptied stack segment and event records", taken_back);
+    r.check("32 bit programs run again afterwards", works(&o[8]) && o[10].contains("alive"));
+    r.check("an interpreter with damaged headers is refused", o[9].contains("damaged interpreter"));
+    r.check(
+        "system calls with impossible arguments are refused",
+        o[11].contains("bad thread storage refused") && o[11].contains("bad directory position refused"),
+    );
+    r.check(
+        "memory of ended children comes back, and a program cannot take the last of it",
+        o[14].contains("memory came back") && o[14].contains("refused in time") && o[15].contains("alive"),
+    );
+    r.check(
+        "a signal without room on the stack ends the program only",
+        o[12].contains("signal without a stack") && o[12].contains("exit code 139") && o[13].contains("alive"),
+    );
+}
