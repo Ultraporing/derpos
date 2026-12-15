@@ -111,7 +111,9 @@ impl Desktop<'_> {
             let Some(event) = input::next_event(Target::DESKTOP) else { break };
             match event {
                 Event::Key(key) => {
-                    if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+                    if self.login.is_some() || self.unlock_box_open() {
+                        super::native_keys::forget(); // a password is being typed: no program sees any of it
+                    } else if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
                         super::native_keys::track(id, &key);
                     }
                     if let Some(c) = key.typed() {

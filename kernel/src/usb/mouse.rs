@@ -31,6 +31,8 @@ impl Mouse {
             Some(layout) => {
                 let hid::Report { x, y, buttons, wheel } = layout.read(r)?;
                 Some(if layout.relative {
+                    // a report may hold 32 bits: what is added to a position stays small
+                    let (x, y) = (x.clamp(-32767, 32767), y.clamp(-32767, 32767));
                     Event { dx: x, dy: y, buttons, absolute: None, wheel }
                 } else {
                     Event { dx: 0, dy: 0, buttons, absolute: Some((x as u16, y as u16)), wheel }
