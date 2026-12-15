@@ -5,6 +5,8 @@
 //! replayed: mount only volumes that were unmounted cleanly. Every value read
 //! from the disk is untrusted.
 
+pub mod log;
+
 use crate::block::Result;
 use crate::fs::Walk;
 use crate::fs::{DirEntry, FileSystem, Kind};
@@ -96,6 +98,15 @@ impl Xfs {
         self.volume.read(first, &mut buffer)?;
         out.copy_from_slice(&buffer[skip..skip + out.len()]);
         Ok(())
+    }
+
+    fn log_is_clean(&self, start: u64, blocks: u64) -> bool {
+        let Ok(base) = self.block_offset(start) else { return false };
+        let read = |i: u64| {
+            let mut block = [0u8; 512];
+            self.read_raw(base + i * 512, &mut block).ok().map(|()| block)
+        };
+        log::clean(blocks.saturating_mul(self.block_size) / 512, read) == Some(true)
     }
 
     fn block(&self, fsblock: u64) -> Result<Vec<u8>> {
@@ -632,6 +643,10 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     };
     if xfs.inode(xfs.root)?.mode & TYPE_MASK != TYPE_DIR {
         return Err("damaged XFS: no root directory");
+    }
+    // writing under a log that is replayed later would be undone, or worse
+    if writable && !xfs.log_is_clean(be64(&sb, 0x30)?, be32(&sb, 0x60)? as u64) {
+        return Err("the log holds changes that are not written yet (unmount it cleanly in Linux, or no -w)");
     }
     Ok(Some(Box::new(xfs)))
 }

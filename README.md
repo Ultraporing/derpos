@@ -170,7 +170,7 @@ temporary file (`snapshot=on`).
   (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
   dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
-- XFS (versions 4 and 5; existing files can be overwritten), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
+- XFS (versions 4 and 5; existing files can be overwritten; refused while the log holds unwritten changes), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
   existing files up to 2 KiB, not in subvolumes with snapshots) and
   HFS+/HFSX (macOS Extended) can be read; XFS and btrfs can be written only to overwrite
   existing files (CI checks the result with `xfs_repair`, `btrfs check` and a Linux mount); all three are tested against images made by

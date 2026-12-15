@@ -160,6 +160,20 @@ impl Ntfs {
                 clean = false;
             }
         }
+        // record 2 is $LogFile: only its two restart pages are needed
+        let mut log = alloc::vec![0u8; 8192];
+        let read = match self.attr(2, AT_DATA, "") {
+            Ok(Some(a)) if a.size >= 8192 && a.flags & COMPRESSED_OR_ENCRYPTED == 0 => {
+                self.read_attr(&a, 0, &mut log).is_ok()
+            }
+            _ => false,
+        };
+        if !read || !super::logfile::clean(&log) {
+            println!(
+                "NTFS warning: the log ($LogFile) holds changes that are not written yet (let Windows mount and eject it)"
+            );
+            clean = false;
+        }
         clean
     }
 }

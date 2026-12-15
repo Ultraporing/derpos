@@ -22,6 +22,7 @@ mod dir;
 mod format;
 mod fs_impl;
 mod index;
+pub mod logfile;
 mod modify;
 mod read;
 mod resize;

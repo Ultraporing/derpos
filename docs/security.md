@@ -294,6 +294,9 @@ header or the key slots; `flush` goes through to the disk. The rules of plain vo
 written unless the volume is mounted with `-w` or the tick box, and a driver that refuses writes (dirty NTFS, ...)
 says so.
 
+NTFS is written only when the volume is not marked dirty, Windows is not hibernated and `$LogFile` has nothing left to
+replay. An XFS volume is written only when the last thing in its log is the record of a clean unmount.
+
 Checked once against the real tools (Alpine VM, cryptsetup 2.8.8, e2fsprogs 1.47.4, dosfstools 4.2): cryptsetup made
 a LUKS2 container (4096-byte sectors, pbkdf2) with ext4 and a LUKS1 container with FAT32 and wrote a file into each;
 DerpOS unlocked both with `unlock d0p1 -w`, wrote a new file, appended to Linux's file, made a folder with a file in
