@@ -5,6 +5,8 @@
 
 mod ether;
 pub mod hid;
+#[cfg(feature = "linux-drivers")]
+pub mod lx;
 pub use ether::Card as EthernetCard;
 mod keyboard;
 mod mouse;

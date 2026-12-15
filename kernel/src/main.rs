@@ -204,6 +204,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
     net::init();
     hda::init();
     usb::init();
+    net::init_late();
     input::init();
     display::init();
 

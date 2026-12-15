@@ -193,6 +193,7 @@ void lx_run(void)
 	lx_phy_run();
 	lx_tasklets_run();
 	lx_netdev_poll();
+	lx_usb_run();
 	for (i = 0; i < ARRAY_SIZE(queue); i++) {
 		struct work_struct *work = queue[i].work;
 

@@ -38,3 +38,17 @@ void lx_tasklets_run(void);
 extern unsigned long vmemmap_base;
 _Bool lx_pages_init(void);
 void lx_buffer_free(void *address); // a packet's memory
+
+// USB: devices are numbered in the order DerpOS lists them (index), the same number for the life of the device.
+// Transfers: a buffer must not cross a 64 KiB boundary (the layer bounces everything through its own buffers).
+int dk_usb_info(int index, unsigned char *descriptor, unsigned char *config, int capacity, int *speed);
+                                                                // config length, or -1 if no such device
+int dk_usb_control(int index, unsigned long long setup, void *buffer);  // the 8 byte setup packet as a number; bytes moved, or -errno
+int lx_usb_control(int index, unsigned char type, unsigned char request, unsigned short value, unsigned short at,
+		   void *buffer, unsigned short length);
+int dk_usb_set_config(int index, const unsigned char *config, int length);  // makes this configuration the active one
+int dk_usb_select(int index, int interface, int alt);           // SET_INTERFACE and the endpoints of that setting
+int dk_usb_submit(int index, unsigned int endpoint, void *buffer, unsigned int length); // one transfer; 0 or -errno
+int dk_usb_poll(int index, unsigned int endpoint);              // -115 while going, bytes when done, or -errno
+void lx_usb_run(void);
+void lx_usb_scan(void);

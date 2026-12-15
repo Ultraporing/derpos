@@ -12,6 +12,7 @@ mod device;
 mod events;
 mod hotplug;
 mod hub;
+mod lx;
 mod start;
 mod transfer;
 
