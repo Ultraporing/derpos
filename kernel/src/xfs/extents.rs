@@ -42,6 +42,14 @@ impl Xfs {
             }
             _ => return Err("unsupported XFS fork format"),
         }
+        // an extent stays inside one allocation group and inside the file's block numbers
+        for e in &list {
+            self.block_offset(e.block)?;
+            let inside = (e.block & ((1u64 << self.ag_blk_log) - 1)).checked_add(e.count);
+            if inside.is_none_or(|end| end > self.ag_blocks) || e.start.checked_add(e.count).is_none() {
+                return Err(BAD);
+            }
+        }
         list.sort_by_key(|e| e.start);
         Ok(list)
     }
