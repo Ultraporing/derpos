@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Translation layer batches 9 and 10 (#39): the hash tables (`rhashtable`) and ID maps (`xarray`) of Linux are compiled in; devlink, phylink, VLAN and routing helpers answer "not there" until implemented for real.
 - Translation layer batch 8 (#39): flow offload, per-processor memory, DCB, AF_XDP, auxiliary devices, semaphores, bit helpers; 62 of 173 Linux network driver modules now find everything they import (was 53).
 - Linux USB core for the driver translation layer (#39): USB devices, interfaces, URBs and the Linux `usbnet` and `cdc_ether` run on DerpOS's xHCI; QEMU's USB network card works with the unchanged Linux driver (build with `DERP_LX_USB=1`). `derptool lxbuild dir:<folder>` builds a whole driver folder.
 - Linux driver translation layer, batches 1-5 (#39): many more functions (register access, PCI, waiting, power management, clocks, PTP, MDIO, DMA and page pools, XDP stubs); AMD pcnet32, Intel e100, Realtek 8139cp, NE2000 (8390 core) and VMware vmxnet3 now run in QEMU. `derptool lxbuild all` measures the coverage over every network driver of Linux. `derptool drive` shows the first boot message; `DRIVE_PCAP` records packets.
