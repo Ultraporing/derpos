@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Security (code review): a flood of made-up ARP senders pushes the oldest entry out instead of filling the table for good, so the gateway can always be learned again.
 - Fixed: after 16 USB sticks had been plugged in one after another no further stick was found until the restart; the entry of a pulled stick is reused now, and an old disk object can no longer talk to a new device in it.
 - Security (code review): a window of a Windows program holds at most 256 timers.
 - Security (code review): `logout` also clears the console screen, its scrollback and the command history; the DOS section of `docs/security.md` now says what a DOS program may write.
