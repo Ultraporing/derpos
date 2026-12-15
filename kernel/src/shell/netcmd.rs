@@ -91,28 +91,29 @@ pub(super) fn two_connections(args: &str) {
         Some((h, p)) => (h, p.parse().unwrap_or(80)),
         None => (target, 80),
     };
+    let request = alloc::format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    // both sockets are closed on every way out; only the bytes are counted, up to a limit
+    let mut sockets = Vec::new();
     let result: Result<(usize, usize), String> =
         net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
-            let a = net::tcp_connect(ip, port)?;
-            let b = net::tcp_connect(ip, port)?;
-            let request = alloc::format!(
-                "GET {path} HTTP/1.0
-Host: {host}
-Connection: close
-
-"
-            );
-            net::tcp_send(a, request.as_bytes())?;
-            net::tcp_send(b, request.as_bytes())?;
-            let (mut na, mut nb) = (0, 0);
-            for (socket, total) in [(b, &mut nb), (a, &mut na)] {
-                while let Some(data) = net::tcp_receive(socket, 5000)? {
-                    *total += data.len();
-                }
-                net::tcp_close(socket);
+            for _ in 0..2 {
+                sockets.push(net::tcp_connect(ip, port)?);
             }
-            Ok((na, nb))
+            for &socket in &sockets {
+                net::tcp_send(socket, request.as_bytes())?;
+            }
+            let mut totals = [0usize; 2];
+            for (i, total) in totals.iter_mut().enumerate().rev() {
+                while let Some(data) = net::tcp_receive(sockets[i], 5000)? {
+                    *total += data.len();
+                    if *total > 16 << 20 {
+                        return Err(String::from("answer larger than 16 MiB"));
+                    }
+                }
+            }
+            Ok((totals[0], totals[1]))
         });
+    sockets.into_iter().for_each(net::tcp_close);
     match result {
         Ok((a, b)) => println!("two connections: {a} and {b} bytes"),
         Err(e) => {
