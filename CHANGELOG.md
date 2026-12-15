@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Security (code review): TLS holds a certificate authority to its name constraints and extended key usage and refuses
+  unknown critical extensions.
 - Security (code review): a damaged or prepared disk can no longer make `rm -r`/`cp -r` leave their folder; a Windows
   program with several threads can no longer corrupt the kernel heap; a damaged dynamic linker or a batch file can no
   longer halt the machine.

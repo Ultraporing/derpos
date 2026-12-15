@@ -8,7 +8,7 @@ use super::hmac::hmac_sha256;
 use super::sha256::{Sha256, sha256};
 use super::sha512::sha384;
 use super::x25519::{x25519, x25519_public};
-use super::{rsa, vectors, x509};
+use super::{rsa, vectors, vectors_path as path, x509};
 use alloc::vec::Vec;
 
 fn hex(text: &str) -> Vec<u8> {
@@ -179,6 +179,31 @@ pub fn run() -> Vec<(&'static str, bool)> {
             && (0..leaf1.len())
                 .step_by(7)
                 .all(|n| check(&[&leaf1[..n], &inter1], "test.derpos", now, &[&root1]).is_err()),
+    ));
+    let [root, named, mail, inside, outside, excluded, mailleaf, client, critical, plain] = [
+        path::ROOT,
+        path::NAMED,
+        path::MAIL,
+        path::INSIDE,
+        path::OUTSIDE,
+        path::EXCLUDED,
+        path::MAILLEAF,
+        path::CLIENT,
+        path::CRITICAL,
+        path::PLAIN,
+    ]
+    .map(hex);
+    let under = |leaf: &[u8], ca: &[u8], host: &str| check(&[leaf, ca], host, path::TIME, &[&root]).is_ok();
+    let alone = |leaf: &[u8]| check(&[leaf], "host.corp.derpos", path::TIME, &[&root]).is_ok();
+    results.push((
+        "certificates: an authority restricted to names and uses stays within them",
+        under(&inside, &named, "host.corp.derpos")
+            && !under(&outside, &named, "host.other.derpos")
+            && !under(&excluded, &named, "a.secret.corp.derpos")
+            && !under(&mailleaf, &mail, "host.corp.derpos")
+            && alone(&plain)
+            && !alone(&client)
+            && !alone(&critical),
     ));
     results
 }
