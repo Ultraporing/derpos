@@ -5,6 +5,7 @@
 use super::xhci::{self, Controller, Error};
 use super::{USB, delay_ms};
 use crate::block::{BlockDevice, Result};
+use crate::cpu::Deadline;
 use crate::dma::Dma;
 use crate::sync::Mutex;
 use crate::task;
@@ -57,6 +58,9 @@ struct Stick {
     absent: bool,
     /// A new medium was announced (UNIT ATTENTION) but its size is not read yet.
     pending: bool,
+    /// Failed commands in a row, and until when the stick is left alone after too many.
+    strikes: u8,
+    cooling: Option<Deadline>,
     io: Dma,     // CBW at 0, CSW at 512, small data at 1024, sense at 2048
     bounce: Dma, // 64 KiB aligned: a TRB must not cross 64 KiB
 }
@@ -68,8 +72,27 @@ impl Stick {
         let _ = c.control(self.device, 0x02, 1, 0, self.output as u16, &mut []);
     }
 
-    /// One transport command. Ok(true) passed, Ok(false) failed by the device.
+    /// One transport command. Ok(true) passed, Ok(false) failed by the device. A stick that fails three commands in
+    /// a row (each can take up to 30 s) is left alone for five seconds: the USB lock is not held for minutes.
     fn bot(&mut self, c: &mut Controller, command: &[u8], data: u64, length: usize, read: bool) -> Result<bool> {
+        if self.cooling.as_ref().is_some_and(|d| !d.expired()) {
+            return Err("I/O error");
+        }
+        self.cooling = None;
+        let result = self.bot_once(c, command, data, length, read);
+        if result.is_ok() {
+            self.strikes = 0;
+        } else {
+            self.strikes += 1;
+            if self.strikes >= 3 {
+                self.strikes = 0;
+                self.cooling = Some(Deadline::after_ms(5000));
+            }
+        }
+        result
+    }
+
+    fn bot_once(&mut self, c: &mut Controller, command: &[u8], data: u64, length: usize, read: bool) -> Result<bool> {
         self.tag = self.tag.wrapping_add(1);
         let cbw = &mut self.io.bytes()[..31];
         cbw.fill(0);
@@ -402,6 +425,8 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
         removable: false,
         absent: false,
         pending: false,
+        strikes: 0,
+        cooling: None,
         io: Dma::new(4096)?,
         bounce: Dma::aligned(BOUNCE, BOUNCE)?,
     };
