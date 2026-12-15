@@ -47,7 +47,6 @@ LX(void *, ip_route_output_flow, (void *net, void *flp, const void *sk)) { retur
 LX(int, __neigh_event_send, (void *neigh, void *skb, const bool immediate_ok)) { return 1; }
 LX(int, __ipv6_addr_type, (const void *addr)) { return 0; }
 LX(void *, nla_find, (const void *head, int len, int attrtype)) { return NULL; }
-LX(int, register_netdevice, (void *dev)) { return -EOPNOTSUPP; }
 LX(void, napi_disable_locked, (void *napi)) { }
 
 // ---- page pool fragments, DIM, memory
