@@ -225,7 +225,13 @@ fn scan_gpt(
         }
         let kind = GPT_TYPES.iter().find(|t| t.0 == guid(e)).map_or("unknown", |t| t.1);
         let (first, last) = (le64(e, 32), le64(e, 40));
-        if last >= first && last < u64::MAX {
+        // entries of one GPT must not overlap: a second view of the same sectors could be written through twice
+        let overlaps = out.iter().any(|v| {
+            v.disk == disk
+                && v.start < last.saturating_add(1).saturating_mul(ratio)
+                && first.saturating_mul(ratio) < v.start + v.sectors
+        });
+        if last >= first && last < u64::MAX && !overlaps {
             let unique: [u8; 16] = e[16..32].try_into().unwrap_or([0; 16]);
             // 36 UTF-16 code units; checked (`files::names`) before it is shown anywhere
             let units = e[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0);
