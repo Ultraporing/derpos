@@ -34,6 +34,7 @@ int lx_net_link(void);
 void lx_netdev_poll(void);
 void lx_timers_run(void);
 void lx_phy_run(void);
+void lx_tasklets_run(void);
 extern unsigned long vmemmap_base;
 _Bool lx_pages_init(void);
 void lx_buffer_free(void *address); // a packet's memory

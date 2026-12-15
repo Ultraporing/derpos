@@ -76,7 +76,18 @@ static struct {
 	unsigned int irq;
 	irq_handler_t handler;
 	void *data;
+	bool off;
 } handlers[16];
+
+// a disabled interrupt is not asked until it is enabled again
+void lx_irq_enable(unsigned int irq, int on)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(handlers); i++)
+		if (handlers[i].handler && handlers[i].irq == irq)
+			handlers[i].off = !on;
+}
 
 int request_threaded_irq(unsigned int irq, irq_handler_t handler, irq_handler_t thread, unsigned long flags,
 			 const char *name, void *data)
@@ -88,6 +99,7 @@ int request_threaded_irq(unsigned int irq, irq_handler_t handler, irq_handler_t 
 			handlers[i].irq = irq;
 			handlers[i].handler = handler;
 			handlers[i].data = data;
+			handlers[i].off = false;
 			return 0;
 		}
 	return -EBUSY;
@@ -175,10 +187,11 @@ void lx_run(void)
 
 	tick();
 	for (i = 0; i < ARRAY_SIZE(handlers); i++)
-		if (handlers[i].handler)
+		if (handlers[i].handler && !handlers[i].off)
 			handlers[i].handler(handlers[i].irq, handlers[i].data);
 	lx_timers_run();
 	lx_phy_run();
+	lx_tasklets_run();
 	lx_netdev_poll();
 	for (i = 0; i < ARRAY_SIZE(queue); i++) {
 		struct work_struct *work = queue[i].work;
