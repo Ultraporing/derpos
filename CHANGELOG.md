@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Docs: new page `docs/supported-hardware.md` lists by kind of device (network cards, WLAN, storage, USB, input, graphics, sound, processors) what DerpOS has drivers for and what is untested or planned.
 - Changed: the nightly build (and so the Secure Boot stick made from it) now has the Linux network drivers built in (`e1000`, `e1000e`, `igb`, `igc`, `r8169`), so a PC with one of these cards has a network from the first start. DerpOS keeps only the translation layer and these drivers; other drivers are to come from the Linux source after the start (#39).
 - New: the Realtek `r8169` driver of Linux (RTL8111, RTL8125 such as the RTL8125BG of the DeskMeet X600) is built in with a small own PHY library in the emulation layer (`kernel/lx/emul/phy.c`). It builds and links; QEMU has no such card, so it is untested until it runs on real hardware (#11, #39). The Intel drivers still pass DHCP and ping with the changed emulation layer.
 - New: USB Ethernet adapters of the CDC ECM class work as the network card (also behind hubs, also plugged in later): DHCP, ping, DNS and TCP like the other cards. An adapter that offers ECM only in a later configuration (RNDIS or a vendor protocol first) is switched over. Tested with QEMU's `usb-net` (`derptool drive --net --nic usb-net`, regress group `net-cards`). The way to network on a PC whose own chip has no driver yet.
