@@ -74,18 +74,18 @@ impl Btrfs {
                     if disk == 0 {
                         continue; // a hole
                     }
-                    if num > max_file() || disk_len > 2 * max_file() || skip > ram.max(num) + disk_len {
+                    if num > max_file() || disk_len > 2 * max_file() || skip > ram.max(num).saturating_add(disk_len) {
                         return Err(BAD);
                     }
                     if compression == 0 {
                         let mut buffer = alloc::vec![0u8; num as usize];
-                        self.read_logical(disk + skip, &mut buffer)?;
+                        self.read_logical(disk.checked_add(skip).ok_or(BAD)?, &mut buffer)?;
                         buffer
                     } else {
                         let mut raw = alloc::vec![0u8; disk_len as usize];
                         self.read_logical(disk, &mut raw)?;
                         let all = Self::decode(&raw, compression, ram)?;
-                        all.get(skip as usize..(skip + num) as usize).ok_or(BAD)?.to_vec()
+                        all.get(skip as usize..skip.checked_add(num).ok_or(BAD)? as usize).ok_or(BAD)?.to_vec()
                     }
                 }
                 _ => continue, // preallocated: zeros

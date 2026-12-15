@@ -32,7 +32,7 @@ impl Xfs {
             let mut max_end = 0;
             for e in self.extent_list(directory)? {
                 if e.start < limit {
-                    max_end = max_end.max((e.start + e.count) * self.block_size);
+                    max_end = max_end.max(e.start.saturating_add(e.count).saturating_mul(self.block_size));
                 }
             }
             max_end

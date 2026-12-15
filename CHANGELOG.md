@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Security (code review): damaged or prepared disks no longer halt the machine through XFS, btrfs, HFS+, NTFS and ISO 9660 sizes and offsets (overflows, a directory size of 4 GiB, a circle of HFS+ leaf nodes, growing an NTFS file that ends in a hole); a FAT32 read error in a directory no longer grows it until the disk is full and a circular directory chain no longer hangs; NTFS prefers the exact name over a case-insensitive match.
 - Security (code review): programs (also DOS programs) can no longer read or change `derpos.users` and `derpos.conf`.
 - Security (code review): a TCP reset is only obeyed with the exact sequence number (RFC 5961); a TLS stream cut
   without `close_notify` is reported as incomplete instead of passing for the whole answer; RSA keys over 8192 bits are
