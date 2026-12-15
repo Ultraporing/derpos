@@ -21,9 +21,7 @@ impl Files {
             return Ok(());
         };
         let id = format!("d{}p{}", volume.disk, volume.number);
-        if super::volume_in_use(&id) {
-            return Err("mounted: unmount it first (on every console)");
-        }
+        let _exclusive = super::claims::exclusive(&id)?;
         // the system volume: nobody else may write its files meanwhile
         let _turn = match crate::settings::system::is_system(&volume) {
             true => Some(crate::settings::boot::writing()?),

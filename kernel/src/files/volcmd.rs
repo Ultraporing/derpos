@@ -85,6 +85,8 @@ impl Files {
             self.unmount()?;
             println!("unmounted the current volume");
         }
+        // nobody may mount it while it is formatted (a mount on another console would be destroyed)
+        let _exclusive = super::claims::exclusive(&name)?;
         let found = DRIVERS.iter().find(|(_, mount)| matches!(mount(&volume, false), Ok(Some(_)))).map(|d| d.0);
         println!(
             "{name}: {} MiB, partition type {}, {}{}",
@@ -115,9 +117,7 @@ impl Files {
             return Ok(());
         };
         let id = format!("d{}p{}", volume.disk, volume.number);
-        if super::volume_in_use(&id) {
-            return Err("mounted: unmount it first (on every console)");
-        }
+        let _exclusive = super::claims::exclusive(&id)?;
         match derpfs::check(&volume) {
             Ok(Some(c)) => println!(
                 "{id}: DerpFS clean, label {:?}, {} tree nodes, {} blocks in use, {} leaked",

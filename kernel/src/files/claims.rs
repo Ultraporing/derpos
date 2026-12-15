@@ -42,3 +42,27 @@ pub fn release() {
 pub fn held_anywhere(name: &str) -> bool {
     CLAIMS.lock().iter().any(|(n, ..)| n == name)
 }
+
+/// Proof that nobody else has `name` mounted: mkfs, scrub and fsck work on the raw volume and must not race with a
+/// mount that appears in the middle of the run. Taken in one step (check and claim under one lock); the volume is
+/// free for mounting again when this is dropped.
+pub struct Exclusive(String);
+
+/// Owner number of an exclusive claim: no console has it, so `release` of a console never drops it.
+const NOBODY: u8 = u8::MAX;
+
+/// Claims `name` for a raw operation, or says that it is mounted somewhere.
+pub fn exclusive(name: &str) -> Result<Exclusive, &'static str> {
+    let mut claims = CLAIMS.lock();
+    if claims.iter().any(|(n, ..)| n == name) {
+        return Err("mounted or in use: unmount it first (on every console)");
+    }
+    claims.push((String::from(name), NOBODY, true));
+    Ok(Exclusive(String::from(name)))
+}
+
+impl Drop for Exclusive {
+    fn drop(&mut self) {
+        CLAIMS.lock().retain(|(n, owner, _)| *owner != NOBODY || *n != self.0);
+    }
+}
