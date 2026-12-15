@@ -159,8 +159,13 @@ pub fn logout(files: &mut Files) {
     crate::shell::end_mux(); // the panes' shells end and let their volumes and keys go
     crate::process::end_console_jobs();
     if let Err(e) = files.lock() {
-        println!("logout: could not write back the volume: {e}");
+        // the keys of unlocked volumes must go whatever happens to the write-back: the next user could read them
+        println!(
+            "logout: could not write back the volume: {e} (the volumes are let go and their keys forgotten anyway)"
+        );
+        files.forget_all();
     }
+    crate::vars::forget_all(); // what the session set stays with the session
     if session::logout() {
         println!("logged out");
     } else {

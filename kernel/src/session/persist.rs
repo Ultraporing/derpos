@@ -25,6 +25,11 @@ pub enum Loaded {
     Damaged(&'static str),
 }
 
+/// The reasons `boot_volume` gives when there is simply no volume of a kind that can hold the store.
+fn no_volume(reason: &str) -> bool {
+    reason.contains("not FAT32") || reason.contains("no FAT32") || reason.contains("was not found")
+}
+
 fn path() -> String {
     format!("/{}", store::FILE_NAME)
 }
@@ -35,16 +40,29 @@ pub fn load() -> Loaded {
     if crate::settings::system::damaged() {
         return Loaded::Damaged("the system volume DSystem is damaged");
     }
-    let Ok((mut fs, _)) = boot_volume(false) else { return Loaded::Missing };
+    let mut fs = match boot_volume(false) {
+        Ok((fs, _)) => fs,
+        // no FAT32 volume to look at is no store; a volume that is there but fails to mount could hold one
+        Err(e) if no_volume(e) => return Loaded::Missing,
+        Err(_) => return Loaded::Damaged("the boot volume cannot be read"),
+    };
     let path = path();
     match fs.stat(&path) {
         Ok(entry) if entry.size > store::MAX_BYTES as u64 => return Loaded::Damaged("too large"),
         Ok(_) => {}
-        Err(_) => return Loaded::Missing,
+        // not there only if the folder can be read and the name is not in it: a read error is not an absent file
+        Err(_) => {
+            return match fs.list("/") {
+                Ok(entries) if !entries.iter().any(|e| e.name.eq_ignore_ascii_case(store::FILE_NAME)) => {
+                    Loaded::Missing
+                }
+                _ => Loaded::Damaged("the boot volume cannot be read"),
+            };
+        }
     }
     match fs.read_file(&path) {
         Ok(data) => store::parse(&data).map_or_else(Loaded::Damaged, Loaded::Accounts),
-        Err(_) => Loaded::Missing,
+        Err(_) => Loaded::Damaged("the account file cannot be read"),
     }
 }
 
