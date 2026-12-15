@@ -171,7 +171,11 @@ pub fn run(args: &[String]) -> i32 {
     let text = vm.log_text();
     // from the start of the line that holds the first "DerpOS", so a message before the banner is whole
     let first = [text.find("DerpOS"), text.find("module needs")].into_iter().flatten().min();
-    let start = first.map_or(0, |i| text[..i].rfind('\n').map_or(0, |n| n + 1));
+    let start = if std::env::var_os("DRIVE_FULL_LOG").is_some() {
+        0
+    } else {
+        first.map_or(0, |i| text[..i].rfind('\n').map_or(0, |n| n + 1))
+    };
     println!("{}", &text[start..]);
     if text.contains("kernel panic") || text.contains("CPU exception 14") {
         failed = failed.or(Some("the kernel crashed".into()));

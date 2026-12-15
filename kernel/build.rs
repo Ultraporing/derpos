@@ -45,7 +45,7 @@ fn main() {
     build_time();
     user_dll("user-shlwapi", "shlwapi", "link-arg=/ENTRY:DllMain");
     user_dll("user-winbase", "derpbase", "link-arg=/NOENTRY");
-    for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
+    for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_LX_USB", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     if std::env::var_os("CARGO_FEATURE_LINUX_DRIVERS").is_none() {

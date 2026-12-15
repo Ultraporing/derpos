@@ -103,6 +103,10 @@ fn other_configuration(c: &mut Controller, device: usize) -> Option<Vec<u8>> {
 
 /// Takes the device if it is a CDC ECM network adapter.
 pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Card> {
+    // the Linux driver layer takes USB adapters when asked to at build time (`DERP_LX_USB`)
+    if cfg!(feature = "linux-drivers") && option_env!("DERP_LX_USB").is_some() {
+        return None;
+    }
     if c.devices[device].dead {
         return None;
     }

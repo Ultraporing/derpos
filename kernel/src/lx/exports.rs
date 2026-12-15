@@ -181,6 +181,6 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_pci_get" => dk_pci_get as *const () as u64,
         "dk_pci_bar" => dk_pci_bar as *const () as u64,
         "dk_pci_msi" => dk_pci_msi as *const () as u64,
-        _ => return None,
+        _ => return super::usbdk::address(name),
     })
 }

@@ -6,6 +6,7 @@ mod disk;
 mod exports;
 mod load;
 pub mod net;
+mod usbdk;
 
 pub use disk::update as update_drivers;
 

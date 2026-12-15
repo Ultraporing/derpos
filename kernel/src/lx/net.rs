@@ -3,6 +3,7 @@
 use super::CODE;
 use super::exports::RECEIVED;
 use super::load::{Module, Symbols};
+use crate::sync::Mutex;
 use alloc::vec::Vec;
 
 pub struct Card {
@@ -12,7 +13,25 @@ pub struct Card {
     link: extern "sysv64" fn() -> i32,
 }
 
-fn load() -> Result<Card, &'static str> {
+/// The entry points of the loaded modules.
+#[derive(Clone, Copy)]
+struct Entry {
+    start: extern "sysv64" fn(*mut u8) -> i32,
+    scan: extern "sysv64" fn(),
+    run: extern "sysv64" fn(),
+    send: extern "sysv64" fn(*const u8, usize) -> i32,
+    link: extern "sysv64" fn() -> i32,
+}
+
+static ENTRY: Mutex<Option<Entry>> = Mutex::new(None);
+
+/// Loads the modules once. Later calls find them there (USB adapters appear only after the USB controllers
+/// are up, so the network looks twice).
+fn entry() -> Result<Entry, &'static str> {
+    let mut slot = ENTRY.lock();
+    if let Some(entry) = *slot {
+        return Ok(entry);
+    }
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
     // the drivers of the image, then those of the boot volume that the owner's key signed
@@ -22,32 +41,43 @@ fn load() -> Result<Card, &'static str> {
         crate::println!("drivers: {name} from the boot volume");
         modules.push(file);
     }
-    let code = CODE.lock();
-    for file in modules {
-        // each driver against the emulation layer only: they share names such as init_module
-        let driver = Module::load(file, &mut symbols.clone())?;
-        // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
-        // `init_module` takes nothing
-        if unsafe { driver.run("init_module") }? != 0 {
-            return Err("a driver did not start");
+    {
+        let _code = CODE.lock();
+        for file in modules {
+            // each driver against the emulation layer only: they share names such as init_module
+            let driver = Module::load(file, &mut symbols.clone())?;
+            // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
+            // `init_module` takes nothing
+            if unsafe { driver.run("init_module") }? != 0 {
+                return Err("a driver did not start");
+            }
+            // a driver's code and data stay for good, even if it found no device
+            core::mem::forget(driver);
         }
-        // a driver's code and data stay for good, even if it found no device
-        core::mem::forget(driver);
     }
     core::mem::forget(emulation);
     let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the emulation layer is incomplete");
     // SAFETY: lx/derp.h declares these functions with these signatures
-    let (start, mut card) = unsafe {
-        let start: extern "sysv64" fn(*mut u8) -> i32 = core::mem::transmute(address("lx_net_start")?);
-        let card = Card {
-            mac: [0; 6],
+    let entry = unsafe {
+        Entry {
+            start: core::mem::transmute::<usize, extern "sysv64" fn(*mut u8) -> i32>(address("lx_net_start")?),
+            scan: core::mem::transmute::<usize, extern "sysv64" fn()>(address("lx_usb_scan")?),
             run: core::mem::transmute::<usize, extern "sysv64" fn()>(address("lx_run")?),
             send: core::mem::transmute::<usize, extern "sysv64" fn(*const u8, usize) -> i32>(address("lx_net_send")?),
             link: core::mem::transmute::<usize, extern "sysv64" fn() -> i32>(address("lx_net_link")?),
-        };
-        (start, card)
+        }
     };
-    if start(card.mac.as_mut_ptr()) != 0 {
+    *slot = Some(entry);
+    Ok(entry)
+}
+
+fn load() -> Result<Card, &'static str> {
+    let entry = entry()?;
+    let mut card = Card { mac: [0; 6], run: entry.run, send: entry.send, link: entry.link };
+    let code = CODE.lock();
+    // devices that appeared since the modules were loaded (USB adapters)
+    (entry.scan)();
+    if (entry.start)(card.mac.as_mut_ptr()) != 0 {
         return Err("no card for the driver");
     }
     drop(code);

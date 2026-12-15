@@ -12,6 +12,10 @@ const PACKAGES: &str = "e2fsprogs,clang,lld,llvm,make,flex,bison,bc,perl,xz,elfu
 
 /// Runs `script` of kernel/lx in the VM with `extra` arguments; the files it writes land in `.scratch/lxbuild/<folder>`.
 fn valid_id(id: &str) -> bool {
+    // `dir:<folder of the Linux source>` builds every driver of a folder
+    if let Some(folder) = id.strip_prefix("dir:") {
+        return !folder.is_empty() && folder.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_-".contains(&b));
+    }
     id.split_once(':').is_some_and(|(v, d)| {
         [v, d].iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_hexdigit()))
     })
@@ -43,7 +47,7 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     // the transfer disk gets the modules only if the build succeeded
     let commands = format!(
         "modprobe ext4; mkdir -p /w; {}mount /dev/sda /w && rm -rf /w/in /w/out && mkdir /w/in && \
-         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/{script} /w /w/out {extra} >/w/log 2>&1; s=$?; grep -E 'error:' /w/log | head -80; tail -6 /w/log; [ $s = 0 ]; }} \
+         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/{script} /w /w/out {extra} >/w/log 2>&1; s=$?; grep -E 'error:' /w/log | head -80; tail -40 /w/log; [ $s = 0 ]; }} \
          && tar -c -C /w/out -f /dev/vda .; r=$?; sync; umount /w; (exit $r)",
         if new { "mkfs.ext4 -q /dev/sda; " } else { "" }
     );

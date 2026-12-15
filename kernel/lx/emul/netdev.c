@@ -51,6 +51,20 @@ void free_netdev(struct net_device *dev)
 
 int register_netdev(struct net_device *dev)
 {
+	// statistics a driver counts through this_cpu_ptr: one processor here, so one block
+	switch (dev->pcpu_stat_type) {
+	case NETDEV_PCPU_STAT_TSTATS:
+		dev->tstats = kzalloc(sizeof(*dev->tstats), GFP_KERNEL);
+		break;
+	case NETDEV_PCPU_STAT_LSTATS:
+		dev->lstats = kzalloc(sizeof(*dev->lstats), GFP_KERNEL);
+		break;
+	case NETDEV_PCPU_STAT_DSTATS:
+		dev->dstats = kzalloc(sizeof(*dev->dstats), GFP_KERNEL);
+		break;
+	default:
+		break;
+	}
 	if (!device) {
 		strscpy(dev->name, "eth0", sizeof(dev->name));
 		device = dev;

@@ -40,8 +40,40 @@ config_symbols() {
     [ -n "$syms" ] || syms=$(grep -h -o 'obj-\$(CONFIG_[A-Z0-9_]*)' "$dir/Makefile" | sed 's/.*CONFIG_//; s/)//' | sort -u)
     echo $syms
 }
+# builds the folder $dir with the CONFIG symbols $syms and lists what the emulation layer lacks
+build_folder() {
+    echo "config: $syms"
+    for sym in $syms; do
+        enable "$sym" 0
+    done
+    make -s LLVM=1 olddefconfig
+    grep -E "^CONFIG_(SMP|DEBUG_SPINLOCK|LOCKDEP|PROVE_LOCKING|DEBUG_KERNEL|PREEMPT_COUNT|PREEMPTION|DEBUG_MUTEXES)=" .config | tr "\n" " "; echo
+    make -s LLVM=1 -j"$jobs" modules_prepare   # auto.conf must know the new symbols
+    for sym in $syms; do
+        grep -q "^CONFIG_$sym=m" .config || echo "CONFIG_$sym did not stay on: a dependency is not met"
+    done
+    rm -f "$dir"/*.ko   # modules of an earlier build with another config must not be taken for this one
+    make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 || { tail -15 "$work/make.log"; echo "the build of $dir failed"; return; }
+    for module in "$dir"/*.ko; do
+        [ -f "$module" ] || { tail -8 "$work/make.log"; echo "$dir built no module"; return; }
+        name=$(basename "$module")
+        cp "$module" "$out/$name"
+        llvm-strip --strip-debug "$out/$name"
+        llvm-nm -u "$out/$name" | awk '{print $2}' | sort -u >"$out/${name%.ko}.undefined"
+        echo "built $name; the emulation layer lacks:"
+        comm -23 "$out/${name%.ko}.undefined" "$emul_symbols" >"$out/${name%.ko}.lacks"
+        tr '\n' ' ' <"$out/${name%.ko}.lacks"
+        echo
+    done
+}
 
 for id in "$@"; do
+    case $id in
+        dir:*)  # a whole folder: every driver its Makefile builds
+            dir=${id#dir:}; echo "== $dir"
+            syms=$(grep -h -o 'obj-\$(CONFIG_[A-Z0-9_]*)' "$dir/Makefile" | sed 's/.*CONFIG_//; s/)//' | sort -u)
+            build_folder; continue ;;
+    esac
     vendor=$(echo "${id%%:*}" | tr 'A-F' 'a-f')
     device=$(echo "${id##*:}" | tr 'A-F' 'a-f')
     echo "== $vendor:$device"
@@ -72,26 +104,5 @@ for id in "$@"; do
     dir=$(echo $hits)
     echo "driver folder: $dir"
     syms=$(config_symbols "$dir" "$matched")
-    echo "config: $syms"
-    for sym in $syms; do
-        enable "$sym" 0
-    done
-    make -s LLVM=1 olddefconfig
-    grep -E "^CONFIG_(SMP|DEBUG_SPINLOCK|LOCKDEP|PROVE_LOCKING|DEBUG_KERNEL|PREEMPT_COUNT|PREEMPTION|DEBUG_MUTEXES)=" .config | tr "\n" " "; echo
-    make -s LLVM=1 -j"$jobs" modules_prepare   # auto.conf must know the new symbols
-    for sym in $syms; do
-        grep -q "^CONFIG_$sym=m" .config || echo "CONFIG_$sym did not stay on: a dependency is not met"
-    done
-    rm -f "$dir"/*.ko   # modules of an earlier build with another config must not be taken for this one
-    make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 || { tail -15 "$work/make.log"; echo "the build of $dir failed"; continue; }
-    for module in "$dir"/*.ko; do
-        [ -f "$module" ] || { tail -8 "$work/make.log"; echo "$dir built no module"; continue; }
-        name=$(basename "$module")
-        cp "$module" "$out/$name"
-        llvm-strip --strip-debug "$out/$name"
-        llvm-nm -u "$out/$name" | awk '{print $2}' | sort -u >"$out/${name%.ko}.undefined"
-        echo "built $name; the emulation layer lacks:"
-        comm -23 "$out/${name%.ko}.undefined" "$emul_symbols" | tr '\n' ' '
-        echo
-    done
+    build_folder
 done

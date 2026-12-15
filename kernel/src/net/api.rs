@@ -247,3 +247,16 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
     }
     Err("no answer from the DNS server")
 }
+
+/// After the USB controllers are up: a Linux driver for a USB adapter takes the card if there is none yet.
+#[cfg(feature = "linux-drivers")]
+pub fn init_late() {
+    if NET.lock().is_none() {
+        if let Some(card) = crate::lx::net::start() {
+            use_card(Nic::Linux(card));
+        }
+    }
+}
+
+#[cfg(not(feature = "linux-drivers"))]
+pub fn init_late() {}
