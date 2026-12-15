@@ -240,6 +240,7 @@ LX(void, free_pages, (unsigned long addr, unsigned int order)) { __free_pages(vi
 #define module_usb_driver(x)
 #include "drivers/net/usb/cdc_ether.c"
 
+void lx_usb_builtin_ncm(void);
 void lx_usb_builtin(void)
 {
 	static bool done;
@@ -247,6 +248,7 @@ void lx_usb_builtin(void)
 	if (!done) {
 		done = true;
 		usb_register(&cdc_driver);
+		lx_usb_builtin_ncm();
 	}
 }
 
