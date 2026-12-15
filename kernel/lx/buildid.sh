@@ -77,10 +77,12 @@ for id in "$@"; do
         enable "$sym" 0
     done
     make -s LLVM=1 olddefconfig
+    grep -E "^CONFIG_(SMP|DEBUG_SPINLOCK|LOCKDEP|PROVE_LOCKING|DEBUG_KERNEL|PREEMPT_COUNT|PREEMPTION|DEBUG_MUTEXES)=" .config | tr "\n" " "; echo
     make -s LLVM=1 -j"$jobs" modules_prepare   # auto.conf must know the new symbols
     for sym in $syms; do
         grep -q "^CONFIG_$sym=m" .config || echo "CONFIG_$sym did not stay on: a dependency is not met"
     done
+    rm -f "$dir"/*.ko   # modules of an earlier build with another config must not be taken for this one
     make -s LLVM=1 -j"$jobs" M="$dir" KBUILD_MODPOST_WARN=1 modules >"$work/make.log" 2>&1 || { tail -15 "$work/make.log"; echo "the build of $dir failed"; continue; }
     for module in "$dir"/*.ko; do
         [ -f "$module" ] || { tail -8 "$work/make.log"; echo "$dir built no module"; continue; }
