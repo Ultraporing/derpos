@@ -49,7 +49,15 @@ impl Volume {
         v.total = u64at(&boot, 40)?.wrapping_mul(sector) / v.cluster;
         let mft_lcn = u64at(&boot, 48)?;
         let size = boot[64] as i8;
-        v.record = if size > 0 { size as u64 * v.cluster } else { 1u64 << (-(size as i32)) as u32 };
+        v.record = if size > 0 {
+            size as u64 * v.cluster
+        } else {
+            // the shift comes from the disk: 64 and more is a damaged boot sector, not a size
+            match 1u64.checked_shl(-(size as i32) as u32) {
+                Some(bytes) => bytes,
+                None => return fail("boot sector: record size".into()),
+            }
+        };
         let first = v.read(mft_lcn.wrapping_mul(v.cluster), v.record)?;
         let rec = Volume::fix(&first, b"FILE")?;
         v.mft = match v.attr_runs(&rec, 0x80, "")? {
