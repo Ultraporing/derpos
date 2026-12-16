@@ -28,7 +28,13 @@ Linux drops one of the lines.
 ## State
 
 These network drivers of Linux are built in, unchanged, and in a kernel with the feature they take the card before
-DerpOS's own driver does:
+DerpOS's own driver does.
+
+A built-in driver is loaded only if it serves a device in the machine, so code for hardware that is not there does not
+run. The kernel reads the `alias=` names in the module's `.modinfo` section and leaves out a module with `pci:` names
+of which none fits a PCI function; one line at the start says how many were left out. Device tree (`of:`) names, which
+`via-rhine` and `via-velocity` carry too, do not count: there is no device tree on these PCs. A module with any other
+name (USB) or with no `pci:` name is loaded as before.
 
 | Driver | Chips | Tested (QEMU only) |
 |---|---|---|

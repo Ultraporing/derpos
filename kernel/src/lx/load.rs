@@ -87,6 +87,26 @@ fn sections(file: &[u8]) -> Result<Vec<Section>, &'static str> {
         .collect()
 }
 
+/// Bytes of a `.modinfo` section that are still read (the largest drivers have a few KiB).
+const MAX_MODINFO: usize = 256 << 10;
+
+/// The `alias=` strings of the `.modinfo` section of a module: the devices it serves (`MODULE_DEVICE_TABLE`).
+/// `None` if the file cannot be read that far.
+pub fn aliases(file: &[u8]) -> Option<Vec<&[u8]>> {
+    let sections = sections(file).ok()?;
+    let names_at = sections.get(u16_at(file, 62).ok()? as usize)?.offset;
+    let is_modinfo = |s: &&Section| {
+        let name = names_at.checked_add(s.name as usize).and_then(|at| file.get(at..));
+        name.is_some_and(|n| n.starts_with(b".modinfo\0"))
+    };
+    let Some(info) = sections.iter().find(is_modinfo) else { return Some(Vec::new()) };
+    if info.size > MAX_MODINFO {
+        return None;
+    }
+    let data = file.get(info.offset..info.offset.checked_add(info.size)?)?;
+    Some(data.split(|&b| b == 0).filter_map(|entry| entry.strip_prefix(b"alias=")).collect())
+}
+
 const PROGBITS: u32 = 1;
 
 /// Tables of places Linux patches or looks up at run time, which DerpOS does not do. The configuration keeps them
