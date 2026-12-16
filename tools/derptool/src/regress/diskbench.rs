@@ -29,7 +29,8 @@ pub fn g_disk_bench(r: &mut R) {
     );
 }
 
-/// bench-controllers: `bench disk` on an NVMe, an AHCI, a USB (Bulk-Only) and a UAS disk, one boot each (so the disk is d0); the numbers
+/// bench-controllers: `bench disk` on an NVMe, an AHCI, a USB (Bulk-Only) and a UAS disk, one boot each (so the disk is d0);
+/// the numbers
 /// are reported, not checked (QEMU speeds vary too much from machine to machine).
 pub fn g_bench_controllers(r: &mut R) {
     let (mut all, mut same) = (true, true);
