@@ -5,6 +5,15 @@ use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+/// Counts the writes to all volumes. What a driver remembered about a file before one may be stale: another mount of
+/// the same volume (also one without a claim, such as the drive of `dos -a`) may have written.
+static WRITES: AtomicU64 = AtomicU64::new(0);
+
+pub fn writes() -> u64 {
+    WRITES.load(Ordering::Acquire)
+}
 
 /// A partition. All sector numbers are relative to its start.
 #[derive(Clone)]
@@ -89,6 +98,7 @@ impl Volume {
     }
     pub fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
+        WRITES.fetch_add(1, Ordering::AcqRel); // before the write: a failed one may have changed things
         self.device.write(self.start + lba, buf)
     }
     /// The same partition seen through another device (an unlocked, decrypted view).
