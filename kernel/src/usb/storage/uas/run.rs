@@ -70,6 +70,7 @@ impl Uas {
         let done = c.wait_pipes(device, TIMEOUT, |c| {
             self.failed(c, device) || (1..=count).all(|stream| !c.pipe_busy(device, status, stream))
         });
+        self.note_arrived(jobs.len());
         if !done || self.failed(c, device) {
             return Err("no status (time-out or halted pipe)");
         }
@@ -147,6 +148,7 @@ impl Uas {
                     (asked[n], moving) = (true, Some(n));
                 }
                 Some(iu::Iu::Sense { status, sense, .. }) => {
+                    self.note(status, sense);
                     if moving == Some(n) {
                         moving = None;
                         if status == 0 || !c.pipe_busy(device, self.data_pipe(job), 0) {

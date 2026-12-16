@@ -54,6 +54,8 @@ pub struct Uas {
     failures: u8,
     /// Still being tried out: a failure means Bulk-Only, not a reset.
     probing: bool,
+    /// A command reported that the medium may have changed (`take_changed`).
+    changed: bool,
     io: Dma,
     buffers: Vec<Dma>,
 }
@@ -73,7 +75,8 @@ fn pipes(interface: &Interface, packet: u16) -> Option<[usize; 4]> {
     let found = [found[0]?, found[1]?, found[2]?, found[3]?];
     // four different endpoints, none of them the control pipe
     let number = |n: usize| interface.endpoints[n].address;
-    let distinct = (0..4).all(|a| (0..a).all(|b| number(found[a]) != number(found[b])));
+    // by direction and number: the reserved bits do not make another endpoint
+    let distinct = (0..4).all(|a| (0..a).all(|b| number(found[a]) & 0x8F != number(found[b]) & 0x8F));
     (distinct && found.iter().all(|&n| number(n) & 15 != 0)).then_some(found)
 }
 
@@ -119,6 +122,7 @@ impl Uas {
             tag: 1,
             failures: 0,
             probing: true,
+            changed: false,
             io,
             buffers,
         })
@@ -146,6 +150,15 @@ impl Uas {
     /// The device answered: from now on a failure is recovered from.
     pub fn accept(&mut self) {
         self.probing = false;
+    }
+
+    /// Was UNIT ATTENTION "medium may have changed" among the answers since the last call?
+    pub fn take_changed(&mut self) -> bool {
+        core::mem::take(&mut self.changed)
+    }
+
+    pub(super) fn note(&mut self, status: u8, sense: [u8; 3]) {
+        self.changed |= status == 2 && sense[..2] == [6, 0x28];
     }
 
     pub fn depth(&self) -> usize {
@@ -190,7 +203,8 @@ impl Uas {
     /// that the transport failed: none of the answers counts.
     pub fn run(&mut self, c: &mut Controller, device: usize, jobs: &[Job]) -> Result<Vec<Answer>> {
         let unfit = jobs.is_empty() || jobs.len() > self.depth || jobs.iter().any(|j| j.length > PIECE);
-        if unfit || c.devices[device].dead {
+        // while it is tried out, one failure is enough: each further command would cost the time-out again
+        if unfit || c.devices[device].dead || (self.probing && self.failures > 0) {
             return Err("I/O error");
         }
         match self.batch(c, device, jobs) {
@@ -236,13 +250,13 @@ impl Uas {
         }
     }
 
-    /// Takes the UNIT ATTENTION that the reset left, with TEST UNIT READY: it must not be read as a changed medium,
-    /// which would drop the mounted volume.
+    /// Takes the UNIT ATTENTIONs that the reset left, with TEST UNIT READY. The one about the reset itself must not be
+    /// read as a changed medium, which would drop the mounted volume; one that says so is noted (`take_changed`).
     fn settle(&mut self, c: &mut Controller, device: usize) -> Result<()> {
         for _ in 0..3 {
             let job = Job { cdb: [0; 16], data: 0, length: 0, read: false };
             let answer = self.batch(c, device, &[job])?[0];
-            if answer.status == 0 || answer.sense[..2] != [6, 0x29] {
+            if answer.status != 2 || answer.sense[0] != 6 {
                 break;
             }
         }
@@ -294,9 +308,20 @@ impl Uas {
     /// Queues the status pipe (of `stream`) into the status buffer `slot`.
     fn queue_status(&mut self, c: &mut Controller, device: usize, slot: usize, stream: u16) -> Result<()> {
         let at = STATUS_AT + slot * STATUS_LEN;
-        self.io.bytes()[at..at + 32].fill(0);
+        self.io.bytes()[at..at + 64].fill(0);
         let list = [(self.io.addr() + at as u64, STATUS_LEN as u32)];
         c.queue_list(device, self.status, stream, &list).map_err(|_| "cannot queue the status pipe")
+    }
+
+    /// Notes what the status units say that have arrived for the first `count` streams, also those of a batch that
+    /// fails and whose answers nobody gets.
+    fn note_arrived(&mut self, count: usize) {
+        for n in 0..count {
+            let at = STATUS_AT + n * STATUS_LEN;
+            if let Some(iu::Iu::Sense { status, sense, .. }) = iu::parse(&self.io.bytes()[at..at + 64]) {
+                self.note(status, sense);
+            }
+        }
     }
 
     /// The length of the status IU that arrived on `stream`.

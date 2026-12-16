@@ -67,6 +67,8 @@ struct Stick {
     /// Failed commands in a row, and until when the stick is left alone after too many.
     strikes: u8,
     cooling: Option<Deadline>,
+    /// Bytes the last command that passed really moved.
+    got: usize,
     io: Dma,     // Bulk-Only: CBW at 0, CSW at 512; small data at 1024, sense at 2048
     bounce: Dma, // 64 KiB aligned: a TRB must not cross 64 KiB
 }
@@ -81,6 +83,7 @@ impl Stick {
         self.cooling = None;
         let result = self.transport.command(c, self.device, &mut self.io, command, data, length, read);
         self.strike(result.is_ok());
+        self.absorb();
         result
     }
 
@@ -109,10 +112,13 @@ impl Stick {
 
     /// A SCSI command; on CHECK CONDITION the sense data is fetched.
     fn scsi(&mut self, c: &mut Controller, command: &[u8], data: u64, length: usize, read: bool) -> Result<bool> {
+        // what is left from the command before says nothing about this one
+        (self.sense, self.got) = ([0; 3], 0);
         let reply = self.command(c, command, data, length, read)?;
         self.sense = [0; 3];
         match reply {
             Reply::Passed(got) => {
+                self.got = got;
                 // a block read or write that moved less would hand out what the buffer held before
                 if matches!(command[0], 0x28 | 0x2A | 0x88 | 0x8A) && got != length {
                     return Err("I/O error");
@@ -138,7 +144,8 @@ impl Stick {
     fn capacity(&mut self, c: &mut Controller) -> Option<(u64, u32)> {
         let data = self.io.addr() + 1024;
         let capacity10 = [0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        if !(0..3).any(|_| self.scsi(c, &capacity10, data, 8, true) == Ok(true)) {
+        // a short reply would leave what the buffer held before
+        if !(0..3).any(|_| self.scsi(c, &capacity10, data, 8, true) == Ok(true) && self.got >= 8) {
             return None;
         }
         let reply = &self.io.bytes()[1024..];
@@ -146,7 +153,7 @@ impl Stick {
         let mut block = u32::from_be_bytes(reply[4..8].try_into().ok()?);
         if last == u32::MAX as u64 {
             let capacity16 = [0x9E, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0];
-            if self.scsi(c, &capacity16, data, 32, true) != Ok(true) {
+            if self.scsi(c, &capacity16, data, 32, true) != Ok(true) || self.got < 12 {
                 return None;
             }
             let reply = &self.io.bytes()[1024..];
@@ -255,12 +262,17 @@ impl Stick {
         let (command, length) = Stick::rw_command(lba, count, write);
         let data = self.bounce.addr();
         // retry once; not after the medium was changed or taken out
+        let epoch = self.epoch();
         for _ in 0..2 {
-            if self.scsi(c, &command[..length], data, count * self.block, !write) == Ok(true) {
-                return Ok(());
-            }
-            if self.medium_trouble(c) {
+            let passed = self.scsi(c, &command[..length], data, count * self.block, !write) == Ok(true);
+            if (!passed && self.medium_trouble(c)) || self.epoch() != epoch {
+                if self.pending {
+                    self.look(c);
+                }
                 return Err(if self.absent { "no medium in the drive" } else { "the medium was changed" });
+            }
+            if passed {
+                return Ok(());
             }
         }
         println!("usb-storage: {} failed at LBA {lba}", if write { "write" } else { "read" });
@@ -301,26 +313,32 @@ impl Disk {
     }
 
     /// The pieces `(lba, bytes)` of a read or write, as many at once as the device takes. `data` as for
-    /// `Stick::queued`; a result per piece goes to `done`.
+    /// `Stick::queued`; a result per piece goes to `done`. `epoch` is the medium the caller means: nothing more is
+    /// sent once another one is there, and nothing more of a write after a group of it failed.
     fn batch(
         &self,
         pieces: &[(u64, usize)],
         write: bool,
+        epoch: u32,
         mut data: impl FnMut(usize, &mut [u8]),
         mut done: impl FnMut(usize, Result<()>),
     ) {
         let mut stick = self.stick.lock();
         let depth = stick.depth();
+        let mut failed = false;
         for (g, group) in pieces.chunks(depth).enumerate() {
             // locked per group so that a long transfer does not starve the keyboard
             task::yield_now();
             let mut usb = USB.lock();
             let c = &mut usb.controllers[stick.controller];
-            let results = if stick.block != self.sector_size() || stick.absent {
+            let results = if stick.epoch() != epoch || stick.block != self.sector_size() || stick.absent {
                 alloc::vec![Err("the medium was changed"); group.len()]
+            } else if write && failed {
+                alloc::vec![Err("I/O error"); group.len()]
             } else {
                 stick.queued(c, group, write, |n, buffer| data(g * depth + n, buffer))
             };
+            failed |= results.iter().any(Result::is_err);
             results.into_iter().enumerate().for_each(|(n, r)| done(g * depth + n, r));
         }
     }
@@ -373,6 +391,7 @@ impl BlockDevice for Disk {
         if !self.queued {
             return block::read_each(self, requests);
         }
+        let epoch = self.shared.epoch.load(Ordering::SeqCst);
         let mut pieces = Vec::new();
         let mut places = Vec::new(); // (request, offset) of each piece
         for (i, r) in requests.iter_mut().enumerate() {
@@ -390,6 +409,7 @@ impl BlockDevice for Disk {
         self.batch(
             &pieces,
             false,
+            epoch,
             |n, data| {
                 let (i, at) = places[n];
                 requests.borrow_mut()[i].buf[at..at + data.len()].copy_from_slice(data);
@@ -425,6 +445,7 @@ impl BlockDevice for Disk {
         Ok(())
     }
     fn write(&self, mut lba: u64, buf: &[u8]) -> Result<()> {
+        let epoch = self.shared.epoch.load(Ordering::SeqCst);
         self.check(lba, buf.len())?;
         if self.queued {
             let block = self.sector_size();
@@ -435,7 +456,7 @@ impl BlockDevice for Disk {
                 .collect();
             let mut first = Ok(());
             let fill = |n: usize, data: &mut [u8]| data.copy_from_slice(&buf[n * BOUNCE..][..data.len()]);
-            self.batch(&pieces, true, fill, |_, result| first = first.and(result));
+            self.batch(&pieces, true, epoch, fill, |_, result| first = first.and(result));
             return first;
         }
         let mut stick = self.stick.lock();

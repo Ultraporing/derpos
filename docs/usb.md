@@ -57,7 +57,10 @@ DerpOS drives USB through xHCI controllers (`kernel/src/usb/xhci/`): keyboards, 
   the device and the controller must offer at least four streams. On high speed there are no streams: the device
   says on the status pipe for which command it wants the data.
 - Everything else is Bulk-Only Transport, one command at a time: also a UAS disk on a controller without streams,
-  or one whose UAS setting does not answer INQUIRY, as long as it has a Bulk-Only setting.
+  or one whose UAS setting does not get through the identification (INQUIRY, TEST UNIT READY, READ CAPACITY), as
+  long as it has a Bulk-Only setting.
+- Once the medium has changed (UNIT ATTENTION, also one seen only during a recovery), no further piece of a read or
+  write that was meant for the old one is sent, and nothing of the batch that saw it is taken over.
 - After a time-out, a halted pipe or a status unit that makes no sense, all four pipes are stopped, the setting is
   selected again and the logical unit is reset; the requests of that batch fail (commands that the device itself
   failed are tried once more). A device that fails twice in a row, or

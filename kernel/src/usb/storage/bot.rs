@@ -33,8 +33,7 @@ impl Bulk {
         let _ = c.control(device, 0x02, 1, 0, self.output as u16, &mut []);
     }
 
-    /// One command. `io` holds the command block at 0 and the status block at 512. A device that says "passed" counts
-    /// as having moved all of `length`.
+    /// One command. `io` holds the command block at 0 and the status block at 512.
     #[allow(clippy::too_many_arguments)]
     pub fn command(
         &mut self,
@@ -60,12 +59,17 @@ impl Bulk {
             self.reset_recovery(c, device);
             return Err("I/O error");
         }
+        let mut moved = 0;
         if length > 0 {
             let endpoint = if read { self.input } else { self.output };
             // a stall is answered by the status block
-            if c.transfer(device, endpoint, data, length as u32, 20_000) == Err(Error::Failed) {
-                self.reset_recovery(c, device);
-                return Err("I/O error");
+            match c.transfer(device, endpoint, data, length as u32, 20_000) {
+                Ok(n) => moved = n,
+                Err(Error::Stalled) => {}
+                Err(Error::Failed) => {
+                    self.reset_recovery(c, device);
+                    return Err("I/O error");
+                }
             }
         }
         let mut r = c.transfer(device, self.input, address + 512, 13, 5000);
@@ -80,6 +84,6 @@ impl Bulk {
             self.reset_recovery(c, device);
             return Err("I/O error");
         }
-        Ok(if csw[12] == 0 { Reply::Passed(length) } else { Reply::Failed(None) })
+        Ok(if csw[12] == 0 { Reply::Passed(moved) } else { Reply::Failed(None) })
     }
 }

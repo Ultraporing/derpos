@@ -31,23 +31,29 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
             pending: false,
             strikes: 0,
             cooling: None,
+            got: 0,
             io: Dma::new(4096)?,
             bounce: Dma::aligned(BOUNCE, BOUNCE)?,
         })
     };
-    let mut stick = None;
+    // UAS counts only once the whole identification worked over it; else the device is taken as Bulk-Only
+    let mut found = None;
     if let Some(mut uas) = uas::Uas::find(c, device) {
         match uas.start(c, device) {
             Ok(()) => {
                 let mut s = make(c, Transport::Uas(uas))?;
-                if s.inquiry(c) {
-                    if let Transport::Uas(uas) = &mut s.transport {
+                let what = identify(c, &mut s);
+                match (&mut s.transport, what) {
+                    (Transport::Uas(uas), Some(what)) => {
                         uas.accept();
+                        found = Some((s, what));
                     }
-                    stick = Some(s);
-                } else if let Transport::Uas(uas) = s.transport {
-                    uas.shutdown(c, device);
-                    println!("usb-storage: no usable answer over UAS");
+                    _ => {
+                        if let Transport::Uas(uas) = s.transport {
+                            uas.shutdown(c, device);
+                        }
+                        println!("usb-storage: no usable answer over UAS");
+                    }
                 }
             }
             Err(e) => {
@@ -56,8 +62,8 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
             }
         }
     }
-    let mut s = match stick {
-        Some(s) => s,
+    let (mut s, (sectors, block)) = match found {
+        Some(found) => found,
         None => {
             if c.devices[device].dead {
                 return None;
@@ -68,14 +74,12 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
                 return None;
             }
             let mut s = make(c, Transport::Bulk(bulk))?;
-            if !s.inquiry(c) {
-                println!("usb-storage: not a disk");
-                return None;
-            }
-            s
+            let what = identify(c, &mut s)?;
+            (s, what)
         }
     };
-    let (sectors, block) = medium(c, &mut s)?;
+    // the UNIT ATTENTIONs of the start are not a change of the medium
+    s.pending = false;
     s.block = block as usize;
     shared.block.store(block as usize, Ordering::SeqCst);
     shared.sectors.store(sectors, Ordering::SeqCst);
@@ -93,6 +97,15 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
     };
     println!("usb-storage: {} MiB, {block} byte blocks{how}", sectors * block as u64 >> 20);
     Some(Disk { stick: Mutex::new(s), shared, removable, queued: queue.is_some() })
+}
+
+/// Is it a disk, and what is in it?
+fn identify(c: &mut Controller, s: &mut Stick) -> Option<(u64, u32)> {
+    if !s.inquiry(c) {
+        println!("usb-storage: not a disk");
+        return None;
+    }
+    medium(c, s)
 }
 
 /// (sectors, bytes per block) of the medium; (0, 512) for a drive without one.
