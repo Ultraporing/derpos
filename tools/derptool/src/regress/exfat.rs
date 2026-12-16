@@ -161,3 +161,39 @@ pub fn exfat_disk_problem(path: &Path) -> Option<String> {
     }
     None
 }
+
+/// exFAT remembers where the file read last lies. The file is changed between two reads of it (replaced, cut and
+/// grown again, removed): what was remembered then points at old clusters, which hold the old or another file.
+pub fn exfat_cursor_steps(mount: &str) -> Vec<Step> {
+    let mut steps = vec![format!("mount {mount} -w"), "write c1.txt x".into(), "write c2.txt x".into()];
+    // grown in turns, a cluster at a time: both files lie in pieces and need the FAT
+    for k in 1..4 {
+        steps.push(format!("poke c1.txt {} S{k}", 4096 * k));
+        steps.push(format!("poke c2.txt {} T{k}", 4096 * k));
+    }
+    steps.extend(
+        [
+            "peek c1.txt 8192 2",
+            "cp c2.txt c1.txt",
+            "peek c1.txt 12288 2",
+            "truncate c1.txt 4096",
+            "poke c2.txt 16384 T4",
+            "poke c2.txt 20480 T5",
+            "poke c1.txt 12288 U3",
+            "peek c1.txt 12288 2",
+            "rm c1.txt",
+            "peek c1.txt 12288 2",
+        ]
+        .map(String::from),
+    );
+    steps.into_iter().map(Step::C).collect()
+}
+
+pub fn exfat_cursor_checks(r: &mut R, o: &Outs) {
+    // the ten steps at the end, after the mount, two writes and six pokes
+    let read = |step: usize, line: &str| o[9 + step].contains(line);
+    r.check("exFAT: a read in the middle of a fragmented file", read(0, "00002000  53 32 "));
+    r.check("exFAT: a read after the file was replaced gets the new one", read(2, "00003000  54 33 "));
+    r.check("exFAT: a read after the file was cut and grown gets the new data", read(7, "00003000  55 33 "));
+    r.check("exFAT: a read after the file was removed finds none", !read(9, "00003000  "));
+}

@@ -90,6 +90,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         system: Vec::new(),
         free: 0,
         fat_cache: None,
+        last: None,
     };
 
     // The bitmap and the up-case table are described in the root directory.

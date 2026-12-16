@@ -11,6 +11,12 @@ impl ExFat {
 
     /// Cluster number `idx` of a file's allocation.
     pub(super) fn nth(&mut self, s: &Stream, idx: u64) -> Result<u32> {
+        self.follow(s, (0, s.first), idx)
+    }
+
+    /// Cluster number `idx`, following the chain from `from` (a cluster number of the file and that cluster) if
+    /// it is not behind `idx`, else from the start.
+    fn follow(&mut self, s: &Stream, from: (u64, u32), idx: u64) -> Result<u32> {
         if !self.valid(s.first) || idx >= self.clusters as u64 {
             return Err("damaged allocation");
         }
@@ -18,11 +24,63 @@ impl ExFat {
             let c = s.first as u64 + idx;
             return if c < self.clusters as u64 + 2 { Ok(c as u32) } else { Err("damaged allocation") };
         }
-        let mut c = s.first;
-        for _ in 0..idx {
+        let (at, mut c) = if from.0 <= idx { from } else { (0, s.first) };
+        for _ in at..idx {
             c = self.step(c, false)?;
         }
         Ok(c)
+    }
+
+    /// The file to read from: the one read last if nothing was written since, else looked up.
+    pub(super) fn recall(&mut self, path: &str) -> Result<Last> {
+        let writes = VOLUME_WRITES.load(Ordering::Acquire);
+        match self.last.take() {
+            Some(last) if last.writes == writes && last.path == path => Ok(last),
+            _ => {
+                self.fat_cache = None; // another instance may have written the table
+                let stream = self.locate(path)?.1.stream;
+                Ok(Last { path: String::from(path), stream, index: 0, cluster: stream.first, writes })
+            }
+        }
+    }
+
+    /// Reads from `file` at `offset` and remembers how far its chain was followed.
+    pub(super) fn read_range(&mut self, file: &mut Last, offset: u64, out: &mut [u8]) -> Result<usize> {
+        let s = file.stream;
+        if s.valid > s.length {
+            return Err("damaged file entry");
+        }
+        if offset >= s.length || out.is_empty() {
+            return Ok(0);
+        }
+        let n = out.len().min((s.length - offset) as usize);
+        // Past the valid data length the file reads as zero.
+        let disk = if offset < s.valid { n.min((s.valid - offset) as usize) } else { 0 };
+        out[disk..n].fill(0);
+        if disk == 0 {
+            return Ok(n);
+        }
+        let cb = self.cluster_bytes();
+        let mut index = offset / cb as u64;
+        let mut c = self.follow(&s, (file.index, file.cluster), index)?;
+        let (mut a, mut done) = ((offset % cb as u64) as usize, 0);
+        while done < disk {
+            // Clusters that follow each other are read in one go.
+            let (mut last, mut avail, mut next) = (c, cb - a, 0);
+            while done + avail < disk {
+                next = self.step(last, s.contiguous)?;
+                if next != last + 1 {
+                    break;
+                }
+                (last, avail, index) = (next, avail + cb, index + 1);
+            }
+            let len = avail.min(disk - done);
+            self.read_seg(c, a, &mut out[done..done + len])?;
+            (file.index, file.cluster) = (index, last);
+            done += len;
+            (c, a, index) = (next, 0, index + 1);
+        }
+        Ok(n)
     }
 
     /// Reads `out` from byte `a` of cluster `c`.
