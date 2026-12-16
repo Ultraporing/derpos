@@ -7,13 +7,8 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-/// Counts the writes to all volumes. What a driver remembered about a file before one may be stale: another mount of
-/// the same volume (also one without a claim, such as the drive of `dos -a`) may have written.
-static WRITES: AtomicU64 = AtomicU64::new(0);
-
-pub fn writes() -> u64 {
-    WRITES.load(Ordering::Acquire)
-}
+/// Write counts of the volumes (`Volume::writes`). Volumes that share a slot only forget more often.
+static WRITES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 
 /// A partition. All sector numbers are relative to its start.
 #[derive(Clone)]
@@ -31,6 +26,18 @@ pub struct Volume {
 }
 
 impl Volume {
+    fn write_count(&self) -> &'static AtomicU64 {
+        let mixed =
+            (self.disk as u64).wrapping_mul(31).wrapping_add(self.start.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40);
+        &WRITES[(mixed % WRITES.len() as u64) as usize]
+    }
+
+    /// How often this volume was written to. What a driver remembered about a file before a write may be stale:
+    /// another mount of the volume (also one without a claim, such as the drive of `dos -a`) may have written.
+    pub fn writes(&self) -> u64 {
+        self.write_count().load(Ordering::Acquire)
+    }
+
     /// The first sector on the disk (in 512-byte sectors).
     pub fn start(&self) -> u64 {
         self.start
@@ -98,7 +105,7 @@ impl Volume {
     }
     pub fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
-        WRITES.fetch_add(1, Ordering::AcqRel); // before the write: a failed one may have changed things
+        self.write_count().fetch_add(1, Ordering::AcqRel); // before the write: a failed one may have changed things
         self.device.write(self.start + lba, buf)
     }
     /// The same partition seen through another device (an unlocked, decrypted view).

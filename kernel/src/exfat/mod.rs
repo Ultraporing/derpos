@@ -55,7 +55,7 @@ struct Last {
     /// Cluster number `index` of the file is `cluster`.
     index: u64,
     cluster: u32,
-    /// `part::writes` when this was looked up.
+    /// `Volume::writes` when this was looked up.
     writes: u64,
 }
 

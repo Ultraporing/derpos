@@ -33,7 +33,7 @@ impl ExFat {
 
     /// The file to read from: the one read last if nothing was written since, else looked up.
     pub(super) fn recall(&mut self, path: &str) -> Result<Last> {
-        let writes = crate::part::writes();
+        let writes = self.volume.writes();
         match self.last.take() {
             Some(last) if last.writes == writes && last.path == path => Ok(last),
             _ => {
