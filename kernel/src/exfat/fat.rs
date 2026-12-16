@@ -19,7 +19,6 @@ impl ExFat {
         if !self.writable {
             return Err("write refused");
         }
-        VOLUME_WRITES.fetch_add(1, Ordering::AcqRel); // before the write: a failed one may have changed things
         self.volume.write(lba, data)
     }
 

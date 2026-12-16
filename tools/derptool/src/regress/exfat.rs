@@ -174,6 +174,9 @@ pub fn exfat_cursor_steps(mount: &str) -> Vec<Step> {
     steps.extend(
         [
             "peek c1.txt 8192 2",
+            // no write in between: these go on from the remembered place, forward and back
+            "peek c1.txt 12288 2",
+            "peek c1.txt 4096 2",
             "cp c2.txt c1.txt",
             "peek c1.txt 12288 2",
             "truncate c1.txt 4096",
@@ -190,10 +193,14 @@ pub fn exfat_cursor_steps(mount: &str) -> Vec<Step> {
 }
 
 pub fn exfat_cursor_checks(r: &mut R, o: &Outs) {
-    // the ten steps at the end, after the mount, two writes and six pokes
+    // the twelve steps at the end, after the mount, two writes and six pokes
     let read = |step: usize, line: &str| o[9 + step].contains(line);
     r.check("exFAT: a read in the middle of a fragmented file", read(0, "00002000  53 32 "));
-    r.check("exFAT: a read after the file was replaced gets the new one", read(2, "00003000  54 33 "));
-    r.check("exFAT: a read after the file was cut and grown gets the new data", read(7, "00003000  55 33 "));
-    r.check("exFAT: a read after the file was removed finds none", !read(9, "00003000  "));
+    r.check(
+        "exFAT: further reads of a fragmented file, forward and back",
+        read(1, "00003000  53 33 ") && read(2, "00001000  53 31 "),
+    );
+    r.check("exFAT: a read after the file was replaced gets the new one", read(4, "00003000  54 33 "));
+    r.check("exFAT: a read after the file was cut and grown gets the new data", read(9, "00003000  55 33 "));
+    r.check("exFAT: a read after the file was removed finds none", read(11, "error") && !read(11, "00003000  "));
 }

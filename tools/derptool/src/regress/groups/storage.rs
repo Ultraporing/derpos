@@ -88,6 +88,7 @@ pub const FS_AHCI: Group = Group {
         "exFAT: range I/O (peek, poke, truncate) matches the model",
         "exFAT: structure after range I/O",
         "exFAT: a read in the middle of a fragmented file",
+        "exFAT: further reads of a fragmented file, forward and back",
         "exFAT: a read after the file was replaced gets the new one",
         "exFAT: a read after the file was cut and grown gets the new data",
         "exFAT: a read after the file was removed finds none",
