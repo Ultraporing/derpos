@@ -5,7 +5,7 @@ use super::*;
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
     eprintln!(
-        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--gpu virtio-vga|virtio-gpu-pci] [--pointer usb-mouse|usb-tablet] [--port P] step..."
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--nic2 M] [--before CMD] [--gpu virtio-vga|virtio-gpu-pci] [--pointer usb-mouse|usb-tablet] [--port P] step..."
     );
     2
 }
@@ -52,6 +52,8 @@ pub fn run(args: &[String]) -> i32 {
                 "cpu" => cfg.cpu = Some(value),
                 "sound" => cfg.sound = Some(value.into()),
                 "nic" => cfg.nic = value,
+                "nic2" => cfg.nic2 = Some(value),
+                "before" => cfg.before.push(value),
                 "gpu" => cfg.gpu = Some(value),
                 "pointer" => cfg.pointer = Some(value),
                 "gdb" => match value.parse() {

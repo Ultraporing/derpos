@@ -68,6 +68,8 @@ impl Net {
         if !success {
             self.ip = old;
         }
+        // a link that comes up later is asked again
+        self.retry = !success && !self.nic.link_up();
         success
     }
 
@@ -82,6 +84,8 @@ impl Net {
 
     /// The MAC address for `ip` on the local network, asking if needed.
     pub(super) fn resolve(&mut self, ip: Ip) -> Option<Mac> {
+        // every connection and request starts here
+        self.reselect();
         let hop = if (0..4).all(|i| ip[i] & self.mask[i] == self.ip[i] & self.mask[i]) { ip } else { self.gateway };
         for _ in 0..3 {
             if let Some(entry) = self.arp.iter().find(|e| e.0 == hop) {

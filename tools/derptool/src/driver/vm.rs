@@ -137,6 +137,17 @@ impl Vm {
         } else {
             a.extend(["-net".into(), "none".into()]);
         }
+        if let Some(nic) = &cfg.nic2 {
+            let mut device = format!("{nic},netdev=n1");
+            if nic.starts_with("usb-") {
+                a.extend(["-device".into(), "qemu-xhci,id=usbnet2".into()]);
+                device += ",bus=usbnet2.0";
+            }
+            a.extend(["-netdev".into(), "user,id=n1".into(), "-device".into(), device]);
+        }
+        if !cfg.before.is_empty() {
+            a.push("-S".into()); // paused until those commands are in
+        }
         if let Some(pointer) = &cfg.pointer {
             a.extend(["-device".into(), "qemu-xhci,id=pointers".into()]);
             // several devices are separated by `;`; one that names its own bus (a hub's port) keeps it
@@ -194,7 +205,17 @@ impl Vm {
         let mon = if serial.is_ok() { connect(port + 1) } else { Err(String::new()) };
         match (serial, mon) {
             (Ok(serial), Ok(mon)) => {
-                Ok(Vm { child: Some(child), serial, mon, log: Vec::new(), work, shots, pointer: None })
+                let mut vm = Vm { child: Some(child), serial, mon, log: Vec::new(), work, shots, pointer: None };
+                if !cfg.before.is_empty() {
+                    for command in &cfg.before {
+                        let reply = vm.monitor_output(command, 0.5);
+                        if reply.contains("rror") || reply.contains("not found") {
+                            return Err(format!("monitor: {command}: {}", reply.trim()));
+                        }
+                    }
+                    vm.monitor("cont", 0.2);
+                }
+                Ok(vm)
             }
             _ => {
                 let _ = child.kill();

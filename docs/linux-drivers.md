@@ -77,7 +77,15 @@ Limits so far:
   module parameters and power management do nothing.
 - `WARN_ON` is reported with its source line and the driver goes on; `BUG_ON` stops the system, as it would in
   Linux's own panic.
-- One network device.
+- One network device for the Linux drivers: with two cards that both have one, only the first registered is run, also
+  when only the second has a cable.
+
+With other cards in the PC (DerpOS's own PCI drivers, USB CDC ECM) the first with a link is used, in this order: the
+Linux driver's card, DerpOS's PCI drivers, USB; without any link the first. DerpOS's own drivers leave alone what a
+Linux driver has enabled. The choice is made again when the network is used (`net`, `ping`, a connection, a request),
+never while a connection is open, so a link that comes up late is found; after the cable is plugged in, a Linux
+driver may need a second use before it reports the link. A card that had no link when DHCP gave up is asked again.
+`derptool drive --nic2 <model> --before "set_link n0 off"` sets up such machines in QEMU.
 
 A driver that imports something missing is refused with the name of the symbol.
 
