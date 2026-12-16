@@ -201,6 +201,7 @@ temporary file (`snapshot=on`).
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions (`lsblk`: id, size, type and name of every volume; the boot partition and the system volume DSystem are marked) |
 | `alias`, `alias <volume> <name>`, `alias -d <name>` | names of your choice for volumes, shown instead of the label and accepted by every command that takes a volume; kept in `derpos.conf` by `settings save` under the GPT GUID or file system serial (see [docs/volumes.md](docs/volumes.md)) |
+| `cpuinfo` | the processor, its instruction set extensions, the vector state saved for programs and what DerpOS uses |
 | `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu or standard VGA the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |

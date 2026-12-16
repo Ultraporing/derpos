@@ -83,6 +83,7 @@ pub const GROUPS: &[Group] = &[
     desktop::GUI_RENAME,
     desktop::GUI_SETTINGS,
     devices::DISPLAY_VIRTIO,
+    devices::CPU_MODELS,
     desktop::GUI_START,
     desktop::GUI_EXPLORER,
     desktop::GUI_LOCKED,
