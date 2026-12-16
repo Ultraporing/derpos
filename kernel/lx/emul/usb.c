@@ -469,6 +469,7 @@ static void finish(struct endpoint *ep, struct lxurb *u, int status)
 
 	list_del_init(&u->queue);
 	urb->status = status;
+	usb_unanchor_urb(urb);
 	if (urb->complete)
 		urb->complete(urb);
 	usb_free_urb(urb);
@@ -488,6 +489,7 @@ int usb_unlink_urb(struct urb *urb)
 		urb->status = -ECONNRESET;
 		list_del_init(&u->queue);
 		ep->active = NULL;
+		usb_unanchor_urb(urb);
 		if (urb->complete)
 			urb->complete(urb);
 		usb_free_urb(urb);
