@@ -14,6 +14,7 @@ mod hotplug;
 mod hub;
 mod lx;
 mod start;
+mod streams;
 mod transfer;
 
 pub use descriptors::{interfaces, interfaces_with_alt};
@@ -34,6 +35,7 @@ const ADDRESS_DEVICE: u32 = 11;
 const CONFIGURE_ENDPOINT: u32 = 12;
 const EVALUATE_CONTEXT: u32 = 13;
 const RESET_ENDPOINT: u32 = 14;
+const STOP_ENDPOINT: u32 = 15;
 const SET_DEQUEUE: u32 = 16;
 const TRANSFER_EVENT: u32 = 32;
 const COMMAND_EVENT: u32 = 33;
@@ -160,6 +162,8 @@ struct Endpoint {
     busy: bool,
     submitted: bool,
     code: u8,
+    /// A bulk endpoint with streams has no ring of its own but one per stream.
+    streams: Option<streams::Streams>,
 }
 
 pub struct Device {
@@ -193,18 +197,26 @@ pub struct Device {
 }
 
 /// An interface (alternate setting 0) with its endpoint descriptors.
+#[derive(Clone)]
 pub struct Interface {
     pub number: u8,
     pub class: [u8; 3],
     pub endpoints: Vec<EndpointInfo>,
 }
 
+#[derive(Clone)]
 pub struct EndpointInfo {
-    address: u8,
-    attributes: u8,
-    packet: u16,
+    pub address: u8,
+    pub attributes: u8,
+    pub packet: u16,
     interval: u8,
     burst: u8,
+    /// SuperSpeed bulk: the device takes 2^max_streams streams (0: none).
+    pub max_streams: u8,
+    /// UAS pipe usage: 1 command, 2 status, 3 data in, 4 data out (0: not said).
+    pub pipe: u8,
+    /// Set by a driver before `configure`: a stream context array of 2^use_streams entries (0: no streams).
+    pub use_streams: u8,
 }
 
 struct EventRing {
@@ -222,6 +234,7 @@ pub struct Controller {
     context_size: usize,
     max_slots: u32,
     ports: usize,
+    max_psa: u8, // log2 of the largest stream context array, 0 without streams
     port_major: [u8; 256],
     dcbaa: Dma,
     command_ring: Ring,

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Faster (#67): USB disks that offer UAS (USB Attached SCSI) are driven with up to 8 commands in flight, with bulk streams on SuperSpeed and without on high speed; others stay on Bulk-Only. In QEMU with hardware virtualization, 5 Gbit/s: 1 MiB sequential reads rose from 222 to 1150 MB/s, 4 KiB random reads from 13 to 26 MB/s (16 at once: 14 to 83 MB/s), writing a file from 13 to 23 MB/s; at 480 Mbit/s 1 MiB reads rose from 223 to 318 MB/s. Not yet tried on a real device.
 - Fixed: what exFAT, ext4, XFS and NTFS remember about the file read last is forgotten after any write, also one through another mount of the volume (the read-only drive of `dos -a` could read another file's blocks).
 - Faster (#67): exFAT remembers the file read last and the place in its cluster chain, so a fragmented file read in pieces is not walked from the start for every piece. Any write to a disk forgets it. On a 32 MiB file in 8192 pieces, 4 KiB reads rose from 44 to 1030 MB/s and 64 KiB reads from 444 to 1070 MB/s (QEMU with hardware virtualization).
 - Fixed: on a case-insensitive HFS+ volume a symbolic link typed in another case is followed. btrfs and HFS+ no longer read every entry's inode or link target for it.

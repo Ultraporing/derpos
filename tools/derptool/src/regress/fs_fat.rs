@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn fat_basic_steps(disk: usize) -> Vec<Step> {
+pub(super) fn fat_basic_steps(disk: usize) -> Vec<Step> {
     let p = format!("d{disk}p1");
     steps![
         format!("mount {p} -w"),
@@ -22,7 +22,7 @@ fn fat_basic_steps(disk: usize) -> Vec<Step> {
 }
 
 /// FAT32 write and re-read, then (after the boot) the structure of the image and the interrupts.
-fn fat_basic_checks(r: &mut R, kind: &str, o: &Outs, disk: &Path) {
+pub(super) fn fat_basic_checks(r: &mut R, kind: &str, o: &Outs, disk: &Path) {
     r.check(
         &format!("{kind}: FAT32 write and re-read"),
         o[8].contains("written by DerpOS")

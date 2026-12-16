@@ -196,7 +196,7 @@ fn linux_changed() {
 
 /// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors.
 pub fn selftest() -> bool {
-    hid::selftest() && xhci::hub_selftest()
+    hid::selftest() && xhci::hub_selftest() && storage::selftest()
 }
 
 pub fn has_mouse() -> bool {

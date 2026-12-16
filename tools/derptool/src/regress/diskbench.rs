@@ -29,7 +29,7 @@ pub fn g_disk_bench(r: &mut R) {
     );
 }
 
-/// bench-controllers: `bench disk` on an NVMe, an AHCI and a USB disk, one boot each (so the disk is d0); the numbers
+/// bench-controllers: `bench disk` on an NVMe, an AHCI, a USB (Bulk-Only) and a UAS disk, one boot each (so the disk is d0); the numbers
 /// are reported, not checked (QEMU speeds vary too much from machine to machine).
 pub fn g_bench_controllers(r: &mut R) {
     let (mut all, mut same) = (true, true);
@@ -38,7 +38,7 @@ pub fn g_bench_controllers(r: &mut R) {
     let data: Vec<u8> = (0..32u32 << 20).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
     let _ = std::fs::write(&big, &data);
     let hash = super::sha::sha_hex(&data);
-    for kind in ["nvme", "ahci", "usb"] {
+    for kind in ["nvme", "ahci", "usb", "uas", "uas-hs"] {
         let disk = r.work.join(format!("{kind}.img"));
         let _ = std::fs::remove_file(&disk);
         r.tool_ok("mkdisk", &[s_(&disk), format!("BIG.BIN={}", big.display())]);

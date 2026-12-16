@@ -180,6 +180,10 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         context_size: if hcc1 & 4 != 0 { 64 } else { 32 },
         max_slots,
         ports,
+        max_psa: match hcc1 >> 12 & 15 {
+            0 => 0,
+            n => n as u8 + 1,
+        },
         port_major,
         dcbaa,
         command_ring,

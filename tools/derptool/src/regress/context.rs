@@ -360,6 +360,16 @@ impl R {
             "nvme" => {
                 sv!["-drive", format!("format=raw,file={d},if=none,id=d1"), "-device", "nvme,drive=d1,serial=derp1"]
             }
+            "uas" | "uas-hs" => sv![
+                "-device",
+                super::uas::uas_controller(kind),
+                "-drive",
+                format!("format=raw,file={d},if=none,id=d1"),
+                "-device",
+                "usb-uas,id=uas,bus=x.0",
+                "-device",
+                "scsi-hd,bus=uas.0,scsi-id=0,lun=0,drive=d1"
+            ],
             _ => sv![
                 "-device",
                 "qemu-xhci,id=x",
