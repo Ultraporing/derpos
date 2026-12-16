@@ -16,6 +16,7 @@ mod streamtone;
 mod volume;
 #[cfg(feature = "linux-drivers")]
 pub use drivers::drivers;
+mod cpuinfo;
 mod kbd;
 mod locale;
 mod location;
@@ -26,6 +27,7 @@ mod textui;
 mod top;
 mod tz;
 mod virt;
+pub use cpuinfo::cpuinfo;
 pub use display::display;
 pub use pager::show as page_text;
 pub use virt::virt;

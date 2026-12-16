@@ -189,6 +189,20 @@ pub const NET_VIRTIO: Group = Group {
     run: g_net_virtio,
 };
 
+pub const CPU_MODELS: Group = Group {
+    name: "cpu-models",
+    needs: 0,
+    heavy: false,
+    weight: 30,
+    checks: &[
+        "cpu core2duo: cpuinfo names what is saved and used",
+        "cpu core2duo: the self tests pass",
+        "cpu max: cpuinfo names what is saved and used",
+        "cpu max: the self tests pass",
+    ],
+    run: g_cpu_models,
+};
+
 pub const DISPLAY_VIRTIO: Group = Group {
     name: "display-virtio",
     needs: 0,

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Added (#94): `cpuinfo` shows the processor, its instruction set extensions (Intel and AMD), the vector state saved for programs and what DerpOS itself uses. The tests now run on an old processor without XSAVE and a new one.
 - Added (#93): the standard VGA card of QEMU (also `bochs-display`) changes the resolution at once, without a restart: `display mode 1920x1080` or Settings > Display. It keeps the firmware's mode until another is asked for.
 - Added (#179): Linux drivers for the SMSC/Microchip USB adapters `smsc95xx` (LAN95xx) and `lan78xx` (LAN78xx), and the AX88172A variant of `asix` can find its PHY by name now. The layer got IRQ domains and PHYs by name for them, checked against a made-up PHY; the drivers load, but no adapter of these has run them (QEMU has none).
 - Fixed (#179): USB adapters run by Linux drivers can be plugged in and pulled out while the system runs; before, the layer looked once at boot, never told a driver that its device was gone, and a new device could get no driver. A removed network device frees its place. Tested in QEMU with `usb-net` and Linux's `cdc_ether` (ten cycles); the vendor drivers are untested as before.

@@ -5,6 +5,7 @@ gui       graphical desktop (Ctrl+Alt+Q returns)
 clear     clear the screen
 echo ..   print text
 mem       memory usage
+cpuinfo   the processor, its instruction set extensions and what is saved and used
 memtest   test the kernel heap
 cpus      running CPU cores
 memmap    the firmware's memory map
@@ -37,7 +38,7 @@ poke      poke <file> <offset> <text>: write text inside a file
 truncate  truncate <file> <length>: cut or extend a file
 poweroff-acpi  power off through ACPI, bypassing UEFI
 lspci     PCI devices
-display   screen driver and size; display modes, display mode <W>x<H> (virtio-gpu: at once)
+display   screen driver and size; display modes, display mode <W>x<H> (virtio-gpu, standard VGA: at once)
 lsusb     USB devices
 input     the input layer: focus, queues, dropped events, hooks
 chvt <1-6>  switch to another text console (also Alt+F1..F6; Shift+PgUp scrolls back); tty lists them, who shows logins
