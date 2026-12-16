@@ -74,7 +74,18 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     }
     tar(&["-xf".as_ref(), xfer.as_ref(), "-C".as_ref(), out.as_ref()])?;
     println!("modules are in {}", out.display());
-    fs::remove_file(&xfer).map_err(|e| e.to_string())
+    fs::remove_file(&xfer).map_err(|e| e.to_string())?;
+    check_emul(&out)
+}
+
+/// The emulation layer may only import from DerpOS itself (`dk_*`): with any other symbol open it does not load,
+/// and then no Linux driver does. The build itself only warns about this.
+fn check_emul(out: &Path) -> Result<(), String> {
+    let Ok(list) = fs::read_to_string(out.join("emul.undefined")) else {
+        return Ok(()); // this kind of build does not copy emul.ko
+    };
+    let open: Vec<&str> = list.split_whitespace().filter(|s| !s.starts_with("dk_")).collect();
+    if open.is_empty() { Ok(()) } else { Err(format!("emul.ko lacks: {}", open.join(" "))) }
 }
 
 /// `derptool lxbuild`; with `ids` (vendor:device, hex) the drivers for these PCI devices into `.scratch/lxbuild/extra`.
