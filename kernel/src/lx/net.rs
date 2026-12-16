@@ -34,8 +34,9 @@ fn entry() -> Result<Entry, &'static str> {
     }
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
-    // the drivers of the image, then those of the boot volume that the owner's key signed
-    let mut modules: Vec<(&str, &[u8])> = super::disk::BUILTIN.to_vec();
+    // the drivers of the image, then those of the boot volume that the owner's key signed; of both only those for
+    // hardware that is here (`disk`)
+    let mut modules: Vec<(&str, &[u8])> = super::disk::builtin();
     let from_disk = super::disk::verified();
     for (name, file) in &from_disk {
         crate::println!("drivers: {name} from the boot volume");
