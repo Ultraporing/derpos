@@ -22,17 +22,44 @@ unsigned long dk_pci_bar(unsigned int index, unsigned int bar, // size in bytes,
 unsigned int dk_pci_read(unsigned int index, unsigned int offset); // 32 bits of configuration space
 void dk_pci_write(unsigned int index, unsigned int offset, unsigned int value);
 int dk_pci_msi(unsigned int index);                            // 0: the device sends MSI, DerpOS wakes the poller
-void dk_net_receive(const void *frame, unsigned long length);
+#define DK_NET_DEVICES 8 // network devices that can be run, each known by its place in the list
+void dk_net_frame(int place, const void *frame, unsigned long length);
 
 // The other direction: what DerpOS calls.
 void lx_run(void);                          // interrupts, due work and received packets
-int lx_net_start(unsigned char *mac);       // brings the first network device up; 0 or an error
-int lx_net_send(const void *frame, unsigned long length); // 1 if the driver took it
-int lx_net_link(void);
+int lx_net_count(void);                     // places used so far
+unsigned int lx_net_serial(int place);      // which device holds the place (a new one, a new number); 0: none
+int lx_net_open(int place, unsigned char *mac); // brings that network device up; 0 or an error
+int lx_net_xmit(int place, const void *frame, unsigned long length); // 1 if the driver took it
+int lx_net_carrier(int place);
 
 // Between the files of the emulation layer.
 void lx_netdev_poll(void);
+struct sk_buff;
+void lx_net_deliver(const struct sk_buff *skb); // a received frame, on its way to DerpOS
 void lx_timers_run(void);
+void lx_bh_run(void); // bottom half work, also while something waits
+void lx_phy_run(void);
+struct phylink;
+struct phy_device;
+void lx_phylink_change(struct phylink *link, struct phy_device *phy); // the PHY's link changed
+void lx_phylink_run(void);                                            // fixed links that were just started
+void lx_tasklets_run(void);
 extern unsigned long vmemmap_base;
 _Bool lx_pages_init(void);
 void lx_buffer_free(void *address); // a packet's memory
+
+// USB: devices are numbered in the order DerpOS lists them (index), the same number for the life of the device.
+// Transfers: a buffer must not cross a 64 KiB boundary (the layer bounces everything through its own buffers).
+int dk_usb_info(int index, unsigned char *descriptor, unsigned char *config, int capacity, int *speed);
+                                                                // config length, or -1 if no such device
+int dk_usb_present(int index);                                  // is it still the device dk_usb_info described?
+int dk_usb_control(int index, unsigned long long setup, void *buffer);  // the 8 byte setup packet as a number; bytes moved, or -errno
+int lx_usb_control(int index, unsigned char type, unsigned char request, unsigned short value, unsigned short at,
+		   void *buffer, unsigned short length);
+int dk_usb_set_config(int index, const unsigned char *config, int length);  // makes this configuration the active one
+int dk_usb_select(int index, int interface, int alt);           // SET_INTERFACE and the endpoints of that setting
+int dk_usb_submit(int index, unsigned int endpoint, void *buffer, unsigned int length); // one transfer; 0 or -errno
+int dk_usb_poll(int index, unsigned int endpoint);              // -115 while going, bytes when done, or -errno
+void lx_usb_run(void);
+void lx_usb_scan(void);

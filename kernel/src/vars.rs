@@ -30,6 +30,11 @@ pub fn variable_get(name: &str) -> Option<String> {
 
 /// Sets a variable (silently ignored when 128 are in use).
 pub fn variable_set(name: &str, value: &str) {
+    // a variable has a limited size, however a script builds it (the table has a limit of entries as well)
+    let value = cut(value, 4096);
+    if name.len() > 128 {
+        return;
+    }
     let mut all = VARIABLES.lock();
     let variables = mine(&mut all);
     if let Some(entry) = variables.iter_mut().find(|(n, _)| n == name) {
@@ -37,6 +42,15 @@ pub fn variable_set(name: &str, value: &str) {
     } else if variables.len() < 128 {
         variables.push((String::from(name), String::from(value)));
     }
+}
+
+/// At most `max` bytes of the text, cut at a character boundary.
+fn cut(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 /// The names of the variables that are set (for Tab completion).

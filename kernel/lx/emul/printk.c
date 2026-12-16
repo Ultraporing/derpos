@@ -270,3 +270,32 @@ void netdev_printk(const char *level, const struct net_device *dev, const char *
 	say(dev->name, text, args);
 	va_end(args);
 }
+SAYS(netdev_notice, struct net_device, of->name)
+
+SAYS(netdev_emerg, struct net_device, of->name)
+SAYS(netdev_alert, struct net_device, of->name)
+SAYS(netdev_crit, struct net_device, of->name)
+
+int vsnprintf(char *to, size_t room, const char *text, va_list args)
+{
+	struct line line;
+	size_t copied;
+
+	line.length = 0;
+	format(&line, text, args);
+	if (room) {
+		copied = line.length < room - 1 ? line.length : room - 1;
+		memcpy(to, line.text, copied);
+		to[copied] = 0;
+	}
+	return line.length;
+}
+
+void _dev_printk(const char *level, const struct device *dev, const char *text, ...)
+{
+	va_list args;
+
+	va_start(args, text);
+	say(dev_driver_string(dev), text, args);
+	va_end(args);
+}

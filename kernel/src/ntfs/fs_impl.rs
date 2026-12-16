@@ -2,7 +2,29 @@
 
 use super::*;
 
+impl Ntfs {
+    /// The content of the file at `path`, if it is one that can be read.
+    fn data_of(&self, path: &str) -> Result<Attr> {
+        let (number, record) = self.lookup(path)?;
+        if le(&record, 0x16, 2)? & REC_IS_DIR != 0 {
+            return Err("is a directory");
+        }
+        self.check_special(number, &record)?;
+        let data = self.attr(number, AT_DATA, "")?.ok_or("file has no data stream")?;
+        if data.flags & COMPRESSED_OR_ENCRYPTED != 0
+            || (!data.resident && data.compression_unit != 0 && data.flags & SPARSE_FLAG == 0)
+        {
+            return Err(COMPRESSED);
+        }
+        Ok(data)
+    }
+}
+
 impl FileSystem for Ntfs {
+    fn links(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &'static str {
         "NTFS"
     }
@@ -31,6 +53,7 @@ impl FileSystem for Ntfs {
     }
 
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        self.last = None;
         const ONLY: &str = "NTFS: only an existing file can be overwritten";
         if !self.writable {
             return Err("read-only filesystem");
@@ -78,6 +101,7 @@ impl FileSystem for Ntfs {
     }
 
     fn mkdir(&mut self, path: &str) -> Result<()> {
+        self.last = None;
         if !self.writable {
             return Err("read-only filesystem");
         }
@@ -89,6 +113,7 @@ impl FileSystem for Ntfs {
     }
 
     fn remove(&mut self, path: &str) -> Result<()> {
+        self.last = None;
         self.delete(path)
     }
 
@@ -111,44 +136,30 @@ impl FileSystem for Ntfs {
     }
 
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
-        let (number, record) = self.lookup(path)?;
-        if le(&record, 0x16, 2)? & REC_IS_DIR != 0 {
-            return Err("is a directory");
-        }
-        self.check_special(number, &record)?;
-        let data = self.attr(number, AT_DATA, "")?.ok_or("file has no data stream")?;
-        if data.flags & COMPRESSED_OR_ENCRYPTED != 0
-            || (!data.resident && data.compression_unit != 0 && data.flags & SPARSE_FLAG == 0)
-        {
-            return Err(COMPRESSED);
-        }
+        // a file read in pieces is looked up once, not once per piece
+        let writes = self.volume.writes();
+        let (path, data, writes) = match self.last.take() {
+            Some(last) if last.0 == path && last.2 == writes => last,
+            _ => (String::from(path), self.data_of(path)?, writes),
+        };
         let n = (out.len() as u64).min(data.size.saturating_sub(offset)) as usize;
-        if n > 0 {
-            self.read_attr(&data, offset, &mut out[..n])?;
-        }
-        Ok(n)
+        let read = if n > 0 { self.read_attr(&data, offset, &mut out[..n]) } else { Ok(()) };
+        self.last = Some((path, data, writes));
+        read.map(|()| n)
     }
 
     fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        self.last = None;
         self.modify(path, offset, data, None)
     }
 
     fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.last = None;
         self.modify(path, 0, &[], Some(len))
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
-        let (number, record) = self.lookup(path)?;
-        if le(&record, 0x16, 2)? & REC_IS_DIR != 0 {
-            return Err("is a directory");
-        }
-        self.check_special(number, &record)?;
-        let data = self.attr(number, AT_DATA, "")?.ok_or("file has no data stream")?;
-        if data.flags & COMPRESSED_OR_ENCRYPTED != 0
-            || (!data.resident && data.compression_unit != 0 && data.flags & SPARSE_FLAG == 0)
-        {
-            return Err(COMPRESSED);
-        }
+        let data = self.data_of(path)?;
         if data.size > max_file() {
             return Err("file too large");
         }

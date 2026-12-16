@@ -96,8 +96,11 @@ impl Ntfs {
             }
             let folded = |s: &str| s.chars().flat_map(char::to_uppercase).collect::<String>();
             let wanted = folded(part);
-            reference =
-                self.entries(reference & REF_MASK)?.into_iter().find(|e| folded(&e.0) == wanted).ok_or("not found")?.1;
+            // an exact match wins: a folder can hold `A` and `a` (case sensitive directories), and the first one in
+            // the index is not necessarily the one asked for
+            let entries = self.entries(reference & REF_MASK)?;
+            let exact = entries.iter().find(|e| e.0 == part);
+            reference = exact.or_else(|| entries.iter().find(|e| folded(&e.0) == wanted)).ok_or("not found")?.1;
             walk.enter(reference & REF_MASK)?;
             record = self.entry_record(reference)?;
         }

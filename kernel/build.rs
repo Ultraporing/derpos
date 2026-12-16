@@ -6,7 +6,44 @@
 
 use std::path::PathBuf;
 
-const DRIVERS: [&str; 4] = ["e1000", "e1000e", "igb", "igc"];
+const DRIVERS: &[&str] = &[
+    "e1000",
+    "e1000e",
+    "igb",
+    "igc",
+    "r8169",
+    "e100",
+    "ne2k-pci",
+    "pcnet32",
+    "atlantic",
+    "atl1",
+    "atl2",
+    "atl1e",
+    "atl1c",
+    "alx",
+    "tg3",
+    "tulip",
+    "skge",
+    "sky2",
+    "jme",
+    "forcedeth",
+    "sis900",
+    "via-rhine",
+    "via-velocity",
+    "vmxnet3",
+    // USB adapters with a protocol of their own (those of the CDC ECM class are DerpOS's)
+    "asix",
+    "ax88179_178a",
+    "aqc111",
+    "smsc75xx",
+    "smsc95xx",
+    "lan78xx",
+    "dm9601",
+    "sr9700",
+    "sr9800",
+    "mcs7830",
+    "rndis_host",
+];
 
 /// A DLL of DerpOS's own (`source` is a crate without dependencies), which the loader serves to Windows programs.
 fn user_dll(source: &str, name: &str, entry: &str) {
@@ -22,10 +59,30 @@ fn user_dll(source: &str, name: &str, entry: &str) {
     assert!(built, "cannot build {name}.dll (needs: rustup target add x86_64-pc-windows-msvc)");
 }
 
+/// The earliest time this kernel can be running: `SOURCE_DATE_EPOCH`, else the time of the checked out commit,
+/// else 2024-01-01 (a source archive without git). The same sources give the same value.
+fn build_time() {
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    if std::path::Path::new("../.git/logs/HEAD").exists() {
+        println!("cargo:rerun-if-changed=../.git/logs/HEAD");
+    }
+    let from_git = || {
+        let out = std::process::Command::new("git").args(["log", "-1", "--format=%ct"]).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let seconds = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .or_else(from_git)
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(1_704_153_600);
+    println!("cargo:rustc-env=DERP_BUILD_UNIX={seconds}");
+}
+
 fn main() {
+    build_time();
     user_dll("user-shlwapi", "shlwapi", "link-arg=/ENTRY:DllMain");
     user_dll("user-winbase", "derpbase", "link-arg=/NOENTRY");
-    for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
+    for name in ["DERP_LX_MODULES", "DERP_LX_BUILTIN", "DERP_LX_USB", "DERP_DRIVER_KEY", "DERP_DRIVER_MIN_SERIAL"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     if std::env::var_os("CARGO_FEATURE_LINUX_DRIVERS").is_none() {
@@ -33,17 +90,18 @@ fn main() {
     }
     let from = std::env::var("DERP_LX_MODULES").unwrap_or_else(|_| String::from("../.scratch/lxbuild/out"));
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    for name in ["emul.ko", "probe.ko", "e1000.ko", "e1000e.ko", "igb.ko", "igc.ko"] {
+    let builtin = std::env::var("DERP_LX_BUILTIN").unwrap_or_else(|_| DRIVERS.join(","));
+    let mut wanted: Vec<String> = vec![String::from("emul.ko"), String::from("probe.ko")];
+    wanted.extend(builtin.split(',').filter(|n| !n.is_empty()).map(|n| format!("{n}.ko")));
+    for name in &wanted {
         let module = PathBuf::from(&from).join(name);
         println!("cargo:rerun-if-changed={}", module.display());
         let copied = std::fs::copy(&module, out.join(name));
         assert!(copied.is_ok(), "{} is missing: run `derptool lxbuild` (or lx/build.sh)", module.display());
     }
-    let builtin = std::env::var("DERP_LX_BUILTIN").unwrap_or_else(|_| DRIVERS.join(","));
-    let mut list = String::from("pub static BUILTIN: &[&[u8]] = &[\n");
+    let mut list = String::from("pub static BUILTIN: &[(&str, &[u8])] = &[\n");
     for name in builtin.split(',').filter(|n| !n.is_empty()) {
-        assert!(DRIVERS.contains(&name), "DERP_LX_BUILTIN: unknown driver {name}");
-        list += &format!("    include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.ko\")),\n");
+        list += &format!("    (\"{name}.ko\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.ko\"))),\n");
     }
     list += "];\n";
     let key = std::env::var("DERP_DRIVER_KEY").unwrap_or_else(|_| String::from("lx/driver-key.bin"));

@@ -23,7 +23,8 @@ pub fn g_net(r: &mut R) {
         "net",
         "ping 10.0.2.2",
         format!("http 10.0.2.2:{web_port} /index.html"),
-        format!("http 10.0.2.2:{web_port} /big.txt")
+        format!("http 10.0.2.2:{web_port} /big.txt"),
+        format!("http 10.0.2.2:{web_port} /slow")
     ]);
     let two = p.add(steps!["dhcp", format!("twoconn 10.0.2.2:{web_port} /big.txt")]);
     let fetch = p.add(steps![
@@ -69,6 +70,7 @@ pub fn g_net(r: &mut R) {
         if !digits.is_empty() && rest[digits.len()..].starts_with(" bytes in all") { digits.parse().ok() } else { None }
     });
     r.check("large answer over TCP", size.map(|s| s >= 60000).unwrap_or(false));
+    r.check("a server that trickles is given up", o[4].contains("the server is too slow"));
 
     let ot2 = all.seg(two);
     let two_ok = match ot2[1].split("two connections:").nth(1) {
@@ -155,6 +157,20 @@ pub fn g_net_cards(r: &mut R) {
             r.check(&format!("{model}: received frames raise its MSI message"), named_count(&o[4], model) > 0);
         }
     }
+    // a USB network adapter (CDC ECM in its second configuration; RNDIS comes first): found by the xHCI driver,
+    // polled, DHCP, ping and 60 KB over TCP
+    let o = r.boot(
+        sv!["-device", "qemu-xhci,id=usbnet", "-netdev", "user,id=n0", "-device", "usb-net,netdev=n0,bus=usbnet.0"],
+        steps!["ntp auto off", "net", "ping 10.0.2.2", format!("http 10.0.2.2:{web_port} /big.txt")],
+    );
+    r.check(
+        "usb-net: found as a USB Ethernet adapter, address by DHCP",
+        o[1].contains("USB Ethernet") && o[1].contains("link up") && o[1].contains("10.0.2.15"),
+    );
+    r.check(
+        "usb-net: ping and a 60 KB page over TCP",
+        o[2].contains("4 of 4 answered") && o[3].contains("bytes in all"),
+    );
 }
 
 /// https: a local OpenSSL TLS 1.3 server with its own CA, which the kernel is told to trust.
@@ -236,9 +252,11 @@ fn tls_setup(r: &R) -> Option<Tls> {
         "-out",
         "leaf.pem",
     ]);
-    let _ = fs::write(tls.join("index.html"), "hello over TLS\r\n");
+    // `-HTTP` sends the files as whole answers: with a length, the client can tell a complete page from a cut one
+    let page = |body: &str| format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    let _ = fs::write(tls.join("index.html"), page("hello over TLS\r\n"));
     let answer = r#"{"country_code":"FR","region":null,"city":null,"timezone":"Asia/Tokyo"}"#;
-    let _ = fs::write(tls.join("loc.json"), answer);
+    let _ = fs::write(tls.join("loc.json"), page(answer));
     let tport = free_port();
     let srv = Command::new("openssl")
         .args([
@@ -252,7 +270,7 @@ fn tls_setup(r: &R) -> Option<Tls> {
             "-tls1_3",
             "-ciphersuites",
             "TLS_CHACHA20_POLY1305_SHA256",
-            "-WWW",
+            "-HTTP",
             "-quiet",
         ])
         .current_dir(&tls)

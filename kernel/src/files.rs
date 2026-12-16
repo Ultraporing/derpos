@@ -58,6 +58,7 @@ pub struct Files {
     names: Option<(u32, Vec<names::Ident>)>, // the names of `volumes` and the volumes_generation() they belong to
     mounted_boot: bool,                      // the mounted volume is the one the system started from
     force: bool,                             // the shell's -f for this one command: boot files may be changed
+    program: bool,                           // the requests being served come from a program (guard.rs)
     held: Vec<held::Held>,                   // mounted volumes besides the current one (held.rs)
     run_as: Option<String>,                  // the user the requests being served are for (installs.rs)
 }
@@ -93,6 +94,7 @@ impl Files {
             names: None,
             mounted_boot: false,
             force: false,
+            program: false,
             held: Vec::new(),
             run_as: None,
         };
@@ -201,10 +203,14 @@ impl Files {
 
     /// Reads an absolute path, following symbolic links.
     fn read_abs(&mut self, path: &str) -> Result<Vec<u8>> {
+        self.keep_private(path)?;
         let first = self.fs()?.read_file(path);
         match first {
             Err(e) => match self.resolve(path)? {
-                resolved if resolved != path => self.fs()?.read_file(&resolved),
+                resolved if resolved != path => {
+                    self.keep_private(&resolved)?;
+                    self.fs()?.read_file(&resolved)
+                }
                 _ => Err(e),
             },
             ok => ok,
@@ -227,8 +233,20 @@ impl Files {
     /// Reads up to `out.len()` bytes at `offset` (symbolic links followed); how many were read.
     pub fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         let path = self.absolute(path);
-        let path = self.resolve(&path)?;
-        self.fs()?.read_at(&path, offset, out)
+        self.keep_private(&path)?;
+        // Links are followed only after a failed read, as in `read_abs`: no driver follows one by itself, and
+        // following first would list every folder of the path for every piece of the file.
+        let first = self.fs()?.read_at(&path, offset, out);
+        match first {
+            Err(e) => match self.resolve(&path)? {
+                resolved if resolved != path => {
+                    self.keep_private(&resolved)?;
+                    self.fs()?.read_at(&resolved, offset, out)
+                }
+                _ => Err(e),
+            },
+            ok => ok,
+        }
     }
 
     /// Writes at `offset`, growing the file if needed.
@@ -236,6 +254,7 @@ impl Files {
         let path = self.absolute(path);
         self.guard(&path, false)?;
         let path = self.resolve(&path)?;
+        self.keep_private(&path)?;
         self.fs()?.write_at(&path, offset, data)
     }
 
@@ -244,35 +263,8 @@ impl Files {
         let path = self.absolute(path);
         self.guard(&path, false)?;
         let path = self.resolve(&path)?;
+        self.keep_private(&path)?;
         self.fs()?.set_len(&path, len)
-    }
-
-    /// Follows symbolic links in an absolute path; the path itself if there are none
-    /// (or the part that cannot be looked up: the caller's error stands).
-    fn resolve(&mut self, path: &str) -> Result<String> {
-        let mut path = String::from(path);
-        'again: for _ in 0..16 {
-            let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
-            let mut prefix = String::new();
-            for (i, part) in parts.iter().enumerate() {
-                let entries = match self.fs()?.list(if prefix.is_empty() { "/" } else { &prefix }) {
-                    Ok(entries) => entries,
-                    Err(_) => return Ok(path),
-                };
-                match entries.into_iter().find(|e| e.name == *part) {
-                    Some(DirEntry { kind: Kind::Symlink(target), .. }) if !target.is_empty() => {
-                        let base = if target.starts_with('/') { target } else { format!("{prefix}/{target}") };
-                        path = self.absolute(&format!("{base}/{}", parts[i + 1..].join("/")));
-                        continue 'again;
-                    }
-                    Some(_) => {}
-                    None => return Ok(path),
-                }
-                prefix = format!("{prefix}/{part}");
-            }
-            return Ok(path);
-        }
-        Err("too many levels of symbolic links")
     }
 
     /// Creates or replaces a file.

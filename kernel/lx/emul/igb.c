@@ -67,6 +67,9 @@ void hrtimer_start_range_ns(struct hrtimer *timer, ktime_t time, u64 range, cons
 
 void __iomem *pci_iomap(struct pci_dev *dev, int bar, unsigned long max)
 {
+	// a port BAR: the cookie is the port number, which ioread and iowrite tell from memory by its size
+	if (bar >= 0 && bar <= 5 && dev->resource[bar].flags & IORESOURCE_IO && dev->resource[bar].start < 0x10000)
+		return (void __iomem *)(unsigned long)dev->resource[bar].start;
 	return pci_ioremap_bar(dev, bar);
 }
 

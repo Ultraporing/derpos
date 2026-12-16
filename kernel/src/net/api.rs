@@ -1,90 +1,16 @@
-//! Public network entry points: init, status, ping and DNS.
+//! Public network entry points: status, ping and DNS.
 
 use super::*;
-
-pub fn init() {
-    // a Linux driver goes first: it takes the card DerpOS's own driver would take
-    #[cfg(feature = "linux-drivers")]
-    if let Some(card) = crate::lx::net::start() {
-        use_card(Nic::Linux(card));
-        return;
-    }
-    let mut cards = Vec::new();
-    pci::for_each(|f| {
-        // Intel 82540EM, 82545EM, 82574L (e1000e) and 82576 (igb), Realtek RTL8139, and virtio network cards
-        let id = f.read(0);
-        if matches!(id, 0x100E_8086 | 0x100F_8086 | 0x10D3_8086 | 0x10C9_8086)
-            || super::rtl8139::Rtl8139::matches(id)
-            || crate::virtio::Net::matches(f)
-        {
-            cards.push(f);
-        }
-    });
-    for f in cards {
-        let nic = if crate::virtio::Net::matches(f) {
-            crate::virtio::Net::start(f).map(Nic::Virtio)
-        } else if super::rtl8139::Rtl8139::matches(f.read(0)) {
-            // BAR 1 is the memory one (BAR 0 holds the same registers as I/O ports)
-            let base = (f.read(0x14) & !0xF) as usize;
-            if f.read(0x14) & 1 != 0 || base == 0 {
-                continue;
-            }
-            f.write(4, f.read(4) & 0xFFFF | 6);
-            super::rtl8139::Rtl8139::start(base).map(Nic::Realtek)
-        } else {
-            let base = (f.read(0x10) & !0xF) as usize;
-            if base == 0 {
-                continue;
-            }
-            f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
-            let model = match f.read(0) {
-                0x10D3_8086 => "e1000e",
-                0x10C9_8086 => "igb",
-                _ => "e1000",
-            };
-            E1000::start(base, model).map(|nic| {
-                nic.interrupt(f);
-                Nic::Intel(nic)
-            })
-        };
-        match nic {
-            Some(nic) => {
-                use_card(nic);
-                return;
-            }
-            None => println!("net: the network card could not be started"),
-        }
-    }
-}
-
-fn use_card(nic: Nic) {
-    *NET.lock() = Some(Net {
-        nic,
-        ip: [10, 0, 2, 15],
-        mask: [255, 255, 255, 0],
-        gateway: [10, 0, 2, 2],
-        arp: Vec::new(),
-        replies: Vec::new(),
-        next_id: 1,
-        dns: [10, 0, 2, 3],
-        dhcp: false,
-        udp: Vec::new(),
-        conns: Vec::new(),
-        next_socket: 1,
-    });
-    if let Some(net) = NET.lock().as_mut() {
-        net.dhcp();
-    }
-}
 
 /// Is there a network card?
 pub fn present() -> bool {
     NET.lock().is_some()
 }
 
-/// Is there a network card with a link?
+/// Is there a network card with a link? Only looks: the Settings pages ask too, so no switching (and no DHCP) here;
+/// the request that follows does it.
 pub fn link_up() -> bool {
-    NET.lock().as_mut().is_some_and(|net| net.nic.link_up())
+    NET.lock().as_mut().is_some_and(Net::any_link)
 }
 
 pub fn ip_text(ip: Ip) -> String {
@@ -106,6 +32,7 @@ pub fn parse_ip(text: &str) -> Option<Ip> {
 pub fn status() -> Option<String> {
     let mut net = NET.lock();
     let net = net.as_mut()?;
+    net.reselect();
     let m = net.nic.mac();
     Some(alloc::format!(
         "{} {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, link {}, address {} ({}), gateway {}, DNS {}",
@@ -158,7 +85,7 @@ pub fn ping(destination: Ip, sequence: u16) -> Result<u64, &'static str> {
 
 /// Asks the DHCP server again.
 pub fn renew() -> bool {
-    NET.lock().as_mut().is_some_and(|net| net.dhcp())
+    NET.lock().as_mut().is_some_and(|net| net.reselect() || net.dhcp())
 }
 
 /// An address for a name: a dotted number as it is, or an A record from the DNS server.
@@ -177,6 +104,7 @@ pub fn resolve(name: &str) -> Result<Ip, &'static str> {
     let (server, mac) = {
         let mut guard = NET.lock();
         let net = guard.as_mut().ok_or("no network card")?;
+        net.reselect(); // before the server's address is taken
         let server = net.dns;
         (server, net.resolve(server).ok_or("no answer from the network (DNS server not reachable)")?)
     };

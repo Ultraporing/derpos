@@ -52,6 +52,8 @@ interpreter, hardcoding 5 works on QEMU. Old fallback ports 0x604 (value 0x2000)
 | UHCI | `-device piix3-usb-uhci` / ich9-usb-uhci1..6 (q35 companions) | INTx level only; port I/O BAR4 |
 | e1000 (82540EM) | `-nic model=e1000` / `-device e1000,netdev=n0` | INTx level only (no MSI) |
 | e1000e (82574L) | `-device e1000e,netdev=n0` | MSI-X (5 vectors) and MSI and INTx. DerpOS drives it with legacy descriptors and plain MSI (`pci::msi_interrupt`, no IVAR setup); regress group `net-cards`. |
+| usb-net (CDC ECM) | `-device qemu-xhci,id=usbnet -netdev user,id=n0 -device usb-net,netdev=n0,bus=usbnet.0` (`derptool drive --net --nic usb-net`) | QEMU's adapter lists RNDIS first and CDC ECM in the second configuration: DerpOS switches to it. Data interface alternate setting 1, one bulk transfer per frame, a frame that is a multiple of the packet size gets one more byte, MAC address from the string descriptor, polled. The link counts as up while the device is there, so an adapter without a cable looks linked. Regress group `net-cards`. |
+| igc (I225-V/LM/IT, I226) | none (QEMU has no model) | DerpOS: same queue registers as igb, advanced receive and transmit descriptors, no forced speed, the internal PHY negotiates by itself after the NVM was loaded. Untested on real hardware (#78). |
 | igb (82576) | `-device igb,netdev=n0` | MSI-X and MSI. DerpOS: queue 0 at 0xC000/0xE000, RXDCTL/TXDCTL enable, advanced receive descriptors (QEMU writes them even with SRRCTL type 0), PHY autoneg restart via MDIC for link up, plain MSI; regress group `net-cards`. |
 | rtl8139 | `-device rtl8139` | INTx level only. DerpOS: memory BAR, 8 KiB WRAP receive ring, polled; regress group `net-cards`. |
 | virtio-vga / virtio-gpu | `-device virtio-gpu-pci` | MSI-X |

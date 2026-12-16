@@ -151,17 +151,33 @@ extern "sysv64" fn dk_pci_read(index: u32, offset: u32) -> u32 {
     function(index).map_or(!0, |f| f.read(offset))
 }
 
+/// The PCI functions a driver wrote the command register of (every driver does to enable its device).
+static CLAIMED: Lock<Vec<(u32, u32, u32)>> = Lock::new(Vec::new());
+
+/// Did a Linux driver enable this device? Then no driver of DerpOS may touch it.
+pub fn claimed(f: pci::Function) -> bool {
+    CLAIMED.lock().contains(&f.location())
+}
+
 extern "sysv64" fn dk_pci_write(index: u32, offset: u32, value: u32) {
     if let Some(f) = function(index) {
         f.write(offset, value);
+        if offset == 4 && !claimed(f) {
+            CLAIMED.lock().push(f.location());
+        }
     }
 }
 
-/// Frames the driver received, until the network stack takes them.
-pub static RECEIVED: Lock<VecDeque<Vec<u8>>> = Lock::new(VecDeque::new());
+/// The network devices the layer can run (`DK_NET_DEVICES` in lx/derp.h).
+pub const NET_DEVICES: usize = 8;
 
-extern "sysv64" fn dk_net_receive(frame: *const u8, length: usize) {
-    let mut queue = RECEIVED.lock();
+/// Frames a device received, until the network stack takes them. One queue each: a card that waits must not
+/// fill the one of the card in use.
+pub static RECEIVED: Lock<[VecDeque<Vec<u8>>; NET_DEVICES]> = Lock::new([const { VecDeque::new() }; NET_DEVICES]);
+
+extern "sysv64" fn dk_net_frame(device: u32, frame: *const u8, length: usize) {
+    let mut queues = RECEIVED.lock();
+    let Some(queue) = queues.get_mut(device as usize) else { return };
     if length <= 1514 && queue.len() < 256 {
         // SAFETY: the driver's packet
         queue.push_back(unsafe { core::slice::from_raw_parts(frame, length) }.to_vec());
@@ -177,10 +193,10 @@ pub fn address(name: &str) -> Option<u64> {
         "dk_delay_us" => dk_delay_us as *const () as u64,
         "dk_pci_read" => dk_pci_read as *const () as u64,
         "dk_pci_write" => dk_pci_write as *const () as u64,
-        "dk_net_receive" => dk_net_receive as *const () as u64,
+        "dk_net_frame" => dk_net_frame as *const () as u64,
         "dk_pci_get" => dk_pci_get as *const () as u64,
         "dk_pci_bar" => dk_pci_bar as *const () as u64,
         "dk_pci_msi" => dk_pci_msi as *const () as u64,
-        _ => return None,
+        _ => return super::usbdk::address(name),
     })
 }

@@ -38,6 +38,7 @@ impl FileSystem for Xfs {
     /// Replaces the content of an existing file. The new content has to fit in the blocks the file has (no
     /// allocation yet): a file can be overwritten, and shortened or lengthened up to its last block.
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        self.last = None;
         if !self.writable {
             return Err("read-only filesystem");
         }
@@ -97,7 +98,37 @@ impl FileSystem for Xfs {
 
     /// Reads only the blocks of the extents that overlap the range; holes and unwritten extents read as zeros.
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
+        // a failed lookup keeps the old entry: a read through a link fails before it is followed
+        let writes = self.volume.writes();
+        if self.last.as_ref().is_none_or(|last| last.0 != path || last.2 != writes) {
+            let inode = self.lookup(path)?;
+            if inode.mode & TYPE_MASK != TYPE_FILE {
+                return self.read_inode(&inode, offset, out); // the error for it; only files are remembered
+            }
+            self.last = Some((String::from(path), inode, writes));
+        }
+        let Some((_, inode, _)) = &self.last else { return Err("not found") };
+        self.read_inode(inode, offset, out)
+    }
+
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         let inode = self.lookup(path)?;
+        match inode.mode & TYPE_MASK {
+            TYPE_FILE => {
+                if inode.size > MAX_FILE {
+                    return Err("file too big for DerpOS (64 MiB)");
+                }
+                self.content(&inode, MAX_FILE, u64::MAX)
+            }
+            TYPE_DIR => Err("is a directory"),
+            TYPE_LINK => Err("is a symbolic link (not followed yet)"),
+            _ => Err("not a regular file"),
+        }
+    }
+}
+
+impl Xfs {
+    fn read_inode(&self, inode: &Inode, offset: u64, out: &mut [u8]) -> Result<usize> {
         match inode.mode & TYPE_MASK {
             TYPE_FILE => {}
             TYPE_DIR => return Err("is a directory"),
@@ -119,7 +150,7 @@ impl FileSystem for Xfs {
         }
         out.fill(0);
         let end = offset + n as u64;
-        for e in self.extent_list(&inode)? {
+        for e in self.extent_list(inode)? {
             let (from, to) = (e.start * self.block_size, (e.start + e.count) * self.block_size);
             if e.unwritten || to <= offset || from >= end {
                 continue;
@@ -130,20 +161,5 @@ impl FileSystem for Xfs {
             self.read_raw(physical, &mut out[(s - offset) as usize..(t - offset) as usize])?;
         }
         Ok(n)
-    }
-
-    fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
-        let inode = self.lookup(path)?;
-        match inode.mode & TYPE_MASK {
-            TYPE_FILE => {
-                if inode.size > MAX_FILE {
-                    return Err("file too big for DerpOS (64 MiB)");
-                }
-                self.content(&inode, MAX_FILE, u64::MAX)
-            }
-            TYPE_DIR => Err("is a directory"),
-            TYPE_LINK => Err("is a symbolic link (not followed yet)"),
-            _ => Err("not a regular file"),
-        }
     }
 }

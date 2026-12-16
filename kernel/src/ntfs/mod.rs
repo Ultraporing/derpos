@@ -92,6 +92,7 @@ struct Ntfs {
     record_size: usize,
     mft: Vec<Run>,
     mft_records: u64,
+    last: Option<(String, Attr, u64)>, // path, data and `Volume::writes` of the file read last
 }
 
 /// A changed record or index block, ready to be written.
@@ -179,6 +180,7 @@ fn open(volume: &Volume, writable: bool) -> Result<Option<Ntfs>> {
         record_size: record_size as usize,
         mft: alloc::vec![Run { vcn: 0, len: first_len, lcn: mft_lcn }],
         mft_records: 1,
+        last: None,
     };
 
     // Record 0 lies at the start of the MFT. Its first $DATA piece maps the MFT

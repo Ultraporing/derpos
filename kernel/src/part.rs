@@ -5,6 +5,10 @@ use crate::sync::Mutex;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+/// Write counts of the volumes (`Volume::writes`). Volumes that share a slot only forget more often.
+static WRITES: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 
 /// A partition. All sector numbers are relative to its start.
 #[derive(Clone)]
@@ -22,6 +26,18 @@ pub struct Volume {
 }
 
 impl Volume {
+    fn write_count(&self) -> &'static AtomicU64 {
+        let mixed =
+            (self.disk as u64).wrapping_mul(31).wrapping_add(self.start.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40);
+        &WRITES[(mixed % WRITES.len() as u64) as usize]
+    }
+
+    /// How often this volume was written to. What a driver remembered about a file before a write may be stale:
+    /// another mount of the volume (also one without a claim, such as the drive of `dos -a`) may have written.
+    pub fn writes(&self) -> u64 {
+        self.write_count().load(Ordering::Acquire)
+    }
+
     /// The first sector on the disk (in 512-byte sectors).
     pub fn start(&self) -> u64 {
         self.start
@@ -89,6 +105,7 @@ impl Volume {
     }
     pub fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
         self.check(lba, buf.len())?;
+        self.write_count().fetch_add(1, Ordering::AcqRel); // before the write: a failed one may have changed things
         self.device.write(self.start + lba, buf)
     }
     /// The same partition seen through another device (an unlocked, decrypted view).
@@ -225,7 +242,13 @@ fn scan_gpt(
         }
         let kind = GPT_TYPES.iter().find(|t| t.0 == guid(e)).map_or("unknown", |t| t.1);
         let (first, last) = (le64(e, 32), le64(e, 40));
-        if last >= first && last < u64::MAX {
+        // entries of one GPT must not overlap: a second view of the same sectors could be written through twice
+        let overlaps = out.iter().any(|v| {
+            v.disk == disk
+                && v.start < last.saturating_add(1).saturating_mul(ratio)
+                && first.saturating_mul(ratio) < v.start + v.sectors
+        });
+        if last >= first && last < u64::MAX && !overlaps {
             let unique: [u8; 16] = e[16..32].try_into().unwrap_or([0; 16]);
             // 36 UTF-16 code units; checked (`files::names`) before it is shown anywhere
             let units = e[56..128].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0);

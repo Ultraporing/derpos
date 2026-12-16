@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The most one write of file data takes: also the size of the buffer a gap of zeros needs.
+pub(super) const RUN_BYTES: u64 = 1 << 20;
+
 impl Fat32 {
     pub(super) fn writable_check(&self) -> Result<()> {
         if self.writable { Ok(()) } else { Err("read-only (use: mount <volume> -w)") }
@@ -78,7 +81,11 @@ impl Fat32 {
             return self.put(lba, &data[from..from + l]);
         }
         let base = a % 512;
-        let mut buf = alloc::vec![0u8; (base + l).div_ceil(512) * 512];
+        // a run of zeros can be up to RUN_BYTES: an error, not a stop, when the memory is not there
+        let size = (base + l).div_ceil(512) * 512;
+        let mut buf = alloc::vec::Vec::new();
+        buf.try_reserve_exact(size).map_err(|_| "out of memory")?;
+        buf.resize(size, 0u8);
         if old {
             if base != 0 {
                 self.volume.read(lba, &mut buf[..512])?;
@@ -133,27 +140,9 @@ impl Fat32 {
         let mut first = if old_n == 0 { 0 } else { e.cluster };
         if new_n > old_n {
             let tail = if old_n > 0 { Some(self.walk(first, old_n - 1)?) } else { None };
-            let mut new_first = None;
-            let (mut previous, mut hint) = (tail, 2);
-            for _ in old_n..new_n {
-                match self.allocate_from(previous, hint).or_else(|_| self.allocate_from(previous, 2)) {
-                    Ok(c) => {
-                        new_first.get_or_insert(c);
-                        (previous, hint) = (Some(c), c + 1);
-                    }
-                    Err(err) => {
-                        if let Some(nf) = new_first {
-                            if let Some(t) = tail {
-                                let _ = self.fat_set(t, 0x0FFF_FFFF);
-                            }
-                            self.free_chain(nf);
-                        }
-                        return Err(err);
-                    }
-                }
-            }
+            let new = self.allocate_chain(tail, tail.map_or(2, |t| t + 1), (new_n - old_n) as usize)?;
             if old_n == 0 {
-                first = new_first.ok_or("disk full")?;
+                first = new[0];
             }
         }
         // Everything between the old end and the new data reads as zero.
@@ -161,16 +150,28 @@ impl Fat32 {
         if from < end {
             let (mut idx, mut pos) = (from / cb, from);
             let mut c = self.walk(first, idx)?;
+            let mut held = (u64::MAX, [0u8; 512]);
             loop {
-                let start = idx * cb;
-                let l = (end - pos).min(start + cb - pos);
-                self.write_seg(c, (pos - start) as usize, l as usize, pos, offset, data, idx < old_n)?;
+                // clusters that follow each other on the disk go out as one write
+                let (run, a, old) = (c, pos - idx * cb, idx < old_n);
+                let mut l = (end - pos).min(cb - a);
+                while pos + l < end {
+                    let next = self.link(&mut held, c)?;
+                    if !self.valid(next) {
+                        return Err("damaged cluster chain");
+                    }
+                    let adjacent = next == c + 1 && l < RUN_BYTES && (idx + 1 < old_n) == old;
+                    (c, idx) = (next, idx + 1);
+                    if !adjacent {
+                        break;
+                    }
+                    l += (end - pos - l).min(cb);
+                }
+                self.write_seg(run, a as usize, l as usize, pos, offset, data, old)?;
                 pos += l;
                 if pos >= end {
                     break;
                 }
-                idx += 1;
-                c = self.step(c)?;
             }
         }
         if first != e.cluster || new_size != size {

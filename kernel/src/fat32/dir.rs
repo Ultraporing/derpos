@@ -3,6 +3,9 @@
 use super::*;
 use crate::fs::Walk;
 
+/// The most entries a FAT directory holds (65536 of 32 bytes, 2 MiB).
+const MAX_ENTRIES: u32 = 65536;
+
 impl Fat32 {
     /// Sector and offset of directory entry `index`.
     pub(super) fn slot(&self, dir: u32, index: u32) -> Result<(u64, usize)> {
@@ -157,6 +160,10 @@ impl Fat32 {
     pub(super) fn free_run(&mut self, dir: u32, count: u32) -> Result<u32> {
         let (mut index, mut start, mut run) = (0, 0, 0);
         loop {
+            // a chain that runs in a circle has no end to grow: stop at the most a directory can hold
+            if index >= MAX_ENTRIES {
+                return Err("directory full");
+            }
             match self.dir_get(dir, index) {
                 Ok(raw) if raw[0] == 0 || raw[0] == 0xE5 => {
                     if run == 0 {
@@ -172,12 +179,10 @@ impl Fat32 {
                     run = 0;
                     index += 1;
                 }
-                Err(_) => {
-                    if index >= 65536 {
-                        return Err("directory full");
-                    }
-                    self.grow_directory(dir)?;
-                }
+                // only the end of the chain means more room is needed; a read error must not grow the directory
+                // (and with it the disk) over and over
+                Err("end of directory") => self.grow_directory(dir)?,
+                Err(e) => return Err(e),
             }
         }
     }
@@ -185,7 +190,7 @@ impl Fat32 {
     /// Is the short name `name` used in this directory?
     pub(super) fn short_exists(&self, dir: u32, name: &[u8; 11]) -> bool {
         let mut index = 0;
-        while let Ok(raw) = self.dir_get(dir, index) {
+        while let (true, Ok(raw)) = (index < MAX_ENTRIES, self.dir_get(dir, index)) {
             if raw[0] == 0 {
                 return false;
             }
@@ -225,22 +230,34 @@ impl Fat32 {
 
     /// Writes data into a new chain and returns its first cluster.
     pub(super) fn write_chain(&mut self, data: &[u8]) -> Result<u32> {
-        let (mut first, mut previous) = (0, None);
-        for chunk in data.chunks(self.spc as usize * 512) {
-            let result = self.allocate(previous).and_then(|c| {
-                if first == 0 {
-                    first = c;
-                }
-                previous = Some(c);
-                let mut padded = chunk.to_vec();
-                padded.resize(chunk.len().div_ceil(512) * 512, 0);
-                self.put(self.cluster_sector(c), &padded)
-            });
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let cb = self.spc as usize * 512;
+        let list = self.allocate_chain(None, 2, data.len().div_ceil(cb))?;
+        // clusters that follow each other on the disk go out as one write
+        let longest = (super::file::RUN_BYTES as usize / cb).max(1);
+        let mut at = 0;
+        while at < list.len() {
+            let mut n = 1;
+            while at + n < list.len() && n < longest && list[at + n] == list[at] + n as u32 {
+                n += 1;
+            }
+            let chunk = &data[at * cb..data.len().min((at + n) * cb)];
+            let lba = self.cluster_sector(list[at]);
+            let whole = chunk.len() / 512 * 512;
+            let mut result = if whole > 0 { self.put(lba, &chunk[..whole]) } else { Ok(()) };
+            if result.is_ok() && whole < chunk.len() {
+                let mut last = [0u8; 512];
+                last[..chunk.len() - whole].copy_from_slice(&chunk[whole..]);
+                result = self.put(lba + (whole / 512) as u64, &last);
+            }
             if let Err(e) = result {
-                self.free_chain(first);
+                self.free_chain(list[0]);
                 return Err(e);
             }
+            at += n;
         }
-        Ok(first)
+        Ok(list[0])
     }
 }

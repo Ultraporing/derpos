@@ -74,17 +74,21 @@ pub fn mount(volume: &Volume, _writable: bool) -> Result<Option<Box<dyn FileSyst
 impl Iso {
     fn read(&self, extent: u32, size: u32) -> Result<Vec<u8>> {
         let sectors = (size as usize).div_ceil(2048);
-        let mut data = alloc::vec![0u8; sectors * 2048];
         let start = extent as u64 * RATIO;
+        // before the buffer is made: a record can claim 4 GiB on a disc of a few MiB
         if start + sectors as u64 * RATIO > self.volume.sectors {
             return Err("file extends beyond the disc");
         }
+        let mut data = alloc::vec![0u8; sectors * 2048];
         self.volume.read(start, &mut data)?;
         data.truncate(size as usize);
         Ok(data)
     }
 
     fn entries(&self, extent: u32, size: u32) -> Result<Vec<Entry>> {
+        if size > MAX_DIR {
+            return Err("damaged ISO 9660 volume: directory too big");
+        }
         let raw = self.read(extent, size)?;
         let mut out = Vec::new();
         let mut at = 0;
@@ -138,6 +142,10 @@ impl Iso {
 }
 
 impl FileSystem for Iso {
+    fn links(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &'static str {
         if self.joliet { "ISO 9660 (Joliet)" } else { "ISO 9660" }
     }

@@ -83,16 +83,20 @@ fn forget(id: u32) {
     }
 }
 
-/// Sends data and waits until it is acknowledged.
 /// Most bytes in flight, whatever window the peer offers.
-const MAX_IN_FLIGHT: usize = 16 * 1024;
+pub(super) const MAX_IN_FLIGHT: usize = 16 * 1024;
 
 /// Sends `data` with as many segments in flight as the peer's window allows (at most `MAX_IN_FLIGHT`); after 500 ms
 /// without progress everything from the oldest unacknowledged byte is sent again (go back N), six times at most.
 pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
     let base = with_conn(socket, |net, at| net.conns[at].seq)?;
     let (mut sent, mut tries) = (0usize, 0);
+    // over all of it: a peer that acknowledges a byte now and then would otherwise hold the sender for hours
+    let overall = cpu::Deadline::after_ms(30_000 + data.len() as u64 / 4);
     loop {
+        if overall.expired() {
+            return Err("the server takes the data too slowly");
+        }
         let (acked, window, mss) = with_conn(socket, |net, at| {
             let c = &net.conns[at];
             ((c.una.wrapping_sub(base) as usize).min(sent), c.window as usize, c.mss)
@@ -143,7 +147,7 @@ pub fn tcp_send(socket: Socket, data: &[u8]) -> Result<(), &'static str> {
 }
 
 /// Received data: Ok(Some) with bytes, Ok(None) when the server has closed,
-/// Err after `ms` without anything.
+/// Err after a reset or after `ms` without anything.
 pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static str> {
     let end = cpu::Deadline::after_ms(ms);
     loop {
@@ -152,15 +156,17 @@ pub fn tcp_receive(socket: Socket, ms: u64) -> Result<Option<Vec<u8>>, &'static 
             net.poll();
             let c = net.conns.iter_mut().find(|c| c.id == socket.0)?;
             if !c.buffer.is_empty() {
-                Some(Some(core::mem::take(&mut c.buffer)))
-            } else if c.fin || c.state == 0 {
-                Some(None)
+                Some(Ok(Some(core::mem::take(&mut c.buffer))))
+            } else if c.fin {
+                Some(Ok(None))
+            } else if c.state == 0 {
+                Some(Err("the connection was reset"))
             } else {
                 None
             }
         })?;
         if let Some(result) = got {
-            return Ok(result);
+            return result;
         }
         if end.expired() {
             return Err("timed out");
@@ -175,6 +181,7 @@ pub fn tcp_close(socket: Socket) {
         if c.state == 2 {
             let target = c.seq.wrapping_add(1);
             net.tcp_segment(at, 0x11, &[], &[]); // FIN, ack
+            net.conns[at].seq = target; // the FIN used one number; its acknowledgement is waited for
             Some(target)
         } else {
             None

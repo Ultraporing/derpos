@@ -244,6 +244,10 @@ fn batch_at(words: &[String]) -> Option<usize> {
 }
 
 pub fn dos(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
+    files.for_program(|files| dos_session(args, files, runtime));
+}
+
+fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     let mut words = crate::pipe::words(args);
     // a batch file: its programs run one by one with the options given before it
     if let Some(at) = batch_at(&words) {

@@ -20,6 +20,7 @@ impl Hda {
             input: None,
             jacks: jack::Jacks::default(),
             description: String::new(),
+            silent: core::sync::atomic::AtomicU32::new(0),
         };
         let wait = |hda: &Hda, set: bool| {
             let end = cpu::Deadline::after_ms(100);

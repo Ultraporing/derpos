@@ -5,7 +5,7 @@ use super::*;
 fn usage(msg: &str) -> i32 {
     eprintln!("drive: {msg}");
     eprintln!(
-        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--gpu virtio-vga|virtio-gpu-pci] [--pointer usb-mouse|usb-tablet] [--port P] step..."
+        "usage: derptool drive --work <dir> [--shots D] [--efi F] [--disk F] [--smp N] [--mem MiB] [--cpu M] [--sound WAV] [--gdb PORT] [--nvme4k] [--net] [--boot-disk] [--nic M] [--nic2 M] [--before CMD] [--qemu ARG] [--gpu virtio-vga|virtio-gpu-pci] [--pointer usb-mouse|usb-tablet] [--port P] step..."
     );
     2
 }
@@ -52,6 +52,9 @@ pub fn run(args: &[String]) -> i32 {
                 "cpu" => cfg.cpu = Some(value),
                 "sound" => cfg.sound = Some(value.into()),
                 "nic" => cfg.nic = value,
+                "nic2" => cfg.nic2 = Some(value),
+                "before" => cfg.before.push(value),
+                "qemu" => cfg.qemu.push(value),
                 "gpu" => cfg.gpu = Some(value),
                 "pointer" => cfg.pointer = Some(value),
                 "gdb" => match value.parse() {
@@ -84,6 +87,8 @@ pub fn run(args: &[String]) -> i32 {
         failed = Some("no shell prompt".into());
     }
     eprintln!("drive: shell prompt after {:.1} s", started.elapsed().as_secs_f64());
+    // where the output of the last step that did something begins (`new:` looks only there)
+    let mut mark = 0;
     for step in &steps {
         if failed.is_some() {
             break;
@@ -93,6 +98,11 @@ pub fn run(args: &[String]) -> i32 {
             Some((k, v)) => (k, v),
             None => (step.as_str(), ""),
         };
+        // a step that only looks (expect, new, shot, screen) or waits keeps the mark
+        if !matches!(kind, "expect" | "new" | "wait" | "shot" | "screen") {
+            vm.drain();
+            mark = vm.log_len();
+        }
         match kind {
             "cmd" => {
                 if let Err(e) = vm.cmd(value) {
@@ -107,6 +117,12 @@ pub fn run(args: &[String]) -> i32 {
                 }
                 if !vm.log_contains(value) {
                     failed = Some(format!("missing output: {value}"));
+                }
+            }
+            // like `expect`, but earlier output does not count
+            "new" => {
+                if !vm.wait_from(mark, value.as_bytes(), 20.0) {
+                    failed = Some(format!("missing new output: {value}"));
                 }
             }
             "shot" => {
@@ -169,7 +185,13 @@ pub fn run(args: &[String]) -> i32 {
     vm.drain();
     vm.kill();
     let text = vm.log_text();
-    let start = text.find("DerpOS").unwrap_or(0);
+    // from the start of the line that holds the first "DerpOS", so a message before the banner is whole
+    let first = [text.find("DerpOS"), text.find("module needs")].into_iter().flatten().min();
+    let start = if std::env::var_os("DRIVE_FULL_LOG").is_some() {
+        0
+    } else {
+        first.map_or(0, |i| text[..i].rfind('\n').map_or(0, |n| n + 1))
+    };
     println!("{}", &text[start..]);
     if text.contains("kernel panic") || text.contains("CPU exception 14") {
         failed = failed.or(Some("the kernel crashed".into()));

@@ -76,7 +76,18 @@ static struct {
 	unsigned int irq;
 	irq_handler_t handler;
 	void *data;
+	bool off;
 } handlers[16];
+
+// a disabled interrupt is not asked until it is enabled again
+void lx_irq_enable(unsigned int irq, int on)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(handlers); i++)
+		if (handlers[i].handler && handlers[i].irq == irq)
+			handlers[i].off = !on;
+}
 
 int request_threaded_irq(unsigned int irq, irq_handler_t handler, irq_handler_t thread, unsigned long flags,
 			 const char *name, void *data)
@@ -88,6 +99,7 @@ int request_threaded_irq(unsigned int irq, irq_handler_t handler, irq_handler_t 
 			handlers[i].irq = irq;
 			handlers[i].handler = handler;
 			handlers[i].data = data;
+			handlers[i].off = false;
 			return 0;
 		}
 	return -EBUSY;
@@ -110,9 +122,10 @@ void synchronize_irq(unsigned int irq)
 static struct {
 	struct work_struct *work;
 	unsigned long due;
+	bool bh; // runs in softirq context in Linux
 } queue[32];
 
-static bool enqueue(struct work_struct *work, unsigned long delay)
+static bool enqueue(struct work_struct *work, unsigned long delay, bool bh)
 {
 	int i, empty = -1;
 
@@ -129,6 +142,7 @@ static bool enqueue(struct work_struct *work, unsigned long delay)
 	tick();
 	queue[empty].work = work;
 	queue[empty].due = jiffies + delay;
+	queue[empty].bh = bh;
 	return true;
 }
 
@@ -146,12 +160,12 @@ static bool dequeue(struct work_struct *work)
 
 bool queue_work_on(int cpu, struct workqueue_struct *wq, struct work_struct *work)
 {
-	return enqueue(work, 0);
+	return enqueue(work, 0, wq == system_bh_wq);
 }
 
 bool queue_delayed_work_on(int cpu, struct workqueue_struct *wq, struct delayed_work *work, unsigned long delay)
 {
-	return enqueue(&work->work, delay);
+	return enqueue(&work->work, delay, false);
 }
 
 bool cancel_work_sync(struct work_struct *work)
@@ -169,16 +183,40 @@ void delayed_work_timer_fn(struct timer_list *timer)
 {
 }
 
+// What Linux runs as a bottom half goes on while somebody waits: usbnet stops a device by waiting until its own has
+// freed the last buffers. Not from inside itself.
+void lx_bh_run(void)
+{
+	static bool running;
+	int i;
+
+	if (running)
+		return;
+	running = true;
+	for (i = 0; i < ARRAY_SIZE(queue); i++) {
+		struct work_struct *work = queue[i].work;
+
+		if (work && queue[i].bh) {
+			queue[i].work = NULL;
+			work->func(work);
+		}
+	}
+	running = false;
+}
+
 void lx_run(void)
 {
 	int i;
 
 	tick();
 	for (i = 0; i < ARRAY_SIZE(handlers); i++)
-		if (handlers[i].handler)
+		if (handlers[i].handler && !handlers[i].off)
 			handlers[i].handler(handlers[i].irq, handlers[i].data);
 	lx_timers_run();
+	lx_phy_run();
+	lx_tasklets_run();
 	lx_netdev_poll();
+	lx_usb_run();
 	for (i = 0; i < ARRAY_SIZE(queue); i++) {
 		struct work_struct *work = queue[i].work;
 

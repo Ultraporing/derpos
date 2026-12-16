@@ -199,14 +199,24 @@ Out of scope for now: physical attacks, side channels between processes on one C
   of a DerpFS volume that is not mounted; the duress wipe does it for DSystem. Other files are not erased unless
   scrubbed. The flash limit above applies.
 - **Secure Boot** is possible with a signed image (`docs/secureboot.md`).
+- **DerpOS's own files are closed to programs**: no program (also no DOS program) can read or change `derpos.users`
+  or `derpos.conf`, on any volume.
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
   damaged structures instead of trusting sizes, counts and offsets. Tools: `derptool fuzz` damages images at
   random and checks that mounting and walking never panics.
 - **TLS**: certificate chains are verified against built-in roots (`tls.rs`, `crypto/`); the crypto code has self
-  tests with known vectors (`crypto/selftest.rs`). RSA keys under 2048 bits are refused. An authority
+  tests with known vectors (`crypto/selftest.rs`). RSA keys under 2048 or over 8192 bits are refused. A stream that ends
+  without `close_notify` is reported as cut off, and a clock set back before the build does not revive certificates that
+  had run out by then (SNTP answers from before the build are refused, too). An authority
   restricted to certain names or uses is held to them (name constraints, extended key usage), and a critical extension
-  that is not understood refuses the certificate. Revocation and policies are not checked.
+  that is not understood refuses the certificate. Revocation and policies are not checked. The handshake messages are
+  taken only in the order of RFC 8446, none may cross a key change, and each is limited to 128 KiB.
+- **TCP**: a reset ends a connection only when it hits the expected sequence number exactly (RFC 5961); others in the
+  window are answered with the expected number. A segment whose acknowledgement does not fit what was sent is dropped
+  (RFC 5961).
+- **Slow or huge answers**: the TLS handshake, each wait for TLS data and each send have an overall time limit, a
+  download below 4 KiB a second is given up, and a web answer that does not fit in memory is an error.
 - **No third-party code**: the kernel has no external crates, so there is no supply chain below the compiler.
 
 ## Known gaps (worked on in this order)
@@ -428,10 +438,23 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   used, never the length it claims.
 - The device tree is bounded: at most 16 devices per controller, hubs at most five levels deep (the route string
   limit), at most 15 ports per hub, every wait has a timeout.
-- The mass storage driver only issues INQUIRY-free reads of the capacity and sector transfers; it asks for no mode
-  pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
+- The mass storage driver issues INQUIRY, the capacity and sector transfers; it asks for no mode pages, so nothing
+  of that class exists. A device is never given more memory than the transfer asked for, and a block read or write
+  that moved less than asked fails.
+- UAS: the four pipes must each be named once, with the right direction and the packet size of the speed. A status
+  unit counts only with a known kind, the tag of a command that is waiting (on a stream: that stream's number) and
+  enough bytes; the sense length it claims is cut to what arrived (`selftest`, after QEMU CVE-2021-3713: stream
+  numbers are checked). Data only moves through buffers that live as long as the disk; before a buffer is used
+  again the pipe is done or stopped (every stream of it that still had a transfer gets its dequeue pointer moved,
+  Linux CVE-2024-40927). A device that does not recover is disabled, which ends all its DMA.
 - A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
   or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
+- Linux drivers for USB network adapters (builds with the Linux drivers) run with all rights of the kernel and parse
+  what the adapter sends. The layer hands them only devices no DerpOS driver took, uses only whole descriptors within
+  the bytes really sent, and stops their transfers when the device is gone or its entry is reused. Any device can claim
+  the ID of such an adapter and so reach that driver's code; `rndis_host` matches by class, not by ID. It is shipped
+  although Linux itself counts RNDIS as trusting of the device: it is what phones offer for USB tethering, the way to
+  a network on a PC whose own chip has no driver.
 - The hub descriptor is checked before use: the bytes really sent, its length field, type 0x29/0x2A and at least one
   port (`selftest` feeds hostile ones). A slot whose memory cannot be allocated is disabled again (the slot the command
   gave, Linux CVE-2026-142988).
@@ -444,8 +467,9 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
 
 The DOS machine (`kernel/src/vm`, `docs/dos.md`) runs a hostile real mode program under AMD-V with nested paging: the guest
 sees only its own 1 MiB, every port, MSR, CPUID and SVM instruction leaves it, and the host never trusts what it hands
-over: addresses are checked against the guest's RAM, lengths are bounded, unknown calls end the guest, nothing is
-written to disks. The stub area the guest can overwrite only changes what its own interrupts do.
+over: addresses are checked against the guest's RAM, lengths are bounded, unknown calls end the guest. Its file calls go through the shell's volume like any program's: a volume mounted
+read-only stays untouched, one mounted with `-w` can be changed by the program (that is what the user asked for), and
+`derpos.users` and `derpos.conf` are closed to it. `logout` clears the screen, the scrollback and the command history. The stub area the guest can overwrite only changes what its own interrupts do.
 
 ## Lessons from the CVE records
 
@@ -469,7 +493,10 @@ of that topic. First reading (2026-12-09), and what follows for DerpOS:
   and CWE-400/770 (unbounded resources). TLS in DerpOS validates the chain against the roots it carries; no
   fallback to "accept" exists and none may be added. Every table fed by packets has a bound.
 - **Loaders**: CWE-427/426, an uncontrolled search path for libraries, leads by far. The Windows loader must look
-  for system DLLs only in the guest's system folders, not in the current folder or next to the program first.
+  for system DLLs only in the guest's system folders, not in the current folder or next to the program first. For
+  `msvcrt.dll` and `ucrtbase.dll` that is so: the installed Windows' copy wins over one beside the program (which is
+  used only when the installation has none). The other runtimes (`vcruntime140`, `msvcp140`) may be shipped with the
+  program, as Windows allows.
 - **Firmware**: CWE-20/787/121 in parsers and CWE-347 (signature checks that can be bypassed): the kernel reads
   `derpos.res` and the settings file as hostile input (exact forms, bounds) and nothing before `exit_boot_services`
   allocates from a heap.

@@ -12,6 +12,10 @@ const PACKAGES: &str = "e2fsprogs,clang,lld,llvm,make,flex,bison,bc,perl,xz,elfu
 
 /// Runs `script` of kernel/lx in the VM with `extra` arguments; the files it writes land in `.scratch/lxbuild/<folder>`.
 fn valid_id(id: &str) -> bool {
+    // `dir:<folder of the Linux source>` builds every driver of a folder
+    if let Some(folder) = id.strip_prefix("dir:") {
+        return !folder.is_empty() && folder.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_-".contains(&b));
+    }
     id.split_once(':').is_some_and(|(v, d)| {
         [v, d].iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_hexdigit()))
     })
@@ -38,12 +42,12 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     };
     let lx = root.join("kernel").join("lx");
     tar(&["-cf".as_ref(), xfer.as_ref(), "-C".as_ref(), lx.as_ref(), ".".as_ref()])?;
-    let resize = fs::OpenOptions::new().write(true).open(&xfer).and_then(|f| f.set_len(64 << 20));
+    let resize = fs::OpenOptions::new().write(true).open(&xfer).and_then(|f| f.set_len(128 << 20));
     resize.map_err(|e| e.to_string())?;
     // the transfer disk gets the modules only if the build succeeded
     let commands = format!(
         "modprobe ext4; mkdir -p /w; {}mount /dev/sda /w && rm -rf /w/in /w/out && mkdir /w/in && \
-         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/{script} /w /w/out {extra} >/w/log 2>&1; s=$?; tail -40 /w/log; [ $s = 0 ]; }} \
+         tar -x -C /w/in -f /dev/vda && {{ sh /w/in/{script} /w /w/out {extra} >/w/log 2>&1; s=$?; grep -E 'error:' /w/log | head -80; tail -40 /w/log; [ $s = 0 ]; }} \
          && tar -c -C /w/out -f /dev/vda .; r=$?; sync; umount /w; (exit $r)",
         if new { "mkfs.ext4 -q /dev/sda; " } else { "" }
     );
@@ -70,12 +74,25 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     }
     tar(&["-xf".as_ref(), xfer.as_ref(), "-C".as_ref(), out.as_ref()])?;
     println!("modules are in {}", out.display());
-    fs::remove_file(&xfer).map_err(|e| e.to_string())
+    fs::remove_file(&xfer).map_err(|e| e.to_string())?;
+    check_emul(&out)
+}
+
+/// The emulation layer may only import from DerpOS itself (`dk_*`): with any other symbol open it does not load,
+/// and then no Linux driver does. The build itself only warns about this.
+fn check_emul(out: &Path) -> Result<(), String> {
+    let Ok(list) = fs::read_to_string(out.join("emul.undefined")) else {
+        return Ok(()); // this kind of build does not copy emul.ko
+    };
+    let open: Vec<&str> = list.split_whitespace().filter(|s| !s.starts_with("dk_")).collect();
+    if open.is_empty() { Ok(()) } else { Err(format!("emul.ko lacks: {}", open.join(" "))) }
 }
 
 /// `derptool lxbuild`; with `ids` (vendor:device, hex) the drivers for these PCI devices into `.scratch/lxbuild/extra`.
 pub fn run(ids: &[String]) -> i32 {
-    let result = if ids.is_empty() {
+    let result = if ids == ["all"] {
+        build("buildall.sh", "", "all")
+    } else if ids.is_empty() {
         build("build.sh", "", "out")
     } else if ids.iter().all(|i| valid_id(i)) {
         build("buildid.sh", &ids.join(" "), "extra")

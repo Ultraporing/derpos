@@ -47,6 +47,18 @@ const NO_FAT_CHAIN: u8 = 0x02;
 const VOLUME_DIRTY: u16 = 0x02;
 const CLEAR_TO_ZERO: u16 = 0x08;
 
+/// The file `read_at` read last and how far its chain was followed. Reading a file in pieces goes on from there
+/// instead of looking it up again and walking the chain from its start.
+struct Last {
+    path: String,
+    stream: Stream,
+    /// Cluster number `index` of the file is `cluster`.
+    index: u64,
+    cluster: u32,
+    /// `Volume::writes` when this was looked up.
+    writes: u64,
+}
+
 /// A file or directory: what its stream extension entry says.
 #[derive(Clone, Copy)]
 struct Stream {
@@ -108,4 +120,5 @@ struct ExFat {
     system: Vec<u32>,
     free: u32,
     fat_cache: Option<(u64, [u8; 512])>,
+    last: Option<Last>,
 }

@@ -55,6 +55,8 @@ struct Ext4 {
     first_meta_bg: u32,
     sparse_super: bool,
     incompat: u32,
+    /// The file read last: a file read in pieces is looked up once. Cleared by every change.
+    last: Option<(String, Inode, u64)>, // with `Volume::writes` at the lookup
 }
 
 struct Inode {
@@ -216,8 +218,17 @@ impl FileSystem for Ext4 {
     }
 
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
-        let inode = self.lookup(path)?;
-        self.read_range(&inode, offset, out)
+        // a failed lookup keeps the old entry: a read through a link fails before it is followed
+        let writes = self.volume.writes();
+        if self.last.as_ref().is_none_or(|last| last.0 != path || last.2 != writes) {
+            let inode = self.lookup(path)?;
+            if inode.mode & TYPE_MASK != TYPE_FILE {
+                return self.read_range(&inode, offset, out); // the error for it; only files are remembered
+            }
+            self.last = Some((String::from(path), inode, writes));
+        }
+        let Some((_, inode, _)) = &self.last else { return Err("not found") };
+        self.read_range(inode, offset, out)
     }
 
     fn write_at(&mut self, _path: &str, _offset: u64, _data: &[u8]) -> Result<()> {
@@ -267,6 +278,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         first_meta_bg: rd32(&sb, 0x104),
         sparse_super: rd32(&sb, 0x64) & 1 != 0,
         incompat,
+        last: None,
     };
     if ext.blocks_per_group == 0
         || ext.inodes_per_group == 0

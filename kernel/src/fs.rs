@@ -90,6 +90,11 @@ pub trait FileSystem: Send {
         false
     }
 
+    /// Can a listing of this file system name symbolic links? Without them no path needs to be followed.
+    fn links(&self) -> bool {
+        true
+    }
+
     /// Reads up to `out.len()` bytes at `offset`; returns how many (0 at the end of the file).
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         let data = self.read_file(path)?;

@@ -28,7 +28,13 @@ Linux drops one of the lines.
 ## State
 
 These network drivers of Linux are built in, unchanged, and in a kernel with the feature they take the card before
-DerpOS's own driver does:
+DerpOS's own driver does.
+
+A built-in driver is loaded only if it serves a device in the machine, so code for hardware that is not there does not
+run. The kernel reads the `alias=` names in the module's `.modinfo` section and leaves out a module with `pci:` names
+of which none fits a PCI function; one line at the start says how many were left out. Device tree (`of:`) names, which
+`via-rhine` and `via-velocity` carry too, do not count: there is no device tree on these PCs. A module with any other
+name (USB) or with no `pci:` name is loaded as before.
 
 | Driver | Chips | Tested (QEMU only) |
 |---|---|---|
@@ -36,6 +42,25 @@ DerpOS's own driver does:
 | `e1000e` | PCI Express and many Intel onboard chips | DHCP, ping, 100 downloads |
 | `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
 | `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
+| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): link polled twice a second, the PHY negotiates by itself. No firmware files. |
+| `pcnet32` | AMD PCnet (also QEMU's `pcnet`) | DHCP, ping |
+| `e100` | Intel 8255x fast ethernet | DHCP, ping |
+| `ne2k-pci` (with the 8390 core of Linux) | NE2000 compatible | DHCP, ping |
+| `tulip` | DEC 21x4x and compatibles (I/O ports) | DHCP, ping |
+| `vmxnet3` | VMware virtual NIC (page pools) | DHCP, ping |
+| `tg3` | Broadcom BCM57xx gigabit | **not at all**: loads and registers, QEMU has no such card. No firmware files. |
+| `alx`, `atl1c`, `atl1e`, `atl1`, `atl2` | Atheros / Qualcomm Atheros, Killer | **not at all** (as above) |
+| `atlantic` | Aquantia / Marvell AQtion (2.5 to 10 Gbit/s) | **not at all** (as above) |
+| `sky2`, `skge` | Marvell Yukon | **not at all** (as above) |
+| `forcedeth` | NVIDIA nForce | **not at all** (as above) |
+| `via-rhine`, `via-velocity` | VIA | **not at all** (as above) |
+| `jme`, `sis900` | JMicron, SiS | **not at all** (as above) |
+| USB adapters: `asix`, `ax88179_178a`, `aqc111`, `smsc75xx`, `smsc95xx`, `lan78xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830`, `rndis_host` | see "USB network adapters" below | **not at all** (`rndis_host`: once in QEMU) |
+
+Built but not put into the image: `8139cp` (DHCP and ping in a test kernel; it would take the RTL8139 from DerpOS's
+own driver, which works). A driver that does not load or start is named on the console and left out; the others are
+not affected. A new one goes into `kernel/lx/config`, the list in `kernel/lx/build.sh` and `DRIVERS` in
+`kernel/build.rs`; `build.sh` fails if a driver asks for a function the emulation layer does not have.
 
 **The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
 `lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
@@ -52,10 +77,17 @@ Limits so far:
   module parameters and power management do nothing.
 - `WARN_ON` is reported with its source line and the driver goes on; `BUG_ON` stops the system, as it would in
   Linux's own panic.
-- One network device.
+- Up to 8 network devices of Linux drivers. All of them are opened, so that the one with a cable is found; frames of
+  the cards that wait are kept apart and dropped. The place of a removed device is taken again by the next one.
 
-A driver that imports something missing is refused with the name of the symbol. To add a driver, build it in
-`kernel/lx/build.sh` and add what `llvm-nm -u` lists to the emulation layer.
+With several cards in the PC (Linux drivers, DerpOS's own PCI drivers, USB CDC ECM) the first with a link is used, in
+this order: the Linux drivers' cards as they registered, DerpOS's PCI drivers, USB; without any link the first. DerpOS's own drivers leave alone what a
+Linux driver has enabled. The choice is made again when the network is used (`net`, `ping`, a connection, a request),
+never while a connection is open, so a link that comes up late is found; after the cable is plugged in, a Linux
+driver may need a second use before it reports the link. A card that had no link when DHCP gave up is asked again.
+`derptool drive --nic2 <model> --before "set_link n0 off"` sets up such machines in QEMU.
+
+A driver that imports something missing is refused with the name of the symbol.
 
 A loaded driver runs with all rights of the kernel. Only modules inside the signed kernel image, or in a set the
 owner's key signed (next section), are loaded.
@@ -68,16 +100,18 @@ driver the kernel (`lx/disk.rs`) loads a module only if the signature verifies a
 image, the serial is not below the kernel's minimum (raising `DERP_DRIVER_MIN_SERIAL` revokes older sets), the
 name is a plain `name.ko`, and size and hash of the file match. The manifest also carries the device names each
 module serves (`alias <module> <pattern>`, taken from the module's `MODULE_DEVICE_TABLE` by `derptool drivers
-sign`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`); a module is loaded only if a pattern fits a PCI function in
-the machine (`pci::Function::modalias`), so code for hardware that is not there does not run.
+sign`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*` or `usb:v0B95p1790d*...`); a module is loaded only if a pattern
+fits a PCI function in the machine or a USB device that no DerpOS driver has, so code for hardware that is not there
+does not run. USB devices are known only after the USB controllers are up: their modules are added at the second look
+for a network card, which happens if no card has a link by then (and only then).
 
 `drivers update <https://folder>` (Linux-driver build) fetches `manifest.txt`, `manifest.sig` and the modules that fit
 this machine from a folder on a web server and writes them to `/drivers/` of the boot volume; they are used at the
 next start. Nothing about the server is trusted: only `https://` is used, the manifest must verify against the key
 in the kernel with a serial above the installed one (no roll-back), and size and SHA-256 of every module must match.
 Modules are written first and the manifest last, so an interrupted update leaves a set that does not verify and
-loads nothing. Not yet done: running it by itself at start and on hot plug, and a server that the project hosts. USB device names
-(`usb:v...p...`) come with USB drivers. Without a key in the image nothing is loaded from disk.
+loads nothing. Not yet done: running it by itself at start and on hot plug, and a server that the project hosts.
+Without a key in the image nothing is loaded from disk.
 
     derptool drivers keygen <dir>                         # once; driver.key stays offline, driver-key.bin is public
     derptool drivers sign <driver.key> <modules> <out> N  # N: the serial, raised with every set
@@ -85,7 +119,7 @@ loads nothing. Not yet done: running it by itself at start and on hot plug, and 
     derptool bootstick <img> <BOOTX64.EFI> - - drivers=<out>   # a test stick with /DRIVERS
 
 CI builds a kernel with only e1000 inside and a key of that run, boots it with an e1000e card from a stick with the
-signed set (the network works), and with the serial changed after signing (nothing loaded, DerpOS's own e1000e driver takes the card).
+signed set (five of the modules: the test stick holds 14 files with short names; the network works), and with the serial changed after signing (nothing loaded, DerpOS's own e1000e driver takes the card).
 
 ## Planned: finding, fetching and updating drivers
 
@@ -95,8 +129,8 @@ unsigned ever runs, and in stages that each work alone:
 
 1. **Modules from disk** (done, see above): ET_REL modules from `/drivers/` of the boot volume, loaded only if
    their SHA-256 is in a manifest whose signature verifies against the key built into the kernel.
-2. **Matching** (PCI done): the manifest is the index, device name patterns per module; USB names and a look-up on
-   hot plug come with USB drivers.
+2. **Matching** (PCI and USB at start done; USB on hot plug takes the same path, untested): the manifest is the
+   index, device name patterns per module.
 3. **Fetching.** Modules are built from Linux 6.18 LTS by the CI (free runners) or by the owner, signed offline with
    the owner's key (the same way the EFI image is signed), and published as release files. The kernel's own HTTPS
    client fetches the signed manifest, compares versions with `drivers/`, downloads what is missing or newer into a
@@ -112,7 +146,7 @@ own address space) so that a hole in a driver is not a hole in the kernel.
 ## Licence
 
 The modules are built from Linux (GPL-2.0 only). DerpOS is GPL-2.0-or-later, so a kernel with embedded modules is
-distributed under GPL-2.0, together with the pinned Linux source; the normal build embeds none.
+distributed under GPL-2.0, together with the pinned Linux source. The nightly and release builds embed the network drivers (so there is always a network); a plain `cargo build` embeds none.
 
 ## How drivers reach a machine (plan)
 
@@ -124,9 +158,77 @@ distributed under GPL-2.0, together with the pinned Linux source; the normal bui
   driver and what its Kconfig entry needs (`kconfigdeps.awk`), builds the unchanged source and lists the functions
   the module imports that the emulation layer does not have yet. Result in `.scratch/lxbuild/extra`. Tried with
   `8086:10d3` (e1000e) and `8086:1533` (igb): both found and built, nothing missing; `10ec:8168` (Realtek r8169):
-  found and built, the layer lacks phylib and some device helpers, so it is refused at load time with the first
-  missing name until those exist. On the machine itself `drivers wanted` lists the IDs of the network cards.
+  found and built, and now complete (the PHY library is `emul/phy.c`); it was refused at load time with the first
+  missing name before. On the machine itself `drivers wanted` lists the IDs of the network cards.
 - **Before the first start.** The installer lists the PCI devices of the machine (`drivers wanted` shows the IDs) and
   prepares the set: modules from the offline set, and for a device without a binary module `derptool lxbuild
   <vendor:device>` finds the driver in the Linux source, builds it on the development side and signs it.
 - **Newest version.** With a network connection `drivers update <https-folder>` replaces the set by a newer signed one.
+
+## Coverage of the Linux sources (translation layer, #39)
+
+`derptool lxbuild all` builds every PCI, USB and virtio network driver of Linux 6.18.67 with `allmodconfig` and lists
+which functions each module imports that `emul.ko` does not provide (`.scratch/lxbuild/all/report.txt`). The layer
+grows in batches (`kernel/lx/emul/batch1.c` to `batch19.c`: register access, PCI helpers, waiting, tasklets, power
+management, clocks, PTP, MDIO bus, DMA pools, page pools, XDP/devlink stubs; the MII library and the 8390 core are
+compiled in from the Linux source). After batch 19, 122 of 173 modules have nothing missing and 8 more lack one to
+three functions (debug helpers that only the `allmodconfig` build asks for are not counted). Nothing missing means the
+every import resolves, not that the driver has been loaded or seen to work; the rest mostly wait for libraries of their own (stmmac,
+enetc), interrupt domains and server-card extras.
+Drivers are tested in QEMU where QEMU has the card (`derptool drive --nic <model>`; `DRIVE_PCAP=<file>` records the
+card's packets).
+
+## PHYs and phylink
+
+`emul/phy.c` stands in for the Linux PHY library: it scans the bus a driver registers, lets the PHY negotiate and
+polls its link twice a second (a Realtek PHY through its own status register, any other through the standard ones).
+`emul/phylink.c` stands in for `phylink` on top of it: it limits the PHY to the MAC's speeds, calls `mac_config`,
+`mac_link_up` and `mac_link_down` and switches the carrier. Not there: SFP cages, PCS (SerDes) links, in-band
+negotiation, pause frames, `phy_connect` by bus name. No card QEMU emulates uses `phylink`, so `lxmod` runs it
+against a simulated PHY.
+
+## USB network adapters (the Linux USB core on DerpOS's xHCI)
+
+`kernel/lx/emul/usb.c` (devices and drivers), `usb_desc.c` (descriptors) and `usb_urb.c` (transfers) are a small USB
+core for Linux drivers: DerpOS's devices become `struct usb_device` with interfaces and endpoints parsed from the
+descriptors, `usb_register_driver` matches the drivers' ID tables against every interface, and URBs are queued per
+endpoint and run one at a time through the xHCI driver (`kernel/src/usb/lx.rs`, `kernel/src/lx/usbdk.rs`);
+completions run from `lx_run`. `usbnet.c`, `cdc_ether.c` and `cdc_ncm.c` of Linux are compiled into the layer
+(`batch6.c`, `batch7.c`, `batch14.c`), so every driver that sits on `usbnet` can follow.
+
+**Who gets an adapter.** The layer only sees devices that no driver of DerpOS took (never a keyboard, mouse, stick or
+hub). Adapters of the CDC ECM class stay with DerpOS's own driver, also those that offer ECM only in a later
+configuration (most Realtek RTL815x). Everything else is for the Linux drivers:
+
+| Driver | Adapters | Tested |
+|---|---|---|
+| `asix` | ASIX AX88172/178/772 (very common 100 Mbit and 1 Gbit adapters) | **not at all** |
+| `ax88179_178a` | ASIX AX88179/178A and many USB 3 gigabit adapters built on them | **not at all** |
+| `aqc111` | Aquantia AQC111U (2.5 and 5 Gbit/s) | **not at all** |
+| `smsc75xx` | SMSC/Microchip LAN75xx gigabit | **not at all** |
+| `smsc95xx` | SMSC/Microchip LAN95xx 100 Mbit (older adapters, hubs with a network port, Raspberry Pi) | **not at all** |
+| `lan78xx` | Microchip LAN7800/7850/7801 gigabit | **not at all** |
+| `dm9601`, `sr9700`, `sr9800` | cheap Davicom and CoreChip 100 Mbit adapters | **not at all** |
+| `mcs7830` | MosChip 7830/7832 | **not at all** |
+| `rndis_host` | devices that only speak RNDIS (USB tethering of many Android phones) | DHCP and ping in QEMU with a test build, see below |
+| `cdc_ncm` (part of the layer) | adapters and phones of the CDC NCM class | **not at all** |
+
+QEMU emulates only `usb-net` (CDC ECM and RNDIS), so the vendor drivers have only been shown to load and register.
+`rndis_host` was run once against QEMU's `usb-net` with a build changed by hand to leave the adapter in its RNDIS
+configuration; no normal test covers it. Linux's own documentation warns that the RNDIS protocol trusts the device.
+
+**Hot plug.** An adapter may be plugged in or pulled out while the system runs. When it goes, its URBs end with
+`-ESHUTDOWN`, every driver's `disconnect` runs (a network device that is up is stopped first) and everything said to
+the old device fails from then on; a new one is probed, and signed driver sets are looked at as at boot (untested
+on hot plug). Tested in QEMU with `usb-net` and `cdc_ether` only, not with one of the drivers in the table above or on
+real hardware. A driver keeps pointers to its removed device, so the few kilobytes of its structures are not given back: each plug cycle
+costs that much memory until the restart.
+
+Not there: isochronous transfers, suspend. A build with `DERP_LX_USB=1` hands CDC ECM adapters to Linux's
+`cdc_ether` as well (for tests of the layer). The interrupt `smsc95xx` and `lan78xx` set up for their PHY is a number
+of the layer's own (`emul/irqdomain.c`): the PHY is polled like every other one. The `AX88172A` variant in `asix`
+finds its PHY by name (`emul/mdio.c`). Both are only run against a made-up PHY in the self-test.
+
+Left out: `r8152` and with it `r8153_ecm` (RTL815x adapters have a CDC ECM configuration, which DerpOS's own driver
+takes, so Linux's driver would get none of them); the old 10/100 chips `pegasus`, `rtl8150`, `ch9200` and the
+host-to-host cables (they build, but every driver in the image is code with all rights of the kernel).

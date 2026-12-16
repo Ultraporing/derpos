@@ -24,6 +24,7 @@ pub const COMMANDS: &[&str] = &[
     "clear",
     "cmp",
     "cp",
+    "cpuinfo",
     "cpus",
     "crash",
     "crc32",

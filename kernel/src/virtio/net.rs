@@ -97,22 +97,28 @@ impl Net {
     }
 
     pub fn receive(&mut self) -> Option<Vec<u8>> {
-        let (id, length) = self.receive.pop()?;
-        let slot = id % self.receive.size;
-        let frame = if length > HEADER {
-            let data = unsafe {
-                core::slice::from_raw_parts(
-                    self.receive.buffer(slot).add(HEADER),
-                    (length - HEADER).min(BUFFER - HEADER),
-                )
+        // a loop, not a call of itself: a card that hands back nothing but empty buffers must not grow the stack
+        for _ in 0..QUEUE {
+            let (id, length) = self.receive.pop()?;
+            let slot = id % self.receive.size;
+            let frame = if length > HEADER {
+                let data = unsafe {
+                    core::slice::from_raw_parts(
+                        self.receive.buffer(slot).add(HEADER),
+                        (length - HEADER).min(BUFFER - HEADER),
+                    )
+                };
+                Some(data.to_vec())
+            } else {
+                None
             };
-            Some(data.to_vec())
-        } else {
-            None
-        };
-        self.receive.descriptor(slot, BUFFER, true, None);
-        self.receive.push(slot);
-        self.receive.notify();
-        frame.or_else(|| self.receive())
+            self.receive.descriptor(slot, BUFFER, true, None);
+            self.receive.push(slot);
+            self.receive.notify();
+            if frame.is_some() {
+                return frame;
+            }
+        }
+        None
     }
 }

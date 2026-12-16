@@ -103,6 +103,10 @@ impl Controller {
         let _ = self.command(0, DISABLE_SLOT << 10 | (slot as u32) << 24);
         self.dcbaa.write32(slot as usize * 8, 0);
         self.dcbaa.write32(slot as usize * 8 + 4, 0);
+        #[cfg(feature = "linux-drivers")]
+        {
+            self.lx_lost |= self.lx_had(device);
+        }
         let d = &mut self.devices[device];
         (d.slot, d.dead) = (0, true);
         if self.removed.len() < 64 {
@@ -110,9 +114,9 @@ impl Controller {
         }
     }
 
-    /// A place for a new device: a slot's entry that nobody uses any more, else a new one if there is room.
+    /// A place for a new device: an entry whose device is gone (disks compare `generation`), else a new one if there is room.
     pub(super) fn free_entry(&self) -> Option<usize> {
-        let free = self.devices.iter().position(|d| d.slot == 0 && !d.drivers.contains(&"usb-storage"));
+        let free = self.devices.iter().position(|d| d.slot == 0);
         free.or((self.devices.len() < MAX_DEVICES).then_some(self.devices.len()))
     }
 }

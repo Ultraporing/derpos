@@ -3,7 +3,11 @@
 //! Transfers sleep on the controller's interrupt; keyboards and mice are read when somebody looks for input,
 //! and that interrupt wakes a halted CPU for it. Hubs (also behind hubs) are probed when plugged in; hot plug is looked for on the root ports only.
 
+mod ether;
 pub mod hid;
+#[cfg(feature = "linux-drivers")]
+pub mod lx;
+pub use ether::Card as EthernetCard;
 mod keyboard;
 mod mouse;
 mod storage;
@@ -15,6 +19,8 @@ use crate::{block, cpu, input, pci, println};
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+#[cfg(feature = "linux-drivers")]
+use core::sync::atomic::{AtomicBool, Ordering};
 use keyboard::Keyboard;
 use mouse::Mouse;
 use xhci::Controller;
@@ -50,6 +56,7 @@ pub fn init() {
         }
     });
     let mut disks = Vec::new();
+    let mut cards = Vec::new();
     {
         let mut usb = USB.lock();
         for f in functions {
@@ -67,6 +74,9 @@ pub fn init() {
                 if let Some(d) = storage::start(&mut controller, index, device) {
                     disks.push(d);
                 }
+                if let Some(card) = ether::start(&mut controller, index, device) {
+                    cards.push(card);
+                }
                 controller.describe_new(device);
             }
             controller.fresh.clear();
@@ -81,6 +91,10 @@ pub fn init() {
     for d in disks {
         block::register(Arc::new(d));
     }
+    // the network takes its own lock first, then the USB lock: a card is handed over after the USB lock is let go
+    for card in cards {
+        crate::net::attach_usb(card);
+    }
 }
 
 /// Reads the USB keyboards and mice and submits what they reported to the input layer. Returns the tick by which
@@ -88,7 +102,10 @@ pub fn init() {
 /// interrupt), at a held key's next repeat, at the next hot plug look; `u64::MAX` without controllers.
 pub fn poll_input() -> u64 {
     let now = cpu::ticks();
-    let (keys, moves, disks, due) = {
+    // did a device of the Linux drivers come or go?
+    #[cfg(feature = "linux-drivers")]
+    let mut linux = false;
+    let (keys, moves, disks, cards, due) = {
         // during a disk transfer the next tick is soon enough: waiting here would slow the transfer down
         let Some(mut usb) = USB.try_lock() else { return now + 1 };
         if usb.controllers.is_empty() {
@@ -96,6 +113,7 @@ pub fn poll_input() -> u64 {
         }
         let Usb { controllers, keyboards, typed, mice, moved } = &mut *usb;
         let mut disks = Vec::new();
+        let mut cards = Vec::new();
         for (index, c) in controllers.iter_mut().enumerate() {
             c.poll_ports();
             // the class drivers of devices that were unplugged, before their entries are reused
@@ -105,7 +123,14 @@ pub fn poll_input() -> u64 {
                 keyboards.retain(|k| !k.is(index, gone));
                 mice.retain(|m| !m.is(index, gone));
             }
+            #[cfg(feature = "linux-drivers")]
+            {
+                linux |= core::mem::take(&mut c.lx_lost);
+            }
             for device in core::mem::take(&mut c.fresh) {
+                // an entry that is new again has no driver of the old device: never two on one entry
+                keyboards.retain(|k| !k.is(index, device));
+                mice.retain(|m| !m.is(index, device));
                 if let Some(k) = keyboard::start(c, index, device) {
                     keyboards.push(k);
                 }
@@ -115,7 +140,14 @@ pub fn poll_input() -> u64 {
                 if let Some(d) = storage::start(c, index, device) {
                     disks.push(d);
                 }
+                if let Some(card) = ether::start(c, index, device) {
+                    cards.push(card);
+                }
                 c.describe_new(device);
+                #[cfg(feature = "linux-drivers")]
+                {
+                    linux |= c.lx_peek(device).is_some();
+                }
             }
         }
         for k in keyboards.iter_mut() {
@@ -132,18 +164,39 @@ pub fn poll_input() -> u64 {
         for k in keyboards.iter() {
             due = due.min(k.next_repeat().unwrap_or(u64::MAX));
         }
-        (core::mem::take(typed), core::mem::take(moved), disks, due)
+        (core::mem::take(typed), core::mem::take(moved), disks, cards, due)
     };
     disks.into_iter().for_each(|d| block::register(Arc::new(d)));
+    // a network adapter plugged in: the network asks DHCP, which takes seconds, so not on the input thread
+    for card in cards {
+        let _ = crate::task::spawn(move || crate::net::attach_usb(card));
+    }
+    #[cfg(feature = "linux-drivers")]
+    if linux {
+        linux_changed();
+    }
     // the hooks run outside the lock
     keys.into_iter().for_each(|k| input::submit(input::Event::Key(k)));
     moves.into_iter().for_each(|m| input::submit(input::Event::Mouse(m)));
     due
 }
 
-/// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors.
+/// Tells the network that the Linux drivers have devices to let go or to take: they ask for the USB lock themselves,
+/// and loading and DHCP take seconds, so a task does it. Events that come while it waits to start share it.
+#[cfg(feature = "linux-drivers")]
+fn linux_changed() {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if !PENDING.swap(true, Ordering::SeqCst) {
+        let _ = crate::task::spawn(|| {
+            PENDING.store(false, Ordering::SeqCst);
+            crate::net::usb_changed();
+        });
+    }
+}
+
+/// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors, UAS status units.
 pub fn selftest() -> bool {
-    hid::selftest() && xhci::hub_selftest()
+    hid::selftest() && xhci::hub_selftest() && storage::selftest()
 }
 
 pub fn has_mouse() -> bool {

@@ -71,6 +71,7 @@ pub const USB: Group = Group {
         "usb: a stick plugged in while running appears and mounts",
         "usb: a stick pulled out under its mounted volume unmounts it, the shell goes on",
         "usb: another stick in the same port mounts",
+        "usb: after 18 more plug and pull cycles the next stick still appears and mounts",
     ],
     run: g_usb,
 };
@@ -120,6 +121,7 @@ pub const NET: Group = Group {
         "ping gets answers",
         "web page over TCP",
         "large answer over TCP",
+        "a server that trickles is given up",
         "two TCP connections at once",
         "fetch: downloads a file",
         "fetch: follows a redirect",
@@ -168,6 +170,8 @@ pub const NET_CARDS: Group = Group {
         "igb: received frames raise its MSI message",
         "rtl8139: found, address by DHCP",
         "rtl8139: ping and a 60 KB page over TCP",
+        "usb-net: found as a USB Ethernet adapter, address by DHCP",
+        "usb-net: ping and a 60 KB page over TCP",
     ],
     run: g_net_cards,
 };
@@ -185,6 +189,20 @@ pub const NET_VIRTIO: Group = Group {
     run: g_net_virtio,
 };
 
+pub const CPU_MODELS: Group = Group {
+    name: "cpu-models",
+    needs: 0,
+    heavy: false,
+    weight: 30,
+    checks: &[
+        "cpu core2duo: cpuinfo names what is saved and used",
+        "cpu core2duo: the self tests pass",
+        "cpu max: cpuinfo names what is saved and used",
+        "cpu max: the self tests pass",
+    ],
+    run: g_cpu_models,
+};
+
 pub const DISPLAY_VIRTIO: Group = Group {
     name: "display-virtio",
     needs: 0,
@@ -200,6 +218,9 @@ pub const DISPLAY_VIRTIO: Group = Group {
         "virtio-gpu: a size from Settings goes back after 15 s unless Keep resolution is clicked",
         "virtio-gpu: without the device the firmware framebuffer is used and the mode stays",
         "virtio-gpu: every screen of the device is listed (max_outputs=2)",
+        "standard VGA: the size changes at run time, on the desktop and in text mode",
+        "bochs-display: the size changes at run time, on the desktop and in text mode",
+        "standard VGA: a size from Settings goes back after 15 s unless kept",
     ],
     run: g_display_virtio,
 };

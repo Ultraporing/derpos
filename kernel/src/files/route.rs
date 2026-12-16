@@ -4,7 +4,10 @@
 
 use super::Files;
 use crate::block::Result;
+use crate::fs::Kind;
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 /// How much `copy_routed` moves at a time.
 const COPY_CHUNK: usize = 1 << 20;
@@ -37,6 +40,35 @@ impl Files {
             (true, false) if lower(&a.1) == lower(&b.1) => 1,
             _ => 0,
         }
+    }
+
+    /// Follows symbolic links in an absolute path; the path itself if there are none
+    /// (or the part that cannot be looked up: the caller's error stands).
+    pub(super) fn resolve(&mut self, path: &str) -> Result<String> {
+        let mut path = String::from(path);
+        if !self.fs()?.links() {
+            return Ok(path); // no listing of every folder on the way, for every piece of a file read
+        }
+        'again: for _ in 0..16 {
+            let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
+            let mut prefix = String::new();
+            for (i, part) in parts.iter().enumerate() {
+                let next = format!("{prefix}/{part}");
+                // one name at a time: a listing would read every inode of the folder, for every piece of a file
+                let Ok(entry) = self.fs()?.stat(&next) else { return Ok(path) };
+                match entry.kind {
+                    Kind::Symlink(target) if !target.is_empty() => {
+                        let base = if target.starts_with('/') { target } else { format!("{prefix}/{target}") };
+                        path = self.absolute(&format!("{base}/{}", parts[i + 1..].join("/")));
+                        continue 'again;
+                    }
+                    _ => {}
+                }
+                prefix = next;
+            }
+            return Ok(path);
+        }
+        Err("too many levels of symbolic links")
     }
 
     /// Runs `f` on the volume a path names (`/@<id>/...`), else on the current one.

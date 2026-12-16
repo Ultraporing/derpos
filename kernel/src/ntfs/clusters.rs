@@ -64,7 +64,10 @@ impl Ntfs {
         let last = *a.runs.last().ok_or("NTFS: this file's size cannot be changed yet")?;
         let total = size.div_ceil(self.cluster);
         let need = total.checked_sub(a.end_vcn).ok_or(DAMAGED)?;
-        let (pieces, update) = self.allocate(need, last.lcn + last.len)?;
+        // a file that ends in a hole has no cluster to continue from (its LCN is a marker, not a place)
+        let near = if last.lcn == SPARSE { 0 } else { last.lcn.saturating_add(last.len) };
+        let alloc = total.checked_mul(self.cluster).ok_or(DAMAGED)?;
+        let (pieces, update) = self.allocate(need, near)?;
         let mut runs = a.runs.clone();
         let mut vcn = a.end_vcn;
         for (lcn, len) in pieces {
@@ -75,6 +78,6 @@ impl Ntfs {
             vcn += len;
         }
         let mapping = encode_runs(&runs);
-        Ok(Plan { runs, alloc: total * self.cluster, mapping: Some(mapping), bitmap: Some(update) })
+        Ok(Plan { runs, alloc, mapping: Some(mapping), bitmap: Some(update) })
     }
 }

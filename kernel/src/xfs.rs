@@ -62,6 +62,8 @@ struct Xfs {
     writable: bool,
     sector: u64,
     reflink: bool,
+    /// The file read last: a file read in pieces is looked up once. Cleared by every change.
+    last: Option<(String, Inode, u64)>, // with `Volume::writes` at the lookup
 }
 
 /// A piece of a file: logical block, physical (filesystem) block, length, written or not.
@@ -287,6 +289,10 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         || inop_blk_log > 16
         || (1u64 << ag_blk_log) < ag_blocks
         || sb[0x78] as u64 != block_size.trailing_zeros() as u64
+        || sb[0xC0] > 16
+        || (block_size << sb[0xC0]) > 1 << 26
+        // every byte position is computed as (group * blocks + block) * block size
+        || ag_count.checked_mul(ag_blocks).and_then(|b| b.checked_mul(block_size)).is_none_or(|b| b >= 1 << 62)
     {
         return Err("damaged XFS superblock");
     }
@@ -305,6 +311,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         writable,
         sector: be16(&sb, 0x66)?.max(512) as u64,
         reflink,
+        last: None,
         volume: volume.clone(),
         block_size,
         ag_blocks,

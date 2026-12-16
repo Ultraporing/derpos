@@ -66,11 +66,15 @@ impl Controller {
     }
 
     fn queue(&mut self, target: u32, device: usize, address: u8, buffer: u64, length: u32) -> Result<()> {
+        // endpoint 0 is the control pipe (its own ring, `control`): a bulk transfer must not be queued on it
+        if address & 15 == 0 {
+            return Err(Error::Failed);
+        }
         let index = dci(address);
         let d = &mut self.devices[device];
         let slot = d.slot;
         let dead = d.dead;
-        let e = &mut d.endpoints[index];
+        let e = d.endpoints.get_mut(index).ok_or(Error::Failed)?;
         if dead || e.submitted || length > 65536 {
             return Err(Error::Failed);
         }

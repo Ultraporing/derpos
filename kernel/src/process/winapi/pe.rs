@@ -113,6 +113,23 @@ impl Process {
             descriptor += 20;
         }
         self.register_tls(image, tls)?;
+        // relocations and imports were written into pages that are read-only by the section flags: lock them again
+        // (a page that also belongs to a writable section stays writable)
+        let writes = |page: u64| {
+            header
+                .sections
+                .iter()
+                .any(|s| s.flags & 0x8000_0000 != 0 && page + PAGE > image + s.rva && page < image + s.rva + s.length)
+        };
+        for s in &header.sections {
+            let mut page = (image + s.rva) & !(PAGE - 1);
+            while page < image + s.rva + s.length {
+                if !writes(page) {
+                    self.make_read_only(page);
+                }
+                page += PAGE;
+            }
+        }
         if !main {
             return Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size));
         }
@@ -203,7 +220,7 @@ impl Process {
 
     /// The address of the stub for a function, made on first use.
     pub(super) fn stub_for(&mut self, name: &str) -> Result<u64, &'static str> {
-        if let Some((_, address)) = self.winx.stubs.iter().find(|(n, _)| n == name) {
+        if let Some(address) = self.winx.stubs.get(name) {
             return Ok(*address);
         }
         if name == "$dll_init" {
@@ -221,7 +238,7 @@ impl Process {
             let address = IMAGE + NATIVE + self.winx.natives * 128;
             self.winx.natives += 1;
             self.copy_in(address, &code, false, true)?;
-            self.winx.stubs.push((String::from(name), address));
+            self.winx.stubs.insert(String::from(name), address);
             return Ok(address);
         }
         if USER_NAMES.contains(&name) {
@@ -264,7 +281,7 @@ impl Process {
             self.copy_in(address, &code, false, true)?;
             address
         };
-        self.winx.stubs.push((String::from(name), address));
+        self.winx.stubs.insert(String::from(name), address);
         Ok(address)
     }
 }

@@ -1,11 +1,12 @@
 //! btrfs, read only. Offsets follow the kernel.org btrfs on-disk format
 //! documentation. One device, profiles single, DUP and RAID1 (one copy is
-//! read); subvolumes show up as folders; files stored plain or zlib
-//! compressed (inline, regular and preallocated extents). Checksums are not
+//! read); subvolumes show up as folders; files stored plain or
+//! compressed (zlib, LZO, zstd; inline, regular and preallocated extents). Checksums are not
 //! verified, the log tree is not replayed. Every on-disk value is untrusted.
 
 use crate::block::Result;
 mod commit;
+mod extents;
 mod file;
 mod freespace;
 mod mount;
@@ -93,6 +94,9 @@ struct Btrfs {
     trees: Vec<Tree>,
     writable: bool,
     txn: Transaction,
+    /// The file read last: a file read in pieces is looked up once. Forgotten when a transaction begins and after
+    /// any write to the volume (`Volume::writes`, kept with it).
+    last: Option<(String, extents::Layout, u64)>,
 }
 
 /// The change being made; it exists in memory only until `commit`.

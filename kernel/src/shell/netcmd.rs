@@ -1,7 +1,7 @@
 //! The network commands of the shell: http, https, twoconn, fetch, ping.
 
 use crate::files::Files;
-use crate::web::Link;
+use crate::web::{Link, Pace};
 use crate::{net, print, println, script, task};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -37,7 +37,17 @@ pub(super) fn http(args: &str, secure: bool) {
             alloc::format!("GET {path} HTTP/1.0\r\nHost: {name}\r\nUser-Agent: DerpOS\r\nConnection: close\r\n\r\n");
         let mut outcome = link.send(request.as_bytes());
         let mut answer = Vec::new();
-        while outcome.is_ok() && answer.len() < 256 * 1024 {
+        let mut cut = None;
+        let mut pace = Pace::new();
+        while outcome.is_ok() {
+            if answer.len() >= 256 * 1024 {
+                cut = Some(String::from("only the first 256 KiB are read"));
+                break;
+            }
+            if let Err(e) = pace.check(answer.len()) {
+                cut = Some(e.into());
+                break;
+            }
             match link.receive() {
                 Ok(Some(data)) => answer.extend_from_slice(&data),
                 Ok(None) => break,
@@ -45,16 +55,18 @@ pub(super) fn http(args: &str, secure: bool) {
                 Err(e) => {
                     if answer.is_empty() {
                         outcome = Err(e);
+                    } else {
+                        cut = Some(e);
                     }
                     break;
                 }
             }
         }
         link.close();
-        outcome.map(|()| answer)
+        outcome.map(|()| (answer, cut))
     });
     match result {
-        Ok(answer) => {
+        Ok((answer, cut)) => {
             let text = String::from_utf8_lossy(&answer);
             let shown: String = text.chars().take(8000).collect();
             print!("{}", shown.replace('\r', ""));
@@ -63,6 +75,9 @@ pub(super) fn http(args: &str, secure: bool) {
             }
             if shown.len() < text.len() {
                 println!("[{} bytes in all, the rest is not shown]", answer.len());
+            }
+            if let Some(e) = cut {
+                println!("[incomplete: {e}]");
             }
         }
         Err(e) => {
@@ -85,28 +100,31 @@ pub(super) fn two_connections(args: &str) {
         Some((h, p)) => (h, p.parse().unwrap_or(80)),
         None => (target, 80),
     };
+    let request = alloc::format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    // both sockets are closed on every way out; only the bytes are counted, up to a limit
+    let mut sockets = Vec::new();
     let result: Result<(usize, usize), String> =
         net::parse_ip(host).map_or_else(|| net::resolve(host).map_err(String::from), Ok).and_then(|ip| {
-            let a = net::tcp_connect(ip, port)?;
-            let b = net::tcp_connect(ip, port)?;
-            let request = alloc::format!(
-                "GET {path} HTTP/1.0
-Host: {host}
-Connection: close
-
-"
-            );
-            net::tcp_send(a, request.as_bytes())?;
-            net::tcp_send(b, request.as_bytes())?;
-            let (mut na, mut nb) = (0, 0);
-            for (socket, total) in [(b, &mut nb), (a, &mut na)] {
-                while let Some(data) = net::tcp_receive(socket, 5000)? {
-                    *total += data.len();
-                }
-                net::tcp_close(socket);
+            for _ in 0..2 {
+                sockets.push(net::tcp_connect(ip, port)?);
             }
-            Ok((na, nb))
+            for &socket in &sockets {
+                net::tcp_send(socket, request.as_bytes())?;
+            }
+            let mut totals = [0usize; 2];
+            for (i, total) in totals.iter_mut().enumerate().rev() {
+                let mut pace = Pace::new();
+                while let Some(data) = net::tcp_receive(sockets[i], 5000)? {
+                    pace.check(*total)?;
+                    *total += data.len();
+                    if *total > 16 << 20 {
+                        return Err(String::from("answer larger than 16 MiB"));
+                    }
+                }
+            }
+            Ok((totals[0], totals[1]))
         });
+    sockets.into_iter().for_each(net::tcp_close);
     match result {
         Ok((a, b)) => println!("two connections: {a} and {b} bytes"),
         Err(e) => {

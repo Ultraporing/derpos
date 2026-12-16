@@ -87,6 +87,12 @@ pub const FS_AHCI: Group = Group {
         "FAT32 (wide): structure after range I/O",
         "exFAT: range I/O (peek, poke, truncate) matches the model",
         "exFAT: structure after range I/O",
+        "exFAT: a read in the middle of a fragmented file",
+        "exFAT: further reads of a fragmented file, forward and back",
+        "exFAT: a read after the file was replaced gets the new one",
+        "exFAT: a read after the file was cut and grown gets the new data",
+        "exFAT: a read after the file was removed finds none",
+        "exFAT: structure after the changes between reads",
         "exFAT: lsblk shows the label of the volume",
         "DerpFS: write and re-read",
         "DerpFS: non-ASCII names round-trip",
@@ -116,6 +122,28 @@ pub const FS_USB: Group = Group {
         "usb: a key press raises the input interrupt",
     ],
     run: g_fs_usb,
+};
+
+pub const FS_UAS: Group = Group {
+    name: "fs-uas",
+    needs: 0,
+    heavy: false,
+    weight: 20,
+    checks: &[
+        "uas: a disk plugged in runs on UAS with streams",
+        "uas: FAT32 write and re-read",
+        "uas: FAT32 structure",
+        "uas: an 8 MiB file reads and copies unchanged",
+        "uas: bench disk runs, the device stays",
+        "uas: pulled out during transfers under its mounted volume, the shell goes on",
+        "uas-hs: a disk plugged in runs on UAS at high speed",
+        "uas-hs: FAT32 write and re-read",
+        "uas-hs: FAT32 structure",
+        "uas-hs: an 8 MiB file reads and copies unchanged",
+        "uas-hs: bench disk runs, the device stays",
+        "uas-hs: pulled out during transfers under its mounted volume, the shell goes on",
+    ],
+    run: g_fs_uas,
 };
 
 pub const FS_4K: Group = Group {

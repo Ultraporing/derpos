@@ -47,11 +47,33 @@ DerpOS drives USB through xHCI controllers (`kernel/src/usb/xhci/`): keyboards, 
   ticks, and at most four late ones are caught up at once, so a late look neither slows the rate nor types a burst.
 - The input thread sleeps until a held key's next repeat is due; nothing is polled while no key is held.
 
+## Mass storage: UAS and Bulk-Only
+
+- A disk that offers UAS (USB Attached SCSI, any alternate setting of a mass storage interface, protocol 0x62) is
+  driven that way, with up to 8 commands in flight (`kernel/src/usb/storage/uas.rs`). Batches of reads
+  (`read_many`) and reads or writes above 64 KiB are split into commands of 64 KiB that run at once; each goes
+  through a bounce buffer of its own.
+- On SuperSpeed every command has a bulk stream on the status and data pipes (`kernel/src/usb/xhci/streams.rs`);
+  the device and the controller must offer at least four streams. On high speed there are no streams: the device
+  says on the status pipe for which command it wants the data.
+- Everything else is Bulk-Only Transport, one command at a time: also a UAS disk on a controller without streams,
+  or one whose UAS setting does not get through the identification (INQUIRY, TEST UNIT READY, READ CAPACITY), as
+  long as it has a Bulk-Only setting.
+- Once the medium has changed (UNIT ATTENTION, also one seen only during a recovery), no further piece of a read or
+  write that was meant for the old one is sent, and nothing of the batch that saw it is taken over.
+- After a time-out, a halted pipe or a status unit that makes no sense, all four pipes are stopped, the setting is
+  selected again and the logical unit is reset; the requests of that batch fail (commands that the device itself
+  failed are tried once more). A device that fails twice in a row, or
+  that does not come back that way, is disabled.
+
 ## Tests
 
 - Regress group `usb`: a keyboard and a stick behind a hub and a mouse behind a second hub are found, a held key
   repeats, a stick plugged in while running (`device_add`) appears and mounts, pulled out under its mounted volume
   (`device_del`) it is unmounted and listed as removed, another stick in the same port mounts.
+- Regress group `fs-uas`: a UAS disk plugged in at SuperSpeed and at high speed (`qemu-xhci,p3=0`), FAT32 written
+  and checked, an 8 MiB file copied, `bench disk`, pulled out under its mounted volume. `bench-controllers`
+  measures UAS next to Bulk-Only, NVMe and AHCI.
 - CI (`.github/workflows/ci.yml`): a USB keyboard types and repeats, also behind two hubs; a keyboard is plugged in,
   pulled and plugged in again, on a root port and behind a hub; a stick behind a hub appears, mounts and is unmounted
   when pulled.

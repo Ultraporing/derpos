@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn fat_basic_steps(disk: usize) -> Vec<Step> {
+pub(super) fn fat_basic_steps(disk: usize) -> Vec<Step> {
     let p = format!("d{disk}p1");
     steps![
         format!("mount {p} -w"),
@@ -22,7 +22,7 @@ fn fat_basic_steps(disk: usize) -> Vec<Step> {
 }
 
 /// FAT32 write and re-read, then (after the boot) the structure of the image and the interrupts.
-fn fat_basic_checks(r: &mut R, kind: &str, o: &Outs, disk: &Path) {
+pub(super) fn fat_basic_checks(r: &mut R, kind: &str, o: &Outs, disk: &Path) {
     r.check(
         &format!("{kind}: FAT32 write and re-read"),
         o[8].contains("written by DerpOS")
@@ -83,6 +83,7 @@ pub fn g_fs_ahci(r: &mut R) {
     let range2s = p.add(st2.iter().map(|s| Step::C(s.clone())).collect());
     let (st3, ex3) = range_scenario("d4p1", true); // exFAT clusters are 4 KiB too
     let range3 = p.add(st3.iter().map(|s| Step::C(s.clone())).collect());
+    let cursor = p.add(exfat_cursor_steps("d4p1"));
     let derp = p.add(derpfs_steps(5));
     let names = p.add(steps!["lsblk"]);
     let all = r.boot(extra, p.steps);
@@ -92,6 +93,8 @@ pub fn g_fs_ahci(r: &mut R) {
     range_checks(r, "FAT32", &all.seg(range1), st1.len(), &ex1, false, &range);
     range_checks(r, "FAT32 (wide)", &all.seg(range2s), st2.len(), &ex2, false, &range2);
     range_checks(r, "exFAT", &all.seg(range3), st3.len(), &ex3, true, &exfat);
+    exfat_cursor_checks(r, &all.seg(cursor));
+    r.check("exFAT: structure after the changes between reads", exfat_disk_problem(&exfat).is_none());
     r.check("exFAT: lsblk shows the label of the volume", all.seg(names)[0].contains("Stick One"));
     derpfs_checks(r, &all.seg(derp), &derpfs);
 }

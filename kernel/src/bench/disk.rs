@@ -159,9 +159,13 @@ fn read_back(files: &mut Files, path: &str, size: u64) -> Result<()> {
     for chunk in [4096u64, 65536, 1 << 20] {
         let mut buf = vec![0; chunk as usize];
         let requests = size / chunk;
+        use crate::cache::{HITS, MISSES};
+        let before = (HITS.load(Relaxed), MISSES.load(Relaxed));
         report(&format!("file read {} KiB", chunk / 1024), requests * chunk, requests, || {
             (0..requests).try_for_each(|n| files.read_at(path, n * chunk, &mut buf).map(|_| ()))
         })?;
+        let (hits, misses) = (HITS.load(Relaxed) - before.0, MISSES.load(Relaxed) - before.1);
+        println!("cache: {hits} line hits, {misses} line misses in {} calls", requests * PASSES);
     }
     Ok(())
 }

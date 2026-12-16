@@ -115,9 +115,38 @@ impl Vm {
             a.extend(["-cpu".into(), c.clone()]);
         }
         if cfg.net {
-            a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);
+            // a USB network card (`--nic usb-net`) sits on a controller of its own
+            if cfg.nic.starts_with("usb-") {
+                a.extend(["-device".into(), "qemu-xhci,id=usbnet".into()]);
+                a.extend([
+                    "-netdev".into(),
+                    "user,id=n0".into(),
+                    "-device".into(),
+                    format!("{},netdev=n0,bus=usbnet.0,id=nic0", cfg.nic),
+                ]);
+            } else {
+                a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);
+                // a packet capture of what the card sends and receives, for finding why a driver is silent
+                if let Some(file) = std::env::var_os("DRIVE_PCAP") {
+                    a.extend([
+                        "-object".into(),
+                        format!("filter-dump,id=f1,netdev=n0,file={}", file.to_string_lossy()),
+                    ]);
+                }
+            }
         } else {
             a.extend(["-net".into(), "none".into()]);
+        }
+        if let Some(nic) = &cfg.nic2 {
+            let mut device = format!("{nic},netdev=n1");
+            if nic.starts_with("usb-") {
+                a.extend(["-device".into(), "qemu-xhci,id=usbnet2".into()]);
+                device += ",bus=usbnet2.0";
+            }
+            a.extend(["-netdev".into(), "user,id=n1".into(), "-device".into(), device]);
+        }
+        if !cfg.before.is_empty() {
+            a.push("-S".into()); // paused until those commands are in
         }
         if let Some(pointer) = &cfg.pointer {
             a.extend(["-device".into(), "qemu-xhci,id=pointers".into()]);
@@ -164,6 +193,7 @@ impl Vm {
         };
         let first = if cfg.boot_disk { ",bootindex=0" } else { "" };
         a.push(format!("{disk_device}{first}"));
+        a.extend(cfg.qemu.iter().cloned());
         let mut command = Command::new(&qemu);
         let mut child = no_window(&mut command)
             .args(&a)
@@ -176,7 +206,17 @@ impl Vm {
         let mon = if serial.is_ok() { connect(port + 1) } else { Err(String::new()) };
         match (serial, mon) {
             (Ok(serial), Ok(mon)) => {
-                Ok(Vm { child: Some(child), serial, mon, log: Vec::new(), work, shots, pointer: None })
+                let mut vm = Vm { child: Some(child), serial, mon, log: Vec::new(), work, shots, pointer: None };
+                if !cfg.before.is_empty() {
+                    for command in &cfg.before {
+                        let reply = vm.monitor_output(command, 0.5);
+                        if reply.contains("rror") || reply.contains("not found") {
+                            return Err(format!("monitor: {command}: {}", reply.trim()));
+                        }
+                    }
+                    vm.monitor("cont", 0.2);
+                }
+                Ok(vm)
             }
             _ => {
                 let _ = child.kill();
@@ -200,10 +240,35 @@ impl Vm {
         false
     }
 
+    /// Reads serial until `mark` appears after position `from` of the log (or the time runs out).
+    pub fn wait_from(&mut self, from: usize, mark: &[u8], seconds: f64) -> bool {
+        let end = Instant::now() + secs(seconds);
+        loop {
+            if contains(&self.log[from..], mark) {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            let got = read_some(&mut self.serial);
+            self.log.extend_from_slice(&got);
+        }
+    }
+
+    pub fn log_len(&self) -> usize {
+        self.log.len()
+    }
+
     /// Reads whatever is pending on serial into the log.
     pub fn drain(&mut self) {
-        let got = read_some(&mut self.serial);
-        self.log.extend_from_slice(&got);
+        let end = Instant::now() + secs(1.0);
+        loop {
+            let got = read_some(&mut self.serial);
+            self.log.extend_from_slice(&got);
+            if got.is_empty() || Instant::now() >= end {
+                break;
+            }
+        }
     }
 
     pub fn monitor(&mut self, command: &str, wait: f64) {

@@ -8,8 +8,12 @@
 
 DEFINE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
 
-static struct net_device *device; // the first one; DerpOS uses one
-static struct napi_struct *scheduled[8];
+// The registered devices. A device keeps its place (DerpOS knows it by that number), also after others are gone. A
+// free place is taken again, with another serial number: DerpOS never takes the new device for the old one.
+static struct net_device *devices[DK_NET_DEVICES];
+static unsigned int serials[DK_NET_DEVICES], registered;
+static int places; // places ever used
+static struct napi_struct *scheduled[32]; // of all devices
 
 struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx)
 {
@@ -43,23 +47,60 @@ struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx
 	return dev;
 }
 
+static struct net_device *at(int place)
+{
+	return place >= 0 && place < places ? devices[place] : NULL;
+}
+
 void free_netdev(struct net_device *dev)
 {
-	if (device == dev)
-		device = NULL;
+	int i;
+
+	for (i = 0; i < places; i++)
+		if (devices[i] == dev)
+			devices[i] = NULL;
 }
 
 int register_netdev(struct net_device *dev)
 {
-	if (!device) {
-		strscpy(dev->name, "eth0", sizeof(dev->name));
-		device = dev;
+	// statistics a driver counts through this_cpu_ptr: one processor here, so one block
+	switch (dev->pcpu_stat_type) {
+	case NETDEV_PCPU_STAT_TSTATS:
+		dev->tstats = kzalloc(sizeof(*dev->tstats), GFP_KERNEL);
+		break;
+	case NETDEV_PCPU_STAT_LSTATS:
+		dev->lstats = kzalloc(sizeof(*dev->lstats), GFP_KERNEL);
+		break;
+	case NETDEV_PCPU_STAT_DSTATS:
+		dev->dstats = kzalloc(sizeof(*dev->dstats), GFP_KERNEL);
+		break;
+	default:
+		break;
+	}
+	int place = 0;
+
+	while (place < places && devices[place])
+		place++;
+	if (place < DK_NET_DEVICES) {
+		snprintf(dev->name, sizeof(dev->name), "eth%d", place);
+		dev->ifindex = place + 1;
+		devices[place] = dev;
+		serials[place] = ++registered;
+		if (place == places)
+			places++;
 	}
 	return 0;
 }
 
 void unregister_netdev(struct net_device *dev)
 {
+	// as Linux does: a device that is up is stopped first, so that its URBs, timers and work end
+	if (dev->flags & IFF_UP) {
+		clear_bit(__LINK_STATE_START, &dev->state);
+		if (dev->netdev_ops->ndo_stop)
+			dev->netdev_ops->ndo_stop(dev);
+		dev->flags &= ~IFF_UP;
+	}
 	free_netdev(dev);
 }
 
@@ -170,24 +211,50 @@ void lx_netdev_poll(void)
 			scheduled[i]->poll(scheduled[i], scheduled[i]->weight);
 }
 
-gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
+// A received frame goes to DerpOS under the number of the device it came in on; one of no device DerpOS knows is
+// dropped. `eth_type_trans` has taken the Ethernet header off the front: the frame starts at the MAC header.
+void lx_net_deliver(const struct sk_buff *skb)
 {
+	int place = skb->dev ? skb->dev->ifindex - 1 : -1;
+	unsigned long length = skb->len + ETH_HLEN;
+
+	if (!at(place) || at(place) != skb->dev) {
+		if (places != 1)
+			return;
+		place = 0;
+	}
 	if (!skb_is_nonlinear(skb)) {
-		dk_net_receive(skb_mac_header(skb), skb->len + ETH_HLEN);
+		dk_net_frame(place, skb_mac_header(skb), length);
 	} else if (skb->len <= ETH_DATA_LEN) {
-		// one copy for the whole frame
+		// one copy for the whole frame: its parts are not one block
 		static u8 frame[ETH_FRAME_LEN];
 
 		memcpy(frame, skb_mac_header(skb), ETH_HLEN);
 		if (!skb_copy_bits(skb, 0, frame + ETH_HLEN, skb->len))
-			dk_net_receive(frame, skb->len + ETH_HLEN);
+			dk_net_frame(place, frame, length);
 	}
+}
+
+gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
+{
+	lx_net_deliver(skb);
 	dev_kfree_skb_any_reason(skb, SKB_CONSUMED);
 	return GRO_NORMAL;
 }
 
-int lx_net_start(unsigned char *mac)
+int lx_net_count(void)
 {
+	return places;
+}
+
+unsigned int lx_net_serial(int place)
+{
+	return at(place) ? serials[place] : 0;
+}
+
+int lx_net_open(int place, unsigned char *mac)
+{
+	struct net_device *device = at(place);
 	int error;
 
 	if (!device)
@@ -204,13 +271,16 @@ int lx_net_start(unsigned char *mac)
 	return 0;
 }
 
-int lx_net_link(void)
+int lx_net_carrier(int place)
 {
+	struct net_device *device = at(place);
+
 	return device && netif_carrier_ok(device);
 }
 
-int lx_net_send(const void *frame, unsigned long length)
+int lx_net_xmit(int place, const void *frame, unsigned long length)
 {
+	struct net_device *device = at(place);
 	struct sk_buff *skb;
 
 	if (!device || length < ETH_HLEN || length > ETH_FRAME_LEN || !netif_carrier_ok(device) ||

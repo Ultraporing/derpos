@@ -45,6 +45,7 @@ const TEXTS: [&str; COUNT] = [
     "Keyboard",
     "Date & Time",
     "Display",
+    "Sound",
     "About",
     "Auto Localisation",
     "Reset to defaults",

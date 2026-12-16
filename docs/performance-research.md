@@ -268,3 +268,29 @@ completion: the writer (`streamtone`, `stream_drain`) sleeps until the next one 
 
 Not measured: USB key-to-screen latency (no tool for it yet). By construction it was up to two ticks (the input
 thread's look, then the shell's) and is now the interrupt path plus at most the 1 ms moderation of the report ring.
+### Read-ahead for large sequential reads (2026-12-16, #67, `bench disk`, QEMU with WHPX, AHCI)
+
+A read of 64 KiB or more went straight to the disk, one command each. One that starts where the last large read ended
+(up to 512 KiB) now comes from the cache lines, fetched 128 KiB to 1 MiB at a time.
+
+| | before | after |
+|---|---|---|
+| FAT32 file read in 64 KiB pieces | 268 MB/s | 1801 MB/s |
+| `cached seq 64 KiB` | 274 MB/s | 2162 MB/s |
+
+The raw, 4 KiB, 1 MiB and random rows did not change.
+
+### Small reads on NTFS, exFAT and FAT32 (2026-12-16, #67, `bench disk read`, QEMU with WHPX, AHCI)
+
+A 32 MiB file read in 4 KiB pieces. Two causes: the cache followed one sequential place only, so every table a file
+system read between two pieces ended the read-ahead (NTFS, exFAT: one disk command per 32 KiB line); and every piece
+looked the path up again, listing each folder on the way to follow symbolic links (all file systems without links).
+
+| | before | 8 places in the cache | and no listing, NTFS keeps the file |
+|---|---|---|---|
+| FAT32 | 679 MB/s | 608 MB/s | 826 MB/s |
+| NTFS | 101 MB/s | 276 MB/s | 1771 MB/s |
+| exFAT | 126 MB/s | 704 MB/s | 1043 MB/s |
+
+Since 0.20 ext4, XFS and btrfs remember the file read last, and every driver with symbolic links follows them only after a failed
+read. ext4, file five folders deep (QEMU/WHPX): 4 KiB reads 11 -> 1220 MB/s. exFAT, file in 8192 extents: 44 -> about 1000 MB/s.

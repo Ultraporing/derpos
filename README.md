@@ -36,6 +36,8 @@ data you care about.
 | ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
 | **Display** | **Auto localisation** |
 | ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
+| **Sound settings** | |
+| ![Settings: sound card, outputs and volumes](docs/screenshots/settings-sound.png) | |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
 | **Text editor (desktop)** | **`edit` (text mode)** |
@@ -81,9 +83,10 @@ temporary file (`snapshot=on`).
   (tested in QEMU only), see [docs/secureboot.md](docs/secureboot.md)
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
 - Boot screen with the DerpOS rat while the drivers start (at least 1.5 seconds). The rat pictures were made by Claude with the image model FLUX.2 klein 4B
-- Display: the firmware's framebuffer, or the virtio-gpu (QEMU `virtio-vga`/`virtio-gpu-pci`) with only changed
-  rectangles sent and the resolution changed at run time (`display mode 1024x768`, Settings > Display on a 15 s
-  trial that goes back unless kept); several screens of the device are listed and mirrored
+- Display: the firmware's framebuffer; the standard VGA card of QEMU (and `bochs-display`) changes the resolution at
+  run time (`display mode 1024x768`, Settings > Display on a 15 s trial that goes back unless kept); the virtio-gpu
+  (QEMU `virtio-vga`/`virtio-gpu-pci`) does too, with only changed
+  rectangles sent, and several screens of the device are listed and mirrored
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 48 GiB)
@@ -100,7 +103,8 @@ temporary file (`snapshot=on`).
 - Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
 - Sound (docs/sound.md): Intel HD Audio driver with a generic codec graph (output and input paths, headphone jacks), a kernel mixer (channels, rate conversion, class and master volumes); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit), `volume`, `record file.wav [s]` (REC on the taskbar); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games
-- Network: drivers for the e1000 (82540EM/82545EM), the 82574L (e1000e) and 82576 (igb), received frames by MSI, the Realtek RTL8139 and virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, sending with a window of up to 16 KiB, random initial sequence numbers), a DHCP
+- Which devices work: [docs/supported-hardware.md](docs/supported-hardware.md)
+- Network: drivers for the e1000 (82540EM/82545EM), the 82574L (e1000e), 82576 (igb) and the I225/I226 (igc, untested: QEMU has no model of it), received frames by MSI, the Realtek RTL8139, USB Ethernet adapters (CDC ECM) and virtio-net, ARP, IPv4, ICMP, UDP, TCP (up to 8 connections, sending with a window of up to 16 KiB, random initial sequence numbers), a DHCP
   client and a DNS resolver; `net`, `ping <name>`, `dns`, `dhcp`, `http <host[:port]> [path]`, `https <[name@]host[:port]> [path]`, `trust [file]`, `fetch <url> [file]`.
   In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
@@ -122,7 +126,7 @@ temporary file (`snapshot=on`).
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
 - Shell: variables (`set NAME=value`, `$NAME`, `$?`), arithmetic `$(( ))` and DerpScript with functions (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`); autostart scripts `boot.ds`, `terminal.ds`, `gui.ds` on the boot partition (`docs/autostart.md`, `Autostart.Enabled`)
-- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
+- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation), sound (what the driver found, volumes, a test tone); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Languages: English and German for day and month names (`date`, `cal`, taskbar clock) and the main desktop texts
   (start menu, window titles, Settings sidebar, explorer); `locale language de` or Settings > Region & Language
@@ -156,7 +160,7 @@ temporary file (`snapshot=on`).
 - PS/2 and USB keyboard (all layouts, key repeat with a set delay and rate, USB LEDs), PS/2 and USB mouse; USB hubs
   (also behind hubs) and hot plug of keyboards, mice and sticks ([docs/usb.md](docs/usb.md))
 - A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), Task Manager (Ctrl+Shift+Esc: processes with CPU, memory, threads and End task; graphs of every CPU, memory, disk and network over the last minute; [docs/taskmanager.md](docs/taskmanager.md)), right-click menu in the explorer, one shared scroll bar in all of them (dark track, arrow at each end, draggable thumb, click on the track pages, the mouse wheel scrolls the window under the pointer)
-- SATA (AHCI), NVMe and USB mass storage (xHCI)
+- SATA (AHCI), NVMe and USB mass storage (xHCI; UAS with several commands in flight where the device offers it)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
 - DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`, `fsck`;
@@ -199,7 +203,8 @@ temporary file (`snapshot=on`).
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions (`lsblk`: id, size, type and name of every volume; the boot partition and the system volume DSystem are marked) |
 | `alias`, `alias <volume> <name>`, `alias -d <name>` | names of your choice for volumes, shown instead of the label and accepted by every command that takes a volume; kept in `derpos.conf` by `settings save` under the GPT GUID or file system serial (see [docs/volumes.md](docs/volumes.md)) |
-| `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu the sizes and a mode change at once |
+| `cpuinfo` | the processor, its instruction set extensions, the vector state saved for programs and what DerpOS uses |
+| `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu or standard VGA the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
 | `mux`, `mux attach`, `mux ls` | terminal multiplexer: panes and windows on a console; Ctrl+B then `%` or `"` split, arrows focus, `x` close, `z` zoom, `c` new window, `n`/`p` change, `d` detach (see [docs/mux.md](docs/mux.md)) |

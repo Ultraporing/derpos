@@ -1,13 +1,14 @@
-//! Port of tools/linuxvm.py: runs shell commands in a small real Linux (Alpine) under QEMU's software
-//! emulation (TCG, no virtualization), to make test images with the real tools and to check what DerpOS wrote.
+//! Port of tools/linuxvm.py: runs shell commands in a small real Linux (Alpine) under QEMU (by default software
+//! emulation, TCG), to make test images with the real tools and to check what DerpOS wrote.
 //!
 //!     derptool linuxvm [--disk image] [--xfer image] [--pkg e2fsprogs,sfdisk] [--mem N] [--smp N]
-//!                      [--timeout seconds] 'command' ['command' ...]
+//!                      [--machine q35] [--timeout seconds] 'command' ['command' ...]
 //!
 //! `--xfer` is a second raw image (/dev/vda) to carry files in and out, e.g. a tar archive. env QEMU_ACCEL
-//! selects an accelerator (default: software emulation).
+//! selects an accelerator (default: software emulation). `--machine q35` gives the disk the same AHCI controller
+//! as the DerpOS VM, for comparisons between the two.
 //!
-//! The disk image (raw, second IDE drive, /dev/sda in the VM) is changed in place. Each command's output is
+//! The disk image (raw, IDE or with q35 AHCI, /dev/sda in the VM) is changed in place. Each command's output is
 //! printed; the exit code of the last failing command is the exit code of this tool (1 on VM errors).
 //!
 //! Files come from the cache dir <project>/.scratch/linux (override: env LINUXVM_CACHE): alpine-virt.iso,
@@ -179,12 +180,13 @@ struct Options {
     pkgs: String,
     mem: String,
     smp: String,
+    machine: Option<String>,
     /// Seconds one command may take.
     timeout: u64,
 }
 
 fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i32, String> {
-    let Options { disk, xfer, pkgs, mem, smp, timeout } = options;
+    let Options { disk, xfer, pkgs, mem, smp, machine, timeout } = options;
     let iso = cache.join("alpine-virt.iso");
     let kernel = cache.join("vmlinuz-virt");
     let initrd = cache.join("initramfs-virt");
@@ -218,6 +220,9 @@ fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i3
     if let Ok(accel) = std::env::var("QEMU_ACCEL") {
         cmd.args(["-accel", &accel]);
     }
+    if let Some(m) = machine {
+        cmd.args(["-machine", m]);
+    }
     cmd.args(["-m", mem, "-smp", smp, "-display", "none", "-serial"])
         .arg(format!("tcp:127.0.0.1:{port},server=on,wait=off"))
         .args(["-nic", "user,model=e1000", "-cdrom"])
@@ -228,7 +233,7 @@ fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i3
         .arg(abs(&initrd))
         .args([
             "-append",
-            "console=ttyS0 modules=loop,squashfs,sd-mod,sr_mod,cdrom,isofs,ata_piix,e1000,virtio_pci,virtio_blk quiet",
+            "console=ttyS0 modules=loop,squashfs,sd-mod,sr_mod,cdrom,isofs,ata_piix,ahci,e1000,virtio_pci,virtio_blk quiet",
         ]);
     if let Some(x) = xfer {
         cmd.arg("-drive")
@@ -284,8 +289,15 @@ fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i3
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let mut options =
-        Options { disk: None, xfer: None, pkgs: "e2fsprogs".into(), mem: "1024".into(), smp: "2".into(), timeout: 900 };
+    let mut options = Options {
+        disk: None,
+        xfer: None,
+        pkgs: "e2fsprogs".into(),
+        mem: "1024".into(),
+        smp: "2".into(),
+        machine: None,
+        timeout: 900,
+    };
     let mut commands: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -296,7 +308,7 @@ pub fn run(args: &[String]) -> i32 {
                 Some((n, v)) => (n, Some(v.to_string())),
                 None => (rest, None),
             };
-            if !matches!(n, "disk" | "xfer" | "pkg" | "mem" | "smp" | "timeout") {
+            if !matches!(n, "disk" | "xfer" | "pkg" | "mem" | "smp" | "machine" | "timeout") {
                 eprintln!("linuxvm: unknown option --{n}");
                 return 2;
             }
@@ -317,6 +329,7 @@ pub fn run(args: &[String]) -> i32 {
                 "pkg" => options.pkgs = v,
                 "mem" => options.mem = v,
                 "smp" => options.smp = v,
+                "machine" => options.machine = Some(v),
                 _ => match v.parse() {
                     Ok(seconds) => options.timeout = seconds,
                     Err(_) => {
@@ -331,7 +344,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     if commands.is_empty() {
         eprintln!(
-            "usage: derptool linuxvm [--disk image] [--xfer image] [--pkg a,b] [--mem N] [--smp N] [--timeout s] 'command' ..."
+            "usage: derptool linuxvm [--disk image] [--xfer image] [--pkg a,b] [--mem N] [--smp N] [--machine q35] [--timeout s] 'command' ..."
         );
         return 2;
     }

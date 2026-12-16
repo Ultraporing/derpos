@@ -116,6 +116,24 @@ unsafe extern "sysv64" {
     fn svm_enter(vmcb: u64, host: u64, registers: *mut Registers);
 }
 
+/// Saves the vector registers into `save` and loads those in `load` (both XSAVE areas of `cpu::xsave_size` bytes,
+/// 64-byte aligned, or FXSAVE areas). Interrupts must be off.
+fn vector_swap(save: u64, load: u64) {
+    let mask = cpu::xsave_mask();
+    // SAFETY: both addresses are page aligned blocks of at least the XSAVE size; the load area was written by the same
+    // instruction (or initialised with an empty header), so XRSTOR cannot fault on reserved bits.
+    unsafe {
+        if mask != 0 {
+            let (lo, hi) = (mask as u32, (mask >> 32) as u32);
+            asm!("xsave64 [{}]", in(reg) save, in("eax") lo, in("edx") hi, options(nostack));
+            asm!("xrstor64 [{}]", in(reg) load, in("eax") lo, in("edx") hi, options(nostack));
+        } else {
+            asm!("fxsave64 [{}]", in(reg) save, options(nostack));
+            asm!("fxrstor64 [{}]", in(reg) load, options(nostack));
+        }
+    }
+}
+
 /// Can this CPU run guests the way `Machine` needs?
 pub fn available() -> Result<(), &'static str> {
     let highest = __cpuid(0x8000_0000).eax;
@@ -135,6 +153,10 @@ pub struct Control {
     vmcb: Block,
     host_save: Block,  // VM_HSAVE_PA
     host_extra: Block, // FS, GS, TR and system call registers of the host (vmsave)
+    // VMRUN does not swap x87, SSE and AVX registers: the guest would see (and change) those of the host thread that
+    // runs it. `enter` saves the host's into `host_fpu` and loads the guest's own from `guest_fpu`, and back.
+    host_fpu: Block,
+    guest_fpu: Block,
     _io_map: Block,
     _msr_map: Block,
 }
@@ -170,10 +192,17 @@ impl Control {
         vmcb.write(DR7, 0x400u64);
         vmcb.write(RFLAGS, 2u64);
         vmcb.write(PAT, 0x0007_0406_0007_0406u64);
+        let fpu_bytes = cpu::xsave_size().max(512).next_multiple_of(4096);
+        let mut guest_fpu = Block::new(fpu_bytes)?;
+        // the state of a reset machine; XSTATE_BV (XSAVE header) stays 0, which loads the initial value of the rest
+        guest_fpu.write(0, 0x037Fu16);
+        guest_fpu.write(24, 0x1F80u32);
         Ok(Control {
             vmcb,
             host_save: Block::new(4096)?,
             host_extra: Block::new(4096)?,
+            host_fpu: Block::new(fpu_bytes)?,
+            guest_fpu,
             _io_map: io_map,
             _msr_map: msr_map,
         })
@@ -350,11 +379,15 @@ impl Control {
         cpu::wrmsr(EFER, cpu::rdmsr(EFER) | 1 << 12);
         cpu::wrmsr(VM_HSAVE_PA, self.host_save.address());
         // With GIF clear and IF set, a host interrupt ends the guest and is taken after STGI.
+        // interrupts are off until the guest runs (GIF is clear inside), so no thread switch can see the guest's
+        // vector registers or lose the host thread's
+        vector_swap(self.host_fpu.address(), self.guest_fpu.address());
         unsafe {
             asm!("clgi", "sti", options(nostack));
             svm_enter(self.vmcb.address(), self.host_extra.address(), registers);
             asm!("cli", "stgi", options(nostack));
         }
+        vector_swap(self.guest_fpu.address(), self.host_fpu.address());
         if enabled {
             cpu::sti();
         }

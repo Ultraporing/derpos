@@ -17,6 +17,8 @@ impl Controller {
         // context entries so far: above 1 once an interface has been configured
         let current = (self.devices[device].output.read32(0) >> 27) as usize;
         let (mut add, mut max_dci) = (1u32, current.max(1));
+        // installed once the controller has taken them; until then it may still use the old ones
+        let mut streams = Vec::new();
         for info in &interface.endpoints {
             let (kind, index) = ((info.attributes & 3) as u32, dci(info.address));
             if info.address & 15 == 0 || kind < 2 {
@@ -42,13 +44,22 @@ impl Controller {
                 _ => 0,
             };
             let endpoint = &mut self.devices[device].endpoints[index];
-            if endpoint.ring.is_none() {
-                endpoint.ring = Some(Ring::new().ok_or(Error::Failed)?);
-            }
-            let head = endpoint.ring.as_ref().ok_or(Error::Failed)?.head();
+            let log = if kind == 2 && speed >= 4 { info.use_streams.min(self.max_psa) } else { 0 };
+            let (head, state) = if log >= 2 {
+                let s = streams::Streams::new(log).ok_or(Error::Failed)?;
+                let head = s.array.addr();
+                streams.push((index, Some(s)));
+                (head, (log as u32 - 1) << 10 | 1 << 15) // MaxPStreams, linear stream array
+            } else {
+                if endpoint.ring.is_none() {
+                    endpoint.ring = Some(Ring::new().ok_or(Error::Failed)?);
+                }
+                streams.push((index, None));
+                (endpoint.ring.as_ref().ok_or(Error::Failed)?.head(), 0)
+            };
             let context = index + 1;
             let direction = if info.address >> 7 != 0 { 4 } else { 0 };
-            self.set(device, context, 0, interval << 16);
+            self.set(device, context, 0, interval << 16 | state);
             self.set(device, context, 1, 3 << 1 | (kind + direction) << 3 | burst << 8 | mps << 16);
             self.set(device, context, 2, head as u32);
             self.set(device, context, 3, (head >> 32) as u32);
@@ -56,6 +67,17 @@ impl Controller {
             add |= 1 << index;
             max_dci = max_dci.max(index);
         }
+        // an endpoint that is configured already (a Linux driver selects an interface again) is dropped and added:
+        // adding alone is an error to real controllers. Its old transfers are over with that.
+        let mut drop = 0u32;
+        for index in (2..32).filter(|i| add & 1 << i != 0) {
+            if self.devices[device].output.read32(index * self.context_size) & 7 != 0 {
+                drop |= 1 << index;
+                let e = &mut self.devices[device].endpoints[index];
+                (e.busy, e.submitted) = (false, false);
+            }
+        }
+        self.set(device, 0, 0, drop);
         self.set(device, 0, 1, add);
         // copy the slot context, with the new context count
         for word in 0..4 {
@@ -79,6 +101,9 @@ impl Controller {
         }
         let (input, slot) = (self.devices[device].input.addr(), self.devices[device].slot);
         self.command(input, CONFIGURE_ENDPOINT << 10 | (slot as u32) << 24)?;
+        for (index, s) in streams {
+            self.devices[device].endpoints[index].streams = s;
+        }
         // SET_CONFIGURATION only once: it would reset endpoints already in use
         if current <= 1 {
             let value = *self.devices[device].config.get(5).ok_or(Error::Failed)?;
@@ -116,6 +141,7 @@ impl Controller {
             hub_multi: false,
             speed,
             dead: false,
+            generation: self.devices.get(entry).map_or(1, |d| d.generation.wrapping_add(1)),
             gone: false,
             input,
             output,
@@ -125,6 +151,7 @@ impl Controller {
             config: Vec::new(),
             product: String::new(),
             drivers: Vec::new(),
+            lx: false,
         };
         let n = if entry < self.devices.len() {
             self.devices[entry] = device;

@@ -205,12 +205,14 @@ impl Keyboard {
                 self.errors += 1;
                 if self.errors >= 3 {
                     println!("usb keyboard: too many errors, ignored from now on");
+                    self.held = None; // a key held at that moment must not repeat for ever
                     return;
                 }
             }
         }
         if c.submit(self.device, self.endpoint, self.report.addr(), self.length).is_err() {
             self.errors = 3;
+            self.held = None;
         }
     }
 }

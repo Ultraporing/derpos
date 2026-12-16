@@ -8,6 +8,10 @@ use alloc::vec::Vec;
 
 /// Answers one file request of a program.
 fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
+    files.for_program(|files| answer(files, request))
+}
+
+fn answer(files: &mut Files, request: process::Request) -> process::Response {
     match request {
         process::Request::Load(path) => match path.strip_prefix("/@windows/") {
             Some(name) => files.windows_file(name),

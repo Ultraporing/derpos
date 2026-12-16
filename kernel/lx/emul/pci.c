@@ -110,6 +110,7 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 
 		for (id = driver->id_table; id->vendor || id->subvendor || id->class_mask; id++) {
 			struct lx_pci *own;
+			int error;
 
 			if (!matches(id, &found))
 				continue;
@@ -120,8 +121,11 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 			own->dev.dev.driver = &driver->driver;
 			driver->driver.name = name;
 			// a device the driver does not take is not an error of the registration
-			if (driver->probe(&own->dev, id))
+			error = driver->probe(&own->dev, id);
+			if (error) {
+				pr_warn("%s: probe of %s failed with error %d\n", name, own->name, error);
 				dk_free(own);
+			}
 			break;
 		}
 	}
@@ -301,4 +305,76 @@ int pci_enable_msi(struct pci_dev *dev)
 		return -ENOSYS;
 	dev->msi_enabled = 1;
 	return 0;
+}
+
+int pci_read_config_byte(const struct pci_dev *dev, int where, u8 *value)
+{
+	if (where < 0 || where > 255) {
+		*value = 0xff;
+		return PCIBIOS_BAD_REGISTER_NUMBER;
+	}
+	*value = dk_pci_read(index_of(dev), where & ~3) >> (8 * (where & 3));
+	return 0;
+}
+
+int pci_write_config_byte(const struct pci_dev *dev, int where, u8 value)
+{
+	unsigned int shift = 8 * (where & 3);
+	u32 old;
+
+	if (where < 0 || where > 255)
+		return PCIBIOS_BAD_REGISTER_NUMBER;
+	old = dk_pci_read(index_of(dev), where & ~3);
+	dk_pci_write(index_of(dev), where & ~3, (old & ~(0xffU << shift)) | (u32)value << shift);
+	return 0;
+}
+
+// one MSI message, or the interrupt line DerpOS asks the handler for anyway
+int pci_alloc_irq_vectors(struct pci_dev *dev, unsigned int min, unsigned int max, unsigned int flags)
+{
+	if (flags & PCI_IRQ_MSI)
+		pci_enable_msi(dev);
+	return min > 1 ? -ENOSPC : 1;
+}
+
+int pci_irq_vector(struct pci_dev *dev, unsigned int nr)
+{
+	return nr ? -EINVAL : dev->irq;
+}
+
+int pcim_enable_device(struct pci_dev *dev)
+{
+	return pci_enable_device(dev);
+}
+
+void __iomem *pcim_iomap_region(struct pci_dev *dev, int bar, const char *name)
+{
+	void __iomem *address = pci_ioremap_bar(dev, bar);
+
+	return address ? address : IOMEM_ERR_PTR(-EINVAL);
+}
+
+int pcim_set_mwi(struct pci_dev *dev)
+{
+	return pci_set_mwi(dev);
+}
+
+int pcie_set_readrq(struct pci_dev *dev, int rq)
+{
+	return 0;
+}
+
+int pci_reset_bus(struct pci_dev *dev)
+{
+	return -ENOSYS;
+}
+
+int pci_status_get_and_clear_errors(struct pci_dev *dev)
+{
+	return 0;
+}
+
+unsigned int lx_pci_index(const struct pci_dev *dev)
+{
+	return index_of(dev);
 }

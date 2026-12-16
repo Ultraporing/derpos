@@ -26,12 +26,16 @@ pub(super) fn selftest() {
     results.extend(keymap::selftest());
     results.extend(settings::selftest());
     results.push(("login: store, rights, backoff", crate::session::selftest()));
-    results.push(("usb: report descriptor of a tablet, hostile hub descriptors", crate::usb::selftest()));
+    results
+        .push(("usb: tablet report descriptor, hostile hub descriptors and UAS status units", crate::usb::selftest()));
     results.push(("display: the file of the resolution", crate::resolution::selftest()));
     #[cfg(feature = "linux-drivers")]
     results.push(("drivers: matching of device names", crate::lx::selftest()));
     results.push(("location: answer and settings", crate::location::selftest()));
-    results.push(("web: redirects keep encryption", crate::web::selftest()));
+    results.push((
+        "web and tls: redirects keep encryption, chunked bodies, download pace, handshake order",
+        crate::web::selftest() && crate::tls::selftest(),
+    ));
     results.push(("ntfs: an unfinished log is noticed", crate::ntfs::logfile::selftest()));
     results.push(("xfs: an unfinished log is noticed", crate::xfs::log::selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
@@ -46,6 +50,7 @@ pub(super) fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("filesystems: sizes chosen by programs are bounded", crate::fs::selftest()));
+    results.push(("disk cache: read-ahead for large sequential reads", crate::cache::selftest()));
     results.push(("windows programs: drive letters of an installation, environment", process::winapi_selftest()));
     results.push(("batch files: steps, variables, loops, calls, hostile lines", crate::batch::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));

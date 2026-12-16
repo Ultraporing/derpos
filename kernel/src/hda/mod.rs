@@ -70,6 +70,8 @@ struct Hda {
     input: Option<(usize, paths::Path)>,
     jacks: jack::Jacks,
     description: String,
+    /// Commands in a row that got no answer: a codec that is dead is not asked (50 ms each) for every widget.
+    silent: core::sync::atomic::AtomicU32,
 }
 
 static HDA: Mutex<Option<Hda>> = Mutex::new(None);
@@ -96,6 +98,20 @@ impl Hda {
 
     /// Sends a command through the immediate command interface.
     fn command(&self, word: u32) -> Option<u32> {
+        use core::sync::atomic::Ordering::Relaxed;
+        if self.silent.load(Relaxed) >= 8 {
+            return None;
+        }
+        let answer = self.command_once(word);
+        if answer.is_some() {
+            self.silent.store(0, Relaxed);
+        } else {
+            self.silent.fetch_add(1, Relaxed);
+        }
+        answer
+    }
+
+    fn command_once(&self, word: u32) -> Option<u32> {
         let end = cpu::Deadline::after_ms(50);
         while self.r16(ICIS) & 1 != 0 {
             if end.expired() {
