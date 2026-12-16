@@ -19,6 +19,7 @@ impl Btrfs {
 
     /// Starts a transaction: the block groups and the free metadata space.
     pub(super) fn begin(&mut self) -> Result<()> {
+        self.last = None; // every change of the volume goes through here
         self.txn.dirty.clear();
         self.txn.events.clear();
         self.txn.free.clear();

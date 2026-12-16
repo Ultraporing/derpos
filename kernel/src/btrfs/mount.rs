@@ -37,6 +37,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         default_subvolume: 5,
         trees: Vec::new(),
         writable: false,
+        last: None,
         txn: Transaction { superblock: sb.clone(), ..Transaction::default() },
     };
     // the first chunks come with the superblock, the rest from the chunk tree

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Faster (#67): btrfs reads only the extents a positional read needs and remembers the file read last; before, every piece read the whole file, and files too big to read whole could not be read in pieces at all. A 2 MiB file read in 4 KiB pieces rose from 1 to 422 MB/s (zlib compressed: from under 1 to 47 MB/s) in QEMU.
 - Fixed: on a case-insensitive HFS+ volume a symbolic link typed in another case is followed. btrfs and HFS+ also look one name up instead of listing the folder.
 - Faster (#67): following a symbolic link looks up one name per folder instead of listing the folders (on ext4 a listing reads every inode). Reads through a link to a folder on ext4 rose from 11 to 31 MB/s in 4 KiB pieces and from 159 to 363 MB/s in 64 KiB pieces.
 - Faster (#67): ext4 and XFS remember the file read last, so a file read in pieces is looked up once (as NTFS does). For an ext4 file five folders deep, one of them with 500 files, 4 KiB reads rose from 160 to 1220 MB/s (QEMU with hardware virtualization, SATA disk).
