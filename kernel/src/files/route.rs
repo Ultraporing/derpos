@@ -46,6 +46,9 @@ impl Files {
     /// (or the part that cannot be looked up: the caller's error stands).
     pub(super) fn resolve(&mut self, path: &str) -> Result<String> {
         let mut path = String::from(path);
+        if !self.fs()?.links() {
+            return Ok(path); // no listing of every folder on the way, for every piece of a file read
+        }
         'again: for _ in 0..16 {
             let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
             let mut prefix = String::new();

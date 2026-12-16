@@ -2,11 +2,12 @@
 //! to the disk, unless they continue a stream (below). Writes reach the device before `write` returns, so the
 //! ordering that the file systems rely on is unchanged, and `flush` is passed through.
 //!
-//! Read-ahead: a miss on the line right after the last one read is taken as a sequential stream, and the lines after
+//! Read-ahead: a miss on the line right after one read recently is taken as a sequential stream, and the lines after
 //! it are fetched in the same request, as one larger read (so NVMe and AHCI move them with few big commands). The
 //! window starts at 64 KiB and doubles with every further sequential miss up to 1 MiB; a miss anywhere else reads only
-//! its own line and shrinks the window again. Read-ahead stops at the first line that is cached already and never
-//! adds more than the window to the cache, whose size stays bounded by `LINES`. One stream per disk is followed.
+//! its own line. Read-ahead stops at the first line that is cached already and never adds more than the window to the
+//! cache, whose size stays bounded by `LINES`. The last `STREAMS` places read are followed, each with its own window:
+//! a file system looks at its own tables between two pieces of a file.
 //!
 //! Large reads (64 to 512 KiB) have a stream of their own: one that starts exactly where the last large read ended
 //! comes from the lines, fetched 128 KiB to 1 MiB at a time. The small reads a file system makes in between (its own
@@ -26,6 +27,8 @@ const LINES: usize = 512; // 16 MiB per disk
 /// Read-ahead window in lines: 64 KiB to 1 MiB.
 const MIN_WINDOW: u64 = 2;
 const MAX_WINDOW: u64 = 32;
+/// Places followed for small reads.
+const STREAMS: usize = 8;
 /// The largest read that is served from the lines when it continues a stream; its window starts at `FIRST_AHEAD` lines.
 const STREAM_MAX: usize = 512 * 1024;
 const FIRST_AHEAD: u64 = 4;
@@ -40,15 +43,23 @@ struct Line {
     used: u64,
 }
 
+/// A place read by small reads.
+#[derive(Clone, Copy)]
+struct Place {
+    next: u64,   // the line after the last one read there: a miss on it is sequential
+    window: u64, // lines such a miss reads
+}
+
+const NOWHERE: Place = Place { next: u64::MAX, window: MIN_WINDOW };
+
 struct State {
     lines: BTreeMap<u64, Line>, // by line number
     by_age: BTreeMap<u64, u64>, // last use -> line number
     clock: u64,
-    medium: Option<u32>, // the medium the lines were read from
-    next: u64,           // the line after the last one read: a miss there is sequential
-    window: u64,         // lines a sequential miss reads
-    stream: u64,         // the sector after the last large read: a large one from there continues the stream
-    ahead: u64,          // lines a miss of that stream reads
+    medium: Option<u32>,      // the medium the lines were read from
+    places: [Place; STREAMS], // the most recently used first
+    stream: u64,              // the sector after the last large read: a large one from there continues the stream
+    ahead: u64,               // lines a miss of that stream reads
 }
 
 impl State {
@@ -58,11 +69,23 @@ impl State {
             by_age: BTreeMap::new(),
             clock: 0,
             medium: None,
-            next: u64::MAX,
-            window: MIN_WINDOW,
+            places: [NOWHERE; STREAMS],
             stream: u64::MAX,
             ahead: FIRST_AHEAD,
         }
+    }
+
+    /// Line `number` is read by a small read: moves the place it belongs to (or a new one, for the oldest) to the
+    /// front. Returns whether the line follows that place, so that a miss on it is sequential.
+    fn visit(&mut self, number: u64) -> bool {
+        let found = self.places.iter().position(|p| p.next == number || p.next == number + 1);
+        let at = found.unwrap_or(STREAMS - 1);
+        let mut place = found.map_or(NOWHERE, |i| self.places[i]);
+        let sequential = place.next == number;
+        place.next = number + 1;
+        self.places.copy_within(..at, 1);
+        self.places[0] = place;
+        sequential
     }
 
     fn touch(&mut self, number: u64) {
@@ -91,8 +114,7 @@ impl State {
             self.medium = medium;
             self.lines.clear();
             self.by_age.clear();
-            self.next = u64::MAX;
-            self.window = MIN_WINDOW;
+            self.places = [NOWHERE; STREAMS];
             self.stream = u64::MAX;
             self.ahead = FIRST_AHEAD;
         }
@@ -154,8 +176,9 @@ impl Cached {
         self.disk.read(lba, buf)
     }
 
-    /// Brings line `number` into the cache, with up to `wanted - 1` of the lines after it in the same read.
-    fn fetch(&self, state: &mut State, number: u64, wanted: u64) -> Result<()> {
+    /// Brings line `number` into the cache, with up to `wanted - 1` of the lines after it in the same read. False:
+    /// those could not be read, so no window may stay large.
+    fn fetch(&self, state: &mut State, number: u64, wanted: u64) -> Result<bool> {
         let per_line = self.per_line();
         let lines_end = self.disk.sector_count() / per_line;
         let mut count = 1;
@@ -163,9 +186,10 @@ impl Cached {
             count += 1;
         }
         let mut data = vec![0; count as usize * LINE];
+        let mut whole = true;
         if count > 1 && self.disk_read(number * per_line, &mut data).is_err() {
             // a bad sector further on must not fail this read: only the line itself
-            (count, state.window, state.ahead) = (1, MIN_WINDOW, FIRST_AHEAD);
+            (count, whole) = (1, false);
             data.truncate(LINE);
         }
         if count == 1 {
@@ -180,7 +204,7 @@ impl Cached {
             }
         }
         state.touch(number); // the line asked for is the most recent, whatever the read-ahead pushed out
-        Ok(())
+        Ok(whole)
     }
 
     /// A read from the lines (`cacheable` or `continues` allowed it), with the state held.
@@ -192,6 +216,8 @@ impl Cached {
             let number = at / per_line;
             let offset = (at % per_line) as usize * sector;
             let length = (LINE - offset).min(buf.len() - done);
+            // large reads of a stream leave the places of the small ones alone
+            let sequential = !stream && state.visit(number);
             if state.lines.contains_key(&number) {
                 HITS.fetch_add(1, Ordering::Relaxed);
                 state.touch(number);
@@ -203,21 +229,20 @@ impl Cached {
                     let wanted = rest.max(state.ahead);
                     state.ahead = (state.ahead * 2).min(MAX_WINDOW);
                     wanted
-                } else if number == state.next {
-                    let wanted = state.window;
-                    state.window = (state.window * 2).min(MAX_WINDOW);
+                } else if sequential {
+                    let wanted = state.places[0].window;
+                    state.places[0].window = (wanted * 2).min(MAX_WINDOW);
                     wanted
                 } else {
-                    state.window = MIN_WINDOW;
                     1
                 };
-                if self.fetch(state, number, wanted).is_err() {
+                match self.fetch(state, number, wanted) {
+                    Ok(true) => {}
+                    Ok(false) if stream => state.ahead = FIRST_AHEAD,
+                    Ok(false) => state.places[0].window = MIN_WINDOW,
                     // a bad sector elsewhere in the line must not fail this read
-                    return self.disk_read(lba, buf);
+                    Err(_) => return self.disk_read(lba, buf),
                 }
-            }
-            if !stream {
-                state.next = number + 1;
             }
             let line = &state.lines[&number].data;
             buf[done..done + length].copy_from_slice(&line[offset..offset + length]);
@@ -391,5 +416,13 @@ pub fn selftest() -> bool {
     for piece in [20, 10, 28, 6] {
         ok &= disk.read(piece as u64 * SECTORS, &mut buf).is_ok() && same(&buf, piece);
     }
-    ok && commands(before) == 4
+    ok &= commands(before) == 4;
+
+    // a file read in 4 KiB pieces with the file system's tables, in two other places, looked at before each
+    let (disk, before) = (wrap(ram.clone()), commands(0));
+    for sector in (16 * SECTORS..32 * SECTORS).step_by(8) {
+        ok &= disk.read(0, &mut small).is_ok() && disk.read(8 * SECTORS, &mut small).is_ok();
+        ok &= disk.read(sector, &mut small).is_ok() && small == pattern[sector as usize * 512..][..4096];
+    }
+    ok && commands(before) <= 10
 }

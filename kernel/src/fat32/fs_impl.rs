@@ -3,6 +3,10 @@
 use super::*;
 
 impl FileSystem for Fat32 {
+    fn links(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &'static str {
         "FAT32"
     }
