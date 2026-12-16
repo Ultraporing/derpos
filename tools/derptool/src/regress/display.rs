@@ -1,6 +1,7 @@
 //! display-virtio: the virtio-gpu driver. The desktop renders through it (QEMU's screendump shows the device's
 //! picture), the mode changes at run time, the firmware has no framebuffer at all (virtio-gpu-pci) and still the
-//! screen works, and without the device the firmware's framebuffer stays.
+//! screen works. The standard VGA card changes its size too, and a card without a driver keeps the firmware's
+//! framebuffer.
 
 use super::*;
 
@@ -109,21 +110,52 @@ pub fn g_display_virtio(r: &mut R) {
     let (ok, out) =
         r.gui_with("heads", None, &["--gpu", "virtio-gpu-pci,max_outputs=2"], &["cmd:display", "expect:monitors: 2"]);
     r.check("virtio-gpu: every screen of the device is listed (max_outputs=2)", ok && out.contains("1: 1280x800 main"));
-    // no device: the firmware's framebuffer, and no mode change at run time
-    let (ok, out) = r.gui(
+    // the standard VGA card: the same size at first, then others at once; and bochs-display, the card without ports
+    for (sub, extra) in [("std", &[][..]), ("bochs", &["--gpu", "bochs-display"][..])] {
+        let (ok, out) = r.gui_with(
+            sub,
+            None,
+            extra,
+            &[
+                "cmd:display",
+                "type:gui",
+                "wait:4",
+                &format!("screen:desktop:1280x800:{DESKTOP}"),
+                "type:display mode 1920x1080",
+                "wait:3",
+                &format!("screen:larger:1920x1080:{DESKTOP}"),
+                "key:ctrl-alt-q",
+                "wait:2",
+                "cmd:display",
+                "screen:text:1920x1080:000000",
+                "cmd:echo done",
+            ],
+        );
+        let name = if sub == "std" { "standard VGA" } else { "bochs-display" };
+        r.check(
+            &format!("{name}: the size changes at run time, on the desktop and in text mode"),
+            ok && out.contains("display: standard VGA 1280x800")
+                && out.contains("display: standard VGA 1920x1080")
+                && out.contains("screen larger: 1920x1080")
+                && out.contains("screen text: 1920x1080"),
+        );
+    }
+    // a card DerpOS has no driver for (ramfb): the firmware's framebuffer, and no mode change at run time
+    let (ok, out) = r.gui_with(
         "gop",
         None,
+        &["--gpu", "ramfb"],
         &[
             "cmd:display",
             "cmd:display mode 1024x768",
             "type:gui",
             "wait:4",
-            &format!("screen:desktop:1280x800:{DESKTOP}"),
+            &format!("screen:desktop:800x600:{DESKTOP}"),
             "key:ctrl-alt-q",
         ],
     );
     r.check(
         "virtio-gpu: without the device the firmware framebuffer is used and the mode stays",
-        ok && out.contains("display: firmware framebuffer 1280x800") && out.contains("only a display device"),
+        ok && out.contains("display: firmware framebuffer 800x600") && out.contains("only a display device"),
     );
 }
