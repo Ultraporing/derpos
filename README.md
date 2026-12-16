@@ -36,6 +36,8 @@ data you care about.
 | ![Settings: clock, automatic time and time server](docs/screenshots/settings-date-time.png) | ![Settings: time zone picker with a world map](docs/screenshots/settings-time-zone.png) |
 | **Display** | **Auto localisation** |
 | ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
+| **Sound settings** | |
+| ![Settings: sound card, outputs and volumes](docs/screenshots/settings-sound.png) | |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
 | **Text editor (desktop)** | **`edit` (text mode)** |
@@ -124,7 +126,7 @@ temporary file (`snapshot=on`).
 - Shell: `cp -r`, `mv` (also into folders), `rm -r`, `touch`, `wc`, `head`, `tail`
 - Shell: pipes and redirection (`ls | grep txt`, `echo hi > a.txt`, `>>`), filters `grep`, `sort`, `uniq`, `rev`, `tee`
 - Shell: variables (`set NAME=value`, `$NAME`, `$?`), arithmetic `$(( ))` and DerpScript with functions (`.ds` files, `ds file`, `source file`; `docs/derpscript.md`); autostart scripts `boot.ds`, `terminal.ds`, `gui.ds` on the boot partition (`docs/autostart.md`, `Autostart.Enabled`)
-- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
+- GUI Settings app (start menu, or a click on the tray clock or layout slot): region and formats, keyboard layouts and order, date and time with a time zone map, clock display, display rotation, zoom and resolution (a resolution is tried at the next start and kept only on confirmation), sound (what the driver found, volumes, a test tone); every change is applied and saved at once, each page has "Reset to defaults" (`docs/settings-api.md`)
 - Clock: date and time in the shell, time zones with daylight saving time, locale and format settings, keyboard layouts (`docs/settings-api.md`)
 - Languages: English and German for day and month names (`date`, `cal`, taskbar clock) and the main desktop texts
   (start menu, window titles, Settings sidebar, explorer); `locale language de` or Settings > Region & Language

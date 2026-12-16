@@ -292,4 +292,5 @@ looked the path up again, listing each folder on the way to follow symbolic link
 | NTFS | 101 MB/s | 276 MB/s | 1771 MB/s |
 | exFAT | 126 MB/s | 704 MB/s | 1043 MB/s |
 
-ext4, XFS, btrfs and HFS+ have symbolic links and still list the folders for every piece.
+Since 0.20 ext4, XFS and btrfs remember the file read last, and every driver with symbolic links follows them only after a failed
+read. ext4, file five folders deep (QEMU/WHPX): 4 KiB reads 11 -> 1220 MB/s. exFAT, file in 8192 extents: 44 -> about 1000 MB/s.
