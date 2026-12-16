@@ -191,6 +191,8 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         devices: Vec::new(),
         fresh: Vec::new(),
         removed: Vec::new(),
+        #[cfg(feature = "linux-drivers")]
+        lx_lost: false,
         next_look: 0,
         next_hub_look: 0,
         settle: [0; 256],

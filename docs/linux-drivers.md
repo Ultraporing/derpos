@@ -129,8 +129,8 @@ unsigned ever runs, and in stages that each work alone:
 
 1. **Modules from disk** (done, see above): ET_REL modules from `/drivers/` of the boot volume, loaded only if
    their SHA-256 is in a manifest whose signature verifies against the key built into the kernel.
-2. **Matching** (PCI and USB at start, USB also on hot plug done): the manifest is the index, device name patterns
-   per module.
+2. **Matching** (PCI and USB at start done; USB on hot plug takes the same path, untested): the manifest is the
+   index, device name patterns per module.
 3. **Fetching.** Modules are built from Linux 6.18 LTS by the CI (free runners) or by the owner, signed offline with
    the owner's key (the same way the EFI image is signed), and published as release files. The kernel's own HTTPS
    client fetches the signed manifest, compares versions with `drivers/`, downloads what is missing or newer into a
@@ -217,9 +217,9 @@ configuration; no normal test covers it. Linux's own documentation warns that th
 
 **Hot plug.** An adapter may be plugged in or pulled out while the system runs. When it goes, its URBs end with
 `-ESHUTDOWN`, every driver's `disconnect` runs (a network device that is up is stopped first) and everything said to
-the old device fails from then on; a new one is probed, with its driver from a signed set if needed. Tested in QEMU
-with `usb-net` and `cdc_ether` only, not with one of the drivers in the table above or on real hardware. A driver
-keeps pointers to its removed device, so the few kilobytes of its structures are not given back: each plug cycle
+the old device fails from then on; a new one is probed, and signed driver sets are looked at as at boot (untested
+on hot plug). Tested in QEMU with `usb-net` and `cdc_ether` only, not with one of the drivers in the table above or on
+real hardware. A driver keeps pointers to its removed device, so the few kilobytes of its structures are not given back: each plug cycle
 costs that much memory until the restart.
 
 Not there: isochronous transfers, suspend. A build with `DERP_LX_USB=1` hands CDC ECM adapters to Linux's

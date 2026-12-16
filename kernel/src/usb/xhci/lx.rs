@@ -22,7 +22,7 @@ impl Controller {
         self.lx_peek(device)
     }
 
-    /// Was the entry's last device the Linux layer's? Also true right after it is unplugged.
+    /// Is the entry's device the Linux layer's? Still true after it is unplugged, until the entry is reused.
     pub fn lx_had(&self, device: usize) -> bool {
         self.devices.get(device).is_some_and(|d| d.lx)
     }

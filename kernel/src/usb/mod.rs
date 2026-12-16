@@ -122,10 +122,10 @@ pub fn poll_input() -> u64 {
                 block::changed(); // a pulled stick leaves the list of disks
                 keyboards.retain(|k| !k.is(index, gone));
                 mice.retain(|m| !m.is(index, gone));
-                #[cfg(feature = "linux-drivers")]
-                {
-                    linux |= c.lx_had(gone);
-                }
+            }
+            #[cfg(feature = "linux-drivers")]
+            {
+                linux |= core::mem::take(&mut c.lx_lost);
             }
             for device in core::mem::take(&mut c.fresh) {
                 // an entry that is new again has no driver of the old device: never two on one entry
