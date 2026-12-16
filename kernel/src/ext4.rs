@@ -218,13 +218,12 @@ impl FileSystem for Ext4 {
     }
 
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
-        let (path, inode) = match self.last.take() {
-            Some(last) if last.0 == path => last,
-            _ => (String::from(path), self.lookup(path)?),
-        };
-        let read = self.read_range(&inode, offset, out);
-        self.last = Some((path, inode));
-        read
+        // a failed lookup keeps the old entry: a read through a link fails before it is followed
+        if self.last.as_ref().is_none_or(|last| last.0 != path) {
+            self.last = Some((String::from(path), self.lookup(path)?));
+        }
+        let Some((_, inode)) = &self.last else { return Err("not found") };
+        self.read_range(inode, offset, out)
     }
 
     fn write_at(&mut self, _path: &str, _offset: u64, _data: &[u8]) -> Result<()> {

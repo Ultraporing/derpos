@@ -4,7 +4,7 @@
 
 use super::Files;
 use crate::block::Result;
-use crate::fs::{DirEntry, Kind};
+use crate::fs::Kind;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -53,20 +53,18 @@ impl Files {
             let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
             let mut prefix = String::new();
             for (i, part) in parts.iter().enumerate() {
-                let entries = match self.fs()?.list(if prefix.is_empty() { "/" } else { &prefix }) {
-                    Ok(entries) => entries,
-                    Err(_) => return Ok(path),
-                };
-                match entries.into_iter().find(|e| e.name == *part) {
-                    Some(DirEntry { kind: Kind::Symlink(target), .. }) if !target.is_empty() => {
+                let next = format!("{prefix}/{part}");
+                // one name at a time: a listing would read every inode of the folder, for every piece of a file
+                let Ok(entry) = self.fs()?.stat(&next) else { return Ok(path) };
+                match entry.kind {
+                    Kind::Symlink(target) if !target.is_empty() => {
                         let base = if target.starts_with('/') { target } else { format!("{prefix}/{target}") };
                         path = self.absolute(&format!("{base}/{}", parts[i + 1..].join("/")));
                         continue 'again;
                     }
-                    Some(_) => {}
-                    None => return Ok(path),
+                    _ => {}
                 }
-                prefix = format!("{prefix}/{part}");
+                prefix = next;
             }
             return Ok(path);
         }
