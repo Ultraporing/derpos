@@ -210,9 +210,13 @@ Out of scope for now: physical attacks, side channels between processes on one C
   without `close_notify` is reported as cut off, and a clock set back before the build does not revive certificates that
   had run out by then (SNTP answers from before the build are refused, too). An authority
   restricted to certain names or uses is held to them (name constraints, extended key usage), and a critical extension
-  that is not understood refuses the certificate. Revocation and policies are not checked.
+  that is not understood refuses the certificate. Revocation and policies are not checked. The handshake messages are
+  taken only in the order of RFC 8446, none may cross a key change, and each is limited to 128 KiB.
 - **TCP**: a reset ends a connection only when it hits the expected sequence number exactly (RFC 5961); others in the
-  window are answered with the expected number.
+  window are answered with the expected number. A segment whose acknowledgement does not fit what was sent is dropped
+  (RFC 5961).
+- **Slow or huge answers**: the TLS handshake, each wait for TLS data and each send have an overall time limit, a
+  download below 4 KiB a second is given up, and a web answer that does not fit in memory is an error.
 - **No third-party code**: the kernel has no external crates, so there is no supply chain below the compiler.
 
 ## Known gaps (worked on in this order)

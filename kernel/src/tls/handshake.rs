@@ -2,6 +2,7 @@
 
 use super::roots::all_roots;
 use super::{Keys, Reader, Result, Session, alert_text, read_record};
+use crate::cpu::Deadline;
 use crate::crypto::ecdsa::{self, Curve};
 use crate::crypto::hash::Hash;
 use crate::crypto::hkdf::{expand_label, hkdf_extract};
@@ -51,23 +52,76 @@ fn client_hello(host: &str, public: &[u8; 32]) -> Vec<u8> {
     handshake_header(1, &body)
 }
 
+/// The longest handshake message taken from a server: its certificates are the largest (OpenSSL allows about 100 KiB),
+/// the length field allows 16 MiB.
+const MAX_MESSAGE: usize = 128 * 1024;
+/// The whole handshake, however slowly the server feeds it.
+const HANDSHAKE_MS: u64 = 30_000;
+
+/// What the server has to send next. Without a pre-shared key no message is left out or repeated (RFC 8446 section 4).
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Extensions,
+    Certificate,
+    Verify,
+    Finished,
+    Done,
+}
+
+/// The stage after a message of `kind`; None if it must not come now.
+fn next_stage(stage: Stage, kind: u8) -> Option<Stage> {
+    match (stage, kind) {
+        (Stage::Extensions, 8) => Some(Stage::Certificate),
+        (Stage::Certificate, 11) => Some(Stage::Verify),
+        (Stage::Verify, 15) => Some(Stage::Finished),
+        (Stage::Finished, 20) => Some(Stage::Done),
+        _ => None,
+    }
+}
+
+/// For `selftest`: the server's messages in their one order, and the message size limit.
+pub(super) fn selftest() -> bool {
+    let run = |kinds: &[u8]| kinds.iter().try_fold(Stage::Extensions, |stage, &kind| next_stage(stage, kind));
+    run(&[8, 11, 15, 20]) == Some(Stage::Done)
+        && [&[11u8][..], &[20], &[8, 8], &[8, 15], &[8, 20], &[8, 11, 11], &[8, 11, 20], &[8, 11, 15, 11]]
+            .iter()
+            .all(|kinds| run(kinds).is_none())
+        && run(&[8, 11, 15, 15]).is_none()
+        && run(&[8, 11, 15, 20, 20]).is_none()
+        && message_length(&[11, 0, 0]) == Ok(None)
+        && message_length(&[11, 0, 0, 2]) == Ok(Some(6))
+        && message_length(&[11, 2, 0, 0]).is_ok()
+        && message_length(&[11, 2, 0, 1]).is_err()
+        && message_length(&[11, 0xFF, 0xFF, 0xFF]).is_err()
+}
+
+/// The length with header of the message that `pending` starts with, once the header is there.
+fn message_length(pending: &[u8]) -> Result<Option<usize>> {
+    let &[_, a, b, c, ..] = pending else { return Ok(None) };
+    let length = (a as usize) << 16 | (b as usize) << 8 | c as usize;
+    if length > MAX_MESSAGE {
+        return Err("a handshake message is too long".into());
+    }
+    Ok(Some(4 + length))
+}
+
 /// The message of a handshake that arrives in pieces, one at a time.
 fn next_message(
     socket: net::Socket,
     inbuf: &mut Vec<u8>,
     pending: &mut Vec<u8>,
     keys: &mut Option<&mut Keys>,
+    end: &Deadline,
 ) -> Result<Vec<u8>> {
     loop {
-        if pending.len() >= 4 {
-            let length = (pending[1] as usize) << 16 | (pending[2] as usize) << 8 | pending[3] as usize;
-            if pending.len() >= 4 + length {
-                return Ok(pending.drain(..4 + length).collect());
+        if let Some(length) = message_length(pending)? {
+            if pending.len() >= length {
+                return Ok(pending.drain(..length).collect());
             }
         }
-        let (header, body) = read_record(socket, inbuf)?;
+        let (header, body) = read_record(socket, inbuf, end)?;
         match (header[0], keys.as_deref_mut()) {
-            (20, _) => {} // change cipher spec, only for middleboxes
+            (20, _) if body == [1] => {} // change cipher spec, only for middleboxes
             (21, _) => return Err(alert_text(&body)),
             (22, None) => pending.extend_from_slice(&body),
             (23, Some(keys)) => match keys.decrypt(&header, &body)? {
@@ -121,9 +175,14 @@ pub(super) fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Ses
     net::tcp_send(socket, &record).map_err(String::from)?;
 
     let (mut inbuf, mut pending) = (Vec::new(), Vec::new());
-    let server_hello = next_message(socket, &mut inbuf, &mut pending, &mut None)?;
+    let end = Deadline::after_ms(HANDSHAKE_MS);
+    let server_hello = next_message(socket, &mut inbuf, &mut pending, &mut None, &end)?;
     if server_hello[0] != 2 {
         return Err("the server did not answer with a ServerHello".into());
+    }
+    // the keys change here: nothing sent in the clear may pass as part of the encrypted messages (RFC 8446 section 5.1)
+    if !pending.is_empty() {
+        return Err("the server sent more in the clear after its ServerHello".into());
     }
     transcript.update(&server_hello);
     let mut r = Reader(&server_hello[4..]);
@@ -181,16 +240,22 @@ pub(super) fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Ses
     let mut client_keys = Keys::from_secret(&client_hs);
 
     let mut chain: Vec<Vec<u8>> = Vec::new();
-    let mut verified = false;
+    let mut stage = Stage::Extensions;
     let mut certificate_hash = [0u8; 32];
     let finished_hash;
     loop {
-        let message = next_message(socket, &mut inbuf, &mut pending, &mut Some(&mut server_keys))?;
+        let message = next_message(socket, &mut inbuf, &mut pending, &mut Some(&mut server_keys), &end)?;
+        match message[0] {
+            13 => return Err("the server asks for a client certificate, not supported".into()),
+            kind => stage = next_stage(stage, kind).ok_or_else(|| format!("unexpected handshake message {kind}"))?,
+        }
         match message[0] {
             8 => transcript.update(&message), // EncryptedExtensions
             11 => {
                 let mut r = Reader(&message[4..]);
-                r.part(1)?; // request context
+                if !r.part(1)?.is_empty() {
+                    return Err("the certificate message answers a request that was never made".into());
+                }
                 let mut list = Reader(r.part(3)?);
                 while !list.0.is_empty() {
                     chain.push(list.part(3)?.to_vec());
@@ -212,13 +277,10 @@ pub(super) fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Ses
                 let signature = r.part(2)?;
                 let leaf = chain.first().ok_or("the server sent no certificate")?;
                 check_certificate_verify(leaf, scheme, signature, &certificate_hash)?;
-                verified = true;
                 transcript.update(&message);
             }
-            20 => {
-                if !verified {
-                    return Err("the server did not prove that it owns the certificate".into());
-                }
+            // Finished: the stages allow it only after the certificate and the proof of its key
+            _ => {
                 let expected =
                     hmac_sha256(&expand_label(&server_hs, "finished", &[], 32), &transcript.clone().finish());
                 let given = &message[4..];
@@ -230,9 +292,10 @@ pub(super) fn handshake(socket: net::Socket, host: &str, now: u64) -> Result<Ses
                 finished_hash = transcript.clone().finish();
                 break;
             }
-            13 => return Err("the server asks for a client certificate, not supported".into()),
-            other => return Err(format!("unexpected handshake message {other}")),
         }
+    }
+    if !pending.is_empty() {
+        return Err("the server sent more after its Finished message".into());
     }
 
     // our Finished, then application keys
