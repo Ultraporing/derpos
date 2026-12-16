@@ -215,6 +215,9 @@ impl Uas {
             Err(why) => {
                 println!("usb-storage: UAS transfer failed: {why}");
                 self.failures += 1;
+                // a status unit may have arrived that nobody read: note it before the buffers are used again
+                self.quiesce(c, device);
+                self.note_arrived(if self.streams > 0 { jobs.len() } else { 1 });
                 // twice in a row: recovering again would only cost the next time-out
                 if self.probing {
                     // new rings, so that nothing stays queued that points into the buffers; `shutdown` follows

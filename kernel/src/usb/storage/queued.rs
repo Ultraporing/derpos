@@ -83,7 +83,7 @@ impl Stick {
         let mut results = Vec::with_capacity(pieces.len());
         for (n, &(lba, bytes)) in pieces.iter().enumerate() {
             let done = answers.get(n).is_some_and(|a| a.status == 0 && a.got == bytes);
-            results.push(if done && !trouble {
+            results.push(if done && !trouble && self.epoch() == epoch {
                 if let (false, Transport::Uas(u)) = (write, &mut self.transport) {
                     data(n, &mut u.buffer(n).bytes()[..bytes]);
                 }
