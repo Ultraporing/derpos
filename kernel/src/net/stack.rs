@@ -78,6 +78,10 @@ impl Net {
                 if header < 20 || total > body.len() || total < header || checksum(&body[..header]) != 0 {
                     return;
                 }
+                // fragments are not put together: a piece must not be read as a whole datagram
+                if u16::from_be_bytes([body[6], body[7]]) & 0x3FFF != 0 {
+                    return;
+                }
                 let (source, destination): (Ip, Ip) =
                     (body[12..16].try_into().unwrap(), body[16..20].try_into().unwrap());
                 if self.ip != [0; 4] && destination != self.ip && destination != [255; 4] {

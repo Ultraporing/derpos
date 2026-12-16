@@ -181,6 +181,7 @@ pub fn tcp_close(socket: Socket) {
         if c.state == 2 {
             let target = c.seq.wrapping_add(1);
             net.tcp_segment(at, 0x11, &[], &[]); // FIN, ack
+            net.conns[at].seq = target; // the FIN used one number; its acknowledgement is waited for
             Some(target)
         } else {
             None
