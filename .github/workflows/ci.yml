@@ -49,7 +49,10 @@ jobs:
           "$DT" drivers keygen "$RUNNER_TEMP/dkey"
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" DERP_LX_BUILTIN=e1000 DERP_DRIVER_KEY="$RUNNER_TEMP/dkey/driver-key.bin" \
             cargo build --release --features linux-drivers --target-dir target/lxdisk
-          "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxmodules" "$GITHUB_WORKSPACE/stage-drivers" 1
+          # a few of the drivers are enough for the signed set (and the test stick holds 14 files)
+          mkdir "$RUNNER_TEMP/lxsigned"
+          for m in e1000 e1000e igb igc r8169; do cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"; done
+          "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxsigned" "$GITHUB_WORKSPACE/stage-drivers" 1
       - name: The test program also runs on Linux
         working-directory: user
         run: |
