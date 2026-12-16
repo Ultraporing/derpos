@@ -39,8 +39,12 @@ impl Fat32 {
         let at = (c % 128) as usize * 4;
         let old = rd32(&s, at);
         wr32(&mut s, at, old & 0xF000_0000 | value);
-        let result =
-            (0..self.fats).try_for_each(|f| self.put(self.fat_start + f * self.fat_sectors + c as u64 / 128, &s));
+        self.put_table(c as u64 / 128, &s)
+    }
+
+    /// Writes sector `table` of the table to every copy of it.
+    fn put_table(&self, table: u64, s: &[u8; 512]) -> Result<()> {
+        let result = (0..self.fats).try_for_each(|f| self.put(self.fat_start + f * self.fat_sectors + table, s));
         // a chain may have changed (also when a copy failed): no walk cursor taken before is used again
         FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
         result
@@ -61,43 +65,82 @@ impl Fat32 {
         Ok(())
     }
 
+    /// Frees the chain that starts at `c`; each sector of the table is written once per stretch of the chain in it.
     pub(super) fn free_chain(&mut self, mut c: u32) {
-        for _ in 0..self.clusters {
-            if !self.valid(c) {
+        let mut left = self.clusters;
+        while self.valid(c) && left > 0 {
+            let table = c as u64 / 128;
+            let Ok(mut s) = self.sector(self.fat_start + table) else { return };
+            while self.valid(c) && c as u64 / 128 == table && left > 0 {
+                let at = (c % 128) as usize * 4;
+                let old = rd32(&s, at);
+                wr32(&mut s, at, old & 0xF000_0000);
+                (c, left) = (old & 0x0FFF_FFFF, left - 1);
+            }
+            if self.put_table(table, &s).is_err() {
                 return;
             }
-            let Ok(next) = self.fat_get(c) else { return };
-            if self.fat_set(c, 0).is_err() {
-                return;
-            }
-            c = next;
         }
     }
 
     /// Allocates one cluster as end of chain and links it after `previous`.
     pub(super) fn allocate(&mut self, previous: Option<u32>) -> Result<u32> {
-        self.allocate_from(previous, 2)
+        self.allocate_chain(previous, 2, 1).map(|c| c[0])
     }
 
-    /// Like `allocate`, searching from cluster `start` on (a hint that avoids rescanning the front of the FAT).
-    pub(super) fn allocate_from(&mut self, previous: Option<u32>, start: u32) -> Result<u32> {
-        let start = start.max(2);
-        let mut s = [0u8; 512];
-        for c in start..self.clusters + 2 {
-            if c % 128 == 0 || c == start {
-                s = self.sector(self.fat_start + c as u64 / 128)?;
+    /// Allocates `count` clusters as one chain and links it after `previous`; the search starts at cluster `start`
+    /// (where the file ends, so that it stays in one piece) and goes round the table. Each sector of the table is
+    /// written once. The last sectors go out first and the link from `previous` last: a crash only loses clusters.
+    pub(super) fn allocate_chain(&mut self, previous: Option<u32>, start: u32, count: usize) -> Result<Vec<u32>> {
+        let (end, start) = (self.clusters + 2, start.clamp(2, self.clusters + 1));
+        let mut found = Vec::new();
+        found.try_reserve_exact(count.min(self.clusters as usize)).map_err(|_| "out of memory")?;
+        let mut held = (u64::MAX, [0u8; 512]);
+        for c in (start..end).chain(2..start) {
+            if found.len() == count {
+                break;
             }
-            if rd32(&s, (c % 128) as usize * 4) & 0x0FFF_FFFF != 0 {
-                continue;
+            if self.link(&mut held, c)? == 0 {
+                found.push(c);
             }
-            self.invalidate_info()?;
-            self.fat_set(c, 0x0FFF_FFFF)?;
-            if let Some(p) = previous {
-                self.fat_set(p, c)?;
-            }
-            return Ok(c);
         }
-        Err("disk full")
+        if found.len() < count || found.is_empty() {
+            return Err("disk full");
+        }
+        self.invalidate_info()?;
+        let mut upper = found.len();
+        while upper > 0 {
+            let table = found[upper - 1] / 128;
+            let mut lower = upper - 1;
+            while lower > 0 && found[lower - 1] / 128 == table {
+                lower -= 1;
+            }
+            let result = self.sector(self.fat_start + table as u64).and_then(|mut s| {
+                for i in lower..upper {
+                    let at = (found[i] % 128) as usize * 4;
+                    let next = found.get(i + 1).copied().unwrap_or(0x0FFF_FFFF);
+                    let old = rd32(&s, at);
+                    wr32(&mut s, at, old & 0xF000_0000 | next);
+                }
+                self.put_table(table as u64, &s)
+            });
+            if let Err(e) = result {
+                for &c in &found[lower..] {
+                    let _ = self.fat_set(c, 0);
+                }
+                return Err(e);
+            }
+            upper = lower;
+        }
+        if let Some(p) = previous {
+            if let Err(e) = self.fat_set(p, found[0]) {
+                for &c in &found {
+                    let _ = self.fat_set(c, 0);
+                }
+                return Err(e);
+            }
+        }
+        Ok(found)
     }
 
     pub(super) fn zero(&self, c: u32) -> Result<()> {

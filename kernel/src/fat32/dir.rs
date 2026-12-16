@@ -230,22 +230,34 @@ impl Fat32 {
 
     /// Writes data into a new chain and returns its first cluster.
     pub(super) fn write_chain(&mut self, data: &[u8]) -> Result<u32> {
-        let (mut first, mut previous) = (0, None);
-        for chunk in data.chunks(self.spc as usize * 512) {
-            let result = self.allocate(previous).and_then(|c| {
-                if first == 0 {
-                    first = c;
-                }
-                previous = Some(c);
-                let mut padded = chunk.to_vec();
-                padded.resize(chunk.len().div_ceil(512) * 512, 0);
-                self.put(self.cluster_sector(c), &padded)
-            });
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let cb = self.spc as usize * 512;
+        let list = self.allocate_chain(None, 2, data.len().div_ceil(cb))?;
+        // clusters that follow each other on the disk go out as one write
+        let longest = (super::file::RUN_BYTES as usize / cb).max(1);
+        let mut at = 0;
+        while at < list.len() {
+            let mut n = 1;
+            while at + n < list.len() && n < longest && list[at + n] == list[at] + n as u32 {
+                n += 1;
+            }
+            let chunk = &data[at * cb..data.len().min((at + n) * cb)];
+            let lba = self.cluster_sector(list[at]);
+            let whole = chunk.len() / 512 * 512;
+            let mut result = if whole > 0 { self.put(lba, &chunk[..whole]) } else { Ok(()) };
+            if result.is_ok() && whole < chunk.len() {
+                let mut last = [0u8; 512];
+                last[..chunk.len() - whole].copy_from_slice(&chunk[whole..]);
+                result = self.put(lba + (whole / 512) as u64, &last);
+            }
             if let Err(e) = result {
-                self.free_chain(first);
+                self.free_chain(list[0]);
                 return Err(e);
             }
+            at += n;
         }
-        Ok(first)
+        Ok(list[0])
     }
 }
