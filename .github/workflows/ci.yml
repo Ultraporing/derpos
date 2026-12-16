@@ -714,11 +714,16 @@ jobs:
           ln -s ../bin root/usr/bin
           printf 'one\ntwo\nthree\n' > root/etc/list.txt
           ln -s etc/list.txt root/list-link
+          # positional reads (peek) through a link to a folder, a link to a file and a loop of links
+          ln -s etc root/etc-link
+          ln -s loop2 root/loop1 && ln -s loop1 root/loop2
           truncate -s 64M root.img
           mkfs.ext4 -q -d root root.img
           "$DT" mbrwrap root.img rootdisk.img
           "$DT" drive --work "$RUNNER_TEMP/boot2" --disk rootdisk.img \
             'cmd:mount d0p1' 'cmd:cat /list-link' 'expect:three' 'cmd:ls /usr/bin' 'expect:busybox' \
+            'cmd:peek /etc-link/list.txt 0' 'expect:one.two.three.' 'cmd:peek /list-link 0' 'expect:one.two.three.' \
+            'cmd:peek /loop1 0' 'expect:too many levels of symbolic links' \
             'cmd:run /bin/cat /list-link' 'expect:two' 'cmd:run /usr/bin/wc -l /etc/list.txt' 'expect:3 /etc/list.txt' \
             "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'expect:list.txt' 'expect:3 /list-link'
 
