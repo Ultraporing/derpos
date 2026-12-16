@@ -141,6 +141,11 @@ jobs:
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
           done
+      - name: Of two cards with Linux drivers, the one with the cable carries the network
+        run: |
+          "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-two" \
+            --net --nic e1000e --nic2 igb --before 'set_link n0 off' \
+            'cmd:net' 'expect:52:54:00:12:34:57' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
       - name: With the Linux drivers, a CDC ECM adapter and a USB keyboard stay with DerpOS's own drivers
         run: |
           EFI="$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi"

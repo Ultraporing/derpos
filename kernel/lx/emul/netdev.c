@@ -8,8 +8,10 @@
 
 DEFINE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
 
-static struct net_device *device; // the first one; DerpOS uses one
-static struct napi_struct *scheduled[8];
+// The registered devices. A device keeps its place (DerpOS knows it by that number), also after others are gone.
+static struct net_device *devices[DK_NET_DEVICES];
+static int places; // places ever used
+static struct napi_struct *scheduled[32]; // of all devices
 
 struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx)
 {
@@ -43,10 +45,18 @@ struct net_device *alloc_etherdev_mqs(int size, unsigned int tx, unsigned int rx
 	return dev;
 }
 
+static struct net_device *at(int place)
+{
+	return place >= 0 && place < places ? devices[place] : NULL;
+}
+
 void free_netdev(struct net_device *dev)
 {
-	if (device == dev)
-		device = NULL;
+	int i;
+
+	for (i = 0; i < places; i++)
+		if (devices[i] == dev)
+			devices[i] = NULL;
 }
 
 int register_netdev(struct net_device *dev)
@@ -65,9 +75,10 @@ int register_netdev(struct net_device *dev)
 	default:
 		break;
 	}
-	if (!device) {
-		strscpy(dev->name, "eth0", sizeof(dev->name));
-		device = dev;
+	if (places < DK_NET_DEVICES) {
+		snprintf(dev->name, sizeof(dev->name), "eth%d", places);
+		dev->ifindex = places + 1;
+		devices[places++] = dev;
 	}
 	return 0;
 }
@@ -184,24 +195,41 @@ void lx_netdev_poll(void)
 			scheduled[i]->poll(scheduled[i], scheduled[i]->weight);
 }
 
+// A frame a driver received, for the device it came in on; one of no device DerpOS knows is dropped.
+void lx_net_deliver(const struct sk_buff *skb, const void *frame, unsigned long length)
+{
+	int place = skb->dev ? skb->dev->ifindex - 1 : -1;
+
+	if (at(place) && at(place) == skb->dev)
+		dk_net_frame(place, frame, length);
+	else if (places == 1)
+		dk_net_frame(0, frame, length);
+}
+
 gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
 {
 	if (!skb_is_nonlinear(skb)) {
-		dk_net_receive(skb_mac_header(skb), skb->len + ETH_HLEN);
+		lx_net_deliver(skb, skb_mac_header(skb), skb->len + ETH_HLEN);
 	} else if (skb->len <= ETH_DATA_LEN) {
 		// one copy for the whole frame
 		static u8 frame[ETH_FRAME_LEN];
 
 		memcpy(frame, skb_mac_header(skb), ETH_HLEN);
 		if (!skb_copy_bits(skb, 0, frame + ETH_HLEN, skb->len))
-			dk_net_receive(frame, skb->len + ETH_HLEN);
+			lx_net_deliver(skb, frame, skb->len + ETH_HLEN);
 	}
 	dev_kfree_skb_any_reason(skb, SKB_CONSUMED);
 	return GRO_NORMAL;
 }
 
-int lx_net_start(unsigned char *mac)
+int lx_net_count(void)
 {
+	return places;
+}
+
+int lx_net_open(int place, unsigned char *mac)
+{
+	struct net_device *device = at(place);
 	int error;
 
 	if (!device)
@@ -218,13 +246,16 @@ int lx_net_start(unsigned char *mac)
 	return 0;
 }
 
-int lx_net_link(void)
+int lx_net_carrier(int place)
 {
+	struct net_device *device = at(place);
+
 	return device && netif_carrier_ok(device);
 }
 
-int lx_net_send(const void *frame, unsigned long length)
+int lx_net_xmit(int place, const void *frame, unsigned long length)
 {
+	struct net_device *device = at(place);
 	struct sk_buff *skb;
 
 	if (!device || length < ETH_HLEN || length > ETH_FRAME_LEN || !netif_carrier_ok(device) ||

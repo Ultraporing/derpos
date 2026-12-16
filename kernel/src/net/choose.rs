@@ -6,6 +6,8 @@
 use super::*;
 use core::sync::atomic::Ordering;
 
+/// Below it the cards of Linux drivers found at boot, from it on DerpOS's own PCI drivers.
+const PCI_RANK: u8 = 16;
 const USB_RANK: u8 = 200;
 /// A Linux driver's USB adapter that appears after the USB controllers are up.
 #[cfg(feature = "linux-drivers")]
@@ -30,9 +32,7 @@ pub fn init() {
     let mut cards: Vec<Card> = Vec::new();
     // a Linux driver goes first: it takes the card DerpOS's own driver would take
     #[cfg(feature = "linux-drivers")]
-    if let Some(card) = crate::lx::net::start() {
-        cards.push(Card::started(0, Nic::Linux(card)));
-    }
+    cards.extend(linux_cards(0));
     if !cards.iter_mut().any(|c| c.nic.link_up()) {
         start_pci(&mut cards);
     }
@@ -95,7 +95,8 @@ fn start_pci(cards: &mut Vec<Card>) {
             println!("net: the network card could not be started");
             continue;
         };
-        let mut card = Card::started(1 + cards.len().min(100) as u8, nic);
+        // behind every card of a Linux driver
+        let mut card = Card::started(PCI_RANK + cards.len().min(100) as u8, nic);
         let linked = card.nic.link_up();
         cards.push(card);
         if linked {
@@ -195,29 +196,36 @@ pub fn attach_usb(card: crate::usb::EthernetCard) {
     net.reselect();
 }
 
-/// After the USB controllers are up: a Linux driver for a USB adapter, if no card has a link so far.
+/// The cards the Linux drivers have that are new since the last call, ranked from `rank` on.
+#[cfg(feature = "linux-drivers")]
+fn linux_cards(rank: u8) -> Vec<Card> {
+    let started = crate::lx::net::start();
+    // said once for all of them: whether a driver of theirs uses an interrupt (one without is then looked at
+    // only as often as the fallback of the wait)
+    let interrupt = INTERRUPT.swap(false, Ordering::Relaxed);
+    let ranked = (rank..).zip(started);
+    ranked.map(|(rank, card)| Card { rank, nic: Nic::Linux(card), interrupt }).collect()
+}
+
+/// After the USB controllers are up: Linux drivers for USB adapters, if no card has a link so far.
 #[cfg(feature = "linux-drivers")]
 pub fn init_late() {
-    {
-        let mut slot = NET.lock();
-        if let Some(net) = slot.as_mut() {
-            // the layer runs one device: with one found at boot there is nothing to add
-            if crate::lx::net::has_device() || net.any_link() {
-                return;
-            }
-        }
+    if NET.lock().as_mut().is_some_and(Net::any_link) {
+        return;
     }
-    let interrupt = INTERRUPT.swap(false, Ordering::Relaxed);
-    let card = crate::lx::net::start().map(|card| Card::started(LATE_RANK, Nic::Linux(card)));
-    set_interrupt(interrupt);
-    let Some(card) = card else { return };
+    let in_use = INTERRUPT.swap(false, Ordering::Relaxed);
+    let cards = linux_cards(LATE_RANK);
+    set_interrupt(in_use);
+    if cards.is_empty() {
+        return;
+    }
     let mut slot = NET.lock();
     match slot.as_mut() {
         Some(net) => {
-            net.spares.push(card);
+            net.spares.extend(cards);
             net.reselect();
         }
-        None => use_cards(&mut slot, alloc::vec![card]),
+        None => use_cards(&mut slot, cards),
     }
 }
 

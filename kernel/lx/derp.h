@@ -22,16 +22,20 @@ unsigned long dk_pci_bar(unsigned int index, unsigned int bar, // size in bytes,
 unsigned int dk_pci_read(unsigned int index, unsigned int offset); // 32 bits of configuration space
 void dk_pci_write(unsigned int index, unsigned int offset, unsigned int value);
 int dk_pci_msi(unsigned int index);                            // 0: the device sends MSI, DerpOS wakes the poller
-void dk_net_receive(const void *frame, unsigned long length);
+#define DK_NET_DEVICES 8 // network devices that can be run, each known by its place in the list
+void dk_net_frame(int place, const void *frame, unsigned long length);
 
 // The other direction: what DerpOS calls.
 void lx_run(void);                          // interrupts, due work and received packets
-int lx_net_start(unsigned char *mac);       // brings the first network device up; 0 or an error
-int lx_net_send(const void *frame, unsigned long length); // 1 if the driver took it
-int lx_net_link(void);
+int lx_net_count(void);                     // places used so far
+int lx_net_open(int place, unsigned char *mac); // brings that network device up; 0 or an error
+int lx_net_xmit(int place, const void *frame, unsigned long length); // 1 if the driver took it
+int lx_net_carrier(int place);
 
 // Between the files of the emulation layer.
 void lx_netdev_poll(void);
+struct sk_buff;
+void lx_net_deliver(const struct sk_buff *skb, const void *frame, unsigned long length);
 void lx_timers_run(void);
 void lx_phy_run(void);
 struct phylink;
