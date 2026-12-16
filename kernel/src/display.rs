@@ -1,9 +1,11 @@
-//! The screen as a whole: the firmware's framebuffer, or a display device that DerpOS drives itself (virtio-gpu
-//! in QEMU). With a device the framebuffer is ordinary RAM: whoever writes to it reports the rows (`damage`), and
-//! the desktop's render thread reports each frame's changed rectangle (`flush`); only those reach the host. The
-//! mode can then change at any time (`set_mode`). Without a device, or after any error of it, the firmware's
-//! framebuffer is used as before and nothing here costs more than one load.
+//! The screen as a whole: the firmware's framebuffer, or a display device that DerpOS drives itself. On the standard
+//! VGA card of QEMU (`bochs`) another size only needs its registers set. The virtio-gpu does more: with it the
+//! framebuffer is ordinary RAM, whoever writes to it reports the rows (`damage`), and the desktop's render thread
+//! reports each frame's changed rectangle (`flush`); only those reach the host. The size can then change at any time
+//! (`set_mode`). Without a device, or after an error of the virtio-gpu, the firmware's framebuffer is used as before
+//! and nothing here costs more than a load or two.
 
+mod bochs;
 pub mod trial;
 
 use crate::sync::Mutex;
@@ -50,13 +52,20 @@ const SIZES: [(u32, u32); 14] = [
     (3840, 2160),
 ];
 
+/// Whether the size can change now.
 pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    ACTIVE.load(Ordering::Relaxed) || bochs::active()
 }
 
 /// What drives the screen, for `display` and the settings.
 pub fn driver() -> &'static str {
-    if active() { "virtio-gpu" } else { "firmware framebuffer" }
+    if ACTIVE.load(Ordering::Relaxed) {
+        "virtio-gpu"
+    } else if bochs::active() {
+        "standard VGA"
+    } else {
+        "firmware framebuffer"
+    }
 }
 
 /// Looks for a display device and moves the screen to it, at the size the firmware used (or the host's choice
@@ -68,7 +77,12 @@ pub fn init() {
             found = Some(f);
         }
     });
-    let Some(f) = found else { return };
+    let Some(f) = found else {
+        if bochs::init() {
+            task::spawn(flusher); // for the sizes on trial
+        }
+        return;
+    };
     let Some(mut gpu) = Gpu::start(f) else {
         println!("display: the virtio-gpu did not start; the firmware framebuffer stays");
         return;
@@ -91,7 +105,7 @@ pub fn init() {
 
 /// Rows `top..bottom` of the screen were written (by anything but the render thread).
 pub fn damage(top: usize, bottom: usize) {
-    if !active() || top >= bottom {
+    if !ACTIVE.load(Ordering::Relaxed) || top >= bottom {
         return;
     }
     let (top, bottom) = (top.min(u32::MAX as usize) as u64, bottom.min(u32::MAX as usize) as u64);
@@ -129,7 +143,7 @@ pub fn flush(fb: *const u32, x: usize, y: usize, width: usize, height: usize, co
     FRAMES.fetch_add(1, Ordering::Relaxed);
     COPY.fetch_add(copy, Ordering::Relaxed);
     PIXELS.fetch_add(pixels as u64, Ordering::Relaxed);
-    if !active() || width == 0 || height == 0 {
+    if !ACTIVE.load(Ordering::Relaxed) || width == 0 || height == 0 {
         return;
     }
     let start = cpu::rdtsc();
@@ -163,6 +177,13 @@ fn give_up(device: &mut Option<Device>) {
 
 /// The sizes `set_mode` takes (empty without a device).
 pub fn modes() -> Vec<(u32, u32)> {
+    if bochs::active() {
+        let now = console::framebuffer().map(|f| (f.1 as u32, f.2 as u32));
+        let mut list = bochs::modes(SIZES.iter().copied());
+        list.extend(now.filter(|s| !list.contains(s)));
+        list.sort_unstable();
+        return list;
+    }
     let Some(preferred) = DEVICE.lock().as_ref().map(|d| d.gpu.preferred) else { return Vec::new() };
     let mut list: Vec<(u32, u32)> = SIZES.iter().copied().chain([preferred]).collect();
     list.sort_unstable();
@@ -188,8 +209,13 @@ pub fn set_mode(width: u32, height: u32) -> Result<(), &'static str> {
     if !gpu::usable(width, height) {
         return Err("the size must lie between 640x480 and 7680x4320");
     }
+    if bochs::active() {
+        return bochs::set_mode(width, height);
+    }
     let mut device = DEVICE.lock();
-    let Some(d) = device.as_mut() else { return Err("only a display device (virtio-gpu) can change the mode now") };
+    let Some(d) = device.as_mut() else {
+        return Err("only a display device (virtio-gpu, standard VGA) can change the mode now");
+    };
     if (d.picture.width, d.picture.height) == (width, height) {
         return Ok(());
     }
@@ -235,7 +261,7 @@ pub fn frame_cost() -> (u64, u64, u64, u64) {
 
 /// After a panic: shows what was written, if the device is free (other CPUs are stopped).
 pub fn panic_flush() {
-    if !active() {
+    if !ACTIVE.load(Ordering::Relaxed) {
         return;
     }
     if let Some(mut device) = DEVICE.try_lock() {

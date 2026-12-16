@@ -78,10 +78,11 @@ as an ordinary mouse. Game controllers: not yet.
 | Device | State |
 |---|---|
 | Any PC: the firmware's UEFI framebuffer (no acceleration, no GPU driver needed) | works |
+| Standard VGA of QEMU and `bochs-display`: resolution changes at run time | works |
 | virtio-gpu (QEMU) with mode changes | works |
 | Graphics card drivers with acceleration (Intel, AMD, NVIDIA) | not yet; planned from the Linux drivers |
 
-Screen sizes can be changed with the firmware's modes (`display modes`), see the Settings page Display.
+On a real PC the resolution is one of the firmware's modes and counts from the next start (Settings page Display).
 
 ## Sound
 

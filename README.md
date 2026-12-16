@@ -81,9 +81,10 @@ temporary file (`snapshot=on`).
   (tested in QEMU only), see [docs/secureboot.md](docs/secureboot.md)
 - UEFI boot, framebuffer text console mirrored to COM1, kernel panic and exception reports
 - Boot screen with the DerpOS rat while the drivers start (at least 1.5 seconds). The rat pictures were made by Claude with the image model FLUX.2 klein 4B
-- Display: the firmware's framebuffer, or the virtio-gpu (QEMU `virtio-vga`/`virtio-gpu-pci`) with only changed
-  rectangles sent and the resolution changed at run time (`display mode 1024x768`, Settings > Display on a 15 s
-  trial that goes back unless kept); several screens of the device are listed and mirrored
+- Display: the firmware's framebuffer; the standard VGA card of QEMU (and `bochs-display`) changes the resolution at
+  run time (`display mode 1024x768`, Settings > Display on a 15 s trial that goes back unless kept); the virtio-gpu
+  (QEMU `virtio-vga`/`virtio-gpu-pci`) does too, with only changed
+  rectangles sent, and several screens of the device are listed and mirrored
 - Own GDT/TSS, IDT, page tables and stack, local APIC timer; device memory is mapped
   uncached, the framebuffer write-combining
 - Kernel heap over all usable RAM (tested in QEMU up to 48 GiB)
@@ -200,7 +201,7 @@ temporary file (`snapshot=on`).
 | `ds <file.ds> [args]`, `./name.ds`, `run name.ds`, `test`, `sleep` | DerpScript: scripts with variables, `if`, `repeat`, exit codes; see `docs/derpscript.md` |
 | `lspci`, `lsusb`, `lsblk` | list hardware, disks and partitions (`lsblk`: id, size, type and name of every volume; the boot partition and the system volume DSystem are marked) |
 | `alias`, `alias <volume> <name>`, `alias -d <name>` | names of your choice for volumes, shown instead of the label and accepted by every command that takes a volume; kept in `derpos.conf` by `settings save` under the GPT GUID or file system serial (see [docs/volumes.md](docs/volumes.md)) |
-| `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu the sizes and a mode change at once |
+| `display`, `display modes`, `display mode <W>x<H>` | screen driver, size and desktop frame cost; with virtio-gpu or standard VGA the sizes and a mode change at once |
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
 | `mux`, `mux attach`, `mux ls` | terminal multiplexer: panes and windows on a console; Ctrl+B then `%` or `"` split, arrows focus, `x` close, `z` zoom, `c` new window, `n`/`p` change, `d` detach (see [docs/mux.md](docs/mux.md)) |

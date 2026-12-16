@@ -1,6 +1,7 @@
 //! Display: rotation and zoom of the picture, and the resolution. "Apply" changes the picture on trial; without
 //! "Keep" it goes back by itself, so that a choice that cannot be used does no harm. A resolution counts from the
-//! next start and is on trial there (`resolution`); with a display device (virtio-gpu) it changes at once.
+//! next start and is on trial there (`resolution`); with a display device (virtio-gpu, standard VGA) it changes at
+//! once.
 
 use super::super::draw::{BLACK, Canvas, Rect};
 use super::super::trace;
@@ -215,7 +216,7 @@ impl Page for Display {
         } else if resolution::on_trial() {
             String::from("Resolution on trial: keep it, or restart")
         } else if display::active() {
-            String::from("Resolution (virtio-gpu: changes at once)")
+            format!("Resolution ({}: changes at once)", display::driver())
         } else {
             String::from("Resolution")
         };

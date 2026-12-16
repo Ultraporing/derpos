@@ -88,6 +88,19 @@ pub fn unmap_page(address: u64) {
     }
 }
 
+/// Maps device memory write-combining while the system runs (a display card's memory beyond the firmware's
+/// framebuffer). Nothing of it was cached; other CPUs may keep their uncached entries for a while, which is only slow.
+pub fn map_write_combining(start: u64, size: u64) {
+    let _tables = TABLES.lock();
+    // SAFETY: the kernel's tables are active and only changed under TABLES; the range is a device's memory
+    unsafe {
+        let root: u64;
+        asm!("mov {}, cr3", out(reg) root);
+        map((root & ADDRESS) as *mut u64, start, start.saturating_add(size), PAT_HUGE);
+        asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _);
+    }
+}
+
 /// Where the pages needed to enter the kernel have a second, supervisor only mapping (the last PML4 slot), which the
 /// page tables of 32 bit programs share: `address` of the identity map is found at `alias(address)`.
 const ALIAS: u64 = 0xFFFF_FF80_0000_0000;

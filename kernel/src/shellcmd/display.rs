@@ -1,5 +1,5 @@
 //! `display`: what drives the screen, its size, the cost of the desktop's last frame; `display modes` and
-//! `display mode <width>x<height>` with a display device (virtio-gpu), which changes the size at once.
+//! `display mode <width>x<height>` with a display device (virtio-gpu, standard VGA), which changes the size at once.
 
 use crate::{console, display, println, script};
 
@@ -57,7 +57,7 @@ pub fn display(args: &str) {
                 None => Err("usage: display mode <width>x<height>"),
             };
             match result {
-                Ok(()) => println!("display: virtio-gpu {size}"),
+                Ok(()) => println!("display: {} {size}", display::driver()),
                 Err(e) => {
                     println!("display: {e}");
                     script::fail();
