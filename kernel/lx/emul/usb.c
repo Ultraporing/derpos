@@ -24,7 +24,8 @@ static void ready(struct usb_interface *intf)
 {
 	struct usb_interface_descriptor *d = &intf->cur_altsetting->desc;
 
-	dk_usb_select(interface_to_usbdev(intf)->devnum - 1, d->bInterfaceNumber, d->bAlternateSetting);
+	if (interface_to_usbdev(intf)->state != USB_STATE_NOTATTACHED)
+		dk_usb_select(interface_to_usbdev(intf)->devnum - 1, d->bInterfaceNumber, d->bAlternateSetting);
 }
 
 // ---- matching and probing
@@ -83,12 +84,38 @@ static void probe_interface(struct usb_interface *intf)
 	}
 }
 
+// The device is unplugged, as Linux does it: from here on everything about it fails, its URBs end with -ESHUTDOWN,
+// then each driver lets go. The structures stay: a driver may still hold a pointer to them.
+static void remove_device(struct lxdev *ld)
+{
+	struct usb_host_config *config = ld->udev->actconfig;
+
+	ld->udev->state = USB_STATE_NOTATTACHED;
+	pr_info("usb: device %d removed\n", ld->udev->devnum);
+	lx_usb_flush(ld);
+	for (int n = 0; n < USB_MAXINTERFACES; n++) {
+		struct usb_interface *intf = config->interface[n];
+		struct usb_driver *driver;
+
+		// looked at again for each: one driver's disconnect releases the interfaces it claimed
+		if (!intf || !intf->dev.driver)
+			continue;
+		driver = to_usb_driver(intf->dev.driver);
+		if (driver->disconnect)
+			driver->disconnect(intf);
+		intf->dev.driver = NULL;
+		dev_set_drvdata(&intf->dev, NULL);
+	}
+	ld->used = 0;
+}
+
 static void add_device(int index)
 {
 	struct lxdev *ld = NULL;
 	struct usb_device *udev;
 	struct usb_host_config *config;
 	unsigned char descriptor[18], *config_copy;
+	unsigned char *bounce[ARRAY_SIZE(ld->endpoints)];
 	int speed, length;
 
 	for (int i = 0; i < DEVICES && !ld; i++)
@@ -107,6 +134,9 @@ static void add_device(int index)
 		kfree(config);
 		return;
 	}
+	// the transfer buffers of the entry's last device serve the next one
+	for (int i = 0; i < ARRAY_SIZE(ld->endpoints); i++)
+		bounce[i] = ld->endpoints[i].bounce;
 	memset(ld, 0, sizeof(*ld));
 	ld->udev = udev;
 	ld->raw = config_copy;
@@ -127,6 +157,7 @@ static void add_device(int index)
 	for (int i = 0; i < ARRAY_SIZE(ld->endpoints); i++) {
 		INIT_LIST_HEAD(&ld->endpoints[i].urbs);
 		ld->endpoints[i].index = index;
+		ld->endpoints[i].bounce = bounce[i];
 	}
 	for (int n = 0; n < USB_MAXINTERFACES; n++)
 		if (config->interface[n])
@@ -141,6 +172,10 @@ void lx_usb_builtin(void);
 void lx_usb_scan(void)
 {
 	lx_usb_builtin();
+	// first those that are gone: their numbers may belong to new devices already
+	for (int i = 0; i < DEVICES; i++)
+		if (lx_devices[i].used && !dk_usb_present(lx_devices[i].udev->devnum - 1))
+			remove_device(&lx_devices[i]);
 	for (int i = 0; i < DEVICES; i++) {
 		struct usb_device *udev = lx_devices[i].used ? lx_devices[i].udev : NULL;
 
@@ -198,6 +233,8 @@ int usb_set_interface(struct usb_device *dev, int interface, int alternate)
 	struct usb_interface *intf = usb_ifnum_to_if(dev, interface);
 	int error;
 
+	if (dev->state == USB_STATE_NOTATTACHED)
+		return -ENODEV;
 	if (!intf)
 		return -EINVAL;
 	for (int i = 0; i < intf->num_altsetting; i++)

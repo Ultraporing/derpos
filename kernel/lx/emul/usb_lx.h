@@ -38,3 +38,4 @@ void lx_usb_choose_configuration(int index, struct lxdev *ld);
 void lx_usb_build(struct lxdev *ld, struct usb_host_config *config);
 void lx_usb_select_endpoints(struct lxdev *ld, struct usb_host_interface *alt);
 void lx_usb_run(void);
+void lx_usb_flush(struct lxdev *ld);

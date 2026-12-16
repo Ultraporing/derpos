@@ -78,7 +78,7 @@ Limits so far:
 - `WARN_ON` is reported with its source line and the driver goes on; `BUG_ON` stops the system, as it would in
   Linux's own panic.
 - Up to 8 network devices of Linux drivers. All of them are opened, so that the one with a cable is found; frames of
-  the cards that wait are kept apart and dropped. A device that is removed frees no place (no hot plug yet, #179).
+  the cards that wait are kept apart and dropped. The place of a removed device is taken again by the next one.
 
 With several cards in the PC (Linux drivers, DerpOS's own PCI drivers, USB CDC ECM) the first with a link is used, in
 this order: the Linux drivers' cards as they registered, DerpOS's PCI drivers, USB; without any link the first. DerpOS's own drivers leave alone what a
@@ -129,8 +129,8 @@ unsigned ever runs, and in stages that each work alone:
 
 1. **Modules from disk** (done, see above): ET_REL modules from `/drivers/` of the boot volume, loaded only if
    their SHA-256 is in a manifest whose signature verifies against the key built into the kernel.
-2. **Matching** (PCI and USB at start done): the manifest is the index, device name patterns per module; a look-up on
-   hot plug is missing (#179).
+2. **Matching** (PCI and USB at start, USB also on hot plug done): the manifest is the index, device name patterns
+   per module.
 3. **Fetching.** Modules are built from Linux 6.18 LTS by the CI (free runners) or by the owner, signed offline with
    the owner's key (the same way the EFI image is signed), and published as release files. The kernel's own HTTPS
    client fetches the signed manifest, compares versions with `drivers/`, downloads what is missing or newer into a
@@ -198,7 +198,7 @@ completions run from `lx_run`. `usbnet.c`, `cdc_ether.c` and `cdc_ncm.c` of Linu
 
 **Who gets an adapter.** The layer only sees devices that no driver of DerpOS took (never a keyboard, mouse, stick or
 hub). Adapters of the CDC ECM class stay with DerpOS's own driver, also those that offer ECM only in a later
-configuration (most Realtek RTL815x): it handles hot plug. Everything else is for the Linux drivers:
+configuration (most Realtek RTL815x). Everything else is for the Linux drivers:
 
 | Driver | Adapters | Tested |
 |---|---|---|
@@ -215,11 +215,16 @@ QEMU emulates only `usb-net` (CDC ECM and RNDIS), so the vendor drivers have onl
 `rndis_host` was run once against QEMU's `usb-net` with a build changed by hand to leave the adapter in its RNDIS
 configuration; no normal test covers it. Linux's own documentation warns that the RNDIS protocol trusts the device.
 
-Not there: hot plug after boot (the layer looks once, after the USB controllers started: plug the adapter in before
-switching on), a second network device (a PCI card that DerpOS or Linux took wins, even without a cable),
-isochronous transfers, suspend. A build with `DERP_LX_USB=1` hands CDC ECM adapters to Linux's `cdc_ether` as well
-(for tests of the layer). The `AX88172A` variant in `asix` does not start (the layer has no `phy_connect` by name).
-USB adapters are not matched from a signed driver set on the boot volume yet (only PCI device names are).
+**Hot plug.** An adapter may be plugged in or pulled out while the system runs. When it goes, its URBs end with
+`-ESHUTDOWN`, every driver's `disconnect` runs (a network device that is up is stopped first) and everything said to
+the old device fails from then on; a new one is probed, with its driver from a signed set if needed. Tested in QEMU
+with `usb-net` and `cdc_ether` only, not with one of the drivers in the table above or on real hardware. A driver
+keeps pointers to its removed device, so the few kilobytes of its structures are not given back: each plug cycle
+costs that much memory until the restart.
+
+Not there: isochronous transfers, suspend. A build with `DERP_LX_USB=1` hands CDC ECM adapters to Linux's
+`cdc_ether` as well (for tests of the layer). The `AX88172A` variant in `asix` does not start (the layer has no
+`phy_connect` by name).
 
 Left out: `r8152` (it needs a driver for the whole device that picks the configuration, a no-op here; RTL815x adapters
 have a CDC ECM configuration, which DerpOS's driver takes) and with it `r8153_ecm`; `smsc95xx` and `lan78xx` (need

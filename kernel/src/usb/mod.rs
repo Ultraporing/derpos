@@ -19,6 +19,8 @@ use crate::{block, cpu, input, pci, println};
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+#[cfg(feature = "linux-drivers")]
+use core::sync::atomic::{AtomicBool, Ordering};
 use keyboard::Keyboard;
 use mouse::Mouse;
 use xhci::Controller;
@@ -100,6 +102,9 @@ pub fn init() {
 /// interrupt), at a held key's next repeat, at the next hot plug look; `u64::MAX` without controllers.
 pub fn poll_input() -> u64 {
     let now = cpu::ticks();
+    // did a device of the Linux drivers come or go?
+    #[cfg(feature = "linux-drivers")]
+    let mut linux = false;
     let (keys, moves, disks, cards, due) = {
         // during a disk transfer the next tick is soon enough: waiting here would slow the transfer down
         let Some(mut usb) = USB.try_lock() else { return now + 1 };
@@ -117,6 +122,10 @@ pub fn poll_input() -> u64 {
                 block::changed(); // a pulled stick leaves the list of disks
                 keyboards.retain(|k| !k.is(index, gone));
                 mice.retain(|m| !m.is(index, gone));
+                #[cfg(feature = "linux-drivers")]
+                {
+                    linux |= c.lx_had(gone);
+                }
             }
             for device in core::mem::take(&mut c.fresh) {
                 // an entry that is new again has no driver of the old device: never two on one entry
@@ -135,6 +144,10 @@ pub fn poll_input() -> u64 {
                     cards.push(card);
                 }
                 c.describe_new(device);
+                #[cfg(feature = "linux-drivers")]
+                {
+                    linux |= c.lx_peek(device).is_some();
+                }
             }
         }
         for k in keyboards.iter_mut() {
@@ -158,10 +171,27 @@ pub fn poll_input() -> u64 {
     for card in cards {
         let _ = crate::task::spawn(move || crate::net::attach_usb(card));
     }
+    #[cfg(feature = "linux-drivers")]
+    if linux {
+        linux_changed();
+    }
     // the hooks run outside the lock
     keys.into_iter().for_each(|k| input::submit(input::Event::Key(k)));
     moves.into_iter().for_each(|m| input::submit(input::Event::Mouse(m)));
     due
+}
+
+/// Tells the network that the Linux drivers have devices to let go or to take: they ask for the USB lock themselves,
+/// and loading and DHCP take seconds, so a task does it. Events that come while it waits to start share it.
+#[cfg(feature = "linux-drivers")]
+fn linux_changed() {
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if !PENDING.swap(true, Ordering::SeqCst) {
+        let _ = crate::task::spawn(|| {
+            PENDING.store(false, Ordering::SeqCst);
+            crate::net::usb_changed();
+        });
+    }
 }
 
 /// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors.

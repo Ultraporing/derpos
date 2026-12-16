@@ -5,12 +5,14 @@ use super::exports::{NET_DEVICES, RECEIVED};
 use super::load::{Module, Symbols};
 use crate::sync::Mutex;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 pub struct Card {
     pub mac: [u8; 6],
-    /// The layer's number of the device.
+    /// The layer's place of the device, and its serial number there: another one once the device is gone.
     device: u32,
+    serial: u32,
+    current: extern "sysv64" fn(u32) -> u32,
     run: extern "sysv64" fn(),
     send: extern "sysv64" fn(u32, *const u8, usize) -> i32,
     link: extern "sysv64" fn(u32) -> i32,
@@ -20,6 +22,7 @@ pub struct Card {
 #[derive(Clone, Copy)]
 struct Entry {
     count: extern "sysv64" fn() -> i32,
+    serial: extern "sysv64" fn(u32) -> u32,
     open: extern "sysv64" fn(u32, *mut u8) -> i32,
     scan: extern "sysv64" fn(),
     run: extern "sysv64" fn(),
@@ -38,8 +41,8 @@ struct Loaded {
 
 static ENTRY: Mutex<Option<Loaded>> = Mutex::new(None);
 
-/// The devices that were opened or tried so far: the next ones are new.
-static TRIED: AtomicUsize = AtomicUsize::new(0);
+/// For each place the serial number of the device that was opened or tried there: another one is new.
+static TRIED: [AtomicU32; NET_DEVICES] = [const { AtomicU32::new(0) }; NET_DEVICES];
 
 pub use super::exports::claimed;
 
@@ -69,6 +72,7 @@ fn entry() -> Result<Entry, &'static str> {
     let entry = unsafe {
         Entry {
             count: core::mem::transmute::<usize, extern "sysv64" fn() -> i32>(address("lx_net_count")?),
+            serial: core::mem::transmute::<usize, extern "sysv64" fn(u32) -> u32>(address("lx_net_serial")?),
             open: core::mem::transmute::<usize, extern "sysv64" fn(u32, *mut u8) -> i32>(address("lx_net_open")?),
             scan: core::mem::transmute::<usize, extern "sysv64" fn()>(address("lx_usb_scan")?),
             run: core::mem::transmute::<usize, extern "sysv64" fn()>(address("lx_run")?),
@@ -125,9 +129,17 @@ fn load() -> Result<Vec<Card>, &'static str> {
         // devices that appeared since the modules were loaded (USB adapters)
         (entry.scan)();
         let count = ((entry.count)().max(0) as usize).min(NET_DEVICES);
-        for device in TRIED.fetch_max(count, Ordering::Relaxed)..count {
-            let device = device as u32;
-            let mut card = Card { mac: [0; 6], device, run: entry.run, send: entry.send, link: entry.link };
+        for (place, tried) in TRIED.iter().enumerate().take(count) {
+            let device = place as u32;
+            let serial = (entry.serial)(device);
+            if serial == 0 || tried.swap(serial, Ordering::Relaxed) == serial {
+                continue;
+            }
+            // nothing of the device that had the place before
+            RECEIVED.lock()[place].clear();
+            let current = entry.serial;
+            let mut card =
+                Card { mac: [0; 6], device, serial, current, run: entry.run, send: entry.send, link: entry.link };
             match (entry.open)(device, card.mac.as_mut_ptr()) {
                 0 => cards.push(card),
                 e => crate::println!("Linux network driver: device {device} did not open ({e})"),
@@ -153,21 +165,35 @@ pub fn start() -> Vec<Card> {
 }
 
 impl Card {
+    /// Is the device still there? `CODE` is held.
+    fn here(&self) -> bool {
+        (self.current)(self.device) == self.serial
+    }
+
+    /// The device was unplugged; this card stays dead.
+    pub fn gone(&self) -> bool {
+        let _code = CODE.lock();
+        !self.here()
+    }
+
     pub fn link_up(&self) -> bool {
         let _code = CODE.lock();
         (self.run)();
-        (self.link)(self.device) != 0
+        self.here() && (self.link)(self.device) != 0
     }
 
     pub fn send(&mut self, frame: &[u8]) -> bool {
         let _code = CODE.lock();
         (self.run)();
-        (self.send)(self.device, frame.as_ptr(), frame.len()) != 0
+        self.here() && (self.send)(self.device, frame.as_ptr(), frame.len()) != 0
     }
 
     pub fn receive(&mut self) -> Option<Vec<u8>> {
         let _code = CODE.lock();
         (self.run)();
+        if !self.here() {
+            return None;
+        }
         RECEIVED.lock()[self.device as usize].pop_front()
     }
 }

@@ -5,15 +5,26 @@ use super::*;
 
 impl Controller {
     /// The device descriptor, the active configuration and the speed (xHCI speed id) of a live device that no driver
-    /// of DerpOS has. The device is the Linux layer's from then on (`lx_owns`).
-    pub fn lx_device(&mut self, device: usize) -> Option<([u8; 18], &[u8], u32)> {
-        let d = self.devices.get_mut(device)?;
+    /// of DerpOS has. Only looks: `lx_claim` gives it to the Linux layer.
+    pub fn lx_peek(&self, device: usize) -> Option<([u8; 18], &[u8], u32)> {
+        let d = self.devices.get(device)?;
         // descriptor byte 4 is the device class, 9 a hub
         if d.dead || d.gone || d.config.len() < 9 || !d.drivers.is_empty() || d.descriptor[4] == 9 {
             return None;
         }
-        d.lx = true;
         Some((d.descriptor, d.config.as_slice(), d.speed))
+    }
+
+    /// `lx_peek`, and the device is the Linux layer's from then on (`lx_owns`).
+    pub fn lx_claim(&mut self, device: usize) -> Option<([u8; 18], &[u8], u32)> {
+        self.lx_peek(device)?;
+        self.devices[device].lx = true;
+        self.lx_peek(device)
+    }
+
+    /// Was the entry's last device the Linux layer's? Also true right after it is unplugged.
+    pub fn lx_had(&self, device: usize) -> bool {
+        self.devices.get(device).is_some_and(|d| d.lx)
     }
 
     /// Is this entry still the device the Linux layer was given? Not once it is unplugged, and not for the device

@@ -243,6 +243,7 @@ unsigned long _copy_to_user(void __user *to, const void *from, unsigned long n)
 long schedule_timeout(long timeout)
 {
 	msleep(jiffies_to_msecs(timeout < 0 ? 1 : timeout));
+	lx_bh_run();
 	return 0;
 }
 

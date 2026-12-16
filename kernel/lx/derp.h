@@ -28,6 +28,7 @@ void dk_net_frame(int place, const void *frame, unsigned long length);
 // The other direction: what DerpOS calls.
 void lx_run(void);                          // interrupts, due work and received packets
 int lx_net_count(void);                     // places used so far
+unsigned int lx_net_serial(int place);      // which device holds the place (a new one, a new number); 0: none
 int lx_net_open(int place, unsigned char *mac); // brings that network device up; 0 or an error
 int lx_net_xmit(int place, const void *frame, unsigned long length); // 1 if the driver took it
 int lx_net_carrier(int place);
@@ -37,6 +38,7 @@ void lx_netdev_poll(void);
 struct sk_buff;
 void lx_net_deliver(const struct sk_buff *skb); // a received frame, on its way to DerpOS
 void lx_timers_run(void);
+void lx_bh_run(void); // bottom half work, also while something waits
 void lx_phy_run(void);
 struct phylink;
 struct phy_device;
@@ -51,6 +53,7 @@ void lx_buffer_free(void *address); // a packet's memory
 // Transfers: a buffer must not cross a 64 KiB boundary (the layer bounces everything through its own buffers).
 int dk_usb_info(int index, unsigned char *descriptor, unsigned char *config, int capacity, int *speed);
                                                                 // config length, or -1 if no such device
+int dk_usb_present(int index);                                  // is it still the device dk_usb_info described?
 int dk_usb_control(int index, unsigned long long setup, void *buffer);  // the 8 byte setup packet as a number; bytes moved, or -errno
 int lx_usb_control(int index, unsigned char type, unsigned char request, unsigned short value, unsigned short at,
 		   void *buffer, unsigned short length);

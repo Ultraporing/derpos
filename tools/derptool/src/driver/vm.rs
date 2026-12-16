@@ -122,7 +122,7 @@ impl Vm {
                     "-netdev".into(),
                     "user,id=n0".into(),
                     "-device".into(),
-                    format!("{},netdev=n0,bus=usbnet.0", cfg.nic),
+                    format!("{},netdev=n0,bus=usbnet.0,id=nic0", cfg.nic),
                 ]);
             } else {
                 a.extend(["-netdev".into(), "user,id=n0".into(), "-device".into(), format!("{},netdev=n0", cfg.nic)]);

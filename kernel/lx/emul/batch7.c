@@ -58,7 +58,9 @@ LX(void, add_wait_queue, (struct wait_queue_head *wq_head, struct wait_queue_ent
 LX(void, remove_wait_queue, (struct wait_queue_head *wq_head, struct wait_queue_entry *wq_entry)) { list_del(&wq_entry->entry); }
 LX(int, default_wake_function, (struct wait_queue_entry *wq_entry, unsigned mode, int flags, void *key)) { return 0; }
 struct workqueue_struct *derp_system_bh_wq __asm__("system_bh_wq");
-struct workqueue_struct *derp_system_bh_wq;
+// work.c tells bottom half work by this address
+static long the_bh_queue;
+struct workqueue_struct *derp_system_bh_wq = (struct workqueue_struct *)&the_bh_queue;
 struct workqueue_struct *derp_system_long_wq __asm__("system_long_wq");
 struct workqueue_struct *derp_system_long_wq;
 
@@ -252,10 +254,11 @@ void lx_usb_builtin(void)
 	}
 }
 
-// `current` reads this per-processor variable through the GS register. Nothing here has a task: the reads that
-// happen (waiting when a device stops) find a pointer to nothing in particular.
+// `current`, one processor here. Nothing has a task, but waiting code writes its state (a device that is stopped or
+// unplugged): all of it lands in one task that nobody schedules.
+static struct task_struct the_task;
 struct task_struct *derp_current_task __asm__("current_task");
-struct task_struct *derp_current_task;
+struct task_struct *derp_current_task = &the_task;
 
 // ---- the last four
 LX(int, hex_to_bin, (unsigned char ch))

@@ -20,9 +20,9 @@ supports a card, DerpOS should too, so that there is always a network.
 | Realtek RTL8111/8168 and RTL8125 (2.5 Gbit/s, `r8169`) | Linux `r8169` | untested on a real PC |
 | virtio-net (QEMU, many clouds) | own | works |
 | USB Ethernet adapters of the CDC ECM class | own | works |
-| ASIX USB adapters, among them the common AX88179 gigabit ones | Linux `asix`, `ax88179_178a` | untested on a real PC; no hot plug |
-| Other USB adapters with their own protocol (Aquantia, SMSC LAN75xx, Davicom, CoreChip, MosChip), CDC NCM | Linux `aqc111`, `smsc75xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830`, `cdc_ncm` | untested on a real PC; no hot plug |
-| USB tethering of phones that speak RNDIS | Linux `rndis_host` | untested on a real phone; no hot plug |
+| ASIX USB adapters, among them the common AX88179 gigabit ones | Linux `asix`, `ax88179_178a` | untested on a real PC |
+| Other USB adapters with their own protocol (Aquantia, SMSC LAN75xx, Davicom, CoreChip, MosChip), CDC NCM | Linux `aqc111`, `smsc75xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830`, `cdc_ncm` | untested on a real PC |
+| USB tethering of phones that speak RNDIS | Linux `rndis_host` | untested on a real phone |
 | Intel 8255x fast ethernet (PRO/100) | Linux `e100` | works |
 | AMD PCnet | Linux `pcnet32` | works |
 | NE2000 compatible PCI cards | Linux `ne2k-pci` | works |

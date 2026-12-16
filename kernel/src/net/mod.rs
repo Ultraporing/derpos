@@ -71,6 +71,8 @@ mod tcp;
 mod udp;
 
 pub use api::*;
+#[cfg(feature = "linux-drivers")]
+pub use choose::usb_changed;
 pub use choose::{attach_usb, init, init_late};
 use dhcp::*;
 use e1000::*;

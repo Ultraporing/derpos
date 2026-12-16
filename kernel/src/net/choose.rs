@@ -146,7 +146,11 @@ impl Net {
     /// link only after DHCP had given up. An open connection holds the card. True if a new address arrived.
     pub(super) fn reselect(&mut self) -> bool {
         // one card that has its answer: nothing to do, and nothing is asked of the hardware
-        if (self.spares.is_empty() && !self.retry) || self.conns.iter().any(|c| c.state != 0) {
+        if self.spares.is_empty() && !self.retry {
+            return false;
+        }
+        // an open connection holds the card, unless that is unplugged and the connection dead with it
+        if self.conns.iter().any(|c| c.state != 0) && !self.nic.gone() {
             return false;
         }
         let linked = self.nic.link_up();
@@ -213,19 +217,29 @@ pub fn init_late() {
     if NET.lock().as_mut().is_some_and(Net::any_link) {
         return;
     }
+    add_late();
+}
+
+/// A USB device of the Linux drivers came or went (hot plug): the layer lets the gone ones go and takes the new ones.
+#[cfg(feature = "linux-drivers")]
+pub fn usb_changed() {
+    add_late();
+}
+
+#[cfg(feature = "linux-drivers")]
+fn add_late() {
     let in_use = INTERRUPT.swap(false, Ordering::Relaxed);
     let cards = linux_cards(LATE_RANK);
     set_interrupt(in_use);
-    if cards.is_empty() {
-        return;
-    }
     let mut slot = NET.lock();
     match slot.as_mut() {
         Some(net) => {
+            net.spares.retain_mut(|c| !c.nic.gone());
             net.spares.extend(cards);
             net.reselect();
         }
-        None => use_cards(&mut slot, cards),
+        None if !cards.is_empty() => use_cards(&mut slot, cards),
+        None => {}
     }
 }
 
