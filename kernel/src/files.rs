@@ -234,9 +234,19 @@ impl Files {
     pub fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         let path = self.absolute(path);
         self.keep_private(&path)?;
-        let path = self.resolve(&path)?;
-        self.keep_private(&path)?;
-        self.fs()?.read_at(&path, offset, out)
+        // Links are followed only after a failed read, as in `read_abs`: no driver follows one by itself, and
+        // following first would list every folder of the path for every piece of the file.
+        let first = self.fs()?.read_at(&path, offset, out);
+        match first {
+            Err(e) => match self.resolve(&path)? {
+                resolved if resolved != path => {
+                    self.keep_private(&resolved)?;
+                    self.fs()?.read_at(&resolved, offset, out)
+                }
+                _ => Err(e),
+            },
+            ok => ok,
+        }
     }
 
     /// Writes at `offset`, growing the file if needed.
