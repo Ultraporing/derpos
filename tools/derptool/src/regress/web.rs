@@ -30,6 +30,19 @@ pub fn handle(mut s: TcpStream, www: &Path) {
     let target = line.split_whitespace().nth(1).unwrap_or("/");
     let target = target.split('?').next().unwrap_or("/");
     let rel = target.trim_start_matches('/');
+    if rel == "slow" {
+        // a server that keeps the connection open and delivers next to nothing; it ends by itself after a minute, so a
+        // kernel that waits for ever fails the check without hanging the run
+        let mut sent = s.write_all(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n");
+        for _ in 0..20 {
+            if sent.is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+            sent = s.write_all(b"x");
+        }
+        return;
+    }
     let reply = |status: &str, ctype: &str, extra: &str, body: &[u8]| {
         let head = format!(
             "HTTP/1.0 {status}\r\nServer: derp-regress\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",

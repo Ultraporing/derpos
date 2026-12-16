@@ -121,6 +121,7 @@ pub const NET: Group = Group {
         "ping gets answers",
         "web page over TCP",
         "large answer over TCP",
+        "a server that trickles is given up",
         "two TCP connections at once",
         "fetch: downloads a file",
         "fetch: follows a redirect",
