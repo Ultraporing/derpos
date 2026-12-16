@@ -148,6 +148,15 @@ the USB core and `usbnet` (about 30 modules) and for server-card extras.
 Drivers are tested in QEMU where QEMU has the card (`derptool drive --nic <model>`; `DRIVE_PCAP=<file>` records the
 card's packets).
 
+## PHYs and phylink
+
+`emul/phy.c` stands in for the Linux PHY library: it scans the bus a driver registers, lets the PHY negotiate and
+polls its link twice a second (a Realtek PHY through its own status register, any other through the standard ones).
+`emul/phylink.c` stands in for `phylink` on top of it: it limits the PHY to the MAC's speeds, calls `mac_config`,
+`mac_link_up` and `mac_link_down` and switches the carrier. Not there: SFP cages, PCS (SerDes) links, in-band
+negotiation, pause frames, `phy_connect` by bus name. No card QEMU emulates uses `phylink`, so `lxmod` runs it
+against a simulated PHY.
+
 ## USB network adapters (the Linux USB core on DerpOS's xHCI)
 
 `kernel/lx/emul/usb.c` is a small USB core for Linux drivers: DerpOS's devices become `struct usb_device` with

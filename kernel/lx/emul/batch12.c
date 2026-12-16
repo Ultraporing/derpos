@@ -97,11 +97,12 @@ LX(int, phy_ethtool_ksettings_get, (void *phydev, void *cmd)) { return 0; }
 LX(int, phy_ethtool_ksettings_set, (void *phydev, const void *cmd)) { return 0; }
 LX(bool, phy_validate_pause, (void *phydev, void *pp)) { return true; }
 LX(int, genphy_resume, (void *phydev)) { return 0; }
+LX(void, phy_ethtool_get_wol, (void *phydev, void *wol)) { }
+LX(int, of_get_mac_address, (void *node, u8 *mac)) { return -ENODEV; }
+LX(int, __of_parse_phandle_with_args, (const void *node, const char *list, const char *cells, int count, int index, void *out)) { return -ENOENT; }
 LX(int, phylink_ethtool_ksettings_get, (void *pl, void *kset)) { return -EOPNOTSUPP; }
 LX(void, phylink_ethtool_get_pauseparam, (void *pl, void *pause)) { }
 LX(int, phylink_ethtool_set_pauseparam, (void *pl, void *pause)) { return -EOPNOTSUPP; }
-LX(void, phylink_resume, (void *pl)) { }
-LX(int, phylink_suspend, (void *pl, bool mac_wol)) { return 0; }
 LX(int, net_selftest, (void *dev, void *etest, u64 *buf)) { return 0; }
 LX(int, net_selftest_get_count, (void)) { return 0; }
 LX(void, net_selftest_get_strings, (u8 *data)) { }
