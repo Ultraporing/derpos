@@ -23,7 +23,8 @@ ethernet/intel/e100 ethernet/realtek/r8169 ethernet/8390/ne2k-pci ethernet/amd/p
 ethernet/aquantia/atlantic/atlantic ethernet/atheros/atlx/atl1 ethernet/atheros/atlx/atl2
 ethernet/atheros/atl1e/atl1e ethernet/atheros/atl1c/atl1c ethernet/atheros/alx/alx ethernet/broadcom/tg3
 ethernet/dec/tulip/tulip ethernet/marvell/skge ethernet/marvell/sky2 ethernet/jme ethernet/nvidia/forcedeth
-ethernet/sis/sis900 ethernet/via/via-rhine ethernet/via/via-velocity vmxnet3/vmxnet3"
+ethernet/sis/sis900 ethernet/via/via-rhine ethernet/via/via-velocity vmxnet3/vmxnet3
+usb/asix usb/ax88179_178a usb/aqc111 usb/smsc75xx usb/dm9601 usb/sr9700 usb/sr9800 usb/mcs7830 usb/rndis_host"
 for driver in $drivers; do
     dirname "drivers/net/$driver"
 done | sort -u >"$work/driver-dirs"

@@ -442,6 +442,12 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
 - A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
   or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
+- Linux drivers for USB network adapters (builds with the Linux drivers) run with all rights of the kernel and parse
+  what the adapter sends. The layer hands them only devices no DerpOS driver took, uses only whole descriptors within
+  the bytes really sent, and stops their transfers when the device is gone or its entry is reused. Any device can claim
+  the ID of such an adapter and so reach that driver's code; `rndis_host` matches by class, not by ID. It is shipped
+  although Linux itself counts RNDIS as trusting of the device: it is what phones offer for USB tethering, the way to
+  a network on a PC whose own chip has no driver.
 - The hub descriptor is checked before use: the bytes really sent, its length field, type 0x29/0x2A and at least one
   port (`selftest` feeds hostile ones). A slot whose memory cannot be allocated is disabled again (the slot the command
   gave, Linux CVE-2026-142988).

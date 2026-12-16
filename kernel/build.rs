@@ -31,6 +31,16 @@ const DRIVERS: &[&str] = &[
     "via-rhine",
     "via-velocity",
     "vmxnet3",
+    // USB adapters with a protocol of their own (those of the CDC ECM class are DerpOS's)
+    "asix",
+    "ax88179_178a",
+    "aqc111",
+    "smsc75xx",
+    "dm9601",
+    "sr9700",
+    "sr9800",
+    "mcs7830",
+    "rndis_host",
 ];
 
 /// A DLL of DerpOS's own (`source` is a crate without dependencies), which the loader serves to Windows programs.
