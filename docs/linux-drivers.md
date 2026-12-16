@@ -55,7 +55,7 @@ name (USB) or with no `pci:` name is loaded as before.
 | `forcedeth` | NVIDIA nForce | **not at all** (as above) |
 | `via-rhine`, `via-velocity` | VIA | **not at all** (as above) |
 | `jme`, `sis900` | JMicron, SiS | **not at all** (as above) |
-| USB adapters: `asix`, `ax88179_178a`, `aqc111`, `smsc75xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830`, `rndis_host` | see "USB network adapters" below | **not at all** (`rndis_host`: once in QEMU) |
+| USB adapters: `asix`, `ax88179_178a`, `aqc111`, `smsc75xx`, `smsc95xx`, `lan78xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830`, `rndis_host` | see "USB network adapters" below | **not at all** (`rndis_host`: once in QEMU) |
 
 Built but not put into the image: `8139cp` (DHCP and ping in a test kernel; it would take the RTL8139 from DerpOS's
 own driver, which works). A driver that does not load or start is named on the console and left out; the others are
@@ -206,6 +206,8 @@ configuration (most Realtek RTL815x). Everything else is for the Linux drivers:
 | `ax88179_178a` | ASIX AX88179/178A and many USB 3 gigabit adapters built on them | **not at all** |
 | `aqc111` | Aquantia AQC111U (2.5 and 5 Gbit/s) | **not at all** |
 | `smsc75xx` | SMSC/Microchip LAN75xx gigabit | **not at all** |
+| `smsc95xx` | SMSC/Microchip LAN95xx 100 Mbit (older adapters, hubs with a network port, Raspberry Pi) | **not at all** |
+| `lan78xx` | Microchip LAN7800/7850/7801 gigabit | **not at all** |
 | `dm9601`, `sr9700`, `sr9800` | cheap Davicom and CoreChip 100 Mbit adapters | **not at all** |
 | `mcs7830` | MosChip 7830/7832 | **not at all** |
 | `rndis_host` | devices that only speak RNDIS (USB tethering of many Android phones) | DHCP and ping in QEMU with a test build, see below |
@@ -223,10 +225,10 @@ real hardware. A driver keeps pointers to its removed device, so the few kilobyt
 costs that much memory until the restart.
 
 Not there: isochronous transfers, suspend. A build with `DERP_LX_USB=1` hands CDC ECM adapters to Linux's
-`cdc_ether` as well (for tests of the layer). The `AX88172A` variant in `asix` does not start (the layer has no
-`phy_connect` by name).
+`cdc_ether` as well (for tests of the layer). The interrupt `smsc95xx` and `lan78xx` set up for their PHY is a number
+of the layer's own (`emul/irqdomain.c`): the PHY is polled like every other one. The `AX88172A` variant in `asix`
+finds its PHY by name (`emul/mdio.c`). Both are only run against a made-up PHY in the self-test.
 
-Left out: `r8152` (it needs a driver for the whole device that picks the configuration, a no-op here; RTL815x adapters
-have a CDC ECM configuration, which DerpOS's driver takes) and with it `r8153_ecm`; `smsc95xx` and `lan78xx` (need
-interrupt domains); the old 10/100 chips `pegasus`, `rtl8150`, `ch9200` and the host-to-host cables (they build, but
-every driver in the image is code with all rights of the kernel).
+Left out: `r8152` and with it `r8153_ecm` (RTL815x adapters have a CDC ECM configuration, which DerpOS's own driver
+takes, so Linux's driver would get none of them); the old 10/100 chips `pegasus`, `rtl8150`, `ch9200` and the
+host-to-host cables (they build, but every driver in the image is code with all rights of the kernel).

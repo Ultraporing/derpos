@@ -85,9 +85,6 @@ LX(void *, netdev_master_upper_dev_get, (void *dev)) { return NULL; }
 LX(void *, netdev_lower_get_next, (void *dev, void **iter)) { return NULL; }
 LX(int, netdev_walk_all_lower_dev, (void *dev, void *fn, void *priv)) { return 0; }
 LX(void, irq_modify_status, (unsigned int irq, unsigned long clr, unsigned long set)) { }
-LX(void, irq_domain_remove, (void *domain)) { }
-LX(void, irq_dispose_mapping, (unsigned int virq)) { }
-LX(unsigned int, irq_create_mapping_affinity, (void *domain, unsigned long hwirq, const void *affinity)) { return 0; }
 LX(int, mtd_device_parse_register, (void *mtd, const char *const *types, void *parser_data, const void *parts, int nr_parts)) { return -ENODEV; }
 LX(int, mtd_device_unregister, (void *mtd)) { return 0; }
 LX(void *, clk_register_fixed_rate, (void *dev, const char *name, const char *parent, unsigned long flags, unsigned long rate)) { return ERR_PTR(-ENODEV); }

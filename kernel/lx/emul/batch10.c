@@ -14,7 +14,6 @@
 	ret derp_##name args
 
 // ---- the PHY connect call by bus name (phylink is in phylink.c)
-LX(void *, phy_connect, (void *dev, const char *bus_id, void (*handler)(void *), int interface)) { return ERR_PTR(-ENODEV); }
 
 // ---- devlink
 LX(void, devlink_health_report, (void *reporter, const char *msg, void *priv_ctx)) { }
