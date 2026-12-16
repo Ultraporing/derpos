@@ -81,7 +81,11 @@ impl Fat32 {
             return self.put(lba, &data[from..from + l]);
         }
         let base = a % 512;
-        let mut buf = alloc::vec![0u8; (base + l).div_ceil(512) * 512];
+        // a run of zeros can be up to RUN_BYTES: an error, not a stop, when the memory is not there
+        let size = (base + l).div_ceil(512) * 512;
+        let mut buf = alloc::vec::Vec::new();
+        buf.try_reserve_exact(size).map_err(|_| "out of memory")?;
+        buf.resize(size, 0u8);
         if old {
             if base != 0 {
                 self.volume.read(lba, &mut buf[..512])?;

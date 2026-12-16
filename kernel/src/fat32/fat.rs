@@ -92,7 +92,8 @@ impl Fat32 {
     /// (where the file ends, so that it stays in one piece) and goes round the table. Each sector of the table is
     /// written once. The last sectors go out first and the link from `previous` last: a crash only loses clusters.
     pub(super) fn allocate_chain(&mut self, previous: Option<u32>, start: u32, count: usize) -> Result<Vec<u32>> {
-        let (end, start) = (self.clusters + 2, start.clamp(2, self.clusters + 1));
+        // (a damaged volume may have no clusters at all: the search is then empty)
+        let (end, start) = (self.clusters + 2, start.min(self.clusters + 1).max(2));
         let mut found = Vec::new();
         found.try_reserve_exact(count.min(self.clusters as usize)).map_err(|_| "out of memory")?;
         let mut held = (u64::MAX, [0u8; 512]);
