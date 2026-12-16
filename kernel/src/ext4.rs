@@ -55,6 +55,8 @@ struct Ext4 {
     first_meta_bg: u32,
     sparse_super: bool,
     incompat: u32,
+    /// The file read last: a file read in pieces is looked up once. Cleared by every change.
+    last: Option<(String, Inode)>,
 }
 
 struct Inode {
@@ -216,8 +218,13 @@ impl FileSystem for Ext4 {
     }
 
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
-        let inode = self.lookup(path)?;
-        self.read_range(&inode, offset, out)
+        let (path, inode) = match self.last.take() {
+            Some(last) if last.0 == path => last,
+            _ => (String::from(path), self.lookup(path)?),
+        };
+        let read = self.read_range(&inode, offset, out);
+        self.last = Some((path, inode));
+        read
     }
 
     fn write_at(&mut self, _path: &str, _offset: u64, _data: &[u8]) -> Result<()> {
@@ -267,6 +274,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         first_meta_bg: rd32(&sb, 0x104),
         sparse_super: rd32(&sb, 0x64) & 1 != 0,
         incompat,
+        last: None,
     };
     if ext.blocks_per_group == 0
         || ext.inodes_per_group == 0
