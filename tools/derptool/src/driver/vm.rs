@@ -239,6 +239,25 @@ impl Vm {
         false
     }
 
+    /// Reads serial until `mark` appears after position `from` of the log (or the time runs out).
+    pub fn wait_from(&mut self, from: usize, mark: &[u8], seconds: f64) -> bool {
+        let end = Instant::now() + secs(seconds);
+        loop {
+            if contains(&self.log[from..], mark) {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            let got = read_some(&mut self.serial);
+            self.log.extend_from_slice(&got);
+        }
+    }
+
+    pub fn log_len(&self) -> usize {
+        self.log.len()
+    }
+
     /// Reads whatever is pending on serial into the log.
     pub fn drain(&mut self) {
         let got = read_some(&mut self.serial);

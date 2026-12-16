@@ -141,6 +141,19 @@ impl Btrfs {
     }
 }
 
+impl Btrfs {
+    /// What `list` and `stat` report for an inode; a symbolic link carries its target.
+    fn kind(&mut self, node: Node, mode: u32) -> Kind {
+        match mode & 0xF000 {
+            0x4000 => Kind::Directory,
+            0xA000 => Kind::Symlink(
+                self.content(node, 4096).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default(),
+            ),
+            _ => Kind::File,
+        }
+    }
+}
+
 impl FileSystem for Btrfs {
     fn name(&self) -> &'static str {
         "btrfs"
@@ -154,16 +167,17 @@ impl FileSystem for Btrfs {
         let mut out = Vec::new();
         for (name, node) in self.entries(directory)? {
             let inode = self.inode(node)?;
-            let kind = match inode.mode & 0xF000 {
-                0x4000 => Kind::Directory,
-                0xA000 => Kind::Symlink(
-                    self.content(node, 4096).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default(),
-                ),
-                _ => Kind::File,
-            };
+            let kind = self.kind(node, inode.mode);
             out.push(DirEntry { name, kind, size: inode.size });
         }
         Ok(out)
+    }
+
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        let node = self.lookup(path)?;
+        let inode = self.inode(node)?;
+        let name = path.trim_end_matches('/').rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("/");
+        Ok(DirEntry { name: String::from(name), kind: self.kind(node, inode.mode), size: inode.size })
     }
 
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {

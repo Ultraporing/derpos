@@ -86,6 +86,8 @@ pub fn run(args: &[String]) -> i32 {
         failed = Some("no shell prompt".into());
     }
     eprintln!("drive: shell prompt after {:.1} s", started.elapsed().as_secs_f64());
+    // where the output of the last step that did something begins (`new:` looks only there)
+    let mut mark = 0;
     for step in &steps {
         if failed.is_some() {
             break;
@@ -95,6 +97,10 @@ pub fn run(args: &[String]) -> i32 {
             Some((k, v)) => (k, v),
             None => (step.as_str(), ""),
         };
+        if !matches!(kind, "expect" | "new" | "wait") {
+            vm.drain();
+            mark = vm.log_len();
+        }
         match kind {
             "cmd" => {
                 if let Err(e) = vm.cmd(value) {
@@ -109,6 +115,12 @@ pub fn run(args: &[String]) -> i32 {
                 }
                 if !vm.log_contains(value) {
                     failed = Some(format!("missing output: {value}"));
+                }
+            }
+            // like `expect`, but earlier output does not count
+            "new" => {
+                if !vm.wait_from(mark, value.as_bytes(), 20.0) {
+                    failed = Some(format!("missing new output: {value}"));
                 }
             }
             "shot" => {
