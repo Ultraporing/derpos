@@ -17,7 +17,7 @@
 	ret derp_##name args __asm__(#name); \
 	ret derp_##name args
 
-// ---- MDIO bus: one bus, registered like phy.c's devm variant
+// ---- MDIO bus: registered like phy.c's devm variant
 int __devm_mdiobus_register(struct device *dev, struct mii_bus *bus, struct module *owner);
 
 LX(struct mii_bus *, mdiobus_alloc_size, (size_t size))
@@ -32,7 +32,15 @@ LX(struct mii_bus *, mdiobus_alloc_size, (size_t size))
 LX(void, mdiobus_free, (struct mii_bus *bus)) { kfree(bus); }
 LX(int, __mdiobus_register, (struct mii_bus *bus, struct module *owner)) { return __devm_mdiobus_register(NULL, bus, owner); }
 LX(void, mdiobus_unregister, (struct mii_bus *bus)) { bus->state = MDIOBUS_UNREGISTERED; }
-LX(struct phy_device *, phy_find_first, (struct mii_bus *bus)) { return mdiobus_get_phy(bus, 0); }
+LX(struct phy_device *, phy_find_first, (struct mii_bus *bus))
+{
+	int addr;
+
+	for (addr = 0; addr < PHY_MAX_ADDR; addr++)
+		if (bus->mdio_map[addr])
+			return mdiobus_get_phy(bus, addr);
+	return NULL;
+}
 LX(int, mdio_mii_ioctl, (const struct mdio_if_info *mdio, struct mii_ioctl_data *mii, int cmd)) { return -EOPNOTSUPP; }
 LX(int, phy_do_ioctl, (struct net_device *dev, struct ifreq *ifr, int cmd)) { return -EOPNOTSUPP; }
 

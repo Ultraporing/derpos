@@ -42,7 +42,6 @@ LX(void, auxiliary_driver_unregister, (void *drv)) { }
 LX(void *, platform_device_register_full, (const void *info)) { return ERR_PTR(-ENODEV); }
 LX(void, platform_device_unregister, (void *pdev)) { }
 LX(int, pci_reset_function, (struct pci_dev *dev)) { return -ENOTTY; }
-LX(int, phylink_set_fixed_link, (void *pl, const void *state)) { return -EOPNOTSUPP; }
 LX(int, usb_cdc_wdm_register, (void *intf, void *ep, int bufsize, int use_ncm, void *manage_power)) { return -ENODEV; }
 LX(int, pldmfw_flash_image, (void *context, const void *fw, void *extack)) { return -EOPNOTSUPP; }
 LX(bool, pldmfw_op_pci_match_record, (void *context, void *record)) { return false; }

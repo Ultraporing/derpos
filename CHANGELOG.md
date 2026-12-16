@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Translation layer (#39): an own `phylink` for the MAC drivers that need one (a PHY or a fixed link; not yet SFP, PCS or pause frames), and the PHY library now finds PHYs at every bus address and reads the link of PHYs that are not Realtek's from the standard registers. No emulated card uses `phylink`: it is tested with a simulated PHY (`lxmod`), not on hardware.
 - Translation layer batches 11-14 (#39): id maps (`idr`), radix trees, DIM, scatter lists, big-endian register access, the CDC NCM driver of Linux as part of the layer, and many small helpers; 99 of 173 built Linux network modules now have every function they ask for.
 - Translation layer batches 9 and 10 (#39): the hash tables (`rhashtable`) and ID maps (`xarray`) of Linux are compiled in; devlink, phylink, VLAN and routing helpers answer "not there" until implemented for real.
 - Translation layer batch 8 (#39): flow offload, per-processor memory, DCB, AF_XDP, auxiliary devices, semaphores, bit helpers; 62 of 173 Linux network driver modules now find everything they import (was 53).

@@ -1,6 +1,6 @@
-// Batch 10: devlink, phylink, VLAN, routing and neighbour helpers. They answer "not there" (an error pointer, an
+// Batch 10: devlink, VLAN, routing and neighbour helpers. They answer "not there" (an error pointer, an
 // error code, or nothing to do), so a driver that needs them fails its probe cleanly, and one that only uses them
-// on the side goes on. phylink and devlink are the next ones to implement for real (see docs/linux-drivers.md).
+// on the side goes on. devlink is the next one to implement for real (see docs/linux-drivers.md).
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/err.h>
@@ -13,13 +13,7 @@
 	ret derp_##name args __asm__(#name); \
 	ret derp_##name args
 
-// ---- phylink and the PHY connect call
-LX(void *, phylink_create, (void *config, void *fwnode, int mode, const void *ops)) { return ERR_PTR(-ENODEV); }
-LX(void, phylink_destroy, (void *pl)) { }
-LX(void, phylink_start, (void *pl)) { }
-LX(void, phylink_stop, (void *pl)) { }
-LX(int, phylink_connect_phy, (void *pl, void *phy)) { return -ENODEV; }
-LX(void, phylink_disconnect_phy, (void *pl)) { }
+// ---- the PHY connect call by bus name (phylink is in phylink.c)
 LX(void *, phy_connect, (void *dev, const char *bus_id, void (*handler)(void *), int interface)) { return ERR_PTR(-ENODEV); }
 
 // ---- devlink

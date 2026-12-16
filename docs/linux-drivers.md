@@ -36,7 +36,7 @@ DerpOS's own driver does:
 | `e1000e` | PCI Express and many Intel onboard chips | DHCP, ping, 100 downloads |
 | `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
 | `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
-| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): one PHY, link polled twice a second, the PHY negotiates by itself. No firmware files. |
+| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): link polled twice a second, the PHY negotiates by itself. No firmware files. |
 | `pcnet32` | AMD PCnet (also QEMU's `pcnet`) | DHCP, ping (module built outside the image, loaded in a test kernel) |
 | `e100` | Intel 8255x fast ethernet | DHCP, ping (as above) |
 | `8139cp` | Realtek 8139C+ | DHCP, ping (as above) |
@@ -147,6 +147,15 @@ compiled in from the Linux source). After batch 4, 23 of 173 modules had nothing
 the USB core and `usbnet` (about 30 modules) and for server-card extras.
 Drivers are tested in QEMU where QEMU has the card (`derptool drive --nic <model>`; `DRIVE_PCAP=<file>` records the
 card's packets).
+
+## PHYs and phylink
+
+`emul/phy.c` stands in for the Linux PHY library: it scans the bus a driver registers, lets the PHY negotiate and
+polls its link twice a second (a Realtek PHY through its own status register, any other through the standard ones).
+`emul/phylink.c` stands in for `phylink` on top of it: it limits the PHY to the MAC's speeds, calls `mac_config`,
+`mac_link_up` and `mac_link_down` and switches the carrier. Not there: SFP cages, PCS (SerDes) links, in-band
+negotiation, pause frames, `phy_connect` by bus name. No card QEMU emulates uses `phylink`, so `lxmod` runs it
+against a simulated PHY.
 
 ## USB network adapters (the Linux USB core on DerpOS's xHCI)
 

@@ -34,6 +34,10 @@ int lx_net_link(void);
 void lx_netdev_poll(void);
 void lx_timers_run(void);
 void lx_phy_run(void);
+struct phylink;
+struct phy_device;
+void lx_phylink_change(struct phylink *link, struct phy_device *phy); // the PHY's link changed
+void lx_phylink_run(void);                                            // fixed links that were just started
 void lx_tasklets_run(void);
 extern unsigned long vmemmap_base;
 _Bool lx_pages_init(void);
