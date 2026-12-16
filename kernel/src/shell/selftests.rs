@@ -26,7 +26,8 @@ pub(super) fn selftest() {
     results.extend(keymap::selftest());
     results.extend(settings::selftest());
     results.push(("login: store, rights, backoff", crate::session::selftest()));
-    results.push(("usb: report descriptor of a tablet, hostile hub descriptors", crate::usb::selftest()));
+    results
+        .push(("usb: tablet report descriptor, hostile hub descriptors and UAS status units", crate::usb::selftest()));
     results.push(("display: the file of the resolution", crate::resolution::selftest()));
     #[cfg(feature = "linux-drivers")]
     results.push(("drivers: matching of device names", crate::lx::selftest()));

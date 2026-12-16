@@ -438,8 +438,15 @@ Linux trusted the lengths of a device's MODE SENSE reply and wrote outside a sta
   used, never the length it claims.
 - The device tree is bounded: at most 16 devices per controller, hubs at most five levels deep (the route string
   limit), at most 15 ports per hub, every wait has a timeout.
-- The mass storage driver only issues INQUIRY-free reads of the capacity and sector transfers; it asks for no mode
-  pages, so nothing of that class exists. A device is never given more memory than the transfer asked for.
+- The mass storage driver issues INQUIRY, the capacity and sector transfers; it asks for no mode pages, so nothing
+  of that class exists. A device is never given more memory than the transfer asked for, and a block read or write
+  that moved less than asked fails.
+- UAS: the four pipes must each be named once, with the right direction and the packet size of the speed. A status
+  unit counts only with a known kind, the tag of a command that is waiting (on a stream: that stream's number) and
+  enough bytes; the sense length it claims is cut to what arrived (`selftest`, after QEMU CVE-2021-3713: stream
+  numbers are checked). Data only moves through buffers that live as long as the disk; before a buffer is used
+  again the pipe is done or stopped (every stream of it that still had a transfer gets its dequeue pointer moved,
+  Linux CVE-2024-40927). A device that does not recover is disabled, which ends all its DMA.
 - A keyboard is trusted like any keyboard (BadUSB: a device can claim to be one). Not solved: there is no allow list
   or confirmation for a new input device. Candidate for later: ask before a keyboard appears after the desktop login.
 - Linux drivers for USB network adapters (builds with the Linux drivers) run with all rights of the kernel and parse

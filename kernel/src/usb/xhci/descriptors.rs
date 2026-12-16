@@ -42,6 +42,9 @@ pub fn interfaces_with_alt(config: &[u8], alt: u8) -> Vec<Interface> {
                         packet,
                         interval: d[6],
                         burst: 0,
+                        max_streams: 0,
+                        pipe: 0,
+                        use_streams: 0,
                     });
                 }
             }
@@ -49,6 +52,17 @@ pub fn interfaces_with_alt(config: &[u8], alt: u8) -> Vec<Interface> {
                 // SuperSpeed endpoint companion
                 if let Some(e) = out.last_mut().and_then(|i| i.endpoints.last_mut()) {
                     e.burst = d[2];
+                    if len >= 4 && e.attributes & 3 == 2 {
+                        e.max_streams = d[3] & 0x1F;
+                    }
+                }
+            }
+            0x24 if len >= 3 && active => {
+                // UAS pipe usage (other classes use this type before their endpoints: the class is checked)
+                if let Some(i) = out.last_mut().filter(|i| i.class == [8, 6, 0x62]) {
+                    if let Some(e) = i.endpoints.last_mut() {
+                        e.pipe = d[2];
+                    }
                 }
             }
             _ => {}

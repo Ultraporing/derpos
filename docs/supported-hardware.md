@@ -49,6 +49,7 @@ DerpOS, since there is no network to fetch them before the first connection) and
 | SATA through AHCI (hard disks, SSDs, optical drives as disks) | works |
 | NVMe (also 4 KiB sectors) | works |
 | USB mass storage (sticks, USB disks) over xHCI, also behind hubs, also plugged in later | works |
+| UAS (USB Attached SCSI, several commands at once) on disks and enclosures that offer it, high speed and SuperSpeed | works in QEMU, untested on a real device |
 | Legacy IDE, SCSI, SD card readers without USB, floppy drives | not supported (floppy and CD images can be read as files) |
 
 Partitions: GPT and MBR. File systems: DerpFS (own), FAT12/16/32, exFAT, NTFS, ext2/3/4, XFS, Btrfs, HFS+,

@@ -158,7 +158,7 @@ temporary file (`snapshot=on`).
 - PS/2 and USB keyboard (all layouts, key repeat with a set delay and rate, USB LEDs), PS/2 and USB mouse; USB hubs
   (also behind hubs) and hot plug of keyboards, mice and sticks ([docs/usb.md](docs/usb.md))
 - A first desktop (`gui`): movable windows, terminal, file browser, text editor (Save, Save As, Ctrl+S; start menu entry "Text editor"), Task Manager (Ctrl+Shift+Esc: processes with CPU, memory, threads and End task; graphs of every CPU, memory, disk and network over the last minute; [docs/taskmanager.md](docs/taskmanager.md)), right-click menu in the explorer, one shared scroll bar in all of them (dark track, arrow at each end, draggable thumb, click on the track pages, the mouse wheel scrolls the window under the pointer)
-- SATA (AHCI), NVMe and USB mass storage (xHCI)
+- SATA (AHCI), NVMe and USB mass storage (xHCI; UAS with several commands in flight where the device offers it)
 - GPT and MBR partitions
 - FAT32 read and write (new files need 8.3 names)
 - DerpFS, the own filesystem (copy-on-write, checksummed), read and write, `mkfs`, `fsck`;

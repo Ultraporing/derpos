@@ -60,6 +60,7 @@ pub const GROUPS: &[Group] = &[
     storage::FS_AHCI,
     storage::FS_NVME,
     storage::FS_USB,
+    storage::FS_UAS,
     storage::FS_4K,
     storage::FS_IMAGES,
     devices::DOS_SOUND,

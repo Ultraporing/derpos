@@ -193,6 +193,7 @@ impl Vm {
         };
         let first = if cfg.boot_disk { ",bootindex=0" } else { "" };
         a.push(format!("{disk_device}{first}"));
+        a.extend(cfg.qemu.iter().cloned());
         let mut command = Command::new(&qemu);
         let mut child = no_window(&mut command)
             .args(&a)

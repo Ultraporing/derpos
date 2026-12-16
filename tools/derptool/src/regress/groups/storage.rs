@@ -124,6 +124,28 @@ pub const FS_USB: Group = Group {
     run: g_fs_usb,
 };
 
+pub const FS_UAS: Group = Group {
+    name: "fs-uas",
+    needs: 0,
+    heavy: false,
+    weight: 20,
+    checks: &[
+        "uas: a disk plugged in runs on UAS with streams",
+        "uas: FAT32 write and re-read",
+        "uas: FAT32 structure",
+        "uas: an 8 MiB file reads and copies unchanged",
+        "uas: bench disk runs, the device stays",
+        "uas: pulled out during transfers under its mounted volume, the shell goes on",
+        "uas-hs: a disk plugged in runs on UAS at high speed",
+        "uas-hs: FAT32 write and re-read",
+        "uas-hs: FAT32 structure",
+        "uas-hs: an 8 MiB file reads and copies unchanged",
+        "uas-hs: bench disk runs, the device stays",
+        "uas-hs: pulled out during transfers under its mounted volume, the shell goes on",
+    ],
+    run: g_fs_uas,
+};
+
 pub const FS_4K: Group = Group {
     name: "fs-4k",
     needs: 0,

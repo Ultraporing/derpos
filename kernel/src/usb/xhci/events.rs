@@ -42,7 +42,10 @@ impl Controller {
                 if let Some(d) = self.devices.iter_mut().find(|d| d.slot == slot) {
                     let e = &mut d.endpoints[(control >> 16 & 31) as usize];
                     let ok = code == CC_SUCCESS || code == CC_SHORT;
-                    if e.busy {
+                    let complete = |e: &mut Endpoint| {
+                        if !e.busy {
+                            return;
+                        }
                         if ok && trb == e.data_trb {
                             e.residual = status & 0xFF_FFFF;
                         }
@@ -51,6 +54,15 @@ impl Controller {
                             e.code = code;
                             e.busy = false;
                         }
+                    };
+                    match &mut e.streams {
+                        None => complete(e),
+                        // the event names the TRB, not the stream; an error that names none ends them all
+                        Some(s) => match s.pipes.iter_mut().position(|p| p.busy && p.data_trb == trb) {
+                            Some(n) => complete(&mut s.pipes[n]),
+                            None if !ok => s.pipes.iter_mut().for_each(complete),
+                            None => {}
+                        },
                     }
                 }
             }
@@ -68,7 +80,7 @@ impl Controller {
     }
 
     /// Waits until the events say `done`, sleeping on the interrupt where there is one. False after `ms`.
-    fn wait_events(&mut self, ms: u64, mut done: impl FnMut(&Controller) -> bool) -> bool {
+    pub(super) fn wait_events(&mut self, ms: u64, mut done: impl FnMut(&Controller) -> bool) -> bool {
         crate::irq::wait_for(self.runtime, ms, self.interrupt, || {
             self.handle_events();
             let finished = done(self);
@@ -82,11 +94,15 @@ impl Controller {
 
     /// Runs one command; returns the slot of the completion event.
     pub(super) fn command(&mut self, parameter: u64, control: u32) -> Result<u8> {
+        self.command_with(parameter, 0, control)
+    }
+
+    pub(super) fn command_with(&mut self, parameter: u64, status: u32, control: u32) -> Result<u8> {
         if self.dead {
             return Err(Error::Failed);
         }
         self.command_result = None;
-        self.command_trb = self.command_ring.push(parameter, 0, control);
+        self.command_trb = self.command_ring.push(parameter, status, control);
         write32(self.doorbells, 0);
         if !self.wait_events(2000, |c| c.command_result.is_some()) {
             println!("xhci: command {} timed out, controller disabled", control >> 10 & 63);
