@@ -41,7 +41,8 @@ impl Controller {
         let ids = (index as u32) << 16 | (slot as u32) << 24;
         // a halted endpoint is reset, a running one stopped: then the transfer can be skipped
         let stop = if state == 2 { RESET_ENDPOINT } else { STOP_ENDPOINT };
-        let stopped = self.command(0, stop << 10 | ids).is_ok();
+        // one stopped before whose transfer could not be skipped then needs no stopping again
+        let stopped = state == 3 || self.command(0, stop << 10 | ids).is_ok();
         // where the controller stood: written to the context when the endpoint stops
         let output = &self.devices[device].output;
         let at = index * context_size + 8;
