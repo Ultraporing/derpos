@@ -268,3 +268,14 @@ completion: the writer (`streamtone`, `stream_drain`) sleeps until the next one 
 
 Not measured: USB key-to-screen latency (no tool for it yet). By construction it was up to two ticks (the input
 thread's look, then the shell's) and is now the interrupt path plus at most the 1 ms moderation of the report ring.
+### Read-ahead for large sequential reads (2026-12-16, #67, `bench disk`, QEMU with WHPX, AHCI)
+
+A read of 64 KiB or more went straight to the disk, one command each. One that starts where the last large read ended
+(up to 512 KiB) now comes from the cache lines, fetched 128 KiB to 1 MiB at a time.
+
+| | before | after |
+|---|---|---|
+| FAT32 file read in 64 KiB pieces | 268 MB/s | 1801 MB/s |
+| `cached seq 64 KiB` | 274 MB/s | 2162 MB/s |
+
+The raw, 4 KiB, 1 MiB and random rows did not change.
