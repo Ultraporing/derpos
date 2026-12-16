@@ -49,6 +49,7 @@ pub(super) fn selftest() {
     results.push(("highlight: tokenizers and hostile lines", crate::highlight::selftest()));
     results.push(("volumes: names, hostile labels, boot file guard", crate::files::selftest()));
     results.push(("filesystems: sizes chosen by programs are bounded", crate::fs::selftest()));
+    results.push(("disk cache: read-ahead for large sequential reads", crate::cache::selftest()));
     results.push(("windows programs: drive letters of an installation, environment", process::winapi_selftest()));
     results.push(("batch files: steps, variables, loops, calls, hostile lines", crate::batch::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));

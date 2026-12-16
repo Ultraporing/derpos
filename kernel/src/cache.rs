@@ -1,5 +1,5 @@
 //! Write-through LRU cache in front of every disk. Small reads are served from 32 KiB lines; large reads go straight
-//! to the disk. Writes reach the device before `write` returns, so the ordering that the file systems rely on is
+//! to the disk, unless they continue a stream (below). Writes reach the device before `write` returns, so the ordering that the file systems rely on is
 //! unchanged, and `flush` is passed through.
 //!
 //! Read-ahead: a miss on the line right after the last one read is taken as a sequential stream, and the lines after
@@ -7,6 +7,10 @@
 //! window starts at 64 KiB and doubles with every further sequential miss up to 1 MiB; a miss anywhere else reads only
 //! its own line and shrinks the window again. Read-ahead stops at the first line that is cached already and never
 //! adds more than the window to the cache, whose size stays bounded by `LINES`. One stream per disk is followed.
+//!
+//! Large reads (64 to 512 KiB) have a stream of their own: one that starts exactly where the last large read ended
+//! comes from the lines, fetched 128 KiB to 1 MiB at a time. The small reads a file system makes in between (its own
+//! tables) do not disturb it.
 
 use crate::block::{BlockDevice, Request, Result};
 use crate::sync::Mutex;
@@ -22,6 +26,9 @@ const LINES: usize = 512; // 16 MiB per disk
 /// Read-ahead window in lines: 64 KiB to 1 MiB.
 const MIN_WINDOW: u64 = 2;
 const MAX_WINDOW: u64 = 32;
+/// The largest read that is served from the lines when it continues a stream; its window starts at `FIRST_AHEAD` lines.
+const STREAM_MAX: usize = 512 * 1024;
+const FIRST_AHEAD: u64 = 4;
 
 pub static HITS: AtomicU64 = AtomicU64::new(0);
 pub static MISSES: AtomicU64 = AtomicU64::new(0);
@@ -40,6 +47,8 @@ struct State {
     medium: Option<u32>, // the medium the lines were read from
     next: u64,           // the line after the last one read: a miss there is sequential
     window: u64,         // lines a sequential miss reads
+    stream: u64,         // the sector after the last large read: a large one from there continues the stream
+    ahead: u64,          // lines a miss of that stream reads
 }
 
 impl State {
@@ -51,6 +60,8 @@ impl State {
             medium: None,
             next: u64::MAX,
             window: MIN_WINDOW,
+            stream: u64::MAX,
+            ahead: FIRST_AHEAD,
         }
     }
 
@@ -82,6 +93,8 @@ impl State {
             self.by_age.clear();
             self.next = u64::MAX;
             self.window = MIN_WINDOW;
+            self.stream = u64::MAX;
+            self.ahead = FIRST_AHEAD;
         }
     }
 
@@ -109,10 +122,25 @@ impl Cached {
     /// Served from the lines? Lines that would stick out past the end of the disk are not cached, and large reads
     /// go straight to the disk (write-through: the disk is current).
     fn cacheable(&self, lba: u64, len: usize) -> bool {
+        len < 2 * LINE && self.fits(lba, len)
+    }
+
+    /// A large read: does it go on where the last one ended (and is it small enough for the lines)?
+    fn continues(&self, state: &mut State, lba: u64, len: usize) -> bool {
+        let next = lba.saturating_add((len / self.disk.sector_size()) as u64);
+        let continued = core::mem::replace(&mut state.stream, next) == lba;
+        if !continued {
+            state.ahead = FIRST_AHEAD;
+        }
+        continued && len <= STREAM_MAX && self.fits(lba, len)
+    }
+
+    /// Whole sectors that lie in whole lines of the disk.
+    fn fits(&self, lba: u64, len: usize) -> bool {
         let sector = self.disk.sector_size();
         let per_line = self.per_line();
         let cached_end = self.disk.sector_count() / per_line * per_line;
-        len < 2 * LINE && len % sector == 0 && lba.checked_add((len / sector) as u64).is_some_and(|e| e <= cached_end)
+        len % sector == 0 && lba.checked_add((len / sector) as u64).is_some_and(|e| e <= cached_end)
     }
 
     /// A read that goes to the disk, counted for the task manager.
@@ -121,12 +149,10 @@ impl Cached {
         self.disk.read(lba, buf)
     }
 
-    /// Brings line `number` into the cache, with the lines after it if the access is sequential.
-    fn fetch(&self, state: &mut State, number: u64) -> Result<()> {
+    /// Brings line `number` into the cache, with up to `wanted - 1` of the lines after it in the same read.
+    fn fetch(&self, state: &mut State, number: u64, wanted: u64) -> Result<()> {
         let per_line = self.per_line();
         let lines_end = self.disk.sector_count() / per_line;
-        let sequential = number == state.next;
-        let wanted = if sequential { state.window } else { 1 };
         let mut count = 1;
         while count < wanted && number + count < lines_end && !state.lines.contains_key(&(number + count)) {
             count += 1;
@@ -134,13 +160,12 @@ impl Cached {
         let mut data = vec![0; count as usize * LINE];
         if count > 1 && self.disk_read(number * per_line, &mut data).is_err() {
             // a bad sector further on must not fail this read: only the line itself
-            (count, state.window) = (1, MIN_WINDOW);
+            (count, state.window, state.ahead) = (1, MIN_WINDOW, FIRST_AHEAD);
             data.truncate(LINE);
         }
         if count == 1 {
             self.disk_read(number * per_line, &mut data)?;
         }
-        state.window = if sequential { (state.window * 2).min(MAX_WINDOW) } else { MIN_WINDOW };
         AHEAD.fetch_add(count - 1, Ordering::Relaxed);
         if count == 1 {
             state.insert(number, data.into_boxed_slice()); // no copy for the common single line
@@ -153,8 +178,8 @@ impl Cached {
         Ok(())
     }
 
-    /// A read that `cacheable` allows, with the state held.
-    fn read_cached(&self, state: &mut State, lba: u64, buf: &mut [u8]) -> Result<()> {
+    /// A read from the lines (`cacheable` or `continues` allowed it), with the state held.
+    fn read_cached(&self, state: &mut State, lba: u64, buf: &mut [u8], stream: bool) -> Result<()> {
         let sector = self.disk.sector_size();
         let per_line = self.per_line();
         let (mut at, mut done) = (lba, 0);
@@ -167,12 +192,28 @@ impl Cached {
                 state.touch(number);
             } else {
                 MISSES.fetch_add(1, Ordering::Relaxed);
-                if self.fetch(state, number).is_err() {
+                let wanted = if stream {
+                    // the rest of this read at least, and more the longer the stream goes on
+                    let rest = (offset + buf.len() - done).div_ceil(LINE) as u64;
+                    let wanted = rest.max(state.ahead);
+                    state.ahead = (state.ahead * 2).min(MAX_WINDOW);
+                    wanted
+                } else if number == state.next {
+                    let wanted = state.window;
+                    state.window = (state.window * 2).min(MAX_WINDOW);
+                    wanted
+                } else {
+                    state.window = MIN_WINDOW;
+                    1
+                };
+                if self.fetch(state, number, wanted).is_err() {
                     // a bad sector elsewhere in the line must not fail this read
                     return self.disk_read(lba, buf);
                 }
             }
-            state.next = number + 1;
+            if !stream {
+                state.next = number + 1;
+            }
             let line = &state.lines[&number].data;
             buf[done..done + length].copy_from_slice(&line[offset..offset + length]);
             done += length;
@@ -216,15 +257,20 @@ impl BlockDevice for Cached {
     }
 
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
-        if !self.cacheable(lba, buf.len()) {
-            return self.disk_read(lba, buf);
+        let small = self.cacheable(lba, buf.len());
+        if !small && buf.len() < 2 * LINE {
+            return self.disk_read(lba, buf); // past the last whole line
         }
         let mut state = self.state.lock();
         state.follow(self.disk.medium());
-        self.read_cached(&mut state, lba, buf)
+        if !small && !self.continues(&mut state, lba, buf.len()) {
+            drop(state);
+            return self.disk_read(lba, buf);
+        }
+        self.read_cached(&mut state, lba, buf, !small)
     }
 
-    /// Small requests are served from the lines, the large ones go to the disk together as one batch. The state is
+    /// Small requests and those of a stream are served from the lines, the others go to the disk together as one batch. The state is
     /// held for the whole batch, so no write can come between.
     fn read_many(&self, requests: &mut [Request<'_>]) {
         let mut state = self.state.lock();
@@ -232,8 +278,9 @@ impl BlockDevice for Cached {
         let mut direct = Vec::new();
         let mut placed = Vec::new();
         for (i, r) in requests.iter_mut().enumerate() {
-            if self.cacheable(r.lba, r.buf.len()) {
-                r.result = self.read_cached(&mut state, r.lba, r.buf);
+            let small = self.cacheable(r.lba, r.buf.len());
+            if small || (r.buf.len() >= 2 * LINE && self.continues(&mut state, r.lba, r.buf.len())) {
+                r.result = self.read_cached(&mut state, r.lba, r.buf, !small);
             } else {
                 direct.push(Request::new(r.lba, core::mem::take(&mut r.buf)));
                 placed.push(i);
@@ -268,4 +315,75 @@ impl BlockDevice for Cached {
     fn flush(&self) -> Result<()> {
         self.disk.flush()
     }
+}
+
+/// A disk in memory that counts its read commands.
+struct Ram {
+    data: Mutex<Vec<u8>>,
+    reads: AtomicU64,
+}
+
+impl BlockDevice for Ram {
+    fn sector_size(&self) -> usize {
+        512
+    }
+    fn sector_count(&self) -> u64 {
+        (self.data.lock().len() / 512) as u64
+    }
+    fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        let at = lba as usize * 512;
+        buf.copy_from_slice(self.data.lock().get(at..at + buf.len()).ok_or("past the end")?);
+        Ok(())
+    }
+    fn write(&self, lba: u64, buf: &[u8]) -> Result<()> {
+        let at = lba as usize * 512;
+        self.data.lock().get_mut(at..at + buf.len()).ok_or("past the end")?.copy_from_slice(buf);
+        Ok(())
+    }
+    fn flush(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// A file read in 64 KiB pieces, with a look at the file system's own data before each: few commands, right data,
+/// also after a write into what was read ahead. Large reads here and there stay one command each.
+pub fn selftest() -> bool {
+    const PIECE: usize = 64 * 1024;
+    const SECTORS: u64 = (PIECE / 512) as u64;
+    let pattern: Vec<u8> = (0..32 * PIECE).map(|i| (i / 512 * 7 + i) as u8).collect();
+    let ram = Arc::new(Ram { data: Mutex::new(pattern.clone()), reads: AtomicU64::new(0) });
+    let commands = |since: u64| ram.reads.load(Ordering::Relaxed) - since;
+    let same = |buf: &[u8], piece: usize| buf == &pattern[piece * PIECE..][..PIECE];
+    let (mut buf, mut small) = (vec![0; PIECE], vec![0; 4096]);
+
+    let disk = wrap(ram.clone());
+    let mut ok = true;
+    for piece in 1..32 {
+        ok &= disk.read(0, &mut small).is_ok();
+        ok &= disk.read(piece as u64 * SECTORS, &mut buf).is_ok() && same(&buf, piece);
+    }
+    ok &= commands(0) <= 10;
+
+    // the same through `read_many`, the way of the file systems that batch
+    let (disk, before) = (wrap(ram.clone()), commands(0));
+    for piece in 0..32 {
+        let mut request = [Request::new(piece as u64 * SECTORS, &mut buf)];
+        disk.read_many(&mut request);
+        ok &= request[0].result.is_ok() && same(&buf, piece);
+    }
+    ok &= commands(before) <= 10;
+
+    // a write lands in lines that were read ahead: the next read sees it
+    let (disk, new) = (wrap(ram.clone()), [0x5A; 512]);
+    for piece in 0..3 {
+        ok &= disk.read(piece * SECTORS, &mut buf).is_ok();
+    }
+    ok &= disk.write(3 * SECTORS, &new).is_ok() && disk.read(3 * SECTORS, &mut buf).is_ok() && buf[..512] == new;
+
+    let (disk, before) = (wrap(ram.clone()), commands(0));
+    for piece in [20, 10, 28, 6] {
+        ok &= disk.read(piece as u64 * SECTORS, &mut buf).is_ok() && same(&buf, piece);
+    }
+    ok && commands(before) == 4
 }
