@@ -195,29 +195,33 @@ void lx_netdev_poll(void)
 			scheduled[i]->poll(scheduled[i], scheduled[i]->weight);
 }
 
-// A frame a driver received, for the device it came in on; one of no device DerpOS knows is dropped.
-void lx_net_deliver(const struct sk_buff *skb, const void *frame, unsigned long length)
+// A received frame goes to DerpOS under the number of the device it came in on; one of no device DerpOS knows is
+// dropped. `eth_type_trans` has taken the Ethernet header off the front: the frame starts at the MAC header.
+void lx_net_deliver(const struct sk_buff *skb)
 {
 	int place = skb->dev ? skb->dev->ifindex - 1 : -1;
+	unsigned long length = skb->len + ETH_HLEN;
 
-	if (at(place) && at(place) == skb->dev)
-		dk_net_frame(place, frame, length);
-	else if (places == 1)
-		dk_net_frame(0, frame, length);
-}
-
-gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
-{
+	if (!at(place) || at(place) != skb->dev) {
+		if (places != 1)
+			return;
+		place = 0;
+	}
 	if (!skb_is_nonlinear(skb)) {
-		lx_net_deliver(skb, skb_mac_header(skb), skb->len + ETH_HLEN);
+		dk_net_frame(place, skb_mac_header(skb), length);
 	} else if (skb->len <= ETH_DATA_LEN) {
-		// one copy for the whole frame
+		// one copy for the whole frame: its parts are not one block
 		static u8 frame[ETH_FRAME_LEN];
 
 		memcpy(frame, skb_mac_header(skb), ETH_HLEN);
 		if (!skb_copy_bits(skb, 0, frame + ETH_HLEN, skb->len))
-			lx_net_deliver(skb, frame, skb->len + ETH_HLEN);
+			dk_net_frame(place, frame, length);
 	}
+}
+
+gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
+{
+	lx_net_deliver(skb);
 	dev_kfree_skb_any_reason(skb, SKB_CONSUMED);
 	return GRO_NORMAL;
 }

@@ -429,8 +429,7 @@ void skb_dump(const char *level, const struct sk_buff *skb, bool full_pkt)
 
 int netif_rx(struct sk_buff *skb)
 {
-	// eth_type_trans has taken the Ethernet header off the front: the frame starts at the MAC header
-	lx_net_deliver(skb, skb_mac_header(skb), skb->len + ETH_HLEN);
+	lx_net_deliver(skb);
 	derp_consume_skb(skb);
 	return NET_RX_SUCCESS;
 }

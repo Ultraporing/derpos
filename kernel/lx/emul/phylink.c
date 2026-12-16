@@ -19,7 +19,7 @@ struct phylink {
 	bool started, suspended, up, pending;
 };
 
-static struct phylink *instances[4];
+static struct phylink *instances[DK_NET_DEVICES];
 
 struct phylink *phylink_create(struct phylink_config *config, const struct fwnode_handle *fwnode, phy_interface_t iface,
 			       const struct phylink_mac_ops *mac_ops)

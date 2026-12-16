@@ -35,7 +35,7 @@ int lx_net_carrier(int place);
 // Between the files of the emulation layer.
 void lx_netdev_poll(void);
 struct sk_buff;
-void lx_net_deliver(const struct sk_buff *skb, const void *frame, unsigned long length);
+void lx_net_deliver(const struct sk_buff *skb); // a received frame, on its way to DerpOS
 void lx_timers_run(void);
 void lx_phy_run(void);
 struct phylink;
