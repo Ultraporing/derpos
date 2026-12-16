@@ -1,5 +1,5 @@
-//! Port of tools/linuxvm.py: runs shell commands in a small real Linux (Alpine) under QEMU's software
-//! emulation (TCG, no virtualization), to make test images with the real tools and to check what DerpOS wrote.
+//! Port of tools/linuxvm.py: runs shell commands in a small real Linux (Alpine) under QEMU (by default software
+//! emulation, TCG), to make test images with the real tools and to check what DerpOS wrote.
 //!
 //!     derptool linuxvm [--disk image] [--xfer image] [--pkg e2fsprogs,sfdisk] [--mem N] [--smp N]
 //!                      [--machine q35] [--timeout seconds] 'command' ['command' ...]
@@ -8,7 +8,7 @@
 //! selects an accelerator (default: software emulation). `--machine q35` gives the disk the same AHCI controller
 //! as the DerpOS VM, for comparisons between the two.
 //!
-//! The disk image (raw, second IDE drive, /dev/sda in the VM) is changed in place. Each command's output is
+//! The disk image (raw, IDE or with q35 AHCI, /dev/sda in the VM) is changed in place. Each command's output is
 //! printed; the exit code of the last failing command is the exit code of this tool (1 on VM errors).
 //!
 //! Files come from the cache dir <project>/.scratch/linux (override: env LINUXVM_CACHE): alpine-virt.iso,
