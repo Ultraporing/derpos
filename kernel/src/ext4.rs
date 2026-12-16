@@ -220,7 +220,11 @@ impl FileSystem for Ext4 {
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         // a failed lookup keeps the old entry: a read through a link fails before it is followed
         if self.last.as_ref().is_none_or(|last| last.0 != path) {
-            self.last = Some((String::from(path), self.lookup(path)?));
+            let inode = self.lookup(path)?;
+            if inode.mode & TYPE_MASK != TYPE_FILE {
+                return self.read_range(&inode, offset, out); // the error for it; only files are remembered
+            }
+            self.last = Some((String::from(path), inode));
         }
         let Some((_, inode)) = &self.last else { return Err("not found") };
         self.read_range(inode, offset, out)

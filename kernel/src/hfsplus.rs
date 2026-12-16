@@ -312,16 +312,17 @@ impl FileSystem for Hfs {
         };
         let mut out = Vec::new();
         for e in self.entries(folder)? {
-            let kind = if e.folder {
-                Kind::Directory
-            } else if e.mode & 0xF000 == 0xA000 {
-                Kind::Symlink(self.data(&e, 4096).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default())
-            } else {
-                Kind::File
-            };
+            let kind = self.kind(&e);
             out.push(DirEntry { name: e.name, kind, size: e.size });
         }
         Ok(out)
+    }
+
+    fn stat(&mut self, path: &str) -> Result<DirEntry> {
+        Ok(match self.lookup(path)? {
+            Some(e) => DirEntry { kind: self.kind(&e), size: e.size, name: e.name },
+            None => DirEntry { name: String::from("/"), kind: Kind::Directory, size: 0 },
+        })
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
@@ -343,6 +344,17 @@ impl FileSystem for Hfs {
 }
 
 impl Hfs {
+    /// What `list` and `stat` report for an entry; a symbolic link carries its target.
+    fn kind(&self, e: &Entry) -> Kind {
+        if e.folder {
+            Kind::Directory
+        } else if e.mode & 0xF000 == 0xA000 {
+            Kind::Symlink(self.data(e, 4096).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default())
+        } else {
+            Kind::File
+        }
+    }
+
     /// The data fork of a file, at most `max` bytes.
     fn data(&self, entry: &Entry, max: u64) -> Result<Vec<u8>> {
         let extents_tree = self.extents_fork()?;
