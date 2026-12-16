@@ -1,5 +1,6 @@
 //! Write-through LRU cache in front of every disk. Small reads are served from 32 KiB lines; large reads go straight
-//! to the disk, unless they continue a stream (below). Writes reach the device before `write` returns, so the ordering that the file systems rely on is
+//! to the disk, unless they continue a stream (below). Writes reach the device before `write` returns, so the
+//! ordering that the file systems rely on is
 //! unchanged, and `flush` is passed through.
 //!
 //! Read-ahead: a miss on the line right after the last one read is taken as a sequential stream, and the lines after
@@ -275,7 +276,8 @@ impl BlockDevice for Cached {
         self.read_cached(&mut state, lba, buf, !small)
     }
 
-    /// Small requests and those of a stream are served from the lines, the others go to the disk together as one batch. The state is
+    /// Small requests and those of a stream are served from the lines, the others go to the disk together as one
+    /// batch. The state is
     /// held for the whole batch, so no write can come between.
     fn read_many(&self, requests: &mut [Request<'_>]) {
         let mut state = self.state.lock();
