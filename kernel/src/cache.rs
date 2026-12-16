@@ -125,14 +125,19 @@ impl Cached {
         len < 2 * LINE && self.fits(lba, len)
     }
 
-    /// A large read: does it go on where the last one ended (and is it small enough for the lines)?
+    /// A large read that may come from the lines when it continues a stream; a larger one does not even take the lock.
+    fn streamable(len: usize) -> bool {
+        (2 * LINE..=STREAM_MAX).contains(&len)
+    }
+
+    /// A large read: does it go on where the last one ended?
     fn continues(&self, state: &mut State, lba: u64, len: usize) -> bool {
         let next = lba.saturating_add((len / self.disk.sector_size()) as u64);
         let continued = core::mem::replace(&mut state.stream, next) == lba;
         if !continued {
             state.ahead = FIRST_AHEAD;
         }
-        continued && len <= STREAM_MAX && self.fits(lba, len)
+        continued && self.fits(lba, len)
     }
 
     /// Whole sectors that lie in whole lines of the disk.
@@ -258,8 +263,8 @@ impl BlockDevice for Cached {
 
     fn read(&self, lba: u64, buf: &mut [u8]) -> Result<()> {
         let small = self.cacheable(lba, buf.len());
-        if !small && buf.len() < 2 * LINE {
-            return self.disk_read(lba, buf); // past the last whole line
+        if !small && !Self::streamable(buf.len()) {
+            return self.disk_read(lba, buf); // very large, or past the last whole line
         }
         let mut state = self.state.lock();
         state.follow(self.disk.medium());
@@ -279,7 +284,7 @@ impl BlockDevice for Cached {
         let mut placed = Vec::new();
         for (i, r) in requests.iter_mut().enumerate() {
             let small = self.cacheable(r.lba, r.buf.len());
-            if small || (r.buf.len() >= 2 * LINE && self.continues(&mut state, r.lba, r.buf.len())) {
+            if small || (Self::streamable(r.buf.len()) && self.continues(&mut state, r.lba, r.buf.len())) {
                 r.result = self.read_cached(&mut state, r.lba, r.buf, !small);
             } else {
                 direct.push(Request::new(r.lba, core::mem::take(&mut r.buf)));
