@@ -194,3 +194,8 @@ LX(int, dev_set_mac_address, (struct net_device *dev, void *address, void *extac
 		return -EOPNOTSUPP;
 	return dev->netdev_ops->ndo_set_mac_address(dev, address);
 }
+
+// ---- no device tree and no wake on LAN
+LX(void *, of_get_child_by_name, (const void *node, const char *name)) { return NULL; }
+LX(int, of_property_count_elems_of_size, (const void *node, const char *name, int size)) { return -EINVAL; }
+LX(int, phy_ethtool_set_wol, (struct phy_device *phy, struct ethtool_wolinfo *wol)) { return -EOPNOTSUPP; }

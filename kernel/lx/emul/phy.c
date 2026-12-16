@@ -6,6 +6,7 @@
 #include <linux/netdevice.h>
 #include <linux/slab.h>
 #include "derp.h"
+#include "mdio.h"
 
 static struct phy_driver generic_driver = { .name = "DerpOS generic PHY" };
 static struct phy_device *attached[DK_NET_DEVICES]; // one for each device that can be open
@@ -66,6 +67,7 @@ int __devm_mdiobus_register(struct device *dev, struct mii_bus *bus, struct modu
 		bus->mdio_map[addr] = &phy->mdio;
 	}
 	bus->state = MDIOBUS_REGISTERED;
+	lx_mdio_add(bus);
 	return 0;
 }
 

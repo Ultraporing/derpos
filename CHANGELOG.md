@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Added (#179): Linux drivers for the SMSC/Microchip USB adapters `smsc95xx` (LAN95xx) and `lan78xx` (LAN78xx), and the AX88172A variant of `asix` starts now. The layer got IRQ domains and PHYs by name for them, checked against a made-up PHY; no adapter of these has run it (QEMU has none).
 - Fixed (#179): USB adapters run by Linux drivers can be plugged in and pulled out while the system runs; before, the layer looked once at boot, never told a driver that its device was gone, and a new device could get no driver. A removed network device frees its place. Tested in QEMU with `usb-net` and Linux's `cdc_ether` (ten cycles); the vendor drivers are untested as before.
 - Fixed (#179): signed driver sets on the boot volume now load Linux drivers for USB devices too (`usb:` names were never matched, only `pci:`).
 - Fixed (#178): a Linux driver's card without a cable no longer hides the other network cards. With more than one card the first with a link is used (order: Linux driver, DerpOS's own PCI drivers, USB), without any link the first; a link that comes up late, goes away or an adapter plugged in later is noticed at the next use of the network, and DHCP is asked again. An open connection keeps its card. A USB (CDC ECM) adapter counts as linked while it is plugged in.

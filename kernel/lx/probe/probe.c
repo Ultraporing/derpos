@@ -3,6 +3,7 @@
 #include <linux/pci.h>
 #include "helpers_test.h"
 #include "phylink_test.h"
+#include "lan_test.h"
 
 static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 {
@@ -17,6 +18,7 @@ static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 	WARN_ON(1);
 	test_helpers();
 	test_own_phylink();
+	test_own_lan();
 	return 0;
 }
 

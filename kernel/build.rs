@@ -36,6 +36,8 @@ const DRIVERS: &[&str] = &[
     "ax88179_178a",
     "aqc111",
     "smsc75xx",
+    "smsc95xx",
+    "lan78xx",
     "dm9601",
     "sr9700",
     "sr9800",

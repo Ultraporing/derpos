@@ -45,6 +45,19 @@ char *strchr(const char *text, int c)
 	return (char *)text;
 }
 
+#undef strrchr
+char *strrchr(const char *text, int c)
+{
+	const char *last = NULL;
+
+	for (;; text++) {
+		if (*text == (char)c)
+			last = text;
+		if (!*text)
+			return (char *)last;
+	}
+}
+
 unsigned long _find_next_bit(const unsigned long *bits, unsigned long count, unsigned long start)
 {
 	for (; start < count; start++)

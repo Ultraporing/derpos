@@ -21,7 +21,7 @@ supports a card, DerpOS should too, so that there is always a network.
 | virtio-net (QEMU, many clouds) | own | works |
 | USB Ethernet adapters of the CDC ECM class | own | works |
 | ASIX USB adapters, among them the common AX88179 gigabit ones | Linux `asix`, `ax88179_178a` | untested on a real PC |
-| Other USB adapters with their own protocol (Aquantia, SMSC LAN75xx, Davicom, CoreChip, MosChip), CDC NCM | Linux `aqc111`, `smsc75xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830`, `cdc_ncm` | untested on a real PC |
+| Other USB adapters with their own protocol (Aquantia, SMSC/Microchip LAN75xx, LAN95xx and LAN78xx, Davicom, CoreChip, MosChip), CDC NCM | Linux `aqc111`, `smsc75xx`, `smsc95xx`, `lan78xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830`, `cdc_ncm` | untested on a real PC |
 | USB tethering of phones that speak RNDIS | Linux `rndis_host` | untested on a real phone |
 | Intel 8255x fast ethernet (PRO/100) | Linux `e100` | works |
 | AMD PCnet | Linux `pcnet32` | works |
@@ -33,7 +33,7 @@ supports a card, DerpOS should too, so that there is always a network.
 | Aquantia / Marvell AQtion 2.5 to 10 Gbit/s | Linux `atlantic` | untested on a real PC |
 | Marvell Yukon | Linux `sky2`, `skge` | untested on a real PC |
 | NVIDIA nForce, VIA, JMicron, SiS onboard | Linux `forcedeth`, `via-rhine`, `via-velocity`, `jme`, `sis900` | untested on a real PC |
-| All other Linux network drivers of the PC kind (Broadcom `bnx2x`, further USB adapters such as `smsc95xx`, Intel `ixgbe`/`i40e`/`ice`, Mellanox `mlx4`/`mlx5`, ... about 370 modules, the same set that Debian's installer carries) | Linux, being added | in progress ([#39](https://github.com/Ultraporing/derpos/issues/39)) |
+| All other Linux network drivers of the PC kind (Broadcom `bnx2x`, Intel `ixgbe`/`i40e`/`ice`, Mellanox `mlx4`/`mlx5`, ... about 370 modules, the same set that Debian's installer carries) | Linux, being added | in progress ([#39](https://github.com/Ultraporing/derpos/issues/39)) |
 
 ## Wireless (WLAN)
 

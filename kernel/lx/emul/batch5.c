@@ -17,6 +17,8 @@
 	ret derp_##name args __asm__(#name); \
 	ret derp_##name args
 
+#include "mdio.h"
+
 // ---- MDIO bus: registered like phy.c's devm variant
 int __devm_mdiobus_register(struct device *dev, struct mii_bus *bus, struct module *owner);
 
@@ -29,9 +31,17 @@ LX(struct mii_bus *, mdiobus_alloc_size, (size_t size))
 	return bus;
 }
 
-LX(void, mdiobus_free, (struct mii_bus *bus)) { kfree(bus); }
+LX(void, mdiobus_free, (struct mii_bus *bus))
+{
+	lx_mdio_remove(bus);
+	kfree(bus);
+}
 LX(int, __mdiobus_register, (struct mii_bus *bus, struct module *owner)) { return __devm_mdiobus_register(NULL, bus, owner); }
-LX(void, mdiobus_unregister, (struct mii_bus *bus)) { bus->state = MDIOBUS_UNREGISTERED; }
+LX(void, mdiobus_unregister, (struct mii_bus *bus))
+{
+	lx_mdio_remove(bus);
+	bus->state = MDIOBUS_UNREGISTERED;
+}
 LX(struct phy_device *, phy_find_first, (struct mii_bus *bus))
 {
 	int addr;
