@@ -5,6 +5,10 @@ use super::exports::RECEIVED;
 use super::load::{Module, Symbols};
 use crate::sync::Mutex;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+/// `-ENODEV`: what `lx_net_start` answers if no driver registered a device.
+const NO_DEVICE: i32 = -19;
 
 pub struct Card {
     pub mac: [u8; 6],
@@ -24,6 +28,16 @@ struct Entry {
 }
 
 static ENTRY: Mutex<Option<Entry>> = Mutex::new(None);
+
+/// A driver registered a network device (the layer runs one, the first).
+static DEVICE: AtomicBool = AtomicBool::new(false);
+
+pub use super::exports::claimed;
+
+/// Is there a device for a Linux driver already (in use, or one that did not open)?
+pub fn has_device() -> bool {
+    DEVICE.load(Ordering::Relaxed)
+}
 
 /// Loads the modules once. Later calls find them there (USB adapters appear only after the USB controllers
 /// are up, so the network looks twice).
@@ -89,7 +103,9 @@ fn load() -> Result<Card, &'static str> {
     let code = CODE.lock();
     // devices that appeared since the modules were loaded (USB adapters)
     (entry.scan)();
-    if (entry.start)(card.mac.as_mut_ptr()) != 0 {
+    let started = (entry.start)(card.mac.as_mut_ptr());
+    DEVICE.fetch_or(started != NO_DEVICE, Ordering::Relaxed);
+    if started != 0 {
         return Err("no card for the driver");
     }
     drop(code);

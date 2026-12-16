@@ -3,7 +3,7 @@
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav | none (duplex codec, silence)>
-//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
+//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --nic2 <model> --before <monitor command, repeatable> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
 //!   steps:   cmd:<line> type:<line> expect:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
 //!            screen:<name>:<W>x<H>:<RRGGBB>[:<min>] (a screenshot of that size showing that color, see shotcheck.rs)
 //!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller;
@@ -99,6 +99,10 @@ pub struct VmConfig {
     pub boot_disk: bool,
     pub net: bool,
     pub nic: String,
+    /// A second network card on a network of its own (`n1`; `--nic` is `n0`).
+    pub nic2: Option<String>,
+    /// Monitor commands sent before the machine starts, for example `set_link n0 off`.
+    pub before: Vec<String>,
     /// A display device instead of the standard VGA card, for example `virtio-vga` or `virtio-gpu-pci`.
     pub gpu: Option<String>,
     /// A USB pointer on its own controller: `usb-mouse` or `usb-tablet`.
@@ -122,6 +126,8 @@ impl VmConfig {
             boot_disk: false,
             net: false,
             nic: "e1000".into(),
+            nic2: None,
+            before: Vec::new(),
             gpu: None,
             pointer: None,
             port: 0,

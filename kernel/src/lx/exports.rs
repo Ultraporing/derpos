@@ -151,9 +151,20 @@ extern "sysv64" fn dk_pci_read(index: u32, offset: u32) -> u32 {
     function(index).map_or(!0, |f| f.read(offset))
 }
 
+/// The PCI functions a driver wrote the command register of (every driver does to enable its device).
+static CLAIMED: Lock<Vec<(u32, u32, u32)>> = Lock::new(Vec::new());
+
+/// Did a Linux driver enable this device? Then no driver of DerpOS may touch it.
+pub fn claimed(f: pci::Function) -> bool {
+    CLAIMED.lock().contains(&f.location())
+}
+
 extern "sysv64" fn dk_pci_write(index: u32, offset: u32, value: u32) {
     if let Some(f) = function(index) {
         f.write(offset, value);
+        if offset == 4 && !claimed(f) {
+            CLAIMED.lock().push(f.location());
+        }
     }
 }
 

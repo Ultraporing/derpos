@@ -60,6 +60,7 @@ fn pause(seen: u64) {
 }
 
 mod api;
+mod choose;
 mod dhcp;
 mod e1000;
 mod reasm;
@@ -70,6 +71,7 @@ mod tcp;
 mod udp;
 
 pub use api::*;
+pub use choose::{attach_usb, init, init_late};
 use dhcp::*;
 use e1000::*;
 use stack::*;
@@ -82,6 +84,13 @@ const BROADCAST: Mac = [0xFF; 6];
 
 struct Net {
     nic: Nic,
+    /// The place of `nic` in the order of the cards, and whether it has a receive interrupt (`choose`).
+    rank: u8,
+    interrupt: bool,
+    /// The other cards of the PC.
+    spares: Vec<choose::Card>,
+    /// DHCP gave up while there was no link.
+    retry: bool,
     ip: Ip,
     mask: Ip,
     gateway: Ip,
