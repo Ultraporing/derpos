@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed (#179): signed driver sets on the boot volume now load Linux drivers for USB devices too (`usb:` names were never matched, only `pci:`).
 - Fixed (#178): a Linux driver's card without a cable no longer hides the other network cards. With more than one card the first with a link is used (order: Linux driver, DerpOS's own PCI drivers, USB), without any link the first; a link that comes up late, goes away or an adapter plugged in later is noticed at the next use of the network, and DHCP is asked again. An open connection keeps its card. A USB (CDC ECM) adapter counts as linked while it is plugged in.
 - Fixed (#178): of several cards with Linux drivers only the first was run. Now up to 8 are opened and the first with a link is used, so an onboard chip without a cable no longer hides an adapter such as `asix`.
 - Network: USB Ethernet adapters with their own protocol have Linux drivers in the images that carry the Linux drivers (#39): `asix`, `ax88179_178a`, `aqc111`, `smsc75xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830` and `rndis_host` (phone tethering), besides `cdc_ncm`. QEMU has none of these adapters, so they are **untested**: they load and register their drivers, nothing more is known (`rndis_host` passed DHCP and ping once in a hand-changed test build). They are found at boot only (no hot plug); CDC ECM adapters stay with DerpOS's own driver.

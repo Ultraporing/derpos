@@ -22,6 +22,8 @@ const MAX_MANIFEST: usize = 256 * 1024;
 const MAX_ALIASES: usize = 2000;
 const MAX_MODULE: usize = 4 << 20;
 const MAX_MODULES: usize = 64;
+/// Interface descriptors of one USB device that are looked at.
+const MAX_INTERFACES: usize = 64;
 const EXPONENT: [u8; 3] = [1, 0, 1];
 
 fn hex(bytes: &[u8]) -> String {
@@ -57,11 +59,44 @@ pub fn glob(pattern: &[u8], text: &[u8]) -> bool {
     pattern[p..].iter().all(|&c| c == b'*')
 }
 
-/// The names of the devices in the machine.
+/// The names of the devices in the machine: PCI, and the USB devices that no DerpOS driver has (none before the
+/// USB controllers are up).
 fn devices() -> Vec<String> {
     let mut names = Vec::new();
     crate::pci::for_each(|f| names.push(f.modalias()));
+    for (descriptor, config) in crate::usb::lx::left() {
+        usb_names(&descriptor, &config, &mut names);
+    }
     names
+}
+
+/// Linux's names of a USB device, one for each interface (setting) of its configuration. Both descriptors are the
+/// device's own words: lengths that do not add up end the walk.
+fn usb_names(device: &[u8; 18], config: &[u8], names: &mut Vec<String>) {
+    let word = |at: usize| u16::from_le_bytes([device[at], device[at + 1]]);
+    let mut at = 0;
+    let mut found = 0;
+    while at + 2 <= config.len() && found < MAX_INTERFACES {
+        let length = config[at] as usize;
+        let Some(d) = config.get(at..at + length).filter(|d| d.len() >= 2) else { break };
+        if d[1] == 4 && d.len() >= 9 {
+            names.push(alloc::format!(
+                "usb:v{:04X}p{:04X}d{:04X}dc{:02X}dsc{:02X}dp{:02X}ic{:02X}isc{:02X}ip{:02X}in{:02X}",
+                word(8),
+                word(10),
+                word(12),
+                device[4],
+                device[5],
+                device[6],
+                d[5],
+                d[6],
+                d[7],
+                d[2]
+            ));
+            found += 1;
+        }
+        at += length;
+    }
 }
 
 /// Is a driver with these names for hardware that is not in the machine? Only one that names PCI devices can be told:
@@ -100,6 +135,7 @@ fn modules(
     signature: &[u8],
     key: &[u8],
     devices: &[String],
+    loaded: &[String],
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 ) -> Vec<(String, Vec<u8>)> {
     if !signed(manifest, signature, key) {
@@ -144,8 +180,8 @@ fn modules(
         let wanted = aliases
             .iter()
             .any(|(module, pattern)| *module == name && devices.iter().any(|d| glob(pattern.as_bytes(), d.as_bytes())));
-        if !wanted {
-            continue; // no device in this machine that the module serves
+        if !wanted || loaded.iter().any(|l| l == name) {
+            continue; // no device in this machine that the module serves, or it runs already
         }
         match read(name) {
             Some(file) if file.len() == size && hex(&Hash::Sha256.digest(&file)) == sha => {
@@ -157,8 +193,8 @@ fn modules(
     found
 }
 
-/// The verified modules of `/drivers/` on the boot volume.
-pub fn verified() -> Vec<(String, Vec<u8>)> {
+/// The verified modules of `/drivers/` on the boot volume that are not among those `loaded` already.
+pub fn verified(loaded: &[String]) -> Vec<(String, Vec<u8>)> {
     let read = crate::settings::read_boot_file;
     let (Some(manifest), Some(signature)) = (read("drivers/manifest.txt"), read("drivers/manifest.sig")) else {
         return Vec::new();
@@ -166,7 +202,7 @@ pub fn verified() -> Vec<(String, Vec<u8>)> {
     if manifest.len() > MAX_MANIFEST || signature.len() > 1024 {
         return Vec::new();
     }
-    modules(&manifest, &signature, DRIVER_KEY, &devices(), &mut |name| read(&alloc::format!("drivers/{name}")))
+    modules(&manifest, &signature, DRIVER_KEY, &devices(), loaded, &mut |name| read(&alloc::format!("drivers/{name}")))
 }
 
 /// `drivers update <https-address>`: fetches `manifest.txt` and `manifest.sig` from the folder at the address,
@@ -198,7 +234,7 @@ pub fn update(base: &str) -> Result<String, String> {
         return Ok(alloc::format!("up to date (serial {installed})"));
     }
     let mut failed = false;
-    let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices(), &mut |name| {
+    let fetched = modules(&manifest, &signature, DRIVER_KEY, &devices(), &[], &mut |name| {
         let file = get(name, MAX_MODULE).ok();
         failed |= file.is_none();
         file
@@ -234,6 +270,19 @@ fn modinfo_only(info: &[u8]) -> Vec<u8> {
     file
 }
 
+fn usb_selftest() -> bool {
+    let mut device = [0u8; 18];
+    (device[8], device[9], device[10], device[11], device[13], device[4]) = (0x95, 0x0B, 0x90, 0x17, 1, 0xFF);
+    // a configuration header, one interface, and a descriptor whose length runs past the end
+    let config = [9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 2, 0, 0, 0xFF, 0xFF, 0, 0, 40, 4];
+    let mut names = Vec::new();
+    usb_names(&device, &config, &mut names);
+    // a length of zero must not loop
+    usb_names(&device, &[0, 4, 0, 0], &mut names);
+    names == ["usb:v0B95p1790d0100dcFFdsc00dp00icFFiscFFip00in02"]
+        && glob(b"usb:v0B95p1790d*dc*dsc*dp*icFFiscFFip00in*", names[0].as_bytes())
+}
+
 fn builtin_selftest() -> bool {
     let devices = [String::from("pci:v00008086d0000100Esv00001AF4sd00001100bc02sc00i00")];
     let (here, gone): (&[u8], &[u8]) = (b"pci:v00008086d0000100Esv*sd*bc*sc*i*", b"pci:v000010ECd*sv*sd*bc*sc*i*");
@@ -263,4 +312,5 @@ pub fn selftest() -> bool {
         && valid_name("via-rhine.ko")
         && !valid_name("../e1000e.ko")
         && builtin_selftest()
+        && usb_selftest()
 }

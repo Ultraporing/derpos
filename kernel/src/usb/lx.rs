@@ -2,6 +2,7 @@
 //! transfers. A device's number is its controller's number times 64 plus its entry in that controller's list.
 
 use super::{USB, Usb, xhci};
+use alloc::vec::Vec;
 
 const PER_CONTROLLER: usize = 64;
 /// Linux's errors (negated) that the layer passes back.
@@ -13,6 +14,20 @@ const EINPROGRESS: i32 = 115;
 fn locate(usb: &mut Usb, index: usize) -> Option<(&mut xhci::Controller, usize)> {
     let device = index % PER_CONTROLLER;
     usb.controllers.get_mut(index / PER_CONTROLLER).map(|c| (c, device))
+}
+
+/// The descriptors of the devices that are left to the layer: (device, configuration).
+pub fn left() -> Vec<([u8; 18], Vec<u8>)> {
+    let mut usb = USB.lock();
+    let mut found = Vec::new();
+    for c in usb.controllers.iter_mut() {
+        for device in 0..PER_CONTROLLER {
+            if let Some((descriptor, config, _)) = c.lx_device(device) {
+                found.push((descriptor, config.to_vec()));
+            }
+        }
+    }
+    found
 }
 
 /// The device the layer was given by `info`; None once it is unplugged or its entry is reused.

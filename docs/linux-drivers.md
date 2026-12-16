@@ -100,16 +100,18 @@ driver the kernel (`lx/disk.rs`) loads a module only if the signature verifies a
 image, the serial is not below the kernel's minimum (raising `DERP_DRIVER_MIN_SERIAL` revokes older sets), the
 name is a plain `name.ko`, and size and hash of the file match. The manifest also carries the device names each
 module serves (`alias <module> <pattern>`, taken from the module's `MODULE_DEVICE_TABLE` by `derptool drivers
-sign`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`); a module is loaded only if a pattern fits a PCI function in
-the machine (`pci::Function::modalias`), so code for hardware that is not there does not run.
+sign`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*` or `usb:v0B95p1790d*...`); a module is loaded only if a pattern
+fits a PCI function in the machine or a USB device that no DerpOS driver has, so code for hardware that is not there
+does not run. USB devices are known only after the USB controllers are up: their modules are added at the second look
+for a network card, which happens if no card has a link by then (and only then).
 
 `drivers update <https://folder>` (Linux-driver build) fetches `manifest.txt`, `manifest.sig` and the modules that fit
 this machine from a folder on a web server and writes them to `/drivers/` of the boot volume; they are used at the
 next start. Nothing about the server is trusted: only `https://` is used, the manifest must verify against the key
 in the kernel with a serial above the installed one (no roll-back), and size and SHA-256 of every module must match.
 Modules are written first and the manifest last, so an interrupted update leaves a set that does not verify and
-loads nothing. Not yet done: running it by itself at start and on hot plug, and a server that the project hosts. USB device names
-(`usb:v...p...`) come with USB drivers. Without a key in the image nothing is loaded from disk.
+loads nothing. Not yet done: running it by itself at start and on hot plug, and a server that the project hosts.
+Without a key in the image nothing is loaded from disk.
 
     derptool drivers keygen <dir>                         # once; driver.key stays offline, driver-key.bin is public
     derptool drivers sign <driver.key> <modules> <out> N  # N: the serial, raised with every set
@@ -127,8 +129,8 @@ unsigned ever runs, and in stages that each work alone:
 
 1. **Modules from disk** (done, see above): ET_REL modules from `/drivers/` of the boot volume, loaded only if
    their SHA-256 is in a manifest whose signature verifies against the key built into the kernel.
-2. **Matching** (PCI done): the manifest is the index, device name patterns per module; USB names and a look-up on
-   hot plug come with USB drivers.
+2. **Matching** (PCI and USB at start done): the manifest is the index, device name patterns per module; a look-up on
+   hot plug is missing (#179).
 3. **Fetching.** Modules are built from Linux 6.18 LTS by the CI (free runners) or by the owner, signed offline with
    the owner's key (the same way the EFI image is signed), and published as release files. The kernel's own HTTPS
    client fetches the signed manifest, compares versions with `drivers/`, downloads what is missing or newer into a
