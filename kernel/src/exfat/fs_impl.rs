@@ -3,6 +3,10 @@
 use super::*;
 
 impl FileSystem for ExFat {
+    fn links(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &'static str {
         "exFAT"
     }

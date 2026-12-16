@@ -142,6 +142,10 @@ impl Iso {
 }
 
 impl FileSystem for Iso {
+    fn links(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &'static str {
         if self.joliet { "ISO 9660 (Joliet)" } else { "ISO 9660" }
     }

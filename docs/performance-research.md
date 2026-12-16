@@ -279,3 +279,17 @@ A read of 64 KiB or more went straight to the disk, one command each. One that s
 | `cached seq 64 KiB` | 274 MB/s | 2162 MB/s |
 
 The raw, 4 KiB, 1 MiB and random rows did not change.
+
+### Small reads on NTFS, exFAT and FAT32 (2026-12-16, #67, `bench disk read`, QEMU with WHPX, AHCI)
+
+A 32 MiB file read in 4 KiB pieces. Two causes: the cache followed one sequential place only, so every table a file
+system read between two pieces ended the read-ahead (NTFS, exFAT: one disk command per 32 KiB line); and every piece
+looked the path up again, listing each folder on the way to follow symbolic links (all file systems without links).
+
+| | before | 8 places in the cache | and no listing, NTFS keeps the file |
+|---|---|---|---|
+| FAT32 | 679 MB/s | 608 MB/s | 826 MB/s |
+| NTFS | 101 MB/s | 276 MB/s | 1771 MB/s |
+| exFAT | 126 MB/s | 704 MB/s | 1043 MB/s |
+
+ext4, XFS, btrfs and HFS+ have symbolic links and still list the folders for every piece.

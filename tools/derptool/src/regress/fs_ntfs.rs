@@ -255,6 +255,15 @@ pub fn ntfs_range_prepare(r: &mut R, image: &Path) -> NtfsRange {
             self.ops.push(format!("poke {name} {off} {text}"));
             self.marks.push(Some(format!("wrote {} bytes at {off}", text.len())));
         }
+        /// Reads on the same mount: what was written just before must be seen.
+        fn peek(&mut self, name: &str, off: usize) {
+            let m = find(self.model, name);
+            let row = &m[off.min(m.len())..(off + 16).min(m.len())];
+            let hex: String = row.iter().map(|b| format!("{b:02x} ")).collect();
+            self.ops.push(format!("peek {name} {off} 16"));
+            // an empty read prints no row, only the count
+            self.marks.push(Some(if hex.is_empty() { "0 bytes".to_string() } else { format!("{hex:<48}") }));
+        }
         fn trunc(&mut self, name: &str, n: usize) {
             find(self.model, name).resize(n, 0);
             self.ops.push(format!("truncate {name} {n}"));
@@ -290,6 +299,21 @@ pub fn ntfs_range_prepare(r: &mut R, image: &Path) -> NtfsRange {
     rec.trunc("d.bin", 30000);
     rec.poke("d.bin", 8190, "CROSS");
     rec.poke("d.bin", 29990, "TAIL-TAIL-TAIL-TAIL");
+    // reads between changes of the same file (the driver keeps the file read last)
+    rec.mk("s.bin", "start");
+    rec.poke("s.bin", 9000, "first");
+    rec.peek("s.bin", 9000);
+    rec.poke("s.bin", 9000, "fresh");
+    rec.peek("s.bin", 9000);
+    rec.trunc("s.bin", 9002);
+    rec.peek("s.bin", 9000);
+    rec.peek("s.bin", 0);
+    rec.trunc("s.bin", 0);
+    rec.peek("s.bin", 0);
+    rec.ops.push("rm s.bin".into());
+    rec.marks.push(None);
+    rec.mk("s.bin", "again");
+    rec.peek("s.bin", 0);
     // two files that grow in turns: many fragments
     for name in ["a.bin", "b.bin"] {
         rec.mk(name, "x");
@@ -318,10 +342,14 @@ pub fn ntfs_range_prepare(r: &mut R, image: &Path) -> NtfsRange {
 /// The checks after the writes: the outputs `o` of the plan, the image from outside, a boot of its own that reads it.
 pub fn ntfs_range_checks(r: &mut R, nt: &NtfsRange, o: &Outs) {
     let NtfsRange { nimg, ntfs_start, model, marks, names, .. } = nt;
-    r.check(
-        "NTFS positional writes ran",
-        marks.iter().enumerate().all(|(i, m)| m.as_ref().map(|m| o[i].contains(m.as_str())).unwrap_or(true)),
-    );
+    let mut ran = true;
+    for (i, m) in marks.iter().enumerate() {
+        if let Some(m) = m.as_ref().filter(|m| !o[i].contains(m.as_str())) {
+            ran = false;
+            r.say(format!("step {i}: wanted '{}', got: {}", m.trim_end(), o[i].trim_end()));
+        }
+    }
+    r.check("NTFS positional writes ran", ran);
     let mut targs = vec![s_(nimg), ntfs_start.to_string(), String::new()];
     for n in names {
         let d = &model.iter().find(|(x, _)| x == n).unwrap().1;

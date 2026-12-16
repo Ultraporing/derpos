@@ -171,6 +171,10 @@ impl Fat16 {
 }
 
 impl FileSystem for Fat16 {
+    fn links(&self) -> bool {
+        false
+    }
+
     fn name(&self) -> &'static str {
         if self.twelve { "FAT12" } else { "FAT16" }
     }
