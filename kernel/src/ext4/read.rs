@@ -23,11 +23,8 @@ impl Ext4 {
         }
         let end = size.min(start.saturating_add(count as usize * bs));
         let whole = (end - start) / bs * bs;
-        let mut done = 0;
-        while done < whole {
-            let n = (whole - done).min(64 * 1024);
-            self.read_blocks(physical + (done / bs) as u64, &mut r.data[start + done..start + done + n])?;
-            done += n;
+        if whole > 0 {
+            self.read_blocks(physical, &mut r.data[start..start + whole])?;
         }
         if start + whole < end {
             let last = self.block(physical + (whole / bs) as u64)?;
@@ -168,11 +165,8 @@ impl Ext4 {
             at += 1;
         }
         let whole = (dst.len() - done) / bs * bs;
-        let mut part = 0;
-        while part < whole {
-            let n = (whole - part).min(64 * 1024);
-            self.read_blocks(at + (part / bs) as u64, &mut dst[done + part..done + part + n])?;
-            part += n;
+        if whole > 0 {
+            self.read_blocks(at, &mut dst[done..done + whole])?;
         }
         done += whole;
         at += (whole / bs) as u64;
