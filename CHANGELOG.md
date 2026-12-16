@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Network: USB Ethernet adapters with their own protocol have Linux drivers in the images that carry the Linux drivers (#39): `asix`, `ax88179_178a`, `aqc111`, `smsc75xx`, `dm9601`, `sr9700`, `sr9800`, `mcs7830` and `rndis_host` (phone tethering), besides `cdc_ncm`. QEMU has none of these adapters, so they are **untested**: they load and register their drivers, nothing more is known (`rndis_host` passed DHCP and ping once in a hand-changed test build). They are found at boot only (no hot plug); CDC ECM adapters stay with DerpOS's own driver.
+- Fixed (Linux USB core): it no longer touches devices that a DerpOS driver has (keyboard, mouse, stick, hub), looks at all xHCI controllers, never talks to a new device in a reused entry, sends receive buffers up to 64 KiB and the empty packet some drivers ask for, and checks the descriptors of devices before drivers see them. An endpoint that is set up again is dropped first, as real controllers require.
 - Network: 19 more Linux drivers are built into the images that carry the Linux drivers (#39): `tg3` (Broadcom), `alx`, `atl1c`, `atl1e`, `atl1`, `atl2` (Atheros), `atlantic` (Aquantia), `sky2`, `skge` (Marvell), `forcedeth` (NVIDIA), `via-rhine`, `via-velocity`, `jme`, `sis900`, `e100`, `tulip`, `ne2k-pci`, `pcnet32` and `vmxnet3`. The last five pass DHCP and ping in QEMU; QEMU has none of the others, so they are untested until someone with such a card tries them.
 - Fixed: a Linux driver that does not load or start is named and left out; before, it took the network away from the cards of all other Linux drivers.
 - Fixed: Linux drivers that reach their card through I/O ports got no mapping (`tulip` took no card); a failed `probe` is now reported.

@@ -56,6 +56,17 @@ impl Controller {
             add |= 1 << index;
             max_dci = max_dci.max(index);
         }
+        // an endpoint that is configured already (a Linux driver selects an interface again) is dropped and added:
+        // adding alone is an error to real controllers. Its old transfers are over with that.
+        let mut drop = 0u32;
+        for index in (2..32).filter(|i| add & 1 << i != 0) {
+            if self.devices[device].output.read32(index * self.context_size) & 7 != 0 {
+                drop |= 1 << index;
+                let e = &mut self.devices[device].endpoints[index];
+                (e.busy, e.submitted) = (false, false);
+            }
+        }
+        self.set(device, 0, 0, drop);
         self.set(device, 0, 1, add);
         // copy the slot context, with the new context count
         for word in 0..4 {
@@ -126,6 +137,7 @@ impl Controller {
             config: Vec::new(),
             product: String::new(),
             drivers: Vec::new(),
+            lx: false,
         };
         let n = if entry < self.devices.len() {
             self.devices[entry] = device;

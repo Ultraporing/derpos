@@ -15,6 +15,11 @@ fn locate(usb: &mut Usb, index: usize) -> Option<(&mut xhci::Controller, usize)>
     usb.controllers.get_mut(index / PER_CONTROLLER).map(|c| (c, device))
 }
 
+/// The device the layer was given by `info`; None once it is unplugged or its entry is reused.
+fn owned(usb: &mut Usb, index: usize) -> Option<(&mut xhci::Controller, usize)> {
+    locate(usb, index).filter(|(c, device)| c.lx_owns(*device))
+}
+
 /// The descriptors and speed of device `index`; the length of the configuration, or None.
 pub fn info(index: usize, descriptor: &mut [u8], config: &mut [u8]) -> Option<(usize, u32)> {
     let mut usb = USB.lock();
@@ -28,7 +33,7 @@ pub fn info(index: usize, descriptor: &mut [u8], config: &mut [u8]) -> Option<(u
 
 pub fn control(index: usize, kind: u8, request: u8, value: u16, at: u16, data: &mut [u8]) -> i32 {
     let mut usb = USB.lock();
-    let Some((c, device)) = locate(&mut usb, index) else { return -ENODEV };
+    let Some((c, device)) = owned(&mut usb, index) else { return -ENODEV };
     match c.control(device, kind, request, value, at, data) {
         Ok(n) => n as i32,
         Err(xhci::Error::Stalled) => -EPIPE,
@@ -38,18 +43,19 @@ pub fn control(index: usize, kind: u8, request: u8, value: u16, at: u16, data: &
 
 pub fn set_config(index: usize, config: &[u8]) -> i32 {
     let mut usb = USB.lock();
-    locate(&mut usb, index).map_or(-EIO, |(c, device)| if c.lx_set_config(device, config).is_ok() { 0 } else { -EIO })
+    let Some((c, device)) = owned(&mut usb, index) else { return -ENODEV };
+    if c.lx_set_config(device, config).is_ok() { 0 } else { -EIO }
 }
 
 pub fn select(index: usize, interface: u8, alt: u8) -> i32 {
     let mut usb = USB.lock();
-    locate(&mut usb, index)
-        .map_or(-EIO, |(c, device)| if c.lx_select(device, interface, alt).is_ok() { 0 } else { -EIO })
+    let Some((c, device)) = owned(&mut usb, index) else { return -ENODEV };
+    if c.lx_select(device, interface, alt).is_ok() { 0 } else { -EIO }
 }
 
 pub fn submit(index: usize, endpoint: u8, buffer: u64, length: u32) -> i32 {
     let mut usb = USB.lock();
-    match locate(&mut usb, index) {
+    match owned(&mut usb, index) {
         Some((c, device)) => c.submit(device, endpoint, buffer, length).map_or(-EIO, |_| 0),
         None => -ENODEV,
     }
@@ -59,7 +65,7 @@ pub fn submit(index: usize, endpoint: u8, buffer: u64, length: u32) -> i32 {
 pub fn poll(index: usize, endpoint: u8) -> i32 {
     // the network may be inside USB code already (a frame being sent): look again at the next tick
     let Some(mut usb) = USB.try_lock() else { return -EINPROGRESS };
-    let Some((c, device)) = locate(&mut usb, index) else { return -ENODEV };
+    let Some((c, device)) = owned(&mut usb, index) else { return -ENODEV };
     match c.result(device, endpoint) {
         Ok(None) => -EINPROGRESS,
         Ok(Some(n)) => n as i32,

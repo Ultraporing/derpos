@@ -1,12 +1,25 @@
-//! What the Linux driver layer asks of a device (see `usb/lx.rs`).
+//! What the Linux driver layer asks of a device (see `usb/lx.rs`). The layer only gets devices that no driver of
+//! DerpOS took: it must never reconfigure a keyboard, a stick or a hub that is in use.
 
 use super::*;
 
 impl Controller {
-    /// The device descriptor, the active configuration and the speed (xHCI speed id) of a live device.
-    pub fn lx_device(&self, device: usize) -> Option<([u8; 18], &[u8], u32)> {
-        let d = self.devices.get(device)?;
-        (!d.dead && !d.gone && d.config.len() >= 9).then_some((d.descriptor, d.config.as_slice(), d.speed))
+    /// The device descriptor, the active configuration and the speed (xHCI speed id) of a live device that no driver
+    /// of DerpOS has. The device is the Linux layer's from then on (`lx_owns`).
+    pub fn lx_device(&mut self, device: usize) -> Option<([u8; 18], &[u8], u32)> {
+        let d = self.devices.get_mut(device)?;
+        // descriptor byte 4 is the device class, 9 a hub
+        if d.dead || d.gone || d.config.len() < 9 || !d.drivers.is_empty() || d.descriptor[4] == 9 {
+            return None;
+        }
+        d.lx = true;
+        Some((d.descriptor, d.config.as_slice(), d.speed))
+    }
+
+    /// Is this entry still the device the Linux layer was given? Not once it is unplugged, and not for the device
+    /// that reuses the entry.
+    pub fn lx_owns(&self, device: usize) -> bool {
+        self.devices.get(device).is_some_and(|d| d.lx && !d.dead && !d.gone)
     }
 
     /// SET_CONFIGURATION with the descriptor of that configuration, which becomes the device's own.

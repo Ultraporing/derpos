@@ -141,6 +141,14 @@ jobs:
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
           done
+      - name: With the Linux drivers, a CDC ECM adapter and a USB keyboard stay with DerpOS's own drivers
+        run: |
+          EFI="$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi"
+          "$DT" drive --efi "$EFI" --work "$RUNNER_TEMP/lx-usbnet" --net --nic usb-net \
+            'cmd:net' 'expect:CDC ECM' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
+          # without a PCI card the Linux USB layer looks at the USB devices: it must leave the keyboard alone
+          DERP_NO_PS2=1 "$DT" drive --efi "$EFI" --work "$RUNNER_TEMP/lx-usbkbd" --pointer usb-kbd \
+            'cmd:lsusb' 'expect:[keyboard]' 'key:w' 'key:ret' 'expect:unknown command: w'
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
           efi="$GITHUB_WORKSPACE/kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi"

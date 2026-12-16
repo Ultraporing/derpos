@@ -188,6 +188,8 @@ pub struct Device {
     pub config: Vec<u8>,
     product: String,
     pub drivers: Vec<&'static str>,
+    /// Given to the Linux driver layer (`lx.rs`).
+    lx: bool,
 }
 
 /// An interface (alternate setting 0) with its endpoint descriptors.

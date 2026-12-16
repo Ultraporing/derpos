@@ -276,7 +276,7 @@ impl Nic {
             Nic::Realtek(_) => "rtl8139",
             Nic::Usb(_) => "USB Ethernet (CDC ECM)",
             #[cfg(feature = "linux-drivers")]
-            Nic::Linux(_) => "Intel e1000 family, Linux driver",
+            Nic::Linux(_) => "network card, Linux driver",
         }
     }
 
