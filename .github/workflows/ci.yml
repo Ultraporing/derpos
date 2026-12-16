@@ -387,7 +387,7 @@ jobs:
           "$DT" mbrwrap fs.img disk.img
           "$DT" drive --work "$RUNNER_TEMP/xfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
-            'cmd:cp new.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp mid.bin regrow.bin' \
+            'cmd:cp new.bin target.bin' 'cmd:peek shrink.bin 4798 8' 'expect:8 bytes' 'cmd:cp short.bin shrink.bin' 'cmd:peek shrink.bin 4798 8' 'expect:2 bytes' 'cmd:cp mid.bin regrow.bin' \
             'cmd:cp toobig.bin tiny.txt' 'expect:does not fit' \
             'cmd:stat target.bin' 'expect:39600 bytes' 'cmd:stat shrink.bin' 'expect:4800 bytes' 'cmd:stat regrow.bin' 'expect:14000 bytes' \
             'cmd:umount' 'wait:1'

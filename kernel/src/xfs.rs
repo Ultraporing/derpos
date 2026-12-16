@@ -62,6 +62,8 @@ struct Xfs {
     writable: bool,
     sector: u64,
     reflink: bool,
+    /// The file read last: a file read in pieces is looked up once. Cleared by every change.
+    last: Option<(String, Inode)>,
 }
 
 /// A piece of a file: logical block, physical (filesystem) block, length, written or not.
@@ -309,6 +311,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         writable,
         sector: be16(&sb, 0x66)?.max(512) as u64,
         reflink,
+        last: None,
         volume: volume.clone(),
         block_size,
         ag_blocks,

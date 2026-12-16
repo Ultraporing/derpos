@@ -85,6 +85,7 @@ impl Writer {
         if self.failed {
             return Err("an earlier write failed: run e2fsck before writing again");
         }
+        self.ext.last = None;
         let mut tx = self.new_tx();
         plan(self, &mut tx)?;
         self.commit(tx)

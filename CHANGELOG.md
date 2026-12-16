@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Faster (#67): ext4 and XFS remember the file read last, so a file read in pieces is looked up once (as NTFS does). For an ext4 file five folders deep, one of them with 500 files, 4 KiB reads rose from 160 to 1220 MB/s (QEMU with hardware virtualization, SATA disk).
 - Faster (#67): positional reads (programs, `bench disk read`) on ext4, XFS, btrfs and HFS+ follow symbolic links only when the direct read fails; before, every folder on the path was listed for every piece. A file five folders deep, one of them with 500 files, read in 4 KiB pieces from ext4 rose from 11 to 160 MB/s, in 64 KiB pieces from 169 to 985 MB/s (QEMU with hardware virtualization, SATA disk).
 - Faster (#67): reading a file in small pieces on NTFS, exFAT and FAT32. The cache now follows several places at once, so a file system reading its own tables no longer ends the read-ahead; a path is followed through symbolic links only on file systems that have them (before, every folder on the way was listed for every piece); NTFS remembers the file read last. A 32 MiB file read in 4 KiB pieces rose from 101 to 1771 MB/s (NTFS), 126 to 1043 (exFAT) and 679 to 826 (FAT32) in QEMU with hardware virtualization, SATA disk.
 - Faster (#67): large reads that follow each other (64 to 512 KiB) come through the cache with read-ahead instead of one disk command each. A file read in 64 KiB pieces rose from 268 to 1801 MB/s (QEMU with hardware virtualization, SATA disk).
