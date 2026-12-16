@@ -1,7 +1,7 @@
 //! The network commands of the shell: http, https, twoconn, fetch, ping.
 
 use crate::files::Files;
-use crate::web::Link;
+use crate::web::{Link, Pace};
 use crate::{net, print, println, script, task};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -38,7 +38,16 @@ pub(super) fn http(args: &str, secure: bool) {
         let mut outcome = link.send(request.as_bytes());
         let mut answer = Vec::new();
         let mut cut = None;
-        while outcome.is_ok() && answer.len() < 256 * 1024 {
+        let mut pace = Pace::new();
+        while outcome.is_ok() {
+            if answer.len() >= 256 * 1024 {
+                cut = Some(String::from("only the first 256 KiB are read"));
+                break;
+            }
+            if let Err(e) = pace.check(answer.len()) {
+                cut = Some(e.into());
+                break;
+            }
             match link.receive() {
                 Ok(Some(data)) => answer.extend_from_slice(&data),
                 Ok(None) => break,
@@ -104,7 +113,9 @@ pub(super) fn two_connections(args: &str) {
             }
             let mut totals = [0usize; 2];
             for (i, total) in totals.iter_mut().enumerate().rev() {
+                let mut pace = Pace::new();
                 while let Some(data) = net::tcp_receive(sockets[i], 5000)? {
+                    pace.check(*total)?;
                     *total += data.len();
                     if *total > 16 << 20 {
                         return Err(String::from("answer larger than 16 MiB"));

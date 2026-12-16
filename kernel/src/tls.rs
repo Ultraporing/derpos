@@ -9,6 +9,7 @@
 mod handshake;
 mod roots;
 
+use crate::cpu::Deadline;
 use crate::crypto::chacha20poly1305::{open, seal};
 use crate::crypto::hkdf::expand_label;
 use crate::{clock, net, rng};
@@ -17,6 +18,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use handshake::{handshake, handshake_header};
 pub use roots::{root_count, trust};
+
+/// For `selftest`: the order and size of the handshake messages.
+pub fn selftest() -> bool {
+    handshake::selftest()
+}
+
+/// The shortest time one `receive` waits in all: a record of 16 KiB over a slow link, and a pause of the server.
+const RECEIVE_MS: u64 = 30_000;
 
 type Result<T> = core::result::Result<T, String>;
 
@@ -109,8 +118,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn read_record(socket: net::Socket, inbuf: &mut Vec<u8>) -> Result<(Vec<u8>, Vec<u8>)> {
+/// One record. `end` bounds all records of one handshake or `receive` together: a server must not keep the caller by
+/// trickling bytes or by sending records that carry nothing (change cipher spec, tickets, empty data).
+fn read_record(socket: net::Socket, inbuf: &mut Vec<u8>, end: &Deadline) -> Result<(Vec<u8>, Vec<u8>)> {
     loop {
+        if end.expired() {
+            return Err("the server takes too long".into());
+        }
         if inbuf.len() >= 5 {
             let length = (inbuf[3] as usize) << 8 | inbuf[4] as usize;
             if length > 16384 + 256 {
@@ -166,7 +180,7 @@ impl Session {
     /// stream with `close_notify`, Err after `ms` without anything or on an error. A connection that just ends is
     /// an error: anyone on the way can cut it, and what has arrived would pass for all of it.
     pub fn receive(&mut self, ms: u64) -> Result<Option<Vec<u8>>> {
-        let _ = ms; // each wait for a record is 10 s
+        let end = Deadline::after_ms(ms.max(RECEIVE_MS));
         loop {
             if !self.plain.is_empty() {
                 return Ok(Some(core::mem::take(&mut self.plain)));
@@ -174,7 +188,7 @@ impl Session {
             if self.closed {
                 return Ok(None);
             }
-            let (header, body) = match read_record(self.socket, &mut self.inbuf) {
+            let (header, body) = match read_record(self.socket, &mut self.inbuf, &end) {
                 Ok(r) => r,
                 Err(e) if e == "the server closed the connection" => {
                     return Err("the connection ended without close_notify, the data may be cut off".into());
@@ -182,7 +196,6 @@ impl Session {
                 Err(e) => return Err(e),
             };
             match header[0] {
-                20 => {}
                 23 => match self.receive.decrypt(&header, &body)? {
                     (23, data) => self.plain.extend_from_slice(&data),
                     (22, data) => self.post_handshake(&data)?,
@@ -210,7 +223,10 @@ impl Session {
             }
             let message: Vec<u8> = pending.drain(..4 + length).collect();
             if message[0] == 24 {
-                // KeyUpdate: new receive keys, and ours too if asked
+                // KeyUpdate: new receive keys, and ours too if asked. It ends its record (the keys change there).
+                if message.len() != 5 || message[4] > 1 || !pending.is_empty() {
+                    return Err("a damaged key update".into());
+                }
                 self.receive_secret = expand_label(&self.receive_secret, "traffic upd", &[], 32);
                 self.receive = Keys::from_secret(&self.receive_secret);
                 if message.get(4) == Some(&1) {

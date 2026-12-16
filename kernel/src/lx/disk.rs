@@ -6,8 +6,10 @@
 //!
 //! The manifest also lists, per module, the device names it serves (`alias <module> <pattern>`, from the module's
 //! `MODULE_DEVICE_TABLE`, e.g. `pci:v00008086d0000100Esv*sd*bc*sc*i*`). A module is loaded only if one of its
-//! patterns fits a device that is in the machine: code for hardware that is not there does not run.
+//! patterns fits a device that is in the machine: code for hardware that is not there does not run. The modules built
+//! into the image carry their names in `.modinfo`; `builtin` applies the same rule to those that serve PCI only.
 
+use super::load;
 use crate::crypto::hash::Hash;
 use crate::crypto::rsa;
 use crate::println;
@@ -60,6 +62,27 @@ fn devices() -> Vec<String> {
     let mut names = Vec::new();
     crate::pci::for_each(|f| names.push(f.modalias()));
     names
+}
+
+/// Is a driver with these names for hardware that is not in the machine? Only one that names PCI devices can be told:
+/// USB devices come and go, and a module without names says nothing about its hardware. Device tree names (`of:`,
+/// which some PCI drivers carry as well) never fit: a PC that starts through UEFI has no device tree here.
+fn absent(aliases: &[&[u8]], devices: &[String]) -> bool {
+    aliases.iter().any(|a| a.starts_with(b"pci:"))
+        && aliases.iter().all(|a| a.starts_with(b"pci:") || a.starts_with(b"of:"))
+        && !aliases.iter().any(|a| devices.iter().any(|d| glob(a, d.as_bytes())))
+}
+
+/// The built-in modules without those for hardware that is not here: (name, bytes).
+pub fn builtin() -> Vec<(&'static str, &'static [u8])> {
+    let devices = devices();
+    let mut found = BUILTIN.to_vec();
+    found.retain(|(_, file)| !load::aliases(file).is_some_and(|a| absent(&a, &devices)));
+    let left = BUILTIN.len() - found.len();
+    if left > 0 {
+        println!("drivers: {left} of {} built-in Linux drivers have no device here, not loaded", BUILTIN.len());
+    }
+    found
 }
 
 fn signed(manifest: &[u8], signature: &[u8], key: &[u8]) -> bool {
@@ -196,6 +219,39 @@ pub fn update(base: &str) -> Result<String, String> {
     ))
 }
 
+/// An ELF object that is nothing but a `.modinfo` section (which is also the section of the names).
+fn modinfo_only(info: &[u8]) -> Vec<u8> {
+    let mut file = alloc::vec![0u8; 64 + 2 * 64];
+    file[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    (file[16], file[18], file[40], file[60], file[62]) = (1, 62, 64, 2, 1);
+    let data = [b"\0.modinfo\0", info].concat();
+    let (offset, size) = (file.len() as u64, data.len() as u64);
+    // section 1: its name is at 1 of its own data
+    file[128] = 1;
+    file[128 + 24..128 + 32].copy_from_slice(&offset.to_le_bytes());
+    file[128 + 32..128 + 40].copy_from_slice(&size.to_le_bytes());
+    file.extend_from_slice(&data);
+    file
+}
+
+fn builtin_selftest() -> bool {
+    let devices = [String::from("pci:v00008086d0000100Esv00001AF4sd00001100bc02sc00i00")];
+    let (here, gone): (&[u8], &[u8]) = (b"pci:v00008086d0000100Esv*sd*bc*sc*i*", b"pci:v000010ECd*sv*sd*bc*sc*i*");
+    let usb: &[u8] = b"usb:v0BDAp8153d*";
+    let file = modinfo_only(b"license=GPL\0alias=pci:v000010ECd*sv*sd*bc*sc*i*\0alias=usb:v0BDAp8153d*\0");
+    let cut = &file[..file.len() - 1];
+    load::aliases(&file).is_some_and(|a| a == [gone, usb])
+        && load::aliases(cut).is_none()
+        && load::aliases(b"\x7fELF\x02\x01junk").is_none()
+        && absent(&[gone], &devices)
+        && !absent(&[gone, here], &devices)
+        && !absent(&[usb], &devices)
+        && !absent(&[gone, usb], &devices)
+        && absent(&[gone, b"of:N*T*Cvia,velocity-vt6110"], &devices)
+        && !absent(&[b"of:N*T*Cvia,velocity-vt6110"], &devices)
+        && !absent(&[], &devices)
+}
+
 pub fn selftest() -> bool {
     let alias = b"pci:v00008086d0000100Esv*sd*bc*sc*i*";
     glob(alias, b"pci:v00008086d0000100Esv00001AF4sd00001100bc02sc00i00")
@@ -206,4 +262,5 @@ pub fn selftest() -> bool {
         && valid_name("e1000e.ko")
         && valid_name("via-rhine.ko")
         && !valid_name("../e1000e.ko")
+        && builtin_selftest()
 }

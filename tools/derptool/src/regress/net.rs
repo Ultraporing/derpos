@@ -23,7 +23,8 @@ pub fn g_net(r: &mut R) {
         "net",
         "ping 10.0.2.2",
         format!("http 10.0.2.2:{web_port} /index.html"),
-        format!("http 10.0.2.2:{web_port} /big.txt")
+        format!("http 10.0.2.2:{web_port} /big.txt"),
+        format!("http 10.0.2.2:{web_port} /slow")
     ]);
     let two = p.add(steps!["dhcp", format!("twoconn 10.0.2.2:{web_port} /big.txt")]);
     let fetch = p.add(steps![
@@ -69,6 +70,7 @@ pub fn g_net(r: &mut R) {
         if !digits.is_empty() && rest[digits.len()..].starts_with(" bytes in all") { digits.parse().ok() } else { None }
     });
     r.check("large answer over TCP", size.map(|s| s >= 60000).unwrap_or(false));
+    r.check("a server that trickles is given up", o[4].contains("the server is too slow"));
 
     let ot2 = all.seg(two);
     let two_ok = match ot2[1].split("two connections:").nth(1) {
