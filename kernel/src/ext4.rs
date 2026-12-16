@@ -56,7 +56,7 @@ struct Ext4 {
     sparse_super: bool,
     incompat: u32,
     /// The file read last: a file read in pieces is looked up once. Cleared by every change.
-    last: Option<(String, Inode, u64)>, // with `part::writes` at the lookup
+    last: Option<(String, Inode, u64)>, // with `Volume::writes` at the lookup
 }
 
 struct Inode {
@@ -219,7 +219,7 @@ impl FileSystem for Ext4 {
 
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         // a failed lookup keeps the old entry: a read through a link fails before it is followed
-        let writes = crate::part::writes();
+        let writes = self.volume.writes();
         if self.last.as_ref().is_none_or(|last| last.0 != path || last.2 != writes) {
             let inode = self.lookup(path)?;
             if inode.mode & TYPE_MASK != TYPE_FILE {

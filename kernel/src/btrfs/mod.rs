@@ -95,7 +95,7 @@ struct Btrfs {
     writable: bool,
     txn: Transaction,
     /// The file read last: a file read in pieces is looked up once. Forgotten when a transaction begins and after
-    /// any write to a disk (`part::writes`, kept with it).
+    /// any write to the volume (`Volume::writes`, kept with it).
     last: Option<(String, extents::Layout, u64)>,
 }
 

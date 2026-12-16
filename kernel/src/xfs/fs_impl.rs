@@ -99,7 +99,7 @@ impl FileSystem for Xfs {
     /// Reads only the blocks of the extents that overlap the range; holes and unwritten extents read as zeros.
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         // a failed lookup keeps the old entry: a read through a link fails before it is followed
-        let writes = crate::part::writes();
+        let writes = self.volume.writes();
         if self.last.as_ref().is_none_or(|last| last.0 != path || last.2 != writes) {
             let inode = self.lookup(path)?;
             if inode.mode & TYPE_MASK != TYPE_FILE {

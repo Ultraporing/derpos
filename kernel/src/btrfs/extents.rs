@@ -81,6 +81,10 @@ impl Btrfs {
         }
         // the items of a sound tree are in order already
         extents.sort_unstable_by_key(|e| e.start);
+        // overlapping extents would give a positional read other bytes than a whole read
+        if extents.windows(2).any(|w| w[0].start.saturating_add(w[0].length) > w[1].start) {
+            return Err(BAD);
+        }
         Ok(Layout { size, extents, unpacked: None })
     }
 
