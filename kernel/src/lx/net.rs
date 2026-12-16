@@ -27,39 +27,42 @@ struct Entry {
     link: extern "sysv64" fn(u32) -> i32,
 }
 
-static ENTRY: Mutex<Option<Entry>> = Mutex::new(None);
+/// What the first call keeps for later ones.
+struct Loaded {
+    entry: Entry,
+    /// The emulation layer's, to load more drivers against.
+    symbols: Symbols,
+    /// The modules of the boot volume that run.
+    signed: Vec<alloc::string::String>,
+}
+
+static ENTRY: Mutex<Option<Loaded>> = Mutex::new(None);
 
 /// The devices that were opened or tried so far: the next ones are new.
 static TRIED: AtomicUsize = AtomicUsize::new(0);
 
 pub use super::exports::claimed;
 
-/// Loads the modules once. Later calls find them there (USB adapters appear only after the USB controllers
-/// are up, so the network looks twice).
+/// Loads the modules once. A later call adds the drivers of the boot volume for hardware that appeared since (USB
+/// devices are there only after the USB controllers are up, so the network looks twice).
 fn entry() -> Result<Entry, &'static str> {
     let mut slot = ENTRY.lock();
-    if let Some(entry) = *slot {
-        return Ok(entry);
+    if let Some(loaded) = slot.as_mut() {
+        add_signed(&loaded.symbols, &mut loaded.signed);
+        return Ok(loaded.entry);
     }
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
     // the drivers of the image, then those of the boot volume that the owner's key signed; of both only those for
     // hardware that is here (`disk`)
-    let mut modules: Vec<(&str, &[u8])> = super::disk::builtin();
-    let from_disk = super::disk::verified();
-    for (name, file) in &from_disk {
-        crate::println!("drivers: {name} from the boot volume");
-        modules.push((name, file));
-    }
     {
         let _code = CODE.lock();
-        for (name, file) in modules {
-            // one driver that fails must not take the network away from the cards of the others
-            if let Err(e) = add(file, &symbols) {
-                crate::println!("drivers: {name}: {e}, left out");
-            }
+        for (name, file) in super::disk::builtin() {
+            add_named(name, file, &symbols);
         }
     }
+    let mut signed = Vec::new();
+    add_signed(&symbols, &mut signed);
     core::mem::forget(emulation);
     let address = |name: &str| symbols.get(name).map(|&a| a as usize).ok_or("the emulation layer is incomplete");
     // SAFETY: lx/derp.h declares these functions with these signatures
@@ -75,8 +78,27 @@ fn entry() -> Result<Entry, &'static str> {
             link: core::mem::transmute::<usize, extern "sysv64" fn(u32) -> i32>(address("lx_net_carrier")?),
         }
     };
-    *slot = Some(entry);
+    *slot = Some(Loaded { entry, symbols, signed });
     Ok(entry)
+}
+
+/// The drivers of the boot volume that serve a device here and are not in `loaded` yet.
+fn add_signed(symbols: &Symbols, loaded: &mut Vec<alloc::string::String>) {
+    let found = super::disk::verified(loaded);
+    let _code = CODE.lock();
+    for (name, file) in found {
+        crate::println!("drivers: {name} from the boot volume");
+        add_named(&name, &file, symbols);
+        // also one that failed: it may have left pointers to itself behind, never load it twice
+        loaded.push(name);
+    }
+}
+
+/// One driver that fails must not take the network away from the cards of the others; `CODE` is held.
+fn add_named(name: &str, file: &[u8], symbols: &Symbols) {
+    if let Err(e) = add(file, symbols) {
+        crate::println!("drivers: {name}: {e}, left out");
+    }
 }
 
 /// Loads one driver and lets it register; `CODE` is held.
