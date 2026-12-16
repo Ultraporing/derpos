@@ -206,6 +206,7 @@ pub const DISPLAY_VIRTIO: Group = Group {
         "virtio-gpu: every screen of the device is listed (max_outputs=2)",
         "standard VGA: the size changes at run time, on the desktop and in text mode",
         "bochs-display: the size changes at run time, on the desktop and in text mode",
+        "standard VGA: a size from Settings goes back after 15 s unless kept",
     ],
     run: g_display_virtio,
 };

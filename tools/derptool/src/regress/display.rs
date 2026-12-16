@@ -140,6 +140,40 @@ pub fn g_display_virtio(r: &mut R) {
                 && out.contains("screen text: 1920x1080"),
         );
     }
+    // a size from Settings on the standard VGA card is on trial as well
+    let (ok, out) = r.gui_with(
+        "stdtrial",
+        None,
+        &[],
+        &[
+            "type:gui trace",
+            "wait:4",
+            "key:meta_l",
+            "key:down",
+            "key:down",
+            "key:down",
+            "key:down",
+            "key:ret",
+            "expect:gui: settings opened",
+            "move:200,146",
+            "click",
+            "expect:gui: settings page: display",
+            "move:352,367",
+            "click",
+            "click",
+            "move:596,367",
+            "click",
+            "expect:gui: display mode 1024x768",
+            "wait:16",
+            "expect:display: back to 1280x800",
+            "wait:2",
+            &format!("screen:reverted:1280x800:{DESKTOP}"),
+        ],
+    );
+    r.check(
+        "standard VGA: a size from Settings goes back after 15 s unless kept",
+        ok && out.contains("screen reverted: 1280x800"),
+    );
     // a card DerpOS has no driver for (ramfb): the firmware's framebuffer, and no mode change at run time
     let (ok, out) = r.gui_with(
         "gop",
