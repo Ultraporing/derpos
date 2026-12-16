@@ -92,7 +92,7 @@ struct Ntfs {
     record_size: usize,
     mft: Vec<Run>,
     mft_records: u64,
-    last: Option<(String, Attr)>, // path and data of the file read last; gone with every change
+    last: Option<(String, Attr, u64)>, // path, data and `part::writes` of the file read last
 }
 
 /// A changed record or index block, ready to be written.

@@ -97,7 +97,8 @@ pub fn run(args: &[String]) -> i32 {
             Some((k, v)) => (k, v),
             None => (step.as_str(), ""),
         };
-        if !matches!(kind, "expect" | "new" | "wait") {
+        // a step that only looks (expect, new, shot, screen) or waits keeps the mark
+        if !matches!(kind, "expect" | "new" | "wait" | "shot" | "screen") {
             vm.drain();
             mark = vm.log_len();
         }

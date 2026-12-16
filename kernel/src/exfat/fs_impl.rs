@@ -83,40 +83,10 @@ impl FileSystem for ExFat {
     }
 
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
-        let (_, e) = self.locate(path)?;
-        let s = e.stream;
-        if s.valid > s.length {
-            return Err("damaged file entry");
-        }
-        if offset >= s.length || out.is_empty() {
-            return Ok(0);
-        }
-        let n = out.len().min((s.length - offset) as usize);
-        // Past the valid data length the file reads as zero.
-        let disk = if offset < s.valid { n.min((s.valid - offset) as usize) } else { 0 };
-        out[disk..n].fill(0);
-        if disk == 0 {
-            return Ok(n);
-        }
-        let cb = self.cluster_bytes();
-        let mut c = self.nth(&s, offset / cb as u64)?;
-        let (mut a, mut done) = ((offset % cb as u64) as usize, 0);
-        while done < disk {
-            // Clusters that follow each other are read in one go.
-            let (mut last, mut avail, mut next) = (c, cb - a, 0);
-            while done + avail < disk {
-                next = self.step(last, s.contiguous)?;
-                if next != last + 1 {
-                    break;
-                }
-                (last, avail) = (next, avail + cb);
-            }
-            let len = avail.min(disk - done);
-            self.read_seg(c, a, &mut out[done..done + len])?;
-            done += len;
-            (c, a) = (next, 0);
-        }
-        Ok(n)
+        let mut file = self.recall(path)?;
+        let result = self.read_range(&mut file, offset, out);
+        self.last = Some(file);
+        result
     }
 
     fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {

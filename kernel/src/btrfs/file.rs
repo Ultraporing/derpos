@@ -109,7 +109,8 @@ impl FileSystem for Btrfs {
     /// Reads only the extents that overlap the range.
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         // a failed lookup keeps the old entry: a read through a link fails before it is followed
-        if self.last.as_ref().is_none_or(|last| last.0 != path) {
+        let writes = crate::part::writes();
+        if self.last.as_ref().is_none_or(|last| last.0 != path || last.2 != writes) {
             let node = self.lookup(path)?;
             let inode = self.inode(node)?;
             match inode.mode & 0xF000 {
@@ -118,12 +119,12 @@ impl FileSystem for Btrfs {
                 0xA000 => return Err("is a symbolic link (not followed yet)"),
                 _ => return Err("not a regular file"),
             }
-            self.last = Some((String::from(path), self.layout(node, inode.size)?));
+            self.last = Some((String::from(path), self.layout(node, inode.size)?, writes));
         }
-        let Some((name, mut file)) = self.last.take() else { return Err("not found") };
+        let Some((name, mut file, writes)) = self.last.take() else { return Err("not found") };
         let n = (out.len() as u64).min(file.size.saturating_sub(offset)) as usize;
         let result = self.fill(&mut file, offset, &mut out[..n]);
-        self.last = Some((name, file));
+        self.last = Some((name, file, writes));
         result.map(|()| n)
     }
 

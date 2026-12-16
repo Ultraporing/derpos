@@ -94,8 +94,9 @@ struct Btrfs {
     trees: Vec<Tree>,
     writable: bool,
     txn: Transaction,
-    /// The file read last: a file read in pieces is looked up once. Forgotten when a transaction begins.
-    last: Option<(String, extents::Layout)>,
+    /// The file read last: a file read in pieces is looked up once. Forgotten when a transaction begins and after
+    /// any write to a disk (`part::writes`, kept with it).
+    last: Option<(String, extents::Layout, u64)>,
 }
 
 /// The change being made; it exists in memory only until `commit`.
