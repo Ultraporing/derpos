@@ -35,24 +35,19 @@ fn entry() -> Result<Entry, &'static str> {
     let mut symbols = Symbols::new();
     let emulation = Module::load(include_bytes!(concat!(env!("OUT_DIR"), "/emul.ko")), &mut symbols)?;
     // the drivers of the image, then those of the boot volume that the owner's key signed
-    let mut modules: Vec<&[u8]> = super::disk::BUILTIN.to_vec();
+    let mut modules: Vec<(&str, &[u8])> = super::disk::BUILTIN.to_vec();
     let from_disk = super::disk::verified();
     for (name, file) in &from_disk {
         crate::println!("drivers: {name} from the boot volume");
-        modules.push(file);
+        modules.push((name, file));
     }
     {
         let _code = CODE.lock();
-        for file in modules {
-            // each driver against the emulation layer only: they share names such as init_module
-            let driver = Module::load(file, &mut symbols.clone())?;
-            // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and
-            // `init_module` takes nothing
-            if unsafe { driver.run("init_module") }? != 0 {
-                return Err("a driver did not start");
+        for (name, file) in modules {
+            // one driver that fails must not take the network away from the cards of the others
+            if let Err(e) = add(file, &symbols) {
+                crate::println!("drivers: {name}: {e}, left out");
             }
-            // a driver's code and data stay for good, even if it found no device
-            core::mem::forget(driver);
         }
     }
     core::mem::forget(emulation);
@@ -69,6 +64,22 @@ fn entry() -> Result<Entry, &'static str> {
     };
     *slot = Some(entry);
     Ok(entry)
+}
+
+/// Loads one driver and lets it register; `CODE` is held.
+fn add(file: &[u8], emulation: &Symbols) -> Result<(), &'static str> {
+    // each driver against the emulation layer only: they share names such as init_module
+    let driver = Module::load(file, &mut emulation.clone())?;
+    // SAFETY: the module is part of the signed kernel image or of a set the owner's key signed, and `init_module`
+    // takes nothing
+    let result = unsafe { driver.run("init_module") };
+    // a driver's code and data stay for good: it may have found no device, and one that failed half way may have
+    // left pointers to itself in the emulation layer
+    core::mem::forget(driver);
+    match result? {
+        0 => Ok(()),
+        _ => Err("did not start"),
+    }
 }
 
 fn load() -> Result<Card, &'static str> {

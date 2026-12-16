@@ -37,11 +37,23 @@ DerpOS's own driver does:
 | `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
 | `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
 | `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): link polled twice a second, the PHY negotiates by itself. No firmware files. |
-| `pcnet32` | AMD PCnet (also QEMU's `pcnet`) | DHCP, ping (module built outside the image, loaded in a test kernel) |
-| `e100` | Intel 8255x fast ethernet | DHCP, ping (as above) |
-| `8139cp` | Realtek 8139C+ | DHCP, ping (as above) |
-| `ne2k-pci` (with the 8390 core of Linux) | NE2000 compatible | DHCP, ping (as above) |
-| `vmxnet3` | VMware virtual NIC (page pools) | DHCP, ping (as above) |
+| `pcnet32` | AMD PCnet (also QEMU's `pcnet`) | DHCP, ping |
+| `e100` | Intel 8255x fast ethernet | DHCP, ping |
+| `ne2k-pci` (with the 8390 core of Linux) | NE2000 compatible | DHCP, ping |
+| `tulip` | DEC 21x4x and compatibles (I/O ports) | DHCP, ping |
+| `vmxnet3` | VMware virtual NIC (page pools) | DHCP, ping |
+| `tg3` | Broadcom BCM57xx gigabit | **not at all**: loads and registers, QEMU has no such card. No firmware files. |
+| `alx`, `atl1c`, `atl1e`, `atl1`, `atl2` | Atheros / Qualcomm Atheros, Killer | **not at all** (as above) |
+| `atlantic` | Aquantia / Marvell AQtion (2.5 to 10 Gbit/s) | **not at all** (as above) |
+| `sky2`, `skge` | Marvell Yukon | **not at all** (as above) |
+| `forcedeth` | NVIDIA nForce | **not at all** (as above) |
+| `via-rhine`, `via-velocity` | VIA | **not at all** (as above) |
+| `jme`, `sis900` | JMicron, SiS | **not at all** (as above) |
+
+Built but not put into the image: `8139cp` (DHCP and ping in a test kernel; it would take the RTL8139 from DerpOS's
+own driver, which works). A driver that does not load or start is named on the console and left out; the others are
+not affected. A new one goes into `kernel/lx/config`, the list in `kernel/lx/build.sh` and `DRIVERS` in
+`kernel/build.rs`; `build.sh` fails if a driver asks for a function the emulation layer does not have.
 
 **The rule: module code never runs twice at once.** Linux is configured for one processor, so its atomics have no
 `lock` prefix and `spin_lock` does nothing. Every call from DerpOS into a module holds one lock (`lx::CODE`). An
@@ -60,8 +72,7 @@ Limits so far:
   Linux's own panic.
 - One network device.
 
-A driver that imports something missing is refused with the name of the symbol. To add a driver, build it in
-`kernel/lx/build.sh` and add what `llvm-nm -u` lists to the emulation layer.
+A driver that imports something missing is refused with the name of the symbol.
 
 A loaded driver runs with all rights of the kernel. Only modules inside the signed kernel image, or in a set the
 owner's key signed (next section), are loaded.

@@ -133,6 +133,11 @@ jobs:
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' \
             'cmd:irq' 'expect:linux driver: '
           done
+          # the other cards QEMU has a model of; without MSI (tulip also goes through I/O ports)
+          for nic in tulip i82559er ne2k_pci pcnet vmxnet3; do
+          "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
+            'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
+          done
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
           efi="$GITHUB_WORKSPACE/kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi"

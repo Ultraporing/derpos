@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Network: 19 more Linux drivers are built into the images that carry the Linux drivers (#39): `tg3` (Broadcom), `alx`, `atl1c`, `atl1e`, `atl1`, `atl2` (Atheros), `atlantic` (Aquantia), `sky2`, `skge` (Marvell), `forcedeth` (NVIDIA), `via-rhine`, `via-velocity`, `jme`, `sis900`, `e100`, `tulip`, `ne2k-pci`, `pcnet32` and `vmxnet3`. The last five pass DHCP and ping in QEMU; QEMU has none of the others, so they are untested until someone with such a card tries them.
+- Fixed: a Linux driver that does not load or start is named and left out; before, it took the network away from the cards of all other Linux drivers.
+- Fixed: Linux drivers that reach their card through I/O ports got no mapping (`tulip` took no card); a failed `probe` is now reported.
 - Translation layer batch 19 (#39): URB anchors, USB power management calls (nothing suspends), PHY status for drivers that read it themselves, SHA-256, bitmap, time and network helpers. 122 of 173 built Linux network modules now find every function they ask for (was 104, debug helpers not counted).
 - Translation layer (#39): an own `phylink` for the MAC drivers that need one (a PHY or a fixed link; not yet SFP, PCS or pause frames), and the PHY library now finds PHYs at every bus address and reads the link of PHYs that are not Realtek's from the standard registers. No emulated card uses `phylink`: it is tested with a simulated PHY (`lxmod`), not on hardware.
 - Translation layer batches 11-14 (#39): id maps (`idr`), radix trees, DIM, scatter lists, big-endian register access, the CDC NCM driver of Linux as part of the layer, and many small helpers; 99 of 173 built Linux network modules now have every function they ask for.

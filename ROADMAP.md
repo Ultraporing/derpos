@@ -21,7 +21,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | Display | firmware framebuffer (changed spans only, write-combining); virtio-gpu 2D with mode change at run time (QEMU only); open: real GPUs, vsync (#37) |
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
-| Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | `e1000`, `e1000e`, `igb` of Linux 6.18 run unchanged, polled (QEMU only); `igc` loads, untested; next: interrupts, more drivers (`igc`) |
+| Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | 24 wired network drivers of Linux 6.18 built in; seven pass DHCP and ping in QEMU, the rest have no emulated card and are untested; next: USB adapters, WLAN, building drivers on the machine |
 | User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control); static i386 programs, also with a C library (musl), run in compatibility mode (#33; no 32-bit threads or signals yet) |
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | done: MSI/MSI-X for NVMe, AHCI, xHCI, HDA, virtio-net; IOAPIC (MADT overrides) for PS/2 and COM1; e1000 still polled (no MSI, INTx needs _PRT) |
