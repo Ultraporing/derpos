@@ -63,7 +63,7 @@ struct Xfs {
     sector: u64,
     reflink: bool,
     /// The file read last: a file read in pieces is looked up once. Cleared by every change.
-    last: Option<(String, Inode, u64)>, // with `part::writes` at the lookup
+    last: Option<(String, Inode, u64)>, // with `Volume::writes` at the lookup
 }
 
 /// A piece of a file: logical block, physical (filesystem) block, length, written or not.

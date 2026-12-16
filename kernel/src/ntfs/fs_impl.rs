@@ -137,7 +137,7 @@ impl FileSystem for Ntfs {
 
     fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
         // a file read in pieces is looked up once, not once per piece
-        let writes = crate::part::writes();
+        let writes = self.volume.writes();
         let (path, data, writes) = match self.last.take() {
             Some(last) if last.0 == path && last.2 == writes => last,
             _ => (String::from(path), self.data_of(path)?, writes),
