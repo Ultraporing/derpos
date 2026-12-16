@@ -64,11 +64,12 @@ fn devices() -> Vec<String> {
     names
 }
 
-/// Is a driver with these names for hardware that is not in the machine? Only one that names PCI devices and nothing
-/// else can be told: USB devices come and go, and a module without names says nothing about its hardware.
+/// Is a driver with these names for hardware that is not in the machine? Only one that names PCI devices can be told:
+/// USB devices come and go, and a module without names says nothing about its hardware. Device tree names (`of:`,
+/// which some PCI drivers carry as well) never fit: a PC that starts through UEFI has no device tree here.
 fn absent(aliases: &[&[u8]], devices: &[String]) -> bool {
-    !aliases.is_empty()
-        && aliases.iter().all(|a| a.starts_with(b"pci:"))
+    aliases.iter().any(|a| a.starts_with(b"pci:"))
+        && aliases.iter().all(|a| a.starts_with(b"pci:") || a.starts_with(b"of:"))
         && !aliases.iter().any(|a| devices.iter().any(|d| glob(a, d.as_bytes())))
 }
 
@@ -246,6 +247,8 @@ fn builtin_selftest() -> bool {
         && !absent(&[gone, here], &devices)
         && !absent(&[usb], &devices)
         && !absent(&[gone, usb], &devices)
+        && absent(&[gone, b"of:N*T*Cvia,velocity-vt6110"], &devices)
+        && !absent(&[b"of:N*T*Cvia,velocity-vt6110"], &devices)
         && !absent(&[], &devices)
 }
 
