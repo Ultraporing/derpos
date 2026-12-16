@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Faster (#67): large files on ext4 and NTFS are read in whole runs instead of 64 or 128 KiB pieces, one after the other. In QEMU (SATA disk, software emulation) a 64 MiB file reads at 3.2 GB/s instead of 1.3 (ext4) and 1.8 (NTFS).
 - Added (#94): `cpuinfo` shows the processor, its instruction set extensions (Intel and AMD), the vector state saved for programs and what DerpOS itself uses. The tests now run on an old processor without XSAVE and a new one.
 - Added (#93): the standard VGA card of QEMU (also `bochs-display`) changes the resolution at once, without a restart: `display mode 1920x1080` or Settings > Display. It keeps the firmware's mode until another is asked for.
 - Added (#179): Linux drivers for the SMSC/Microchip USB adapters `smsc95xx` (LAN95xx) and `lan78xx` (LAN78xx), and the AX88172A variant of `asix` can find its PHY by name now. The layer got IRQ domains and PHYs by name for them, checked against a made-up PHY; the drivers load, but no adapter of these has run them (QEMU has none).

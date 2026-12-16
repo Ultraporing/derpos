@@ -16,7 +16,7 @@ impl Ntfs {
                 out[..n].copy_from_slice(&sector[within..within + n]);
                 n
             } else {
-                let n = (out.len() / 512 * 512).min(128 * 1024);
+                let n = out.len() / 512 * 512;
                 self.volume.read(lba, &mut out[..n])?;
                 n
             };
