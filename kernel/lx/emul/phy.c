@@ -8,7 +8,7 @@
 #include "derp.h"
 
 static struct phy_driver generic_driver = { .name = "DerpOS generic PHY" };
-static struct phy_device *attached[4];
+static struct phy_device *attached[DK_NET_DEVICES]; // one for each device that can be open
 static unsigned long last_poll;
 
 struct mii_bus *devm_mdiobus_alloc_size(struct device *dev, int size)
