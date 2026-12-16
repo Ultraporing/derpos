@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fix (#189): writing to FAT32 allocates, frees and writes clusters that follow each other in one go, instead of several disk writes per cluster. Writing 64 KiB pieces to a volume with 512-byte clusters rose from 0.2 to 12 MB/s in QEMU with hardware virtualization.
 - Faster (#67): large files on ext4 and NTFS are read in whole runs instead of 64 or 128 KiB pieces, one after the other. In QEMU (SATA disk, software emulation) a 64 MiB file reads at 3.2 GB/s instead of 1.3 (ext4) and 1.8 (NTFS).
 - Added (#94): `cpuinfo` shows the processor, its instruction set extensions (Intel and AMD), the vector state saved for programs and what DerpOS itself uses. The tests now run on an old processor without XSAVE and a new one.
 - Added (#93): the standard VGA card of QEMU (also `bochs-display`) changes the resolution at once, without a restart: `display mode 1920x1080` or Settings > Display. It keeps the firmware's mode until another is asked for.
