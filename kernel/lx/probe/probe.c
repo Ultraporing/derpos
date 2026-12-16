@@ -1,6 +1,7 @@
 // The smallest real PCI driver: takes the e1000, maps its registers and reads the status register.
 #include <linux/module.h>
 #include <linux/pci.h>
+#include "helpers_test.h"
 #include "phylink_test.h"
 
 static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
@@ -14,6 +15,7 @@ static int probe_one(struct pci_dev *dev, const struct pci_device_id *id)
 	iounmap(registers);
 	// a warning must be reported and not stop the system
 	WARN_ON(1);
+	test_helpers();
 	test_own_phylink();
 	return 0;
 }

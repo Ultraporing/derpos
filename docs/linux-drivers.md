@@ -141,10 +141,12 @@ distributed under GPL-2.0, together with the pinned Linux source. The nightly an
 
 `derptool lxbuild all` builds every PCI, USB and virtio network driver of Linux 6.18.67 with `allmodconfig` and lists
 which functions each module imports that `emul.ko` does not provide (`.scratch/lxbuild/all/report.txt`). The layer
-grows in batches (`kernel/lx/emul/batch1.c` to `batch5.c`: register access, PCI helpers, waiting, tasklets, power
+grows in batches (`kernel/lx/emul/batch1.c` to `batch19.c`: register access, PCI helpers, waiting, tasklets, power
 management, clocks, PTP, MDIO bus, DMA pools, page pools, XDP/devlink stubs; the MII library and the 8390 core are
-compiled in from the Linux source). After batch 4, 23 of 173 modules had nothing missing; most of the rest wait for
-the USB core and `usbnet` (about 30 modules) and for server-card extras.
+compiled in from the Linux source). After batch 19, 122 of 173 modules have nothing missing and 8 more lack one to
+three functions (debug helpers that only the `allmodconfig` build asks for are not counted). Nothing missing means the
+every import resolves, not that the driver has been loaded or seen to work; the rest mostly wait for libraries of their own (stmmac,
+enetc), interrupt domains and server-card extras.
 Drivers are tested in QEMU where QEMU has the card (`derptool drive --nic <model>`; `DRIVE_PCAP=<file>` records the
 card's packets).
 

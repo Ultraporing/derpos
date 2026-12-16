@@ -447,3 +447,27 @@ int phy_do_ioctl_running(struct net_device *dev, struct ifreq *ifr, int cmd)
 	return -EOPNOTSUPP;
 }
 
+
+int genphy_restart_aneg(struct phy_device *phy)
+{
+	return phy_modify(phy, MII_BMCR, BMCR_ISOLATE, BMCR_ANENABLE | BMCR_ANRESTART);
+}
+
+// for drivers that keep their own copy of the link: the state as the registers have it now
+int genphy_read_status(struct phy_device *phy)
+{
+	int speed = SPEED_UNKNOWN, duplex = DUPLEX_UNKNOWN, status;
+
+	read(phy, MII_BMSR); // the link bit holds a past drop until it is read once
+	status = read(phy, MII_BMSR);
+	if (status < 0)
+		return status;
+	phy->link = !!(status & BMSR_LSTATUS);
+	if (phy->link)
+		standard_speed(phy, &speed, &duplex);
+	phy->speed = speed;
+	phy->duplex = duplex;
+	phy->pause = 0;
+	phy->asym_pause = 0;
+	return 0;
+}
