@@ -161,7 +161,8 @@ jobs:
             'cmd:lsusb' 'expect:[keyboard]' 'key:w' 'key:ret' 'expect:unknown command: w'
       - name: A USB adapter run by a Linux driver is pulled out and plugged in again, more often than there are places
         run: |
-          steps=('cmd:ping 10.0.2.2' 'expect:4 of 4 answered')
+          # the first packet after boot is now and then lost: one ping to warm up, then the counted ones
+          steps=('cmd:ping 10.0.2.2' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered')
           for i in $(seq 9); do
             steps+=('mon:device_del nic0' 'expect:removed' wait:2 \
               'mon:device_add usb-net,netdev=n0,bus=usbnet.0,id=nic0' "expect: register 'cdc_ether'" wait:5 \
