@@ -1,7 +1,6 @@
 //! Write-through LRU cache in front of every disk. Small reads are served from 32 KiB lines; large reads go straight
 //! to the disk, unless they continue a stream (below). Writes reach the device before `write` returns, so the
-//! ordering that the file systems rely on is
-//! unchanged, and `flush` is passed through.
+//! ordering that the file systems rely on is unchanged, and `flush` is passed through.
 //!
 //! Read-ahead: a miss on the line right after the last one read is taken as a sequential stream, and the lines after
 //! it are fetched in the same request, as one larger read (so NVMe and AHCI move them with few big commands). The
