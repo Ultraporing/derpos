@@ -1,3 +1,3 @@
 obj-m := emul.o
 ccflags-y := -I$(src)/.. -I$(srctree)
-emul-y := pci.o printk.o string.o mem.o work.o page.o igb.o time.o more.o skb.o netdev.o stubs.o phy.o r8169.o batch1.o batch2.o batch3.o batch4.o batch5.o usb.o batch6.o batch7.o batch8.o batch9.o batch10.o batch11.o batch12.o batch13.o batch14.o batch15.o
+emul-y := pci.o printk.o string.o mem.o work.o page.o igb.o time.o more.o skb.o netdev.o stubs.o phy.o r8169.o batch1.o batch2.o batch3.o batch4.o batch5.o usb.o batch6.o batch7.o batch8.o batch9.o batch10.o batch11.o batch12.o batch13.o batch14.o batch15.o b16_wx_hw.o b16_wx_lib.o b16_wx_ethtool.o b16_wx_mbx.o b16_wx_sriov.o b16_wx_vf.o b16_wx_vf_lib.o b16_wx_vf_common.o b16_wx_ptp.o
