@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Security (code review, #113): the TLS handshake takes the server's messages only in their one order, none twice, and nothing may cross a key change (after ServerHello, Finished or KeyUpdate); a handshake message is limited to 128 KiB, and a change cipher spec record after the handshake ends the connection.
+- Security (code review, #113): a server can no longer keep a connection busy for ever by trickling: the TLS handshake and every wait for data have an overall limit, sending has one too, and a download that brings less than 4 KiB a second is given up.
+- Security (code review, #113): a large web answer is held once instead of up to three times, running out of memory for it is an error instead of a kernel panic, its head is limited to 64 KiB, and `http` says when it stops at 256 KiB.
+- Security (code review, #113): a TCP segment that acknowledges something never sent (or long gone) is dropped, so an off-path attacker has to guess that number too.
 - Network: 19 more Linux drivers are built into the images that carry the Linux drivers (#39): `tg3` (Broadcom), `alx`, `atl1c`, `atl1e`, `atl1`, `atl2` (Atheros), `atlantic` (Aquantia), `sky2`, `skge` (Marvell), `forcedeth` (NVIDIA), `via-rhine`, `via-velocity`, `jme`, `sis900`, `e100`, `tulip`, `ne2k-pci`, `pcnet32` and `vmxnet3`. The last five pass DHCP and ping in QEMU; QEMU has none of the others, so they are untested until someone with such a card tries them.
 - Fixed: a Linux driver that does not load or start is named and left out; before, it took the network away from the cards of all other Linux drivers.
 - Fixed: Linux drivers that reach their card through I/O ports got no mapping (`tulip` took no card); a failed `probe` is now reported.

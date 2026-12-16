@@ -1,10 +1,40 @@
 //! Web requests over plain TCP or TLS: the connection type shared by `http`,
 //! `https` and `fetch`, and a downloader that follows redirects.
 
-use crate::{net, tls};
+use crate::{cpu, net, tls};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+
+/// A download has to bring this much in every `PACE_MS`, or it is given up (4 KiB a second).
+const PACE_BYTES: usize = 120 * 1024;
+const PACE_MS: u64 = 30_000;
+/// The longest head of an answer that is read.
+const MAX_HEAD: usize = 64 * 1024;
+
+/// Ends a download that a server keeps open without delivering: each wait for data has its own limit, but a byte
+/// every few seconds passes all of them.
+pub struct Pace {
+    window: cpu::Deadline,
+    mark: usize,
+}
+
+impl Pace {
+    pub fn new() -> Pace {
+        Pace { window: cpu::Deadline::after_ms(PACE_MS), mark: 0 }
+    }
+
+    /// `received`: all bytes so far.
+    pub fn check(&mut self, received: usize) -> Result<(), &'static str> {
+        if self.window.expired() {
+            if received - self.mark < PACE_BYTES {
+                return Err("the server is too slow");
+            }
+            *self = Pace { window: cpu::Deadline::after_ms(PACE_MS), mark: received };
+        }
+        Ok(())
+    }
+}
 
 /// The connection of one web request: plain or inside TLS.
 pub enum Link {
@@ -86,19 +116,24 @@ pub struct Response {
     pub body: Vec<u8>,
 }
 
-/// Decodes a chunked body; None if it is damaged or cut short.
-fn dechunk(mut data: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
+/// Decodes a chunked body in place (the data only moves towards the start, so a large answer needs no second copy);
+/// None if it is damaged or cut short.
+fn dechunk(body: &mut Vec<u8>) -> Option<()> {
+    let (mut from, mut to) = (0, 0);
     loop {
+        let data = body.get(from..)?;
         let line_end = data.windows(2).position(|w| w == b"\r\n")?;
         let size =
             usize::from_str_radix(core::str::from_utf8(&data[..line_end]).ok()?.split(';').next()?.trim(), 16).ok()?;
-        data = &data[line_end + 2..];
+        from += line_end + 2;
         if size == 0 {
-            return Some(out);
+            body.truncate(to);
+            return Some(());
         }
-        out.extend_from_slice(data.get(..size)?);
-        data = data.get(size + 2..)?;
+        let end = from.checked_add(size).filter(|&end| end <= body.len())?;
+        body.copy_within(from..end, to);
+        to += size;
+        from = end + 2;
     }
 }
 
@@ -111,12 +146,21 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
     );
     let mut raw = Vec::new();
     let mut outcome = link.send(request.as_bytes());
+    let mut pace = Pace::new();
     while outcome.is_ok() {
         if raw.len() > limit + 16384 {
             outcome = Err(String::from("the file is too big"));
             break;
         }
+        if let Err(e) = pace.check(raw.len()) {
+            outcome = Err(e.into());
+            break;
+        }
         match link.receive() {
+            // the server chooses the size: running out of memory is its error, not a reason to panic
+            Ok(Some(data)) if raw.try_reserve(data.len()).is_err() => {
+                outcome = Err(String::from("not enough memory for the answer"));
+            }
             Ok(Some(data)) => raw.extend_from_slice(&data),
             Ok(None) => break,
             Err(e) => {
@@ -131,6 +175,9 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
     let Some((end, gap)) = head_end else {
         return Err(outcome.err().unwrap_or_else(|| "no answer".into()));
     };
+    if end > MAX_HEAD {
+        return Err("the head of the answer is too long".into());
+    }
     let head = String::from_utf8_lossy(&raw[..end]).into_owned();
     let mut lines = head.lines();
     let status = lines
@@ -149,9 +196,10 @@ pub fn get(url: &Url, ip: net::Ip, limit: usize) -> Result<Response, String> {
             _ => {}
         }
     }
-    let mut body = raw[end + gap..].to_vec();
+    let mut body = raw;
+    body.drain(..end + gap);
     if chunked {
-        body = dechunk(&body).ok_or("the chunked answer is damaged or incomplete")?;
+        dechunk(&mut body).ok_or("the chunked answer is damaged or incomplete")?;
     } else if let Some(length) = length {
         if body.len() < length {
             return Err(format!("the answer was cut off after {} of {length} bytes", body.len()));
@@ -180,7 +228,21 @@ fn redirect(from: Url, location: String) -> Result<Url, String> {
 
 pub fn selftest() -> bool {
     let follow = |from: &str, to: &str| Url::parse(from).and_then(|u| redirect(u, to.into()));
-    follow("https://a/", "http://a/x").is_err()
+    let chunks = |data: &[u8]| {
+        let mut body = data.to_vec();
+        dechunk(&mut body).map(|()| body)
+    };
+    let slow = |received| Pace { window: cpu::Deadline::after_ms(0), mark: 100 }.check(received);
+    let chunked = chunks(b"3\r\nabc\r\n2;x\r\nde\r\n0\r\n\r\n") == Some(b"abcde".to_vec())
+        && chunks(b"0\r\n\r\n") == Some(Vec::new())
+        && chunks(b"3\r\nab").is_none()
+        && chunks(b"3\r\nabc").is_none()
+        && chunks(b"ffffffffffffffff\r\nabc\r\n0\r\n").is_none()
+        && chunks(b"3\r\nabc\r\n").is_none();
+    let paced = Pace::new().check(0).is_ok() && slow(100 + PACE_BYTES - 1).is_err() && slow(100 + PACE_BYTES).is_ok();
+    chunked
+        && paced
+        && follow("https://a/", "http://a/x").is_err()
         && follow("https://a/", "//b/x").is_err()
         && follow("https://a/", "https://b/x").is_ok_and(|u| u.secure && u.host == "b")
         && follow("http://a/", "https://a/x").is_ok_and(|u| u.secure)
