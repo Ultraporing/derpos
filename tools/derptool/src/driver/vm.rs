@@ -260,8 +260,14 @@ impl Vm {
 
     /// Reads whatever is pending on serial into the log.
     pub fn drain(&mut self) {
-        let got = read_some(&mut self.serial);
-        self.log.extend_from_slice(&got);
+        let end = Instant::now() + secs(1.0);
+        loop {
+            let got = read_some(&mut self.serial);
+            self.log.extend_from_slice(&got);
+            if got.is_empty() || Instant::now() >= end {
+                break;
+            }
+        }
     }
 
     pub fn monitor(&mut self, command: &str, wait: f64) {
