@@ -166,7 +166,7 @@ jobs:
           for i in $(seq 9); do
             steps+=('mon:device_del nic0' 'new:removed' wait:2 \
               'mon:device_add usb-net,netdev=n0,bus=usbnet.0,id=nic0' "new: register 'cdc_ether'" wait:5 \
-              'cmd:ping 10.0.2.2' 'new:4 of 4 answered')
+              'cmd:ping 10.0.2.2' 'cmd:ping 10.0.2.2' 'new:4 of 4 answered')
           done
           DRIVE_FULL_LOG=1 "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lxusb/x86_64-unknown-uefi/release/derpos.efi" \
             --work "$RUNNER_TEMP/lx-plug" --net --nic usb-net "${steps[@]}"
@@ -722,11 +722,11 @@ jobs:
           mkfs.ext4 -q -d root root.img
           "$DT" mbrwrap root.img rootdisk.img
           "$DT" drive --work "$RUNNER_TEMP/boot2" --disk rootdisk.img \
-            'cmd:mount d0p1' 'cmd:cat /list-link' 'expect:three' 'cmd:ls /usr/bin' 'expect:busybox' \
+            'cmd:mount d0p1' 'cmd:cat /list-link' 'new:three' 'cmd:ls /usr/bin' 'new:busybox' \
             'cmd:peek /etc-link/list.txt 0' 'new:one.two.three.' 'cmd:peek /list-link 0' 'new:one.two.three.' \
             'cmd:peek /loop1 0' 'new:too many levels of symbolic links' \
-            'cmd:run /bin/cat /list-link' 'expect:two' 'cmd:run /usr/bin/wc -l /etc/list.txt' 'expect:3 /etc/list.txt' \
-            "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'expect:list.txt' 'expect:3 /list-link'
+            'cmd:run /bin/cat /list-link' 'new:two' 'cmd:run /usr/bin/wc -l /etc/list.txt' 'new:3 /etc/list.txt' \
+            "cmd:run /bin/busybox sh -c 'ls /etc; wc -l /list-link | cat'" 'new:list.txt' 'new:3 /list-link'
 
   # Windows builds and runs the test programs itself (the reference) and judges the volume DerpOS has written to.
 
