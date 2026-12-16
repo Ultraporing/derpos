@@ -26,6 +26,10 @@ extern "sysv64" fn dk_usb_info(
     }
 }
 
+extern "sysv64" fn dk_usb_present(index: i32) -> i32 {
+    lx::present(index.max(0) as usize) as i32
+}
+
 extern "sysv64" fn dk_usb_control(index: i32, setup: u64, buffer: *mut u8) -> i32 {
     let length = (setup >> 48) as usize;
     // SAFETY: the layer's bounce buffer of at least `length` bytes (an empty request may pass null)
@@ -61,6 +65,7 @@ extern "sysv64" fn dk_usb_poll(index: i32, endpoint: u32) -> i32 {
 pub fn address(name: &str) -> Option<u64> {
     Some(match name {
         "dk_usb_info" => dk_usb_info as *const () as u64,
+        "dk_usb_present" => dk_usb_present as *const () as u64,
         "dk_usb_control" => dk_usb_control as *const () as u64,
         "dk_usb_set_config" => dk_usb_set_config as *const () as u64,
         "dk_usb_select" => dk_usb_select as *const () as u64,

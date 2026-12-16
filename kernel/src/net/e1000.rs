@@ -291,6 +291,16 @@ impl Nic {
         }
     }
 
+    /// Unplugged for good: only USB adapters come and go.
+    pub(super) fn gone(&mut self) -> bool {
+        match self {
+            Nic::Usb(n) => !n.link_up(),
+            #[cfg(feature = "linux-drivers")]
+            Nic::Linux(n) => n.gone(),
+            _ => false,
+        }
+    }
+
     pub(super) fn send(&mut self, frame: &[u8]) -> bool {
         let sent = match self {
             Nic::Intel(n) => n.send(frame),

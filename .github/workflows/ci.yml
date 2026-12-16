@@ -45,6 +45,9 @@ jobs:
           cargo build --release
           cargo build --release --features readonly --target-dir target/readonly
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" cargo build --release --features linux-drivers --target-dir target/lx
+          # QEMU's USB network card goes to Linux's cdc_ether here (DERP_LX_USB), for the hot plug test
+          DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" DERP_LX_USB=1 DERP_LX_BUILTIN= \
+            cargo build --release --features linux-drivers --target-dir target/lxusb
           # a kernel that has only e1000 built in and a key of this run: the other drivers come signed from the boot volume
           "$DT" drivers keygen "$RUNNER_TEMP/dkey"
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" DERP_LX_BUILTIN=e1000 DERP_DRIVER_KEY="$RUNNER_TEMP/dkey/driver-key.bin" \
@@ -87,6 +90,7 @@ jobs:
           cp --parents tools/derptool/target/release/derptool kernel/target/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/readonly/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi \
+            kernel/target/lxusb/x86_64-unknown-uefi/release/derpos.efi \
             user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std \
             user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi stage/
           cp -r stage-drivers stage/
@@ -155,6 +159,16 @@ jobs:
           # test only; QEMU also tolerates a layer that reconfigures the keyboard, so this does not prove the gate)
           DERP_NO_PS2=1 "$DT" drive --efi "$EFI" --work "$RUNNER_TEMP/lx-usbkbd" --pointer usb-kbd \
             'cmd:lsusb' 'expect:[keyboard]' 'key:w' 'key:ret' 'expect:unknown command: w'
+      - name: A USB adapter run by a Linux driver is pulled out and plugged in again, more often than there are places
+        run: |
+          steps=('cmd:ping 10.0.2.2' 'expect:4 of 4 answered')
+          for i in $(seq 9); do
+            steps+=('mon:device_del nic0' 'expect:removed' wait:2 \
+              'mon:device_add usb-net,netdev=n0,bus=usbnet.0,id=nic0' "expect: register 'cdc_ether'" wait:5 \
+              'cmd:ping 10.0.2.2' 'expect:4 of 4 answered')
+          done
+          DRIVE_FULL_LOG=1 "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lxusb/x86_64-unknown-uefi/release/derpos.efi" \
+            --work "$RUNNER_TEMP/lx-plug" --net --nic usb-net "${steps[@]}"
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
           efi="$GITHUB_WORKSPACE/kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi"

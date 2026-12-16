@@ -8,8 +8,10 @@
 
 DEFINE_PER_CPU_ALIGNED(struct softnet_data, softnet_data);
 
-// The registered devices. A device keeps its place (DerpOS knows it by that number), also after others are gone.
+// The registered devices. A device keeps its place (DerpOS knows it by that number), also after others are gone. A
+// free place is taken again, with another serial number: DerpOS never takes the new device for the old one.
 static struct net_device *devices[DK_NET_DEVICES];
+static unsigned int serials[DK_NET_DEVICES], registered;
 static int places; // places ever used
 static struct napi_struct *scheduled[32]; // of all devices
 
@@ -75,16 +77,30 @@ int register_netdev(struct net_device *dev)
 	default:
 		break;
 	}
-	if (places < DK_NET_DEVICES) {
-		snprintf(dev->name, sizeof(dev->name), "eth%d", places);
-		dev->ifindex = places + 1;
-		devices[places++] = dev;
+	int place = 0;
+
+	while (place < places && devices[place])
+		place++;
+	if (place < DK_NET_DEVICES) {
+		snprintf(dev->name, sizeof(dev->name), "eth%d", place);
+		dev->ifindex = place + 1;
+		devices[place] = dev;
+		serials[place] = ++registered;
+		if (place == places)
+			places++;
 	}
 	return 0;
 }
 
 void unregister_netdev(struct net_device *dev)
 {
+	// as Linux does: a device that is up is stopped first, so that its URBs, timers and work end
+	if (dev->flags & IFF_UP) {
+		clear_bit(__LINK_STATE_START, &dev->state);
+		if (dev->netdev_ops->ndo_stop)
+			dev->netdev_ops->ndo_stop(dev);
+		dev->flags &= ~IFF_UP;
+	}
 	free_netdev(dev);
 }
 
@@ -229,6 +245,11 @@ gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
 int lx_net_count(void)
 {
 	return places;
+}
+
+unsigned int lx_net_serial(int place)
+{
+	return at(place) ? serials[place] : 0;
 }
 
 int lx_net_open(int place, unsigned char *mac)

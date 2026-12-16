@@ -22,6 +22,9 @@ int usb_control_msg(struct usb_device *dev, unsigned int pipe, __u8 request, __u
 	unsigned char *buffer;
 	int result;
 
+	// its number may be another device's by now
+	if (dev->state == USB_STATE_NOTATTACHED)
+		return -ENODEV;
 	if (size > CONTROL)
 		return -ENOMEM;
 	buffer = dk_alloc(CONTROL, CONTROL);
@@ -79,7 +82,7 @@ static struct endpoint *endpoint_of(struct urb *urb)
 	struct lxdev *ld = lx_usb_find(urb->dev->devnum - 1);
 	unsigned int address = usb_pipeendpoint(urb->pipe) | (usb_pipein(urb->pipe) ? USB_DIR_IN : 0);
 
-	if (!ld)
+	if (!ld || ld->udev != urb->dev || urb->dev->state == USB_STATE_NOTATTACHED)
 		return NULL;
 	return &ld->endpoints[(address & 15) + (address & USB_DIR_IN ? 16 : 0)];
 }
@@ -235,6 +238,19 @@ static void run_endpoint(struct endpoint *ep)
 	u->started = true;
 	ep->busy = true;
 	ep->active = u;
+}
+
+// The device is gone: every URB still queued ends now. A completion that submits again is refused.
+void lx_usb_flush(struct lxdev *ld)
+{
+	for (int e = 0; e < ARRAY_SIZE(ld->endpoints); e++) {
+		struct endpoint *ep = &ld->endpoints[e];
+
+		ep->active = NULL;
+		while (!list_empty(&ep->urbs))
+			finish(ep, list_first_entry(&ep->urbs, struct lxurb, queue), -ESHUTDOWN);
+		ep->busy = ep->orphan = ep->zlp = false;
+	}
 }
 
 void lx_usb_run(void)

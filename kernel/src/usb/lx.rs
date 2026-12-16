@@ -18,11 +18,11 @@ fn locate(usb: &mut Usb, index: usize) -> Option<(&mut xhci::Controller, usize)>
 
 /// The descriptors of the devices that are left to the layer: (device, configuration).
 pub fn left() -> Vec<([u8; 18], Vec<u8>)> {
-    let mut usb = USB.lock();
+    let usb = USB.lock();
     let mut found = Vec::new();
-    for c in usb.controllers.iter_mut() {
+    for c in usb.controllers.iter() {
         for device in 0..PER_CONTROLLER {
-            if let Some((descriptor, config, _)) = c.lx_device(device) {
+            if let Some((descriptor, config, _)) = c.lx_peek(device) {
                 found.push((descriptor, config.to_vec()));
             }
         }
@@ -39,11 +39,16 @@ fn owned(usb: &mut Usb, index: usize) -> Option<(&mut xhci::Controller, usize)> 
 pub fn info(index: usize, descriptor: &mut [u8], config: &mut [u8]) -> Option<(usize, u32)> {
     let mut usb = USB.lock();
     let (c, device) = locate(&mut usb, index)?;
-    let (head, bytes, speed) = c.lx_device(device)?;
+    let (head, bytes, speed) = c.lx_claim(device)?;
     descriptor.get_mut(..18)?.copy_from_slice(&head);
     let n = bytes.len().min(config.len());
     config[..n].copy_from_slice(&bytes[..n]);
     Some((n, speed))
+}
+
+/// Is device `index` still the one `info` gave the layer?
+pub fn present(index: usize) -> bool {
+    owned(&mut USB.lock(), index).is_some()
 }
 
 pub fn control(index: usize, kind: u8, request: u8, value: u16, at: u16, data: &mut [u8]) -> i32 {

@@ -236,6 +236,10 @@ pub struct Controller {
     pub fresh: Vec<usize>,
     /// Devices that were removed since the class drivers last looked.
     pub removed: Vec<usize>,
+    /// A device of the Linux driver layer was removed. Kept apart from `removed`: its entry may be a new device's
+    /// before anybody looks.
+    #[cfg(feature = "linux-drivers")]
+    pub lx_lost: bool,
     next_look: u64,
     next_hub_look: u64,
     settle: [u64; 256],

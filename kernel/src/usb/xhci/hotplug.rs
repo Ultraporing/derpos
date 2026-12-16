@@ -103,6 +103,10 @@ impl Controller {
         let _ = self.command(0, DISABLE_SLOT << 10 | (slot as u32) << 24);
         self.dcbaa.write32(slot as usize * 8, 0);
         self.dcbaa.write32(slot as usize * 8 + 4, 0);
+        #[cfg(feature = "linux-drivers")]
+        {
+            self.lx_lost |= self.lx_had(device);
+        }
         let d = &mut self.devices[device];
         (d.slot, d.dead) = (0, true);
         if self.removed.len() < 64 {
