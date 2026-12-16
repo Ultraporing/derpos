@@ -4,6 +4,7 @@
 
 New drivers and UAS are tested in QEMU only unless said otherwise; tests on real hardware follow.
 
+- Fixed: a USB network adapter of a Linux driver could stop sending for good when one transfer to it did not end (seen after a re-plug on a CI runner, #209). Such a transfer is now reported, the controller is asked again after 1 s and after 5 s the transfer is given up. Why it does not end is not yet known.
 - Faster (#67): USB disks that offer UAS (USB Attached SCSI) are driven with up to 8 commands in flight, with bulk streams on SuperSpeed and without on high speed; others stay on Bulk-Only. In QEMU with hardware virtualization, 5 Gbit/s: 1 MiB sequential reads rose from 222 to 1150 MB/s, 4 KiB random reads from 13 to 26 MB/s (16 at once: 14 to 83 MB/s), writing a file from 13 to 23 MB/s; at 480 Mbit/s 1 MiB reads rose from 223 to 318 MB/s. Not yet tried on a real device.
 - Faster (#67): btrfs reads only the extents a positional read needs and remembers the file read last; before, every piece read the whole file, and files too big to read whole could not be read in pieces at all. A 2 MiB file read in 4 KiB pieces rose from 1 to 422 MB/s (zlib compressed: from under 1 to 47 MB/s) in QEMU (software emulation).
 - Fixed: what exFAT, ext4, XFS and NTFS remember about the file read last is forgotten after a write to the volume, also one through another mount of it (the read-only drive of `dos -a` could read another file's blocks).

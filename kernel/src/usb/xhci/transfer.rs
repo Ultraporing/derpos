@@ -82,6 +82,7 @@ impl Controller {
         let trb = ring.push(buffer, length | target << 22, NORMAL << 10 | ISP | IOC);
         (e.data_trb, e.last_trb, e.length, e.residual) = (trb, trb, length, 0);
         (e.busy, e.submitted) = (true, true);
+        (e.since, e.rung_again) = (cpu::ticks(), false);
         write32(self.doorbells + 4 * slot as usize, index as u32);
         Ok(())
     }
