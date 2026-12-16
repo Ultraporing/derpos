@@ -136,6 +136,11 @@ fn use_cards(slot: &mut Option<Net>, mut cards: Vec<Card>) {
 }
 
 impl Net {
+    /// Has the card in use, or one that waits, a link?
+    pub(super) fn any_link(&mut self) -> bool {
+        self.nic.link_up() || self.spares.iter_mut().any(|c| c.nic.link_up())
+    }
+
     /// Looks again which card to use, and asks for an address if the card changes or if the one in use got its
     /// link only after DHCP had given up. An open connection holds the card. True if a new address arrived.
     pub(super) fn reselect(&mut self) -> bool {
@@ -197,7 +202,7 @@ pub fn init_late() {
         let mut slot = NET.lock();
         if let Some(net) = slot.as_mut() {
             // the layer runs one device: with one found at boot there is nothing to add
-            if crate::lx::net::has_device() || net.nic.link_up() || net.spares.iter_mut().any(|c| c.nic.link_up()) {
+            if crate::lx::net::has_device() || net.any_link() {
                 return;
             }
         }

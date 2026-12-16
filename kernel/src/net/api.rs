@@ -7,12 +7,10 @@ pub fn present() -> bool {
     NET.lock().is_some()
 }
 
-/// Is there a network card with a link?
+/// Is there a network card with a link? Only looks: the Settings pages ask too, so no switching (and no DHCP) here;
+/// the request that follows does it.
 pub fn link_up() -> bool {
-    NET.lock().as_mut().is_some_and(|net| {
-        net.reselect();
-        net.nic.link_up()
-    })
+    NET.lock().as_mut().is_some_and(Net::any_link)
 }
 
 pub fn ip_text(ip: Ip) -> String {
