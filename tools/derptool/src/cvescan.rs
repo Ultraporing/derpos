@@ -29,6 +29,9 @@ const TOPICS: &[(&str, &[&str])] = &[
             "usb stack",
             "usb driver",
             "usb device",
+            "usbnet",
+            "rndis",
+            "drivers/net/usb",
         ],
     ),
     (
