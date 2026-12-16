@@ -66,6 +66,15 @@ pub fn range_scenario(mount: &str, wide: bool) -> (Vec<String>, Vec<(String, Str
         sc.trunc("b.bin", 100000);
         sc.poke("b.bin", 4096 * 10 - 3, "end-of-cluster");
     } else {
+        // holes of one cluster each between files that stay: what grows afterwards is fragmented
+        for i in 0..12 {
+            sc.write(&format!("h{i}.tmp"), "hole");
+        }
+        for i in (0..12).step_by(2) {
+            let name = format!("h{i}.tmp");
+            sc.steps.push(format!("rm {name}"));
+            sc.files.retain(|(n, _)| *n != name);
+        }
         sc.write("t.txt", "0123456789");
         sc.poke("t.txt", 3, "ABC");
         sc.trunc("t.txt", 4);
@@ -80,6 +89,8 @@ pub fn range_scenario(mount: &str, wide: bool) -> (Vec<String>, Vec<(String, Str
             sc.trunc("big.txt", n);
         }
         sc.poke("big.txt", 0, "again");
+        // a long gap of zeros: the run crosses several sectors of the table
+        sc.poke("big.txt", 200_000, "far");
         sc.write("e.txt", "x");
         sc.trunc("e.txt", 0);
         sc.poke("e.txt", 1030, "Q");
