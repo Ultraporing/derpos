@@ -36,7 +36,7 @@ DerpOS's own driver does:
 | `e1000e` | PCI Express and many Intel onboard chips | DHCP, ping, 100 downloads |
 | `igb` | Intel gigabit server and desktop cards | DHCP, ping, 100 downloads |
 | `igc` | Intel I225/I226 (2.5 Gbit/s) | **not at all**: it loads, no emulated card exists |
-| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): one PHY, link polled twice a second, the PHY negotiates by itself. No firmware files. |
+| `r8169` | Realtek RTL8111/8125 (the DeskMeet X600 has an RTL8125BG) | **not at all**: it builds and links, QEMU has no such card. The PHY library is a small own replacement (`emul/phy.c`): link polled twice a second, the PHY negotiates by itself. No firmware files. |
 | `pcnet32` | AMD PCnet (also QEMU's `pcnet`) | DHCP, ping (module built outside the image, loaded in a test kernel) |
 | `e100` | Intel 8255x fast ethernet | DHCP, ping (as above) |
 | `8139cp` | Realtek 8139C+ | DHCP, ping (as above) |

@@ -35,7 +35,7 @@ int __mdiobus_write(struct mii_bus *bus, int addr, u32 reg, u16 value)
 	return mdiobus_write(bus, addr, reg, value);
 }
 
-// one PHY per address the bus does not mask; an address nobody answers on reads as all ones (or zero)
+// one PHY per address the bus does not mask; an address nobody answers on reads as all ones
 int __devm_mdiobus_register(struct device *dev, struct mii_bus *bus, struct module *owner)
 {
 	struct phy_device *phy;
@@ -50,7 +50,7 @@ int __devm_mdiobus_register(struct device *dev, struct mii_bus *bus, struct modu
 		if (high < 0 || low < 0)
 			continue;
 		id = (u32)high << 16 | low;
-		if (!id || (id & 0x1fffffff) == 0x1fffffff)
+		if ((id & 0x1fffffff) == 0x1fffffff)
 			continue;
 		phy = kzalloc(sizeof(*phy), GFP_KERNEL);
 		if (!phy)
