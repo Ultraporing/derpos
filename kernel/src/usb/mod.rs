@@ -194,7 +194,7 @@ fn linux_changed() {
     }
 }
 
-/// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors.
+/// Parsers of what devices send: a tablet's report descriptor, hostile hub descriptors, UAS status units.
 pub fn selftest() -> bool {
     hid::selftest() && xhci::hub_selftest() && storage::selftest()
 }

@@ -129,6 +129,10 @@ impl Controller {
             return false;
         }
         let ids = (index as u32) << 16 | (self.devices[device].slot as u32) << 24;
+        // never added (a configuration that the controller refused): nothing can be queued there
+        if self.endpoint_state(device, index) == 0 {
+            return true;
+        }
         // the state can turn from running into halted while the command is on its way: look twice
         for _ in 0..2 {
             let ok = match self.endpoint_state(device, index) {

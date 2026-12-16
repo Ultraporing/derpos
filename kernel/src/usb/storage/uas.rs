@@ -52,6 +52,8 @@ pub struct Uas {
     tag: u16,
     /// Batches in a row that failed in the transport.
     failures: u8,
+    /// Still being tried out: a failure means Bulk-Only, not a reset.
+    probing: bool,
     io: Dma,
     buffers: Vec<Dma>,
 }
@@ -105,7 +107,21 @@ impl Uas {
         let (command, status, input, output) = (address(command), address(status), address(input), address(output));
         let io = Dma::aligned(STATUS_AT + DEPTH * STATUS_LEN, 16384)?;
         let buffers = (0..depth).map(|_| Dma::aligned(PIECE, PIECE)).collect::<Option<Vec<_>>>()?;
-        Some(Uas { interface, alt, command, status, input, output, streams, depth, tag: 1, failures: 0, io, buffers })
+        Some(Uas {
+            interface,
+            alt,
+            command,
+            status,
+            input,
+            output,
+            streams,
+            depth,
+            tag: 1,
+            failures: 0,
+            probing: true,
+            io,
+            buffers,
+        })
     }
 
     /// Configures the pipes and selects the setting. After a failure the pipes are stopped, nothing is in flight.
@@ -125,6 +141,11 @@ impl Uas {
         } else if self.alt != 0 {
             let _ = c.control(device, 0x01, 11, 0, self.interface.number as u16, &mut []);
         }
+    }
+
+    /// The device answered: from now on a failure is recovered from.
+    pub fn accept(&mut self) {
+        self.probing = false;
     }
 
     pub fn depth(&self) -> usize {
@@ -181,7 +202,12 @@ impl Uas {
                 println!("usb-storage: UAS transfer failed: {why}");
                 self.failures += 1;
                 // twice in a row: recovering again would only cost the next time-out
-                if self.failures >= 2 {
+                if self.probing {
+                    // new rings, so that nothing stays queued that points into the buffers; `shutdown` follows
+                    if !(self.quiesce(c, device) && self.start(c, device).is_ok()) {
+                        c.disable(device);
+                    }
+                } else if self.failures >= 2 {
                     println!("usb-storage: the device failed again, disabled");
                     c.disable(device);
                 } else {

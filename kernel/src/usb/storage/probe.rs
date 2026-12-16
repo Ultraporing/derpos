@@ -41,6 +41,9 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Dis
             Ok(()) => {
                 let mut s = make(c, Transport::Uas(uas))?;
                 if s.inquiry(c) {
+                    if let Transport::Uas(uas) = &mut s.transport {
+                        uas.accept();
+                    }
                     stick = Some(s);
                 } else if let Transport::Uas(uas) = s.transport {
                     uas.shutdown(c, device);
