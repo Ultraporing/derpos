@@ -19,17 +19,19 @@ include!(concat!(env!("OUT_DIR"), "/lx_builtin.rs"));
 const MAX_MANIFEST: usize = 256 * 1024;
 const MAX_ALIASES: usize = 2000;
 const MAX_MODULE: usize = 4 << 20;
-const MAX_MODULES: usize = 16;
+const MAX_MODULES: usize = 64;
 const EXPONENT: [u8; 3] = [1, 0, 1];
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| alloc::format!("{b:02x}")).collect()
 }
 
-/// A module file name: lower case letters, digits and `_`, then `.ko`; never a path.
+/// A module file name: lower case letters, digits, `_` and `-`, then `.ko`; never a path.
 fn valid_name(name: &str) -> bool {
     name.strip_suffix(".ko").is_some_and(|n| {
-        !n.is_empty() && n.len() <= 32 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        !n.is_empty()
+            && n.len() <= 32
+            && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
     })
 }
 
@@ -202,5 +204,6 @@ pub fn selftest() -> bool {
         && !glob(b"a?c", b"abcd")
         && glob(b"*", b"")
         && valid_name("e1000e.ko")
+        && valid_name("via-rhine.ko")
         && !valid_name("../e1000e.ko")
 }

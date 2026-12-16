@@ -110,6 +110,7 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 
 		for (id = driver->id_table; id->vendor || id->subvendor || id->class_mask; id++) {
 			struct lx_pci *own;
+			int error;
 
 			if (!matches(id, &found))
 				continue;
@@ -120,8 +121,11 @@ int __pci_register_driver(struct pci_driver *driver, struct module *owner, const
 			own->dev.dev.driver = &driver->driver;
 			driver->driver.name = name;
 			// a device the driver does not take is not an error of the registration
-			if (driver->probe(&own->dev, id))
+			error = driver->probe(&own->dev, id);
+			if (error) {
+				pr_warn("%s: probe of %s failed with error %d\n", name, own->name, error);
 				dk_free(own);
+			}
 			break;
 		}
 	}

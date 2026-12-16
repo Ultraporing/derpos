@@ -20,7 +20,17 @@ supports a card, DerpOS should too, so that there is always a network.
 | Realtek RTL8111/8168 and RTL8125 (2.5 Gbit/s, `r8169`) | Linux `r8169` | untested on a real PC |
 | virtio-net (QEMU, many clouds) | own | works |
 | USB Ethernet adapters of the CDC ECM class | own | works |
-| All other Linux network drivers of the PC kind (Broadcom `tg3`, `bnx2x`, Atheros `alx`, `atlantic`, Realtek `8139too`/`8139cp`, AMD `pcnet32`, VMware `vmxnet3`, Intel `ixgbe`/`i40e`/`ice`, Mellanox `mlx4`/`mlx5`, ... about 370 modules, the same set that Debian's installer carries) | Linux, being added | in progress ([#39](https://github.com/Ultraporing/derpos/issues/39)) |
+| Intel 8255x fast ethernet (PRO/100) | Linux `e100` | works |
+| AMD PCnet | Linux `pcnet32` | works |
+| NE2000 compatible PCI cards | Linux `ne2k-pci` | works |
+| DEC 21x4x ("Tulip") and compatibles | Linux `tulip` | works |
+| VMware vmxnet3 (VMware virtual machines) | Linux `vmxnet3` | works |
+| Broadcom gigabit (BCM57xx) | Linux `tg3` | untested on a real PC |
+| Atheros and Killer (`alx`, `atl1c`, `atl1e`, `atl1`, `atl2`) | Linux | untested on a real PC |
+| Aquantia / Marvell AQtion 2.5 to 10 Gbit/s | Linux `atlantic` | untested on a real PC |
+| Marvell Yukon | Linux `sky2`, `skge` | untested on a real PC |
+| NVIDIA nForce, VIA, JMicron, SiS onboard | Linux `forcedeth`, `via-rhine`, `via-velocity`, `jme`, `sis900` | untested on a real PC |
+| All other Linux network drivers of the PC kind (Broadcom `bnx2x`, USB adapters with vendor protocols, Intel `ixgbe`/`i40e`/`ice`, Mellanox `mlx4`/`mlx5`, ... about 370 modules, the same set that Debian's installer carries) | Linux, being added | in progress ([#39](https://github.com/Ultraporing/derpos/issues/39)) |
 
 ## Wireless (WLAN)
 

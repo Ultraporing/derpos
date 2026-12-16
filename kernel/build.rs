@@ -6,7 +6,32 @@
 
 use std::path::PathBuf;
 
-const DRIVERS: [&str; 5] = ["e1000", "e1000e", "igb", "igc", "r8169"];
+const DRIVERS: &[&str] = &[
+    "e1000",
+    "e1000e",
+    "igb",
+    "igc",
+    "r8169",
+    "e100",
+    "ne2k-pci",
+    "pcnet32",
+    "atlantic",
+    "atl1",
+    "atl2",
+    "atl1e",
+    "atl1c",
+    "alx",
+    "tg3",
+    "tulip",
+    "skge",
+    "sky2",
+    "jme",
+    "forcedeth",
+    "sis900",
+    "via-rhine",
+    "via-velocity",
+    "vmxnet3",
+];
 
 /// A DLL of DerpOS's own (`source` is a crate without dependencies), which the loader serves to Windows programs.
 fn user_dll(source: &str, name: &str, entry: &str) {
@@ -62,9 +87,9 @@ fn main() {
         let copied = std::fs::copy(&module, out.join(name));
         assert!(copied.is_ok(), "{} is missing: run `derptool lxbuild` (or lx/build.sh)", module.display());
     }
-    let mut list = String::from("pub static BUILTIN: &[&[u8]] = &[\n");
+    let mut list = String::from("pub static BUILTIN: &[(&str, &[u8])] = &[\n");
     for name in builtin.split(',').filter(|n| !n.is_empty()) {
-        list += &format!("    include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.ko\")),\n");
+        list += &format!("    (\"{name}.ko\", include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.ko\"))),\n");
     }
     list += "];\n";
     let key = std::env::var("DERP_DRIVER_KEY").unwrap_or_else(|_| String::from("lx/driver-key.bin"));

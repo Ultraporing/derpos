@@ -42,7 +42,7 @@ fn build(script: &str, extra: &str, folder: &str) -> Result<(), String> {
     };
     let lx = root.join("kernel").join("lx");
     tar(&["-cf".as_ref(), xfer.as_ref(), "-C".as_ref(), lx.as_ref(), ".".as_ref()])?;
-    let resize = fs::OpenOptions::new().write(true).open(&xfer).and_then(|f| f.set_len(64 << 20));
+    let resize = fs::OpenOptions::new().write(true).open(&xfer).and_then(|f| f.set_len(128 << 20));
     resize.map_err(|e| e.to_string())?;
     // the transfer disk gets the modules only if the build succeeded
     let commands = format!(

@@ -161,7 +161,7 @@ void warn_bogus_irq_restore(void)
 // ---- devices and PCI
 void __iomem *pcim_iomap(struct pci_dev *dev, int bar, unsigned long max)
 {
-	return pci_ioremap_bar(dev, bar);
+	return pci_iomap(dev, bar, max); // also port BARs (tulip)
 }
 
 struct pci_dev *pci_get_device(unsigned int vendor, unsigned int device, struct pci_dev *from)

@@ -49,7 +49,10 @@ jobs:
           "$DT" drivers keygen "$RUNNER_TEMP/dkey"
           DERP_LX_MODULES="$RUNNER_TEMP/lxmodules" DERP_LX_BUILTIN=e1000 DERP_DRIVER_KEY="$RUNNER_TEMP/dkey/driver-key.bin" \
             cargo build --release --features linux-drivers --target-dir target/lxdisk
-          "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxmodules" "$GITHUB_WORKSPACE/stage-drivers" 1
+          # a few of the drivers are enough for the signed set (and the test stick holds 14 files)
+          mkdir "$RUNNER_TEMP/lxsigned"
+          for m in e1000 e1000e igb igc r8169; do cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"; done
+          "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxsigned" "$GITHUB_WORKSPACE/stage-drivers" 1
       - name: The test program also runs on Linux
         working-directory: user
         run: |
@@ -132,6 +135,11 @@ jobs:
           "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
             'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered' \
             'cmd:irq' 'expect:linux driver: '
+          done
+          # the other cards QEMU has a model of; without MSI (tulip also goes through I/O ports)
+          for nic in tulip i82559er ne2k_pci pcnet vmxnet3; do
+          "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi" --work "$RUNNER_TEMP/lx-$nic" --net --nic "$nic" \
+            'cmd:net' 'expect:Linux driver' 'expect:(DHCP)' 'cmd:ping 10.0.2.2' 'expect:4 of 4 answered'
           done
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |

@@ -16,11 +16,36 @@ modules() {
     fi
     return $status
 }
-for dir in e1000 e1000e igc igb; do
-    modules "drivers/net/ethernet/intel/$dir" || exit 1
+# The drivers DerpOS ships (DRIVERS in kernel/build.rs names the same ones), each as folder/module below
+# drivers/net. A new one also needs its line in `config`.
+drivers="ethernet/intel/e1000/e1000 ethernet/intel/e1000e/e1000e ethernet/intel/igc/igc ethernet/intel/igb/igb
+ethernet/intel/e100 ethernet/realtek/r8169 ethernet/8390/ne2k-pci ethernet/amd/pcnet32
+ethernet/aquantia/atlantic/atlantic ethernet/atheros/atlx/atl1 ethernet/atheros/atlx/atl2
+ethernet/atheros/atl1e/atl1e ethernet/atheros/atl1c/atl1c ethernet/atheros/alx/alx ethernet/broadcom/tg3
+ethernet/dec/tulip/tulip ethernet/marvell/skge ethernet/marvell/sky2 ethernet/jme ethernet/nvidia/forcedeth
+ethernet/sis/sis900 ethernet/via/via-rhine ethernet/via/via-velocity vmxnet3/vmxnet3"
+for driver in $drivers; do
+    dirname "drivers/net/$driver"
+done | sort -u >"$work/driver-dirs"
+while read -r dir; do
+    modules "$dir" || exit 1
+done <"$work/driver-dirs"
+cp "$work/emul/emul.ko" "$work/probe/probe.ko" "$out/"
+for driver in $drivers; do
+    cp "drivers/net/$driver.ko" "$out/" || exit 1
 done
-modules drivers/net/ethernet/realtek || exit 1
-cp "$work/emul/emul.ko" "$work/probe/probe.ko" drivers/net/ethernet/intel/e1000/e1000.ko drivers/net/ethernet/intel/e1000e/e1000e.ko drivers/net/ethernet/intel/igc/igc.ko drivers/net/ethernet/intel/igb/igb.ko drivers/net/ethernet/realtek/r8169.ko "$out/"
+# The kernel loads a module against the emulation layer only (which itself asks DerpOS for `dk_*`): a name it lacks
+# would be found out at the start on someone's machine, so it stops the build here.
+llvm-nm --defined-only --extern-only "$out/emul.ko" | awk '{print $3}' | sort -u >"$work/emul.symbols"
+open=0
+for module in "$out"/*.ko; do
+    case $module in
+        */emul.ko) lacks=$(llvm-nm -u "$module" | awk '$2 !~ /^dk_/ {print $2}') ;;
+        *) lacks=$(llvm-nm -u "$module" | awk '{print $2}' | sort -u | comm -23 - "$work/emul.symbols") ;;
+    esac
+    [ -z "$lacks" ] || { echo "$(basename "$module") lacks:" $lacks; open=1; }
+done
+[ "$open" -eq 0 ] || exit 1
 for module in "$out"/*.ko; do
     llvm-strip --strip-debug "$module"
     llvm-nm -u "$module" | awk '{print $2}' >"${module%.ko}.undefined"
