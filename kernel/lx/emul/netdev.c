@@ -278,13 +278,38 @@ int lx_net_carrier(int place)
 	return device && netif_carrier_ok(device);
 }
 
+// A full queue or a lost link for a moment is normal. One that stays says why DerpOS cannot send, once (#209).
+static void say_refused(const struct net_device *device, int place)
+{
+	static unsigned long since[DK_NET_DEVICES]; // the first send refused in a row, 0: none
+	static unsigned int last[DK_NET_DEVICES];   // the serial number this is about
+	static bool said[DK_NET_DEVICES];
+	bool link = netif_carrier_ok(device), stopped = netif_queue_stopped(device);
+
+	if ((link && !stopped) || last[place] != serials[place]) {
+		last[place] = serials[place];
+		since[place] = 0;
+		said[place] = false;
+	}
+	if (link && !stopped)
+		return;
+	if (!since[place]) {
+		since[place] = jiffies;
+	} else if (!said[place] && time_after(jiffies, since[place] + HZ / 2)) {
+		said[place] = true;
+		pr_warn("%s: not sending: %s\n", device->name, link ? "transmit queue stopped" : "no link");
+	}
+}
+
 int lx_net_xmit(int place, const void *frame, unsigned long length)
 {
 	struct net_device *device = at(place);
 	struct sk_buff *skb;
 
-	if (!device || length < ETH_HLEN || length > ETH_FRAME_LEN || !netif_carrier_ok(device) ||
-	    netif_queue_stopped(device))
+	if (!device || length < ETH_HLEN || length > ETH_FRAME_LEN)
+		return 0;
+	say_refused(device, place);
+	if (!netif_carrier_ok(device) || netif_queue_stopped(device))
 		return 0;
 	skb = __alloc_skb(max_t(unsigned long, length, ETH_ZLEN), GFP_ATOMIC, 0, NUMA_NO_NODE);
 	if (!skb)
