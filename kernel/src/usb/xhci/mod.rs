@@ -15,6 +15,8 @@ mod hub;
 mod lx;
 mod start;
 mod streams;
+#[cfg(feature = "linux-drivers")]
+mod stuck;
 mod transfer;
 
 pub use descriptors::{interfaces, interfaces_with_alt};
@@ -162,6 +164,9 @@ struct Endpoint {
     busy: bool,
     submitted: bool,
     code: u8,
+    /// The tick the transfer was queued, and whether its doorbell was rung a second time (`stuck.rs`).
+    since: u64,
+    rung_again: bool,
     /// A bulk endpoint with streams has no ring of its own but one per stream.
     streams: Option<streams::Streams>,
 }
