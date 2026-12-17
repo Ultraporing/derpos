@@ -87,8 +87,10 @@ pub fn poll(index: usize, endpoint: u8) -> i32 {
     let Some(mut usb) = USB.try_lock() else { return -EINPROGRESS };
     let Some((c, device)) = owned(&mut usb, index) else { return -ENODEV };
     match c.result(device, endpoint) {
-        Ok(None) if c.abandon_stuck_out(device, endpoint) => -EIO,
-        Ok(None) => -EINPROGRESS,
+        Ok(None) => {
+            c.ring_again_if_stuck(device, endpoint);
+            -EINPROGRESS
+        }
         Ok(Some(n)) => n as i32,
         Err(xhci::Error::Stalled) => -EPIPE,
         Err(_) => -EIO,

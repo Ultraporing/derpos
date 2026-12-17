@@ -172,9 +172,9 @@ jobs:
           DRIVE_FULL_LOG=1 "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lxusb/x86_64-unknown-uefi/release/derpos.efi" \
             --work "$RUNNER_TEMP/lx-plug" --net --nic usb-net "${steps[@]}" 2>&1 | tee "$RUNNER_TEMP/lx-plug.log"
           status=${PIPESTATUS[0]}
-          # a transfer of the USB adapter that was given up (#209) fails the step although the adapter recovers from it
-          grep -E 'has not sent|not sending for' "$RUNNER_TEMP/lx-plug.log" | sed 's/^/::warning::#209 /' || true
-          if grep -E 'given up' "$RUNNER_TEMP/lx-plug.log" | sed 's/^/::error::#209 /' | grep .; then status=1; fi
+          # a transfer that stuck (#209) and went on after the doorbell was rung again leaves a warning; an adapter that
+          # stays dead fails the pings
+          grep -E 'has not sent|not sending:' "$RUNNER_TEMP/lx-plug.log" | sed 's/^/::warning::#209 /' || true
           exit $status
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |

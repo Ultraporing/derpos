@@ -281,18 +281,23 @@ int lx_net_carrier(int place)
 // A full queue or a lost link for a moment is normal. One that stays says why DerpOS cannot send, once (#209).
 static void say_refused(const struct net_device *device, int place)
 {
-	static unsigned long since[DK_NET_DEVICES];
-	static unsigned int last[DK_NET_DEVICES]; // the serial number this is about
+	static unsigned long since[DK_NET_DEVICES]; // the first send refused in a row, 0: none
+	static unsigned int last[DK_NET_DEVICES];   // the serial number this is about
 	static bool said[DK_NET_DEVICES];
 	bool link = netif_carrier_ok(device), stopped = netif_queue_stopped(device);
 
 	if ((link && !stopped) || last[place] != serials[place]) {
 		last[place] = serials[place];
-		since[place] = jiffies;
+		since[place] = 0;
 		said[place] = false;
-	} else if (!said[place] && time_after(jiffies, since[place] + 2 * HZ)) {
+	}
+	if (link && !stopped)
+		return;
+	if (!since[place]) {
+		since[place] = jiffies;
+	} else if (!said[place] && time_after(jiffies, since[place] + HZ / 2)) {
 		said[place] = true;
-		pr_warn("%s: not sending for 2 s: %s\n", device->name, link ? "transmit queue stopped" : "no link");
+		pr_warn("%s: not sending: %s\n", device->name, link ? "transmit queue stopped" : "no link");
 	}
 }
 
