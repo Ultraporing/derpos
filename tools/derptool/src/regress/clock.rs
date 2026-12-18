@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The test scripts (name on the stick, text); `scripts/hello.ds` and friends are added from the repository.
+/// The test scripts (name on the stick, text); `examples/hello.ds` and friends are added from the repository.
 pub const SCRIPTS: &[(&str, &str)] = &[
     (
         "T.DS",
@@ -20,7 +20,7 @@ pub const SCRIPTS: &[(&str, &str)] = &[
     ("M.DS", "set A=$1\necho in-source $1\n"),
 ];
 
-/// A small stick (scripts.img) with the test scripts and the examples of the repository's scripts folder.
+/// A small stick (scripts.img) with the test scripts and the examples of the repository's examples folder.
 pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
     let mut args: Vec<String> = vec![s_(&work.join("scripts.img"))];
     for (name, text) in SCRIPTS {
@@ -29,7 +29,7 @@ pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
         args.push(format!("{name}={}", path.display()));
     }
     for example in ["hello", "count", "sysinfo", "checks", "math"] {
-        let path = root.join("scripts").join(format!("{example}.ds"));
+        let path = root.join("examples").join(format!("{example}.ds"));
         args.push(format!("{}.DS={}", example.to_ascii_uppercase(), path.display()));
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| fatal("cannot find derptool itself"));

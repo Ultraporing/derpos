@@ -53,6 +53,24 @@ People have to maintain and read this code, so it follows ordinary clean-code ru
 - **Tests with the code:** a new driver or algorithm comes with a self test or a regress check, and a hardware-accelerated
   version with a check against its software twin (see `docs/performance-research.md`).
 
+# Where files go
+
+The root stays small: a new top-level entry needs a reason, a line here and in `tools/derptool/src/layout.rs`
+(`derptool layout` runs in CI and in the pre-commit hook and fails otherwise).
+
+| Folder | What belongs there |
+| --- | --- |
+| `kernel/` | the kernel, its build script, the Linux driver layer (`lx/`) and the stick files |
+| `userland/linux/` | Linux test programs (`demo`, `std`) |
+| `userland/libc32/` | the 32-bit C library test program |
+| `userland/windows/` | Windows test programs and DerpOS's own DLLs |
+| `userland/doom/` | the Doom port |
+| `examples/` | example DerpScript files |
+| `tools/` | host tools: `derptool`, `run/` (the `run*.bat` start scripts), fixtures |
+| `docs/` | documentation and screenshots |
+| `fuzz/` | fuzz targets |
+| `.scratch/`, `build-rs/` | not in git: temporary files and build output; clean `.scratch/` after tests |
+
 # Test tools (derptool)
 
 All host tooling is one Rust program, `tools/derptool` (std only). Build it once with

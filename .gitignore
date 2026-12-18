@@ -41,7 +41,7 @@ build/
 build*/
 __pycache__/
 kernel/target/
-user/target/
+userland/linux/demo/target/
 
 # Claude Code: only the shared skills are tracked
 .claude/*
@@ -53,13 +53,13 @@ user/target/
 *.pfx
 *.p12
 *.p8
-user-std/target/
-user-win/target/
-user-winstd/target/
-user-windll/target/
+userland/linux/std/target/
+userland/windows/win/target/
+userland/windows/winstd/target/
+userland/windows/windll/target/
 .regress/
 .scratch/
 tools/derptool/target/
-user-doom/target/
+userland/doom/target/
 *.wad
 *.WAD

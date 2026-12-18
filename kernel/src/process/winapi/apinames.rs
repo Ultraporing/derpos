@@ -44,7 +44,7 @@ pub(super) const SYSTEM_DLLS: &[&str] = &[
 pub(super) const NATIVE_NAMES: [&str; 8] =
     ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr"];
 
-/// Functions that run in the program, from `derpbase.dll` (user-winbase).
+/// Functions that run in the program, from `derpbase.dll` (userland/windows/winbase).
 pub(super) const USER_NAMES: &[&str] = &[
     "InitOnceInitialize",
     "InitOnceBeginInitialize",

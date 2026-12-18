@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start
+  scripts are `tools\run\run*.bat` (no longer in the root or in `kernel/`). `derptool layout` keeps the root small.
+
 ## 0.20.1
 
 Known problem: a USB network adapter run by a Linux driver can stop sending after it was pulled out and plugged in

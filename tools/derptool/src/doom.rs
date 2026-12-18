@@ -1,4 +1,4 @@
-//! `derptool doom [out.exe]`: builds the Doom port in `user-doom` as a Windows program with clang, without any
+//! `derptool doom [out.exe]`: builds the Doom port in `userland/doom` as a Windows program with clang, without any
 //! Microsoft headers or libraries. Clang is taken from `LLVM_BIN` or the PATH.
 
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ fn sources(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 pub fn build(root: &Path, out: &Path) -> Result<(), String> {
-    let doom = root.join("user-doom");
+    let doom = root.join("userland/doom");
     let work = doom.join("target");
     fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let mut objects = Vec::new();

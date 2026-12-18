@@ -13,13 +13,13 @@ use std::process::Command;
 /// Code directories, relative to the repository root.
 const ROOTS: [&str; 9] = [
     "kernel/src",
-    "user/src",
-    "user-std/src",
-    "user-win/src",
-    "user-winstd/src",
-    "user-shlwapi/src",
-    "user-winbase/src",
-    "user-windll/src",
+    "userland/linux/demo/src",
+    "userland/linux/std/src",
+    "userland/windows/win/src",
+    "userland/windows/winstd/src",
+    "userland/windows/shlwapi/src",
+    "userland/windows/winbase/src",
+    "userland/windows/windll/src",
     "tools/derptool/src",
 ];
 
@@ -27,7 +27,7 @@ const ROOTS: [&str; 9] = [
 const BATCH: usize = 40;
 
 /// The checkout the command is run in (git worktrees have their own), else the one this binary was built from.
-fn repo_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
     let top = Command::new("git").args(["rev-parse", "--show-toplevel"]).output();
     if let Some(dir) = top.ok().filter(|o| o.status.success()) {
         let dir = String::from_utf8_lossy(&dir.stdout).trim().to_string();
@@ -99,8 +99,8 @@ fn install_hook(root: &Path) -> i32 {
     let rustfmt =
         std::env::var("RUSTFMT").map_or(String::new(), |r| format!("export RUSTFMT=\"{}\"\n", r.replace('\\', "/")));
     let script = format!(
-        "#!/bin/sh\n# written by `derptool fmt --install-hook`: formats the staged Rust files on every commit\n{1}\
-         [ -x \"{0}.exe\" ] || [ -x \"{0}\" ] || exit 0\nexec \"{0}\" fmt --staged\n",
+        "#!/bin/sh\n# written by `derptool fmt --install-hook`: checks the layout and formats the staged Rust files on every commit\n{1}\
+         [ -x \"{0}.exe\" ] || [ -x \"{0}\" ] || exit 0\n\"{0}\" layout || exit 1\nexec \"{0}\" fmt --staged\n",
         exe.display().to_string().replace('\\', "/"),
         rustfmt
     );

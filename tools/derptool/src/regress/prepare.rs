@@ -30,14 +30,14 @@ fn tone_wav() -> Vec<u8> {
 fn build_guests(root: &Path, tmp: &Path, nopie_dir: &Path) {
     let flags = "-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie";
     std::thread::scope(|s| {
-        s.spawn(|| cargo_build(root, tmp, "user-std", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/linux/std", &[]));
         s.spawn(|| {
             let env = [("CARGO_TARGET_DIR", s_(nopie_dir)), ("RUSTFLAGS", flags.to_string())];
-            cargo_build(root, tmp, "user-std", &env)
+            cargo_build(root, tmp, "userland/linux/std", &env)
         });
-        s.spawn(|| cargo_build(root, tmp, "user-win", &[]));
-        s.spawn(|| cargo_build(root, tmp, "user-winstd", &[]));
-        s.spawn(|| cargo_build(root, tmp, "user-windll", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/windows/win", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/windows/winstd", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/windows/windll", &[]));
     });
 }
 
@@ -48,12 +48,12 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let linux = |dir: &Path| dir.join("x86_64-unknown-linux-musl").join("release").join("hello-std");
     let windows =
         |dir: &str, exe: &str| root.join(dir).join("target").join("x86_64-pc-windows-msvc").join("release").join(exe);
-    let demo = root.join("user").join("target").join("x86_64-unknown-none").join("release").join("demo");
-    let musl = linux(&root.join("user-std").join("target"));
+    let demo = root.join("userland/linux/demo/target").join("x86_64-unknown-none").join("release").join("demo");
+    let musl = linux(&root.join("userland/linux/std").join("target"));
     let nopie = linux(&nopie_dir);
-    let winexe = windows("user-win", "hello-win.exe");
-    let winstd = root.join("user-winstd").join("target").join("release").join("hello-winstd.exe");
-    let testdll = windows("user-windll", "testdll.dll");
+    let winexe = windows("userland/windows/win", "hello-win.exe");
+    let winstd = root.join("userland/windows/winstd").join("target").join("release").join("hello-winstd.exe");
+    let testdll = windows("userland/windows/windll", "testdll.dll");
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));

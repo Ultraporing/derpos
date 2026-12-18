@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// One boot with a stick that holds the test scripts and the examples of the repository's scripts folder.
+/// One boot with a stick that holds the test scripts and the examples of the repository's examples folder.
 pub fn g_time_script(r: &mut R) {
     let mut p = Plan::default();
     let clock = p.add(clock_steps());

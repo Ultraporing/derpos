@@ -34,6 +34,8 @@ jobs:
         run: |
           rustup component add rustfmt
           "$DT" fmt --check
+      - name: Check that no new top-level entry appeared
+        run: '"$DT" layout'
       - name: Build the Linux driver modules with Linux's own build system
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm flex bison bc libelf-dev libssl-dev
@@ -57,7 +59,7 @@ jobs:
           for m in e1000 e1000e igb igc r8169; do cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"; done
           "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxsigned" "$GITHUB_WORKSPACE/stage-drivers" 1
       - name: The test program also runs on Linux
-        working-directory: user
+        working-directory: userland/linux/demo
         run: |
           rustup target add x86_64-unknown-none
           cargo build --release
@@ -72,7 +74,7 @@ jobs:
           $demo libc | grep "libc OK"
           printf 'typed\n' | $demo echo | grep "got: typed"
       - name: A program with Rust's standard library and musl runs on Linux
-        working-directory: user-std
+        working-directory: userland/linux/std
         run: |
           rustup target add x86_64-unknown-linux-musl
           cargo build --release
@@ -80,7 +82,7 @@ jobs:
           ./target/x86_64-unknown-linux-musl/release/hello-std ls . | grep "Cargo.toml"
           ./target/x86_64-unknown-linux-musl/release/hello-std size Cargo.toml | grep "bytes"
       - name: Build the Windows test program for the boot test
-        working-directory: user-win
+        working-directory: userland/windows/win
         run: |
           rustup target add x86_64-pc-windows-msvc
           cargo build --release
@@ -91,8 +93,8 @@ jobs:
             kernel/target/readonly/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/lxusb/x86_64-unknown-uefi/release/derpos.efi \
-            user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std \
-            user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi stage/
+            userland/linux/demo/target/x86_64-unknown-none/release/demo userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std \
+            userland/windows/win/target/x86_64-pc-windows-msvc/release/hello-win.exe kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi stage/
           cp -r stage-drivers stage/
           find stage -type f
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -120,7 +122,7 @@ jobs:
           name: build
           path: ${{ github.workspace }}
       - name: Make the downloaded programs executable (artifacts lose the mode)
-        run: chmod +x "$DT" user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std
+        run: chmod +x "$DT" userland/linux/demo/target/x86_64-unknown-none/release/demo userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std
       - name: Let QEMU use KVM (hardware acceleration on the runner; derptool uses it when /dev/kvm is writable)
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -228,7 +230,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
           "$DT" serve "$RUNNER_TEMP/www" 8099 > /dev/null 2>&1 &
-          "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe
+          "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=userland/linux/demo/target/x86_64-unknown-none/release/demo MUSL.ELF=userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=userland/windows/win/target/x86_64-pc-windows-msvc/release/hello-win.exe
           "$DT" drive --work "$RUNNER_TEMP/boot-test" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:94 of 94 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
@@ -757,14 +759,14 @@ jobs:
       - name: Build the test programs
         shell: pwsh
         run: |
-          cd user-win; cargo build --release; cd ..
-          cd user-winstd; cargo build --release; cd ..
-          cd user-windll; cargo build --release; cd ..
+          cd userland/windows/win; cargo build --release; cd ../../..
+          cd userland/windows/winstd; cargo build --release; cd ../../..
+          cd userland/windows/windll; cargo build --release; cd ../../..
           mkdir out
-          copy user-win\target\x86_64-pc-windows-msvc\release\hello-win.exe out\WIN.EXE
-          copy user-winstd\target\release\hello-winstd.exe out\WINSTD.EXE
-          copy user-windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\TESTDLL.DLL
-          copy user-windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\OTHER.DLL
+          copy userland\windows\win\target\x86_64-pc-windows-msvc\release\hello-win.exe out\WIN.EXE
+          copy userland\windows\winstd\target\release\hello-winstd.exe out\WINSTD.EXE
+          copy userland\windows\windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\TESTDLL.DLL
+          copy userland\windows\windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\OTHER.DLL
       - name: Windows runs them (the reference)
         shell: pwsh
         run: |

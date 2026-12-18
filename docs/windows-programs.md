@@ -47,5 +47,5 @@ what would keep them from running (missing functions, DLLs, 32-bit). The report 
 
 ## How it is tested
 
-Each feature has a mode in the test program `user-winstd` (`hello-winstd <mode>`). Its output on real Windows is stored
+Each feature has a mode in the test program `userland/windows/winstd` (`hello-winstd <mode>`). Its output on real Windows is stored
 in `tools/derptool/src/regress/windows/`, and `derptool regress` compares the output under DerpOS with it.

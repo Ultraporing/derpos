@@ -3,10 +3,10 @@ rem Starts DerpOS in QEMU straight into Doom, click into the window to give it t
 rem The mouse is relative: Ctrl+Alt+G gives it back to Windows. In DerpOS, Windows key or Alt+Tab free it.
 rem Needs your own game data: "run-doom.bat C:\path\DOOM.WAD", or the variable DOOM_WAD, or .scratch\doom\DOOM2.WAD or DOOM.WAD.
 rem The name decides the game: DOOM.WAD is taken as Ultimate Doom and copied as DOOMU.WAD, others keep theirs.
-rem DOOM.EXE is built when it is missing or LLVM_BIN is set (see user-doom\README.md).
+rem DOOM.EXE is built when it is missing or LLVM_BIN is set (see userland\doom\README.md).
 setlocal
 set "WAD=%~f1"
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 if not defined QEMU_DIR set "QEMU_DIR=F:\qemu"
 if "%~1"=="" set "WAD=%DOOM_WAD%"
 if not defined WAD if exist .scratch\doom\DOOM2.WAD set "WAD=%CD%\.scratch\doom\DOOM2.WAD"
@@ -16,11 +16,11 @@ for %%f in ("%WAD%") do set "NAME=%%~nxf"
 if /i "%NAME%"=="DOOM.WAD" set "NAME=DOOMU.WAD"
 if not defined FULL set "FAST=1"
 call kernel\build.bat || exit /b 1
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cargo build --release --manifest-path tools\derptool\Cargo.toml || exit /b 1
 set "TOOL=tools\derptool\target\release\derptool.exe"
-set "EXE=user-doom\target\DOOM.EXE"
+set "EXE=userland\doom\target\DOOM.EXE"
 set "BUILD="
 if defined LLVM_BIN set "BUILD=1"
 if not exist "%EXE%" set "BUILD=1"

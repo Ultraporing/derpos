@@ -65,16 +65,16 @@ More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 An earlier C version of the kernel is kept under the tag `c-reference`.
 
 ## Build and run
-    kernel\run.bat
+    tools\run\run.bat
 
 To attach a test disk (FAT32 and an empty Linux partition):
 
     tools/derptool/target/release/derptool mkdisk disk.img
-    kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
+    tools\run\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
 Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk).
 
-To see the real disks of the PC (partitions and installed systems), start `kernel\run-hardware.bat` with "Run as
+To see the real disks of the PC (partitions and installed systems), start `tools\run\run-hardware.bat` with "Run as
 administrator"; `run-hardware.bat 0 2` attaches only those disks. Nothing is written to them: QEMU keeps writes in a
 temporary file (`snapshot=on`).
 
@@ -109,7 +109,7 @@ temporary file (`snapshot=on`).
   In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
-  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
+  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`userland/linux/std/`) runs, lists directories and asks for file sizes
 - ISO 9660 with Joliet long names (read only): CD and DVD images
 - FAT12 and FAT16 (read only, short names): floppy images and old DOS disks, also without a partition table
 - FAT32 and exFAT: files get the time of the battery clock (UTC)
@@ -236,7 +236,7 @@ temporary file (`snapshot=on`).
 ## Doom
 
 id Software's released Doom runs on DerpOS as a program you build yourself; bring your own game data. See
-[user-doom/README.md](user-doom/README.md).
+[userland/doom/README.md](userland/doom/README.md).
 
 **Trying it on a real PC:** build with `cargo build --release --features readonly` (in `kernel`). That build does not set the hardware clock and writes to no disk, except into a `log.bin` (256 KiB, made beforehand) on the FAT32 stick it starts from, next to `kernel/stick/autorun.txt`.
 

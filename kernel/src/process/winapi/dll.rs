@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// `user-shlwapi`, built by build.rs.
+/// `userland/windows/shlwapi`, built by build.rs.
 static SHLWAPI: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shlwapi.dll"));
-/// `user-winbase`: the functions of `USER_NAMES`.
+/// `userland/windows/winbase`: the functions of `USER_NAMES`.
 static DERPBASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/derpbase.dll"));
 use pecheck::DLL_ROOM;
 
