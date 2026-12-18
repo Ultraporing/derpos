@@ -5,12 +5,12 @@ Windows program that runs on DerpOS. `port/` is the part written for DerpOS: win
 Windows functions; `include/` are the C headers it needs. No Microsoft headers or libraries are used.
 
     set LLVM_BIN=<clang's bin folder>      (or have clang, llvm-dlltool and lld-link on the PATH)
-    derptool doom                          (writes user-doom/target/DOOM.EXE)
+    derptool doom                          (writes userland/doom/target/DOOM.EXE)
 
 **Game data is not part of this repository.** Use your own `DOOM.WAD` / `DOOM2.WAD`, or the freely distributable
 shareware `doom1.wad`. Put it beside `DOOM.EXE`. Ultimate Doom's `DOOM.WAD` must be named `DOOMU.WAD`.
 
-    derptool mkdisk doom.img DOOM.EXE=user-doom/target/DOOM.EXE DOOMU.WAD=<your DOOM.WAD>
+    derptool mkdisk doom.img DOOM.EXE=userland/doom/target/DOOM.EXE DOOMU.WAD=<your DOOM.WAD>
 
 Quickest in QEMU: `run-doom.bat <your DOOM.WAD>` builds everything and starts straight into the game.
 

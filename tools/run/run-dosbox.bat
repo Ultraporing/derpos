@@ -4,13 +4,13 @@ rem it gets. Needs the DOSBox folder: "run-dosbox.bat <folder with dosbox.exe>",
 rem Its C runtime is taken from your Windows (ucrtbase.dll). Nothing of this goes into the repository.
 setlocal enabledelayedexpansion
 set "DOSBOX=%~f1"
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 if "%~1"=="" set "DOSBOX=%CD%\.scratch\dosbox\files"
 if not exist "%DOSBOX%\dosbox.exe" echo No dosbox.exe in "%DOSBOX%". & exit /b 1
 if not defined QEMU_DIR set "QEMU_DIR=F:\qemu"
 if not defined FULL set "FAST=1"
 call kernel\build.bat || exit /b 1
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cargo build --release --manifest-path tools\derptool\Cargo.toml || exit /b 1
 set "TOOL=tools\derptool\target\release\derptool.exe"

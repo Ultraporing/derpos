@@ -5,7 +5,7 @@
 //!     rustc --edition 2024 --target i686-unknown-linux-musl --sysroot <unpacked>/rust-std-i686-unknown-linux-musl
 //!         -C panic=abort -C opt-level=s -C strip=symbols -C relocation-model=static -C target-feature=+crt-static
 //!         -C link-self-contained=yes -C linker-flavor=ld.lld -C linker=<rustc sysroot>/lib/rustlib/<host>/bin/rust-lld
-//!         -o tools/fixtures/libc32.elf user-libc32/main.rs
+//!         -o tools/fixtures/libc32.elf userland/libc32/main.rs
 #![no_std]
 #![no_main]
 

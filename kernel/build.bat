@@ -11,7 +11,7 @@ if defined FAST set "CARGO_PROFILE_RELEASE_INCREMENTAL=true"
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cargo build --release || exit /b 1
 rem user mode test program (needs: rustup target add x86_64-unknown-none)
-pushd ..\user
+pushd ..\userland\linux\demo
 cargo build --release || (popd & exit /b 1)
 popd
 if not exist "%OUT%\esp\EFI\BOOT" mkdir "%OUT%\esp\EFI\BOOT"
@@ -21,6 +21,6 @@ if defined SB_KEY (
   cargo build --release --manifest-path ..\tools\derptool\Cargo.toml || exit /b 1
   ..\tools\derptool\target\release\derptool.exe sign-efi --key "%SB_KEY%" --cert "%SB_CERT%" "%OUT%\esp\EFI\BOOT\BOOTX64.EFI" -o "%OUT%\esp\EFI\BOOT\BOOTX64.EFI" || exit /b 1
 )
-rem DerpScript examples: the ESP folder scripts
-if exist ..\scripts xcopy /y /i /q ..\scripts\*.ds "%OUT%\esp\scripts\" >nul
+rem DerpScript examples: the ESP folder scripts (from examples\)
+if exist ..\examples xcopy /y /i /q ..\examples\*.ds "%OUT%\esp\scripts\" >nul
 echo Built %OUT%\esp\EFI\BOOT\BOOTX64.EFI

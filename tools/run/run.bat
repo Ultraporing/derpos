@@ -6,7 +6,7 @@ rem system disk attached beside it if there is one. Delete system.img to start o
 rem The standard configuration is below; change it there, or set a variable of the same name before the call.
 rem The pointer follows the host's (a USB tablet). For games that turn with the mouse use run-doom.bat.
 setlocal
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 if not defined QEMU_DIR set "QEMU_DIR=F:\qemu"
 set "OUT=..\build-rs"
 set "LIVE="
@@ -21,7 +21,7 @@ set EXTRA=%*
 if defined LIVE set EXTRA=%EXTRA:--live=%
 if not defined FULL set "FAST=1"
 call kernel\build.bat || exit /b 1
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
 cargo build --release --manifest-path tools\derptool\Cargo.toml || exit /b 1
 set "TOOL=tools\derptool\target\release\derptool.exe"

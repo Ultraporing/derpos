@@ -10,7 +10,7 @@ It is small on purpose: it has the rights of the commands you type and nothing m
     run name.ds [arguments]        (run picks by extension: .ds is a script, anything else a program)
     source <file> [arguments]      (the same engine, the lines are not shown)
 
-The file is read from the mounted volume (`mount d0p1`, then `ds hello.ds`). `scripts/` in the repository holds
+The file is read from the mounted volume (`mount d0p1`, then `ds hello.ds`). `examples/` in the repository holds
 examples (`hello.ds`, `count.ds`, `sysinfo.ds`, `checks.ds`, `math.ds`); `kernel\build.bat` copies them to the ESP folder `scripts`.
 The extension is matched in any case (FAT shows `HELLO.DS`).
 

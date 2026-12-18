@@ -10,7 +10,7 @@ rem the memory (at most 512 MiB), so real programs need more than the 512 MB of 
 setlocal enabledelayedexpansion
 net session >nul 2>&1
 if errorlevel 1 if not defined DRYRUN echo Please start this file with "Run as administrator". & pause & exit /b 1
-cd /d "%~dp0.."
+cd /d "%~dp0..\.."
 if not exist .scratch\tmp mkdir .scratch\tmp
 set "TMP=%CD%\.scratch\tmp"
 set "TEMP=%CD%\.scratch\tmp"
