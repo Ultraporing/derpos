@@ -4,6 +4,8 @@
 //! behaviour follows what Windows prints for `hello-winstd once`.
 #![no_std]
 
+mod seh;
+
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicUsize, Ordering};
 

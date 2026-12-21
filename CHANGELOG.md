@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added (#85): Windows programs can raise and handle exceptions with the x64 unwind tables. `RaiseException`, `__try`/`__except`/`__finally` (`__C_specific_handler`), `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and `SetUnhandledExceptionFilter` work, in the program's own mode (`derpbase.dll`). An exception nobody handles ends the program with its code. Processor faults are not turned into exceptions yet.
 - Windows programs: images up to 256 MiB load (was 64 MiB). The DLLs and the import stubs lie behind the biggest possible image, and the heap and mappings start 384 MiB into the window (#84).
 - Added (#87): Windows programs can use the thread pool (`CreateThreadpoolWork/Timer/Wait`, `SubmitThreadpoolWork`, `SetThreadpoolTimer/Wait`, the `WaitForThreadpool...Callbacks` and `CloseThreadpool...` functions, cleanup groups, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem`, `SetEventWhenCallbackReturns`) and `SignalObjectAndWait`. Private pools share the workers of the default one.
 - Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start

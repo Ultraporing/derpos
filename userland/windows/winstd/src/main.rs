@@ -13,6 +13,7 @@ mod pool;
 mod procenv;
 mod procs;
 mod race;
+mod seh;
 mod shlwapi;
 mod suspended;
 mod sync;
@@ -34,6 +35,8 @@ fn main() {
         Some("badptr") => badptr::run(),
         Some("poke") => poke::foreign(&args[2]),
         Some("race") => race::run(),
+        Some("seh") => seh::run(),
+        Some("sehbad") => seh::unhandled(),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
