@@ -6,9 +6,12 @@
 use super::*;
 use alloc::format;
 
-/// Variables and bytes of text one process may hold: the list lives in kernel memory, so it is capped.
+/// Variables and units of text one process may hold: the list lives in kernel memory, so it is capped. Windows allows
+/// 32767 units for one variable; the whole block has no such limit there, here it is 256 K units (the block of a child
+/// is read with the same cap, a unit past it ends the read with an error).
 const MAX_VARIABLES: usize = 512;
-const MAX_UNITS: usize = 64 * 1024;
+const MAX_UNITS: usize = 256 * 1024;
+const MAX_VARIABLE_UNITS: usize = 32767;
 const FILE_NOT_FOUND: u32 = 2;
 const NOT_A_DIRECTORY: u32 = 267;
 const NOT_ENOUGH_MEMORY: u32 = 8;
@@ -63,10 +66,14 @@ impl Process {
             (None, Some(v)) => list.push((String::from(name), String::from(v))),
             (None, None) => return Ok(()), // as on Windows: removing what is not there is no error
         }
-        if list.len() > MAX_VARIABLES || units(&list) > MAX_UNITS {
+        if list.len() > MAX_VARIABLES
+            || units(&list) > MAX_UNITS
+            || list.iter().any(|(n, v)| n.encode_utf16().count() + v.encode_utf16().count() + 1 > MAX_VARIABLE_UNITS)
+        {
             return Err(NOT_ENOUGH_MEMORY);
         }
         *self.environment() = list;
+        self.winx.env_block = 0; // the cached block is old now (the program may still hold it)
         Ok(())
     }
 
@@ -95,6 +102,9 @@ impl Process {
                 unit |= u16::from(unsafe { (physical as *const u8).read() }) << (8 * byte);
             }
             if unit != 0 {
+                if entry.len() >= MAX_VARIABLE_UNITS {
+                    return Err(NOT_ENOUGH_MEMORY);
+                }
                 entry.push(unit);
                 continue;
             }
@@ -119,26 +129,34 @@ impl Process {
         Err(NOT_ENOUGH_MEMORY) // no end in sight
     }
 
-    /// `GetEnvironmentStringsW`: a copy of the block in the heap.
+    /// `GetEnvironmentStringsW`: the block in the heap, made again only after the variables changed (the heap
+    /// reuses nothing, so a copy per call would use it up; `FreeEnvironmentStringsW` frees nothing for that reason).
     pub(super) fn environment_strings(&mut self) -> u64 {
+        if self.winx.env_block != 0 {
+            return self.winx.env_block;
+        }
         let block = self.environment_block();
         let at = self.heap_alloc(block.len() as u64 * 2 + 2);
         if at != 0 && self.accessible(at, block.len() as u64 * 2, true) {
             for (i, u) in block.iter().enumerate() {
                 unsafe { (at as *mut u16).add(i).write_unaligned(*u) }
             }
+            self.winx.env_block = at;
         }
         at
     }
 
-    /// The current folder as a Windows path with its drive letter; the root of C: as long as none was set.
-    pub(super) fn current_folder(&self) -> String {
-        self.winx.cwd.clone().unwrap_or_else(|| String::from("C:\\"))
+    /// The current folder as a Windows path with its drive letter; the root of the system drive as long as none was set.
+    pub(super) fn current_folder(&mut self) -> String {
+        if let Some(cwd) = &self.winx.cwd {
+            return cwd.clone();
+        }
+        format!("{}:\\", self.installation().system_letter())
     }
 
     /// `name` (a folder, absolute or relative to the current one) as a full Windows path, `\` after the drive, none at
     /// the end except for a root.
-    fn full_folder(&self, name: &str) -> Result<String, u32> {
+    fn full_folder(&mut self, name: &str) -> Result<String, u32> {
         let name = name.replace('/', "\\");
         let name = name.strip_prefix("\\\\?\\").unwrap_or(&name);
         if name.starts_with("\\\\") {
@@ -154,6 +172,21 @@ impl Process {
         let base: &str = if rest.starts_with('\\') || !in_current { "" } else { &current[3..] };
         let parts = base.split('\\').chain(rest.split('\\')).map(String::from);
         Ok(format!("{drive}:\\{}", normalize(parts).join("\\")))
+    }
+
+    /// `GetFullPathName`: `name` made absolute from the current folder, and where its last component starts (None
+    /// if it ends in a separator). Names with `\\?\` or `\\` are not touched.
+    pub(super) fn full_path(&mut self, name: &str) -> (String, Option<usize>) {
+        let mut full = if name.starts_with("\\\\") {
+            String::from(name)
+        } else {
+            self.full_folder(name).unwrap_or_else(|_| String::from(name))
+        };
+        if !name.starts_with("\\\\") && name.ends_with(['\\', '/']) && !full.ends_with('\\') {
+            full.push('\\');
+        }
+        let file = full.rfind('\\').map(|i| i + 1).filter(|&i| i < full.len() && !full.ends_with(':'));
+        (full, file)
     }
 
     /// The path of the folder `name` as the file server has it, if there is one.

@@ -38,7 +38,7 @@ impl Install {
     }
 
     /// The letter of the volume `\Windows` lies on in this installation (`C` if the letters did not say).
-    fn system_letter(&self) -> char {
+    pub(super) fn system_letter(&self) -> char {
         let system = self.system.as_deref();
         self.letters.iter().find(|(_, id)| Some(id.as_str()) == system).map_or('C', |l| l.0)
     }

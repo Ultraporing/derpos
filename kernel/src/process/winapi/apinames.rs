@@ -126,6 +126,7 @@ pub(super) const API: &[&str] = &[
     "WaitForSingleObject",
     "WaitForSingleObjectEx",
     "GetFullPathNameW",
+    "GetFullPathNameA",
     "SetFileInformationByHandle",
     "SetFileTime",
     "QueryPerformanceCounter",

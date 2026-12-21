@@ -55,6 +55,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe procenv winstd.exe",
         "run winstd.exe suspended winstd.exe",
+        "run winstd.exe poolalone",
     ]
 }
 
@@ -134,6 +135,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             49,
             include_str!("../windows/suspended.txt"),
             "Windows program: a child started suspended waits for ResumeThread, as on Windows",
+        ),
+        (
+            50,
+            include_str!("../windows/poolalone.txt"),
+            "Windows program: a pool timer and wait run without any work item, as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {

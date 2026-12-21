@@ -192,6 +192,26 @@ impl Pool {
         (0..self.slots.len()).filter(|&i| self.slots[i].object.as_ref().is_some_and(is_member)).collect()
     }
 
+    /// A group's timers and waits that did not fire yet are taken back (Windows does when the group is closed).
+    pub(super) fn disarm(&mut self, slots: &[usize]) {
+        for &i in slots {
+            if let Some(o) = self.slots[i].object.as_mut().filter(|o| matches!(o.kind, Kind::Timer | Kind::Wait)) {
+                (o.due, o.period, o.armed) = (0, 0, false);
+            }
+        }
+    }
+
+    /// Whether a timer is set or a wait is armed: someone must look at them even if no callback was ever queued.
+    fn has_timed(&self) -> bool {
+        let timed =
+            |o: &Object| !o.closed && ((o.kind == Kind::Timer && o.due != 0) || (o.kind == Kind::Wait && o.armed));
+        self.slots.iter().filter_map(|s| s.object.as_ref()).any(timed)
+    }
+
+    fn has_armed_wait(&self) -> bool {
+        self.slots.iter().filter_map(|s| s.object.as_ref()).any(|o| o.kind == Kind::Wait && o.armed)
+    }
+
     fn busy(&self) -> u32 {
         self.workers.iter().filter(|w| w.running.is_some()).count() as u32
     }
@@ -239,30 +259,42 @@ impl Process {
         }
     }
 
-    /// Starts workers while more callbacks wait than there are idle workers.
-    fn pool_spawn(&mut self) {
-        let limit = if self.winx.pool.maximum == 0 { WORKER_LIMIT / 2 } else { self.winx.pool.maximum };
+    /// A worker thread, if the stub and the thread can be made.
+    fn pool_spawn_one(&mut self) -> bool {
         if self.winx.pool.stub == 0 {
             match self.stub_for("TpWorker") {
                 Ok(stub) => self.winx.pool.stub = stub,
-                Err(_) => return,
+                Err(_) => return false,
             }
         }
+        if self.create_thread([WORKER_STACK, self.winx.pool.stub, 0, 0], 0) == 0 {
+            return false;
+        }
+        self.winx.pool.spawned += 1;
+        true
+    }
+
+    /// Starts workers while more callbacks wait than there are idle workers, and one for timers and waits.
+    fn pool_spawn(&mut self) {
+        let limit = if self.winx.pool.maximum == 0 { WORKER_LIMIT / 2 } else { self.winx.pool.maximum };
         while self.winx.pool.spawned < limit.min(WORKER_LIMIT) {
             let pool = &self.winx.pool;
             if pool.queue.len() as u32 <= pool.spawned - pool.busy().min(pool.spawned) {
                 break;
             }
-            let thread = self.create_thread([WORKER_STACK, self.winx.pool.stub, 0, 0], 0);
-            if thread == 0 {
-                break;
+            if !self.pool_spawn_one() {
+                return;
             }
-            self.winx.pool.spawned += 1;
+        }
+        // a timer or a wait needs a worker to look at it, with or without work items
+        if self.winx.pool.spawned == 0 && self.winx.pool.has_timed() {
+            self.pool_spawn_one();
         }
     }
 
     /// Queues the callbacks of the timers and waits that are due. The tick at which to look again, if there is one.
-    fn pool_due(&mut self) -> Option<u64> {
+    /// Only the `poll`ing worker (one, the first idle) looks at the waits, every tick; the others sleep until a timer.
+    fn pool_due(&mut self, poll: bool) -> Option<u64> {
         let now = cpu::ticks();
         let mut wake: Option<u64> = None;
         let mut jobs = Vec::new();
@@ -276,7 +308,7 @@ impl Process {
                     object.due = if period == 0 { 0 } else { due + ((now - due) / period + 1) * period };
                     jobs.push(Job::new(Some(index), object.callback, [INSTANCE, object.context, handle, 0]));
                 }
-                Kind::Wait if object.armed => waits.push(index),
+                Kind::Wait if object.armed && poll => waits.push(index),
                 _ => {}
             }
             if let Some(object) = self.winx.pool.slots[index].object.as_ref().filter(|o| o.kind == Kind::Timer) {
@@ -333,17 +365,34 @@ impl Process {
             }
             self.pool_kick();
         }
-        let wake = self.pool_due();
-        let Some((_, seen)) = self.pool_signal_value() else { return Next::Stop };
+        let poll = self.winx.pool.workers.iter().find(|w| w.running.is_none()).is_some_and(|w| w.tid == tid);
+        let wake = self.pool_due(poll);
+        let Some((_, seen)) = self.pool_signal_value() else { return self.pool_retire(tid) };
         let Some(job) = self.winx.pool.queue.pop_front() else { return Next::Sleep(seen, wake) };
         self.winx.pool.workers[index].running = Some(job.slot);
+        // the polling worker is busy now: another one takes over
+        if poll && self.winx.pool.has_armed_wait() {
+            self.pool_kick();
+        }
         // the callback returns to the stub, which asks again; the thread's stack top is in its environment block
         let top = self.peek64(task::gs_base() + 8);
         let at = top.wrapping_sub(0x28);
         if top % 16 != 0 || self.write_qword(at, self.winx.pool.stub).is_err() {
-            return Next::Stop;
+            self.winx.pool.workers[index].running = None;
+            self.winx.pool.finished(job.slot);
+            return self.pool_retire(tid);
         }
         Next::Run(job, at)
+    }
+
+    /// A worker ends: its bookkeeping goes, the others look again (one may have to poll now).
+    fn pool_retire(&mut self, tid: u32) -> Next {
+        if let Some(i) = self.winx.pool.workers.iter().position(|w| w.tid == tid) {
+            self.winx.pool.workers.remove(i);
+            self.winx.pool.spawned = self.winx.pool.spawned.saturating_sub(1);
+            self.pool_kick();
+        }
+        Next::Stop
     }
 
     /// `TpWorker`: the thread's function. Runs without the process lock, which it takes around each step.
@@ -363,6 +412,9 @@ impl Process {
                     let address = self.winx.pool.signal;
                     let result = self.futex_wait_until(address, seen as u64, wake);
                     if result == EINTR || result == EFAULT || self.interrupted() {
+                        self.own.lock();
+                        self.pool_retire(tid);
+                        self.own.unlock();
                         return Done::ThreadExit(0);
                     }
                 }
