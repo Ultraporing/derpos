@@ -47,6 +47,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe dllordinal",
         "run winstd.exe mapping",
+        "run winstd.exe procenv winstd.exe",
     ]
 }
 
@@ -111,6 +112,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             41,
             include_str!("../windows/mapping.txt"),
             "Windows program: file mappings and FormatMessage behave as on Windows",
+        ),
+        (
+            42,
+            include_str!("../windows/procenv.txt"),
+            "Windows program: a child gets its parent's environment and folder, or its own, as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {

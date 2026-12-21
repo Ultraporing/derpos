@@ -9,6 +9,7 @@ mod mapping;
 mod memtime;
 mod once;
 mod poke;
+mod procenv;
 mod procs;
 mod race;
 mod shlwapi;
@@ -38,6 +39,7 @@ fn main() {
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),
+        Some("procenv") => procenv::run(&args[2]),
         Some("child") => procs::child(&args[2..]),
         Some("mapping") => mapping::run(),
         Some("memtime") => memtime::run(),

@@ -22,7 +22,10 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 ## What works
 
-- Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance)
+- Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance, the
+  environment and current folder of a child)
+- Environment variables and the current folder of the program (`SetEnvironmentVariable`, `SetCurrentDirectory`);
+  a relative name starts in the current folder once one is set, a folder is checked to exist
 - Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`, file mappings (`CreateFileMapping`,
   `MapViewOfFile`, ...; see below)
 - Threads with thread local storage, also in DLLs; TLS callbacks

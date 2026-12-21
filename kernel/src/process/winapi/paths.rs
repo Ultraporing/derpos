@@ -43,6 +43,28 @@ impl Install {
         self.letters.iter().find(|(_, id)| Some(id.as_str()) == system).map_or('C', |l| l.0)
     }
 
+    /// All the variables this Windows has: the first environment of a program.
+    pub(super) fn all(&self) -> Vec<(String, String)> {
+        const NAMES: [&str; 15] = [
+            "SystemRoot",
+            "windir",
+            "SystemDrive",
+            "ProgramFiles",
+            "ProgramW6432",
+            "ProgramFiles(x86)",
+            "ProgramData",
+            "ALLUSERSPROFILE",
+            "Path",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+            "USERNAME",
+        ];
+        NAMES.iter().filter_map(|n| Some((String::from(*n), self.variable(n)?))).collect()
+    }
+
     /// The value of an environment variable of this Windows, if it has one.
     fn variable(&self, name: &str) -> Option<String> {
         self.system.as_ref()?;
@@ -69,7 +91,7 @@ impl Install {
 
 impl Process {
     /// The installation, asked for the first time it is needed (never while the program's image is still loading).
-    fn installation(&mut self) -> &Install {
+    pub(super) fn installation(&mut self) -> &Install {
         if self.winx.install.is_none() {
             let text = self.ask(Request::Installation).map(|b| String::from_utf8_lossy(&b).into_owned());
             self.winx.install = Some(Install::parse(&text.unwrap_or_default()));
@@ -104,11 +126,6 @@ impl Process {
         }
     }
 
-    /// An environment variable of the program's Windows, if it has one.
-    pub(super) fn variable(&mut self, name: &str) -> Option<String> {
-        self.installation().variable(name)
-    }
-
     /// The drive letters as `GetLogicalDrives` reports them; only C: without an installation.
     pub(super) fn drive_mask(&mut self) -> u32 {
         let letters = &self.installation().letters;
@@ -120,7 +137,7 @@ impl Process {
     /// `GetEnvironmentVariableW`: the length written (without NUL), the length needed (with it) if the buffer is too
     /// small, 0 and error 203 if there is no such variable.
     pub(super) fn environment_variable(&mut self, name: u64, buffer: u64, size: u64) -> u64 {
-        let value = self.wide(name, 260).and_then(|n| self.installation().variable(&n));
+        let value = self.wide(name, 260).and_then(|n| self.variable(&n));
         match value {
             Some(v) => self.put_wide(buffer, size, &v),
             None => {
@@ -138,7 +155,7 @@ impl Process {
         while let Some(start) = rest.find('%') {
             out.push_str(&rest[..start]);
             let after = &rest[start + 1..];
-            match after.find('%').and_then(|end| Some((end, self.installation().variable(&after[..end])?))) {
+            match after.find('%').and_then(|end| Some((end, self.variable(&after[..end])?))) {
                 Some((end, value)) => {
                     out.push_str(&value);
                     rest = &after[end + 1..];

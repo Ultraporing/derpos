@@ -3,7 +3,7 @@
 
 use std::ffi::c_void;
 
-type Handle = isize;
+pub(crate) type Handle = isize;
 
 #[repr(C)]
 struct SecurityAttributes {
@@ -14,8 +14,8 @@ struct SecurityAttributes {
 
 #[repr(C)]
 #[derive(Default)]
-struct StartupInfo {
-    cb: u32,
+pub(crate) struct StartupInfo {
+    pub cb: u32,
     reserved: usize,
     desktop: usize,
     title: usize,
@@ -29,13 +29,19 @@ struct StartupInfo {
     error: Handle,
 }
 
+impl StartupInfo {
+    pub fn new() -> Self {
+        StartupInfo { cb: size_of::<StartupInfo>() as u32, ..Default::default() }
+    }
+}
+
 #[repr(C)]
 #[derive(Default)]
-struct ProcessInfo {
-    process: Handle,
-    thread: Handle,
-    pid: u32,
-    tid: u32,
+pub(crate) struct ProcessInfo {
+    pub process: Handle,
+    pub thread: Handle,
+    pub pid: u32,
+    pub tid: u32,
 }
 
 unsafe extern "system" {
@@ -135,11 +141,11 @@ fn pipe(inherit: bool) -> (Handle, Handle) {
     (r, w)
 }
 
-fn close(handle: Handle) -> i32 {
+pub(crate) fn close(handle: Handle) -> i32 {
     unsafe { CloseHandle(handle) }
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
@@ -180,7 +186,7 @@ fn wait(handle: Handle, milliseconds: u32) -> u32 {
 }
 
 /// Waits for the child, prints how it ended and closes its handles.
-fn finish(name: &str, child: ProcessInfo) {
+pub(crate) fn finish(name: &str, child: ProcessInfo) {
     let waited = wait(child.process, INFINITE);
     let mut thread = 0;
     unsafe { GetExitCodeThread(child.thread, &mut thread) };
@@ -387,6 +393,7 @@ pub fn child(arguments: &[String]) {
             println!("child write: {written:?}");
         }
         Some("sleep") => unsafe { Sleep(60_000) },
+        Some("env" | "cwd") => crate::procenv::child(arguments),
         Some("log") => unsafe {
             write(GetStdHandle(STD_OUTPUT), format!("out{second}|").as_bytes());
             write(GetStdHandle(STD_ERROR), format!("err{second}|").as_bytes());

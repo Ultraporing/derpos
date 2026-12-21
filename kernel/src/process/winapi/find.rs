@@ -56,7 +56,7 @@ impl Process {
 
     /// Starts a search for `path` (the last part may have wildcards); returns the handle.
     fn find_first(&mut self, path: &str, data: u64, wide: bool) -> u64 {
-        let path = self.dos_path(path, true);
+        let path = self.user_path(path, true);
         let (folder, pattern) = match path.rsplit_once('/') {
             Some(("", pattern)) => ("/", pattern),
             Some(split) => split,
