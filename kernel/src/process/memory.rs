@@ -322,10 +322,13 @@ impl Process {
             }
         };
         for i in 0..pages {
-            let physical = self.translate(from + i * PAGE, false)? & ADDRESS;
-            let entry = self.entry(start + i * PAGE, true).ok()??;
+            let entry = self.translate(from + i * PAGE, false).zip(self.entry(start + i * PAGE, true).ok().flatten());
+            let Some((physical, entry)) = entry else {
+                self.drop_alias(start, i); // what was set is taken away again
+                return None;
+            };
             // SAFETY: the entry of a page of the program's window
-            unsafe { *entry = physical | PRESENT | USER | NO_EXECUTE }
+            unsafe { *entry = (physical & ADDRESS) | PRESENT | USER | NO_EXECUTE }
         }
         Some(start)
     }

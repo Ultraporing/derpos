@@ -333,7 +333,8 @@ impl Process {
                 (0..pages).for_each(|page| self.make_read_only(block + page * PAGE));
                 view.plain = true;
             }
-        } else if reading && self.winx.mappings.list[i].bits & 2 != 0 {
+        } else if reading && access & 0x20 == 0 && self.winx.mappings.list[i].bits & 2 != 0 {
+            // (a view with FILE_MAP_EXECUTE keeps the mapping itself: the alias is not executable)
             let pages = length.div_ceil(PAGE);
             let spare = self.winx.mappings.aliases.iter().position(|&(_, n)| n == pages);
             let to = spare.map(|k| self.winx.mappings.aliases.swap_remove(k).0);
@@ -358,10 +359,11 @@ impl Process {
         let Some((i, j)) = found else { return self.mapping_fail(487) };
         let view = self.winx.mappings.list[i].views.remove(j);
         if let Some(block) = view.copy {
-            if view.plain {
-                self.protect(block.0, block.1 * PAGE, 3); // writable again for the next use
+            // writable again for the next use; a block that stays read only is not kept
+            let writable = !view.plain || self.protect(block.0, block.1 * PAGE, 3) >= 0;
+            if writable {
+                self.give_block(block, 3);
             }
-            self.give_block(block, 3);
         } else if self.winx.mappings.list[i].stored() {
             self.write_back(i, view.offset, view.length);
         }
