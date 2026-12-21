@@ -79,7 +79,6 @@ pub fn syscall(frame: &mut Frame) -> bool {
             Some(Err(e)) => e,
             None => EFAULT,
         },
-        89 => ENOENT,
         217 => process.getdents(a, b, c),
         19 => process.vectored(false, a, b, c),
         20 => process.vectored(true, a, b, c),
@@ -89,8 +88,6 @@ pub fn syscall(frame: &mut Frame) -> bool {
         // mprotect and munmap are accepted and ignored: pages stay as they are
         10 => process.protect(a, b, c),
         11 => 0,
-        // signals are never delivered, so setting them up always works
-        131 => 0,
         13 => process.sigaction(a, b, c),
         14 => process.sigprocmask(a, b, c),
         15 => process.sigreturn(frame),
@@ -230,7 +227,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             task::set_fs_base(b);
             0
         }
-        _ => ENOSYS,
+        _ => process.extra_syscall(number, a, b, c, d, frame.rsp),
     };
     if !free {
         own.unlock();

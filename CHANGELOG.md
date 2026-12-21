@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added (#14): more Linux system calls: `sigaltstack` (handlers with `SA_ONSTACK` run on the signal stack), `getrlimit`, `setrlimit`, `prlimit64`, `getrusage`, `times`, `clock_getres`, `prctl` (names, dumpable, no-new-privs), process group and session ids, `getgroups`, `rt_sigpending`, `readlink`, `faccessat`, `faccessat2`, `pwrite64`, `mremap` (grows by moving), `flock`, `msync` and a few that only answer. Limits and times are reported, not enforced or accounted.
 - Windows programs: images up to 256 MiB load (was 64 MiB). The DLLs and the import stubs lie behind the biggest possible image, and the heap and mappings start 384 MiB into the window (#84).
 - Added (#87): Windows programs can use the thread pool (`CreateThreadpoolWork/Timer/Wait`, `SubmitThreadpoolWork`, `SetThreadpoolTimer/Wait`, the `WaitForThreadpool...Callbacks` and `CloseThreadpool...` functions, cleanup groups, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem`, `SetEventWhenCallbackReturns`) and `SignalObjectAndWait`. Private pools share the workers of the default one.
 - Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start

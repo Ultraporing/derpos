@@ -21,6 +21,7 @@ impl Process {
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
+        (child.signal_stack, child.name) = (self.signal_stack, self.name);
         child.own.blocked.store(self.own.blocked.load(Ordering::Acquire), Ordering::Release);
         child.shared = self.shared.clone();
         child.own.live.store(1, Ordering::Release);
@@ -76,6 +77,7 @@ impl Process {
         task::set_gs_base(new.gs_base);
         core::mem::swap(&mut self.win_names, &mut new.win_names);
         core::mem::swap(&mut self.winx, &mut new.winx);
+        self.signal_stack = None; // the new program's memory is elsewhere
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
                 *action = SigAction::default(); // caught signals go back to the default
