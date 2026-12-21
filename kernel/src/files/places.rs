@@ -66,6 +66,7 @@ impl Files {
             let _ = fs.close(false); // nothing is written to another medium; the claim goes after this
         }
         super::claims::release_one(&name);
+        self.prune_points();
         self.mounted_boot = false;
         self.medium = None;
         self.cwd = String::from("/");
@@ -84,6 +85,7 @@ impl Files {
                 Ok(()) => println!("the other mounted volumes were written back and unmounted"),
                 Err(e) => println!("the other mounted volumes were unmounted; writing back failed: {e}"),
             }
+            self.prune_points();
         }
         true
     }

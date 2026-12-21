@@ -44,9 +44,12 @@ pub fn clean(path: &str) -> Option<String> {
 
 /// The volume and the path on it for `path`: the longest mount point that is a prefix up to a `/` wins.
 pub fn lookup<'a>(table: &'a [Point], path: &str) -> Option<(&'a str, String)> {
+    lookup_in(table.iter(), path)
+}
+
+fn lookup_in<'a>(table: impl Iterator<Item = &'a Point>, path: &str) -> Option<(&'a str, String)> {
     let path = clean(path)?;
     let best = table
-        .iter()
         .filter(|p| path == p.path || path.strip_prefix(p.path.as_str()).is_some_and(|rest| rest.starts_with('/')))
         .max_by_key(|p| p.path.len())?;
     Some((best.id.as_str(), format!("/{}", path[best.path.len()..].trim_start_matches('/'))))
@@ -59,7 +62,21 @@ impl Files {
         if let Some((id, rest)) = split_volume(path) {
             return Some((String::from(id), rest));
         }
-        lookup(&self.points, path).map(|(id, rest)| (String::from(id), rest))
+        // a relative path (a program whose directory is inside a mount point) is made absolute first
+        let path = if path.starts_with('/') { String::from(path) } else { self.absolute(path) };
+        // a point whose volume is not mounted (any more) leads nowhere
+        let live: Vec<&Point> = self.points.iter().filter(|p| self.is_mounted(&p.id)).collect();
+        lookup_in(live.into_iter(), &path).map(|(id, rest)| (String::from(id), rest))
+    }
+
+    /// Forgets the mount points of every volume that is not mounted (any more).
+    pub(super) fn prune_points(&mut self) {
+        let keep: Vec<bool> = self.points.iter().map(|p| self.is_mounted(&p.id)).collect();
+        let mut at = 0;
+        self.points.retain(|_| {
+            at += 1;
+            keep[at - 1]
+        });
     }
 
     /// Forgets the mount points of a volume that is no longer mounted.

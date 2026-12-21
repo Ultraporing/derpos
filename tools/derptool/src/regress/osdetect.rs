@@ -62,6 +62,13 @@ pub fn g_osdetect(r: &mut R) {
             "mount d1p1 /",
             "mount",
             "umount /mnt/x",
+            "run demo.elf cat /mnt/x/routed.txt",
+            // the point goes with the volume: unmounted (it was current) and mounted again, the old point is dead
+            "mount d1p1 /mnt/x",
+            "run demo.elf cat /mnt/x/routed.txt",
+            "mount d1p1",
+            "umount d1p1",
+            "mount d1p1 -w",
             "run demo.elf cat /mnt/x/routed.txt"
         ],
     );
@@ -84,6 +91,10 @@ pub fn g_osdetect(r: &mut R) {
             && p[17].contains("cannot be a mount point")
             && p[18].contains("d1p1 at /mnt/x")
             && !p[20].contains("from-d1"),
+    );
+    r.check(
+        "mount points: the points of a volume go when it is unmounted, a later mount is not reachable through them",
+        p[22].contains("from-d1") && !p[26].contains("from-d1"),
     );
     // the explorer lists the system above the drives; a click on it mounts its drive (the first row is at y=150)
     let (ok, _) = r.gui(
