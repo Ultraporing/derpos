@@ -74,6 +74,7 @@ pub const STICK: Group = Group {
         "32 bit program cannot read the kernel",
         "64 bit program using int 80h is stopped",
         "32 bit program with a C library: printf, malloc, errno",
+        "32 bit program: stat64, lseek, time, nanosleep and directories",
         "32 bit program: an emptied stack segment and event records",
         "32 bit programs run again afterwards",
         "an interpreter with damaged headers is refused",

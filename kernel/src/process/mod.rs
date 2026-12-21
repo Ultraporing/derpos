@@ -19,6 +19,7 @@ mod family;
 mod fileops;
 mod files;
 mod i386;
+mod i386_calls;
 mod io;
 mod jobs;
 mod loader;

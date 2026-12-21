@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 32-bit programs (#33, part): more i386 system calls for C libraries: `stat64`, `lstat64`, `fstat64`, `fstatat64` (written in the 96-byte i386 layout, never by the 64-bit call), `lseek` (signed, `EOVERFLOW` past 2 GiB), `_llseek`, `pread64`, `ftruncate`, `time`, `gettimeofday`, `clock_gettime`, `nanosleep`, `getdents64`, `fcntl64`, `openat`, `poll`, `chdir`, `fchdir`, `fsync`, `kill`, `getppid`. Pointers and offsets are checked after widening. The libc test program checks them one by one.
 - DerpScript (#43): `elif` / `else if`, `case WORD in` with `PATTERN|PATTERN)` clauses (`*`, `?`, `[a-z]`), `local NAME[=value]` in functions, `${NAME:-word}`, `${NAME:=word}`, `${NAME:+word}`, `${#NAME}`, `${NAME:off:len}` and `${NAME/old/new}` (`//` for all), assignments in arithmetic (`$(( X = X + 1 ))`, `+=`, `X++`, `--X`) and `$(command)` in scripts (the output goes through nested pipes too, and may not contain `|`, `>` or quotes). New example `examples/flow.ds`.
 - DerpScript (#43): `while COMMAND`, `for NAME in WORDS`, `break` and `continue` join `repeat`. The loop condition and every round count as steps, so the step limit still stops an endless loop; `break` or `continue` outside a loop is found before the script runs. New example `examples/loops.ds`.
 - `run` and the explorer start DOS programs (`.COM`, MZ `.EXE` without a PE header) in the DOS machine, as batch files already did; a 16-bit Windows program (NE header) is told apart and refused with its own message. A DOS program cannot run in the background with `&` (#89).

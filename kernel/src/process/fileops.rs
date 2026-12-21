@@ -115,23 +115,25 @@ impl Process {
         if self.put(address, &bytes) != 0 { EFAULT } else { length }
     }
 
+    /// (mode, size) of the file at `path` as `statx` and `fstatat64` look it up (AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW).
+    pub(super) fn info_at(&mut self, dirfd: u64, path: u64, flags: u64) -> Result<(u32, u64), i64> {
+        let Some(text) = self.path_text(path) else { return Err(EFAULT) };
+        if !text.is_empty() {
+            let resolved = self.path_at(dirfd, path)?;
+            return self.path_info_of(resolved, flags & AT_SYMLINK_NOFOLLOW == 0);
+        }
+        if flags & AT_EMPTY_PATH == 0 {
+            return Err(ENOENT);
+        }
+        self.fd_info(dirfd)
+    }
+
     /// statx: the same facts as `stat`, in the larger layout. Times, owner and inode are not kept.
     pub(super) fn statx(&mut self, dirfd: u64, path: u64, flags: u64, buffer: u64) -> i64 {
         if flags & !(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW | STATX_IGNORED) != 0 {
             return EINVAL;
         }
-        let Some(text) = self.path_text(path) else { return EFAULT };
-        let info = if text.is_empty() {
-            if flags & AT_EMPTY_PATH == 0 {
-                return ENOENT;
-            }
-            self.fd_info(dirfd)
-        } else {
-            match self.path_at(dirfd, path) {
-                Ok(resolved) => self.path_info_of(resolved, flags & AT_SYMLINK_NOFOLLOW == 0),
-                Err(e) => return e,
-            }
-        };
+        let info = self.info_at(dirfd, path, flags);
         let (mode, size) = match info {
             Ok(v) => v,
             Err(e) => return e,
