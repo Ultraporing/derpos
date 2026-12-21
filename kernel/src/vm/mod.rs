@@ -82,9 +82,9 @@ impl Machine {
         self.control.wake();
     }
 
-    /// Can the guest take an interrupt now?
-    pub fn interrupts_enabled(&self) -> bool {
-        self.control.interrupts_enabled()
+    /// Can the guest take an interrupt now (and none waits for its next entry)?
+    pub fn ready(&self) -> bool {
+        self.control.ready()
     }
 
     /// Puts an external interrupt into the guest; false if it cannot take one now (try again later).
@@ -255,6 +255,10 @@ impl Machine {
 
     pub fn set_edi(&mut self, v: u32) {
         self.registers.rdi = v as u64;
+    }
+
+    pub fn set_ebp(&mut self, v: u32) {
+        self.registers.rbp = v as u64;
     }
 
     fn cpuid(&mut self) {

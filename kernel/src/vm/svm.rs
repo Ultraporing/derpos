@@ -229,11 +229,16 @@ impl Control {
 
     /// Puts the external interrupt `vector` into the guest at its next entry, if it can take one now.
     pub fn inject(&mut self, vector: u8) -> bool {
-        if !self.interrupts_enabled() || self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 != 0 {
+        if !self.ready() {
             return false;
         }
         self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | vector as u64);
         true
+    }
+
+    /// Can the guest take an interrupt now, and does none wait for its next entry already?
+    pub fn ready(&self) -> bool {
+        self.interrupts_enabled() && self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 == 0
     }
 
     /// Leave the guest after its next IRET (to deliver the next waiting timer interrupt at once).

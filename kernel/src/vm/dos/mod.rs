@@ -15,6 +15,8 @@ mod dma;
 mod dpmi;
 mod dpmi31;
 mod dpmi_exc;
+mod dpmi_frames;
+mod dpmi_irq;
 mod dpmi_rm;
 mod ems;
 mod exec;
@@ -48,7 +50,9 @@ use xms::Xms;
 /// Extended memory above 1 MiB for DOS extenders, in KiB.
 pub const EXTENDED_KB: usize = 32 * 1024;
 /// The guest's RAM: 1 MiB and the extended memory above it.
-pub const RAM: usize = 0x10_0000 + EXTENDED_KB * 1024;
+pub const RAM: usize = HOST_STACKS + 0x1_0000;
+/// Behind the extended memory: the stacks of protected mode handlers the DPMI host calls (64 KiB).
+const HOST_STACKS: usize = 0x10_0000 + EXTENDED_KB * 1024;
 /// Segment of the interrupt stubs and the BIOS data the guest may read.
 const BIOS: u16 = 0xF000;
 /// First paragraph the program area starts at, and the end of conventional memory (640 KiB).
@@ -232,6 +236,12 @@ impl<H: Host> Dos<H> {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
                 Exit::Call { cs: BIOS, ip } if ip == xms::ENTRY + 5 => self.xms_call(),
                 Exit::Call { cs: BIOS, ip } if ip == dpmi::SWITCH => self.dpmi_switch(),
+                Exit::Call { cs: BIOS, ip } if self.dpmi.active && ip == dpmi::REAL_RET => self.real_return(),
+                Exit::Call { cs: BIOS, ip }
+                    if self.dpmi.active && (dpmi::CALLBACKS..dpmi::CALLBACKS + 64).contains(&ip) =>
+                {
+                    self.callback_enter((ip - dpmi::CALLBACKS) as usize / 4)
+                }
                 Exit::Call { ip, .. } if self.dpmi.active && self.machine.protected() => self.pm_call(ip),
                 Exit::Call { cs: ems::SEGMENT, ip: 0 } => self.ems_service(),
                 Exit::Interrupted => {
@@ -266,9 +276,10 @@ impl<H: Host> Dos<H> {
                     }
                     self.machine.wake();
                     // the exit leaves the instruction pointer at the HLT: go on behind it once the interrupt came
-                    let (cs, ip) = (self.reg(Reg::Cs), self.reg(Reg::Ip));
-                    if self.guest(cs, ip, 1).is_some_and(|b| b[0] == 0xF4) {
-                        self.put(Reg::Ip, ip.wrapping_add(1));
+                    let eip = self.machine.eip();
+                    let at = (self.machine.descriptor(1).3 as usize).wrapping_add(eip as usize);
+                    if self.machine.memory.ram().get(at) == Some(&0xF4) {
+                        self.machine.set_eip(eip.wrapping_add(1));
                     }
                 }
                 Exit::Call { cs, ip } => return Err(alloc::format!("VMMCALL at {cs:04x}:{ip:04x}")),
@@ -319,10 +330,9 @@ impl<H: Host> Dos<H> {
             return;
         }
         if self.dpmi.active && self.machine.protected() {
-            // protected mode: the stub's gate pushed EIP, CS and EFLAGS as dwords
-            let (ss, esp) = (self.machine.descriptor(2).3 as usize, self.machine.esp() as usize);
-            let at = ss.wrapping_add(esp).wrapping_add(8);
-            if let Some(word) = self.machine.memory.ram().get_mut(at..at.wrapping_add(2)) {
+            // protected mode: the stub's gate pushed EIP, CS and EFLAGS
+            let at = self.pushed_at(2);
+            if let Some(word) = self.machine.memory.ram().get_mut(at..at.saturating_add(2)) {
                 let flags = u16::from_le_bytes([word[0], word[1]]);
                 let flags = if on { flags | mask } else { flags & !mask };
                 word.copy_from_slice(&flags.to_le_bytes());

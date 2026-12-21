@@ -1,6 +1,7 @@
 //! DOS programs in a real mode guest (`dos` command, kernel/src/vm/dos).
 
 mod dpmi;
+mod dpmi_programs;
 mod images;
 mod programs;
 mod sound;

@@ -1,19 +1,22 @@
 //! The INT 31h services of the DPMI host: descriptors, interrupt vectors, version, memory.
 
-use super::dpmi::{Block, IRQ_BASE, LDT_ENTRIES, descriptor, selector};
+use super::dpmi::{Block, HOST_CODE, LDT_ENTRIES, STUBS, descriptor, selector};
+use super::dpmi_exc::is_code;
+use super::dpmi_rm::RealCall;
 use super::{Dos, Host};
 use crate::vm::Reg;
 
 // error codes
 const UNSUPPORTED: u16 = 0x8001;
 const NO_RESOURCES: u16 = 0x8011;
+const NO_CALLBACKS: u16 = 0x8015;
 const INVALID_SELECTOR: u16 = 0x8022;
 const INVALID_VALUE: u16 = 0x8021;
 const NO_MEMORY: u16 = 0x8013;
 const INVALID_HANDLE: u16 = 0x8023;
 
 impl<H: Host> Dos<H> {
-    fn fail31(&mut self, code: u16) {
+    pub(super) fn fail31(&mut self, code: u16) {
         self.put(Reg::Ax, code);
         self.carry(true);
     }
@@ -128,16 +131,22 @@ impl<H: Host> Dos<H> {
                 }
                 None => self.fail31(INVALID_SELECTOR),
             },
-            // real mode callbacks: an address in the host's segment that does nothing but return (the host's own BIOS
-            // never calls a real mode vector of the program, so nothing reaches the handler yet)
-            0x0303 => match (0..16usize).find(|&n| self.dpmi.callbacks[n].is_none()) {
-                Some(n) => {
-                    self.dpmi.callbacks[n] = Some((self.reg(Reg::Ds), self.machine.esi(), self.reg(Reg::Es), edi));
-                    self.machine.set_ecx(super::BIOS as u32);
-                    self.machine.set_edx(super::dpmi::CALLBACKS as u32 + n as u32 * 4);
+            // real mode callbacks (dpmi_frames.rs): the handler DS:(E)SI, its call structure ES:(E)DI
+            0x0303 => {
+                let (ds, es) = (self.reg(Reg::Ds), self.reg(Reg::Es));
+                let (esi, edi) = (self.offset(self.machine.esi()), self.offset(edi));
+                if !self.ldt_get(ds).is_some_and(is_code) || self.ldt_get(es).is_none() {
+                    return self.fail31(INVALID_SELECTOR);
                 }
-                None => self.fail31(NO_RESOURCES),
-            },
+                match self.dpmi.callbacks.iter().position(|c| c.is_none()) {
+                    Some(n) => {
+                        self.dpmi.callbacks[n] = Some((ds, esi, es, edi));
+                        self.machine.set_ecx(super::BIOS as u32);
+                        self.machine.set_edx(super::dpmi::CALLBACKS as u32 + n as u32 * 4);
+                    }
+                    None => self.fail31(NO_CALLBACKS),
+                }
+            }
             0x0304 => {
                 let n = (edx as u16).wrapping_sub(super::dpmi::CALLBACKS) as usize / 4;
                 if ecx as u16 == super::BIOS && n < 16 && self.dpmi.callbacks[n].take().is_some() {
@@ -147,9 +156,14 @@ impl<H: Host> Dos<H> {
             }
             0x0100 => self.dos_memory_alloc(ebx as u16),
             0x0101 => self.dos_memory_free(edx as u16),
-            0x0300 => {
+            0x0300..=0x0302 => {
                 let es = self.reg(Reg::Es);
-                self.simulate_interrupt(ebx as u8, es, self.offset(edi));
+                let kind = match ax {
+                    0x0300 => RealCall::Interrupt(ebx as u8),
+                    0x0301 => RealCall::Far,
+                    _ => RealCall::Iret,
+                };
+                self.real_call(kind, es, self.offset(edi));
             }
             // real mode interrupt vectors
             0x0200 => {
@@ -176,50 +190,41 @@ impl<H: Host> Dos<H> {
                 }
                 let (sel, off) = self.dpmi.exceptions[v];
                 if sel == 0 {
-                    self.machine.set_ecx(0x08);
-                    self.machine.set_edx((0x1000 + v * 4) as u32);
+                    self.machine.set_ecx(HOST_CODE as u32);
+                    self.machine.set_edx((STUBS + v * 4) as u32);
                 } else {
                     self.machine.set_ecx(sel as u32);
                     self.machine.set_edx(off);
                 }
             }
-            0x0203 => match self.ldt_get(ecx as u16) {
-                Some(_) if (ebx as u8) < 0x20 => {
-                    self.dpmi.exceptions[ebx as u8 as usize] =
-                        (ecx as u16, if self.dpmi.bit32 { edx } else { edx & 0xFFFF });
+            0x0203 => {
+                let (v, sel) = (ebx as u8 as usize, ecx as u16);
+                if v >= 0x20 {
+                    return self.fail31(INVALID_VALUE);
                 }
-                Some(_) => self.fail31(INVALID_VALUE),
-                None => self.fail31(INVALID_SELECTOR),
-            },
-            // protected mode interrupt vectors: the program's handler is the gate itself
+                // what 0202 gave for a vector without a handler takes the handler away again
+                if (sel, self.offset(edx)) == (HOST_CODE, (STUBS + v * 4) as u32) {
+                    self.dpmi.exceptions[v] = (0, 0);
+                } else if self.ldt_get(sel).is_some() {
+                    self.dpmi.exceptions[v] = (sel, self.offset(edx));
+                } else {
+                    self.fail31(INVALID_SELECTOR);
+                }
+            }
+            // protected mode interrupt vectors: the program's handler is the gate itself (dpmi_irq.rs)
             0x0204 => {
-                let (sel, off) = self.dpmi.hooks[ebx as u8 as usize];
-                if sel == 0 {
-                    self.machine.set_ecx(0x08);
-                    self.machine.set_edx((0x1000 + self.slot(ebx as u8) * 4) as u32);
-                } else {
-                    self.machine.set_ecx(sel as u32);
-                    self.machine.set_edx(off);
+                let (sel, offset) = self.pm_vector(ebx as u8);
+                self.machine.set_ecx(sel as u32);
+                self.machine.set_edx(offset);
+            }
+            0x0205 => {
+                if !self.set_pm_vector(ebx as u8, ecx as u16, edx) {
+                    self.fail31(INVALID_SELECTOR);
                 }
             }
-            0x0205 => match self.ldt_get(ecx as u16) {
-                Some(_) => {
-                    let v = ebx as u8;
-                    self.dpmi.hooks[v as usize] = (ecx as u16, if self.dpmi.bit32 { edx } else { edx & 0xFFFF });
-                    let slot = self.slot(v);
-                    // selector and offset go straight into the gate (the program's handler runs as if called by the CPU)
-                    let g = (edx & 0xFFFF) as u64
-                        | (ecx as u16 as u64) << 16
-                        | 0x8E00u64 << 32
-                        | ((if self.dpmi.bit32 { edx >> 16 } else { 0 }) as u64) << 48;
-                    let at = super::dpmi::HOST + 0x100 + slot * 8;
-                    self.machine.memory.ram()[at..at + 8].copy_from_slice(&g.to_le_bytes());
-                }
-                None => self.fail31(INVALID_SELECTOR),
-            },
             0x0400 => {
                 self.put(Reg::Ax, 0x005A);
-                self.machine.set_ebx(1); // 32 bit programs, no virtual memory
+                self.machine.set_ebx(3); // 32 bit programs, interrupts reflected in real mode, no virtual memory
                 self.put(Reg::Cx, 3);
                 self.put(Reg::Dx, 0x0870); // master base 8, slave base 70h
             }
@@ -264,6 +269,7 @@ impl<H: Host> Dos<H> {
                 self.machine.set_ebx(0);
                 self.machine.set_ecx(4096);
             }
+            0x0900..=0x0902 => self.virtual_interrupts(ax as u8),
             _ => self.fail31(UNSUPPORTED),
         }
     }
@@ -271,10 +277,5 @@ impl<H: Host> Dos<H> {
     /// An offset register of the program: 32 bits for 32 bit programs, 16 for the others.
     fn offset(&self, value: u32) -> u32 {
         if self.dpmi.bit32 { value } else { value & 0xFFFF }
-    }
-
-    /// The gate of the interrupt `vector` as the program sees it (the hardware interrupts 8-15 are moved).
-    fn slot(&self, vector: u8) -> usize {
-        if (8..16).contains(&vector) { (IRQ_BASE + vector - 8) as usize } else { vector as usize }
     }
 }

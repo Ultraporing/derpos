@@ -83,7 +83,15 @@ pub const DOS_DPMI: Group = Group {
     needs: 0,
     heavy: false,
     weight: 3,
-    checks: &["DOS: a DPMI exception (division by zero) reaches the program's handler, which skips the instruction"],
+    checks: &[
+        "DOS: a DPMI exception (division by zero) reaches the program's handler, which skips the instruction",
+        "DOS: DPMI runs real mode procedures, interrupt handlers and EXEC (0300-0302)",
+        "DOS: DPMI real mode calls work for a 32 bit program",
+        "DOS: a DPMI real mode callback reaches its protected mode handler (0303, 0304)",
+        "DOS: DPMI real mode callbacks work for a 32 bit program",
+        "DOS: DPMI timer interrupts reach the handler of the other mode",
+        "DOS: DPMI timer interrupts reach the handler of the other mode in a 32 bit program",
+    ],
     run: g_dos_dpmi,
 };
 

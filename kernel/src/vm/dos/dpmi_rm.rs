@@ -2,16 +2,27 @@
 //!
 //! The DOS services are the host's own code, so a call of a real mode interrupt vector that still points to the
 //! host's BIOS stubs runs the service at once, with the registers of the call structure and real mode segments (the
-//! program's descriptors are put back afterwards). Real mode code of the program itself cannot be run this way yet.
+//! program's descriptors are put back afterwards). Real mode code of the program itself runs in the guest after a
+//! switch to real mode (dpmi_frames.rs).
 
 use super::dpmi::{descriptor, selector};
+use super::dpmi_frames::{CallRegs, Frame};
 use super::{BIOS, Dos, Host};
 use crate::vm::Reg;
 
 const NO_MEMORY: u16 = 0x8012;
 const INVALID_SELECTOR: u16 = 0x8022;
-const UNSUPPORTED: u16 = 0x8001;
-const CALL_STRUCT: usize = 50;
+const INVALID_VALUE: u16 = 0x8021;
+const NO_STACK: u16 = 0x8012;
+/// What parameters and return address may take of a stack the host provides (the rest is the procedure's).
+const HOST_STACK_ROOM: usize = 0x200;
+
+/// What INT 31h 0300, 0301 and 0302 call.
+pub(super) enum RealCall {
+    Interrupt(u8),
+    Far,
+    Iret,
+}
 
 impl<H: Host> Dos<H> {
     /// 0100: a block of DOS memory, `bx` paragraphs: segment in AX, selector in DX.
@@ -58,77 +69,62 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    /// 0300: the real mode interrupt `vector` with the registers of the call structure at ES:EDI.
-    pub(super) fn simulate_interrupt(&mut self, vector: u8, structure: u16, offset: u32) {
-        let Some(raw) = self.client(structure, offset, CALL_STRUCT).map(|b| b.to_vec()) else {
-            self.put(Reg::Ax, 0x8021);
-            return self.carry(true);
+    /// 0300, 0301, 0302: runs real mode code with the registers of the call structure at `sel:offset`: the interrupt
+    /// `vector`, or the procedure at the structure's CS:IP (one that ends with a far return, or with IRET).
+    pub(super) fn real_call(&mut self, kind: RealCall, sel: u16, offset: u32) {
+        let Some(regs) = self.call_regs(sel, offset) else {
+            return self.fail31(INVALID_VALUE);
         };
-        let ivt = (vector as usize) * 4;
-        let ram = self.machine.memory.ram();
-        let (ip, cs) = (u16::from_le_bytes([ram[ivt], ram[ivt + 1]]), u16::from_le_bytes([ram[ivt + 2], ram[ivt + 3]]));
-        if cs != BIOS || ip as usize != ivt {
-            // the program's own real mode handler: needs real execution
-            self.put(Reg::Ax, UNSUPPORTED);
-            return self.carry(true);
+        let target = match kind {
+            RealCall::Interrupt(vector) => {
+                let (ip, cs) = self.vector(vector as usize);
+                // EXEC needs a real mode CPU to load the child into
+                let exec = vector == 0x21 && regs.dword(28) >> 8 & 0xFF == 0x4B;
+                if cs == BIOS && ip == vector as u16 * 4 && !exec {
+                    return self.serve_real(vector, regs, sel, offset);
+                }
+                (cs, ip)
+            }
+            _ => (regs.word(44), regs.word(42)),
+        };
+        let handler = !matches!(kind, RealCall::Far);
+        let flags = regs.word(32);
+        let mut stack = Self::real_return_frame(handler.then_some(flags));
+        // CX words from the program's stack (above what the gate of INT 31h pushed) are the parameters
+        let words = self.reg(Reg::Cx) as usize * 2;
+        if words > 0 {
+            let (ss, attributes, _, _) = self.machine.descriptor(2);
+            let from = self.stack_pointer(attributes).checked_add(3 * self.word_size() as u32);
+            let Some(parameters) = from.and_then(|sp| self.client(ss, sp, words)) else {
+                return self.fail31(INVALID_VALUE);
+            };
+            stack.extend_from_slice(parameters);
         }
-        let d = |at: usize| u32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
-        let w = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
-        // the program's state, to put back
-        let saved: [(u16, u16, u32, u64); 6] = core::array::from_fn(|i| self.machine.descriptor(i));
-        let regs = [
-            self.machine.eax(),
-            self.machine.ebx(),
-            self.machine.ecx(),
-            self.machine.edx(),
-            self.machine.esi(),
-            self.machine.edi(),
-        ];
-        let bp = self.reg(Reg::Bp);
-        let m = &mut self.machine;
-        m.set_eax(d(28));
-        m.set_ebx(d(16));
-        m.set_ecx(d(24));
-        m.set_edx(d(20));
-        m.set_esi(d(4));
-        m.set_edi(d(0));
-        m.set(Reg::Bp, d(8) as u16);
-        for (i, seg) in [(0usize, w(34)), (3, w(36)), (4, w(38)), (5, w(40))] {
-            m.set_descriptor(i, seg, 0x93, 0xFFFF, (seg as u64) << 4);
+        let own = (regs.word(48), regs.word(46));
+        let at = if own == (0, 0) { self.real_stack() } else { own };
+        if own == (0, 0) && stack.len() > HOST_STACK_ROOM {
+            return self.fail31(NO_STACK);
         }
-        self.rm_flags = Some(w(32));
+        let program = self.state();
+        let frame = Frame::Call { program, structure: (sel, offset) };
+        if !self.enter_real(frame, target, Some(&regs), at, &stack, Self::call_flags(flags, handler)) {
+            self.fail31(NO_STACK);
+        }
+    }
+
+    /// A service of the host's own BIOS and DOS, called with real mode registers: runs at once.
+    fn serve_real(&mut self, vector: u8, mut regs: CallRegs, sel: u16, offset: u32) {
+        let program = self.state();
+        self.load_call_regs(&regs);
+        self.rm_flags = Some(regs.word(32));
         self.rm_call = true;
         self.service(vector);
         self.rm_call = false;
         let flags = self.rm_flags.take().unwrap_or(0);
-        let m = &self.machine;
-        let mut out = raw.clone();
-        let mut put = |at: usize, v: u32| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
-        put(0, m.edi());
-        put(4, m.esi());
-        put(8, m.get(Reg::Bp) as u32);
-        put(16, m.ebx());
-        put(20, m.edx());
-        put(24, m.ecx());
-        put(28, m.eax());
-        out[32..34].copy_from_slice(&flags.to_le_bytes());
-        for (at, i) in [(34usize, 0usize), (36, 3), (38, 4), (40, 5)] {
-            out[at..at + 2].copy_from_slice(&m.descriptor(i).0.to_le_bytes());
-        }
-        // back to the program's registers
-        let m = &mut self.machine;
-        for (i, s) in saved.iter().enumerate() {
-            m.set_descriptor(i, s.0, s.1, s.2, s.3);
-        }
-        m.set_eax(regs[0]);
-        m.set_ebx(regs[1]);
-        m.set_ecx(regs[2]);
-        m.set_edx(regs[3]);
-        m.set_esi(regs[4]);
-        m.set_edi(regs[5]);
-        m.set(Reg::Bp, bp);
-        if let Some(target) = self.client(structure, offset, CALL_STRUCT) {
-            target.copy_from_slice(&out);
+        self.store_call_regs(&mut regs, flags);
+        self.set_state(&program);
+        if let Some(target) = self.client(sel, offset, regs.0.len()) {
+            target.copy_from_slice(&regs.0);
         }
         self.carry(false);
     }
