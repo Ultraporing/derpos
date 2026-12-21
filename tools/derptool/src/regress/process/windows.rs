@@ -56,6 +56,9 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe procenv winstd.exe",
         "run winstd.exe suspended winstd.exe",
         "run winstd.exe poolalone",
+        "run winstd.exe seh",
+        "run winstd.exe sehbad",
+        "echo alive",
     ]
 }
 
@@ -141,6 +144,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/poolalone.txt"),
             "Windows program: a pool timer and wait run without any work item, as on Windows",
         ),
+        (
+            51,
+            include_str!("../windows/seh.txt"),
+            "Windows program: structured exception handling and the x64 unwinder behave as on Windows",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -167,6 +175,13 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         owin[46].contains("callback nowhere: true")
             && owin[46].contains("pool forged done, work ran 1")
             && owin[47].contains("alive"),
+    );
+    r.check(
+        "Windows program: an exception nobody handles ends the program with its code",
+        owin[52].contains("sehbad: raising")
+            && !owin[52].contains("still here")
+            && owin[52].contains("exit code -536866252") // 0xE0001234
+            && owin[53].contains("alive"),
     );
     r.check(
         "Windows program: imports by ordinal come from the DLL's export table",
