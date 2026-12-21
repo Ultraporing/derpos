@@ -31,6 +31,19 @@ impl Process {
         None
     }
 
+    /// The raw bytes of a NUL terminated string, without the NUL and without any recoding.
+    pub(super) fn cbytes(&mut self, address: u64, limit: u64) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        for i in 0..limit {
+            let physical = self.translate(address.checked_add(i)?, false)?;
+            match unsafe { (physical as *const u8).read() } {
+                0 => return Some(bytes),
+                b => bytes.push(b),
+            }
+        }
+        None
+    }
+
     /// `put_wide` for narrow text: the bytes written without the NUL, or the bytes needed with it.
     pub(super) fn put_narrow(&mut self, address: u64, capacity: u64, text: &str) -> u64 {
         let needed = text.len() as u64 + 1;
@@ -269,26 +282,26 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         | "GetSystemDefaultUILanguage" => Done::Return(0x409),
         // lstrcpyA(to, from), lstrcpynA(to, from, count), lstrcatA(to, from): the program asks for the copy
         "lstrcpyA" | "lstrcpynA" | "lstrcatA" => {
-            let Some(from) = p.cstr(a[1], 1 << 16) else { return fail(p, INVALID_PARAMETER) };
+            let Some(mut from) = p.cbytes(a[1], 1 << 16) else { return fail(p, INVALID_PARAMETER) };
             let at = if name == "lstrcatA" {
-                let Some(old) = p.cstr(a[0], 1 << 16) else { return fail(p, INVALID_PARAMETER) };
+                let Some(old) = p.cbytes(a[0], 1 << 16) else { return fail(p, INVALID_PARAMETER) };
                 a[0] + old.len() as u64
             } else {
                 a[0]
             };
-            let room = if name == "lstrcpynA" { a[2] as u32 as u64 } else { u64::MAX };
-            let mut text = from.as_str();
-            if room != u64::MAX {
-                // at most count - 1 bytes and the NUL (cut at a character boundary)
-                let mut cut = (room.saturating_sub(1) as usize).min(text.len());
-                while !text.is_char_boundary(cut) {
-                    cut -= 1;
+            if name == "lstrcpynA" {
+                // at most count - 1 bytes and the NUL
+                from.truncate((a[2] as u32 as usize).saturating_sub(1));
+                if a[2] as u32 == 0 {
+                    return fail(p, INVALID_PARAMETER);
                 }
-                text = &text[..cut];
             }
-            if room == 0 || p.put_narrow(at, u64::MAX, text) != text.len() as u64 {
+            from.push(0);
+            if at == 0 || !p.accessible(at, from.len() as u64, true) {
                 return fail(p, INVALID_PARAMETER);
             }
+            // SAFETY: the range was checked, `from` lies in kernel memory
+            unsafe { core::ptr::copy_nonoverlapping(from.as_ptr(), at as *mut u8, from.len()) }
             Done::Return(a[0])
         }
         // GetSystemPowerStatus: on mains power, no battery
@@ -318,7 +331,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if name == "GetProcessTimes" && p.process_handle(a[0]).is_none() {
                 return fail(p, INVALID_HANDLE);
             }
-            let arguments = [a[1], a[2], p.stack_argument(rsp, 0), p.stack_argument(rsp, 1)];
+            let arguments = [a[1], a[2], a[3], p.stack_argument(rsp, 0)];
             p.store_qword(arguments[0], 0);
             p.store_qword(arguments[1], 0);
             p.store_qword(arguments[2], 0);

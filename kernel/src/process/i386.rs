@@ -79,6 +79,17 @@ pub fn syscall32(frame: &mut Frame) -> bool {
             *value += BASE; // null stays null
         }
     }
+    // arguments that are signed ints: a negative one must stay negative in 64 bits
+    let signed: &[usize] = match number {
+        37 => &[0, 1], // kill(pid, signal)
+        168 => &[2],   // poll timeout
+        295 => &[0],   // openat directory (AT_FDCWD is -100)
+        192 => &[4],   // mmap2 descriptor (-1 for anonymous memory)
+        _ => &[],
+    };
+    for &i in signed {
+        a[i] = a[i] as u32 as i32 as i64 as u64;
+    }
     if number == 192 {
         a[5] *= PAGE; // mmap2 counts the offset in pages
     }

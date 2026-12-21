@@ -97,7 +97,7 @@ impl Process {
         }
     }
 
-    fn is_overlapped(&self, descriptor: u64) -> bool {
+    pub(super) fn is_overlapped(&self, descriptor: u64) -> bool {
         descriptor.checked_sub(3).is_some_and(|slot| slot < 64 && self.winx.ov.flagged >> slot & 1 != 0)
     }
 
@@ -308,6 +308,14 @@ impl Process {
         let mut list = queue.list.lock();
         if list.len() >= MAX_PENDING || queue.bytes.load(Ordering::Acquire) + size > MAX_BYTES as u64 {
             drop(list);
+            // a write that got part of its data into the pipe reports that part: a retry must not repeat it
+            if let Op::Write { done, .. } = &op
+                && *done > 0
+            {
+                let bytes = *done as u32;
+                self.finish_overlapped(ov, 0, bytes);
+                return self.overlapped_result(0, bytes, count);
+            }
             self.finish_overlapped(ov, 0xC000_009A, 0);
             return self.overlapped_fail(NO_RESOURCES);
         }
