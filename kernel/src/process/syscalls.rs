@@ -52,6 +52,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
         2 => process.open(a, b),
         // openat, relative to the current directory only (AT_FDCWD)
         257 if a as i32 == -100 => process.open(b, c),
+        257 => process.open_at(a, b, c),
+        80 => process.chdir(a),
+        81 => process.fchdir(a),
+        332 => process.statx(a, b, c, e),
         3 => process.close(a),
         22 | 293 => process.pipe(a),
         32 => process.duplicate(a, None),
@@ -82,8 +86,15 @@ pub fn syscall(frame: &mut Frame) -> bool {
         217 => process.getdents(a, b, c),
         19 => process.vectored(false, a, b, c),
         20 => process.vectored(true, a, b, c),
-        // poll: event devices are ready when an event waits; terminals, pipes and files always are (evdev.rs)
-        7 if b <= 16 => process.poll(a, b, c as i32),
+        // poll, ppoll, select, pselect6 (poll.rs); pselect6 has its mask in a pointer pair, so no mask is passed
+        7 => process.poll(a, b, c, false, 0, 8),
+        271 => process.poll(a, b, c, true, d, e),
+        23 => process.select(a, [b, c, d], e, true, 0),
+        270 if f == 0 || process.accessible(f, 16, false) => {
+            let mask = if f == 0 { 0 } else { unsafe { (f as *const u64).read_unaligned() } };
+            process.select(a, [b, c, d], e, false, mask)
+        }
+        270 => EFAULT,
         12 => process.set_brk(a),
         // mprotect and munmap are accepted and ignored: pages stay as they are
         10 => process.protect(a, b, c),
@@ -124,10 +135,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             0
         }
         // getcwd: files are all found from the shell's directory, shown as "/"
-        79 if b >= 2 && process.accessible(a, 2, true) => {
-            unsafe { core::ptr::copy_nonoverlapping(b"/\0".as_ptr(), a as *mut u8, 2) }
-            2
-        }
+        79 => process.getcwd(a, b),
         // gettimeofday and clock_gettime
         96 if process.accessible(a, 16, true) => {
             unsafe { (a as *mut [u64; 2]).write_unaligned([crate::clock::unix_time(), 0]) }

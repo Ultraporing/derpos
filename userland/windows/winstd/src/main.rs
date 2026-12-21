@@ -8,6 +8,7 @@ mod gui;
 mod mapping;
 mod memtime;
 mod once;
+mod pipes;
 mod poke;
 mod pool;
 mod procenv;
@@ -47,6 +48,7 @@ fn main() {
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),
+        Some("pipes") => pipes::run(&args[2]),
         Some("procenv") => procenv::run(&args[2]),
         Some("suspended") => suspended::run(&args[2]),
         Some("child") => procs::child(&args[2..]),

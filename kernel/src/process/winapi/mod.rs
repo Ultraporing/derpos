@@ -58,6 +58,7 @@ pub(super) struct State {
     env_block: u64,                     // the block GetEnvironmentStrings gave, 0 after the variables changed
     cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
     pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
+    pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -86,6 +87,7 @@ mod gdi;
 mod locale;
 mod mapping;
 mod memapi;
+mod namedpipes;
 mod native;
 mod ordinals;
 pub(super) mod paths;
@@ -240,12 +242,13 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 23] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 24] = [
     runtime::call,
     sync::call,
     timers::call,
     processes::call,
     pipes::call,
+    namedpipes::call,
     threadobj::call,
     memapi::call,
     mapping::call,

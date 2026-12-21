@@ -22,6 +22,24 @@ pub const SCRIPTS: &[(&str, &str)] = &[
         "B2.DS",
         "@trace off\nfor i in a b c\n  for j in 1 2\n    if test $j = 2\n      continue\n    end\n    echo $i$j\n  end\nend\nwhile false\n  echo never\nend\nfor e in\n  echo never\nend\necho done $?\n",
     ),
+    (
+        "C1.DS",
+        "@trace off\nset V=abcdef\necho ${#V} ${V:2:3} ${V:-x} ${U:-dflt} ${U:=set-now} $U ${V//c/XY} ${V:4} ${V: -2}\n\
+         set A=$(echo hello  world)\necho [$A] $(echo $(echo nested))\necho '$(echo no)'\n\
+         set P=1\nset Q=$(( P = 40 + 2 ))\necho $P $Q $(( P++ )) $P $(( P -= 2 )) $(( 5 == 5 ))\n\
+         function f\n  local V=in\n  g\n  echo f-sees $V\nend\nfunction g\n  set V=changed\nend\nf\necho after $V\n",
+    ),
+    (
+        "C2.DS",
+        "@trace off\ncase abc in\n  x*)\n    echo wrong\n    ;;\n  a?c|zzz)\n    echo matched\n    ;;\n  *)\n    echo wrong2\n    ;;\nend\n\
+         case nothing in\n  a)\n    echo wrong\n    ;;\nend\necho none $?\n\
+         if false\n  echo no\nelif false\n  echo no\nelse if true\n  echo elif-ok\nelse\n  echo no\nend\n\
+         echo $(echo c b a | rev)x\n",
+    ),
+    (
+        "C3.DS",
+        "@trace off\n-echo ${V:}\n-echo ${V:x:y} never\n-set L=$(echo \"a>b\")\n-echo L=[$L]\n-local Z=1\necho st=$?\n",
+    ),
     ("M.DS", "set A=$1\necho in-source $1\n"),
 ];
 
@@ -33,7 +51,7 @@ pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
         let _ = fs::write(&path, text);
         args.push(format!("{name}={}", path.display()));
     }
-    for example in ["hello", "count", "sysinfo", "checks", "math", "loops"] {
+    for example in ["hello", "count", "sysinfo", "checks", "math", "loops", "flow"] {
         let path = root.join("examples").join(format!("{example}.ds"));
         args.push(format!("{}.DS={}", example.to_ascii_uppercase(), path.display()));
     }
@@ -190,6 +208,10 @@ pub fn script_steps() -> Vec<Step> {
         "echo st=$?",
         "ds loops.ds",
         "ds B1.DS",
-        "ds B2.DS"
+        "ds B2.DS",
+        "ds -q flow.ds",
+        "ds C1.DS",
+        "ds C2.DS",
+        "ds C3.DS"
     ]
 }

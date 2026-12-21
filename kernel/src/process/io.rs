@@ -74,7 +74,7 @@ impl Process {
     }
 
     fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
-        if end.write {
+        if !end.can_read() {
             return EBADF;
         }
         let length = length.min(1 << 16);
@@ -84,16 +84,13 @@ impl Process {
         loop {
             // the writers are looked at first: bytes written before the last close are still read
             let open = end.pipe.writers.load(Ordering::Acquire) != 0;
-            let data: Vec<u8> = {
-                let mut bytes = end.pipe.bytes.lock();
-                let n = bytes.len().min(length as usize);
-                bytes.drain(..n).collect()
-            };
+            let (data, more) = end.pipe.take(length as usize, end.message_read.load(Ordering::Relaxed));
             if !data.is_empty() || length == 0 || !open {
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 if !data.is_empty() {
                     task::wake(key(&*end.pipe)); // room for a waiting writer
                 }
+                self.winx.more_data = more; // ReadFile says ERROR_MORE_DATA
                 return data.len() as i64;
             }
             if self.interrupted() {
@@ -104,31 +101,41 @@ impl Process {
     }
 
     fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
-        if !end.write {
-            return EBADF;
-        }
+        let Some(target) = end.target().cloned() else { return EBADF };
         let length = length.min(1 << 20);
+        if length == 0 {
+            return 0; // no buffer is needed for nothing
+        }
         if !self.accessible(address, length, false) {
             return EFAULT;
         }
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        let message = target.is_message();
+        if message && data.len() > PIPE_SIZE {
+            return EINVAL;
+        }
         let mut done = 0;
+        // a message goes in whole or not at all; an empty one is nothing
         while done < data.len() {
-            if end.pipe.readers.load(Ordering::Acquire) == 0 {
+            if target.readers.load(Ordering::Acquire) == 0 {
                 return if done > 0 { done as i64 } else { EPIPE };
             }
-            {
-                let mut bytes = end.pipe.bytes.lock();
+            if message {
+                if target.put_message(&data) {
+                    done = data.len();
+                }
+            } else {
+                let mut bytes = target.bytes.lock();
                 let room = PIPE_SIZE.saturating_sub(bytes.len()).min(data.len() - done);
                 bytes.extend(&data[done..done + room]);
                 done += room;
             }
-            task::wake(key(&*end.pipe));
+            task::wake(key(&*target));
             if done < data.len() {
                 if self.interrupted() {
                     return EINTR;
                 }
-                self.sleep_unlocked(key(&*end.pipe));
+                self.sleep_unlocked(key(&*target));
             }
         }
         length as i64

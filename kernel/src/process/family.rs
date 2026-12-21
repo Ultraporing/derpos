@@ -22,6 +22,7 @@ impl Process {
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
         (child.signal_stack, child.name) = (self.signal_stack, self.name);
+        child.cwd = self.cwd.clone();
         child.own.blocked.store(self.own.blocked.load(Ordering::Acquire), Ordering::Release);
         child.shared = self.shared.clone();
         child.own.live.store(1, Ordering::Release);
@@ -55,7 +56,7 @@ impl Process {
             if pointer == 0 {
                 break;
             }
-            match self.path(pointer) {
+            match self.path_text(pointer) {
                 Some(a) => arguments.push(a),
                 None => return EFAULT,
             }

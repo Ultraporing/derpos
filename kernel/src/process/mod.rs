@@ -16,12 +16,16 @@ mod evdev;
 mod events;
 mod extra;
 mod family;
+mod fileops;
 mod files;
 mod i386;
 mod io;
 mod jobs;
 mod loader;
 mod memory;
+mod named;
+mod pipe;
+mod poll;
 mod run;
 mod signals;
 mod stats;
@@ -57,6 +61,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use pipe::{Pipe, PipeEnd};
 
 const PAGE: u64 = 4096;
 /// The user window: 1 GiB in PML4 slot 255.
@@ -123,42 +128,6 @@ pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
 
 /// The loaded data (empty after storing) or an error.
 pub type Response = Result<Vec<u8>, &'static str>;
-
-/// A pipe: bytes written at one end are read at the other.
-#[derive(Default)]
-struct Pipe {
-    bytes: Lock<alloc::collections::VecDeque<u8>>,
-    readers: AtomicU32,
-    writers: AtomicU32,
-}
-
-/// One end of a pipe. Copies (dup, fork) count, so the other end sees the last close.
-struct PipeEnd {
-    pipe: Arc<Pipe>,
-    write: bool,
-}
-
-impl PipeEnd {
-    fn new(pipe: &Arc<Pipe>, write: bool) -> PipeEnd {
-        let count = if write { &pipe.writers } else { &pipe.readers };
-        count.fetch_add(1, Ordering::AcqRel);
-        PipeEnd { pipe: pipe.clone(), write }
-    }
-}
-
-impl Clone for PipeEnd {
-    fn clone(&self) -> PipeEnd {
-        PipeEnd::new(&self.pipe, self.write)
-    }
-}
-
-impl Drop for PipeEnd {
-    fn drop(&mut self) {
-        let count = if self.write { &self.pipe.writers } else { &self.pipe.readers };
-        count.fetch_sub(1, Ordering::AcqRel);
-        task::wake(key(&*self.pipe)); // the other end sees the close
-    }
-}
 
 #[derive(Clone)]
 struct OpenFile {
@@ -228,6 +197,7 @@ pub struct Process {
     own: Arc<Own>,
     handlers: [SigAction; 65],        // by signal number
     signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
+    cwd: String,                      // chdir: an absolute path, empty until the program changes directory
     name: [u8; 16],                   // prctl PR_SET_NAME
 }
 
@@ -247,6 +217,7 @@ struct Shared {
     family: Lock<Vec<Child>>,          // everything started with fork
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
     events: Arc<events::Events>,       // press and release events for event devices and console records
+    named: Lock<named::Registry>,      // the named pipes of this run (named.rs)
 }
 
 /// What belongs to one process (the first and the ones made by fork).
@@ -349,6 +320,7 @@ impl Process {
             own: Arc::default(),
             handlers: [SigAction::default(); 65],
             signal_stack: None,
+            cwd: String::new(),
             name: extra::DEFAULT_NAME,
         });
         p.root = p.page()?;

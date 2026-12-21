@@ -53,7 +53,8 @@ pub struct Console {
     bg: u32,
     /// While the desktop runs: output is collected here instead of drawn.
     capture: Option<Vec<char>>,
-    redirect: Option<String>, // a shell pipe or `>` collects the output here
+    redirect: Option<String>,    // a shell pipe or `>` collects the output here
+    redirect_outer: Vec<String>, // what an outer collection (a `$( )`) had gathered while an inner one runs
     /// Which desktop terminal the output being printed belongs to (NO_TERMINAL: the one in use).
     tag: u8,
     last_tag: u8,
@@ -101,6 +102,7 @@ pub static CONSOLE: Lock<Console> = Lock::new(Console {
     bg: BLACK,
     capture: None,
     redirect: None,
+    redirect_outer: Vec::new(),
     tag: NO_TERMINAL,
     last_tag: NO_TERMINAL,
     text: Vec::new(),

@@ -219,6 +219,36 @@ fn script_checks(r: &mut R, o: &Outs) {
             && !o[36].contains("a2")
             && !o[36].contains("never"),
     );
+    r.check(
+        "DerpScript flow.ds: elif, case, ${} forms, local, assignments, $(command)",
+        has_all(
+            &o[37],
+            &["-5 is negative", "0 is zero", "7 is small", "99 is big", "notes.txt: text", "photo.png: picture"],
+        ) && has_all(
+            &o[37],
+            &[
+                "song.mp3: other",
+                "README: capitalised",
+                "derpscript.ds has 13 characters, base derpscript",
+                "derpOS.ds",
+            ],
+        ) && has_all(&o[37], &["fallback set", "inside X=101", "outside X=7", "tick 1", "tick 3", "12 24 23"])
+            && !o[37].contains("tick 4"),
+    );
+    r.check(
+        "DerpScript strings: ${} substring, default, replace; $(command); arithmetic assignment; local",
+        has_all(&o[38], &["6 cde abcdef dflt set-now set-now abXYdef ef ef", "[hello world] nested", "$(echo no)"])
+            && has_all(&o[38], &["42 42 42 43 41 1", "f-sees changed", "after abcdef"]),
+    );
+    r.check(
+        "DerpScript case and elif; a pipe inside $( ) works",
+        has_all(&o[39], &["matched", "none 0", "elif-ok", "a b cx"]) && !o[39].contains("wrong"),
+    );
+    r.check(
+        "DerpScript bad input: bad substitution, output with a redirect, local outside a function",
+        has_all(&o[40], &["bad substitution", "command substitution", "local: only inside a function", "st=1", "L=[]"])
+            && !o[40].contains("never"),
+    );
 }
 
 /// Keys sent through the QEMU monitor go through the PS/2 path and the layout tables.
