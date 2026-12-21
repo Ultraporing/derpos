@@ -46,7 +46,7 @@ pub const SCRIPTS: &[(&str, &str)] = &[
 /// A small stick (scripts.img) with the test scripts and the examples of the repository's examples folder.
 pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
     let mut args: Vec<String> = vec![s_(&work.join("scripts.img"))];
-    for (name, text) in SCRIPTS {
+    for (name, text) in SCRIPTS.iter().chain(super::clock_scripts::MORE_SCRIPTS) {
         let path = work.join(name.to_ascii_lowercase());
         let _ = fs::write(&path, text);
         args.push(format!("{name}={}", path.display()));
@@ -212,6 +212,13 @@ pub fn script_steps() -> Vec<Step> {
         "ds -q flow.ds",
         "ds C1.DS",
         "ds C2.DS",
-        "ds C3.DS"
+        "ds C3.DS",
+        "ds C4.DS",
+        "ds C5.DS",
+        "ds C6.DS",
+        "ds C7.DS",
+        "ds C8.DS",
+        "ds C9.DS",
+        "ds C10.DS"
     ]
 }

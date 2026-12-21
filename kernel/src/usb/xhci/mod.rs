@@ -15,7 +15,6 @@ mod hub;
 mod lx;
 mod start;
 mod streams;
-#[cfg(feature = "linux-drivers")]
 mod stuck;
 mod transfer;
 
@@ -189,6 +188,10 @@ pub struct Device {
     pub generation: u32,
     /// Unplugged: no longer listed.
     pub gone: bool,
+    /// The tick of the first OUT transfer to this device since a bulk IN transfer of it ended (0: none),
+    /// and how far the watchdog went for it: 0 nothing, 1 doorbell rung again, 2 restarted (`stuck.rs`, #209).
+    last_out: u64,
+    out_step: u8,
     input: Dma,
     output: Dma,
     buffer: Dma,

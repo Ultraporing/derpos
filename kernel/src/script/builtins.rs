@@ -1,4 +1,4 @@
-//! Shell commands that exist for scripts but work at the prompt too: `test`, `true`, `false`, `sleep`.
+//! Shell commands that exist for scripts but work at the prompt too: `test`, `[[ ]]`, `true`, `false`, `sleep`.
 
 use super::{fail, interrupt, set_status};
 use crate::files::Files;
@@ -33,6 +33,56 @@ fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
         }
         _ => Err("usage: test [!] -z|-n <text> | -e|-f|-d <path> | <a> =|!= <b> | <a> -eq|-ne|-lt|-le|-gt|-ge <b>"),
     }
+}
+
+/// `[[ ... ]]`: like `test`, and `A == pattern` / `A != pattern` match with `*`, `?` and `[...]`. `patterns` holds the
+/// same words as `pattern_words` gives them.
+fn evaluate_double(words: &[&str], patterns: &[String], files: &mut Files) -> Result<bool, &'static str> {
+    let fits = |text: &str| super::pattern::matches(patterns.last().map_or("", String::as_str), text);
+    match words {
+        ["!", rest @ ..] => evaluate_double(rest, patterns, files).map(|v| !v),
+        [text, "==" | "=", _] => Ok(fits(text)),
+        [text, "!=", _] => Ok(!fits(text)),
+        // an unquoted empty variable is gone from the expanded line: `[[ $V == x ]]` is `[[ == x ]]` (compares "" with
+        // x), `[[ x == $V ]]` is `[[ x == ]]` (compares x with "")
+        ["==" | "=", _] => Ok(fits("")),
+        ["!=", _] => Ok(!fits("")),
+        [text, "==" | "="] => Ok(text.is_empty()),
+        [text, "!="] => Ok(!text.is_empty()),
+        _ => evaluate(words, files),
+    }
+}
+
+/// The words of `pipe::words(args)` as patterns: a wildcard in quotes stands for itself (`"a*"` does not match "abc",
+/// `"a*"b*` matches "a*bc"), so it becomes a class of one character.
+fn pattern_words(args: &str) -> Vec<String> {
+    let (mut out, mut word, mut quote, mut any) = (Vec::new(), String::new(), None, false);
+    for c in args.chars() {
+        match c {
+            '"' | '\'' if quote.is_none() || quote == Some(c) => {
+                quote = if quote.is_some() { None } else { Some(c) };
+                any = true;
+            }
+            c if c.is_whitespace() && quote.is_none() => {
+                if any {
+                    out.push(core::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            '*' | '?' | '[' if quote.is_some() => {
+                word.extend(['[', c, ']']);
+                any = true;
+            }
+            c => {
+                word.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        out.push(word);
+    }
+    out
 }
 
 /// `sleep 2`, `sleep 1.5`, `sleep 250ms`: waits, up to an hour; stops early when the script is interrupted.
@@ -73,6 +123,25 @@ pub fn run(command: &str, args: &str, files: &mut Files) -> bool {
                 Ok(false) => set_status(1),
                 Err(message) => {
                     println!("test: {message}");
+                    set_status(2);
+                }
+            }
+        }
+        "[[" => {
+            let owned = crate::pipe::words(args);
+            let mut words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            if words.pop() != Some("]]") {
+                println!("[[: needs a ]] at the end");
+                set_status(2);
+                return true;
+            }
+            let mut patterns = pattern_words(args);
+            patterns.truncate(words.len()); // without the ]]
+            match evaluate_double(&words, &patterns, files) {
+                Ok(true) => {}
+                Ok(false) => set_status(1),
+                Err(message) => {
+                    println!("[[: {message}");
                     set_status(2);
                 }
             }

@@ -324,9 +324,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(1)
         }
-        "AdjustWindowRect" | "AdjustWindowRectEx" | "ClientToScreen" | "ScreenToClient" | "SetCursor" => {
-            Done::Return(1)
-        }
         // RegisterRawInputDevices(devices, count, size): only the mouse (usage page 1, usage 2) is served
         "RegisterRawInputDevices" => {
             if a[2] != 16 || a[1] == 0 || a[1] > 8 || !p.accessible(a[0], a[1] * 16, false) {
@@ -375,12 +372,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             crate::gui::native::of_process(p.id as u32, |w| w.clip = a[0] != 0);
             Done::Return(1)
         }
-        "GetCursorPos" => {
-            if p.accessible(a[0], 8, true) {
-                unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 8) }
-            }
-            Done::Return(1)
-        }
         "InvalidateRect" => {
             if let Some(id) = window_of(p, a[0]) {
                 crate::gui::native::with(id, |w| w.paint = true);
@@ -413,14 +404,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(1)
         }
-        "LoadCursorW" | "LoadIconW" | "LoadImageW" | "CreateFontW" => Done::Return(1),
-        "GetSystemMetrics" => Done::Return(match a[0] {
-            0 => 1280,
-            1 => 800,
-            _ => 0,
-        }),
-        "GetDeviceCaps" => Done::Return(if a[1] == 88 || a[1] == 90 { 96 } else { 0 }),
-        "GetKeyState" | "GetAsyncKeyState" => none,
+        "CreateFontW" => Done::Return(1),
         "MessageBoxW" => {
             let (text, caption) = (p.wide(a[1], 512).unwrap_or_default(), p.wide(a[2], 128).unwrap_or_default());
             console::print_for(p.output_terminal, &alloc::format!("\n[{caption}] {text}\n"));

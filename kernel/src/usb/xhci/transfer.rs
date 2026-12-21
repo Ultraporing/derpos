@@ -83,6 +83,13 @@ impl Controller {
         (e.data_trb, e.last_trb, e.length, e.residual) = (trb, trb, length, 0);
         (e.busy, e.submitted) = (true, true);
         (e.since, e.rung_again) = (cpu::ticks(), false);
+        // the clock runs from the first frame without an answer: a host that keeps asking does not put it off.
+        // After a restart the watch begins again some time later (a quiet network answers nothing for long).
+        let now = cpu::ticks().max(1);
+        let again = d.out_step >= 2 && now.saturating_sub(d.last_out) > stuck::AGAIN;
+        if address & 0x80 == 0 && (d.last_out == 0 || again) {
+            (d.last_out, d.out_step) = (now, 0);
+        }
         write32(self.doorbells + 4 * slot as usize, index as u32);
         Ok(())
     }
@@ -103,10 +110,17 @@ impl Controller {
         e.submitted = false;
         let (code, got) = (e.code, e.length - e.residual.min(e.length));
         if code != CC_SUCCESS && code != CC_SHORT {
+            stuck::say_failed(self.devices[device].port, address, code);
             self.reset_endpoint(device, index)?;
             // CLEAR_FEATURE(ENDPOINT_HALT)
             self.control(device, 0x02, 1, 0, address as u16, &mut [])?;
             return Err(if code == CC_STALL { Error::Stalled } else { Error::Failed });
+        }
+        let context_size = self.context_size;
+        let d = &mut self.devices[device];
+        if stuck::is_bulk_in(d, context_size, index) {
+            // anything that came in (even nothing: a zero-length packet) shows that the device answers
+            (d.last_out, d.out_step) = (0, 0);
         }
         Ok(Some(got as usize))
     }

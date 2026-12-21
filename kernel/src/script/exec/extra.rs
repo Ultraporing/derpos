@@ -1,6 +1,8 @@
-//! Parts of the engine that go beyond running one line: `$(command)`, `case` and `local`.
+//! Parts of the engine that go beyond running one line: `$(command)`, `case`, `local`, here-documents, `trap` and
+//! `set -e` / `set -u`.
 
 use super::{Flow, Run};
+use crate::script::here::{self, Here};
 use crate::script::parse::Clause;
 use crate::script::pattern;
 use crate::{console, println};
@@ -12,6 +14,8 @@ const MAX_SUBSTITUTION_DEPTH: u32 = 4;
 const MAX_SUBSTITUTION_TEXT: usize = 4096;
 /// Most variables one function call may make local.
 const MAX_LOCALS: usize = 16;
+/// A trap is one command line.
+const MAX_TRAP: usize = 1000;
 
 impl Run<'_> {
     /// Replaces the variables, `$(( ))` and `$(command)` of a script line.
@@ -112,6 +116,91 @@ impl Run<'_> {
                 Some(v) => crate::vars::variable_set(&name, &v),
                 None => crate::vars::variable_unset(&name),
             }
+        }
+    }
+
+    /// A command with a here-document or here-string as its input.
+    pub(super) fn run_here(&mut self, line: &str, here: &Here) -> Flow {
+        let body = if here.expand {
+            // a quote in the text is a plain character: hide it from the expansion, which keeps 'single quotes' literal
+            match self.expand(&here.text.replace('\'', "\u{E000}")) {
+                Ok(text) => text.replace('\u{E000}', "'"),
+                Err(error) => {
+                    if !error.is_empty() {
+                        println!("{error}");
+                    }
+                    super::set_status(1);
+                    return Flow::Done;
+                }
+            }
+        } else {
+            here.text.clone()
+        };
+        self.err_told = false; // a `$(...)` in the text may have set it
+        crate::shell::execute_with_input(line, crate::vars::cut(&body, here::MAX_BODY), self.runtime, self.files);
+        Flow::Done
+    }
+
+    /// `set -e`, `set +e`, `set -u`, `set +u`.
+    pub(super) fn option(&mut self, flag: &str) {
+        match flag {
+            "-e" | "+e" => self.errexit = flag == "-e",
+            _ => {
+                crate::vars::set_nounset(flag == "-u");
+            }
+        }
+    }
+
+    /// `trap 'command' EXIT|ERR`, `trap - EXIT|ERR`, `trap` (lists them). There are no signals to catch.
+    pub(super) fn trap(&mut self, args: &str) {
+        let words = crate::pipe::words(args);
+        if words.is_empty() {
+            for (name, trap) in [("EXIT", &self.exit_trap), ("ERR", &self.err_trap)] {
+                if let Some(command) = trap {
+                    println!("trap '{command}' {name}");
+                }
+            }
+            return;
+        }
+        let command = words[0].trim();
+        let (clear, events) = (command == "-", &words[1..]);
+        let valid = !events.is_empty() && command.len() <= MAX_TRAP;
+        let known = events.iter().all(|e| matches!(e.to_ascii_uppercase().as_str(), "EXIT" | "0" | "ERR"));
+        if !valid || !known {
+            println!(
+                "usage: trap 'command' EXIT|ERR   or   trap - EXIT|ERR (no signals; one line of at most {MAX_TRAP})"
+            );
+            return crate::script::fail();
+        }
+        for event in events {
+            let slot = if event.eq_ignore_ascii_case("ERR") { &mut self.err_trap } else { &mut self.exit_trap };
+            *slot = (!clear).then(|| String::from(command));
+        }
+    }
+
+    /// Runs the ERR trap (`err`) or the EXIT trap; the status of the command that ran before stays.
+    pub(super) fn run_trap(&mut self, err: bool) -> Option<Flow> {
+        let line = if err { self.err_trap.clone() } else { self.exit_trap.take() }?;
+        if self.in_trap {
+            return None;
+        }
+        let status = super::status();
+        self.in_trap = true;
+        let flow = match self.expand(&line) {
+            Ok(line) => Some(self.dispatch(&line)),
+            Err(_) => None,
+        };
+        self.in_trap = false;
+        super::set_status(status);
+        flow
+    }
+
+    /// The script ends with `code`: the EXIT trap runs first (its own `exit N` changes the code).
+    pub(super) fn finish(&mut self, code: i32) -> i32 {
+        super::set_status(code);
+        match self.run_trap(false) {
+            Some(Flow::Exit(code)) => code,
+            _ => code,
         }
     }
 }

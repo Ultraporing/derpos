@@ -5,6 +5,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::here::{self, Bodies, Here, Spec};
+
 pub const MAX_LINES: usize = 10_000;
 pub const MAX_LINE: usize = 1000;
 pub const MAX_DEPTH: usize = 16;
@@ -17,6 +19,8 @@ pub struct Command {
     pub quiet: bool,
     /// `-`: a failure does not stop the script.
     pub ignore: bool,
+    /// `<<TAG` or `<<< text`: what the command reads.
+    pub here: Option<Here>,
 }
 
 pub enum Node {
@@ -86,6 +90,8 @@ struct Parser<'a> {
     names: Vec<String>,
     /// Loops the line being parsed is inside of (0 in a function's own top level).
     loops: usize,
+    /// The bodies of the here-documents, not yet given to their command.
+    bodies: Bodies,
 }
 
 /// Splits off the `@` and `-` markers in front of a line.
@@ -105,7 +111,7 @@ fn markers(line: &str) -> (bool, bool, &str) {
 }
 
 fn command(line: usize, quiet: bool, ignore: bool, text: &str) -> Command {
-    Command { line, text: String::from(text), quiet, ignore }
+    Command { line, text: String::from(text), quiet, ignore, here: None }
 }
 
 /// The condition of an `if` or `elif` line (`then` at the end is allowed).
@@ -114,7 +120,16 @@ fn condition(number: usize, quiet: bool, ignore: bool, rest: &str, what: &str) -
     if text.is_empty() || text == "then" {
         return Err(format!("line {number}: {what} needs a command"));
     }
+    refuse_here(number, text)?;
     Ok(command(number, quiet, ignore, text))
+}
+
+/// A condition line cannot take input: `<<` and `<<<` belong on a plain command line.
+fn refuse_here(number: usize, text: &str) -> Result<(), String> {
+    match here::split(text) {
+        Some(_) => Err(format!("line {number}: a here-document or here-string goes on a plain command line")),
+        None => Ok(()),
+    }
 }
 
 impl Parser<'_> {
@@ -216,6 +231,7 @@ impl Parser<'_> {
                     if condition.is_empty() {
                         return Err(format!("line {number}: while needs a command"));
                     }
+                    refuse_here(number, condition)?;
                     let body = self.loop_body(depth, number, "while")?;
                     nodes.push(Node::While { condition: command(number, quiet, ignore, condition), body });
                 }
@@ -267,36 +283,61 @@ impl Parser<'_> {
                     self.names.push(String::from(name));
                     nodes.push(Node::Function { name: String::from(name), body });
                 }
-                _ => nodes.push(Node::Command(command(number, quiet, ignore, text))),
+                _ => nodes.push(Node::Command(self.plain(number, quiet, ignore, text))),
             }
         }
         Ok((nodes, Stop::Eof))
+    }
+
+    /// A command line, with the here-document or here-string it asks for.
+    fn plain(&mut self, number: usize, quiet: bool, ignore: bool, text: &str) -> Command {
+        let Some((cut, spec)) = here::split(text) else { return command(number, quiet, ignore, text) };
+        let here = match spec {
+            Spec::Document { .. } => {
+                let at = self.bodies.iter().position(|(line, _)| *line == number);
+                at.map(|at| self.bodies.remove(at).1)
+            }
+            Spec::Text { text, expand } => Some(Here { text: text + "\n", expand }),
+        };
+        Command { here, ..command(number, quiet, ignore, &cut) }
     }
 }
 
 /// Parses a script; the error names the line.
 pub fn parse(text: &str) -> Result<Vec<Node>, String> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let mut lines = Vec::new();
-    for (i, raw) in text.lines().enumerate() {
-        let line = raw.trim();
+    let all: Vec<&str> = text.lines().collect();
+    let (mut lines, mut bodies, mut i) = (Vec::new(), Vec::new(), 0);
+    while i < all.len() {
+        let (number, line) = (i + 1, all[i].trim());
+        i += 1;
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if line.chars().count() > MAX_LINE {
-            return Err(format!("line {}: longer than {MAX_LINE} characters", i + 1));
+            return Err(format!("line {number}: longer than {MAX_LINE} characters"));
         }
         if lines.len() >= MAX_LINES {
             return Err(format!("more than {MAX_LINES} lines"));
         }
-        lines.push((i + 1, line));
+        if let Some((_, Spec::Document { tag, tabs, expand })) = here::split(line) {
+            let (text, next) = here::collect(&all, i, &tag, tabs)
+                .map_err(|why| format!("line {number}: the here-document {why} ({tag})"))?;
+            bodies.push((number, Here { text, expand }));
+            i = next;
+        }
+        lines.push((number, line));
     }
-    let mut parser = Parser { lines, at: 0, names: Vec::new(), loops: 0 };
-    match parser.block(0)? {
-        (nodes, Stop::Eof) => Ok(nodes),
-        (_, Stop::End(line)) => Err(format!("line {line}: end without if, loop or function")),
-        (_, Stop::Else(line)) => Err(format!("line {line}: else without if")),
-        (_, Stop::Elif(c)) => Err(format!("line {}: elif without if", c.line)),
-        (_, Stop::Semi(line)) => Err(format!("line {line}: ;; outside of a case")),
+    let mut parser = Parser { lines, at: 0, names: Vec::new(), loops: 0, bodies };
+    let tree = match parser.block(0)? {
+        (nodes, Stop::Eof) => nodes,
+        (_, Stop::End(line)) => return Err(format!("line {line}: end without if, loop or function")),
+        (_, Stop::Else(line)) => return Err(format!("line {line}: else without if")),
+        (_, Stop::Elif(c)) => return Err(format!("line {}: elif without if", c.line)),
+        (_, Stop::Semi(line)) => return Err(format!("line {line}: ;; outside of a case")),
+    };
+    match parser.bodies.first() {
+        Some((line, _)) => Err(format!("line {line}: a here-document goes on a plain command line")),
+        None => Ok(tree),
     }
 }

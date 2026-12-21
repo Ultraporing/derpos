@@ -17,7 +17,7 @@ const MAPPINGS32: u64 = 0x4000_0000;
 
 impl Process {
     /// The page tables of both views: four page directories in the kernel's window and in the program's own.
-    fn prepare_compat(&mut self) -> Result<(), &'static str> {
+    pub(super) fn prepare_compat(&mut self) -> Result<(), &'static str> {
         let window = self.page()?;
         let low = self.page()?;
         let user = self.page()?;

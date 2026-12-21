@@ -38,6 +38,7 @@ impl Process {
             writing: false,
             dir: false,
             ranged: None,
+            special: None,
         };
         let descriptor = self.add_file(Some(file), first) as u64;
         self.set_inherit(descriptor, inherit);

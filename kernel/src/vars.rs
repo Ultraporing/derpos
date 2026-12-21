@@ -1,5 +1,6 @@
 //! Shell variables: `set NAME=value`, `$NAME` and `${NAME...}` expansion, `$?`, `$#` and `$(( ))`.
 
+mod array;
 mod assign;
 mod param;
 
@@ -7,10 +8,23 @@ use crate::console::SLOTS;
 use crate::{println, script};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// The variables of every console: each shell has its own.
 static VARIABLES: crate::sync::Lock<[Vec<(String, String)>; SLOTS]> =
     crate::sync::Lock::new([const { Vec::new() }; SLOTS]);
+
+/// `set -u` of every console: expanding a variable that is not set is an error.
+static NOUNSET: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+
+/// Is `set -u` on for the caller's console?
+pub fn nounset() -> bool {
+    NOUNSET[(crate::task::console() as usize).min(SLOTS - 1)].load(Ordering::Relaxed)
+}
+
+pub fn set_nounset(on: bool) {
+    NOUNSET[(crate::task::console() as usize).min(SLOTS - 1)].store(on, Ordering::Relaxed);
+}
 
 /// The variables of the caller's console.
 fn mine(all: &mut [Vec<(String, String)>; SLOTS]) -> &mut Vec<(String, String)> {
@@ -33,10 +47,15 @@ pub fn variable_get(name: &str) -> Option<String> {
 
 /// Sets a variable (silently ignored when 128 are in use).
 pub fn variable_set(name: &str, value: &str) {
+    let _ = variable_set_checked(name, value);
+}
+
+/// Like `variable_set`, but false if the variable could not be stored (the name is too long or 128 are in use).
+pub fn variable_set_checked(name: &str, value: &str) -> bool {
     // a variable has a limited size, however a script builds it (the table has a limit of entries as well)
     let value = cut(value, 4096);
     if name.len() > 128 {
-        return;
+        return false;
     }
     let mut all = VARIABLES.lock();
     let variables = mine(&mut all);
@@ -44,7 +63,10 @@ pub fn variable_set(name: &str, value: &str) {
         entry.1 = String::from(value);
     } else if variables.len() < 128 {
         variables.push((String::from(name), String::from(value)));
+    } else {
+        return false;
     }
+    true
 }
 
 /// At most `max` bytes of the text, cut at a character boundary.
@@ -59,6 +81,12 @@ pub fn cut(text: &str, max: usize) -> &str {
 /// The names of the variables that are set (for Tab completion).
 pub fn variable_names() -> Vec<String> {
     mine(&mut VARIABLES.lock()).iter().map(|(n, _)| n.clone()).collect()
+}
+
+/// `unset NAME`: the variable, and the array of that name.
+pub fn unset(name: &str) {
+    variable_unset(name);
+    array::unset(name);
 }
 
 pub fn variable_unset(name: &str) {
@@ -189,7 +217,7 @@ fn expand_at(line: &str, depth: usize, sub: &mut Option<Substitute>) -> Result<S
             i += 1;
             continue;
         }
-        out.push_str(&param::value_of(&name).unwrap_or_default());
+        out.push_str(&param::checked_value(&name)?);
         i = end;
     }
     Ok(out)
@@ -209,6 +237,13 @@ pub fn set_variable(args: &str) {
         script::fail();
         return;
     };
+    if let Some(done) = array::set_form(name.trim(), value) {
+        if let Err(error) = done {
+            println!("{error}");
+            script::fail();
+        }
+        return;
+    }
     let (name, value) = (name.trim(), value.trim().trim_matches('"'));
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
         println!("set: a name has letters, digits and _");

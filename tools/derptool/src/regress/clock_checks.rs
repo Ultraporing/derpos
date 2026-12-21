@@ -249,6 +249,46 @@ fn script_checks(r: &mut R, o: &Outs) {
         has_all(&o[40], &["bad substitution", "command substitution", "local: only inside a function", "st=1", "L=[]"])
             && !o[40].contains("never"),
     );
+    r.check(
+        "DerpScript ${V#pat} ${V%pat}, here-documents and here-strings, arrays",
+        has_all(&o[41], &["b/file.tar.gz file.tar.gz a/b/file.tar a/b/file a/b/file.tar.gz /b/file.tar.gz"])
+            && has_all(
+                &o[41],
+                &["hello Derp don't", "  indented", "raw $NAME", "apple", "pear", "lit $NAME", "is Derp"],
+            )
+            && has_all(&o[41], &["3 two words one two words three", "5 [] five 9", "three x", "[] 0"]),
+    );
+    r.check(
+        "DerpScript trap EXIT and ERR, set +e, [[ ]] patterns, set -u",
+        has_all(&o[42], &["continued 1", "m2 1", "m1 0", "unbound variable", "after-unset 1", "[]", "err-seen"])
+            && has_all(&o[42], &["bye 1", "line 17 failed"])
+            && !o[42].contains("never"),
+    );
+    r.check(
+        "DerpScript: an unfinished here-document or one in a condition is found before anything runs",
+        o[43].contains("has no end line")
+            && o[45].contains("goes on a plain command line")
+            && !o[43].contains("x-should")
+            && !o[45].contains("x-should"),
+    );
+    r.check(
+        "DerpScript: bad array index, here-string to a non-filter, bad trap, cuts that do not match",
+        has_all(&o[44], &["not 0..64", "cannot read from a pipe", "usage: trap", "abc-abc-ab", "ok-end"]),
+    );
+    r.check(
+        "DerpScript: ERR trap (not for an ignored failure), exit in it, empty word in [[ ]], quoted pattern",
+        has_all(&o[46], &["e1 1", "e2 0", "q1 1", "q2 0", "q3 1", "q4 0", "q5 1"])
+            && o[46].contains("line 17 failed") == false
+            && o[46]
+                .split_once("after-ignored")
+                .is_some_and(|(a, b)| !a.contains("err-trap") && b.contains("err-trap"))
+            && !o[46].contains("never")
+            && o[46].matches("once-told").count() == 1,
+    );
+    r.check(
+        "DerpScript: a here-string in a condition is refused before anything runs",
+        o[47].contains("goes on a plain command line") && !o[47].contains("x-should"),
+    );
 }
 
 /// Keys sent through the QEMU monitor go through the PS/2 path and the layout tables.

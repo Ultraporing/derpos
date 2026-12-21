@@ -11,7 +11,7 @@ pub mod mouse;
 mod msgbox;
 pub mod native;
 mod native_draw;
-mod native_keys;
+pub mod native_keys;
 pub mod native_mouse;
 mod pointer;
 mod present;

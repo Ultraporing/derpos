@@ -2,6 +2,7 @@
 //! DerpOS and on Linux. `hello-std ls DIR` lists a directory, `hello-std size FILE`
 //! prints a file's size.
 
+mod epoll;
 mod poll;
 mod sys;
 
@@ -67,6 +68,7 @@ fn main() {
         }
         Some("sys") => sys::run(),
         Some("poll") => poll::run(),
+        Some("epoll") => epoll::run(),
         Some("avx") => {
             #[target_feature(enable = "avx")]
             fn lanes(step: f32, rounds: u32) -> f32 {

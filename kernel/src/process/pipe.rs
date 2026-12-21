@@ -87,6 +87,8 @@ pub(super) struct PipeEnd {
     pub(super) out: Option<Arc<Pipe>>,
     /// PIPE_READMODE_MESSAGE: a read gives one message at most.
     pub(super) message_read: Arc<AtomicBool>,
+    /// O_NONBLOCK of this handle (shared by its copies): a read or write that would wait says EAGAIN.
+    pub(super) nonblock: Arc<AtomicBool>,
     /// The server end of a named pipe: its instance.
     pub(super) instance: Option<Arc<named::Instance>>,
     /// A client end of a named pipe holds this; the instance sees it gone with the last client handle.
@@ -104,6 +106,7 @@ impl PipeEnd {
             write,
             out: out.cloned(),
             message_read: Arc::default(),
+            nonblock: Arc::default(),
             instance: None,
             client: None,
         };
@@ -144,6 +147,7 @@ impl Clone for PipeEnd {
             write: self.write,
             out: self.out.clone(),
             message_read: self.message_read.clone(),
+            nonblock: self.nonblock.clone(),
             instance: self.instance.clone(),
             client: self.client.clone(),
         };

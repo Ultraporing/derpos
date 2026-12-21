@@ -1,6 +1,8 @@
 # DerpScript
 
 A DerpScript is a text file ending in `.ds` with one shell command per line, like `.sh`, `.bat` or `.ps1`.
+It is DerpOS's own dialect (blocks end with `end`, not `fi`/`done`), so `.sh` files are not run as they are; a `.bat`
+file runs through `dos`/`run` (docs/dos.md).
 It is small on purpose: it has the rights of the commands you type and nothing more.
 
 ## Running
@@ -46,6 +48,8 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
   `${NAME:+word}` (word if set and not empty), `${NAME:off:len}` and `${NAME:off}` (characters; a negative `off` counts
   from the end, write a space before it: `${NAME: -3}`), `${NAME/old/new}` and `${NAME//old/new}` (plain text, first or
   every one). Words may hold variables. A form that does not fit is `bad substitution` and the line does not run.
+- Cutting: `${NAME#pattern}` and `${NAME##pattern}` remove the shortest or longest matching start, `${NAME%pattern}` and
+  `${NAME%%pattern}` the end (the patterns of `case`: `*`, `?`, `[a-z]`). The value may be 4096 characters at most.
 - `$(command)` in a script line is replaced by the command's output (also from a function, a pipe such as
   `$(ls | sort)` works; line breaks become spaces, 4096 characters at most). Not inside 'single quotes' and not at the
   prompt. As the text lands in a command line, output with `|`, `>` or a quote is refused. Up to 4 levels, and a
@@ -65,6 +69,22 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
   is the call's status, so a failing call stops the script unless the line starts with `-`, and `if NAME` tests it.
   Functions may call each other and themselves, at most 32 deep. Names: letters, digits, `_`, `-`, not a keyword.
   They are local to the script (a script run with `source` has its own).
+- Here-documents and here-strings: `cat <<EOF` takes the lines up to a line that is only `EOF` as its input;
+  `<<-EOF` drops tabs in front of them, `<<'EOF'` (quoted) does not replace variables and `$(command)`. `cmd <<< word`
+  gives one line. The command reads like after a pipe, so it is a filter (`cat`, `grep`, `sort`, `uniq`, `wc`, `head`,
+  `tail`, `rev`, `tee`); `cat <<EOF > file` writes a file. Only on a plain command line (not in an `if` or `while`
+  condition); a missing end line is found before the script runs. At most 64 KiB.
+- Arrays: `set A=(one "two words" three)`, `set A[4]=five` (the elements in between are empty), `${A[1]}`, `${A[i+1]}`
+  (an expression), `${A[@]}` (all, separated by spaces), `${#A[@]}` (the number), `${#A[1]}` (length of an element),
+  `unset A`. At most 64 elements; an array is a row of ordinary variables (`A[0]`, ...), so the limit of 128 variables
+  is shared.
+- `trap 'command' EXIT` runs the command when the script ends (also after an error or `exit`; its own `exit N` sets the
+  status), `trap 'command' ERR` after every command that fails (also with `set +e`, not for a `-` line; its `exit N` ends the script), `trap - EXIT` removes one, `trap` lists them. One
+  line each; there are no signals, and a trap does not start another one.
+- Options: a failing command ends the script (`set -e`, the default); `set +e` lets the script go on, `$?` holds the
+  status. `set -u` makes `$NAME` and `${NAME}` of a variable that is not set an error (`${NAME:-x}` still works); a
+  script's `set -u` ends with the script.
+- `[[ A == pattern ]]`, `[[ A != pattern ]]`: pattern match (`*`, `?`, `[...]`); everything else as `test`.
 - `test`, `[ ... ]`, `true`, `false` (also usable at the prompt):
   `test -z|-n TEXT`, `test A = B`, `test A != B`, `test A -eq|-ne|-lt|-le|-gt|-ge B` (whole numbers),
   `test -e|-f|-d PATH`, and `!` in front negates. Quote or use variables carefully: an empty `$X` disappears.

@@ -16,10 +16,12 @@ mod evdev;
 mod events;
 mod extra;
 mod family;
+mod fds;
 mod fileops;
 mod files;
 mod i386;
 mod i386_calls;
+mod i386_proc;
 mod io;
 mod jobs;
 mod loader;
@@ -28,6 +30,7 @@ mod named;
 mod pipe;
 mod poll;
 mod run;
+mod sendfile;
 mod signals;
 mod stats;
 mod syscalls;
@@ -144,6 +147,7 @@ struct OpenFile {
     writing: bool,
     dir: bool,                      // `data` is a listing, read with getdents
     ranged: Option<Arc<AtomicU64>>, // a file not held in memory: its size; reads and writes go to the volume
+    special: Option<fds::Special>,  // an eventfd, timerfd or epoll descriptor (fds.rs)
 }
 
 impl OpenFile {

@@ -1,0 +1,32 @@
+time: 0 0 true
+period 0: 97
+devcaps: 0 true true
+devcaps small: 97
+wave devices: true
+wave open: 2 true
+wave close: 5
+mixer close: 5
+playsound stop: 1
+joystick: 165 165
+joystick bad: 165
+version size: 0
+ver query: 0
+imm: 0
+setupapi: 0 6
+hid guid: [b2, 55, 1e, 4d, 6f, f1, cf, 11, 88, cb, 00, 11, 11, 00, 00, 30]
+cursor: 1 true
+screen to client: 0 1400
+show cursor: true
+undefined key: 0 0
+keyboard state: 1 0
+map virtual key: 0x1e 0x1 0x41 0x31 0x41
+metrics: true true
+display mode: 1 32 true true
+display device: 1 true
+monitor: true true
+monitor info: 1 true true 1
+adjust: 1 92 69 748 588
+adjust popup: 0 0 640 480
+cursor handle: true
+dpi: true
+sysui: done

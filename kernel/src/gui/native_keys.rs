@@ -34,6 +34,11 @@ pub fn vk(c: char) -> u32 {
     }
 }
 
+/// Is the key with this virtual key code held down in a program window now?
+pub fn is_held(code: u32) -> bool {
+    HELD.lock().iter().any(|h| h.2 == code)
+}
+
 /// Shift, Ctrl and Alt by their place on the keyboard.
 fn modifier(source: Source, code: u16) -> u32 {
     match (source, code) {

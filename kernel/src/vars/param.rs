@@ -1,5 +1,5 @@
 //! `${...}` forms: `${NAME}`, `${#NAME}`, `${NAME:-word}`, `${NAME:=word}`, `${NAME:+word}`, `${NAME:off:len}`,
-//! `${NAME/old/new}` and `${NAME//old/new}`.
+//! `${NAME/old/new}`, `${NAME//old/new}`, `${NAME#pattern}`, `${NAME##pattern}`, `${NAME%pattern}` and `${NAME%%pattern}`.
 
 use super::{variable_get, variable_set};
 use crate::script;
@@ -15,6 +15,15 @@ pub fn value_of(name: &str) -> Option<String> {
     if name == "?" { Some(format!("{}", script::status())) } else { variable_get(name) }
 }
 
+/// The value of a name for `$NAME`; with `set -u` a name that is not set is an error.
+pub fn checked_value(name: &str) -> Result<String, String> {
+    match value_of(name) {
+        Some(v) => Ok(v),
+        None if super::nounset() => Err(format!("{name}: unbound variable (set -u)")),
+        None => Ok(String::new()),
+    }
+}
+
 /// The length of the name at the start of `inner` (a name, `?` or `#`).
 pub fn name_len(inner: &[char]) -> usize {
     if matches!(inner.first(), Some('?' | '#')) {
@@ -25,6 +34,9 @@ pub fn name_len(inner: &[char]) -> usize {
 
 /// The value of `${inner}`; `expand` replaces the variables in a word (the default, the numbers, the pattern).
 pub fn value(inner: &str, expand: &mut dyn FnMut(&str) -> Result<String, String>) -> Result<String, String> {
+    if let Some(array) = super::array::lookup(inner, expand)? {
+        return Ok(array);
+    }
     let bad = || format!("bad substitution: ${{{inner}}}");
     let chars: Vec<char> = inner.chars().collect();
     if chars.first() == Some(&'#') && chars.len() > 1 {
@@ -39,7 +51,7 @@ pub fn value(inner: &str, expand: &mut dyn FnMut(&str) -> Result<String, String>
     let rest: String = chars[n..].iter().collect();
     let current = value_of(&name);
     if rest.is_empty() {
-        return Ok(current.unwrap_or_default());
+        return checked_value(&name);
     }
     if let Some(word) = rest.strip_prefix(":-") {
         return match current.filter(|v| !v.is_empty()) {
@@ -72,6 +84,19 @@ pub fn value(inner: &str, expand: &mut dyn FnMut(&str) -> Result<String, String>
         };
         let (old, new) = pattern.split_once('/').unwrap_or((pattern, ""));
         return Ok(replace(&current, &expand(old)?, &expand(new)?, all));
+    }
+    // `#` and `##` cut the shortest or longest matching start, `%` and `%%` the end
+    let cut_form = [("##", true, true), ("#", true, false), ("%%", false, true), ("%", false, false)]
+        .into_iter()
+        .find_map(|(mark, front, longest)| rest.strip_prefix(mark).map(|p| (p, front, longest)));
+    if let Some((pattern, front, longest)) = cut_form {
+        let pattern = expand(pattern)?;
+        let trimmed = if front {
+            script::trim_prefix(&current, &pattern, longest)
+        } else {
+            script::trim_suffix(&current, &pattern, longest)
+        };
+        return trimmed.map(String::from).ok_or_else(|| format!("value too long for ${{{inner}}} (4096 at most)"));
     }
     Err(bad())
 }

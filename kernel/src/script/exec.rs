@@ -63,6 +63,14 @@ struct Run<'a> {
     substitutions: u32,
     capturing: bool,
     echo: bool,
+    /// `set -e` (the default): a failing command ends the script; `set +e` lets it go on.
+    errexit: bool,
+    /// The commands of `trap ... EXIT` and `trap ... ERR`, and whether one of them is running.
+    exit_trap: Option<String>,
+    err_trap: Option<String>,
+    in_trap: bool,
+    /// The ERR trap ran for the last command: a function that ends with it is not a second failure.
+    err_told: bool,
     runtime: &'a efi::RuntimeServices,
     files: &'a mut Files,
 }
@@ -111,6 +119,7 @@ impl Run<'_> {
 
     /// Runs a command line; its status is in `status()` afterwards.
     fn execute(&mut self, command: &Command) -> Flow {
+        self.err_told = false;
         let line = match self.expand(&command.text) {
             Ok(line) => line,
             Err(error) => {
@@ -124,12 +133,20 @@ impl Run<'_> {
         if self.echo && !command.quiet {
             println!("> {line}");
         }
-        self.dispatch(&line)
+        match &command.here {
+            Some(here) => self.run_here(&line, here),
+            None => self.dispatch(&line),
+        }
     }
 
     /// Runs a line whose variables are replaced: a script word (`exit`, `return`, a function) or a shell command.
     fn dispatch(&mut self, line: &str) -> Flow {
+        self.err_told = false; // a `$(...)` in the line may have set it
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let option = word == "set" && matches!(rest.trim(), "-e" | "+e" | "-u" | "+u");
+        if option || matches!(word, "local" | "trap" | "trace") {
+            set_status(0); // these succeed unless they say otherwise: no failure of the command before is theirs
+        }
         match word {
             "exit" => {
                 let code = rest.trim();
@@ -146,6 +163,8 @@ impl Run<'_> {
             "break" if rest.trim().is_empty() => return Flow::Break,
             "continue" if rest.trim().is_empty() => return Flow::Continue,
             "local" => self.local(rest),
+            "trap" => self.trap(rest),
+            "set" if option => self.option(rest.trim()),
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
                 "off" => self.echo = false,
@@ -191,9 +210,25 @@ impl Run<'_> {
             return stop;
         }
         match self.execute(command) {
-            Flow::Done if status() != 0 && !command.ignore => {
-                println!("{}: line {} failed (status {})", self.name, command.line, status());
-                Flow::Failed(status())
+            Flow::Done if status() != 0 => {
+                let code = status();
+                if command.ignore {
+                    return Flow::Done;
+                }
+                // the ERR trap runs with `set +e` too; its own `exit N` ends the script
+                if !self.err_told {
+                    let trap = self.run_trap(true);
+                    self.err_told = true;
+                    if let Some(Flow::Exit(exit)) = trap {
+                        return Flow::Exit(exit);
+                    }
+                }
+                if !self.errexit {
+                    set_status(code);
+                    return Flow::Done;
+                }
+                println!("{}: line {} failed (status {code})", self.name, command.line);
+                Flow::Failed(code)
             }
             other => other,
         }
@@ -345,16 +380,24 @@ pub fn run_text(
                 substitutions: 0,
                 capturing: false,
                 echo: options.echo,
+                errexit: true,
+                exit_trap: None,
+                err_trap: None,
+                in_trap: false,
+                err_told: false,
                 runtime,
                 files,
             };
+            let nounset = crate::vars::nounset();
             let flow = run.block(&tree);
-            restore_parameters(saved);
-            match flow {
-                Flow::Done => 0,
+            let code = match flow {
+                Flow::Done | Flow::Break | Flow::Continue => 0,
                 Flow::Exit(code) | Flow::Failed(code) | Flow::Return(code) => code,
-                Flow::Break | Flow::Continue => 0,
-            }
+            };
+            let code = run.finish(code);
+            crate::vars::set_nounset(nounset);
+            restore_parameters(saved);
+            code
         }
     };
     if DEPTH[super::vt()].fetch_sub(1, Ordering::Relaxed) == 1 {
