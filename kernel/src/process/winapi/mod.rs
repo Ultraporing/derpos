@@ -52,8 +52,11 @@ pub(super) struct State {
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
     memory: memapi::Regions,
     mappings: mapping::Mappings,
-    pool: pool::Pool,        // the thread pool: work, timers, waits and the workers
-    pub(super) inherit: u64, // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
+    pool: pool::Pool,                   // the thread pool: work, timers, waits and the workers
+    entry: u64,                         // where the first thread of a child started suspended goes on (processes.rs)
+    env: Option<Vec<(String, String)>>, // the environment variables, from the installation until the program changes them
+    cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
+    pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -73,6 +76,7 @@ mod cmdline;
 mod coninput;
 mod crtsup;
 mod dll;
+mod environ;
 mod fileops;
 mod files;
 mod find;

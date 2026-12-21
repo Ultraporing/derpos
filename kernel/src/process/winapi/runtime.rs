@@ -22,6 +22,23 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
         "UnhandledExceptionFilter" | "RtlUnwindEx" | "RaiseException" => none,
         "GetEnvironmentVariableW" => Done::Return(p.environment_variable(a[0], a[1], a[2])),
+        "SetEnvironmentVariableA" | "SetEnvironmentVariableW" | "SetCurrentDirectoryA" | "SetCurrentDirectoryW" => {
+            let wide = name.ends_with('W');
+            let text = p.text_of(a[0], -1, wide);
+            let result = match (name.starts_with("SetEnv"), text) {
+                (_, None) => Err(87),
+                (true, Some(n)) => match a[1] {
+                    0 => p.set_variable(&n, None),
+                    value => match p.text_of(value, -1, wide) {
+                        Some(v) => p.set_variable(&n, Some(&v)),
+                        None => Err(87),
+                    },
+                },
+                (false, Some(n)) => p.set_current_folder(&n),
+            };
+            p.win_error = result.err().unwrap_or(0);
+            Done::Return(u64::from(result.is_ok()))
+        }
         "ExpandEnvironmentStringsW" => Done::Return(p.expand_environment(a[0], a[1], a[2])),
         "GetCommandLineA" => Done::Return(p.cmdline),
         "GetCommandLineW" => Done::Return(SCRATCH + 0x800),

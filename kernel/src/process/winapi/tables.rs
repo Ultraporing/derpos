@@ -30,6 +30,7 @@ pub(super) const FREE: &[&str] = &[
     "WaitForThreadpoolTimerCallbacks",
     "WaitForThreadpoolWaitCallbacks",
     "CloseThreadpoolCleanupGroupMembers",
+    "ProcessGate",
     "SwitchToThread",
     "WaitForSingleObject",
     "WaitForSingleObjectEx",

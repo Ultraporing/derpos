@@ -53,6 +53,8 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe pool",
         "run winstd.exe poolforged",
         "echo alive",
+        "run winstd.exe procenv winstd.exe",
+        "run winstd.exe suspended winstd.exe",
     ]
 }
 
@@ -122,6 +124,16 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             45,
             include_str!("../windows/pool.txt"),
             "Windows program: the thread pool and SignalObjectAndWait behave as on Windows",
+        ),
+        (
+            48,
+            include_str!("../windows/procenv.txt"),
+            "Windows program: a child gets its parent's environment and folder, or its own, as on Windows",
+        ),
+        (
+            49,
+            include_str!("../windows/suspended.txt"),
+            "Windows program: a child started suspended waits for ResumeThread, as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {

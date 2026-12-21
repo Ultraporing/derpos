@@ -267,6 +267,7 @@ impl Process {
                 "$thread_return" => "ExitThread",
                 "$chain_next" => "ChainNext",
                 "$thread_gate" => "ThreadGate",
+                "$process_gate" => "ProcessGate",
                 other => other,
             };
             let id = match API.iter().position(|k| *k == named && !k.is_empty()) {

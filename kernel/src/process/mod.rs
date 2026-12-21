@@ -250,11 +250,12 @@ struct Shared {
 #[derive(Default)]
 struct Own {
     exit_code: AtomicI32,
-    busy: AtomicBool,    // the process is inside a system call: one thread at a time
-    exiting: AtomicBool, // the whole process is ending
-    ended: AtomicBool,   // the last thread is gone and the exit code is in place
-    live: AtomicU32,     // threads that have not ended
-    pending: AtomicU64,  // signals sent, not yet delivered (bit n-1 is signal n)
+    busy: AtomicBool,     // the process is inside a system call: one thread at a time
+    exiting: AtomicBool,  // the whole process is ending
+    ended: AtomicBool,    // the last thread is gone and the exit code is in place
+    live: AtomicU32,      // threads that have not ended
+    suspended: AtomicU32, // a Windows child started with CREATE_SUSPENDED: how often it must be resumed (processes.rs)
+    pending: AtomicU64,   // signals sent, not yet delivered (bit n-1 is signal n)
     blocked: AtomicU64,
     threads: Lock<Vec<task::Handle>>, // all but the first
     pages: AtomicUsize,               // pages of memory it holds (its `pages`), for the task manager

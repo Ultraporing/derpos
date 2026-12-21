@@ -26,11 +26,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "DebugBreak" => Done::Exit(0x8000_0003_u32 as i32),
         "OutputDebugStringA" => Done::Return(0),
         "Beep" | "LockFile" | "LockFileEx" | "UnlockFile" | "UnlockFileEx" => succeeds,
-        // there are no file attributes to set, and no environment of its own
-        "SetFileAttributesA" | "SetFileAttributesW" | "SetEnvironmentVariableA" => succeeds,
+        // there are no file attributes to set
+        "SetFileAttributesA" | "SetFileAttributesW" => succeeds,
         "ReadConsoleW" => fails(p, 6),
         "GetDateFormatA" | "GetDateFormatW" | "GetTimeFormatA" | "GetTimeFormatW" => fails(p, NOT_IMPLEMENTED),
-        "SetCurrentDirectoryA" | "SetCurrentDirectoryW" => fails(p, NOT_IMPLEMENTED),
         "SetLocalTime" => fails(p, 1314), // the privilege is not held
         "EnumSystemLocalesA" | "EnumSystemLocalesW" => succeeds,
         // GetDiskFreeSpace(root, &sectors per cluster, &bytes per sector, &free clusters, &clusters): a roomy disk

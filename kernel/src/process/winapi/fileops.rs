@@ -4,7 +4,7 @@ use super::*;
 use find::{attributes_of, put_attributes};
 
 /// The Windows error code of a system call error number.
-fn windows_error(errno: i64) -> u32 {
+pub(super) fn windows_error(errno: i64) -> u32 {
     match errno {
         ENOENT => 2,
         EEXIST => 183,
@@ -38,7 +38,7 @@ impl Process {
     /// The path argument at `address` as DerpOS knows it.
     fn named(&mut self, address: u64, wide: bool) -> Result<String, u32> {
         let path = self.text_of(address, -1, wide).filter(|p| !p.is_empty()).ok_or(2u32)?;
-        Ok(self.dos_path(&path, true))
+        Ok(self.user_path(&path, true))
     }
 
     fn request(&mut self, request: Request) -> Result<Vec<u8>, u32> {
