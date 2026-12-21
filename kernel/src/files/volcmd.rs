@@ -32,18 +32,21 @@ impl Files {
         }
     }
 
-    pub(super) fn mount(&mut self, mut args: &str) -> Result<()> {
-        let (name, flag) = (word(&mut args), word(&mut args));
+    pub(super) fn mount(&mut self, args: &str) -> Result<()> {
+        let (name, point, flag) = super::mounttab::split_args(args);
         if name.is_empty() && flag.is_empty() {
             self.list_mounted();
             return Ok(());
         }
-        if name.is_empty() || !matches!(flag, "" | "-w") {
-            println!("usage: mount <volume from lsblk: id, alias or name> [-w]");
+        if name.is_empty() || !matches!(flag.as_str(), "" | "-w") {
+            println!("usage: mount <volume from lsblk: id, alias or name> [<path>] [-w]");
             crate::script::fail();
             return Ok(());
         }
-        self.mount_named(name, flag == "-w")
+        match point {
+            Some(path) => self.mount_at(&name, &path, flag == "-w"),
+            None => self.mount_named(&name, flag == "-w"),
+        }
     }
 
     fn mount_named(&mut self, name: &str, writable: bool) -> Result<()> {

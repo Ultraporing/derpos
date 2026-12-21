@@ -4,6 +4,7 @@
 mod badptr;
 mod crt;
 mod files;
+mod gdi;
 mod gui;
 mod handlelist;
 mod mapping;
@@ -108,6 +109,8 @@ fn main() {
         }
         // a window with the Win32 API: paints text, counts clicks and typed characters, ends with the key q
         Some("gui") => gui::run(),
+        // off-screen drawing: memory device contexts, bitmaps and BitBlt
+        Some("gdi") => gdi::run(),
         // reads values below HKEY_CURRENT_USER with the registry functions of advapi32
         Some("reg") => {
             use std::ffi::c_void;

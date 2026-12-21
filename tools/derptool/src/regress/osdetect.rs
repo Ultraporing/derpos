@@ -50,7 +50,26 @@ pub fn g_osdetect(r: &mut R) {
             "run demo.elf cat /@d7p7/routed.txt",
             "run demo.elf copy hello.txt /@d1p1/new.txt",
             "mount d1p1",
-            "ls"
+            "ls",
+            // mount points (#16): d1p1 sits at /mnt/x, the current volume stays d0p1
+            "mount d0p1",
+            "mount d1p1 /mnt/x",
+            "run demo.elf cat /mnt/x/routed.txt",
+            "run demo.elf cat /mnt/x/../x/routed.txt",
+            "run demo.elf cat /mnt/x/../../routed.txt",
+            "mount d1p1 /mnt/y -w",
+            "mount d1p1 /mnt/x",
+            "mount d1p1 /",
+            "mount",
+            "umount /mnt/x",
+            "run demo.elf cat /mnt/x/routed.txt",
+            // the point goes with the volume: unmounted (it was current) and mounted again, the old point is dead
+            "mount d1p1 /mnt/x",
+            "run demo.elf cat /mnt/x/routed.txt",
+            "mount d1p1",
+            "umount d1p1",
+            "mount d1p1 -w",
+            "run demo.elf cat /mnt/x/routed.txt"
         ],
     );
     r.check(
@@ -60,6 +79,22 @@ pub fn g_osdetect(r: &mut R) {
     r.check(
         "programs: a volume that is not there is refused, and a path through /@volume/ cannot write a read-only volume",
         !p[6].contains("from-d1") && !p[9].contains("new.txt"),
+    );
+    r.check(
+        "mount points: a program reaches a volume through its mount point, .. cannot leave it",
+        p[12].contains("from-d1") && p[13].contains("from-d1") && !p[14].contains("from-d1"),
+    );
+    r.check(
+        "mount points: the other way, a taken path and the root are refused, mount lists the point, umount detaches it",
+        p[15].contains("other way")
+            && p[16].contains("already")
+            && p[17].contains("cannot be a mount point")
+            && p[18].contains("d1p1 at /mnt/x")
+            && !p[20].contains("from-d1"),
+    );
+    r.check(
+        "mount points: the points of a volume go when it is unmounted, a later mount is not reachable through them",
+        p[22].contains("from-d1") && !p[26].contains("from-d1"),
     );
     // the explorer lists the system above the drives; a click on it mounts its drive (the first row is at y=150)
     let (ok, _) = r.gui(

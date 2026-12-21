@@ -398,6 +398,11 @@ impl Vm {
         Ok(())
     }
 
+    /// Whether the QEMU process is still alive.
+    pub fn running(&mut self) -> bool {
+        self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
     /// Kills the QEMU process we started (by handle) and reaps it.
     pub fn kill(&mut self) {
         if let Some(mut c) = self.child.take() {

@@ -69,6 +69,14 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
   `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
   `SetUnhandledExceptionFilter`; see below
+- Off-screen drawing (#96): `CreateCompatibleDC`, `CreateCompatibleBitmap`, `CreateDIBSection` (32 bit, the program writes
+  the pixels itself), `SelectObject` of bitmaps, `BitBlt`, `StretchBlt` (positive sizes, nearest pixel), `PatBlt`,
+  `GetPixel`, `Ellipse`, `DeleteDC`, with the usual raster operations (copy, invert, and, or, xor, black, white,
+  brush). A memory context is a hidden surface of the desktop table, so `FillRect`, `TextOut`, `Rectangle` and the rest
+  draw on it like on a window. Sizes are at most 4096 per side, a program holds at most 24 Mi pixels of bitmaps,
+  256 memory contexts and 128 MiB of DIB sections; handles are table indexes checked per program, and nothing is
+  drawn outside the surface. Not yet: drawing with GDI functions on a context that holds a DIB section (blits
+  from it work), mirrored blits, `GetDIBits`/`SetDIBits`, fonts and clipping regions
 
 ## What does not work yet
 

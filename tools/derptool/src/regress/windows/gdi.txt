@@ -1,0 +1,5 @@
+gdi: red 0000ff outside ffffffff blit 1 copy 0000ff
+gdi: edge 000000 stretch 1 0000ff
+gdi: dib true 1 0080ff xor 000000
+gdi: ellipse ff0000 true busy 1 free 0
+gdi: deleted 1 0 huge false

@@ -134,45 +134,43 @@ pub fn g_gui_launch(r: &mut R) {
 
 pub fn g_gui_win(r: &mut R) {
     let udisk = r.udisk.clone();
-    let (ok, _) = r.gui(
-        "gui",
-        Some(&udisk),
-        &[
-            "cmd:mount d0p1",
-            "type:gui",
-            "wait:2",
-            "type:run winstd.exe gui",
-            "wait:3",
-            "expect:foreign window refused",
-            "move:200,194",
-            "click",
-            "wait:1",
-            "move:150,246",
-            "click",
-            "wait:1",
-            "type:hi",
-            "wait:1",
-            "move:160,270",
-            "click",
-            "wait:1",
-            "move:400,130",
-            "click",
-            "wait:1",
-            "button:2",
-            "button:0",
-            "button:2",
-            "button:0",
-            "button:4",
-            "button:0",
-            "move:1200,600",
-            "wait:1",
-            "key:shift",
-            "wait:1",
-            "type:q",
-            "expect:buttons 1 edit \"hi\" checked 1 blit 2 keyup 16 right 2 middle 1 raw true",
-            "expect:huge windows survived, some made true, refused some true",
-        ],
-    );
+    // off-screen GDI first: what the same program printed on Windows
+    let gdi: Vec<String> = include_str!("windows/gdi.txt").lines().map(|l| format!("expect:{l}")).collect();
+    let mut steps = vec!["cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gdi", "wait:3"];
+    steps.extend(gdi.iter().map(String::as_str));
+    steps.extend([
+        "type:run winstd.exe gui",
+        "wait:3",
+        "expect:foreign window refused",
+        "move:200,194",
+        "click",
+        "wait:1",
+        "move:150,246",
+        "click",
+        "wait:1",
+        "type:hi",
+        "wait:1",
+        "move:160,270",
+        "click",
+        "wait:1",
+        "move:400,130",
+        "click",
+        "wait:1",
+        "button:2",
+        "button:0",
+        "button:2",
+        "button:0",
+        "button:4",
+        "button:0",
+        "move:1200,600",
+        "wait:1",
+        "key:shift",
+        "wait:1",
+        "type:q",
+        "expect:buttons 1 edit \"hi\" checked 1 blit 2 keyup 16 right 2 middle 1 raw true",
+        "expect:huge windows survived, some made true, refused some true",
+    ]);
+    let (ok, _) = r.gui("gui", Some(&udisk), &steps);
     r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);
 }
 

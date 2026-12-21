@@ -133,6 +133,7 @@ console cannot be mounted on another). A volume that is missing or refused is re
 - `mount <volume>` with a volume held in the background switches to it without reading the disk again (its folder
   is kept); with another `-w` than it has, it is written back and mounted again. Any other volume replaces the
   current one as before; the others stay.
+- `mount <volume> <path> [-w]` attaches a volume at a path of the tree (#16; max 8 per console, the current volume does not change). Programs reach it through the path (`/mnt/x/file`); `..` is cleaned before the lookup and inside the volume, so it cannot leave a mounted volume. `umount <path>` detaches (the volume stays mounted). The shell's own commands and the explorer do not follow mount points yet.
 - `umount <volume>` writes back and unmounts one volume; if it was the current one, the next mounted volume becomes
   current (`now on d1p1`). `umount` without a name unmounts all of them, and so do power off, `lock`, the duress
   wipe and closing a mux pane.

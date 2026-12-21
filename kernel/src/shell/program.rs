@@ -23,15 +23,13 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         process::Request::Store(path, data) => routed(files, &path, |f, p| f.write(p, &data).map(|()| Vec::new())),
         process::Request::Remove(path) => routed(files, &path, |f, p| f.remove_entry(p).map(|()| Vec::new())),
         process::Request::Mkdir(path) => routed(files, &path, |f, p| f.make_dir(p).map(|()| Vec::new())),
-        process::Request::Rename(from, to) => {
-            match (crate::files::route::split_volume(&from), crate::files::route::split_volume(&to)) {
-                (None, None) => files.move_any(&from, &to).map(|()| Vec::new()),
-                (Some((a, from)), Some((b, to))) if a == b => files
-                    .on_volume(a, |f| f.move_any(&from, &to).map(|()| Vec::new()))
-                    .unwrap_or(Err("that volume is not mounted")),
-                _ => Err("cannot move between volumes"),
-            }
-        }
+        process::Request::Rename(from, to) => match (files.locate(&from), files.locate(&to)) {
+            (None, None) => files.move_any(&from, &to).map(|()| Vec::new()),
+            (Some((a, from)), Some((b, to))) if a == b => files
+                .on_volume(&a, |f| f.move_any(&from, &to).map(|()| Vec::new()))
+                .unwrap_or(Err("that volume is not mounted")),
+            _ => Err("cannot move between volumes"),
+        },
         process::Request::Same(a, b) => Ok(alloc::vec![files.same_place(&a, &b)]),
         process::Request::Copy(from, to) => files.copy_routed(&from, &to).map(|()| Vec::new()),
         process::Request::Stat(path) => routed(files, &path, |f, p| f.stat(p).map(|e| e.size.to_le_bytes().to_vec())),
@@ -54,9 +52,9 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
 
 /// Runs a request on the volume a path names (`/@d0p2/...`, see `files/route.rs`), else on the current one.
 fn routed(files: &mut Files, path: &str, f: impl FnOnce(&mut Files, &str) -> process::Response) -> process::Response {
-    match crate::files::route::split_volume(path) {
+    match files.locate(path) {
         None => f(files, path),
-        Some((id, rest)) => files.on_volume(id, |files| f(files, &rest)).unwrap_or(Err("that volume is not mounted")),
+        Some((id, rest)) => files.on_volume(&id, |files| f(files, &rest)).unwrap_or(Err("that volume is not mounted")),
     }
 }
 
