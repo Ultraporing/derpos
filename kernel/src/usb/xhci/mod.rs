@@ -15,7 +15,6 @@ mod hub;
 mod lx;
 mod start;
 mod streams;
-#[cfg(feature = "linux-drivers")]
 mod stuck;
 mod transfer;
 
@@ -167,6 +166,8 @@ struct Endpoint {
     /// The tick the transfer was queued, and whether its doorbell was rung a second time (`stuck.rs`).
     since: u64,
     rung_again: bool,
+    /// An IN transfer that stayed silent after a frame was sent was restarted (`stuck.rs`).
+    restarted: bool,
     /// A bulk endpoint with streams has no ring of its own but one per stream.
     streams: Option<streams::Streams>,
 }
@@ -258,6 +259,8 @@ pub struct Controller {
     /// before anybody looks.
     #[cfg(feature = "linux-drivers")]
     pub lx_lost: bool,
+    /// The tick of the last bulk OUT transfer that no bulk IN transfer has answered since, else 0 (#209).
+    last_out: u64,
     next_look: u64,
     next_hub_look: u64,
     settle: [u64; 256],

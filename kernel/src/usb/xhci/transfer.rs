@@ -82,7 +82,10 @@ impl Controller {
         let trb = ring.push(buffer, length | target << 22, NORMAL << 10 | ISP | IOC);
         (e.data_trb, e.last_trb, e.length, e.residual) = (trb, trb, length, 0);
         (e.busy, e.submitted) = (true, true);
-        (e.since, e.rung_again) = (cpu::ticks(), false);
+        (e.since, e.rung_again, e.restarted) = (cpu::ticks(), false, false);
+        if address & 0x80 == 0 {
+            self.last_out = cpu::ticks().max(1);
+        }
         write32(self.doorbells + 4 * slot as usize, index as u32);
         Ok(())
     }
@@ -103,10 +106,14 @@ impl Controller {
         e.submitted = false;
         let (code, got) = (e.code, e.length - e.residual.min(e.length));
         if code != CC_SUCCESS && code != CC_SHORT {
+            stuck::say_failed(self.devices[device].port, address, code);
             self.reset_endpoint(device, index)?;
             // CLEAR_FEATURE(ENDPOINT_HALT)
             self.control(device, 0x02, 1, 0, address as u16, &mut [])?;
             return Err(if code == CC_STALL { Error::Stalled } else { Error::Failed });
+        }
+        if address & 0x80 != 0 && got > 0 {
+            self.last_out = 0; // something came in: the device answers
         }
         Ok(Some(got as usize))
     }

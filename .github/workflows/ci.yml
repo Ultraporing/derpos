@@ -176,7 +176,7 @@ jobs:
           status=${PIPESTATUS[0]}
           # a transfer that stuck (#209) and went on after the doorbell was rung again leaves a warning; an adapter that
           # stays dead fails the pings
-          grep -E 'has not sent|not sending:' "$RUNNER_TEMP/lx-plug.log" | sed 's/^/::warning::#209 /' || true
+          grep -E 'has not sent|has received nothing|still silent|failed with completion|not sending:' "$RUNNER_TEMP/lx-plug.log" | sed 's/^/::warning::#209 /' || true
           exit $status
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
