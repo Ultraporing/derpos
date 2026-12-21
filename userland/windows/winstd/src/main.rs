@@ -23,6 +23,7 @@ mod shlwapi;
 mod suspended;
 mod sync;
 mod sysext;
+mod sysui;
 mod tls;
 mod wsock;
 
@@ -52,6 +53,7 @@ fn main() {
         Some("crt") => crt::run(),
         Some("sysext") => sysext::run(),
         Some("wsock") => wsock::run(),
+        Some("sysui") => sysui::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
         Some("once") => once::run(),
         Some("pool") => pool::run(),
