@@ -4,6 +4,7 @@
 
 - Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start
   scripts are `tools\run\run*.bat` (no longer in the root or in `kernel/`). `derptool layout` keeps the root small.
+- Windows programs (#86): `CopyFile`, `MoveFile` and the open-file checks compare names by the rules of the volume. On ext4, btrfs, XFS, DerpFS and case-sensitive HFS+ `a.txt` and `A.txt` are two files (before, a copy was refused with error 32 and a rename of the case went through a temporary name); FAT, exFAT and NTFS still treat them as one.
 
 ## 0.20.1
 

@@ -90,6 +90,12 @@ pub trait FileSystem: Send {
         false
     }
 
+    /// Does this file system tell names apart that differ only in case (ext4, btrfs, XFS, DerpFS)? Windows volumes
+    /// (FAT, exFAT, NTFS) do not; the Windows layer compares names accordingly.
+    fn case_sensitive(&self) -> bool {
+        false
+    }
+
     /// Can a listing of this file system name symbolic links? Without them no path needs to be followed.
     fn links(&self) -> bool {
         true
@@ -167,4 +173,10 @@ pub fn selftest() -> bool {
         && one.0 == b"abc\0x"
         && one.set_len("/f", 2).is_ok()
         && one.0 == b"ab"
+        // names that differ in case: one place on a volume that folds case, two on one that does not
+        && !one.case_sensitive()
+        && crate::files::route::names_match(false, "/a/B.TXT", "/a/b.txt") == 1
+        && crate::files::route::names_match(true, "/a/B.TXT", "/a/b.txt") == 0
+        && crate::files::route::names_match(true, "/a/b", "/a/b") == 2
+        && crate::files::route::names_match(false, "/a/b", "/a/c") == 0
 }
