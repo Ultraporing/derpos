@@ -57,12 +57,14 @@ pub fn syscall(frame: &mut Frame) -> bool {
         81 => process.fchdir(a),
         332 => process.statx(a, b, c, e),
         3 => process.close(a),
-        22 | 293 => process.pipe(a),
+        22 => process.pipe(a, 0),
+        293 => process.pipe(a, b),
         32 => process.duplicate(a, None),
         33 | 292 if a != b || number == 33 => process.duplicate(a, Some(b)),
+        292 => EINVAL, // dup3 with the same descriptor twice
         // fcntl: duplicate, and flags that mean nothing here
         72 => match b {
-            0 | 1030 => process.duplicate(a, None),
+            0 | 1030 => process.duplicate_from(a, None, c),
             1 => 0,
             3 => process.status_flags(a),
             2 => 0,
@@ -84,6 +86,17 @@ pub fn syscall(frame: &mut Frame) -> bool {
             None => EFAULT,
         },
         217 => process.getdents(a, b, c),
+        // epoll, eventfd, timerfd and sendfile (fds.rs, sendfile.rs)
+        213 | 291 => process.epoll_create(a, number == 291),
+        233 => process.epoll_ctl(a, b, c, d),
+        232 => process.epoll_wait(a, b, c, d, 0, 8),
+        281 => process.epoll_wait(a, b, c, d, e, f),
+        284 => process.eventfd(a, 0),
+        290 => process.eventfd(a, b),
+        283 => process.timerfd_create(a, b),
+        286 => process.timerfd_settime(a, b, c, d),
+        287 => process.timerfd_gettime(a, b),
+        40 => process.sendfile(a, b, c, d),
         19 => process.vectored(false, a, b, c),
         20 => process.vectored(true, a, b, c),
         // poll, ppoll, select, pselect6 (poll.rs); pselect6 has its mask in a pointer pair, so no mask is passed

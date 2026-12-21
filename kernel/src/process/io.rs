@@ -39,6 +39,9 @@ impl Process {
         if let Some((which, nonblock)) = self.device(descriptor) {
             return self.read_device(which, nonblock, address, length);
         }
+        if let Some(special) = self.file(descriptor).and_then(|f| f.special.clone()) {
+            return self.read_special(&special, address, length);
+        }
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
             return self.read_pipe(&end, address, length);
         }
@@ -93,6 +96,9 @@ impl Process {
                 self.winx.more_data = more; // ReadFile says ERROR_MORE_DATA
                 return data.len() as i64;
             }
+            if end.nonblock.load(Ordering::Acquire) {
+                return EAGAIN;
+            }
             if self.interrupted() {
                 return EINTR;
             }
@@ -110,6 +116,12 @@ impl Process {
             return EFAULT;
         }
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire))
+    }
+
+    /// Bytes into a pipe: all of them (waiting for room), or as many as fit with O_NONBLOCK.
+    pub(super) fn put_pipe(&mut self, target: &Arc<Pipe>, data: Vec<u8>, nonblock: bool) -> i64 {
+        let length = data.len();
         let message = target.is_message();
         if message && data.len() > PIPE_SIZE {
             return EINVAL;
@@ -130,24 +142,37 @@ impl Process {
                 bytes.extend(&data[done..done + room]);
                 done += room;
             }
-            task::wake(key(&*target));
+            task::wake(key(&**target));
+            task::wake(key(&*self.shared.events)); // a poll or epoll_wait
             if done < data.len() {
+                if nonblock {
+                    return if done > 0 { done as i64 } else { EAGAIN };
+                }
                 if self.interrupted() {
                     return EINTR;
                 }
-                self.sleep_unlocked(key(&*target));
+                self.sleep_unlocked(key(&**target));
             }
         }
         length as i64
     }
 
     /// pipe2: two descriptors, read end first.
-    pub(super) fn pipe(&mut self, address: u64) -> i64 {
+    pub(super) fn pipe(&mut self, address: u64, flags: u64) -> i64 {
+        // O_NONBLOCK, O_CLOEXEC and O_DIRECT (packet mode is not supported and means nothing here)
+        if flags & !(0o4000 | 0o2000000 | 0o40000) != 0 {
+            return EINVAL;
+        }
         if !self.accessible(address, 8, true) {
             return EFAULT;
         }
         match self.new_pipe() {
             Ok((read, write)) => {
+                for end in [read, write] {
+                    if let Some(file) = self.file(end) {
+                        file.set_nonblock(flags & 0o4000 != 0);
+                    }
+                }
                 unsafe { (address as *mut [i32; 2]).write_unaligned([read as i32, write as i32]) }
                 0
             }
@@ -167,6 +192,7 @@ impl Process {
             writing: false,
             dir: false,
             ranged: None,
+            special: None,
         };
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         let used = self.files.iter().filter(|f| f.is_some()).count();
@@ -181,6 +207,14 @@ impl Process {
 
     /// dup, dup2, dup3: `new` is the wanted descriptor, or None for the lowest free one.
     pub(super) fn duplicate(&mut self, old: u64, new: Option<u64>) -> i64 {
+        self.duplicate_from(old, new, 3)
+    }
+
+    /// Like `duplicate`; without a wanted descriptor the lowest free one that is `minimum` or more (F_DUPFD).
+    pub(super) fn duplicate_from(&mut self, old: u64, new: Option<u64>, minimum: u64) -> i64 {
+        if new.is_none() && minimum >= 3 + OPEN_LIMIT as u64 {
+            return EINVAL;
+        }
         let copy = if old < 3 { self.stdio[old as usize].clone() } else { self.file(old).cloned() };
         if old >= 3 && copy.is_none() || old < 3 && old > 2 {
             return EBADF;
@@ -205,9 +239,14 @@ impl Process {
             }
             None => {
                 let Some(copy) = copy else { return EBADF };
-                let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+                let from = minimum.saturating_sub(3) as usize;
+                let free =
+                    (from..self.files.len()).find(|&i| self.files[i].is_none()).unwrap_or(self.files.len().max(from));
                 if free >= OPEN_LIMIT {
                     return EMFILE;
+                }
+                if free > self.files.len() {
+                    self.files.resize(free, None);
                 }
                 self.add_file(Some(copy), free)
             }
@@ -215,6 +254,9 @@ impl Process {
     }
 
     pub(super) fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        if let Some(special) = self.file(descriptor).and_then(|f| f.special.clone()) {
+            return self.write_special(&special, address, length);
+        }
         if self.file(descriptor).is_some_and(|f| f.path == NUL_PATH) {
             return length.min(1 << 20) as i64; // NUL takes everything
         }
@@ -231,6 +273,12 @@ impl Process {
         }
         // copied, so that user memory is not read under the console lock
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
+        self.write_data(descriptor, data, console)
+    }
+
+    /// Bytes to the terminal or a file that is open for writing (sendfile gives it kernel memory).
+    pub(super) fn write_data(&mut self, descriptor: u64, data: Vec<u8>, console: bool) -> i64 {
+        let length = data.len() as u64;
         if console {
             console::print_for(self.output_terminal, &console::text_from_bytes(&data));
         } else if let Some(file) = self.file(descriptor) {

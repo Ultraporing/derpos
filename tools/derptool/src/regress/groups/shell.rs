@@ -98,6 +98,7 @@ pub const STICK: Group = Group {
         "more Linux system calls: signal stack, limits, prctl, readlink, pwrite, mremap",
         "poll, ppoll, select, pselect6 on pipes with size caps and bad pointers",
         "chdir, getcwd, openat with a directory, statx, pread beyond 1 MiB",
+        "epoll, eventfd, timerfd, sendfile, nonblocking pipes, F_DUPFD",
         "syscall benchmark runs",
         "Rust std program with musl",
         "program copies a file",

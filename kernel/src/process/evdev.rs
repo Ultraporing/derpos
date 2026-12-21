@@ -89,6 +89,7 @@ impl Process {
             writing: false,
             dir: false,
             ranged: None,
+            special: None,
         };
         Some(self.add_file(Some(file), free))
     }
@@ -103,6 +104,9 @@ impl Process {
         if let Some(device) = self.file(descriptor).and_then(|f| f.device.as_mut()) {
             device.nonblock = flags & O_NONBLOCK != 0;
         }
+        if let Some(file) = self.file(descriptor) {
+            file.set_nonblock(flags & O_NONBLOCK != 0);
+        }
         0
     }
 
@@ -110,7 +114,9 @@ impl Process {
     pub(super) fn status_flags(&mut self, descriptor: u64) -> i64 {
         match self.device(descriptor) {
             Some((_, true)) => O_NONBLOCK as i64,
-            _ => 0,
+            Some(_) => 0,
+            None if self.file(descriptor).is_some_and(|f| f.nonblock()) => O_NONBLOCK as i64,
+            None => 0,
         }
     }
 
