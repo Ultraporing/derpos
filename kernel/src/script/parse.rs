@@ -120,7 +120,16 @@ fn condition(number: usize, quiet: bool, ignore: bool, rest: &str, what: &str) -
     if text.is_empty() || text == "then" {
         return Err(format!("line {number}: {what} needs a command"));
     }
+    refuse_here(number, text)?;
     Ok(command(number, quiet, ignore, text))
+}
+
+/// A condition line cannot take input: `<<` and `<<<` belong on a plain command line.
+fn refuse_here(number: usize, text: &str) -> Result<(), String> {
+    match here::split(text) {
+        Some(_) => Err(format!("line {number}: a here-document or here-string goes on a plain command line")),
+        None => Ok(()),
+    }
 }
 
 impl Parser<'_> {
@@ -222,6 +231,7 @@ impl Parser<'_> {
                     if condition.is_empty() {
                         return Err(format!("line {number}: while needs a command"));
                     }
+                    refuse_here(number, condition)?;
                     let body = self.loop_body(depth, number, "while")?;
                     nodes.push(Node::While { condition: command(number, quiet, ignore, condition), body });
                 }

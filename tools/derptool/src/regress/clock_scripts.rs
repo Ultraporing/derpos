@@ -23,5 +23,12 @@ pub const MORE_SCRIPTS: &[(&str, &str)] = &[
         "@trace off\n-set A[70]=x\n-echo <<< hi\n-trap 'echo' SIGINT\n-set A=(1 2 3)\nset P=abc\n\
          echo ${P%x}-${P#abcd}-${P%%c}\necho ok-end\n",
     ),
+    (
+        "C9.DS",
+        "@trace off\ntrap 'echo err-trap' ERR\n-false\nset +e\nfalse\n[[ $V == x ]]\necho e1 $?\n[[ $V != x ]]\necho e2 $?\n\
+         set A=abc\n[[ $A == \"a*\" ]]\necho q1 $?\n[[ $A == a* ]]\necho q2 $?\nset -e\n\
+         trap 'exit 7' ERR\nfalse\necho never\n",
+    ),
+    ("C10.DS", "@trace off\necho x-should-not-print\nif cat <<< hi\n  echo never\nend\n"),
     ("C8.DS", "@trace off\necho x-should-not-print\nif cat <<EOF\nx\nEOF\n  echo never\nend\n"),
 ];

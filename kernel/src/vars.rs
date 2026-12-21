@@ -47,10 +47,15 @@ pub fn variable_get(name: &str) -> Option<String> {
 
 /// Sets a variable (silently ignored when 128 are in use).
 pub fn variable_set(name: &str, value: &str) {
+    let _ = variable_set_checked(name, value);
+}
+
+/// Like `variable_set`, but false if the variable could not be stored (the name is too long or 128 are in use).
+pub fn variable_set_checked(name: &str, value: &str) -> bool {
     // a variable has a limited size, however a script builds it (the table has a limit of entries as well)
     let value = cut(value, 4096);
     if name.len() > 128 {
-        return;
+        return false;
     }
     let mut all = VARIABLES.lock();
     let variables = mine(&mut all);
@@ -58,7 +63,10 @@ pub fn variable_set(name: &str, value: &str) {
         entry.1 = String::from(value);
     } else if variables.len() < 128 {
         variables.push((String::from(name), String::from(value)));
+    } else {
+        return false;
     }
+    true
 }
 
 /// At most `max` bytes of the text, cut at a character boundary.

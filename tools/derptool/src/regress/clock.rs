@@ -217,6 +217,8 @@ pub fn script_steps() -> Vec<Step> {
         "ds C5.DS",
         "ds C6.DS",
         "ds C7.DS",
-        "ds C8.DS"
+        "ds C8.DS",
+        "ds C9.DS",
+        "ds C10.DS"
     ]
 }

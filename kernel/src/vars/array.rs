@@ -2,7 +2,7 @@
 //! An array is a row of ordinary variables named `A[0]`, `A[1]`, ... and `A[#]` for the number of elements, so it
 //! shares their limits (128 variables in all, 4096 characters each) and a script cannot grow one without bound.
 
-use super::{variable_get, variable_set, variable_unset};
+use super::{variable_get, variable_set, variable_set_checked, variable_unset};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -31,20 +31,43 @@ pub fn assign(name: &str, words: &[String]) -> Result<(), String> {
     if words.len() > MAX_ELEMENTS {
         return Err(format!("set: an array has at most {MAX_ELEMENTS} elements"));
     }
+    let old: Vec<String> = (0..length(name)).map(|i| element(name, i)).collect();
     unset(name);
-    for (i, word) in words.iter().enumerate() {
-        variable_set(&format!("{name}[{i}]"), word);
+    let mut stored = words.iter().enumerate().all(|(i, word)| variable_set_checked(&format!("{name}[{i}]"), word));
+    stored = stored && variable_set_checked(&format!("{name}[#]"), &format!("{}", words.len()));
+    if !stored {
+        // no half-written array: the old one comes back (it fitted before)
+        unset(name);
+        for (i, word) in old.iter().enumerate() {
+            variable_set(&format!("{name}[{i}]"), word);
+        }
+        if !old.is_empty() {
+            variable_set(&format!("{name}[#]"), &format!("{}", old.len()));
+        }
+        return Err(String::from("set: too many variables (128) for this array"));
     }
-    variable_set(&format!("{name}[#]"), &format!("{}", words.len()));
     Ok(())
 }
 
 /// `NAME[index]=value`: the array grows to hold the index (the elements in between are empty).
 pub fn set_index(name: &str, index: &str, value: &str) -> Result<(), String> {
     let at = index_of(index)?;
-    variable_set(&format!("{name}[{at}]"), value);
-    if at >= length(name) {
-        variable_set(&format!("{name}[#]"), &format!("{}", at + 1));
+    let full = || String::from("set: too many variables (128) for this array");
+    let was = length(name);
+    // the elements in between stay unset (they read as empty); the count is written first: it is the one to fail
+    if at >= was && !variable_set_checked(&format!("{name}[#]"), &format!("{}", at + 1)) {
+        return Err(full());
+    }
+    if !variable_set_checked(&format!("{name}[{at}]"), value) {
+        if at >= was {
+            // the count must not claim an element that is not there
+            if was == 0 {
+                variable_unset(&format!("{name}[#]"));
+            } else {
+                variable_set(&format!("{name}[#]"), &format!("{was}"));
+            }
+        }
+        return Err(full());
     }
     Ok(())
 }
