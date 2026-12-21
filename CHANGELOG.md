@@ -9,7 +9,7 @@
   names, and the same number of two DLLs no longer shares one stub (#83).
 - Windows programs (#86): `CopyFile`, `MoveFile` and the open-file checks compare names by the rules of the volume. On ext4, btrfs, XFS, DerpFS and case-sensitive HFS+ `a.txt` and `A.txt` are two files (before, a copy was refused with error 32 and a rename of the case went through a temporary name); FAT, exFAT and NTFS still treat them as one.
 - Added (#88): Windows programs can use file mappings: `CreateFileMappingA/W`, `OpenFileMappingA/W`, `MapViewOfFile(Ex)`, `UnmapViewOfFile` and `FlushViewOfFile`, over a file or over the page file (shared memory of the threads of one program, also by name), with copy-on-write views. A view of a file is written back when it is unmapped, flushed or the program ends. Also `FormatMessageA/W` for system error codes.
-- Added (#92): Windows programs have an environment of their own and a current folder. `SetEnvironmentVariable`, `GetEnvironmentStringsW` and `SetCurrentDirectory` work; relative names start in the current folder once one is set. `CreateProcess` gives the child a copy of the parent's environment, the block it is given (UTF-16 or bytes) and the folder it is given.
+- Added (#92): Windows programs have an environment of their own and a current folder. `SetEnvironmentVariable`, `GetEnvironmentStringsW` and `SetCurrentDirectory` work; relative names start in the current folder once one is set. `CreateProcess` gives the child a copy of the parent's environment, the block it is given (UTF-16 or bytes) and the folder it is given. `CREATE_SUSPENDED` works: the child's first thread waits until the parent calls `ResumeThread` on the thread handle (`SuspendThread` only counts up on a thread that is still suspended).
 
 ## 0.20.1
 

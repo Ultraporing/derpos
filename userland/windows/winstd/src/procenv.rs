@@ -52,6 +52,17 @@ fn block(entries: &[&str]) -> Vec<u16> {
 
 /// Starts the program with this environment (None: the parent's) and folder (None: the parent's).
 fn start(program: &str, rest: &str, environment: Option<&[u16]>, folder: Option<&str>) -> Result<ProcessInfo, u32> {
+    launch(program, rest, 0, environment, folder)
+}
+
+/// The same with more creation flags.
+pub(crate) fn launch(
+    program: &str,
+    rest: &str,
+    flags: u32,
+    environment: Option<&[u16]>,
+    folder: Option<&str>,
+) -> Result<ProcessInfo, u32> {
     let mut line = wide(&format!("\"{program}\" child {rest}"));
     let folder = folder.map(wide);
     let startup = StartupInfo::new();
@@ -63,7 +74,7 @@ fn start(program: &str, rest: &str, environment: Option<&[u16]>, folder: Option<
             std::ptr::null(),
             std::ptr::null(),
             0,
-            if environment.is_some() { UNICODE_ENVIRONMENT } else { 0 },
+            flags | if environment.is_some() { UNICODE_ENVIRONMENT } else { 0 },
             environment.map_or(std::ptr::null(), |e| e.as_ptr().cast()),
             folder.as_ref().map_or(std::ptr::null(), |f| f.as_ptr()),
             &startup,

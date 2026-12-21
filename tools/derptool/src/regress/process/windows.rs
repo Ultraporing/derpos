@@ -48,6 +48,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe dllordinal",
         "run winstd.exe mapping",
         "run winstd.exe procenv winstd.exe",
+        "run winstd.exe suspended winstd.exe",
     ]
 }
 
@@ -117,6 +118,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             42,
             include_str!("../windows/procenv.txt"),
             "Windows program: a child gets its parent's environment and folder, or its own, as on Windows",
+        ),
+        (
+            43,
+            include_str!("../windows/suspended.txt"),
+            "Windows program: a child started suspended waits for ResumeThread, as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {

@@ -52,6 +52,7 @@ pub(super) struct State {
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
     memory: memapi::Regions,
     mappings: mapping::Mappings,
+    entry: u64, // where the first thread of a child started suspended goes on (processes.rs)
     env: Option<Vec<(String, String)>>, // the environment variables, from the installation until the program changes them
     cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
     pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)

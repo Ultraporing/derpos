@@ -125,6 +125,7 @@ pub const STICK: Group = Group {
         "Windows program: one-time initialization behaves as on Windows",
         "Windows program: file mappings and FormatMessage behave as on Windows",
         "Windows program: a child gets its parent's environment and folder, or its own, as on Windows",
+        "Windows program: a child started suspended waits for ResumeThread, as on Windows",
         "Ctrl+C stops a running program with exit code 130",
         "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
         "raw mode without ISIG: Ctrl+C is read as byte 3",

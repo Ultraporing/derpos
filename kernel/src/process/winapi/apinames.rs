@@ -387,6 +387,7 @@ pub(super) const API: &[&str] = &[
     "GetExitCodeThread",
     "SleepEx",
     "ThreadGate",
+    "ProcessGate",
     "VirtualProtect",
     "VirtualQuery",
     "GlobalAlloc",

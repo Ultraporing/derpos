@@ -22,6 +22,7 @@ pub(super) const FREE: &[&str] = &[
     "WaitForMultipleObjects",
     "WaitForMultipleObjectsEx",
     "ThreadGate",
+    "ProcessGate",
     "SwitchToThread",
     "WaitForSingleObject",
     "WaitForSingleObjectEx",
