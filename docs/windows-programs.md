@@ -14,9 +14,24 @@ user's folder ([volumes.md](volumes.md)). Ctrl+C stops the program, Ctrl+Alt+Del
 
 1. DerpOS's own: the system functions (kernel32 and friends) and `shlwapi.dll`. These are never read from a file.
 2. A file beside the program.
-3. C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) that do not lie beside the
-   program: read only from `\Windows\System32` of the installed Windows the program belongs to.
-4. A file in the current folder.
+3. The folder the program named with `SetDllDirectory`.
+4. C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) that do not lie beside the
+   program: read only from `\Windows\System32` of the installed Windows the program belongs to. `ucrtbase.dll` and
+   `msvcrt.dll` come from there first.
+5. A file in the current folder (not after `SetDllDirectory` with a folder or an empty name).
+6. The folders of the program's `PATH`, except those of Windows itself: its DLLs need the real Windows below them.
+
+`LoadLibraryEx` changes the order as on Windows: with `LOAD_WITH_ALTERED_SEARCH_PATH` the DLL's own folder takes the
+place of the program's, and the `LOAD_LIBRARY_SEARCH_...` flags (or `SetDefaultDllDirectories`) name the places, also
+the folders of `AddDllDirectory`. A DLL that is loaded already is found by its name; a path means the file there, so two
+DLLs of one name can be loaded from two folders.
+
+Forwarded exports (`other.function`, `other.#5`) are followed when a program asks for the function. Delay-loaded
+imports work through the helper of the MSVC runtime. `GetModuleFileName` tells the real path of the program and its
+DLLs, so a program finds the files beside it. A DLL that is not there makes `LoadLibrary` fail with error 126, a file
+that is no 64-bit DLL with 193. Not yet: `DllMain` calls when a thread starts or ends or the program ends, unloading
+(`FreeLibrary` keeps the DLL), side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is
+loaded normally).
 
 A DLL is a foreign program like the `.exe`: it runs in the program's own memory with the program's rights.
 

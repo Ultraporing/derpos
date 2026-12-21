@@ -856,4 +856,7 @@ pub(super) const API: &[&str] = &[
     "GetSystemMetricsForDpi",
     "DwmIsCompositionEnabled",
     "DwmFlush",
+    "LoadLibraryExA",
+    "GetDllDirectoryA",
+    "GetDllDirectoryW",
 ];

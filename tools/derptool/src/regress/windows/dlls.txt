@@ -1,0 +1,46 @@
+program: true true
+cut name: 8 122 0
+no module: 0
+own handle: true
+missing: error 126
+missing handle: true 126
+missing path: error 126
+before the call: true
+delay-loaded: 101 102
+after the call: false
+forwarded import: true
+import in a circle: 42
+plug by name: error 126
+plug relative flags: error 87
+plug system only: error 126
+plug by path: loaded true plug/plug.dll
+plug again by name: true
+plug handle: true
+add: 42
+forwarded to the system: true
+forwarded nowhere: error 127
+forwarded beside it: 42
+by number: 101 102
+peer: true plug/peer.dll
+set folder: 1
+folder: true
+folder size: true
+in the set folder: loaded true plug3/more.dll
+no folder: 1
+late by name: error 126
+current folder: 1
+late with safe folders: error 126
+late without the current folder: error 126
+late in the current folder: loaded true plug2/late.dll
+same name: loaded true true plug2/plug.dll
+own data: 101 101
+relative folder: true 87
+added: true
+not asked for: error 126
+application only: error 126
+defaults: 0 1
+removed: 1
+after removing: error 126
+user folders: loaded true plug3/extra.dll
+no extension: error 126
+dlls: done

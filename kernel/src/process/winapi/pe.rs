@@ -5,16 +5,16 @@ use super::*;
 impl Process {
     /// Loads the program's PE32+ image; returns the entry point.
     pub(in crate::process) fn load_pe(&mut self, file: &[u8], fetch: &mut Fetch<'_>) -> Result<u64, &'static str> {
-        self.map_image(file, IMAGE, true, 0, fetch).map(|(entry, _)| entry)
+        self.map_image(file, IMAGE, None, 0, fetch).map(|(entry, _)| entry)
     }
 
-    /// Maps a PE32+ image at `image` (the program, or a DLL), relocates it and fills its imports.
+    /// Maps a PE32+ image at `image` (the program, or the DLL `module`), relocates it and fills its imports.
     /// Returns the entry point and the size.
     pub(super) fn map_image(
         &mut self,
         file: &[u8],
         image: u64,
-        main: bool,
+        module: Option<Dll>,
         depth: u32,
         fetch: &mut Fetch<'_>,
     ) -> Result<(u64, u64), &'static str> {
@@ -61,6 +61,12 @@ impl Process {
                 }
             }
             at += block;
+        }
+        // a DLL is known before its imports are filled: two DLLs may import from each other
+        let main = module.is_none();
+        if let Some(mut module) = module {
+            (module.exports, module.directory) = self.exports(image);
+            self.winx.dlls.push(module);
         }
         // imports: every function gets a stub
         const IMPORTS: &str = "damaged PE file: the import table is broken";
@@ -201,9 +207,8 @@ impl Process {
         fetch: &mut Fetch<'_>,
     ) -> Option<u64> {
         let base = self.load_library(dll, depth, fetch)?;
-        let module = self.winx.dlls.iter().find(|d| d.base == base)?;
         let wanted = ordinal.map_or_else(|| String::from(function), |n| alloc::format!("#{n}"));
-        module.exports.iter().find(|(n, _)| *n == wanted).map(|(_, a)| *a)
+        self.export_address(base, &wanted, depth, fetch)
     }
 
     /// The C runtime's view of the command line: argc, argv and the wide command line, in the scratch page.

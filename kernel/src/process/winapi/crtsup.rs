@@ -41,15 +41,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             succeeds
         }
         "FreeLibraryAndExitThread" => Done::ThreadExit(a[1] as i32),
-        "GetModuleFileNameA" => {
-            let path = b"C:\\program.exe\0";
-            if a[2] < path.len() as u64 || !p.accessible(a[1], path.len() as u64, true) {
-                return fails(p, 122);
-            }
-            // SAFETY: just checked
-            unsafe { core::ptr::copy_nonoverlapping(path.as_ptr(), a[1] as *mut u8, path.len()) }
-            Done::Return(path.len() as u64 - 1)
-        }
         _ => Done::Next,
     }
 }

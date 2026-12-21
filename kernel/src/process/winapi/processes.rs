@@ -176,16 +176,17 @@ impl Process {
         child.output_terminal = self.output_terminal;
         child.shared = self.shared.clone();
         child.set_program_folder(&path);
-        child.winx.install = self.winx.install.clone();
+        // before the child is loaded: its DLLs are looked for in its current folder and its PATH too
+        child.winx.install = Some(self.installation().clone());
+        self.start_environment(&mut child, environment);
+        if folder.is_some() {
+            child.winx.cwd = folder;
+        }
         let mut entry = child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).map_err(|_| 193u32)?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let stack = child.windows_stack(&arguments, &line).map_err(|_| 8u32)?;
         if !self.pass_handles(&mut child, inherit & 0xFFFF_FFFF != 0, startup, handles.as_deref()) {
             return Err(5);
-        }
-        self.start_environment(&mut child, environment);
-        if folder.is_some() {
-            child.winx.cwd = folder;
         }
         let suspended = flags & CREATE_SUSPENDED != 0;
         if suspended {

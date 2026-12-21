@@ -72,6 +72,25 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe sysext",
         "run winstd.exe wsock",
         "run winstd.exe sysui",
+        "mkdir PLUG",
+        "mkdir PLUG2",
+        "mkdir PLUG3",
+        "cp testdll.dll PLUG/plug.dll",
+        "cp testdll.dll PLUG/peer.dll",
+        "cp testdll.dll PLUG2/plug.dll",
+        "cp testdll.dll PLUG2/late.dll",
+        "cp testdll.dll PLUG3/more.dll",
+        "cp testdll.dll PLUG3/extra.dll",
+        "run winstd.exe dlls",
+        "run winstd.exe dllloop",
+        "echo alive",
+        // a program in another folder than the shell's
+        "mkdir GAME",
+        "mkdir GAME/PLUG2",
+        "cp winstd.exe GAME/winstd.exe",
+        "cp testdll.dll GAME/testdll.dll",
+        "cp testdll.dll GAME/PLUG2/late.dll",
+        "run GAME/winstd.exe dllpath",
     ]
 }
 
@@ -202,6 +221,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/sysui.txt"),
             "Windows program: winmm, version, imm32, setupapi, hid and user32 pointer, key and display calls behave as on Windows",
         ),
+        (
+            76,
+            include_str!("../windows/dlls.txt"),
+            "Windows program: DLL search order, forwarded exports, delay-loaded imports and module names as on Windows",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -274,6 +298,16 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             && owin[1].contains("HELLO.TXT has 18 bytes: Hello from FAT32!")
             && owin[1].contains("exit code 7")
             && owin[2].contains("written by a Windows program"),
+    );
+    r.check(
+        "Windows program: a forwarded export that names itself is not found, and the program goes on",
+        owin[77].contains("loop: loaded error 127")
+            && owin[77].contains("still works: 42")
+            && owin[78].contains("alive"),
+    );
+    r.check(
+        "Windows program: a DLL is found in a folder of the program's own PATH",
+        owin[84].contains("not in the path: error 126") && owin[84].contains("in the path: loaded true plug2/late.dll"),
     );
     r.check(
         "Windows program: a stack overflow is an exception the program can handle",

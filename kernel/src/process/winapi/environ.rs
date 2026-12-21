@@ -22,7 +22,7 @@ fn units(list: &[(String, String)]) -> usize {
 }
 
 /// The components of a Windows path with `.` and `..` resolved; `..` at the root stays there.
-fn normalize(parts: impl Iterator<Item = String>) -> Vec<String> {
+pub(super) fn normalize(parts: impl Iterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for part in parts {
         match part.as_str() {

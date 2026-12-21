@@ -10,6 +10,7 @@ use alloc::format;
 #[derive(Clone, Default)]
 pub(super) struct Install {
     volume: String,
+    folder: String, // the shell's folder on that volume: relative names start there
     system: Option<String>,
     letters: Vec<(char, String)>,
     profile: Option<String>,
@@ -21,6 +22,7 @@ impl Install {
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("volume", v)) => install.volume = String::from(v),
+                Some(("folder", v)) => install.folder = String::from(v),
                 Some(("system", v)) => install.system = Some(String::from(v)),
                 Some(("profile", v)) => install.profile = Some(String::from(v)),
                 Some(("letter", v)) => {
@@ -41,6 +43,32 @@ impl Install {
     pub(super) fn system_letter(&self) -> char {
         let system = self.system.as_deref();
         self.letters.iter().find(|(_, id)| Some(id.as_str()) == system).map_or('C', |l| l.0)
+    }
+
+    /// The Windows path of a file the file server knows as `path`: `dos_path` leads back to it. A volume without a
+    /// letter in this installation gives a path without one.
+    pub(super) fn windows_name(&self, path: &str) -> String {
+        let path = path.replace('\\', "/");
+        if let Some(name) = path.strip_prefix("/@windows/") {
+            return format!("{}:\\Windows\\System32\\{name}", self.system_letter());
+        }
+        if path.get(1..2) == Some(":") {
+            return path.replace('/', "\\");
+        }
+        let other = crate::files::route::split_volume(&path).map(|(id, rest)| (String::from(id), rest));
+        let (volume, rest) = match &other {
+            Some((id, rest)) => (id, rest.clone()),
+            None if path.starts_with('/') => (&self.volume, path),
+            None => (&self.volume, format!("{}/{path}", self.folder)),
+        };
+        let rest = environ::normalize(rest.split('/').map(String::from)).join("\\");
+        let own = *volume == self.volume;
+        match self.letters.iter().find(|(_, id)| id == volume) {
+            Some((letter, _)) => format!("{letter}:\\{rest}"),
+            None if own && self.letters.is_empty() => format!("C:\\{rest}"),
+            None if own => format!("\\{rest}"),
+            None => format!("\\@{volume}\\{rest}"),
+        }
     }
 
     /// All the variables this Windows has: the first environment of a program.
@@ -175,9 +203,9 @@ impl Process {
 
 pub(super) fn selftest() -> bool {
     let install = Install::parse(
-        "volume=d0p2\nname=Windows\nsystem=d0p2\nletter=c d0p2\nletter=D d1p1\nprofile=Anna\nletter=x\n",
+        "volume=d0p2\nfolder=/Games\nname=Windows\nsystem=d0p2\nletter=c d0p2\nletter=D d1p1\nprofile=Anna\nletter=x\n",
     );
-    let none = Install::parse("volume=d0p1\n");
+    let none = Install::parse("volume=d0p1\nfolder=/\n");
     install.letters.len() == 2
         && install.system_letter() == 'C'
         && install.variable("SystemRoot").as_deref() == Some("C:\\Windows")
@@ -185,4 +213,10 @@ pub(super) fn selftest() -> bool {
         && install.variable("PATH").as_deref() == Some("C:\\Windows\\system32;C:\\Windows")
         && install.variable("nonsense").is_none()
         && none.variable("SystemRoot").is_none()
+        && install.windows_name("a/./x.exe") == "C:\\Games\\a\\x.exe"
+        && install.windows_name("/b/../x.exe") == "C:\\x.exe"
+        && install.windows_name("/@d1p1/x/y.dll") == "D:\\x\\y.dll"
+        && install.windows_name("/@d2p1/x.dll") == "\\@d2p1\\x.dll"
+        && install.windows_name("/@windows/msvcrt.dll") == "C:\\Windows\\System32\\msvcrt.dll"
+        && none.windows_name("x.exe") == "C:\\x.exe"
 }
