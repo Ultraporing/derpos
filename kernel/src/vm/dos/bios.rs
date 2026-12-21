@@ -75,28 +75,33 @@ impl<H: Host> Dos<H> {
         }
     }
 
+    /// Sets a BIOS video mode: the text modes are the console, mode 13h the screen; others are not there yet.
+    pub(super) fn set_video_mode(&mut self, mode: u8) -> Result<(), &'static str> {
+        match mode {
+            2 | 3 | 7 => {
+                self.leave_graphics();
+                self.text_mode_set();
+            }
+            0x13 => self.enter_graphics()?,
+            _ => return Err("this program wants a graphics mode that is not supported yet"),
+        }
+        if let Some(byte) = self.guest(0x40, 0x49, 1) {
+            byte[0] = mode;
+        }
+        Ok(())
+    }
+
     fn video(&mut self) {
         match self.ah() {
             0x00 => {
-                // set mode: the text modes are the console, mode 13h the screen; others are not there yet
                 let mode = self.al() & 0x7F;
-                let result = match mode {
-                    2 | 3 | 7 => {
-                        self.leave_graphics();
-                        self.text_mode_set();
-                        Ok(())
-                    }
-                    0x13 => self.enter_graphics(),
-                    _ => Err("this program wants a graphics mode that is not supported yet"),
-                };
-                if let Err(message) = result {
+                if let Err(message) = self.set_video_mode(mode) {
                     self.leave_graphics();
                     self.out(alloc::format!("\r\n{message}\r\n").as_bytes());
                     self.exit = Some(0xFF);
-                } else if let Some(byte) = self.guest(0x40, 0x49, 1) {
-                    byte[0] = mode;
                 }
             }
+            0x4F => self.vbe_service(),
             0x02 => self.cursor = ((self.reg(Reg::Dx) >> 8) as u8, self.reg(Reg::Dx) as u8),
             0x06 | 0x07 => {
                 let (cx, dx) = (self.reg(Reg::Cx), self.reg(Reg::Dx));

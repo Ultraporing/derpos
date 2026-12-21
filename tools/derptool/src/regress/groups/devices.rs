@@ -91,6 +91,8 @@ pub const DOS_DPMI: Group = Group {
         "DOS: DPMI real mode callbacks work for a 32 bit program",
         "DOS: DPMI timer interrupts reach the handler of the other mode",
         "DOS: DPMI timer interrupts reach the handler of the other mode in a 32 bit program",
+        "DOS: a VESA mode is set and its linear frame buffer mapped and drawn from protected mode",
+        "DOS: the VESA frame buffer works for a 32 bit program",
     ],
     run: g_dos_dpmi,
 };

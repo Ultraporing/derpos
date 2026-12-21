@@ -269,6 +269,15 @@ impl<H: Host> Dos<H> {
                 self.machine.set_ebx(0);
                 self.machine.set_ecx(4096);
             }
+            // a physical address: only the frame buffer of the VESA modes exists, and it is where it is
+            0x0800 => {
+                let (address, size) =
+                    ((ebx & 0xFFFF) << 16 | ecx & 0xFFFF, (self.machine.esi() & 0xFFFF) << 16 | edi & 0xFFFF);
+                if !super::vbe::in_video_memory(address as usize, size as usize) {
+                    self.fail31(INVALID_VALUE);
+                }
+            }
+            0x0801 => {}
             0x0900..=0x0902 => self.virtual_interrupts(ax as u8),
             _ => self.fail31(UNSUPPORTED),
         }

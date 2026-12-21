@@ -5,8 +5,7 @@
 //!
 //! The guest is hostile input. It cannot reach the host's memory; every address it hands to a service is
 //! checked against the guest's own RAM, every count is bounded, and anything the module does not know ends the
-//! guest instead of being guessed. Not there yet: interrupts into the guest (timer, keyboard), mode 13h on the
-//! screen, the mouse, sound, writing to files.
+//! guest instead of being guessed. What is there and what is missing: docs/dos.md.
 
 mod audio;
 mod bios;
@@ -31,6 +30,7 @@ mod opl_synth;
 mod sb;
 mod textmode;
 mod timer;
+mod vbe;
 mod vga;
 mod xms;
 
@@ -49,10 +49,13 @@ use xms::Xms;
 
 /// Extended memory above 1 MiB for DOS extenders, in KiB.
 pub const EXTENDED_KB: usize = 32 * 1024;
-/// The guest's RAM: 1 MiB and the extended memory above it.
-pub const RAM: usize = HOST_STACKS + 0x1_0000;
+/// The guest's RAM: 1 MiB, the extended memory above it and what the host adds behind that.
+pub const RAM: usize = VIDEO + VIDEO_BYTES;
 /// Behind the extended memory: the stacks of protected mode handlers the DPMI host calls (64 KiB).
 const HOST_STACKS: usize = 0x10_0000 + EXTENDED_KB * 1024;
+/// Behind them: the video memory of the VESA modes.
+const VIDEO: usize = HOST_STACKS + 0x1_0000;
+const VIDEO_BYTES: usize = 2 << 20;
 /// Segment of the interrupt stubs and the BIOS data the guest may read.
 const BIOS: u16 = 0xF000;
 /// First paragraph the program area starts at, and the end of conventional memory (640 KiB).
@@ -118,7 +121,7 @@ pub trait Host {
     }
     /// Did the user ask to stop the program (Ctrl+C)?
     fn stop(&mut self) -> bool;
-    /// Switches the graphics screen (320x200) on or off; the host decides where it is shown.
+    /// Switches the graphics screen (of this size) on or off; the host decides where it is shown.
     fn graphics(&mut self, _on: bool, _width: usize, _height: usize) -> Result<(), &'static str> {
         Err("this host has no graphics screen")
     }

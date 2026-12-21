@@ -9,13 +9,15 @@ use super::*;
 const T30: &[u8] = b"\xB8\x87\x16\xCD\x2F\x85\xC0\x75\x3E\x89\x3E\xF0\x01\x8C\x06\xF2\x01\x31\xC0\xFF\x1E\xF0\x01\xC6\x06\xFE\x01\x00\xB8\x03\x02\x31\xDB\x8C\xC9\xBA\x4C\x01\xCD\x31\x72\x13\xB8\x01\x00\x31\xDB\xF7\xF3\x80\x3E\xFE\x01\x01\x75\x0A\xB8\x0B\x4C\xCD\x21\xB8\x02\x4C\xCD\x21\xB8\x04\x4C\xCD\x21\xB8\x03\x4C\xCD\x21\x55\x89\xE5\xC6\x06\xFE\x01\x01\x83\x46\x08\x02\x5D\xCB";
 
 /// The programs with a source of their own: (name on the disk, code, exit code, check).
-const PROGRAMS: [(&str, &[u8], u8, &str); 6] = [
+const PROGRAMS: [(&str, &[u8], u8, &str); 8] = [
     ("T31.COM", T31, 31, "DOS: DPMI runs real mode procedures, interrupt handlers and EXEC (0300-0302)"),
     ("T31W.COM", T31W, 31, "DOS: DPMI real mode calls work for a 32 bit program"),
     ("T32.COM", T32, 32, "DOS: a DPMI real mode callback reaches its protected mode handler (0303, 0304)"),
     ("T32W.COM", T32W, 32, "DOS: DPMI real mode callbacks work for a 32 bit program"),
     ("T33.COM", T33, 33, "DOS: DPMI timer interrupts reach the handler of the other mode"),
     ("T33W.COM", T33W, 33, "DOS: DPMI timer interrupts reach the handler of the other mode in a 32 bit program"),
+    ("T34.COM", T34, 34, "DOS: a VESA mode is set and its linear frame buffer mapped and drawn from protected mode"),
+    ("T34W.COM", T34W, 34, "DOS: the VESA frame buffer works for a 32 bit program"),
 ];
 
 pub fn g_dos_dpmi(r: &mut R) {
