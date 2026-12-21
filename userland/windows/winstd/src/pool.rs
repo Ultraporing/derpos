@@ -238,6 +238,24 @@ fn signal() {
     println!("full semaphore: {failed:x} {}", unsafe { GetLastError() });
 }
 
+/// A timer and a wait as the first and only pool objects: no work item was ever queued, the pool must still run them.
+pub fn alone() {
+    let timer = unsafe { CreateThreadpoolTimer(on_timer, std::ptr::null_mut(), std::ptr::null_mut()) };
+    let due = -300_000i64;
+    unsafe { SetThreadpoolTimer(timer, &due, 0, 0) };
+    println!("timer alone: {}", wait_until(|| COUNT.load(SeqCst) == 1));
+    unsafe { WaitForThreadpoolTimerCallbacks(timer, 0) };
+    unsafe { CloseThreadpoolTimer(timer) };
+    let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+    let wait = unsafe { CreateThreadpoolWait(on_wait, std::ptr::null_mut(), std::ptr::null_mut()) };
+    unsafe { SetThreadpoolWait(wait, event, std::ptr::null()) };
+    unsafe { SetEvent(event) };
+    println!("wait alone: {} result {}", wait_until(|| RESULT.load(SeqCst) != u32::MAX), RESULT.load(SeqCst));
+    unsafe { WaitForThreadpoolWaitCallbacks(wait, 0) };
+    unsafe { CloseThreadpoolWait(wait) };
+    println!("pool alone done");
+}
+
 /// Handles and callbacks that are no good, for DerpOS only (Windows would fault): they must do no harm.
 pub fn forged() {
     let wrong = 0x7300_0000_0010usize as Object;

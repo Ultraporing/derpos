@@ -177,7 +177,15 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 "WaitForThreadpoolTimerCallbacks" => Kind::Timer,
                 _ => Kind::Wait,
             };
-            p.pool_wait(&|pool| pool.find(a[0], kind).into_iter().collect(), a[1] as u32 != 0);
+            let cancel = a[1] as u32 != 0;
+            if cancel {
+                // what did not fire yet is taken back with the callbacks that did not start
+                p.own.lock();
+                let list: Vec<usize> = p.winx.pool.find(a[0], kind).into_iter().collect();
+                p.winx.pool.disarm(&list);
+                p.own.unlock();
+            }
+            p.pool_wait(&|pool| pool.find(a[0], kind).into_iter().collect(), cancel);
             none
         }
         // CloseThreadpoolCleanupGroupMembers(group, cancel pending callbacks, context): ends the objects of the group
@@ -185,6 +193,11 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             if !p.pool_has(a[0], Kind::Group) {
                 return none;
             }
+            // the timers and waits that did not fire yet are cancelled before the callbacks are waited for
+            p.own.lock();
+            let members = p.winx.pool.members(a[0]);
+            p.winx.pool.disarm(&members);
+            p.own.unlock();
             p.pool_wait(&|pool| pool.members(a[0]), a[1] as u32 != 0);
             p.own.lock();
             for index in p.winx.pool.members(a[0]) {
