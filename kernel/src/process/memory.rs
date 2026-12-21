@@ -64,6 +64,28 @@ impl Process {
         }
     }
 
+    /// Makes the mapped pages of `[from, to)` inaccessible (`present` off) or accessible again. The pages stay the
+    /// program's: a Windows program's last stack pages are kept this way until a stack overflow needs them.
+    pub(super) fn set_present(&mut self, from: u64, to: u64, present: bool) {
+        let mut page = from & !(PAGE - 1);
+        while page < to && self.user_address(page) {
+            if let Ok(Some(entry)) = self.entry(page, false) {
+                // SAFETY: the entry of a page table of this process; invlpg only drops a cached copy of it
+                unsafe {
+                    if *entry & ADDRESS == 0 {
+                        // never mapped: nothing to give back
+                    } else if present {
+                        *entry |= PRESENT;
+                    } else {
+                        *entry &= !PRESENT;
+                        core::arch::asm!("invlpg [{}]", in(reg) page, options(nostack, preserves_flags));
+                    }
+                }
+            }
+            page += PAGE;
+        }
+    }
+
     /// Makes the page at `address` usable and returns its physical address.
     /// Permissions of an already mapped page are widened.
     pub(super) fn user_address(&self, address: u64) -> bool {

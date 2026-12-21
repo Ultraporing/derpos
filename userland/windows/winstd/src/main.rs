@@ -15,6 +15,7 @@ mod procenv;
 mod procs;
 mod race;
 mod seh;
+mod sehfault;
 mod shlwapi;
 mod suspended;
 mod sync;
@@ -38,6 +39,10 @@ fn main() {
         Some("race") => race::run(),
         Some("seh") => seh::run(),
         Some("sehbad") => seh::unhandled(),
+        Some("sehfault") => sehfault::run(),
+        Some("sehstack") => sehfault::stack(),
+        Some("sehunhandled") => sehfault::unhandled(),
+        Some("sehfilter") => sehfault::filter(),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),

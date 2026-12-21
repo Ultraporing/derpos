@@ -360,16 +360,30 @@ fn end(code: i32) {
     task::exit_user();
 }
 
-/// A CPU exception in user mode ends the program, not the system.
-pub fn fault(frame: &Frame, address: u64) {
-    println!(
-        "program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
-        frame.vector, frame.error, frame.rip
-    );
-    if let Some(place) = current().and_then(|p| p.dll_at(frame.rip)) {
+/// A CPU exception in user mode: a Windows program gets it as a structured exception (false: the thread goes on
+/// in its dispatcher); else it ends the program, not the system (true: the thread has ended).
+pub fn fault(frame: &mut Frame, address: u64) -> bool {
+    if let Some(p) = current().filter(|p| p.windows) {
+        cpu::sti();
+        p.own.lock();
+        let delivered = p.deliver_fault(frame, address);
+        p.own.unlock();
+        cpu::cli();
+        if delivered {
+            return false;
+        }
+    }
+    report_stop(frame.vector, frame.error, frame.rip, address);
+    end(139);
+    true
+}
+
+/// What a program that a CPU exception ended says.
+fn report_stop(vector: u64, error: u64, rip: u64, address: u64) {
+    println!("program stopped: CPU exception {vector}, error {error:x}, RIP {rip:x}, address {address:x}");
+    if let Some(place) = current().and_then(|p| p.dll_at(rip)) {
         println!("in {place}");
     }
-    end(139);
 }
 
 /// Called before returning to user mode: true if the thread was ended instead.
