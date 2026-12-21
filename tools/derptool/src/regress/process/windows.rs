@@ -47,6 +47,9 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe dllordinal",
         "run winstd.exe mapping",
+        "run big.exe dll",
+        "run big.exe threads 4",
+        "run bigger.exe",
     ]
 }
 
@@ -136,6 +139,14 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
     r.check(
         "Windows program: imports by ordinal come from the DLL's export table",
         owin[40].contains("dllordinal: add 42 counter 101"),
+    );
+    r.check(
+        "Windows program: an image of 96 MiB more runs, with its DLL and threads (#84)",
+        owin[42].contains("dll: add 42, counter 101 102") && owin[43].contains("threads 4: shared"),
+    );
+    r.check(
+        "Windows program: an image over 256 MiB is refused with its reason (#84)",
+        owin[44].contains("bigger than 256 MiB"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",

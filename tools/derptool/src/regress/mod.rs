@@ -20,6 +20,7 @@
 mod util;
 mod automount;
 mod autostart;
+mod bigimage;
 mod bitlocker;
 mod bitlocker_bek;
 mod clock;
