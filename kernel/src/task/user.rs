@@ -62,3 +62,22 @@ pub fn set_gs_base(value: u64) {
     with_user(|u| u.gs_base = value);
     cpu::set_gs_base(value);
 }
+
+/// The thread storage descriptor and the FS and GS selectors of the running 32 bit thread.
+pub fn segments32() -> (u64, [u16; 2]) {
+    (with_user(|u| u.tls).unwrap_or(0), cpu::segments())
+}
+
+/// After `execve` of a 32 bit program: the running thread gets the new page tables of both views and no thread storage.
+pub fn set_views32(root: u64, compat_root: u64) {
+    with_local(|rq, cpu| {
+        // SAFETY: the running thread of this CPU, whose queue is locked
+        let current = unsafe { &mut *rq.current };
+        if let Some(user) = current.user.as_deref_mut() {
+            (user.root, user.compat_root, user.tls, user.selectors) = (root, compat_root, 0, [0; 2]);
+            cpu::set_user_mode(cpu, current.stack as u64, Some((root, compat_root)));
+            cpu::load_segments(cpu, 0, [0; 2]);
+        }
+    });
+    load_root(root);
+}

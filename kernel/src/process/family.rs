@@ -13,10 +13,14 @@ impl Process {
             return EAGAIN;
         }
         let Ok(mut child) = Process::new() else { return ENOMEM };
+        if self.compat_root != 0 && child.prepare_compat().is_err() {
+            return ENOMEM; // the child's own view of its 4 GiB, before its pages are copied
+        }
         if self.copy_memory(&mut child).is_err() {
             return ENOMEM;
         }
         (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
+        (child.brk_limit, child.map_limit) = (self.brk_limit, self.map_limit);
         child.output_terminal = self.output_terminal;
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
@@ -29,13 +33,11 @@ impl Process {
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;
         child.own.address.store(pointer, Ordering::Relaxed);
-        let (handle, _) = task::spawn_thread(
-            frame.thread_copy(if stack != 0 { stack } else { frame.rsp }),
-            child.root,
-            pointer,
-            task::fs_base(),
-            0,
-        );
+        let first = frame.thread_copy(if stack != 0 { stack } else { frame.rsp });
+        let (handle, _) = match child.compat_root {
+            0 => task::spawn_thread(first, child.root, pointer, task::fs_base(), 0),
+            view => task::spawn_thread32(first, child.root, view, pointer, 0, task::segments32()),
+        };
         self.shared.table.lock().push((id, own.clone()));
         self.shared.family.lock().push(Child { id, parent: self.id, own, handle, reaped: false, process: child });
         id as i64
@@ -48,11 +50,20 @@ impl Process {
         }
         let Some(path) = self.path(path) else { return EFAULT };
         let mut arguments = Vec::new();
+        // a 32 bit program's argv holds 32 bit user addresses, which are moved to where the kernel sees them
+        let width = if self.compat_root != 0 { 4 } else { 8 };
         for i in 0..64 {
-            if argv == 0 || !self.accessible(argv + i * 8, 8, false) {
+            if argv == 0 || !self.accessible(argv + i * width, width, false) {
                 break;
             }
-            let pointer = unsafe { ((argv + i * 8) as *const u64).read_unaligned() };
+            let pointer = if width == 4 {
+                match unsafe { ((argv + i * 4) as *const u32).read_unaligned() } {
+                    0 => 0,
+                    user => BASE + user as u64,
+                }
+            } else {
+                unsafe { ((argv + i * 8) as *const u64).read_unaligned() }
+            };
             if pointer == 0 {
                 break;
             }
@@ -65,8 +76,8 @@ impl Process {
         let Ok(mut new) = Process::new() else { return ENOMEM };
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let Ok(entry) = new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) else { return ENOEXEC };
-        if new.compat_root != 0 {
-            return ENOEXEC; // replacing a 64 bit program by a 32 bit one needs other threads
+        if (new.compat_root != 0) != (self.compat_root != 0) {
+            return ENOEXEC; // from 32 bit to 64 bit or back changes the code segment: not supported
         }
         let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
         core::mem::swap(&mut self.root, &mut new.root);
@@ -74,6 +85,7 @@ impl Process {
         self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         core::mem::swap(&mut self.low, &mut new.low);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);
+        (self.brk_limit, self.map_limit, self.compat_root) = (new.brk_limit, new.map_limit, new.compat_root);
         (self.windows, self.cmdline, self.win_error, self.gs_base) = (new.windows, new.cmdline, 0, new.gs_base);
         task::set_gs_base(new.gs_base);
         core::mem::swap(&mut self.win_names, &mut new.win_names);
@@ -85,8 +97,12 @@ impl Process {
                 *action = SigAction::default(); // caught signals go back to the default
             }
         }
-        task::set_root(self.root); // before the old pages are freed
-        task::set_fs_base(0);
+        if self.compat_root != 0 {
+            task::set_views32(self.root, self.compat_root); // before the old pages are freed
+        } else {
+            task::set_root(self.root); // before the old pages are freed
+            task::set_fs_base(0);
+        }
         frame.saved = [0; 15];
         frame.rip = entry;
         frame.rsp = stack;

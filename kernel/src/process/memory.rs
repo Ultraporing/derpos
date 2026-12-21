@@ -247,7 +247,7 @@ impl Process {
                 for k in (0..512).filter(|_| pt & PRESENT != 0) {
                     let pte = level(pt & ADDRESS, k);
                     let address = BASE + ((i as u64) << 30 | (j as u64) << 21 | (k as u64) << 12);
-                    if pte & PRESENT != 0 && (BASE..END).contains(&address) {
+                    if pte & PRESENT != 0 && (BASE..self.window_end()).contains(&address) {
                         let to = child.map(address, pte & WRITABLE != 0, pte & NO_EXECUTE == 0)?;
                         unsafe {
                             core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, to as *mut u8, PAGE as usize)

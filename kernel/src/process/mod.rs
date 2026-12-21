@@ -20,6 +20,7 @@ mod fileops;
 mod files;
 mod i386;
 mod i386_calls;
+mod i386_proc;
 mod io;
 mod jobs;
 mod loader;
