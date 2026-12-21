@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- USB network adapter of a Linux driver (#209, not yet known to be fixed): a bulk IN transfer that stays silent for
+  a second after a frame was sent is reported and its doorbell is rung again; after three seconds the endpoint is
+  stopped and the same transfer is queued again, once. Failed transfers are reported (up to 8 lines). The CI step
+  shows these lines as warnings, so a run that needed one can be told from a clean one.
 - DOS (#65, #50): DPMI exceptions reach the program's own handlers (INT 31h 0203): the host builds the DPMI 0.9 frame (return address, error code, IP, CS, flags, SP, SS; words or dwords) on the faulting stack, calls the handler, and resumes at the frame it returns, checking selectors and flags; without a handler a fault still ends the program with a message.
 - 32-bit programs (#33, part): more i386 system calls for C libraries: `stat64`, `lstat64`, `fstat64`, `fstatat64` (written in the 96-byte i386 layout, never by the 64-bit call), `lseek` (signed, `EOVERFLOW` past 2 GiB), `_llseek`, `pread64`, `ftruncate`, `time`, `gettimeofday`, `clock_gettime`, `nanosleep`, `getdents64`, `fcntl64`, `openat`, `poll`, `chdir`, `fchdir`, `fsync`, `kill`, `getppid`. Pointers and offsets are checked after widening. The libc test program checks them one by one.
 - Added (#92): Windows programs can use overlapped I/O. `ReadFile`, `WriteFile` and `ConnectNamedPipe` with an `OVERLAPPED` on handles from `FILE_FLAG_OVERLAPPED` return `ERROR_IO_PENDING` and finish while the program waits or asks (`GetOverlappedResult(Ex)`, `CancelIo(Ex)`, the event), at most 64 operations per program, pointers checked again at the end. `NtOpenFile` and `NtCreateNamedPipeFile` make the anonymous pipes of Rust's `std::process::Command`, so a child's output can be captured; `NUL` opens; `STARTUPINFOEX` handle lists limit what a child inherits. Not yet: completion ports, `ReadFileEx`.
