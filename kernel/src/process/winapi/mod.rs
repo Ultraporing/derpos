@@ -78,6 +78,7 @@ mod gdi;
 mod locale;
 mod memapi;
 mod native;
+mod ordinals;
 pub(super) mod paths;
 mod pe;
 mod pecheck;

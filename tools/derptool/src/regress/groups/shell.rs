@@ -112,6 +112,7 @@ pub const STICK: Group = Group {
         "kill: unknown number refused, shell alive",
         "Windows program with Rust std and the MSVC runtime",
         "Windows program: PE loaded, kernel32 calls, files",
+        "Windows program: imports by ordinal come from the DLL's export table",
         "Windows program: DLLs are found beside the program first",
         "Windows program: files and folders behave as on Windows",
         "Windows program: events, semaphores, waits and threads behave as on Windows",

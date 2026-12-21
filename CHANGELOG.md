@@ -4,6 +4,9 @@
 
 - Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start
   scripts are `tools\run\run*.bat` (no longer in the root or in `kernel/`). `derptool layout` keeps the root small.
+- Windows programs: imports by ordinal keep the DLL they come from. A DLL loaded from a file resolves them from its
+  export table (also `GetProcAddress` with a number); the well-known numbers of ws2_32 and oleaut32 map to their
+  names, and the same number of two DLLs no longer shares one stub (#83).
 
 ## 0.20.1
 
