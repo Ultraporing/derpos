@@ -51,6 +51,25 @@ impl Instance {
         &self.name
     }
 
+    /// An instance that has no name, so that it is reached through its server handle only (anonymous pipes).
+    pub(super) fn anonymous(access: u32, message: bool) -> Arc<Instance> {
+        Arc::new(Instance {
+            pairs: Lock::new((Pipe::of_type(message), Pipe::of_type(message))),
+            claimed: AtomicBool::new(false),
+            disconnected: AtomicBool::new(false),
+            client: Lock::new(Weak::new()),
+            access,
+            message,
+            max: 1,
+            name: String::new(),
+        })
+    }
+
+    /// Takes the instance for its one client; false if a client has it.
+    pub(super) fn take(&self) -> bool {
+        self.claimed.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+
     /// A client connected: it lives as long as `token`.
     pub(super) fn attach(&self, token: &Arc<()>) {
         *self.client.lock() = Arc::downgrade(token);

@@ -268,6 +268,7 @@ impl Process {
         }
         let deadline = deadline_in(milliseconds);
         loop {
+            self.poll_overlapped(true); // operations of this program end while it waits
             // what to sleep on: the first object that is not to be had
             let mut blocked = None;
             let mut taken = Vec::new();
@@ -300,7 +301,7 @@ impl Process {
             }
             // with several handles only one can be slept on, and a process ends without a wake: looked at again
             // after a tick
-            let mut until = if objects.len() > 1 || objects[0].2 == PROCESS {
+            let mut until = if objects.len() > 1 || objects[0].2 == PROCESS || self.winx.ov.pending() {
                 Some(deadline.unwrap_or(u64::MAX).min(cpu::ticks() + 1))
             } else {
                 deadline

@@ -28,6 +28,35 @@ impl Process {
         attributes != 0 && self.peek32(attributes.wrapping_add(16)) != 0
     }
 
+    /// CreateFile of NUL: an empty file that takes writes and drops them.
+    pub(super) fn open_nul(&mut self, inherit: bool) -> u64 {
+        self.open_marker(NUL_PATH, inherit)
+    }
+
+    /// A file that is no file: the path says what it stands for (NUL, the pipe file system).
+    pub(super) fn open_marker(&mut self, path: &str, inherit: bool) -> u64 {
+        let used = self.files.iter().filter(|f| f.is_some()).count();
+        if used + 1 > OPEN_LIMIT {
+            self.win_error = 4;
+            return INVALID_HANDLE as u64;
+        }
+        let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        let file = OpenFile {
+            pipe: None,
+            device: None,
+            path: path.into(),
+            data: Vec::new(),
+            at: Arc::default(),
+            writing: false,
+            dir: false,
+            ranged: None,
+        };
+        let descriptor = self.add_file(Some(file), first) as u64;
+        self.set_inherit(descriptor, inherit);
+        self.set_overlapped(descriptor, false);
+        descriptor + HANDLE_BASE
+    }
+
     fn pipe_end(&mut self, handle: u64) -> Option<PipeEnd> {
         let descriptor = self.descriptor_of(handle)?;
         self.file(descriptor).and_then(|f| f.pipe.clone())
@@ -66,6 +95,8 @@ impl Process {
         let inherit = self.asks_inherit(attributes);
         self.set_inherit(r, inherit);
         self.set_inherit(w, inherit);
+        self.set_overlapped(r, false);
+        self.set_overlapped(w, false);
         self.store_qword(read, r + HANDLE_BASE);
         self.store_qword(write, w + HANDLE_BASE);
         true
