@@ -65,6 +65,8 @@ pub(super) struct State {
     priority_class: u32,                // SetPriorityClass: 0 is the normal class (sysinfo.rs)
     sockets: u32,                       // WSAStartup calls not yet matched by WSACleanup (winsock.rs)
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
+    cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
+    monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
 }
 
@@ -84,6 +86,7 @@ mod blit;
 mod cmdline;
 mod coninput;
 mod crtsup;
+mod devices;
 mod dll;
 mod environ;
 mod faults;
@@ -96,6 +99,7 @@ mod locale;
 mod mapping;
 mod memapi;
 mod memdc;
+mod multimedia;
 mod namedpipes;
 mod native;
 mod ntpipes;
@@ -121,6 +125,7 @@ mod threads;
 mod timeapi;
 mod timers;
 mod tls;
+mod user32x;
 mod usermem;
 mod wildcard;
 mod window;
@@ -259,7 +264,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 31] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 34] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -291,6 +296,9 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 31] = [
     sysinfo::call,
     sysmisc::call,
     winsock::call,
+    multimedia::call,
+    devices::call,
+    user32x::call,
 ];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {

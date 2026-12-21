@@ -71,6 +71,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe handlelist winstd.exe",
         "run winstd.exe sysext",
         "run winstd.exe wsock",
+        "run winstd.exe sysui",
     ]
 }
 
@@ -195,6 +196,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             65,
             include_str!("../windows/wsock.txt"),
             "Windows program: Winsock start-up and calls without a network behave as on Windows",
+        ),
+        (
+            66,
+            include_str!("../windows/sysui.txt"),
+            "Windows program: winmm, version, imm32, setupapi, hid and user32 pointer, key and display calls behave as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {

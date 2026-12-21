@@ -60,9 +60,10 @@ pub struct Native {
     pub height: i32,
     pub pixels: Vec<u32>,
     pub events: VecDeque<Event>,
-    pub paint: bool,     // needs a WM_PAINT
-    pub raw_mouse: bool, // asked for WM_INPUT (RegisterRawInputDevices)
-    pub clip: bool,      // holds the pointer inside while it is the top window (ClipCursor)
+    pub paint: bool,        // needs a WM_PAINT
+    pub raw_mouse: bool,    // asked for WM_INPUT (RegisterRawInputDevices)
+    pub cursor: (i32, i32), // where the pointer was last seen in the window (GetCursorPos)
+    pub clip: bool,         // holds the pointer inside while it is the top window (ClipCursor)
     pub closed: bool,
     pub wndproc: u64,
     pub userdata: u64,
@@ -146,6 +147,7 @@ fn make(
         bitmap: 0,
         raw_mouse: false,
         clip: false,
+        cursor: (0, 0),
     };
     TABLE.lock().push(window);
     id
@@ -298,6 +300,7 @@ pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, u8, bool, bool)> 
 pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
     let point = ((y as u64 & 0xFFFF) << 16) | (x as u64 & 0xFFFF);
     let hit = with(id, |w| {
+        w.cursor = (x, y);
         let over = w.children.iter().position(|c| {
             c.kind != 0 && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3
         });
