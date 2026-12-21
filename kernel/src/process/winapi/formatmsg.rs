@@ -6,6 +6,8 @@ const ALLOCATE_BUFFER: u32 = 0x100;
 const IGNORE_INSERTS: u32 = 0x200;
 const FROM_STRING: u32 = 0x400;
 const FROM_SYSTEM: u32 = 0x1000;
+/// The low byte of the flags: not zero, the text has no line breaks (the trailing one goes, others are spaces).
+const MAX_WIDTH_MASK: u32 = 0xFF;
 
 /// The English text of the error codes programs meet most.
 fn system_text(code: u32) -> Option<&'static str> {
@@ -36,6 +38,21 @@ fn system_text(code: u32) -> Option<&'static str> {
         1132 => "The base address or the file offset specified does not have the proper alignment.",
         _ => return None,
     })
+}
+
+/// The text with its trailing line break taken away and the others made spaces.
+fn without_breaks(text: &str) -> String {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\r' | '\n' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 impl Process {
@@ -79,22 +96,24 @@ impl Process {
         } else {
             return self.fail_format(87);
         };
+        let text = if flags & MAX_WIDTH_MASK != 0 { without_breaks(&text) } else { text };
         let units = if wide { text.encode_utf16().count() } else { text.len() } as u64;
         let unit = if wide { 2 } else { 1 };
-        let target = if flags & ALLOCATE_BUFFER != 0 {
+        if flags & ALLOCATE_BUFFER != 0 {
+            // the pointer is stored only for a block that holds the text; `size` is the least the buffer must have
             if !self.accessible(buffer, 8, true) {
                 return self.fail_format(998);
             }
-            let block = self.heap_alloc((units + 1) * unit);
+            let capacity = (units + 1).max(size);
+            let block = self.heap_alloc(capacity * unit);
             if block == 0 {
                 return self.fail_format(8);
             }
+            if !self.put_text(block, capacity, &text, wide) {
+                return self.fail_format(122);
+            }
             self.store_qword(buffer, block);
-            (block, units + 1)
-        } else {
-            (buffer, size)
-        };
-        if target.0 == 0 || !self.put_text(target.0, target.1, &text, wide) {
+        } else if buffer == 0 || !self.put_text(buffer, size, &text, wide) {
             return self.fail_format(122);
         }
         self.win_error = 0;

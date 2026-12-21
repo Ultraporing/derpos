@@ -307,6 +307,43 @@ impl Process {
         start as i64
     }
 
+    /// Maps the pages at `from` a second time, read only and not executable, where the kernel chooses (`to` if given:
+    /// a range that was let go before). The frames stay the ones of `from`, which owns them.
+    pub(super) fn alias_read_only(&mut self, from: u64, pages: u64, to: Option<u64>) -> Option<u64> {
+        let start = match to {
+            Some(start) => start,
+            None => {
+                let start = self.next_mapping;
+                if pages == 0 || start.checked_add(pages * PAGE)? > self.map_limit {
+                    return None;
+                }
+                self.next_mapping += (pages + 1) * PAGE;
+                start
+            }
+        };
+        for i in 0..pages {
+            let physical = self.translate(from + i * PAGE, false)? & ADDRESS;
+            let entry = self.entry(start + i * PAGE, true).ok()??;
+            // SAFETY: the entry of a page of the program's window
+            unsafe { *entry = physical | PRESENT | USER | NO_EXECUTE }
+        }
+        Some(start)
+    }
+
+    /// Takes the pages of an alias away again.
+    pub(super) fn drop_alias(&mut self, start: u64, pages: u64) {
+        for i in 0..pages {
+            let address = start + i * PAGE;
+            if let Ok(Some(entry)) = self.entry(address, false) {
+                // SAFETY: the entry of a page of the program's window; the frame belongs to another mapping
+                unsafe {
+                    *entry = 0;
+                    core::arch::asm!("invlpg [{}]", in(reg) address, options(nostack, preserves_flags));
+                }
+            }
+        }
+    }
+
     /// mprotect: pages only become writable or executable here, never less.
     pub(super) fn protect(&mut self, address: u64, length: u64, protection: u64) -> i64 {
         if address % PAGE != 0 || length > 1 << 32 {
