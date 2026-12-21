@@ -168,7 +168,7 @@ impl<H: Host> Dos<H> {
                 ram[v * 4..v * 4 + 2].copy_from_slice(&(edx as u16).to_le_bytes());
                 ram[v * 4 + 2..v * 4 + 4].copy_from_slice(&(ecx as u16).to_le_bytes());
             }
-            // exception handlers are kept for the program to read back; a fault still ends it with a message
+            // exception handlers: a fault calls the program's handler (dpmi_exc.rs); without one it ends the program
             0x0202 => {
                 let v = ebx as u8 as usize;
                 if v >= 0x20 {

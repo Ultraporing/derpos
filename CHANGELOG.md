@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- DOS (#65, #50): DPMI exceptions reach the program's own handlers (INT 31h 0203): the host builds the DPMI 0.9 frame (return address, error code, IP, CS, flags, SP, SS; words or dwords) on the faulting stack, calls the handler, and resumes at the frame it returns, checking selectors and flags; without a handler a fault still ends the program with a message.
 - DerpScript (#43): `elif` / `else if`, `case WORD in` with `PATTERN|PATTERN)` clauses (`*`, `?`, `[a-z]`), `local NAME[=value]` in functions, `${NAME:-word}`, `${NAME:=word}`, `${NAME:+word}`, `${#NAME}`, `${NAME:off:len}` and `${NAME/old/new}` (`//` for all), assignments in arithmetic (`$(( X = X + 1 ))`, `+=`, `X++`, `--X`) and `$(command)` in scripts (the output goes through nested pipes too, and may not contain `|`, `>` or quotes). New example `examples/flow.ds`.
 - DerpScript (#43): `while COMMAND`, `for NAME in WORDS`, `break` and `continue` join `repeat`. The loop condition and every round count as steps, so the step limit still stops an endless loop; `break` or `continue` outside a loop is found before the script runs. New example `examples/loops.ds`.
 - `run` and the explorer start DOS programs (`.COM`, MZ `.EXE` without a PE header) in the DOS machine, as batch files already did; a 16-bit Windows program (NE header) is told apart and refused with its own message. A DOS program cannot run in the background with `&` (#89).
