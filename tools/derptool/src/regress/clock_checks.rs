@@ -206,6 +206,19 @@ fn script_checks(r: &mut R, o: &Outs) {
             && !o[32].lines().any(|l| l.trim() == "never")
             && o[33].contains("st=1"),
     );
+    r.check(
+        "DerpScript loops: for, while, break and continue",
+        has_all(
+            &o[34],
+            &["fruit: apple", "fruit: red pear", "fruit: plum", "n=1", "n=2", "n=4", "n=5", "stopped at 6"],
+        ) && !o[34].contains("n=3")
+            && !o[34].contains("n=6")
+            && o[35].contains("break outside of a loop")
+            && !o[35].contains("x-should")
+            && has_all(&o[36], &["a1", "b1", "c1", "done 0"])
+            && !o[36].contains("a2")
+            && !o[36].contains("never"),
+    );
 }
 
 /// Keys sent through the QEMU monitor go through the PS/2 path and the layout tables.
