@@ -1,4 +1,4 @@
-# The OPL rhythm test program T27.COM of the dos-sound regress group (bytes in dos.rs): a tom-tom at 1000 Hz keyed
+# The OPL rhythm test program T27.COM of the dos-sound regress group (bytes in programs.rs): a tom-tom at 1000 Hz keyed
 # only through register BDh (channel 8 itself is never keyed), held for about half a second. Build like t26.s.
 .code16
 .intel_syntax noprefix
