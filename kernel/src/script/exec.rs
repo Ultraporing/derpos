@@ -63,6 +63,12 @@ struct Run<'a> {
     substitutions: u32,
     capturing: bool,
     echo: bool,
+    /// `set -e` (the default): a failing command ends the script; `set +e` lets it go on.
+    errexit: bool,
+    /// The commands of `trap ... EXIT` and `trap ... ERR`, and whether one of them is running.
+    exit_trap: Option<String>,
+    err_trap: Option<String>,
+    in_trap: bool,
     runtime: &'a efi::RuntimeServices,
     files: &'a mut Files,
 }
@@ -124,7 +130,10 @@ impl Run<'_> {
         if self.echo && !command.quiet {
             println!("> {line}");
         }
-        self.dispatch(&line)
+        match &command.here {
+            Some(here) => self.run_here(&line, here),
+            None => self.dispatch(&line),
+        }
     }
 
     /// Runs a line whose variables are replaced: a script word (`exit`, `return`, a function) or a shell command.
@@ -146,6 +155,8 @@ impl Run<'_> {
             "break" if rest.trim().is_empty() => return Flow::Break,
             "continue" if rest.trim().is_empty() => return Flow::Continue,
             "local" => self.local(rest),
+            "trap" => self.trap(rest),
+            "set" if matches!(rest.trim(), "-e" | "+e" | "-u" | "+u") => self.option(rest.trim()),
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
                 "off" => self.echo = false,
@@ -191,9 +202,15 @@ impl Run<'_> {
             return stop;
         }
         match self.execute(command) {
-            Flow::Done if status() != 0 && !command.ignore => {
-                println!("{}: line {} failed (status {})", self.name, command.line, status());
-                Flow::Failed(status())
+            Flow::Done if status() != 0 => {
+                let code = status();
+                self.run_trap(true);
+                if command.ignore || !self.errexit {
+                    set_status(code);
+                    return Flow::Done;
+                }
+                println!("{}: line {} failed (status {code})", self.name, command.line);
+                Flow::Failed(code)
             }
             other => other,
         }
@@ -345,16 +362,23 @@ pub fn run_text(
                 substitutions: 0,
                 capturing: false,
                 echo: options.echo,
+                errexit: true,
+                exit_trap: None,
+                err_trap: None,
+                in_trap: false,
                 runtime,
                 files,
             };
+            let nounset = crate::vars::nounset();
             let flow = run.block(&tree);
-            restore_parameters(saved);
-            match flow {
-                Flow::Done => 0,
+            let code = match flow {
+                Flow::Done | Flow::Break | Flow::Continue => 0,
                 Flow::Exit(code) | Flow::Failed(code) | Flow::Return(code) => code,
-                Flow::Break | Flow::Continue => 0,
-            }
+            };
+            let code = run.finish(code);
+            crate::vars::set_nounset(nounset);
+            restore_parameters(saved);
+            code
         }
     };
     if DEPTH[super::vt()].fetch_sub(1, Ordering::Relaxed) == 1 {

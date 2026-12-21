@@ -54,8 +54,48 @@ fn class(p: &[char], at: usize, c: char) -> (bool, usize) {
     (hit != negate, close - at + 1)
 }
 
+/// Longest text `${V#pat}` and `${V%pat}` work on (every cut is a match run, so the work is bounded).
+const MAX_TRIM: usize = 4096;
+
+/// `text` without its shortest (or `longest`) leading part that matches `pattern`; `None` if the text is too long.
+pub fn trim_prefix<'a>(text: &'a str, pattern: &str, longest: bool) -> Option<&'a str> {
+    let cuts = cut_points(text)?;
+    let mut ends = cuts.iter().copied();
+    let hit = if longest {
+        ends.rev().find(|&e| matches(pattern, &text[..e]))
+    } else {
+        ends.find(|&e| matches(pattern, &text[..e]))
+    };
+    Some(hit.map_or(text, |e| &text[e..]))
+}
+
+/// `text` without its shortest (or `longest`) trailing part that matches `pattern`.
+pub fn trim_suffix<'a>(text: &'a str, pattern: &str, longest: bool) -> Option<&'a str> {
+    let cuts = cut_points(text)?;
+    let mut starts = cuts.iter().copied();
+    let hit = if longest {
+        starts.find(|&s| matches(pattern, &text[s..]))
+    } else {
+        starts.rev().find(|&s| matches(pattern, &text[s..]))
+    };
+    Some(hit.map_or(text, |s| &text[..s]))
+}
+
+/// Every character boundary of the text, the start and the end included (none if the text is long).
+fn cut_points(text: &str) -> Option<alloc::vec::Vec<usize>> {
+    if text.len() > MAX_TRIM {
+        return None;
+    }
+    Some(text.char_indices().map(|(i, _)| i).chain(core::iter::once(text.len())).collect())
+}
+
 pub fn selftest() -> bool {
-    matches("abc", "abc")
+    trim_prefix("a/b/c", "*/", false) == Some("b/c")
+        && trim_prefix("a/b/c", "*/", true) == Some("c")
+        && trim_suffix("f.tar.gz", ".*", false) == Some("f.tar")
+        && trim_suffix("f.tar.gz", ".*", true) == Some("f")
+        && trim_suffix("abc", "x", true) == Some("abc")
+        && matches("abc", "abc")
         && !matches("abc", "abd")
         && matches("*", "")
         && matches("a*c", "abbbc")

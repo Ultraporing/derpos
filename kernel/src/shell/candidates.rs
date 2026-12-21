@@ -122,6 +122,7 @@ pub const COMMANDS: &[&str] = &[
     "timedatectl",
     "top",
     "touch",
+    "trap",
     "true",
     "truncate",
     "trust",

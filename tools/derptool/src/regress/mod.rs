@@ -25,6 +25,7 @@ mod bitlocker;
 mod bitlocker_bek;
 mod clock;
 mod clock_checks;
+mod clock_scripts;
 mod console;
 mod consoles;
 mod context;

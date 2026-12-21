@@ -23,7 +23,7 @@ locale    language, region, formats: locale list|set <region>|format <category> 
 kbd       keyboard layouts: kbd list|set <name>|next|enable|disable|shortcut
 settings  all settings; settings set <key> <value>, save [file], load [file]
 ntp       ntp sync [server]: set the clock over the network (SNTP); ntp on|off
-ds <file.ds> [args]  run a DerpScript (also ./name.ds); test, true, false, sleep, exit, if/repeat blocks: docs/derpscript.md
+ds <file.ds> [args]  run a DerpScript (also ./name.ds); test, [[ ]], trap, true, false, sleep, exit, blocks, here-documents: docs/derpscript.md
 int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
 reboot    restart the machine

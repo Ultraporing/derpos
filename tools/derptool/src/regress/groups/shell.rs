@@ -230,6 +230,10 @@ pub const TIME_SCRIPT: Group = Group {
         "DerpScript strings: ${} substring, default, replace; $(command); arithmetic assignment; local",
         "DerpScript case and elif; a pipe inside $( ) works",
         "DerpScript bad input: bad substitution, output with a redirect, local outside a function",
+        "DerpScript ${V#pat} ${V%pat}, here-documents and here-strings, arrays",
+        "DerpScript trap EXIT and ERR, set +e, [[ ]] patterns, set -u",
+        "DerpScript: an unfinished here-document or one in a condition is found before anything runs",
+        "DerpScript: bad array index, here-string to a non-filter, bad trap, cuts that do not match",
     ],
     run: g_time_script,
 };
