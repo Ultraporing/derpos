@@ -11,21 +11,27 @@
 //! no borrower can reach the driver afterwards (`lock` refuses), so nothing is written once the claim is gone.
 
 use super::Files;
+use super::held::Held;
+use super::mounttab::Point;
 use crate::block::Result;
 use crate::fs::FileSystem;
 use crate::sync::{Mutex, MutexGuard};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// The desktop's current volume, handed to a terminal window when it opens.
+/// The desktop's current volume and its mount points, handed to a terminal window when it opens.
 pub struct Shared {
     handle: Handle,
     id: String,
     writable: bool,
     boot: bool,
     medium: Option<(usize, u32)>,
+    /// The desktop's mount points and the other volumes that sit there (mounttab.rs).
+    points: Vec<Point>,
+    others: Vec<Held>,
 }
 
 impl Files {
@@ -33,7 +39,16 @@ impl Files {
     pub fn share_current(&self) -> Option<Shared> {
         let (id, writable) = self.mounted_volume.clone()?;
         let handle = self.mounted.as_ref()?.borrow();
-        Some(Shared { handle, id, writable, boot: self.mounted_boot, medium: self.medium })
+        let others = self.held.iter().filter(|h| self.points.iter().any(|p| p.is_of(h.id())));
+        Some(Shared {
+            handle,
+            id,
+            writable,
+            boot: self.mounted_boot,
+            medium: self.medium,
+            points: self.points.clone(),
+            others: others.map(Held::borrow).collect(),
+        })
     }
 
     /// Takes a volume of `share_current` as the current one, if nothing is mounted here yet. No claim: the owner
@@ -46,6 +61,9 @@ impl Files {
         self.mounted_volume = Some((shared.id, shared.writable));
         self.mounted_boot = shared.boot;
         self.medium = shared.medium;
+        self.held.extend(shared.others);
+        self.points = shared.points;
+        self.prune_points();
     }
 }
 

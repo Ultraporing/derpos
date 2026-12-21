@@ -9,7 +9,7 @@ mod guard;
 mod held;
 pub mod installs;
 mod label;
-mod mounttab;
+pub mod mounttab;
 pub mod names;
 mod osdetect;
 mod places;
@@ -28,7 +28,7 @@ mod winver;
 mod write;
 
 use crate::block::Result;
-use crate::fs::{DirEntry, FileSystem};
+use crate::fs::{DirEntry, FileSystem, Kind};
 use crate::part::{self, Volume};
 use crate::{btrfs, derpfs, exfat, ext4, fat16, fat32, hfsplus, iso9660, ntfs, println, xfs};
 use alloc::boxed::Box;
@@ -179,141 +179,90 @@ impl Files {
         out
     }
 
-    /// `path` must be absolute and normalized.
+    /// The entries of a directory, `path` relative to the current one or absolute. Mount points (and the folders on
+    /// the way to them, which need not exist on the volume) are listed as folders.
     pub fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>> {
-        let first = self.fs()?.list(path);
-        let mut entries = match first {
-            Err(e) => match self.resolve(path)? {
-                resolved if resolved != path => self.fs()?.list(&resolved),
-                _ => Err(e),
-            },
-            ok => ok,
-        }?;
+        let path = self.absolute(path);
+        let entries = self.spot(&path).and_then(|spot| self.list_spot(&spot));
+        let points = self.points_below(&path);
+        if points.is_empty() { entries } else { Ok(mounttab::with_points(entries.unwrap_or_default(), points)) }
+    }
+
+    /// The entries of a folder on its volume, without mount points.
+    fn list_spot(&mut self, spot: &route::Spot) -> Result<Vec<DirEntry>> {
+        let mut entries = self.follow(spot, false, |fs, path| fs.list(path))?;
         // a name with a slash would be a path: no file system allows it, a made disk can hold it
         entries.retain(|e| !e.name.is_empty() && !e.name.contains(['/', '\0']));
         Ok(entries)
     }
 
-    /// The entries of a directory, `path` relative to the current one or absolute.
-    pub fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
-        let path = self.absolute(path);
-        self.list_dir(&path)
-    }
-
+    /// Reads a file, following symbolic links.
     pub fn read(&mut self, path: &str) -> Result<Vec<u8>> {
-        let path = self.absolute(path);
-        self.read_abs(&path)
-    }
-
-    /// Reads an absolute path, following symbolic links.
-    fn read_abs(&mut self, path: &str) -> Result<Vec<u8>> {
-        self.keep_private(path)?;
-        let first = self.fs()?.read_file(path);
-        match first {
-            Err(e) => match self.resolve(path)? {
-                resolved if resolved != path => {
-                    self.keep_private(&resolved)?;
-                    self.fs()?.read_file(&resolved)
-                }
-                _ => Err(e),
-            },
-            ok => ok,
-        }
+        let spot = self.spot(path)?;
+        self.follow(&spot, true, |fs, path| fs.read_file(path))
     }
 
     /// Size and kind of a path (symbolic links followed), without reading the file.
     pub fn stat(&mut self, path: &str) -> Result<DirEntry> {
         let path = self.absolute(path);
-        let first = self.fs()?.stat(&path);
-        match first {
-            Err(e) => match self.resolve(&path)? {
-                resolved if resolved != path => self.fs()?.stat(&resolved),
-                _ => Err(e),
-            },
-            ok => ok,
+        if !self.points_below(&path).is_empty() {
+            let name = String::from(path.rsplit('/').next().unwrap_or(""));
+            return Ok(DirEntry { name, kind: Kind::Directory, size: 0 });
         }
+        let spot = self.spot(&path)?;
+        self.follow(&spot, false, |fs, path| fs.stat(path))
     }
 
     /// Reads up to `out.len()` bytes at `offset` (symbolic links followed); how many were read.
     pub fn read_at(&mut self, path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
-        let path = self.absolute(path);
-        self.keep_private(&path)?;
-        // Links are followed only after a failed read, as in `read_abs`: no driver follows one by itself, and
-        // following first would list every folder of the path for every piece of the file.
-        let first = self.fs()?.read_at(&path, offset, out);
-        match first {
-            Err(e) => match self.resolve(&path)? {
-                resolved if resolved != path => {
-                    self.keep_private(&resolved)?;
-                    self.fs()?.read_at(&resolved, offset, out)
-                }
-                _ => Err(e),
-            },
-            ok => ok,
-        }
+        let spot = self.spot(path)?;
+        self.follow(&spot, true, |fs, path| fs.read_at(path, offset, out))
+    }
+
+    /// The place of a file that is changed in place: guarded, symbolic links followed.
+    fn changing(&mut self, path: &str) -> Result<route::Spot> {
+        let spot = self.spot(path)?;
+        self.guard(&spot, false)?;
+        let spot = self.resolve(&spot)?;
+        self.keep_private(&spot)?;
+        Ok(spot)
     }
 
     /// Writes at `offset`, growing the file if needed.
     pub fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
-        let path = self.absolute(path);
-        self.guard(&path, false)?;
-        let path = self.resolve(&path)?;
-        self.keep_private(&path)?;
-        self.fs()?.write_at(&path, offset, data)
+        let spot = self.changing(path)?;
+        self.fs_on(&spot)?.write_at(&spot.path, offset, data)
     }
 
     /// Cuts or extends a file.
     pub fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
-        let path = self.absolute(path);
-        self.guard(&path, false)?;
-        let path = self.resolve(&path)?;
-        self.keep_private(&path)?;
-        self.fs()?.set_len(&path, len)
+        let spot = self.changing(path)?;
+        self.fs_on(&spot)?.set_len(&spot.path, len)
     }
 
     /// Creates or replaces a file.
     pub fn write(&mut self, path: &str, data: &[u8]) -> Result<()> {
-        let path = self.absolute(path);
-        self.guard(&path, false)?;
-        self.fs()?.write_file(&path, data)
-    }
-
-    /// Joins cwd and path and resolves "." and "..".
-    fn absolute(&self, path: &str) -> String {
-        let joined = if path.starts_with('/') { String::from(path) } else { format!("{}/{path}", self.cwd) };
-        let mut parts: Vec<&str> = Vec::new();
-        for p in joined.split('/') {
-            match p {
-                "" | "." => {}
-                ".." => {
-                    parts.pop();
-                }
-                _ => parts.push(p),
-            }
-        }
-        format!("/{}", parts.join("/"))
-    }
-
-    /// The current file system for one call, under its volume's lock (shared.rs): no other call of this `Files`
-    /// can run while it is held.
-    fn fs(&mut self) -> Result<crate::sync::MutexGuard<'_, Box<dyn FileSystem>>> {
-        self.drop_stale();
-        self.mounted.as_ref().ok_or("nothing mounted")?.lock()
+        let spot = self.spot(path)?;
+        self.guard(&spot, false)?;
+        self.fs_on(&spot)?.write_file(&spot.path, data)
     }
 
     pub fn make_dir(&mut self, path: &str) -> Result<()> {
-        let path = self.absolute(path);
-        self.fs()?.mkdir(&path)
+        let spot = self.spot(path)?;
+        if spot.is_root() {
+            return Err("already exists");
+        }
+        self.fs_on(&spot)?.mkdir(&spot.path)
     }
 
-    /// Removes one file or one empty folder (what unlink and rmdir do).
-    pub fn remove_entry(&mut self, path: &str) -> Result<()> {
-        let path = self.absolute(path);
-        if path == "/" {
-            return Err("refusing to remove the root");
+    /// Joins cwd and path and resolves "." and "..". In a program's path that names a volume (`/@d0p2/..`, route.rs)
+    /// the volume is its root: `..` does not leave it.
+    fn absolute(&self, path: &str) -> String {
+        let joined = if path.starts_with('/') { String::from(path) } else { format!("{}/{path}", self.cwd) };
+        match route::split_volume(&joined).filter(|_| self.program) {
+            Some((id, rest)) => route::volume_path(id, &mounttab::normalize(&rest)),
+            None => mounttab::normalize(&joined),
         }
-        self.guard(&path, true)?;
-        self.fs()?.remove(&path)
     }
 
     /// Writes back and unmounts every mounted volume, the current one and those in the background.
@@ -350,6 +299,7 @@ pub fn selftest() -> bool {
         && drivemap::selftest()
         && route::selftest()
         && mounttab::selftest()
+        && tree::selftest()
         && winver::selftest()
         && fstab::selftest()
         && installs::selftest()

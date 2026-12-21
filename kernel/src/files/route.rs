@@ -1,16 +1,46 @@
-//! Paths of programs that name a volume: `/@d0p2/Users/x` is `/Users/x` on the mounted volume `d0p2` (#74). The
-//! Windows layer of a program writes such paths for drive letters other than its own (it knows the letters of the
-//! installation it runs under, see `installs.rs`). Only a volume that is mounted on this console can be named.
+//! Where a path leads: `Files::spot` turns every path of the shell, the explorer and the programs into a volume and
+//! the path on it (`Spot`), and all file calls work on that. This is the one place that looks at the mount table
+//! (mounttab.rs), so no command has to know about mount points. Boot file guard, private files and symbolic links
+//! are decided on the volume's own path: a link never leads to another volume.
+//!
+//! Programs can name a volume as well: `/@d0p2/Users/x` is `/Users/x` on the volume `d0p2` (#74). The Windows layer
+//! writes such paths for drive letters other than its own (it knows the letters of the installation it runs under,
+//! see `installs.rs`). In the shell and the explorer `@d0p2` is an ordinary name: a folder that a foreign disk calls
+//! so must not lead anywhere else.
 
-use super::Files;
+use super::mounttab::{lookup, normalize};
+use super::{Files, shared};
 use crate::block::Result;
-use crate::fs::Kind;
+use crate::fs::{FileSystem, Kind};
+use crate::sync::MutexGuard;
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// How much `copy_routed` moves at a time.
-const COPY_CHUNK: usize = 1 << 20;
+const NOT_MOUNTED: &str = "that volume is not mounted";
+
+/// A place on a mounted volume: the volume's id and the absolute, normalized path on it.
+#[derive(Clone)]
+pub struct Spot {
+    pub(super) id: String,
+    pub(super) path: String,
+}
+
+impl Spot {
+    pub(super) fn child(&self, name: &str) -> Spot {
+        Spot { id: self.id.clone(), path: format!("{}/{name}", self.path.trim_end_matches('/')) }
+    }
+
+    pub(super) fn is_root(&self) -> bool {
+        self.path == "/"
+    }
+
+    /// The last name of the path (empty for the root).
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or("")
+    }
+}
 
 /// The volume id and the path on it, if `path` starts with `/@<id>/` (or is exactly `/@<id>`).
 pub fn split_volume(path: &str) -> Option<(&str, String)> {
@@ -36,35 +66,112 @@ pub fn names_match(case_sensitive: bool, a: &str, b: &str) -> u8 {
 }
 
 impl Files {
-    /// Whether two paths of a program name the same place: 2 the same spelling, 1 another spelling (case), 0 not.
-    pub fn same_place(&mut self, a: &str, b: &str) -> u8 {
-        let current = self.mounted_volume.as_ref().map(|(m, _)| m.clone());
-        let place = |files: &Files, path: &str| match files.locate(path) {
-            Some((id, rest)) => (Some(id), files.absolute(&rest)),
-            None => (current.clone(), files.absolute(path)),
-        };
-        let (a, b) = (place(self, a), place(self, b));
-        if a.0 != b.0 {
-            return 0;
+    /// The place a path means, relative or absolute. A volume that a program names and that nothing mounted yet is
+    /// mounted read-only.
+    pub(super) fn spot(&mut self, path: &str) -> Result<Spot> {
+        self.drop_stale();
+        let spot = self.place(path)?;
+        if self.program && !self.is_mounted(&spot.id) && split_volume(&self.absolute(path)).is_some() {
+            self.mount_aside(&spot.id)?;
         }
-        if a.1 == b.1 {
-            return 2;
-        }
-        // only a volume that folds case sees two spellings as one place: ask its file system
-        let ask = |files: &mut Files| files.fs().map(|fs| !fs.case_sensitive()).unwrap_or(true);
-        let folds = match &a.0 {
-            Some(id) => self.on_volume(id, ask).unwrap_or(true),
-            None => ask(self),
-        };
-        names_match(!folds, &a.1, &b.1)
+        Ok(spot)
     }
 
-    /// Follows symbolic links in an absolute path; the path itself if there are none
+    /// As `spot`, but mounts nothing.
+    pub(super) fn place(&self, path: &str) -> Result<Spot> {
+        let path = self.absolute(path);
+        if self.program
+            && let Some((id, rest)) = split_volume(&path)
+        {
+            return Ok(Spot { id: String::from(id), path: rest });
+        }
+        let (current, _) = self.mounted_volume.as_ref().ok_or("nothing mounted")?;
+        Ok(match lookup(&self.points, &path) {
+            Some((id, rest)) => Spot { id: String::from(id), path: rest },
+            None => Spot { id: current.clone(), path },
+        })
+    }
+
+    /// The place of a path for later (the explorer's clipboard): it stays on its volume whatever is current then.
+    pub fn spot_of(&mut self, path: &str) -> Result<Spot> {
+        self.spot(path)
+    }
+
+    /// The volume a path is on and whether it is writable.
+    pub fn volume_at(&self, path: &str) -> Option<(String, bool)> {
+        let spot = self.place(path).ok()?;
+        self.mounted_list().into_iter().find(|(id, ..)| *id == spot.id).map(|(id, writable, _)| (id, writable))
+    }
+
+    pub(super) fn handle(&self, id: &str) -> Result<&shared::Handle> {
+        match &self.mounted_volume {
+            Some((current, _)) if current == id => self.mounted.as_ref().ok_or("nothing mounted"),
+            _ => self.held.iter().find(|h| h.id() == id).and_then(|h| h.handle()).ok_or(NOT_MOUNTED),
+        }
+    }
+
+    /// The file system of a place for one call, under its volume's lock (shared.rs): no other call of this `Files`
+    /// can run while it is held.
+    pub(super) fn fs_on(&mut self, spot: &Spot) -> Result<MutexGuard<'_, Box<dyn FileSystem>>> {
+        self.drop_stale();
+        self.handle(&spot.id)?.lock()
+    }
+
+    /// Runs `call` on a place; if it fails, once more where the symbolic links of the path lead. Links are followed
+    /// only then: no driver follows one by itself, and following first would list every folder of the path for every
+    /// piece of a file. `content`: the call reads the file, which a program may not do with DerpOS's own files.
+    pub(super) fn follow<T>(
+        &mut self,
+        spot: &Spot,
+        content: bool,
+        mut call: impl FnMut(&mut dyn FileSystem, &str) -> Result<T>,
+    ) -> Result<T> {
+        if content {
+            self.keep_private(spot)?;
+        }
+        let first = call(&mut **self.fs_on(spot)?, &spot.path);
+        if first.is_ok() {
+            return first;
+        }
+        let resolved = self.resolve(spot)?;
+        if resolved.path == spot.path {
+            return first;
+        }
+        if content {
+            self.keep_private(&resolved)?;
+        }
+        call(&mut **self.fs_on(&resolved)?, &resolved.path)
+    }
+
+    /// Whether two paths of a program name the same place: 2 the same spelling, 1 another spelling (case), 0 not.
+    pub fn same_place(&mut self, a: &str, b: &str) -> u8 {
+        let (Ok(a), Ok(b)) = (self.spot(a), self.spot(b)) else {
+            return if self.absolute(a) == self.absolute(b) { 2 } else { 0 };
+        };
+        if a.id != b.id {
+            return 0;
+        }
+        // only a volume that folds case sees two spellings as one place: ask its file system
+        names_match(a.path == b.path || !self.folds(&a), &a.path, &b.path)
+    }
+
+    /// Are two paths on one volume?
+    pub fn same_volume(&mut self, a: &str, b: &str) -> Result<bool> {
+        Ok(self.spot(a)?.id == self.spot(b)?.id)
+    }
+
+    /// Does the volume see names that differ only in case as one name? (Yes if it cannot be asked.)
+    pub(super) fn folds(&mut self, spot: &Spot) -> bool {
+        self.fs_on(spot).map(|fs| !fs.case_sensitive()).unwrap_or(true)
+    }
+
+    /// Follows the symbolic links in a path, inside its volume; the path itself if there are none
     /// (or the part that cannot be looked up: the caller's error stands).
-    pub(super) fn resolve(&mut self, path: &str) -> Result<String> {
-        let mut path = String::from(path);
-        if !self.fs()?.links() {
-            return Ok(path); // no listing of every folder on the way, for every piece of a file read
+    pub(super) fn resolve(&mut self, spot: &Spot) -> Result<Spot> {
+        let mut path = spot.path.clone();
+        let at = |path: String| Spot { id: spot.id.clone(), path };
+        if !self.fs_on(spot)?.links() {
+            return Ok(at(path)); // no listing of every folder on the way, for every piece of a file read
         }
         'again: for _ in 0..16 {
             let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(String::from).collect();
@@ -72,84 +179,43 @@ impl Files {
             for (i, part) in parts.iter().enumerate() {
                 let next = format!("{prefix}/{part}");
                 // one name at a time: a listing would read every inode of the folder, for every piece of a file
-                let Ok(entry) = self.fs()?.stat(&next) else { return Ok(path) };
+                let Ok(entry) = self.fs_on(spot)?.stat(&next) else { return Ok(at(path)) };
                 match entry.kind {
                     Kind::Symlink(target) if !target.is_empty() => {
                         let base = if target.starts_with('/') { target } else { format!("{prefix}/{target}") };
-                        path = self.absolute(&format!("{base}/{}", parts[i + 1..].join("/")));
+                        path = normalize(&format!("{base}/{}", parts[i + 1..].join("/")));
                         continue 'again;
                     }
                     _ => {}
                 }
                 prefix = next;
             }
-            return Ok(path);
+            return Ok(at(path));
         }
         Err("too many levels of symbolic links")
     }
 
-    /// Runs `f` on the volume a path names (`/@<id>/...`), else on the current one.
-    fn at_path<R>(&mut self, path: &str, f: impl FnOnce(&mut Files, &str) -> Result<R>) -> Result<R> {
-        match self.locate(path) {
-            None => f(self, path),
-            Some((id, rest)) => self.on_volume(&id, |v| f(v, &rest)).unwrap_or(Err("that volume is not mounted")),
-        }
+    /// Mounts volume `id` read-only in the background: a drive of the program's installation that nothing mounted
+    /// yet. The current volume stays the one it was.
+    fn mount_aside(&mut self, id: &str) -> Result<()> {
+        crate::session::require(crate::session::Right::Mount).map_err(|_| NOT_MOUNTED)?;
+        self.sync_volumes();
+        self.mount_keeping(id, false).map_err(|_| NOT_MOUNTED)
     }
 
-    /// Copies a file to a name that is not taken, also from one volume to another. Where both file systems reach
-    /// into files it goes block by block, so that a big file need not fit in memory.
-    pub fn copy_routed(&mut self, from: &str, to: &str) -> Result<()> {
-        if self.at_path(to, |f, p| Ok(f.exists(p)))? {
-            return Err("the target exists");
-        }
-        let (size, mut chunked) = self.at_path(from, |f, p| Ok((f.stat(p)?.size, f.fs()?.ranges())))?;
-        chunked &= self.at_path(to, |f, _| Ok(f.fs()?.ranges()))?;
-        if !chunked || size <= COPY_CHUNK as u64 {
-            let data = self.at_path(from, |f, p| f.read(p))?;
-            return self.at_path(to, |f, p| f.write(p, &data));
-        }
-        self.at_path(to, |f, p| f.write(p, &[]))?;
-        let mut block = alloc::vec![0u8; COPY_CHUNK];
-        let mut at = 0;
-        while at < size {
-            let n = self.at_path(from, |f, p| f.read_at(p, at, &mut block))?;
-            if n == 0 {
-                return Err("the file ended early");
-            }
-            self.at_path(to, |f, p| f.write_at(p, at, &block[..n]))?;
-            at += n as u64;
-        }
-        Ok(())
-    }
-
-    /// Runs `f` with volume `id` as the current one, then puts the previous current volume back. `None` if that
-    /// volume is not mounted here (or its medium is gone). Nothing is read from or written to a disk by the switch.
-    pub fn on_volume<R>(&mut self, id: &str, f: impl FnOnce(&mut Files) -> R) -> Option<R> {
+    /// Mounts volume `id` besides the current one, which stays current whether that works or not.
+    pub(super) fn mount_keeping(&mut self, id: &str, writable: bool) -> Result<()> {
         let back = self.mounted_volume.as_ref().map(|(m, _)| m.clone());
-        if back.as_deref() == Some(id) {
-            return Some(f(self));
-        }
-        if !self.is_mounted(id) {
-            // a drive of the program's installation that nothing mounted yet: read-only, like every foreign volume
-            crate::session::require(crate::session::Right::Mount).ok()?;
-            self.sync_volumes();
-            self.hold_current().ok()?;
-            if self.mount_volume(id, false).is_err() {
-                self.promote();
-                return None;
-            }
-        } else {
-            self.switch_any(id)?;
-        }
-        let result = f(self);
-        if let Some(back) = back {
+        self.hold_current()?;
+        let mounted = self.mount_volume(id, writable).map(|_| ()).map_err(|e| e.reason);
+        if let Some(back) = back.filter(|b| self.mounted_volume.as_ref().is_none_or(|(m, _)| m != b)) {
             self.switch_any(&back);
         }
-        Some(result)
+        mounted
     }
 
     /// Makes the held volume `id` current whatever its writability; the current one goes to the background.
-    pub(super) fn switch_any(&mut self, id: &str) -> Option<()> {
+    fn switch_any(&mut self, id: &str) -> Option<()> {
         let at = self.held.iter().position(|h| h.id() == id)?;
         if self.held[at].is_stale() {
             return None;

@@ -6,11 +6,12 @@ use crate::block::Result;
 use crate::{block, derpfs, print, println};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 impl Files {
     /// Mounts the volumes of the setting `Storage.Mount`, if it names any and nothing is mounted: the first becomes
     /// the current one, the others stay mounted in the background (`held`). With a login this happens when
-    /// somebody has logged in. A volume that is missing or refused is reported and skipped.
+    /// somebody has logged in. An entry with a path (`Games /mnt/games`) becomes a mount point (mounttab.rs). A volume that is missing or refused is reported and skipped.
     pub fn mount_at_start(&mut self) {
         let target = crate::settings::get().mount;
         let allowed = crate::session::gate() == crate::session::Gate::Open || crate::session::logged_in().is_some();
@@ -18,16 +19,23 @@ impl Files {
             return;
         }
         // the last first, so that the first one of the list ends up current
-        for entry in target.split(',').map(str::trim).filter(|e| !e.is_empty()).rev() {
-            // `name` or `name -w`; an alias may contain spaces
-            let (name, writable) = match entry.strip_suffix(" -w") {
-                Some(name) => (name.trim(), true),
-                None => (entry, false),
-            };
+        let entries = target.split(',').map(str::trim).filter(|e| !e.is_empty());
+        let (points, volumes): (Vec<&str>, Vec<&str>) =
+            entries.partition(|e| super::mounttab::split_entry(e).1.is_some());
+        for entry in volumes.into_iter().rev() {
+            let (name, _, writable) = super::mounttab::split_entry(entry);
             let held = self.hold_current().and_then(|_| self.mount_named(name, writable));
             if let Err(e) = held {
                 println!("mount at start ({entry}): {e}");
                 self.promote();
+            }
+        }
+        // then what is attached to a path of the tree; without a volume of the first kind the first of these is current
+        for entry in points {
+            if let (name, Some(path), writable) = super::mounttab::split_entry(entry)
+                && let Err(e) = self.mount_at(name, path, writable)
+            {
+                println!("mount at start ({entry}): {e}");
             }
         }
     }

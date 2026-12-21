@@ -99,7 +99,7 @@ impl Browser {
 
     /// The user confirmed: unmount (writes back) and mount the same volume read-write.
     pub(super) fn remount(&mut self, files: &mut Files) {
-        match super::super::mounts::remount_writable(files) {
+        match super::super::mounts::remount_writable(files, &self.path) {
             Ok(name) => trace::line(&format!("gui: explorer remounted {name} rw")),
             Err(e) => self.say("Cannot remount", e),
         }
@@ -112,7 +112,7 @@ impl Browser {
         let result = files.forced(|f| match &pending {
             Pending::Remove(path) => f.remove_all(path),
             Pending::Move(from, to) => f.move_any(from, to),
-            Pending::Copy(from, to) => f.copy_any(from, to),
+            Pending::Copy(from, to) => f.copy_spot(from, to),
         });
         self.refresh(files);
         self.status = match result {
