@@ -66,6 +66,8 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe sehfilter",
         "echo alive",
+        "run winstd.exe sysext",
+        "run winstd.exe wsock",
     ]
 }
 
@@ -165,6 +167,16 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             55,
             include_str!("../windows/sehfault.txt"),
             "Windows program: CPU faults are exceptions with Windows' codes and parameters, and vectored handlers work",
+        ),
+        (
+            61,
+            include_str!("../windows/sysext.txt"),
+            "Windows program: system questions, interlocked lists, random numbers and COM start-up as on Windows",
+        ),
+        (
+            62,
+            include_str!("../windows/wsock.txt"),
+            "Windows program: Winsock start-up and calls without a network behave as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {

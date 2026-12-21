@@ -1,0 +1,40 @@
+folders: true true true
+too small: true
+narrow: true
+computer: 1 true
+computer w: 1
+computer small: 0 111 true
+startup: 104
+set: 1
+get: 5 value
+get small: 6
+get none: 0 203
+affinity: 1 true true true
+processor: true
+process id: true
+wow64: 1 0
+priority: 1 16384
+priority back: 1 32
+execution state: true
+power: 1
+times: 1 true
+disk: 1 true
+drives: true true true
+muldiv: 8 -8 8 -1 -1 1
+bad pointers: 0 1 0 1
+lstr: abcdef
+lstrcpyn: 123
+rtl version: 0 true
+verify 6: 1
+verify 99: 0
+slist push: true true 3
+slist pop: 3 2
+slist flush: 2 1 0 true
+console: 0 6 0 6
+prng: 1 true true
+bcrypt: 0 true
+rtlgenrandom: 1 true
+com: true
+com memory: true 9
+com class: 80040154 0
+sysext: done
