@@ -68,7 +68,7 @@ pub const OSDETECT: Group = Group {
         "mount points: umount puts a shell that stands in the mount point back to the root",
         "mount points: a volume that is current and at a mount point: nothing is moved or copied onto itself",
         "mount points: a read-only one takes no writes, and a move from it leaves no copy",
-        "desktop explorer: a mount point is listed as a folder and opens the mounted volume",
+        "desktop explorer: a mount point is listed as a folder and opens the mounted volume, a terminal has it too",
         "desktop explorer: a detected system is listed above the drives and a click mounts its drive, a right click picks the user",
     ],
     run: g_osdetect,

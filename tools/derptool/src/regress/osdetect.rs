@@ -176,7 +176,7 @@ fn shell_mounts(r: &mut R) {
     let itself = s("cat sub/red.txt");
     // current and at a mount point at once: a file is not moved onto itself
     s("mount d1p1 /alias -w");
-    let onto = (s("mv sub/a.txt /alias/sub/A.TXT"), s("cp -r / /alias/sub/deep"), s("cat sub/a.txt"));
+    let onto = (s("mv sub/a.txt /alias/sub/a.txt"), s("cp -r / /alias/sub/deep"), s("cat sub/a.txt"));
     // read-only: nothing is written, a move leaves no copy
     s("umount d1p1");
     s("mount d1p1 /ro");
@@ -259,13 +259,21 @@ fn explorer_mounts(r: &mut R) {
             "expect:gui: explorer dir /: ",
             "expect:amnt",
             // the first row of the listing (folders come first): a click selects, the next one opens
-            "move:900,197",
+            "move:900,174",
             "click",
             "wait:1",
             "click",
             "expect:gui: explorer dir /amnt: ",
             "expect:HELLO.TXT",
+            // the terminal that opened with the desktop has the mount point too
+            "move:300,300",
+            "click",
+            "type:sum /amnt/HELLO.TXT",
+            "expect:18 bytes, sum",
         ],
     );
-    r.check("desktop explorer: a mount point is listed as a folder and opens the mounted volume", ok);
+    r.check(
+        "desktop explorer: a mount point is listed as a folder and opens the mounted volume, a terminal has it too",
+        ok,
+    );
 }
