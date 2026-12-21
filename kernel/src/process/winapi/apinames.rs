@@ -673,4 +673,13 @@ pub(super) const API: &[&str] = &[
     "GetStartupInfoA",
     "VerSetConditionMask",
     "VerifyVersionInfoW",
+    "CreateCompatibleDC",
+    "DeleteDC",
+    "CreateCompatibleBitmap",
+    "CreateDIBSection",
+    "BitBlt",
+    "StretchBlt",
+    "PatBlt",
+    "GetPixel",
+    "Ellipse",
 ];

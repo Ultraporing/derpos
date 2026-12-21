@@ -36,9 +36,12 @@ pub(super) struct State {
     dlls: Vec<Dll>,
     next_dll: u64,
     classes: Vec<(String, u64, Option<u32>)>, // window classes: lower case name, window procedure, background
-    objects: Vec<(u8, Option<u32>)>,          // GDI brushes (1) and pens (2) with their color; None is the null object
-    quit: AtomicU64,                          // PostQuitMessage: 0 not asked, else the code plus 1
-    hives: Vec<(String, Vec<u8>)>,            // registry hive files read so far
+    bitmaps: Vec<Option<memdc::Bitmap>>,      // GDI bitmaps (memdc.rs)
+    bitmap_pixels: usize,
+    dib_bytes: u64,
+    objects: Vec<(u8, Option<u32>)>, // GDI brushes (1) and pens (2) with their color; None is the null object
+    quit: AtomicU64,                 // PostQuitMessage: 0 not asked, else the code plus 1
+    hives: Vec<(String, Vec<u8>)>,   // registry hive files read so far
     hives_missing: Vec<String>,
     keys: Vec<(usize, u32)>,          // open registry keys: hive and key cell
     init: Vec<(u64, u64)>,            // TLS callbacks and DllMain with their module, to call for the DLLs just loaded
@@ -91,6 +94,7 @@ mod gdi;
 mod locale;
 mod mapping;
 mod memapi;
+mod memdc;
 mod namedpipes;
 mod native;
 mod ntpipes;
@@ -253,7 +257,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 30] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 31] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -275,6 +279,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 30] = [
     find::call,
     coninput::call,
     window::call,
+    memdc::call,
     gdi::call,
     threads::call,
     registry::call,
