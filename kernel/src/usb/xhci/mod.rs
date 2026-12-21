@@ -166,8 +166,6 @@ struct Endpoint {
     /// The tick the transfer was queued, and whether its doorbell was rung a second time (`stuck.rs`).
     since: u64,
     rung_again: bool,
-    /// An IN transfer that stayed silent after a frame was sent was restarted (`stuck.rs`).
-    restarted: bool,
     /// A bulk endpoint with streams has no ring of its own but one per stream.
     streams: Option<streams::Streams>,
 }
@@ -190,6 +188,10 @@ pub struct Device {
     pub generation: u32,
     /// Unplugged: no longer listed.
     pub gone: bool,
+    /// The tick of the last bulk OUT transfer to this device that none of its IN transfers has answered since, else
+    /// 0, and how far the watchdog went for it: 0 nothing, 1 doorbell rung again, 2 restarted (`stuck.rs`, #209).
+    last_out: u64,
+    out_step: u8,
     input: Dma,
     output: Dma,
     buffer: Dma,
@@ -259,8 +261,6 @@ pub struct Controller {
     /// before anybody looks.
     #[cfg(feature = "linux-drivers")]
     pub lx_lost: bool,
-    /// The tick of the last bulk OUT transfer that no bulk IN transfer has answered since, else 0 (#209).
-    last_out: u64,
     next_look: u64,
     next_hub_look: u64,
     settle: [u64; 256],

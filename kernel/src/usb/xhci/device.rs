@@ -143,6 +143,8 @@ impl Controller {
             dead: false,
             generation: self.devices.get(entry).map_or(1, |d| d.generation.wrapping_add(1)),
             gone: false,
+            last_out: 0,
+            out_step: 0,
             input,
             output,
             buffer,

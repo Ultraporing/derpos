@@ -275,6 +275,17 @@ fn script_checks(r: &mut R, o: &Outs) {
         "DerpScript: bad array index, here-string to a non-filter, bad trap, cuts that do not match",
         has_all(&o[44], &["not 0..64", "cannot read from a pipe", "usage: trap", "abc-abc-ab", "ok-end"]),
     );
+    r.check(
+        "DerpScript: ERR trap only for a failure that stops the script, exit in it, empty word in [[ ]], quoted pattern",
+        has_all(&o[46], &["e1 1", "e2 0", "q1 1", "q2 0"])
+            && o[46].contains("line 17 failed") == false
+            && !o[46].contains("err-trap")
+            && !o[46].contains("never"),
+    );
+    r.check(
+        "DerpScript: a here-string in a condition is refused before anything runs",
+        o[47].contains("goes on a plain command line") && !o[47].contains("x-should"),
+    );
 }
 
 /// Keys sent through the QEMU monitor go through the PS/2 path and the layout tables.

@@ -36,13 +36,46 @@ fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
 }
 
 /// `[[ ... ]]`: like `test`, and `A == pattern` / `A != pattern` match with `*`, `?` and `[...]`.
-fn evaluate_double(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
+fn evaluate_double(words: &[&str], quoted: &[bool], files: &mut Files) -> Result<bool, &'static str> {
     match words {
-        ["!", rest @ ..] => evaluate_double(rest, files).map(|v| !v),
+        ["!", rest @ ..] => evaluate_double(rest, quoted.get(1..).unwrap_or(&[]), files).map(|v| !v),
+        // a quoted pattern is the text itself: `[[ $A == "a*" ]]` does not match "abc"
+        [text, "==" | "=", pattern] if quoted == [false, false, true] => Ok(text == pattern),
+        [text, "!=", pattern] if quoted == [false, false, true] => Ok(text != pattern),
         [text, "==" | "=", pattern] => Ok(super::pattern::matches(pattern, text)),
         [text, "!=", pattern] => Ok(!super::pattern::matches(pattern, text)),
+        // an unquoted empty variable is gone from the expanded line: `[[ $V == x ]]` is `[[ == x ]]` (compares "" with
+        // x), `[[ x == $V ]]` is `[[ x == ]]` (compares x with "")
+        ["==" | "=", pattern] => Ok(super::pattern::matches(pattern, "")),
+        ["!=", pattern] => Ok(!super::pattern::matches(pattern, "")),
+        [text, "==" | "="] => Ok(text.is_empty()),
+        [text, "!="] => Ok(!text.is_empty()),
         _ => evaluate(words, files),
     }
+}
+
+/// For each word of `pipe::words(args)`: was a quote in it?
+fn quoted_flags(args: &str) -> Vec<bool> {
+    let (mut out, mut quote, mut any, mut quoted) = (Vec::new(), None, false, false);
+    for c in args.chars() {
+        match c {
+            '"' | '\'' if quote.is_none() || quote == Some(c) => {
+                quote = if quote.is_some() { None } else { Some(c) };
+                (any, quoted) = (true, true);
+            }
+            c if c.is_whitespace() && quote.is_none() => {
+                if any {
+                    out.push(quoted);
+                    (any, quoted) = (false, false);
+                }
+            }
+            _ => any = true,
+        }
+    }
+    if any {
+        out.push(quoted);
+    }
+    out
 }
 
 /// `sleep 2`, `sleep 1.5`, `sleep 250ms`: waits, up to an hour; stops early when the script is interrupted.
@@ -95,7 +128,7 @@ pub fn run(command: &str, args: &str, files: &mut Files) -> bool {
                 set_status(2);
                 return true;
             }
-            match evaluate_double(&words, files) {
+            match evaluate_double(&words, quoted_flags(args).get(..words.len()).unwrap_or(&[]), files) {
                 Ok(true) => {}
                 Ok(false) => set_status(1),
                 Err(message) => {

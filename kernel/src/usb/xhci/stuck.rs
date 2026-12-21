@@ -10,17 +10,21 @@
 //! Each step says so, with the state the controller shows, so that a log tells which of them got the adapter going.
 
 use super::*;
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const CC_STOPPED: u8 = 26;
 /// How many failed transfers are told about: a device may fail as often as it likes.
-const SAID: u8 = 8;
+const SAID: u32 = 8;
 
-static FAILED_SAID: AtomicU8 = AtomicU8::new(0);
+static FAILED_SAID: AtomicU32 = AtomicU32::new(0);
 
 /// A transfer ended with an error (a stall is how a device says no and is not told).
 pub(super) fn say_failed(port: usize, address: u8, code: u8) {
-    if code != CC_STALL && FAILED_SAID.fetch_add(1, Ordering::Relaxed) < SAID {
+    // a plain load first: the counter does not run on once enough was said
+    if code != CC_STALL
+        && FAILED_SAID.load(Ordering::Relaxed) < SAID
+        && FAILED_SAID.fetch_add(1, Ordering::Relaxed) < SAID
+    {
         println!("usb: port {port}: endpoint {address:#x} failed with completion code {code}");
     }
 }
@@ -29,9 +33,9 @@ impl Controller {
     /// Call while the transfer on `address` is pending.
     pub fn ring_again_if_stuck(&mut self, device: usize, address: u8) {
         let index = dci(address);
-        let (context_size, doorbells, last_out) = (self.context_size, self.doorbells, self.last_out);
+        let (context_size, doorbells) = (self.context_size, self.doorbells);
         let Some(d) = self.devices.get_mut(device) else { return };
-        let (slot, port) = (d.slot, d.port);
+        let (slot, port, last_out, step) = (d.slot, d.port, d.last_out, d.out_step);
         let state = d.output.read32(index * context_size) & 7;
         let dequeue = d.output.read32(index * context_size + 8) as u64
             | (d.output.read32(index * context_size + 12) as u64) << 32;
@@ -48,17 +52,23 @@ impl Controller {
             return;
         }
         let (trb, next) = (e.data_trb, e.ring.as_ref().map_or(0, Ring::head));
-        if !e.rung_again {
-            e.rung_again = true;
+        // for an IN transfer the steps count per frame sent, not per queued transfer: a re-queued one does not start over
+        let (rung, restarted) = if input { (step >= 1, step >= 2) } else { (e.rung_again, true) };
+        if !rung {
+            if input {
+                d.out_step = 1;
+            } else {
+                e.rung_again = true;
+            }
             println!(
                 "usb: port {port}: endpoint {address:#x} has {} for {age} ticks (state {state}, transfer {trb:#x}, \
                  next {next:#x}, controller dequeue {dequeue:#x})",
                 if input { "received nothing" } else { "not sent" }
             );
             write32(doorbells + 4 * slot as usize, index as u32);
-        } else if input && !e.restarted && age >= 3 * cpu::TIMER_HZ {
-            e.restarted = true;
-            println!("usb: port {port}: endpoint {address:#x} still silent after {age} ticks, restarting it");
+        } else if input && !restarted && waited >= 3 * cpu::TIMER_HZ {
+            d.out_step = 2;
+            println!("usb: port {port}: endpoint {address:#x} still silent after {waited} ticks, restarting it");
             self.restart_transfer(device, index);
         }
     }

@@ -1,6 +1,10 @@
 //! eventfd, timerfd and epoll: descriptors that are not files. Every size is capped (events per call, entries per
 //! epoll), every user pointer is checked before use, and an epoll only looks at the descriptor table of the process
 //! that made it, so a descriptor number from another process can never name a file by accident.
+//!
+//! Known limits: an epoll inherited by a forked child answers EINVAL there (the parent's table is the one it watches,
+//! and a child that dropped stale entries would damage the parent's), and descriptors 0-2 (the console) cannot be
+//! watched: they are not open files here, so `epoll_ctl` answers EBADF.
 
 use super::*;
 
