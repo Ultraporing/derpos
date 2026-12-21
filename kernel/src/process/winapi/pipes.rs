@@ -52,11 +52,10 @@ impl Process {
 
     /// The error of a `ReadFile` that got nothing or a `WriteFile` that failed, if the handle is a pipe.
     pub(super) fn pipe_failed(&mut self, handle: u64, error: u32) -> bool {
-        let pipe = self.pipe_end(handle).is_some();
-        if pipe {
-            self.win_error = error;
-        }
-        pipe
+        let Some(end) = self.pipe_end(handle) else { return false };
+        // the server end of an instance without a client has its own errors
+        self.win_error = end.instance.as_ref().and_then(|i| i.state_error()).unwrap_or(error);
+        true
     }
 
     fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {

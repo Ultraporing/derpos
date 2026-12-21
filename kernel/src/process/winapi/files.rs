@@ -1,6 +1,7 @@
 //! Files, handles and directories.
 
 use super::*;
+use crate::process::named;
 
 impl Process {
     /// Creates a handle for a Windows `CreateFile`.
@@ -115,9 +116,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "ReadFile" => {
+            p.winx.more_data = false;
             let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
+            }
+            // a message of a pipe that did not fit
+            if n >= 0 && core::mem::take(&mut p.winx.more_data) {
+                p.win_error = 234;
+                return none;
             }
             // the end of a pipe is an error on Windows, not a read of nothing
             if n == 0 && a[2] & 0xFFFF_FFFF != 0 && p.pipe_failed(a[0], 109) {
@@ -172,6 +179,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.win_error = 87;
                 return Done::Return(INVALID_HANDLE as u64);
             };
+            if path.get(..named::PREFIX.len()).is_some_and(|head| head.eq_ignore_ascii_case(named::PREFIX)) {
+                let inherit = p.asks_inherit(a[3]);
+                return Done::Return(p.open_pipe_client(&path, a[1], inherit));
+            }
             let handle = p.create_file(path, a[1], disposition);
             if handle != INVALID_HANDLE as u64 && p.asks_inherit(a[3]) {
                 p.set_inherit(handle - HANDLE_BASE, true);

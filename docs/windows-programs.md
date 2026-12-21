@@ -24,6 +24,13 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 - Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance, the
   environment and current folder of a child)
+- Named pipes (#92): `CreateNamedPipeA/W`, `ConnectNamedPipe`, `DisconnectNamedPipe`, `CreateFile` of `\\.\pipe\name`,
+  `WaitNamedPipeA/W`, `TransactNamedPipe`, `PeekNamedPipe`, `SetNamedPipeHandleState`, `GetNamedPipeInfo` and
+  `GetNamedPipeHandleState`, in byte and message mode, inbound, outbound or duplex. The names belong to one run: the
+  program and the programs it starts see each other's pipes, nothing else does. Limits: 32 names, 128 instances,
+  200 characters per name, 64 KiB per direction (a message at most that long). Every call waits (there is no
+  overlapped I/O, `PIPE_NOWAIT`, `CallNamedPipe` or client impersonation; an `OVERLAPPED` is ignored), and the
+  security attributes only decide whether a child inherits the handle
 - Environment variables and the current folder of the program (`SetEnvironmentVariable`, `SetCurrentDirectory`);
   a relative name starts in the current folder once one is set, a folder is checked to exist
 - Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`, file mappings (`CreateFileMapping`,
@@ -45,7 +52,8 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 - 32-bit and 16-bit programs
 - Most programs with windows of their own, and 3D games
-- Completion routines of timers, named pipes, file mappings between programs
+- Completion routines of timers, overlapped I/O (so `std::process::Command` with captured output, which reads its pipes
+  that way), `STARTUPINFOEX` handle lists, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.

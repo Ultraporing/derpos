@@ -393,6 +393,7 @@ pub fn child(arguments: &[String]) {
             println!("child write: {written:?}");
         }
         Some("sleep") => unsafe { Sleep(60_000) },
+        Some("pipe") => crate::pipes::child(&arguments[1..]),
         Some("env" | "cwd") => crate::procenv::child(arguments),
         Some("log") => unsafe {
             write(GetStdHandle(STD_OUTPUT), format!("out{second}|").as_bytes());
