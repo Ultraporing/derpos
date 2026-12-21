@@ -10,6 +10,9 @@ const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
 /// Handles the i386 `number` if it is one of these. `a` holds the six arguments as the program gave them (32 bit
 /// values; pointers are not yet moved to where the kernel sees them). Interrupts are off on entry and on return.
 pub(super) fn translated(number: u32, a: [u64; 6]) -> Option<i64> {
+    if !matches!(number, 13 | 78 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300) {
+        return None; // not ours: no interrupt window for the calls that go on to the general path
+    }
     let process = current()?;
     let at = |value: u64| if value == 0 { 0 } else { BASE + value }; // a null pointer stays null
     cpu::sti();
@@ -19,17 +22,13 @@ pub(super) fn translated(number: u32, a: [u64; 6]) -> Option<i64> {
         78 => process.timeofday32(at(a[0])),
         265 => process.clock32(a[0], at(a[1])),
         162 => process.sleep32(at(a[0])),
-        19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300 => {
+        _ => {
             // SAFETY: the process outlives the call (`run` waits for its threads), as in `syscall`
             let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
             own.lock();
             let result = process.files32(number, a);
             own.unlock();
             result
-        }
-        _ => {
-            cpu::cli();
-            return None;
         }
     };
     cpu::cli();
