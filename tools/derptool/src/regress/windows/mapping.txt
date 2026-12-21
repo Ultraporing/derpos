@@ -1,0 +1,39 @@
+page file, no size: 0 87
+page file: true 0
+same name: true 183
+open: true
+open missing: 0 2
+wide name: true 183
+views: true true
+fresh: 0 thread wrote: 42
+seen by other view: 9
+last page: 0
+bad offset: 0 1132
+past the end: 0 5
+too long: 0 5
+bad handle: 0 6
+unmap: 1
+unmap nowhere: 0 487
+view after close: 9
+unmap last: 1
+name gone: 0
+file mapping: true
+content: Hello mapping file
+flush: 1
+on disk after flush: Jello mapping file
+copy: E shared: e
+on disk: JeLlo mapping file
+read only mapping: true
+write view: 0 5
+read view: JeLlo
+write mapping of a read handle: 0 5
+read mapping longer than the file: 0 8
+grown: 100000 J 0 1
+unchanged view: NEW
+read view protect: 2 write view protect: 4 seen: 7
+empty file: 0 1006
+message 87: 29 "The parameter is incorrect.\r\n"
+message 2: 44 "The system cannot find the file specified.\r\n"
+message 5: 19 "Access is denied.\r\n"
+message 87 no break: 27 "The parameter is incorrect."
+mapping: done

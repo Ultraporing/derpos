@@ -3,6 +3,9 @@
 use super::*;
 
 impl FileSystem for Writer {
+    fn case_sensitive(&self) -> bool {
+        true
+    }
     fn name(&self) -> &'static str {
         "ext4"
     }

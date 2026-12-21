@@ -5,6 +5,7 @@ mod badptr;
 mod crt;
 mod files;
 mod gui;
+mod mapping;
 mod memtime;
 mod once;
 mod poke;
@@ -38,6 +39,7 @@ fn main() {
         Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),
         Some("child") => procs::child(&args[2..]),
+        Some("mapping") => mapping::run(),
         Some("memtime") => memtime::run(),
         Some("badthread") => sync::bad_thread(),
         Some("files") => {
@@ -203,6 +205,17 @@ fn main() {
                 fn add(a: i32, b: i32) -> i32;
             }
             println!("dllimport: add {}", unsafe { add(20, 22) });
+        }
+        // the same DLL by ordinal (4 is add, 5 is counter in the sorted export table): looked up by number, not by name
+        Some("dllordinal") => {
+            #[link(name = "testdll", kind = "raw-dylib")]
+            unsafe extern "system" {
+                #[link_ordinal(4)]
+                fn by_number_add(a: i32, b: i32) -> i32;
+                #[link_ordinal(5)]
+                fn by_number_counter() -> i32;
+            }
+            println!("dllordinal: add {} counter {}", unsafe { by_number_add(20, 22) }, unsafe { by_number_counter() });
         }
         // threads: each adds up a range into a shared counter under a mutex and sends its part through a channel
         Some("threads") => {

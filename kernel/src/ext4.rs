@@ -181,6 +181,10 @@ impl Ext4 {
 }
 
 impl FileSystem for Ext4 {
+    fn case_sensitive(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "ext4"
     }
