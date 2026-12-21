@@ -42,7 +42,8 @@ impl Process {
             );
             // every function by its number (`#n`), for imports by ordinal; a hostile table is cut at 64 K entries
             for i in 0..(total as u64).min(65536) {
-                let function = self.read_dword(image + functions + i * 4)? as u64;
+                // a damaged table ends only this list; the exports by name below still load
+                let Ok(function) = self.read_dword(image + functions + i * 4).map(u64::from) else { break };
                 if function != 0 && !(function >= directory && function < directory + directory_size) {
                     list.push((alloc::format!("#{}", base.wrapping_add(i) & 0xFFFF), image + function));
                 }
