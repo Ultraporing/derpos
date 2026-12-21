@@ -128,7 +128,7 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_bas
 
 /// The first thread of a 32 bit program: `root` is the kernel's view of its memory, `compat_root` its own.
 pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> Handle {
-    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0).0
+    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2])).0
 }
 
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
@@ -144,7 +144,20 @@ pub fn spawn_frame(
     clear_tid: u64,
     gs_base: u64,
 ) -> (Handle, u32) {
-    start_user(first, root, 0, process, fs_base, clear_tid, gs_base)
+    start_user(first, root, 0, process, fs_base, clear_tid, gs_base, (0, [0; 2]))
+}
+
+/// Another thread of a 32 bit program (fork, clone). `segments` is its thread storage descriptor and the FS and GS
+/// selectors it starts with.
+pub fn spawn_thread32(
+    frame: Frame,
+    root: u64,
+    compat_root: u64,
+    process: usize,
+    clear_tid: u64,
+    segments: (u64, [u16; 2]),
+) -> (Handle, u32) {
+    start_user(frame, root, compat_root, process, 0, clear_tid, 0, segments)
 }
 
 fn start_user(
@@ -155,6 +168,7 @@ fn start_user(
     fs_base: u64,
     clear_tid: u64,
     gs_base: u64,
+    segments: (u64, [u16; 2]),
 ) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
@@ -166,8 +180,8 @@ fn start_user(
         compat_root,
         fs_base,
         gs_base,
-        tls: 0,
-        selectors: [0; 2],
+        tls: segments.0,
+        selectors: segments.1,
         process,
         done: done.clone(),
         tid,

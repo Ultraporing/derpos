@@ -24,6 +24,22 @@ unsafe extern "C" {
     fn close(descriptor: c_int) -> c_int;
     fn opendir(path: *const c_char) -> *mut u8;
     fn readdir(directory: *mut u8) -> *mut u8;
+    fn fork() -> c_int;
+    fn vfork() -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn execv(path: *const c_char, argv: *const *const c_char) -> c_int;
+    fn _exit(code: c_int) -> !;
+    fn sched_yield() -> c_int;
+    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+    fn pthread_create(
+        thread: *mut usize,
+        attributes: *const u8,
+        start: extern "C" fn(*mut u8) -> *mut u8,
+        argument: *mut u8,
+    ) -> c_int;
+    fn pthread_join(thread: usize, result: *mut *mut u8) -> c_int;
+    fn pthread_mutex_lock(mutex: *mut u32) -> c_int;
+    fn pthread_mutex_unlock(mutex: *mut u32) -> c_int;
 }
 
 /// True if the last call failed with `errno` set to `code` (musl's `syscall` gives -1 and errno, not -errno).
@@ -88,6 +104,101 @@ unsafe fn files() -> u32 {
     }
 }
 
+/// fork, vfork, waitpid, wait4 and execve of the 32 bit calls; the child that execs runs this program again as `execd`.
+unsafe fn processes() {
+    unsafe {
+        let mut bad = 0;
+        static mut COPY: u32 = 1;
+        // fork: the child has a copy of the memory and ends with 5; the parent collects it
+        let pid = fork();
+        if pid == 0 {
+            COPY = 2;
+            _exit(5);
+        }
+        let mut status = 0;
+        let got = waitpid(pid, &mut status, 0);
+        bad += (pid <= 0 || got != pid || status != 5 << 8 || COPY != 1) as u32;
+        // nothing left to wait for
+        bad += (waitpid(-1, &mut status, 0) != -1 || *__errno_location() != 10) as u32;
+        // vfork, collected with wait4 and a usage record that is cleared
+        let child = vfork();
+        if child == 0 {
+            _exit(6);
+        }
+        let mut usage = [0xAAu32; 18];
+        let got = syscall(114, -1i32, &mut status as *mut c_int, 0, usage.as_mut_ptr());
+        bad += (got != child || status != 6 << 8 || usage != [0; 18]) as u32;
+        printf(c"libc: fork %s\n".as_ptr(), word(bad == 0));
+        // execve: the child becomes this program with another argument, and ends with the code 9
+        let pid = fork();
+        if pid == 0 {
+            let argv = [c"xlibc.elf".as_ptr(), c"execd".as_ptr(), core::ptr::null()];
+            execv(c"xlibc.elf".as_ptr(), argv.as_ptr());
+            _exit(99);
+        }
+        let got = waitpid(pid, &mut status, 0);
+        let mut worse = (got != pid || status != 9 << 8) as u32;
+        // a program that is not there, a bad status address, impossible options
+        let none = [c"x".as_ptr(), core::ptr::null()];
+        worse += (execv(c"nothing.there".as_ptr(), none.as_ptr()) != -1 || *__errno_location() != 2) as u32;
+        let pid = fork();
+        if pid == 0 {
+            _exit(0);
+        }
+        worse += !refused(syscall(114, pid, 0xFFFF_FFF0u32, 0, 0), 14) as u32;
+        worse += !refused(syscall(114, pid, 0, 0x100, 0), 22) as u32;
+        worse += !refused(syscall(114, pid, 0, 0, 0xFFFF_FFF0u32), 14) as u32;
+        waitpid(pid, &mut status, 0);
+        printf(c"libc: exec %s\n".as_ptr(), word(worse == 0));
+    }
+}
+
+static mut LOCK: [u32; 6] = [0; 6];
+static mut TOTAL: u32 = 0;
+static mut WRONG: u32 = 0;
+
+extern "C" fn worker(number: *mut u8) -> *mut u8 {
+    unsafe {
+        // errno is thread local: another thread's value must not show up here
+        let own = number as usize as c_int;
+        *__errno_location() = own;
+        for _ in 0..2000 {
+            pthread_mutex_lock((&raw mut LOCK).cast());
+            TOTAL += 1;
+            pthread_mutex_unlock((&raw mut LOCK).cast());
+            if *__errno_location() != own {
+                WRONG += 1;
+            }
+            if TOTAL % 64 == 0 {
+                sched_yield();
+            }
+        }
+        number
+    }
+}
+
+/// pthreads on clone with CLONE_VM, thread local storage through set_thread_area and futexes for mutex and join.
+unsafe fn threads() {
+    unsafe {
+        let mut ids = [0usize; 4];
+        let mut made = 0;
+        for (i, id) in ids.iter_mut().enumerate() {
+            made += (pthread_create(id, core::ptr::null(), worker, (i + 1) as *mut u8) == 0) as u32;
+        }
+        let mut joined = 0;
+        for id in ids {
+            let mut result = core::ptr::null_mut();
+            joined += (pthread_join(id, &mut result) == 0 && !result.is_null()) as u32;
+        }
+        let ok = made == 4 && joined == 4 && TOTAL == 8000 && WRONG == 0;
+        printf(c"libc: threads %s total %u\n".as_ptr(), word(ok), TOTAL);
+        // a thread without a stack is refused, a descriptor that asks for code too
+        let flags = 0x100 | 0x200 | 0x400 | 0x800 | 0x10000; // CLONE_VM, FS, FILES, SIGHAND, THREAD
+        let refused_stack = refused(syscall(120, flags, 0, 0, 0, 0), 22);
+        printf(c"libc: clone %s\n".as_ptr(), word(refused_stack));
+    }
+}
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     unsafe { abort() }
@@ -110,8 +221,20 @@ unsafe fn fill(size: usize) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn main(_argc: c_int, _argv: *const *const c_char) -> c_int {
+pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
     unsafe {
+        if argc > 1 {
+            let mode = *argv.add(1);
+            if strcmp(mode, c"execd".as_ptr()) == 0 {
+                printf(c"libc: execd %d\n".as_ptr(), argc);
+                return 9;
+            } else if strcmp(mode, c"proc".as_ptr()) == 0 {
+                processes();
+            } else if strcmp(mode, c"threads".as_ptr()) == 0 {
+                threads();
+            }
+            return 7;
+        }
         printf(c"libc: hello %d %.3f\n".as_ptr(), 32 as c_int, core::hint::black_box(2.5f64));
         // a small block comes from the heap, a big one from a mapping of its own
         printf(c"libc: heap %u %u\n".as_ptr(), fill(1000), fill(3 << 20));

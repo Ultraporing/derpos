@@ -20,7 +20,9 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run demo.elf badstack",
         "echo alive",
         "run demo.elf eatmem",
-        "echo alive"
+        "echo alive",
+        "run xlibc.elf proc",
+        "run xlibc.elf threads"
     ]
 }
 
@@ -63,5 +65,12 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "a signal without room on the stack ends the program only",
         o[12].contains("signal without a stack") && o[12].contains("exit code 139") && o[13].contains("alive"),
+    );
+    let proc = ["libc: fork ok", "libc: execd 2", "libc: exec ok", "exit code 7"];
+    r.check("32 bit program: fork, vfork, waitpid, wait4 and execve", proc.iter().all(|w| o[16].contains(w)));
+    let threads = ["libc: threads ok total 8000", "libc: clone ok", "exit code 7"];
+    r.check(
+        "32 bit program: pthreads with clone, thread local storage and futex",
+        threads.iter().all(|w| o[17].contains(w)),
     );
 }

@@ -58,6 +58,9 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     // eax; arguments ebx, ecx, edx, esi, edi, ebp. The upper halves of the registers mean nothing.
     let number = saved[14] as u32;
     let raw = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
+    if let Some(ended) = super::i386_proc::handle(frame, number, raw) {
+        return ended;
+    }
     if let Some(result) = super::i386_calls::translated(number, raw) {
         frame.saved[14] = result as u32 as u64;
         return killed(frame);

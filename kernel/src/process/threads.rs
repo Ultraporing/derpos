@@ -48,15 +48,7 @@ impl Process {
                 return EFAULT;
             }
             let [seconds, nanoseconds] = unsafe { (timeout as *const [u64; 2]).read_unaligned() };
-            let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ)
-                + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
-            deadline = Some(if !absolute {
-                cpu::ticks() + ticks
-            } else if realtime {
-                cpu::ticks() + ticks.saturating_sub(crate::clock::unix_time().saturating_mul(cpu::TIMER_HZ))
-            } else {
-                ticks
-            });
+            deadline = Some(futex_deadline(seconds, nanoseconds, absolute, realtime));
         }
         self.futex_wait_until(address, expected, deadline)
     }
@@ -163,6 +155,19 @@ impl Process {
             }
         }
         tid as i64
+    }
+}
+
+/// The time in ticks at which a futex wait with this timeout ends; `absolute` and `realtime` say what it means.
+pub(super) fn futex_deadline(seconds: u64, nanoseconds: u64, absolute: bool, realtime: bool) -> u64 {
+    let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ)
+        + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+    if !absolute {
+        cpu::ticks() + ticks
+    } else if realtime {
+        cpu::ticks() + ticks.saturating_sub(crate::clock::unix_time().saturating_mul(cpu::TIMER_HZ))
+    } else {
+        ticks
     }
 }
 
