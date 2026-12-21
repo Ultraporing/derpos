@@ -90,8 +90,11 @@ impl Process {
                 if total > IMPORT_LIMIT {
                     return Err("too many imports");
                 }
-                let function = if value >> 63 != 0 {
-                    alloc::format!("ordinal {}", value & 0xFFFF)
+                let stem = Self::module_stem(&dll);
+                let ordinal = (value >> 63 != 0).then_some(value & 0xFFFF);
+                let function = if let Some(n) = ordinal {
+                    // a well-known number of a system DLL is that function, any other keeps its DLL
+                    ordinals::known(&stem, n).map_or_else(|| ordinals::stub_name(&stem, n), String::from)
                 } else {
                     let mut text = Vec::new();
                     for k in 0..256 {
@@ -102,7 +105,7 @@ impl Process {
                     }
                     String::from_utf8_lossy(&text).into_owned()
                 };
-                let found = self.resolve_import(&dll, &function, depth, fetch);
+                let found = self.resolve_import(&dll, &function, ordinal, depth, fetch);
                 let stub = match found {
                     Some(address) => address,
                     None => self.stub_for(&function)?,
@@ -186,13 +189,19 @@ impl Process {
     }
 
     /// Where an import of `function` from the module `dll` points if the module is a file, else None.
-    fn resolve_import(&mut self, dll: &str, function: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
-        if function.starts_with("ordinal ") {
-            return None;
-        }
+    /// An import by ordinal is looked up in the export table by its number.
+    fn resolve_import(
+        &mut self,
+        dll: &str,
+        function: &str,
+        ordinal: Option<u64>,
+        depth: u32,
+        fetch: &mut Fetch<'_>,
+    ) -> Option<u64> {
         let base = self.load_library(dll, depth, fetch)?;
         let module = self.winx.dlls.iter().find(|d| d.base == base)?;
-        module.exports.iter().find(|(n, _)| n == function).map(|(_, a)| *a)
+        let wanted = ordinal.map_or_else(|| String::from(function), |n| alloc::format!("#{n}"));
+        module.exports.iter().find(|(n, _)| *n == wanted).map(|(_, a)| *a)
     }
 
     /// The C runtime's view of the command line: argc, argv and the wide command line, in the scratch page.
@@ -242,7 +251,7 @@ impl Process {
             return Ok(address);
         }
         if USER_NAMES.contains(&name) {
-            return self.resolve_import("derpbase", name, 0, &mut None).ok_or("derpbase.dll does not load");
+            return self.resolve_import("derpbase", name, None, 0, &mut None).ok_or("derpbase.dll does not load");
         }
         let address = if NATIVE_NAMES.contains(&name) {
             let code = native_code(name);

@@ -45,6 +45,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe badptr",
         "echo alive",
+        "run winstd.exe dllordinal",
     ]
 }
 
@@ -125,6 +126,10 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
     r.check(
         "Windows program: addresses at the end of memory are refused",
         owin[38].contains("badptr: done") && owin[39].contains("alive"),
+    );
+    r.check(
+        "Windows program: imports by ordinal come from the DLL's export table",
+        owin[40].contains("dllordinal: add 42 counter 101"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",

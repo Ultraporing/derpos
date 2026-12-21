@@ -25,6 +25,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance)
 - Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`
 - Threads with thread local storage, also in DLLs; TLS callbacks
+- Imports by ordinal: from a DLL file via its export table; the well-known numbers of ws2_32 and oleaut32 by name
 - Events, semaphores, mutexes, waitable timers, `WaitForSingleObject`/`WaitForMultipleObjects`
 - One-time initialization (`InitOnce...`)
 - Time, time zones, a small set of locale functions (invariant and English)

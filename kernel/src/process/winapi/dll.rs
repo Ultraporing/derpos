@@ -32,12 +32,21 @@ impl Process {
             if directory == 0 {
                 return Ok(());
             }
+            let (base, total) =
+                (self.read_dword(image + directory + 16)? as u64, self.read_dword(image + directory + 20)?);
             let (functions, names, ordinals, count) = (
                 self.read_dword(image + directory + 28)? as u64,
                 self.read_dword(image + directory + 32)? as u64,
                 self.read_dword(image + directory + 36)? as u64,
                 (self.read_dword(image + directory + 24)? as u64).min(65536),
             );
+            // every function by its number (`#n`), for imports by ordinal; a hostile table is cut at 64 K entries
+            for i in 0..(total as u64).min(65536) {
+                let function = self.read_dword(image + functions + i * 4)? as u64;
+                if function != 0 && !(function >= directory && function < directory + directory_size) {
+                    list.push((alloc::format!("#{}", base.wrapping_add(i) & 0xFFFF), image + function));
+                }
+            }
             for i in 0..count {
                 let name = self.read_dword(image + names + i * 4)? as u64;
                 let ordinal = self.read_word16(image + ordinals + i * 2)? as u64;
@@ -228,6 +237,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "FreeLibrary" => Done::Return(1),
         "GetProcAddress" => {
             if a[1] < 0x1_0000 {
+                // by ordinal: only a DLL that came from a file has numbers
+                let wanted = alloc::format!("#{}", a[1]);
+                let found = p.winx.dlls.iter().find(|d| d.base == a[0]);
+                if let Some((_, address)) = found.and_then(|d| d.exports.iter().find(|(n, _)| *n == wanted)) {
+                    return Done::Return(*address);
+                }
                 p.win_error = 127;
                 return none;
             }
