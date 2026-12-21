@@ -18,6 +18,10 @@ impl Xfs {
 }
 
 impl FileSystem for Xfs {
+    fn case_sensitive(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "XFS"
     }

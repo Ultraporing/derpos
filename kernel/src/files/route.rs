@@ -25,6 +25,16 @@ pub fn volume_path(id: &str, rest: &str) -> String {
     alloc::format!("/@{id}/{}", rest.trim_start_matches('/'))
 }
 
+/// How two names on one volume relate: 2 the same spelling, 1 the same up to case (on a volume that folds case), 0 not.
+pub fn names_match(case_sensitive: bool, a: &str, b: &str) -> u8 {
+    let lower = |p: &str| p.chars().flat_map(char::to_lowercase).collect::<String>();
+    match (a == b, case_sensitive) {
+        (true, _) => 2,
+        (false, false) if lower(a) == lower(b) => 1,
+        _ => 0,
+    }
+}
+
 impl Files {
     /// Whether two paths of a program name the same place: 2 the same spelling, 1 another spelling (case), 0 not.
     pub fn same_place(&mut self, a: &str, b: &str) -> u8 {
@@ -34,12 +44,19 @@ impl Files {
             None => (current.clone(), files.absolute(path)),
         };
         let (a, b) = (place(self, a), place(self, b));
-        let lower = |p: &str| p.chars().flat_map(char::to_lowercase).collect::<String>();
-        match (a.0 == b.0, a.1 == b.1) {
-            (true, true) => 2,
-            (true, false) if lower(&a.1) == lower(&b.1) => 1,
-            _ => 0,
+        if a.0 != b.0 {
+            return 0;
         }
+        if a.1 == b.1 {
+            return 2;
+        }
+        // only a volume that folds case sees two spellings as one place: ask its file system
+        let ask = |files: &mut Files| files.fs().map(|fs| !fs.case_sensitive()).unwrap_or(true);
+        let folds = match &a.0 {
+            Some(id) => self.on_volume(id, ask).unwrap_or(true),
+            None => ask(self),
+        };
+        names_match(!folds, &a.1, &b.1)
     }
 
     /// Follows symbolic links in an absolute path; the path itself if there are none
