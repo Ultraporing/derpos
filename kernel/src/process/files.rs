@@ -71,6 +71,7 @@ impl Process {
                 writing: false,
                 dir: true,
                 ranged: None,
+                special: None,
             });
             return self.add_file(file, free);
         }
@@ -103,6 +104,7 @@ impl Process {
                             writing,
                             dir: false,
                             ranged: Some(Arc::new(AtomicU64::new(size))),
+                            special: None,
                         }),
                         free,
                     );
@@ -149,6 +151,7 @@ impl Process {
                 writing,
                 dir: false,
                 ranged: None,
+                special: None,
             }),
             free,
         )

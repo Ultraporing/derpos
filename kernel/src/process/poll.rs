@@ -17,7 +17,7 @@ const LONGEST: u64 = 3600;
 
 impl Process {
     /// Which of `events` are true for `descriptor`, plus the conditions that are always reported.
-    fn readiness(&mut self, descriptor: i32, events: i16) -> i16 {
+    pub(super) fn readiness(&mut self, descriptor: i32, events: i16) -> i16 {
         if descriptor < 0 {
             return 0; // such an entry is skipped
         }
@@ -30,6 +30,9 @@ impl Process {
         }
         if let Some((which, _)) = self.device(descriptor) {
             return if self.shared.events.waiting(which) { events & 0x41 } else { 0 };
+        }
+        if let Some(special) = self.file(descriptor).and_then(|f| f.special.as_ref()) {
+            return special.ready(events);
         }
         match self.file(descriptor).and_then(|f| f.pipe.as_ref()) {
             Some(end) if end.write => {
@@ -50,7 +53,7 @@ impl Process {
 
     /// Repeats `check` until it returns something but 0: the number ready, or an error. 0 at the deadline;
     /// `immediate` makes the first answer final. A signal ends the wait with EINTR.
-    fn block_until(
+    pub(super) fn block_until(
         &mut self,
         immediate: bool,
         deadline: Option<u64>,
