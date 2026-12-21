@@ -33,10 +33,12 @@ unsafe extern "system" {
     fn counter() -> i32;
 }
 
-/// A forwarded export as an import of the program itself: the loader follows it.
+/// Imports of the program itself: a forwarded export, which the loader follows, and one with a name of 300 characters.
 #[link(name = "testdll", kind = "raw-dylib")]
 unsafe extern "system" {
     fn fwd_system() -> u32;
+    #[link_name = "long_nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"]
+    fn long_name(a: i32, b: i32) -> i32;
 }
 
 const ALTERED_PATH: u32 = 0x8;
@@ -57,7 +59,15 @@ fn outcome(module: Module) -> String {
 
 /// The function `name` called with the arguments, or the error.
 fn result(module: Module, name: &CStr, a: i32, b: i32) -> String {
-    let address = unsafe { GetProcAddress(module, name.as_ptr()) };
+    called(unsafe { GetProcAddress(module, name.as_ptr()) }, a, b)
+}
+
+/// The function with this number.
+fn by_number(module: Module, number: usize, a: i32) -> String {
+    called(unsafe { GetProcAddress(module, number as *const c_char) }, a, 0)
+}
+
+fn called(address: *mut c_void, a: i32, b: i32) -> String {
     if address.is_null() {
         return format!("error {}", unsafe { GetLastError() });
     }
@@ -103,6 +113,14 @@ pub fn run() {
         println!("after the call: {}", GetModuleHandleA(c"other.dll".as_ptr()).is_null());
 
         println!("forwarded import: {}", fwd_system() == GetCurrentThreadId());
+
+        println!("long name: {}", long_name(20, 22));
+
+        // a system module that is only loaded when needed, by name and by number (9 is htons)
+        let sockets = LoadLibraryA(c"wsock32.dll".as_ptr());
+        println!("system module: {}", outcome(sockets));
+        let named = result(sockets, c"htons", 0x1234, 0);
+        println!("its functions: {named} {}", named == by_number(sockets, 9, 0x1234));
 
         // testdll.dll imports from itself
         let testdll = GetModuleHandleA(c"testdll.dll".as_ptr());

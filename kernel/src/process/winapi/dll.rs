@@ -15,6 +15,8 @@ const OWN_DLLS: [&str; 2] = ["shlwapi", "derpbase"];
 const DEPTH: u32 = 8;
 /// Handles of the system's modules, which are not files: this plus 64 KiB for each.
 const SYSTEM_HANDLES: u64 = 0x7FFF_0000;
+/// Bytes of export names of one DLL, and of all before no more is loaded.
+const NAME_BYTES: usize = 16 << 20;
 const NOT_FOUND: u32 = 126;
 
 /// Does DerpOS provide the module's functions itself? Of the C runtimes it has the most used functions, for a program
@@ -42,6 +44,7 @@ impl Process {
     pub(super) fn exports(&mut self, image: u64) -> (Vec<(String, u64)>, core::ops::Range<u64>) {
         let mut list = Vec::new();
         let mut range = 0..0;
+        let mut bytes = 0;
         let _ = (|| -> Result<(), &'static str> {
             let pe = self.read_dword(image + 0x3C)? as u64;
             let directory = self.read_dword(image + pe + 24 + 112)? as u64;
@@ -70,7 +73,12 @@ impl Process {
                 let name = self.read_dword(image + names + i * 4)? as u64;
                 let ordinal = self.read_word16(image + ordinals + i * 2)? as u64;
                 let function = self.read_dword(image + functions + ordinal * 4)? as u64;
-                list.push((self.c_string(image + name)?, image + function));
+                let name = self.c_string(image + name)?;
+                bytes += name.len();
+                if bytes > NAME_BYTES {
+                    break; // a hostile table may point at one long name again and again
+                }
+                list.push((name, image + function));
             }
             Ok(())
         })();
@@ -181,9 +189,11 @@ impl Process {
         }
         // every DLL keeps its export list in kernel memory: a program that names hundreds of them must not use it all
         let exported: usize = self.winx.dlls.iter().map(|d| d.exports.len()).sum();
+        let names: usize = self.winx.dlls.iter().map(|d| d.names).sum();
         if depth > DEPTH
             || self.winx.dlls.len() >= 128
             || exported >= 1 << 19
+            || names >= NAME_BYTES
             || stem.starts_with("api-ms-")
             || SYSTEM_DLLS.contains(&stem.as_str())
             || (!by_path && self.winx.absent.contains(&stem))
@@ -219,7 +229,7 @@ impl Process {
         };
         self.winx.next_dll = next;
         let look = self.winx.search.look.clone();
-        let module = Dll { stem, path: path.clone(), base, size, exports: Vec::new(), directory: 0..0, look };
+        let module = Dll { stem, path: path.clone(), base, size, exports: Vec::new(), names: 0, directory: 0..0, look };
         let Ok((entry, _)) = self.map_image(&file, base, Some(module), depth + 1, fetch) else {
             // once is enough: a refused DLL is not mapped again for every function
             self.winx.dlls.retain(|d| d.base != base);

@@ -66,6 +66,7 @@ impl Process {
         let main = module.is_none();
         if let Some(mut module) = module {
             (module.exports, module.directory) = self.exports(image);
+            module.names = module.exports.iter().map(|(name, _)| name.len()).sum();
             self.winx.dlls.push(module);
         }
         // imports: every function gets a stub
@@ -102,14 +103,7 @@ impl Process {
                     // a well-known number of a system DLL is that function, any other keeps its DLL
                     ordinals::known(&stem, n).map_or_else(|| ordinals::stub_name(&stem, n), String::from)
                 } else {
-                    let mut text = Vec::new();
-                    for k in 0..256 {
-                        match self.read_byte(image + (value & 0x7FFF_FFFF) + 2 + k).map_err(|_| IMPORTS)? {
-                            0 => break,
-                            b => text.push(b),
-                        }
-                    }
-                    String::from_utf8_lossy(&text).into_owned()
+                    self.c_string(image + (value & 0x7FFF_FFFF) + 2).map_err(|_| IMPORTS)?
                 };
                 let found = self.resolve_import(&dll, &function, ordinal, depth, fetch);
                 let stub = match found {
@@ -178,10 +172,11 @@ impl Process {
         Ok((self.stub_for("$dll_init")?, size))
     }
 
-    /// A NUL terminated string of the program's memory.
+    /// A NUL terminated string of the program's memory, cut at the length `GetProcAddress` takes: the names of
+    /// imports and exports are cut at the same place, so that long ones (C++) still match.
     pub(super) fn c_string(&mut self, address: u64) -> Result<String, &'static str> {
         let mut text = Vec::new();
-        for k in 0..260 {
+        for k in 0..1024 {
             match self.read_byte(address + k)? {
                 0 => break,
                 b => text.push(b),

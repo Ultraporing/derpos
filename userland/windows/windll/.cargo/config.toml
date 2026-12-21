@@ -13,4 +13,6 @@ rustflags = [
     "-C", "link-arg=/EXPORT:fwd_missing=nodll.nothing",
     "-C", "link-arg=/EXPORT:fwd_number=peer.#5",
     "-C", "link-arg=/EXPORT:fwd_system=kernel32.GetCurrentThreadId",
+    # an alias of add with a name of 300 characters, as C++ makes them
+    "-C", "link-arg=/EXPORT:long_nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn=add",
 ]

@@ -82,6 +82,7 @@ pub(super) struct Dll {
     path: String,                     // the file, as the file server knows it
     size: u64,                        // of the image
     exports: Vec<(String, u64)>,      // sorted by name
+    names: usize,                     // bytes of their names
     directory: core::ops::Range<u64>, // the export directory: an export in it is a forwarder
     look: dllsearch::Look,            // how it was looked for: its forwarders load from the same places
 }

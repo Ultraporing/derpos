@@ -9,6 +9,9 @@ before the call: true
 delay-loaded: 101 102
 after the call: false
 forwarded import: true
+long name: 42
+system module: loaded
+its functions: 13330 true
 import in a circle: 42
 plug by name: error 126
 plug relative flags: error 87
