@@ -42,16 +42,39 @@ pub(super) fn is_batch(path: &str) -> bool {
     lower.ends_with(".bat") || lower.ends_with(".cmd")
 }
 
-/// A `.COM` file, or an `.EXE` of DOS (MZ without the PE header): runs in the DOS machine.
+/// What a file is, as far as the choice of machine goes.
+#[derive(PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// A `.COM` file, or an MZ `.EXE` of DOS (also DOS extender programs): runs in the DOS machine.
+    Dos,
+    /// An MZ file with an NE header: a 16-bit Windows program.
+    Windows16,
+    /// Anything else (PE programs, Linux programs, scripts).
+    Other,
+}
+
+/// Tells DOS programs, 16-bit Windows programs (NE) and the rest apart by name and headers.
+pub fn classify(path: &str, file: &[u8]) -> Kind {
+    if path.to_ascii_lowercase().ends_with(".com") {
+        return Kind::Dos;
+    }
+    if !file.starts_with(b"MZ") {
+        return Kind::Other;
+    }
+    let at = file.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    match at.and_then(|at| file.get(at..at.checked_add(4)?)) {
+        Some(b"PE\0\0") => Kind::Other,
+        Some([b'N', b'E', ..]) => Kind::Windows16,
+        _ => Kind::Dos,
+    }
+}
+
 fn is_dos_program(files: &mut Files, path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".com") {
         return true;
     }
-    let Ok(file) = files.read(path) else { return false };
-    let pe = file.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    let is_pe = pe.is_some_and(|at| file.get(at..at.saturating_add(4)) == Some(b"PE\0\0"));
-    file.starts_with(b"MZ") && !is_pe
+    files.read(path).is_ok_and(|file| classify(path, &file) == Kind::Dos)
 }
 
 fn pause() {
