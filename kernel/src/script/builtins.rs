@@ -1,4 +1,4 @@
-//! Shell commands that exist for scripts but work at the prompt too: `test`, `true`, `false`, `sleep`.
+//! Shell commands that exist for scripts but work at the prompt too: `test`, `[[ ]]`, `true`, `false`, `sleep`.
 
 use super::{fail, interrupt, set_status};
 use crate::files::Files;
@@ -32,6 +32,16 @@ fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
             })
         }
         _ => Err("usage: test [!] -z|-n <text> | -e|-f|-d <path> | <a> =|!= <b> | <a> -eq|-ne|-lt|-le|-gt|-ge <b>"),
+    }
+}
+
+/// `[[ ... ]]`: like `test`, and `A == pattern` / `A != pattern` match with `*`, `?` and `[...]`.
+fn evaluate_double(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
+    match words {
+        ["!", rest @ ..] => evaluate_double(rest, files).map(|v| !v),
+        [text, "==" | "=", pattern] => Ok(super::pattern::matches(pattern, text)),
+        [text, "!=", pattern] => Ok(!super::pattern::matches(pattern, text)),
+        _ => evaluate(words, files),
     }
 }
 
@@ -73,6 +83,23 @@ pub fn run(command: &str, args: &str, files: &mut Files) -> bool {
                 Ok(false) => set_status(1),
                 Err(message) => {
                     println!("test: {message}");
+                    set_status(2);
+                }
+            }
+        }
+        "[[" => {
+            let owned = crate::pipe::words(args);
+            let mut words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            if words.pop() != Some("]]") {
+                println!("[[: needs a ]] at the end");
+                set_status(2);
+                return true;
+            }
+            match evaluate_double(&words, files) {
+                Ok(true) => {}
+                Ok(false) => set_status(1),
+                Err(message) => {
+                    println!("[[: {message}");
                     set_status(2);
                 }
             }
