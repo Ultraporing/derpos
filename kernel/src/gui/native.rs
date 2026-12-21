@@ -72,11 +72,15 @@ pub struct Native {
     pub children: Vec<Child>,
     pub pressed: Option<usize>, // the button held down by the mouse
     pub focus: Option<usize>,   // the edit that gets the keys
+    pub hidden: bool,           // a memory device context (CreateCompatibleDC): never shown, no messages
+    pub bitmap: u64,            // the bitmap selected into a memory device context
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
 /// What one program may have open at once.
 const WINDOWS_PER_PROGRAM: usize = 64;
+/// Memory device contexts one program may have at once.
+const MEMORY_PER_PROGRAM: usize = 256;
 const PIXELS_PER_PROGRAM: usize = 24 * 1024 * 1024;
 /// Counts every change of a window, so that the desktop redraws.
 static VERSION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -93,8 +97,25 @@ pub fn owner(id: u32) -> Option<u32> {
 }
 
 pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, background: Option<u32>) -> u32 {
-    let (width, height) = (width.clamp(16, 4096), height.clamp(16, 4096));
-    let Some(pixels) = surface(owner, (width * height) as usize, background.unwrap_or(0xFFFFFF)) else { return 0 };
+    make(owner, title, (width.clamp(16, 4096), height.clamp(16, 4096)), wndproc, background, false)
+}
+
+/// A memory device context of a program: a surface like a window's that the desktop never shows.
+pub fn create_memory(owner: u32, width: i32, height: i32) -> u32 {
+    make(owner, String::new(), (width.clamp(1, 4096), height.clamp(1, 4096)), 0, None, true)
+}
+
+fn make(
+    owner: u32,
+    title: String,
+    (width, height): (i32, i32),
+    wndproc: u64,
+    background: Option<u32>,
+    hidden: bool,
+) -> u32 {
+    let Some(pixels) = surface(owner, (width * height) as usize, background.unwrap_or(0xFFFFFF), hidden) else {
+        return 0;
+    };
     let id = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let context =
         Context { text: 0, background: 0xFFFFFF, transparent: false, brush: Some(0xFFFFFF), pen: Some(0), at: (0, 0) };
@@ -106,7 +127,7 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         height,
         pixels,
         events: VecDeque::new(),
-        paint: true,
+        paint: !hidden,
         closed: false,
         wndproc,
         userdata: 0,
@@ -116,6 +137,8 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         children: Vec::new(),
         pressed: None,
         focus: None,
+        hidden,
+        bitmap: 0,
         raw_mouse: false,
         clip: false,
     };
@@ -128,13 +151,16 @@ pub fn version() -> u64 {
 }
 
 /// Room for the pixels of a new window of the program; `None` if it has had its share or memory is short.
-fn surface(owner: u32, size: usize, color: u32) -> Option<Vec<u32>> {
-    let (count, used) = TABLE
-        .lock()
-        .iter()
-        .filter(|w| w.owner == owner && !w.closed)
-        .fold((0, 0), |(count, used), w| (count + 1, used + w.pixels.len()));
-    if count >= WINDOWS_PER_PROGRAM || used + size > PIXELS_PER_PROGRAM || crate::mem::spare() / 4 < size {
+fn surface(owner: u32, size: usize, color: u32, hidden: bool) -> Option<Vec<u32>> {
+    let (count, memory, used) =
+        TABLE.lock().iter().filter(|w| w.owner == owner && !w.closed).fold((0, 0, 0), |(count, memory, used), w| {
+            (count + !w.hidden as usize, memory + w.hidden as usize, used + w.pixels.len())
+        });
+    if (!hidden && count >= WINDOWS_PER_PROGRAM)
+        || (hidden && memory >= MEMORY_PER_PROGRAM)
+        || used + size > PIXELS_PER_PROGRAM
+        || crate::mem::spare() / 4 < size
+    {
         return None;
     }
     let mut pixels = Vec::new();
@@ -307,7 +333,7 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
 pub fn list() -> Vec<(u32, String, i32, i32)> {
     let mut table = TABLE.lock();
     table.retain(|w| !w.closed);
-    table.iter().map(|w| (w.id, w.title.clone(), w.width, w.height)).collect()
+    table.iter().filter(|w| !w.hidden).map(|w| (w.id, w.title.clone(), w.width, w.height)).collect()
 }
 
 /// Copies the window's pixels (row by row, `copy` gets the row number and the pixels).
