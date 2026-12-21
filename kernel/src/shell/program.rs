@@ -101,25 +101,23 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         return;
     }
     // a DOS program (.COM, MZ without PE) runs in the DOS machine, a 16-bit Windows program (NE) is refused
-    {
-        match shellcmd::classify_program(files, path) {
-            shellcmd::Kind::Dos if words.last() == Some(&"&") => {
-                println!("run: a DOS program runs in the foreground");
-                script::fail();
-                return;
-            }
-            shellcmd::Kind::Dos => {
-                let quoted: Vec<String> = owned.iter().map(|w| alloc::format!("\"{w}\"")).collect();
-                shellcmd::run("dos", &quoted.join(" "), runtime, files);
-                return;
-            }
-            shellcmd::Kind::Windows16 => {
-                println!("error: a 16-bit Windows program (NE), which DerpOS cannot run");
-                script::fail();
-                return;
-            }
-            shellcmd::Kind::Other => {}
+    match shellcmd::classify_program(files, path) {
+        shellcmd::Kind::Dos if words.last() == Some(&"&") => {
+            println!("run: a DOS program runs in the foreground");
+            script::fail();
+            return;
         }
+        shellcmd::Kind::Dos => {
+            let quoted: Vec<String> = owned.iter().map(|w| alloc::format!("\"{w}\"")).collect();
+            shellcmd::run("dos", &quoted.join(" "), runtime, files);
+            return;
+        }
+        shellcmd::Kind::Windows16 => {
+            println!("error: a 16-bit Windows program (NE), which DerpOS cannot run");
+            script::fail();
+            return;
+        }
+        shellcmd::Kind::Other => {}
     }
     // a desktop terminal collects its output too, but its keys reach the program (its own slot)
     let foreground = !console::capturing() || console::in_terminal();

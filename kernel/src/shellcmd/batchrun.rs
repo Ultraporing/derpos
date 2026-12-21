@@ -53,30 +53,19 @@ pub enum Kind {
     Other,
 }
 
-/// Tells DOS programs, 16-bit Windows programs (NE) and the rest apart by name and headers.
-pub fn classify(path: &str, file: &[u8]) -> Kind {
-    if path.to_ascii_lowercase().ends_with(".com") {
-        return Kind::Dos;
-    }
-    if !file.starts_with(b"MZ") {
-        return Kind::Other;
-    }
-    let at = file.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    match at.and_then(|at| file.get(at..at.checked_add(4)?)) {
-        Some(b"PE\0\0") => Kind::Other,
-        Some([b'N', b'E', ..]) => Kind::Windows16,
-        _ => Kind::Dos,
-    }
-}
-
-/// Like `classify`, but reads only the headers of the file (a game executable is not read whole to look at them).
+/// Tells DOS programs, 16-bit Windows programs (NE) and the rest apart by name and headers. Only the headers are
+/// read (a game executable is not read whole to look at them).
 pub fn classify_file(files: &mut Files, path: &str) -> Kind {
     if path.to_ascii_lowercase().ends_with(".com") {
         return Kind::Dos;
     }
     let mut head = [0u8; 0x40];
-    if !matches!(files.read_at(path, 0, &mut head), Ok(n) if n == head.len()) || !head.starts_with(b"MZ") {
+    let read = files.read_at(path, 0, &mut head).unwrap_or(0);
+    if read < 2 || !head.starts_with(b"MZ") {
         return Kind::Other;
+    }
+    if read < head.len() {
+        return Kind::Dos; // an MZ file without room for the PE offset
     }
     let at = u64::from(u32::from_le_bytes([head[0x3c], head[0x3d], head[0x3e], head[0x3f]]));
     let mut signature = [0u8; 4];

@@ -138,6 +138,9 @@ pub fn dispatch_exception(record: *mut Record, original: *mut Context) -> bool {
 /// The second pass: unwinds from `context` to the frame `target_frame` (0: all frames), calling each handler for
 /// the unwind, then continues at `target_ip` there with `value` in rax. Does not return.
 pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64, context: *mut Context) -> ! {
+    // without a target address (the old RtlUnwind pattern) the call returns to its caller after the handlers ran
+    // SAFETY: `context` is the caller's context record; a bitwise copy of plain data
+    let original = unsafe { core::ptr::read(context) };
     let mut local = Record::new(STATUS_UNWIND, 0, unsafe { (*context).rip() });
     let record = if record.is_null() { &mut local as *mut Record } else { record };
     let extra = if target_frame == 0 { EXCEPTION_EXIT_UNWIND } else { 0 };
@@ -169,8 +172,13 @@ pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64
         unsafe { *context = found.next };
     }
     unsafe {
+        if target_ip == 0 {
+            core::ptr::write(context, original);
+        }
         (*context).set_register(0, value);
-        (*context).set_rip(target_ip);
+        if target_ip != 0 {
+            (*context).set_rip(target_ip);
+        }
         super::context::RtlRestoreContext(context, record.cast());
     }
     // RtlRestoreContext does not return
