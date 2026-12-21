@@ -31,18 +31,27 @@ impl Process {
 
     /// `SetWaitableTimer`: `due` in units of 100 ns, negative from now on, else a point in time (`FILETIME`).
     fn set_timer(&mut self, handle: u64, due: i64, period_ms: u64) {
-        let units_per_tick = 10_000_000 / cpu::TIMER_HZ;
-        let wait = match u64::try_from(due) {
-            Err(_) => due.unsigned_abs(),
-            Ok(at) => at.saturating_sub(crate::clock::unix_time() * 10_000_000 + FILETIME_UNIX),
-        };
-        let period = (period_ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000);
-        let at = cpu::ticks().saturating_add(wait.div_ceil(units_per_tick)).max(1);
+        let at = due_ticks(due);
         self.word(handle, STATE).store(0, Ordering::Release);
-        self.word(handle, COUNT).store(period as u32, Ordering::Relaxed);
+        self.word(handle, COUNT).store(period_ticks(period_ms) as u32, Ordering::Relaxed);
         due_word(handle).store(at, Ordering::Release);
         self.futex_wake(handle, u64::MAX);
     }
+}
+
+/// The tick at which a time given as in `SetWaitableTimer` comes (never 0, which means "not set").
+pub(super) fn due_ticks(due: i64) -> u64 {
+    let units_per_tick = 10_000_000 / cpu::TIMER_HZ;
+    let wait = match u64::try_from(due) {
+        Err(_) => due.unsigned_abs(),
+        Ok(at) => at.saturating_sub(crate::clock::unix_time() * 10_000_000 + FILETIME_UNIX),
+    };
+    cpu::ticks().saturating_add(wait.div_ceil(units_per_tick)).max(1)
+}
+
+/// A period in milliseconds as ticks (rounded up).
+pub(super) fn period_ticks(period_ms: u64) -> u64 {
+    (period_ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000)
 }
 
 /// Callers have checked that `handle` is a timer.

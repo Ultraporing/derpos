@@ -55,7 +55,7 @@ impl Process {
 
     pub(super) fn windows_path(&mut self, address: u64) -> Option<String> {
         let path = self.path(address)?;
-        Some(self.dos_path(&path, true))
+        Some(self.user_path(&path, true))
     }
 
     pub(super) fn store_dword(&mut self, address: u64, value: u32) {

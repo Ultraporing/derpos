@@ -2,7 +2,8 @@
 
 use super::*;
 use sync::{
-    ABANDONED, COUNT, CURRENT_THREAD, EXIT_CODE, FUNCTION, MUTEX, PRIORITY, REFERENCES, STATE, STILL_ACTIVE, THREAD,
+    ABANDONED, COUNT, CURRENT_THREAD, EXIT_CODE, FUNCTION, MUTEX, PRIORITY, PROCESS, REFERENCES, STATE, STILL_ACTIVE,
+    THREAD,
 };
 
 impl Process {
@@ -149,6 +150,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Enter(function, rsp, [a[0], 0, 0, 0])
         }
         "ResumeThread" | "SuspendThread" => {
+            if p.object_kind(a[0]) == Some(PROCESS) {
+                return Done::Return(p.child_thread_count(a[0], name == "ResumeThread"));
+            }
             let Some(handle) = p.thread_handle(a[0]) else {
                 p.win_error = 6;
                 return Done::Return(0xFFFF_FFFF);

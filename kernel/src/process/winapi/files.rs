@@ -19,7 +19,7 @@ impl Process {
             5 => 0x200,
             _ => 0,
         };
-        let path = self.dos_path(&path, true);
+        let path = self.user_path(&path, true);
         let new = disposition == 4 && self.lookup(&path).is_err();
         let result = self.open_named(path, flags);
         // a file that was created or emptied is so on the volume at once, as other calls expect
@@ -268,21 +268,44 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }
             ok(true, p)
         }
-        "GetCurrentDirectoryW" => Done::Return(p.put_wide(a[1], a[0], "C:\\")),
+        "GetCurrentDirectoryW" => {
+            let folder = p.current_folder();
+            Done::Return(p.put_wide(a[1], a[0], &folder))
+        }
         "GetCurrentDirectoryA" => {
-            if a[0] >= 4 && p.accessible(a[1], 4, true) {
-                unsafe { core::ptr::copy_nonoverlapping(b"C:\\\0".as_ptr(), a[1] as *mut u8, 4) }
-                Done::Return(3)
+            let mut folder = p.current_folder().into_bytes();
+            let needed = folder.len() as u64 + 1;
+            folder.push(0);
+            if a[0] >= needed && p.accessible(a[1], needed, true) {
+                unsafe { core::ptr::copy_nonoverlapping(folder.as_ptr(), a[1] as *mut u8, needed as usize) }
+                Done::Return(needed - 1)
             } else {
-                Done::Return(4)
+                Done::Return(needed)
             }
         }
-        // GetFullPathNameW(name, size, buffer, &file part): the name as it is
+        // GetFullPathNameW(name, size, buffer, &file part): the name from the current folder
         "GetFullPathNameW" => {
-            let Some(path) = p.wide(a[0], 1024) else { return none };
+            let Some(name) = p.wide(a[0], 32768).filter(|n| !n.is_empty()) else { return none };
+            let (path, file) = p.full_path(&name);
             let n = p.put_wide(a[2], a[1], &path);
-            p.store_qword(a[3], 0);
+            if n < a[1] {
+                let part = file.map_or(0, |i| a[2] + path[..i].encode_utf16().count() as u64 * 2);
+                p.store_qword(a[3], part);
+            }
             Done::Return(n)
+        }
+        "GetFullPathNameA" => {
+            let Some(name) = p.path(a[0]).filter(|n| !n.is_empty()) else { return none };
+            let (path, file) = p.full_path(&name);
+            let needed = path.len() as u64 + 1;
+            if a[1] < needed || !p.accessible(a[2], needed, true) {
+                return Done::Return(needed);
+            }
+            let mut bytes = path.clone().into_bytes();
+            bytes.push(0);
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), a[2] as *mut u8, bytes.len()) }
+            p.store_qword(a[3], file.map_or(0, |i| a[2] + i as u64));
+            Done::Return(needed - 1)
         }
         _ => Done::Next,
     }

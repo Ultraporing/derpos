@@ -134,7 +134,7 @@ impl Process {
             }
         }
         if !main {
-            return Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size));
+            return Ok((image.checked_add(entry).filter(|&e| e < WIN_MAPPINGS).ok_or(BAD)?, size));
         }
         // the thread environment block (GS points to it), the process block and thread local storage
         for page in 0..4 {
@@ -152,8 +152,9 @@ impl Process {
         self.write_qword(WIN_AREA + 0x1000 + 0x20, WIN_AREA + 0x1800)?;
         self.tls_thread(TLS_ARRAY)?;
         self.windows = true;
+        self.next_mapping = self.next_mapping.max(WIN_MAPPINGS);
         self.gs_base = WIN_AREA;
-        let entry = image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
+        let entry = image.checked_add(entry).filter(|&e| e < WIN_MAPPINGS).ok_or(BAD)?;
         // DLLs that came with the program run their DllMain first: a stub calls them, then jumps to the real entry
         let init = core::mem::take(&mut self.winx.init);
         if init.is_empty() {
@@ -266,6 +267,7 @@ impl Process {
                 "$thread_return" => "ExitThread",
                 "$chain_next" => "ChainNext",
                 "$thread_gate" => "ThreadGate",
+                "$process_gate" => "ProcessGate",
                 other => other,
             };
             let id = match API.iter().position(|k| *k == named && !k.is_empty()) {

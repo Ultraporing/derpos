@@ -101,13 +101,8 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             p.store_dword(a[1].wrapping_add(4), u32::from(b'?'));
             Done::Return(1)
         }
-        // an empty environment: two NULs
-        "GetEnvironmentStringsW" => {
-            let block = p.heap_alloc(4);
-            p.store_dword(block, 0);
-            Done::Return(block)
-        }
-        "FreeEnvironmentStringsW" | "SetEnvironmentVariableW" | "SetStdHandle" | "HeapValidate" => Done::Return(1),
+        "GetEnvironmentStringsW" => Done::Return(p.environment_strings()),
+        "FreeEnvironmentStringsW" | "SetStdHandle" | "HeapValidate" => Done::Return(1),
         "GetVersionExA" | "GetVersionExW" => Done::Return(p.windows_version(a[0], name.ends_with('W')) as u64),
         "GetVersion" => Done::Return(u64::from(BUILD) << 16 | u64::from(MAJOR)),
         "SetErrorMode" | "OutputDebugStringW" | "HeapCompact" | "InterlockedFlushSList" => Done::Return(0),

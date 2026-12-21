@@ -64,7 +64,7 @@ impl Process {
 
     /// CreateThread: a stack, a thread environment block with its own thread local storage, and the thread.
     /// The handle is a thread object (`sync.rs`); CREATE_SUSPENDED threads go through `ThreadGate` first.
-    fn create_thread(&mut self, [stack_size, function, parameter, flags]: [u64; 4], id_address: u64) -> u64 {
+    pub(super) fn create_thread(&mut self, [stack_size, function, parameter, flags]: [u64; 4], id_address: u64) -> u64 {
         let fail = |p: &mut Process, code| {
             p.win_error = code;
             0

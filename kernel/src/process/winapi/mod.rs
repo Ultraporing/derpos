@@ -10,7 +10,7 @@
 use super::*;
 
 /// Where the import stubs lie, from the program's image base.
-pub(super) const STUBS: u64 = 0x900_0000;
+pub(super) const STUBS: u64 = 0x1500_0000;
 /// Stubs that are machine code (memcpy, _initterm, ...) lie after the 16 byte system call stubs.
 const NATIVE: u64 = STUBS + SLOTS * 16;
 /// Different imported functions a program and its DLLs may have; only a bound against hostile files.
@@ -52,7 +52,12 @@ pub(super) struct State {
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
     memory: memapi::Regions,
     mappings: mapping::Mappings,
-    pub(super) inherit: u64, // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
+    pool: pool::Pool,                   // the thread pool: work, timers, waits and the workers
+    entry: u64,                         // where the first thread of a child started suspended goes on (processes.rs)
+    env: Option<Vec<(String, String)>>, // the environment variables, from the installation until the program changes them
+    env_block: u64,                     // the block GetEnvironmentStrings gave, 0 after the variables changed
+    cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
+    pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -72,6 +77,7 @@ mod cmdline;
 mod coninput;
 mod crtsup;
 mod dll;
+mod environ;
 mod fileops;
 mod files;
 mod find;
@@ -86,6 +92,8 @@ pub(super) mod paths;
 mod pe;
 mod pecheck;
 mod pipes;
+mod pool;
+mod poolapi;
 mod processes;
 mod registry;
 mod runtime;
@@ -232,7 +240,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 22] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 23] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -241,6 +249,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 22] = [
     threadobj::call,
     memapi::call,
     mapping::call,
+    poolapi::call,
     formatmsg::call,
     timeapi::call,
     locale::call,

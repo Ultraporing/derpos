@@ -17,6 +17,7 @@ const STARTED: usize = 4096;
 const LINE: usize = 1000;
 const CURRENT_PROCESS: u64 = u64::MAX;
 const CREATE_SUSPENDED: u64 = 4;
+const CREATE_UNICODE_ENVIRONMENT: u64 = 0x400;
 const USE_STD_HANDLES: u32 = 0x100;
 
 impl Child {
@@ -75,13 +76,20 @@ impl Process {
         if search && !name.rsplit(['/', '\\']).next().unwrap_or("").contains('.') {
             name.push_str(".exe");
         }
-        let bare = search && !name.contains(['/', '\\', ':']) && !self.winx.folder.is_empty();
+        // beside this program first (an empty folder is the shell's: where the program was started from), then the
+        // current folder the program has set, as Windows searches
+        let bare = search && !name.contains(['/', '\\', ':']);
         let beside = bare.then(|| format!("{}{name}", self.winx.folder));
-        for candidate in beside.into_iter().chain([name]) {
-            let path = self.dos_path(&candidate, true);
+        let mut tried = Vec::new();
+        for (candidate, own) in beside.into_iter().map(|b| (b, true)).chain([(name, false)]) {
+            let path = if own { self.dos_path(&candidate, true) } else { self.user_path(&candidate, true) };
+            if tried.contains(&path) {
+                continue;
+            }
             if let Ok(file) = self.ask(Request::Load(path.clone())) {
                 return Some((path, file));
             }
+            tried.push(path);
         }
         None
     }
@@ -121,10 +129,8 @@ impl Process {
 
     /// `CreateProcess`: the program is loaded into a new process and started. The error is a Windows error code.
     fn create_process(&mut self, rsp: u64, wide: bool, a: [u64; 4]) -> Result<(), u32> {
-        let [inherit, flags, startup, info] = [0, 1, 4, 5].map(|n| self.stack_argument(rsp, n));
-        if flags & CREATE_SUSPENDED != 0 {
-            return Err(50); // not supported: saying it was started suspended would be worse
-        }
+        let [inherit, flags, environment, folder, startup, info] =
+            [0, 1, 2, 3, 4, 5].map(|n| self.stack_argument(rsp, n));
         let mut text = |address: u64| match address {
             0 => Ok(None),
             _ => self.text_of(address, -1, wide).map(Some).ok_or(87u32),
@@ -141,6 +147,18 @@ impl Process {
         if !self.room_for_child() {
             return Err(8);
         }
+        // the child's environment and current folder are checked before anything is started
+        let environment = match environment {
+            0 => None,
+            block => Some(self.parse_environment(block, flags & CREATE_UNICODE_ENVIRONMENT != 0)?),
+        };
+        let folder = match folder {
+            0 => None,
+            address => {
+                let name = self.text_of(address, -1, wide).ok_or(87u32)?;
+                Some(self.check_folder(&name).map_err(|_| 267u32)?)
+            }
+        };
         let (path, file) = match &application {
             Some(path) => self.program_file(path, false),
             None if line.trim_start().starts_with('"') => self.program_file(&arguments[0], true),
@@ -155,11 +173,22 @@ impl Process {
         child.shared = self.shared.clone();
         child.set_program_folder(&path);
         child.winx.install = self.winx.install.clone();
-        let entry = child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).map_err(|_| 193u32)?;
+        let mut entry = child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).map_err(|_| 193u32)?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let stack = child.windows_stack(&arguments, &line).map_err(|_| 8u32)?;
         if !self.pass_handles(&mut child, inherit & 0xFFFF_FFFF != 0, startup) {
             return Err(5);
+        }
+        self.start_environment(&mut child, environment);
+        if folder.is_some() {
+            child.winx.cwd = folder;
+        }
+        let suspended = flags & CREATE_SUSPENDED != 0;
+        if suspended {
+            // the first thread starts in the gate and goes on to the program's entry when it was resumed
+            child.winx.entry = entry;
+            entry = child.stub_for("$process_gate").map_err(|_| 8u32)?;
+            child.own.suspended.store(1, Ordering::Release);
         }
         let id = child.id;
         let process = self.new_object(PROCESS, 1, id);
@@ -183,6 +212,28 @@ impl Process {
         Ok(())
     }
 
+    /// `ResumeThread` and `SuspendThread` of the first thread of a child, by the thread handle `CreateProcess`
+    /// gave: the count it had, or `u32::MAX` and an error. Only a child that is still suspended can be suspended again.
+    pub(super) fn child_thread_count(&mut self, handle: u64, resume: bool) -> u64 {
+        let own = self.process_handle(handle).and_then(|id| self.own_of(id));
+        let Some(own) = own else {
+            self.win_error = 6;
+            return u64::from(u32::MAX);
+        };
+        let before = own.suspended.load(Ordering::Acquire);
+        if resume {
+            if before > 0 {
+                own.suspended.store(before - 1, Ordering::Release);
+            }
+        } else if before > 0 && before < 127 {
+            own.suspended.store(before + 1, Ordering::Release);
+        } else {
+            self.win_error = 5; // a running thread cannot be stopped
+            return u64::from(u32::MAX);
+        }
+        u64::from(before)
+    }
+
     /// `TerminateProcess` of another process: its threads end at their next step.
     fn terminate(&mut self, id: u32, code: u32) -> bool {
         match self.own_of(id) {
@@ -202,6 +253,16 @@ impl Process {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let boolean = |ok: bool| Done::Return(ok as u64);
     match name {
+        // the first thread of a child started suspended: waits for `ResumeThread` of its parent, or for the end
+        "ProcessGate" => {
+            while p.own.suspended.load(Ordering::Acquire) > 0 {
+                if p.interrupted() {
+                    return Done::ThreadExit(0);
+                }
+                task::sleep(1);
+            }
+            Done::Enter(p.winx.entry, rsp, [0; 4])
+        }
         // CreateProcess(application, command line, process attributes, thread attributes, inherit, flags,
         // environment, folder, startup information, &process information)
         "CreateProcessA" | "CreateProcessW" => match p.create_process(rsp, name.ends_with('W'), a) {

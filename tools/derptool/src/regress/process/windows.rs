@@ -47,6 +47,15 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe dllordinal",
         "run winstd.exe mapping",
+        "run zbig.exe dll",
+        "run zbig.exe threads 4",
+        "run zbigger.exe",
+        "run winstd.exe pool",
+        "run winstd.exe poolforged",
+        "echo alive",
+        "run winstd.exe procenv winstd.exe",
+        "run winstd.exe suspended winstd.exe",
+        "run winstd.exe poolalone",
     ]
 }
 
@@ -112,6 +121,26 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/mapping.txt"),
             "Windows program: file mappings and FormatMessage behave as on Windows",
         ),
+        (
+            45,
+            include_str!("../windows/pool.txt"),
+            "Windows program: the thread pool and SignalObjectAndWait behave as on Windows",
+        ),
+        (
+            48,
+            include_str!("../windows/procenv.txt"),
+            "Windows program: a child gets its parent's environment and folder, or its own, as on Windows",
+        ),
+        (
+            49,
+            include_str!("../windows/suspended.txt"),
+            "Windows program: a child started suspended waits for ResumeThread, as on Windows",
+        ),
+        (
+            50,
+            include_str!("../windows/poolalone.txt"),
+            "Windows program: a pool timer and wait run without any work item, as on Windows",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -134,8 +163,22 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         owin[38].contains("badptr: done") && owin[39].contains("alive"),
     );
     r.check(
+        "Windows program: forged thread pool handles and callbacks do no harm",
+        owin[46].contains("callback nowhere: true")
+            && owin[46].contains("pool forged done, work ran 1")
+            && owin[47].contains("alive"),
+    );
+    r.check(
         "Windows program: imports by ordinal come from the DLL's export table",
         owin[40].contains("dllordinal: add 42 counter 101"),
+    );
+    r.check(
+        "Windows program: an image of 96 MiB more runs, with its DLL and threads (#84)",
+        owin[42].contains("dll: add 42, counter 101 102") && owin[43].contains("threads 4: shared"),
+    );
+    r.check(
+        "Windows program: an image over 256 MiB is refused with its reason (#84)",
+        owin[44].contains("bigger than 256 MiB"),
     );
     r.check(
         "Windows program: DLLs are found beside the program first",
