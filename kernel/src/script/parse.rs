@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 pub const MAX_LINES: usize = 10_000;
 pub const MAX_LINE: usize = 1000;
 pub const MAX_DEPTH: usize = 16;
+const MAX_CLAUSES: usize = 256;
 
 pub struct Command {
     pub line: usize,
@@ -20,10 +21,16 @@ pub struct Command {
 
 pub enum Node {
     Command(Command),
+    /// `if` and its `elif`s: the first condition that succeeds runs its body, else the `else` part.
     If {
-        condition: Command,
-        then: Vec<Node>,
+        branches: Vec<(Command, Vec<Node>)>,
         otherwise: Vec<Node>,
+    },
+    /// `case WORD in` ... `PATTERN|PATTERN)` body `;;` ... `end`: the first clause with a matching pattern runs.
+    Case {
+        line: usize,
+        word: String,
+        clauses: Vec<Clause>,
     },
     /// `repeat N [VARIABLE]`: the body N times; the variable gets 1, 2, ...
     Repeat {
@@ -50,13 +57,25 @@ pub enum Node {
     },
 }
 
+pub struct Clause {
+    /// The patterns as written, separated by `|` (variables are expanded when the clause is tried).
+    pub patterns: String,
+    pub body: Vec<Node>,
+}
+
 /// Words a function may not be named (they mean something to the script or the shell's flow).
-const RESERVED: [&str; 13] =
-    ["if", "else", "end", "repeat", "function", "return", "exit", "trace", "then", "while", "for", "break", "continue"];
+const RESERVED: [&str; 17] = [
+    "if", "else", "elif", "end", "repeat", "function", "return", "exit", "trace", "then", "while", "for", "break",
+    "continue", "case", "local", "do",
+];
 
 enum Stop {
     End(usize),
     Else(usize),
+    /// `elif` or `else if`, with its condition.
+    Elif(Command),
+    /// `;;`: the end of a `case` clause.
+    Semi(usize),
     Eof,
 }
 
@@ -89,6 +108,15 @@ fn command(line: usize, quiet: bool, ignore: bool, text: &str) -> Command {
     Command { line, text: String::from(text), quiet, ignore }
 }
 
+/// The condition of an `if` or `elif` line (`then` at the end is allowed).
+fn condition(number: usize, quiet: bool, ignore: bool, rest: &str, what: &str) -> Result<Command, String> {
+    let text = rest.strip_suffix(" then").unwrap_or(rest).trim();
+    if text.is_empty() || text == "then" {
+        return Err(format!("line {number}: {what} needs a command"));
+    }
+    Ok(command(number, quiet, ignore, text))
+}
+
 impl Parser<'_> {
     /// The body of a loop up to its `end`.
     fn loop_body(&mut self, depth: usize, number: usize, what: &str) -> Result<Vec<Node>, String> {
@@ -99,6 +127,40 @@ impl Parser<'_> {
             (body, Stop::End(_)) => Ok(body),
             _ => Err(format!("line {number}: {what} without end")),
         }
+    }
+
+    /// `case WORD in`, its clauses and the `end`.
+    fn case(&mut self, depth: usize, number: usize, rest: &str) -> Result<Node, String> {
+        let word = rest.strip_suffix(" in").map(str::trim).filter(|w| !w.is_empty());
+        let Some(word) = word else {
+            return Err(format!("line {number}: usage: case WORD in"));
+        };
+        let mut clauses = Vec::new();
+        loop {
+            let Some(&(at, text)) = self.lines.get(self.at) else {
+                return Err(format!("line {number}: case without end"));
+            };
+            self.at += 1;
+            if text == "end" {
+                break;
+            }
+            let patterns = text.strip_suffix(')').map(|p| p.trim().trim_start_matches('(').trim());
+            let Some(patterns) = patterns.filter(|p| !p.is_empty() && p.split('|').all(|x| !x.trim().is_empty()))
+            else {
+                return Err(format!("line {at}: a case clause is PATTERN) or PATTERN|PATTERN)"));
+            };
+            if clauses.len() >= MAX_CLAUSES {
+                return Err(format!("line {at}: more than {MAX_CLAUSES} clauses in a case"));
+            }
+            let (body, stop) = self.block(depth + 1)?;
+            clauses.push(Clause { patterns: String::from(patterns), body });
+            match stop {
+                Stop::Semi(_) => {}
+                Stop::End(_) => break,
+                _ => return Err(format!("line {number}: case without end")),
+            }
+        }
+        Ok(Node::Case { line: number, word: String::from(word), clauses })
     }
 
     fn block(&mut self, depth: usize) -> Result<(Vec<Node>, Stop), String> {
@@ -113,24 +175,35 @@ impl Parser<'_> {
             match word {
                 "end" if rest.is_empty() => return Ok((nodes, Stop::End(number))),
                 "else" if rest.is_empty() => return Ok((nodes, Stop::Else(number))),
-                "if" => {
-                    let condition = rest.strip_suffix(" then").unwrap_or(rest).trim();
-                    if condition.is_empty() || condition == "then" {
-                        return Err(format!("line {number}: if needs a command"));
-                    }
-                    let condition = command(number, quiet, ignore, condition);
-                    let (then, stop) = self.block(depth + 1)?;
-                    let otherwise = match stop {
-                        Stop::End(_) => Vec::new(),
-                        Stop::Else(_) => match self.block(depth + 1)? {
-                            (nodes, Stop::End(_)) => nodes,
-                            (_, Stop::Else(line)) => return Err(format!("line {line}: a second else")),
-                            (_, Stop::Eof) => return Err(format!("line {number}: if without end")),
-                        },
-                        Stop::Eof => return Err(format!("line {number}: if without end")),
-                    };
-                    nodes.push(Node::If { condition, then, otherwise });
+                "elif" => return Ok((nodes, Stop::Elif(condition(number, quiet, ignore, rest, "elif")?))),
+                "else" if rest.starts_with("if ") => {
+                    return Ok((nodes, Stop::Elif(condition(number, quiet, ignore, &rest[3..], "else if")?)));
                 }
+                ";;" if rest.is_empty() => return Ok((nodes, Stop::Semi(number))),
+                "if" => {
+                    let mut next = condition(number, quiet, ignore, rest, "if")?;
+                    let (mut branches, mut otherwise) = (Vec::new(), Vec::new());
+                    loop {
+                        let (body, stop) = self.block(depth + 1)?;
+                        branches.push((next, body));
+                        match stop {
+                            Stop::End(_) => break,
+                            Stop::Elif(condition) => next = condition,
+                            Stop::Else(_) => match self.block(depth + 1)? {
+                                (nodes, Stop::End(_)) => {
+                                    otherwise = nodes;
+                                    break;
+                                }
+                                (_, Stop::Else(line)) => return Err(format!("line {line}: a second else")),
+                                (_, Stop::Elif(c)) => return Err(format!("line {}: elif after else", c.line)),
+                                _ => return Err(format!("line {number}: if without end")),
+                            },
+                            _ => return Err(format!("line {number}: if without end")),
+                        }
+                    }
+                    nodes.push(Node::If { branches, otherwise });
+                }
+                "case" => nodes.push(self.case(depth, number, rest)?),
                 "repeat" => {
                     if rest.is_empty() {
                         return Err(format!("line {number}: repeat needs a number"));
@@ -223,5 +296,7 @@ pub fn parse(text: &str) -> Result<Vec<Node>, String> {
         (nodes, Stop::Eof) => Ok(nodes),
         (_, Stop::End(line)) => Err(format!("line {line}: end without if, loop or function")),
         (_, Stop::Else(line)) => Err(format!("line {line}: else without if")),
+        (_, Stop::Elif(c)) => Err(format!("line {}: elif without if", c.line)),
+        (_, Stop::Semi(line)) => Err(format!("line {line}: ;; outside of a case")),
     }
 }

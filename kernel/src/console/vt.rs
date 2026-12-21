@@ -36,6 +36,7 @@ pub(super) struct Vt {
     bg: u32,
     capture: Option<Vec<char>>,
     redirect: Option<String>,
+    redirect_outer: Vec<String>,
     tag: u8,
     last_tag: u8,
     text: Vec<Vec<char>>,
@@ -64,6 +65,7 @@ impl Console {
         swap(&mut self.bg, &mut vt.bg);
         swap(&mut self.capture, &mut vt.capture);
         swap(&mut self.redirect, &mut vt.redirect);
+        swap(&mut self.redirect_outer, &mut vt.redirect_outer);
         swap(&mut self.tag, &mut vt.tag);
         swap(&mut self.last_tag, &mut vt.last_tag);
         swap(&mut self.text, &mut vt.text);
@@ -87,6 +89,7 @@ impl Console {
             bg: BLACK,
             capture: None,
             redirect: None,
+            redirect_outer: Vec::new(),
             tag: NO_TERMINAL,
             last_tag: NO_TERMINAL,
             text: Vec::new(),

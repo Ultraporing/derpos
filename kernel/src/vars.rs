@@ -1,4 +1,7 @@
-//! Shell variables: `set NAME=value`, `$NAME` expansion, `$?` and `$#`.
+//! Shell variables: `set NAME=value`, `$NAME` and `${NAME...}` expansion, `$?`, `$#` and `$(( ))`.
+
+mod assign;
+mod param;
 
 use crate::console::SLOTS;
 use crate::{println, script};
@@ -45,7 +48,7 @@ pub fn variable_set(name: &str, value: &str) {
 }
 
 /// At most `max` bytes of the text, cut at a character boundary.
-fn cut(text: &str, max: usize) -> &str {
+pub fn cut(text: &str, max: usize) -> &str {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -88,14 +91,38 @@ fn arithmetic_end(chars: &[char], from: usize) -> Option<usize> {
     None
 }
 
+/// Runs the command in `$( )` and gives its output; the text is what stands between the parentheses.
+pub type Substitute<'a> = &'a mut dyn FnMut(&str) -> Result<String, String>;
+
 /// `expand`, with an error for a bad `$(( ... ))` (the line must then not run).
 pub fn expand_checked(line: &str) -> Result<String, String> {
-    expand_at(line, 0)
+    expand_at(line, 0, &mut None)
 }
 
-fn expand_at(line: &str, depth: usize) -> Result<String, String> {
+/// `expand_checked` that also runs `$(command)` through `substitute` (outside 'single quotes').
+pub fn expand_with(line: &str, substitute: Substitute) -> Result<String, String> {
+    expand_at(line, 0, &mut Some(substitute))
+}
+
+/// The end of a `$(` or `${` whose text starts at `from`: the index of the matching closer.
+fn closer(chars: &[char], from: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, &c) in chars.iter().enumerate().skip(from) {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            if depth == 0 {
+                return Some(i);
+            }
+            depth -= 1;
+        }
+    }
+    None
+}
+
+fn expand_at(line: &str, depth: usize, sub: &mut Option<Substitute>) -> Result<String, String> {
     if depth > 8 {
-        return Err(String::from("arithmetic: nested too deeply"));
+        return Err(String::from("expansion nested too deeply"));
     }
     let mut out = String::new();
     let chars: Vec<char> = line.chars().collect();
@@ -112,35 +139,58 @@ fn expand_at(line: &str, depth: usize) -> Result<String, String> {
         if chars.get(i + 1) == Some(&'(') && chars.get(i + 2) == Some(&'(') {
             let end = arithmetic_end(&chars, i + 3).ok_or_else(|| String::from("arithmetic: missing ))"))?;
             let text: String = chars[i + 3..end].iter().collect();
-            // `$NAME` inside is replaced first, names without `$` are looked up by the evaluator
-            let text = expand_at(&text, depth + 1)?;
-            let value = crate::arith::eval(&text, &variable_get).map_err(|e| alloc::format!("arithmetic: {e}"))?;
+            let mut eval = |expr: &str| {
+                // `$NAME` inside is replaced first, names without `$` are looked up by the evaluator
+                let expr = expand_at(expr, depth + 1, &mut None)?;
+                crate::arith::eval(&expr, &variable_get).map_err(|e| alloc::format!("arithmetic: {e}"))
+            };
+            let value = match assign::run(&text, &mut eval)? {
+                Some(value) => value,
+                None => eval(&text)?,
+            };
             out.push_str(&alloc::format!("{value}"));
             i = end + 2;
             continue;
         }
+        if chars.get(i + 1) == Some(&'(') {
+            let Some(run) = sub.as_mut() else {
+                out.push('$');
+                i += 1;
+                continue;
+            };
+            let end = closer(&chars, i + 2, '(', ')').ok_or_else(|| String::from("command substitution: missing )"))?;
+            let text: String = chars[i + 2..end].iter().collect();
+            out.push_str(&run(&text)?);
+            i = end + 1;
+            continue;
+        }
         let braced = chars.get(i + 1) == Some(&'{');
         let start = i + 1 + braced as usize;
-        let mut end = start;
-        if matches!(chars.get(start), Some('?' | '#')) {
-            end += 1;
-        } else {
-            while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_') {
-                end += 1;
+        if braced {
+            let end = closer(&chars, start, '{', '}');
+            let inner: String = end.map_or_else(String::new, |e| chars[start..e].iter().collect());
+            match end {
+                Some(end) if !inner.is_empty() => {
+                    let mut word = |text: &str| expand_at(text, depth + 1, &mut None);
+                    out.push_str(&param::value(&inner, &mut word)?);
+                    i = end + 1;
+                }
+                _ => {
+                    out.push('$');
+                    i += 1;
+                }
             }
+            continue;
         }
+        let end = start + param::name_len(&chars[start..]);
         let name: String = chars[start..end].iter().collect();
-        if name.is_empty() || (braced && chars.get(end) != Some(&'}')) {
+        if name.is_empty() {
             out.push('$');
             i += 1;
             continue;
         }
-        if name == "?" {
-            out.push_str(&alloc::format!("{}", script::status()));
-        } else if let Some(value) = variable_get(&name) {
-            out.push_str(&value);
-        }
-        i = end + braced as usize;
+        out.push_str(&param::value_of(&name).unwrap_or_default());
+        i = end;
     }
     Ok(out)
 }

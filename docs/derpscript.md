@@ -11,7 +11,7 @@ It is small on purpose: it has the rights of the commands you type and nothing m
     source <file> [arguments]      (the same engine, the lines are not shown)
 
 The file is read from the mounted volume (`mount d0p1`, then `ds hello.ds`). `examples/` in the repository holds
-examples (`hello.ds`, `count.ds`, `sysinfo.ds`, `checks.ds`, `math.ds`, `loops.ds`); `kernel\build.bat` copies them to the ESP folder `scripts`.
+examples (`hello.ds`, `count.ds`, `sysinfo.ds`, `checks.ds`, `math.ds`, `loops.ds`, `flow.ds`); `kernel\build.bat` copies them to the ESP folder `scripts`.
 The extension is matched in any case (FAT shows `HELLO.DS`).
 
 `-q` does not show the commands, `-n N` lowers the step limit for this run.
@@ -30,6 +30,10 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
   starts with `-` may fail; the script goes on and `$?` holds the status. `@` and `-` can be combined (`@-cmd`).
 - `if <command>` ... `else` ... `end`: runs the command; status 0 is true. `then` after the command is allowed. The
   condition may fail without stopping the script. Blocks (if and loops) nest up to 16 deep.
+- `elif <command>` (or `else if <command>`) between `if` and `else`: the first condition that succeeds runs its block.
+- `case WORD in` ... `end`: each clause is a line `PATTERN)` or `PATTERN|PATTERN)`, its commands, and a line `;;`
+  (optional before `end`). The first clause with a matching pattern runs. Patterns: `*`, `?`, `[abc]`, `[a-z]`,
+  `[!abc]`, case matters, variables are expanded, quotes around a pattern are removed. No match: nothing runs, `$?` is 0.
 - `repeat N [VAR]` ... `end`: the body N times (N up to 1,000,000); `VAR` gets 1, 2, 3, ...
 - `while <command>` ... `end`: runs the body as long as the command succeeds (status 0); every round (the condition
   included) is a step, so a loop that never ends meets the step limit. `do` after the command is allowed.
@@ -38,11 +42,23 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
 - `break` and `continue` leave or restart the innermost `repeat`, `while` or `for`. Outside a loop (also at the top
   of a function) they are an error found before the script runs.
 - `exit [code]`: ends the script with that status (default 0); `ds` leaves it in `$?`.
+- Variable forms: `${#NAME}` (length), `${NAME:-word}` (word if unset or empty), `${NAME:=word}` (also sets it),
+  `${NAME:+word}` (word if set and not empty), `${NAME:off:len}` and `${NAME:off}` (characters; a negative `off` counts
+  from the end, write a space before it: `${NAME: -3}`), `${NAME/old/new}` and `${NAME//old/new}` (plain text, first or
+  every one). Words may hold variables. A form that does not fit is `bad substitution` and the line does not run.
+- `$(command)` in a script line is replaced by the command's output (also from a function, a pipe such as
+  `$(ls | sort)` works; line breaks become spaces, 4096 characters at most). Not inside 'single quotes' and not at the
+  prompt. As the text lands in a command line, output with `|`, `>` or a quote is refused. Up to 4 levels, and a
+  command inside `$( )` cannot use `$( )` again; `exit` or a failed script step inside it ends the line.
+- `local NAME[=value]...` in a function: the variable has its old value (or none) again when the function returns.
+  Functions called from it still see the new value (as in the shell). At most 16 per call; outside a function an error.
 - Arithmetic: `$(( expression ))` is replaced by its value, in scripts and at the prompt (not inside 'single
   quotes'). Whole 64-bit numbers (decimal or `0x` hex), `+ - * / %`, comparisons `< <= > >= == !=` and `&& || !`
   (1 or 0), unary `-`, parentheses. Variables are named with or without `$` (`$(( X + 1 ))`, `$(( $X + 1 ))`); an
   unset or empty one is 0. Overflow, division by zero, a variable that is not a number or a bad expression is an
   error: the line does not run and `$?` is 1. Up to 1000 characters, 32 levels of parentheses.
+  Assignment: `$(( X = expr ))`, `+= -= *= /= %=`, `X++`, `X--`, `++X`, `--X` set the variable (the value is the new one,
+  for `X++` and `X--` the old one); one assignment per expression, on the left.
 - Functions: `function NAME` ... `end` at the top level of a script defines NAME for the whole script (also above
   the definition). `NAME args` runs the body with its own `$0` (the function's name), `$1`..`$9` and `$#`; the caller's
   come back afterwards. `return [code]` leaves the function (default: the status of the last command); that code

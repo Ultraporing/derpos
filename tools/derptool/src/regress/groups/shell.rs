@@ -213,6 +213,10 @@ pub const TIME_SCRIPT: Group = Group {
         "DerpScript functions: arguments, recursion, return codes, arithmetic in repeat",
         "$(( )): precedence, hex, negative; division by zero stops the line",
         "DerpScript loops: for, while, break and continue",
+        "DerpScript flow.ds: elif, case, ${} forms, local, assignments, $(command)",
+        "DerpScript strings: ${} substring, default, replace; $(command); arithmetic assignment; local",
+        "DerpScript case and elif; a pipe inside $( ) works",
+        "DerpScript bad input: bad substitution, output with a redirect, local outside a function",
     ],
     run: g_time_script,
 };

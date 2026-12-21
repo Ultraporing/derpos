@@ -1,6 +1,8 @@
 //! Runs a parsed script. One step budget is shared by nested scripts and reset only when the outermost one
 //! starts, so no script can keep the shell busy forever.
 
+mod extra;
+
 use super::parse::{self, Command, Node};
 use super::{interrupt, set_status, status};
 use crate::console::SLOTS;
@@ -55,6 +57,11 @@ struct Run<'a> {
     /// The script's functions, by name.
     functions: Vec<(&'a str, &'a [Node])>,
     calls: u32,
+    /// The variables `local` saved, one list per running function call.
+    locals: Vec<Vec<(String, Option<String>)>>,
+    /// `$( )` being worked out inside each other, and whether one is collecting output right now.
+    substitutions: u32,
+    capturing: bool,
     echo: bool,
     runtime: &'a efi::RuntimeServices,
     files: &'a mut Files,
@@ -104,10 +111,12 @@ impl Run<'_> {
 
     /// Runs a command line; its status is in `status()` afterwards.
     fn execute(&mut self, command: &Command) -> Flow {
-        let line = match crate::vars::expand_checked(&command.text) {
+        let line = match self.expand(&command.text) {
             Ok(line) => line,
             Err(error) => {
-                println!("{error}");
+                if !error.is_empty() {
+                    println!("{error}");
+                }
                 set_status(1);
                 return Flow::Done;
             }
@@ -115,7 +124,12 @@ impl Run<'_> {
         if self.echo && !command.quiet {
             println!("> {line}");
         }
-        let (word, rest) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+        self.dispatch(&line)
+    }
+
+    /// Runs a line whose variables are replaced: a script word (`exit`, `return`, a function) or a shell command.
+    fn dispatch(&mut self, line: &str) -> Flow {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         match word {
             "exit" => {
                 let code = rest.trim();
@@ -131,6 +145,7 @@ impl Run<'_> {
             }
             "break" if rest.trim().is_empty() => return Flow::Break,
             "continue" if rest.trim().is_empty() => return Flow::Continue,
+            "local" => self.local(rest),
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
                 "off" => self.echo = false,
@@ -139,7 +154,7 @@ impl Run<'_> {
                     super::fail();
                 }
             },
-            _ => shell::execute_expanded(&line, self.runtime, self.files),
+            _ => shell::execute_expanded(line, self.runtime, self.files),
         }
         Flow::Done
     }
@@ -153,7 +168,11 @@ impl Run<'_> {
         }
         let saved = swap_parameters(name, &args);
         self.calls += 1;
+        self.locals.push(Vec::new());
         let flow = self.block(body);
+        if let Some(frame) = self.locals.pop() {
+            Self::restore_locals(frame);
+        }
         self.calls -= 1;
         restore_parameters(saved);
         match flow {
@@ -184,7 +203,8 @@ impl Run<'_> {
         for node in nodes {
             let flow = match node {
                 Node::Command(command) => self.command(command),
-                Node::If { condition, then, otherwise } => self.branch(condition, then, otherwise),
+                Node::If { branches, otherwise } => self.branch(branches, otherwise),
+                Node::Case { line, word, clauses } => self.case(*line, word, clauses),
                 Node::Repeat { head, body } => self.repeat(head, body),
                 Node::While { condition, body } => self.while_loop(condition, body),
                 Node::For { line, variable, items, body } => self.for_loop(*line, variable, items, body),
@@ -197,19 +217,27 @@ impl Run<'_> {
         Flow::Done
     }
 
-    fn branch(&mut self, condition: &Command, then: &[Node], otherwise: &[Node]) -> Flow {
-        if let Some(stop) = self.step() {
-            return stop;
+    fn branch(&mut self, branches: &[(Command, Vec<Node>)], otherwise: &[Node]) -> Flow {
+        for (condition, body) in branches {
+            if let Some(stop) = self.step() {
+                return stop;
+            }
+            match self.execute(condition) {
+                Flow::Done => {}
+                other => return other,
+            }
+            if status() == 0 {
+                return self.block(body);
+            }
         }
-        match self.execute(condition) {
-            Flow::Done => {}
-            other => return other,
-        }
-        self.block(if status() == 0 { then } else { otherwise })
+        self.block(otherwise)
     }
 
     fn repeat(&mut self, head: &Command, body: &[Node]) -> Flow {
-        let line = crate::vars::expand(&head.text);
+        let line = match self.expand(&head.text) {
+            Ok(line) => line,
+            Err(error) => return self.expansion_failed(head.line, &error),
+        };
         let mut words = line.split_whitespace();
         let count = words.next().and_then(|w| w.parse::<u64>().ok());
         let Some(count) = count.filter(|&n| n <= MAX_REPEAT) else {
@@ -256,12 +284,9 @@ impl Run<'_> {
     }
 
     fn for_loop(&mut self, line: usize, variable: &str, items: &str, body: &[Node]) -> Flow {
-        let items = match crate::vars::expand_checked(items) {
+        let items = match self.expand(items) {
             Ok(items) => items,
-            Err(error) => {
-                println!("{}: line {line}: {error}", self.name);
-                return Flow::Failed(1);
-            }
+            Err(error) => return self.expansion_failed(line, &error),
         };
         for item in crate::pipe::words(&items) {
             if let Some(stop) = self.step() {
@@ -312,7 +337,17 @@ pub fn run_text(
                     _ => None,
                 })
                 .collect();
-            let mut run = Run { name, functions, calls: 0, echo: options.echo, runtime, files };
+            let mut run = Run {
+                name,
+                functions,
+                calls: 0,
+                locals: Vec::new(),
+                substitutions: 0,
+                capturing: false,
+                echo: options.echo,
+                runtime,
+                files,
+            };
             let flow = run.block(&tree);
             restore_parameters(saved);
             match flow {
