@@ -1,0 +1,394 @@
+//! The thread pool of a Windows program: work, timer and wait objects, and the worker threads that run their callbacks.
+//!
+//! A worker is an ordinary thread of the program whose function is the stub `TpWorker`. Each time the system call
+//! returns a callback to run (`Done::Enter`), the callback's `ret` lands on the stub again, so a worker needs no state
+//! of its own on the stack. All workers share one queue; the kernel keeps no timers: an idle worker looks at the
+//! timers and the waits when it wakes, and sleeps until the next one is due. The state is changed under the process
+//! lock; `TpWorker` and the functions that wait for callbacks take it by hand around the short parts, since they sleep.
+//!
+//! The objects of the program are handles into a table (not addresses): a program that forges one finds nothing. The
+//! callbacks of the program run in a private pool exactly like in the default one: the pool functions only count.
+
+use super::sync::{EVENT_AUTO, EVENT_MANUAL, STATE, WAIT_FAILED, WAIT_TIMEOUT};
+use super::*;
+use alloc::collections::VecDeque;
+
+/// The handles of pool objects lie from here: the slot, and a count of how often it was used, in the low bits.
+const HANDLE_BASE: u64 = 0x7300_0000_0000;
+/// What a callback gets as its instance; the worker is known by its thread.
+pub(super) const INSTANCE: u64 = 0x7200_0000_0000;
+/// The most objects and queued callbacks a program may have: it decides the numbers, the kernel holds the lists.
+const OBJECT_LIMIT: usize = 1024;
+const QUEUE_LIMIT: usize = 4096;
+const WORKER_LIMIT: u32 = 16;
+const WORKER_STACK: u64 = 256 << 10;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    Work,
+    Timer,
+    Wait,
+    /// A cleanup group or a pool: only a handle.
+    Group,
+    Pool,
+}
+
+pub(super) struct Object {
+    pub(super) kind: Kind,
+    pub(super) callback: u64,
+    pub(super) context: u64,
+    pub(super) group: u64,
+    /// Callbacks queued or running.
+    pub(super) pending: u32,
+    /// `Close...` was called: the slot is free when the last callback ended.
+    pub(super) closed: bool,
+    /// Timer: the tick of the next callback (0: not set); wait: the tick of the timeout (0: none).
+    pub(super) due: u64,
+    pub(super) period: u64,
+    /// Wait: the handle waited for, while `armed`.
+    pub(super) target: u64,
+    pub(super) armed: bool,
+}
+
+impl Object {
+    pub(super) fn new(kind: Kind, callback: u64, context: u64, group: u64) -> Self {
+        Object { kind, callback, context, group, pending: 0, closed: false, due: 0, period: 0, target: 0, armed: false }
+    }
+}
+
+struct Slot {
+    generation: u32,
+    object: Option<Object>,
+}
+
+/// A callback to run: the function and its arguments (the first is the instance).
+pub(super) struct Job {
+    slot: Option<usize>,
+    callback: u64,
+    args: [u64; 4],
+}
+
+impl Job {
+    pub(super) fn new(slot: Option<usize>, callback: u64, args: [u64; 4]) -> Self {
+        Job { slot, callback, args }
+    }
+}
+
+struct Worker {
+    tid: u32,
+    /// The callback it runs: `Some(slot)` (the slot is None for a callback without an object).
+    running: Option<Option<usize>>,
+    /// `SetEventWhenCallbackReturns`
+    event: u64,
+}
+
+#[derive(Default)]
+pub(super) struct Pool {
+    slots: Vec<Slot>,
+    queue: VecDeque<Job>,
+    workers: Vec<Worker>,
+    spawned: u32,
+    pub(super) maximum: u32,
+    /// A word of the program's memory that changes whenever something happens; the workers and waiters sleep on it.
+    signal: u64,
+    stub: u64,
+}
+
+fn handle_of(slot: usize, generation: u32) -> u64 {
+    HANDLE_BASE + (((generation as u64 & 0xFFFF) << 12 | slot as u64) << 4)
+}
+
+impl Pool {
+    pub(super) fn add(&mut self, object: Object) -> Option<u64> {
+        let free = self.slots.iter().position(|s| s.object.is_none());
+        let index = match free {
+            Some(i) => i,
+            None if self.slots.len() < OBJECT_LIMIT => {
+                self.slots.push(Slot { generation: 0, object: None });
+                self.slots.len() - 1
+            }
+            None => return None,
+        };
+        self.slots[index].object = Some(object);
+        Some(handle_of(index, self.slots[index].generation))
+    }
+
+    /// The slot of a handle that is an open object of this kind.
+    pub(super) fn find(&self, handle: u64, kind: Kind) -> Option<usize> {
+        let n = handle.checked_sub(HANDLE_BASE).filter(|n| n % 16 == 0 && n >> 4 < 1 << 28)? >> 4;
+        let (index, generation) = ((n & 0xFFF) as usize, (n >> 12) as u32);
+        let slot = self.slots.get(index).filter(|s| s.generation & 0xFFFF == generation)?;
+        slot.object.as_ref().filter(|o| o.kind == kind && !o.closed).map(|_| index)
+    }
+
+    pub(super) fn object(&mut self, handle: u64, kind: Kind) -> Option<&mut Object> {
+        let index = self.find(handle, kind)?;
+        self.slots[index].object.as_mut()
+    }
+
+    pub(super) fn handle(&self, index: usize) -> u64 {
+        handle_of(index, self.slots[index].generation)
+    }
+
+    fn release(&mut self, index: usize) {
+        self.slots[index].object = None;
+        self.slots[index].generation = self.slots[index].generation.wrapping_add(1);
+    }
+
+    /// `Close...`: the slot is free now, or when the callbacks that are queued or running have ended.
+    pub(super) fn close(&mut self, index: usize) {
+        let Some(object) = self.slots[index].object.as_mut() else { return };
+        (object.closed, object.due, object.armed) = (true, 0, false);
+        if object.pending == 0 {
+            self.release(index);
+        }
+    }
+
+    pub(super) fn enqueue(&mut self, job: Job) -> bool {
+        if self.queue.len() >= QUEUE_LIMIT {
+            return false;
+        }
+        if let Some(object) = job.slot.and_then(|i| self.slots[i].object.as_mut()) {
+            object.pending = object.pending.saturating_add(1);
+        }
+        self.queue.push_back(job);
+        true
+    }
+
+    fn finished(&mut self, slot: Option<usize>) {
+        let Some(index) = slot else { return };
+        if let Some(object) = self.slots[index].object.as_mut() {
+            object.pending = object.pending.saturating_sub(1);
+            if object.closed && object.pending == 0 {
+                self.release(index);
+            }
+        }
+    }
+
+    /// Callbacks of the object that are queued and not started are dropped. How many were.
+    pub(super) fn cancel_queued(&mut self, slots: &[usize]) -> u32 {
+        let before = self.queue.len();
+        let mut kept = VecDeque::new();
+        while let Some(job) = self.queue.pop_front() {
+            if job.slot.is_some_and(|i| slots.contains(&i)) {
+                self.finished(job.slot);
+            } else {
+                kept.push_back(job);
+            }
+        }
+        self.queue = kept;
+        (before - self.queue.len()) as u32
+    }
+
+    /// The callbacks of the objects (queued or running).
+    pub(super) fn pending_of(&self, slots: &[usize]) -> u32 {
+        slots.iter().filter_map(|&i| self.slots[i].object.as_ref()).map(|o| o.pending).sum()
+    }
+
+    /// The open objects of a cleanup group.
+    pub(super) fn members(&self, group: u64) -> Vec<usize> {
+        let is_member =
+            |o: &Object| o.group == group && !o.closed && matches!(o.kind, Kind::Work | Kind::Timer | Kind::Wait);
+        (0..self.slots.len()).filter(|&i| self.slots[i].object.as_ref().is_some_and(is_member)).collect()
+    }
+
+    fn busy(&self) -> u32 {
+        self.workers.iter().filter(|w| w.running.is_some()).count() as u32
+    }
+
+    /// Whether workers exist or can still be made (a wait for callbacks that nobody can run would last for ever).
+    pub(super) fn can_run(&self) -> bool {
+        self.spawned > 0
+    }
+
+    pub(super) fn set_event_on_return(&mut self, tid: u32, event: u64) {
+        if let Some(worker) = self.workers.iter_mut().find(|w| w.tid == tid && w.running.is_some()) {
+            worker.event = event;
+        }
+    }
+}
+
+/// What a worker does next.
+enum Next {
+    Run(Job, u64),
+    Sleep(u32, Option<u64>),
+    Stop,
+}
+
+impl Process {
+    /// The word the workers sleep on; made when first needed.
+    fn pool_word(&mut self) -> Option<&'static AtomicU32> {
+        if self.winx.pool.signal == 0 {
+            self.winx.pool.signal = self.heap_alloc(8);
+        }
+        let address = self.winx.pool.signal;
+        (address != 0 && self.accessible(address, 4, true)).then(|| unsafe { &*(address as *const AtomicU32) })
+    }
+
+    pub(super) fn pool_signal_value(&mut self) -> Option<(u64, u32)> {
+        let word = self.pool_word()?;
+        Some((self.winx.pool.signal, word.load(Ordering::Acquire)))
+    }
+
+    /// Something changed: the workers and the waiters look again, and more workers are made if callbacks wait.
+    pub(super) fn pool_kick(&mut self) {
+        self.pool_spawn();
+        if let Some(word) = self.pool_word() {
+            word.fetch_add(1, Ordering::AcqRel);
+            self.futex_wake(self.winx.pool.signal, u64::MAX);
+        }
+    }
+
+    /// Starts workers while more callbacks wait than there are idle workers.
+    fn pool_spawn(&mut self) {
+        let limit = if self.winx.pool.maximum == 0 { WORKER_LIMIT / 2 } else { self.winx.pool.maximum };
+        if self.winx.pool.stub == 0 {
+            match self.stub_for("TpWorker") {
+                Ok(stub) => self.winx.pool.stub = stub,
+                Err(_) => return,
+            }
+        }
+        while self.winx.pool.spawned < limit.min(WORKER_LIMIT) {
+            let pool = &self.winx.pool;
+            if pool.queue.len() as u32 <= pool.spawned - pool.busy().min(pool.spawned) {
+                break;
+            }
+            let thread = self.create_thread([WORKER_STACK, self.winx.pool.stub, 0, 0], 0);
+            if thread == 0 {
+                break;
+            }
+            self.winx.pool.spawned += 1;
+        }
+    }
+
+    /// Queues the callbacks of the timers and waits that are due. The tick at which to look again, if there is one.
+    fn pool_due(&mut self) -> Option<u64> {
+        let now = cpu::ticks();
+        let mut wake: Option<u64> = None;
+        let mut jobs = Vec::new();
+        let mut waits = Vec::new();
+        for index in 0..self.winx.pool.slots.len() {
+            let handle = self.winx.pool.handle(index);
+            let Some(object) = self.winx.pool.slots[index].object.as_mut() else { continue };
+            match object.kind {
+                Kind::Timer if object.due != 0 && now >= object.due => {
+                    let (due, period) = (object.due, object.period);
+                    object.due = if period == 0 { 0 } else { due + ((now - due) / period + 1) * period };
+                    jobs.push(Job::new(Some(index), object.callback, [INSTANCE, object.context, handle, 0]));
+                }
+                Kind::Wait if object.armed => waits.push(index),
+                _ => {}
+            }
+            if let Some(object) = self.winx.pool.slots[index].object.as_ref().filter(|o| o.kind == Kind::Timer) {
+                if object.due != 0 {
+                    wake = Some(wake.map_or(object.due, |w| w.min(object.due)));
+                }
+            }
+        }
+        for index in waits {
+            let handle = self.winx.pool.handle(index);
+            let Some(object) = self.winx.pool.slots[index].object.as_ref() else { continue };
+            let (target, due, callback, context) = (object.target, object.due, object.callback, object.context);
+            let result = match self.wait_for(&[target], false, 0) {
+                r @ (0 | 0x80) => r,
+                WAIT_TIMEOUT if due != 0 && now >= due => WAIT_TIMEOUT,
+                WAIT_TIMEOUT => {
+                    let next = if due != 0 { due.min(now + 1) } else { now + 1 };
+                    wake = Some(wake.map_or(next, |w| w.min(next)));
+                    continue;
+                }
+                _ => WAIT_FAILED,
+            };
+            if let Some(object) = self.winx.pool.slots[index].object.as_mut() {
+                object.armed = false;
+            }
+            if result != WAIT_FAILED {
+                jobs.push(Job::new(Some(index), callback, [INSTANCE, context, handle, result]));
+            }
+        }
+        for job in jobs {
+            self.winx.pool.enqueue(job);
+        }
+        wake
+    }
+
+    /// The step of a worker, under the lock: the callback it ran is over; what to do now.
+    fn pool_next(&mut self, tid: u32) -> Next {
+        let known = self.winx.pool.workers.iter().position(|w| w.tid == tid);
+        let index = match known {
+            Some(i) => i,
+            // only as many threads as were made for it may take the part of a worker
+            None if (self.winx.pool.workers.len() as u32) < self.winx.pool.spawned => {
+                self.winx.pool.workers.push(Worker { tid, running: None, event: 0 });
+                self.winx.pool.workers.len() - 1
+            }
+            None => return Next::Stop,
+        };
+        if let Some(slot) = self.winx.pool.workers[index].running.take() {
+            let event = core::mem::take(&mut self.winx.pool.workers[index].event);
+            self.winx.pool.finished(slot);
+            if matches!(self.object_kind(event), Some(EVENT_MANUAL | EVENT_AUTO)) {
+                self.word(event, STATE).store(1, Ordering::Release);
+                self.futex_wake(event, u64::MAX);
+            }
+            self.pool_kick();
+        }
+        let wake = self.pool_due();
+        let Some((_, seen)) = self.pool_signal_value() else { return Next::Stop };
+        let Some(job) = self.winx.pool.queue.pop_front() else { return Next::Sleep(seen, wake) };
+        self.winx.pool.workers[index].running = Some(job.slot);
+        // the callback returns to the stub, which asks again; the thread's stack top is in its environment block
+        let top = self.peek64(task::gs_base() + 8);
+        let at = top.wrapping_sub(0x28);
+        if top % 16 != 0 || self.write_qword(at, self.winx.pool.stub).is_err() {
+            return Next::Stop;
+        }
+        Next::Run(job, at)
+    }
+
+    /// `TpWorker`: the thread's function. Runs without the process lock, which it takes around each step.
+    pub(super) fn pool_worker(&mut self) -> Done {
+        let tid = task::current_tid();
+        loop {
+            self.own.lock();
+            let next = self.pool_next(tid);
+            self.own.unlock();
+            match next {
+                Next::Run(job, rsp) => return Done::Enter(job.callback, rsp, job.args),
+                Next::Stop => {
+                    self.win_error = 5;
+                    return Done::Return(0);
+                }
+                Next::Sleep(seen, wake) => {
+                    let address = self.winx.pool.signal;
+                    let result = self.futex_wait_until(address, seen as u64, wake);
+                    if result == EINTR || result == EFAULT || self.interrupted() {
+                        return Done::ThreadExit(0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Waits until the callbacks of the objects ended; `cancel` drops those that did not start. Without the lock.
+    pub(super) fn pool_wait(&mut self, slots: &dyn Fn(&Pool) -> Vec<usize>, cancel: bool) {
+        loop {
+            self.own.lock();
+            let list = slots(&self.winx.pool);
+            if cancel && self.winx.pool.cancel_queued(&list) > 0 {
+                self.pool_kick();
+            }
+            let pending = self.winx.pool.pending_of(&list);
+            let seen = self.pool_signal_value();
+            let runnable = self.winx.pool.can_run();
+            self.own.unlock();
+            let Some((address, seen)) = seen.filter(|_| pending != 0 && runnable) else { return };
+            // not for ever at once: the workers may be busy for long, and a kill ends the wait
+            if self.futex_wait_until(address, seen as u64, Some(cpu::ticks() + cpu::TIMER_HZ)) == EINTR
+                || self.interrupted()
+            {
+                return;
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ mod mapping;
 mod memtime;
 mod once;
 mod poke;
+mod pool;
 mod procs;
 mod race;
 mod shlwapi;
@@ -35,6 +36,8 @@ fn main() {
         Some("crt") => crt::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
         Some("once") => once::run(),
+        Some("pool") => pool::run(),
+        Some("poolforged") => pool::forged(),
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),

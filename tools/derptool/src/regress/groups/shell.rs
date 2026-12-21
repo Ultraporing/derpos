@@ -124,6 +124,8 @@ pub const STICK: Group = Group {
         "Windows program: the path and string functions of shlwapi",
         "Windows program: one-time initialization behaves as on Windows",
         "Windows program: file mappings and FormatMessage behave as on Windows",
+        "Windows program: the thread pool and SignalObjectAndWait behave as on Windows",
+        "Windows program: forged thread pool handles and callbacks do no harm",
         "Ctrl+C stops a running program with exit code 130",
         "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
         "raw mode without ISIG: Ctrl+C is read as byte 3",

@@ -29,6 +29,8 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Imports by ordinal: from a DLL file via its export table; the well-known numbers of ws2_32 and oleaut32 by name
 - Events, semaphores, mutexes, waitable timers, `WaitForSingleObject`/`WaitForMultipleObjects`
 - One-time initialization (`InitOnce...`)
+- The thread pool (work, timer and wait objects, cleanup groups, `QueueUserWorkItem`) and `SignalObjectAndWait`: all pools
+  share up to 16 worker threads; `RegisterWaitForSingleObject` is missing
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded
@@ -37,7 +39,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 - 32-bit and 16-bit programs
 - Most programs with windows of their own, and 3D games
-- Thread pools, `SignalObjectAndWait`, completion routines of timers, named pipes, file mappings between programs
+- Completion routines of timers, named pipes, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.

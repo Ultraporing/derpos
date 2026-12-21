@@ -9,9 +9,9 @@
 use super::*;
 
 const TAG: u64 = 0x4445_5250_4F42_4A00; // "DERPOBJ" and the kind below
-const EVENT_MANUAL: u64 = 1;
-const EVENT_AUTO: u64 = 2;
-const SEMAPHORE: u64 = 3;
+pub(super) const EVENT_MANUAL: u64 = 1;
+pub(super) const EVENT_AUTO: u64 = 2;
+pub(super) const SEMAPHORE: u64 = 3;
 pub(super) const MUTEX: u64 = 4;
 pub(super) const THREAD: u64 = 5;
 pub(super) const PROCESS: u64 = 6; // COUNT: the process id (processes.rs)
@@ -31,8 +31,8 @@ const SIZE: u64 = 40; // with the tag
 
 pub(super) const ABANDONED: u32 = u32::MAX; // a mutex whose owner ended without releasing it
 const WAIT_ABANDONED: u64 = 0x80;
-const WAIT_TIMEOUT: u64 = 0x102;
-const WAIT_FAILED: u64 = 0xFFFF_FFFF;
+pub(super) const WAIT_TIMEOUT: u64 = 0x102;
+pub(super) const WAIT_FAILED: u64 = 0xFFFF_FFFF;
 pub(super) const STILL_ACTIVE: u32 = 259;
 const MAXIMUM_WAIT: u64 = 64;
 /// The most names, owned mutexes and closed blocks kept in the kernel: a program decides how many there would be.
@@ -210,6 +210,17 @@ impl Process {
         self.futex_wake(handle, u64::MAX);
     }
 
+    /// `ReleaseSemaphore`: adds `more` to the count. The count before, or None if that is more than the maximum.
+    fn release_semaphore(&mut self, handle: u64, more: i32) -> Option<u32> {
+        let maximum = self.word(handle, COUNT).load(Ordering::Relaxed);
+        let added = self.word(handle, STATE).try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            u32::try_from(more).ok().filter(|&m| m > 0).and_then(|m| count.checked_add(m)).filter(|&n| n <= maximum)
+        });
+        added.ok().inspect(|_| {
+            self.futex_wake(handle, u64::MAX);
+        })
+    }
+
     fn release_mutex(&mut self, handle: u64) -> bool {
         let tid = task::current_tid();
         if self.word(handle, STATE).load(Ordering::Acquire) != tid {
@@ -230,7 +241,7 @@ impl Process {
     }
 
     /// The wait functions: for one of the handles, or for all of them.
-    fn wait_for(&mut self, handles: &[u64], all: bool, milliseconds: u64) -> u64 {
+    pub(super) fn wait_for(&mut self, handles: &[u64], all: bool, milliseconds: u64) -> u64 {
         let mut objects = Vec::new();
         for (i, &handle) in handles.iter().enumerate() {
             if all && handles[..i].contains(&handle) {
@@ -370,19 +381,14 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 p.win_error = 6;
                 return boolean(false);
             }
-            let (more, maximum) = (a[1] as i32, p.word(a[0], COUNT).load(Ordering::Relaxed));
-            let added = p.word(a[0], STATE).try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                u32::try_from(more).ok().filter(|&m| m > 0).and_then(|m| count.checked_add(m)).filter(|&n| n <= maximum)
-            });
-            match added {
-                Ok(previous) => {
+            match p.release_semaphore(a[0], a[1] as i32) {
+                Some(previous) => {
                     if a[2] != 0 {
                         p.store_dword(a[2], previous);
                     }
-                    p.futex_wake(a[0], u64::MAX);
                     boolean(true)
                 }
-                Err(_) => {
+                None => {
                     p.win_error = 298;
                     boolean(false)
                 }
@@ -395,6 +401,27 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 boolean(false)
             }
         },
+        // SignalObjectAndWait(signal, wait, milliseconds, alertable)
+        "SignalObjectAndWait" => {
+            let signalled = match p.object_kind(a[0]) {
+                Some(EVENT_MANUAL | EVENT_AUTO) => {
+                    p.word(a[0], STATE).store(1, Ordering::Release);
+                    p.futex_wake(a[0], u64::MAX);
+                    true
+                }
+                Some(SEMAPHORE) => {
+                    let released = p.release_semaphore(a[0], 1).is_some();
+                    p.win_error = if released { 0 } else { 298 };
+                    released
+                }
+                Some(MUTEX) => p.release_mutex(a[0]),
+                _ => {
+                    p.win_error = 6;
+                    false
+                }
+            };
+            Done::Return(if signalled { p.wait_for(&[a[1]], false, a[2]) } else { WAIT_FAILED })
+        }
         "WaitForSingleObject" | "WaitForSingleObjectEx" => Done::Return(p.wait_for(&[a[0]], false, a[1])),
         // WaitForMultipleObjects(count, &handles, all, milliseconds)
         "WaitForMultipleObjects" | "WaitForMultipleObjectsEx" => {
