@@ -215,6 +215,9 @@ impl Process {
     }
 
     pub(super) fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        if self.file(descriptor).is_some_and(|f| f.path == NUL_PATH) {
+            return length.min(1 << 20) as i64; // NUL takes everything
+        }
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
             return self.write_pipe(&end, address, length);
         }

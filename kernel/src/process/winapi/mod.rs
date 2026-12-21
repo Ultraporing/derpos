@@ -59,6 +59,7 @@ pub(super) struct State {
     cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
     pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
+    ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -90,13 +91,16 @@ mod mapping;
 mod memapi;
 mod namedpipes;
 mod native;
+mod ntpipes;
 mod ordinals;
+mod overlapped;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
 mod pipes;
 mod pool;
 mod poolapi;
+mod procattr;
 mod processes;
 mod registry;
 mod runtime;
@@ -114,6 +118,7 @@ mod window;
 
 use apinames::*;
 use native::*;
+use overlapped::FLAG_OVERLAPPED;
 use pecheck::{IMPORT_DLLS, IMPORT_LIMIT};
 use tables::*;
 
@@ -243,13 +248,16 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 24] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 27] = [
     runtime::call,
     sync::call,
     timers::call,
     processes::call,
     pipes::call,
     namedpipes::call,
+    overlapped::call,
+    ntpipes::call,
+    procattr::call,
     threadobj::call,
     memapi::call,
     mapping::call,
@@ -277,6 +285,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         return Done::Exit(127);
     }
     let name = API.get(id as usize).copied().unwrap_or("");
+    p.poll_overlapped(false);
     for group in GROUPS {
         let done = group(p, rsp, name, a);
         if !matches!(done, Done::Next) {

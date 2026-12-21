@@ -102,15 +102,18 @@ impl Process {
     }
 
     /// The handles of the child: the inheritable ones at the same values, and its standard input, output and error.
-    fn pass_handles(&mut self, child: &mut Process, inherit: bool, startup: u64) -> bool {
+    fn pass_handles(&mut self, child: &mut Process, inherit: bool, startup: u64, only: Option<&[u64]>) -> bool {
+        // with a handle list in STARTUPINFOEX only those handles are passed on
+        let passed = |p: &Process, d: u64| p.inherits(d) && only.is_none_or(|list| list.contains(&(d + HANDLE_BASE)));
         if inherit {
             for descriptor in 3..3 + self.files.len() as u64 {
-                if self.inherits(descriptor) && self.file(descriptor).is_some() && !self.share_writes(descriptor) {
+                if passed(self, descriptor) && self.file(descriptor).is_some() && !self.share_writes(descriptor) {
                     return false;
                 }
             }
-            child.files = (3..).zip(&self.files).map(|(d, f)| f.clone().filter(|_| self.inherits(d))).collect();
-            child.winx.inherit = self.winx.inherit;
+            child.files = (3..).zip(&self.files).map(|(d, f)| f.clone().filter(|_| passed(self, d))).collect();
+            child.winx.inherit = (3..67).filter(|&d| passed(self, d)).fold(0, |bits, d| bits | 1 << (d - 3));
+            child.winx.ov.inherit_from(&self.winx.ov, child.winx.inherit);
         }
         if startup == 0 || self.peek32(startup.wrapping_add(60)) & USE_STD_HANDLES == 0 {
             child.stdio = self.stdio.clone();
@@ -168,6 +171,7 @@ impl Process {
         if !file.starts_with(b"MZ") {
             return Err(193);
         }
+        let handles = self.handle_list(flags, startup)?;
         let mut child = Process::new().map_err(|_| 8u32)?;
         child.output_terminal = self.output_terminal;
         child.shared = self.shared.clone();
@@ -176,7 +180,7 @@ impl Process {
         let mut entry = child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).map_err(|_| 193u32)?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let stack = child.windows_stack(&arguments, &line).map_err(|_| 8u32)?;
-        if !self.pass_handles(&mut child, inherit & 0xFFFF_FFFF != 0, startup) {
+        if !self.pass_handles(&mut child, inherit & 0xFFFF_FFFF != 0, startup, handles.as_deref()) {
             return Err(5);
         }
         self.start_environment(&mut child, environment);

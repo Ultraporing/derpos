@@ -66,6 +66,9 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe sehfilter",
         "echo alive",
+        "run winstd.exe overlapped",
+        "run winstd.exe capture winstd.exe",
+        "run winstd.exe handlelist winstd.exe",
     ]
 }
 
@@ -165,6 +168,21 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             55,
             include_str!("../windows/sehfault.txt"),
             "Windows program: CPU faults are exceptions with Windows' codes and parameters, and vectored handlers work",
+        ),
+        (
+            61,
+            include_str!("../windows/overlapped.txt"),
+            "Windows program: overlapped I/O on named pipes and files behaves as on Windows",
+        ),
+        (
+            62,
+            include_str!("../windows/capture.txt"),
+            "Windows program: std::process::Command captures a child's output and error streams",
+        ),
+        (
+            63,
+            include_str!("../windows/handlelist.txt"),
+            "Windows program: a child started with a handle list inherits only those handles",
         ),
     ];
     for (step, expected, check) in as_on_windows {
