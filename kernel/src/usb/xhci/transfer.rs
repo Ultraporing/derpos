@@ -83,9 +83,9 @@ impl Controller {
         (e.data_trb, e.last_trb, e.length, e.residual) = (trb, trb, length, 0);
         (e.busy, e.submitted) = (true, true);
         (e.since, e.rung_again) = (cpu::ticks(), false);
-        if address & 0x80 == 0 {
-            d.last_out = cpu::ticks().max(1);
-            d.out_step = 0;
+        // the clock runs from the first frame without an answer: a host that keeps asking does not put it off
+        if address & 0x80 == 0 && d.last_out == 0 {
+            (d.last_out, d.out_step) = (cpu::ticks().max(1), 0);
         }
         write32(self.doorbells + 4 * slot as usize, index as u32);
         Ok(())
@@ -113,9 +113,10 @@ impl Controller {
             self.control(device, 0x02, 1, 0, address as u16, &mut [])?;
             return Err(if code == CC_STALL { Error::Stalled } else { Error::Failed });
         }
-        if address & 0x80 != 0 {
+        let context_size = self.context_size;
+        let d = &mut self.devices[device];
+        if stuck::is_bulk_in(d, context_size, index) {
             // anything that came in (even nothing: a zero-length packet) shows that the device answers
-            let d = &mut self.devices[device];
             (d.last_out, d.out_step) = (0, 0);
         }
         Ok(Some(got as usize))

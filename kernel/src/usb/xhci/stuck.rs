@@ -29,6 +29,12 @@ pub(super) fn say_failed(port: usize, address: u8, code: u8) {
     }
 }
 
+/// Does the controller run this endpoint as bulk IN? The type is in the endpoint context (xHCI 6.2.3). An interrupt IN
+/// endpoint (link status) is no part of the watch: it neither answers a frame nor is it silent.
+pub(super) fn is_bulk_in(d: &Device, context_size: usize, index: usize) -> bool {
+    d.output.read32(index * context_size + 4) >> 3 & 7 == 6
+}
+
 impl Controller {
     /// Call while the transfer on `address` is pending.
     pub fn ring_again_if_stuck(&mut self, device: usize, address: u8) {
@@ -39,6 +45,7 @@ impl Controller {
         let state = d.output.read32(index * context_size) & 7;
         let dequeue = d.output.read32(index * context_size + 8) as u64
             | (d.output.read32(index * context_size + 12) as u64) << 32;
+        let bulk_in = is_bulk_in(d, context_size, index);
         let e = &mut d.endpoints[index];
         let now = cpu::ticks();
         let age = now.saturating_sub(e.since);
@@ -48,11 +55,12 @@ impl Controller {
         let input = address & 0x80 != 0;
         // an IN transfer is silent only if something was sent that the device should have answered
         let waited = if input { now.saturating_sub(last_out) } else { age };
-        if input && (last_out == 0 || waited < cpu::TIMER_HZ) {
+        if input && (!bulk_in || last_out == 0 || waited < cpu::TIMER_HZ) {
             return;
         }
         let (trb, next) = (e.data_trb, e.ring.as_ref().map_or(0, Ring::head));
-        // for an IN transfer the steps count per frame sent, not per queued transfer: a re-queued one does not start over
+        // for an IN transfer the steps count from the first unanswered frame, not per queued transfer: once each until
+        // the device answers
         let (rung, restarted) = if input { (step >= 1, step >= 2) } else { (e.rung_again, true) };
         if !rung {
             if input {

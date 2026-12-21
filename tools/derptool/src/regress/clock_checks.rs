@@ -276,10 +276,12 @@ fn script_checks(r: &mut R, o: &Outs) {
         has_all(&o[44], &["not 0..64", "cannot read from a pipe", "usage: trap", "abc-abc-ab", "ok-end"]),
     );
     r.check(
-        "DerpScript: ERR trap only for a failure that stops the script, exit in it, empty word in [[ ]], quoted pattern",
-        has_all(&o[46], &["e1 1", "e2 0", "q1 1", "q2 0"])
+        "DerpScript: ERR trap (not for an ignored failure), exit in it, empty word in [[ ]], quoted pattern",
+        has_all(&o[46], &["e1 1", "e2 0", "q1 1", "q2 0", "q3 1"])
             && o[46].contains("line 17 failed") == false
-            && !o[46].contains("err-trap")
+            && o[46]
+                .split_once("after-ignored")
+                .is_some_and(|(a, b)| !a.contains("err-trap") && b.contains("err-trap"))
             && !o[46].contains("never"),
     );
     r.check(

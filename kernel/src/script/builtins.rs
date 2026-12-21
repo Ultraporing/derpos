@@ -37,17 +37,18 @@ fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
 
 /// `[[ ... ]]`: like `test`, and `A == pattern` / `A != pattern` match with `*`, `?` and `[...]`.
 fn evaluate_double(words: &[&str], quoted: &[bool], files: &mut Files) -> Result<bool, &'static str> {
+    let literal = quoted.last() == Some(&true); // of the pattern, whatever the left side is
     match words {
         ["!", rest @ ..] => evaluate_double(rest, quoted.get(1..).unwrap_or(&[]), files).map(|v| !v),
         // a quoted pattern is the text itself: `[[ $A == "a*" ]]` does not match "abc"
-        [text, "==" | "=", pattern] if quoted == [false, false, true] => Ok(text == pattern),
-        [text, "!=", pattern] if quoted == [false, false, true] => Ok(text != pattern),
+        [text, "==" | "=", pattern] if literal => Ok(text == pattern),
+        [text, "!=", pattern] if literal => Ok(text != pattern),
         [text, "==" | "=", pattern] => Ok(super::pattern::matches(pattern, text)),
         [text, "!=", pattern] => Ok(!super::pattern::matches(pattern, text)),
         // an unquoted empty variable is gone from the expanded line: `[[ $V == x ]]` is `[[ == x ]]` (compares "" with
         // x), `[[ x == $V ]]` is `[[ x == ]]` (compares x with "")
-        ["==" | "=", pattern] => Ok(super::pattern::matches(pattern, "")),
-        ["!=", pattern] => Ok(!super::pattern::matches(pattern, "")),
+        ["==" | "=", pattern] => Ok(if literal { pattern.is_empty() } else { super::pattern::matches(pattern, "") }),
+        ["!=", pattern] => Ok(if literal { !pattern.is_empty() } else { !super::pattern::matches(pattern, "") }),
         [text, "==" | "="] => Ok(text.is_empty()),
         [text, "!="] => Ok(!text.is_empty()),
         _ => evaluate(words, files),

@@ -31,18 +31,23 @@ pub fn assign(name: &str, words: &[String]) -> Result<(), String> {
     if words.len() > MAX_ELEMENTS {
         return Err(format!("set: an array has at most {MAX_ELEMENTS} elements"));
     }
-    let old: Vec<String> = (0..length(name)).map(|i| element(name, i)).collect();
+    let was = length(name);
+    // only what is set: a gap is no variable, and writing it as one could take the room the rest needs
+    let old: Vec<(String, String)> = (0..was)
+        .map(|i| format!("{name}[{i}]"))
+        .filter_map(|key| variable_get(&key).map(|value| (key, value)))
+        .collect();
     unset(name);
     let mut stored = words.iter().enumerate().all(|(i, word)| variable_set_checked(&format!("{name}[{i}]"), word));
     stored = stored && variable_set_checked(&format!("{name}[#]"), &format!("{}", words.len()));
     if !stored {
         // no half-written array: the old one comes back (it fitted before)
         unset(name);
-        for (i, word) in old.iter().enumerate() {
-            variable_set(&format!("{name}[{i}]"), word);
+        if was != 0 {
+            variable_set(&format!("{name}[#]"), &format!("{was}"));
         }
-        if !old.is_empty() {
-            variable_set(&format!("{name}[#]"), &format!("{}", old.len()));
+        for (key, value) in &old {
+            variable_set(key, value);
         }
         return Err(String::from("set: too many variables (128) for this array"));
     }

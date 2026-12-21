@@ -204,13 +204,16 @@ impl Run<'_> {
         match self.execute(command) {
             Flow::Done if status() != 0 => {
                 let code = status();
-                if command.ignore || !self.errexit {
-                    set_status(code);
+                if command.ignore {
                     return Flow::Done;
                 }
-                // the ERR trap runs only when the failure stops the script; its own `exit N` ends the script
+                // the ERR trap runs with `set +e` too; its own `exit N` ends the script
                 if let Some(Flow::Exit(exit)) = self.run_trap(true) {
                     return Flow::Exit(exit);
+                }
+                if !self.errexit {
+                    set_status(code);
+                    return Flow::Done;
                 }
                 println!("{}: line {} failed (status {code})", self.name, command.line);
                 Flow::Failed(code)

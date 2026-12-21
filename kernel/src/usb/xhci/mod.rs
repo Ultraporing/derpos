@@ -188,8 +188,8 @@ pub struct Device {
     pub generation: u32,
     /// Unplugged: no longer listed.
     pub gone: bool,
-    /// The tick of the last bulk OUT transfer to this device that none of its IN transfers has answered since, else
-    /// 0, and how far the watchdog went for it: 0 nothing, 1 doorbell rung again, 2 restarted (`stuck.rs`, #209).
+    /// The tick of the first OUT transfer to this device since a bulk IN transfer of it ended (0: none),
+    /// and how far the watchdog went for it: 0 nothing, 1 doorbell rung again, 2 restarted (`stuck.rs`, #209).
     last_out: u64,
     out_step: u8,
     input: Dma,

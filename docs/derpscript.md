@@ -79,7 +79,7 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
   `unset A`. At most 64 elements; an array is a row of ordinary variables (`A[0]`, ...), so the limit of 128 variables
   is shared.
 - `trap 'command' EXIT` runs the command when the script ends (also after an error or `exit`; its own `exit N` sets the
-  status), `trap 'command' ERR` after every command that fails, `trap - EXIT` removes one, `trap` lists them. One
+  status), `trap 'command' ERR` after every command that fails (also with `set +e`, not for a `-` line; its `exit N` ends the script), `trap - EXIT` removes one, `trap` lists them. One
   line each; there are no signals, and a trap does not start another one.
 - Options: a failing command ends the script (`set -e`, the default); `set +e` lets the script go on, `$?` holds the
   status. `set -u` makes `$NAME` and `${NAME}` of a variable that is not set an error (`${NAME:-x}` still works); a

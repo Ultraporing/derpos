@@ -238,7 +238,7 @@ pub const TIME_SCRIPT: Group = Group {
         "DerpScript trap EXIT and ERR, set +e, [[ ]] patterns, set -u",
         "DerpScript: an unfinished here-document or one in a condition is found before anything runs",
         "DerpScript: bad array index, here-string to a non-filter, bad trap, cuts that do not match",
-        "DerpScript: ERR trap only for a failure that stops the script, exit in it, empty word in [[ ]], quoted pattern",
+        "DerpScript: ERR trap (not for an ignored failure), exit in it, empty word in [[ ]], quoted pattern",
         "DerpScript: a here-string in a condition is refused before anything runs",
     ],
     run: g_time_script,
