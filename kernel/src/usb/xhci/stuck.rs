@@ -16,6 +16,9 @@ const CC_STOPPED: u8 = 26;
 /// How many failed transfers are told about: a device may fail as often as it likes.
 const SAID: u32 = 8;
 
+/// How long after the frame that led to a restart another one may lead to the next.
+pub(super) const AGAIN: u64 = 30 * cpu::TIMER_HZ;
+
 static FAILED_SAID: AtomicU32 = AtomicU32::new(0);
 
 /// A transfer ended with an error (a stall is how a device says no and is not told).
@@ -54,13 +57,13 @@ impl Controller {
         }
         let input = address & 0x80 != 0;
         // an IN transfer is silent only if something was sent that the device should have answered
-        let waited = if input { now.saturating_sub(last_out) } else { age };
+        let waited = if input { age.min(now.saturating_sub(last_out)) } else { age };
         if input && (!bulk_in || last_out == 0 || waited < cpu::TIMER_HZ) {
             return;
         }
         let (trb, next) = (e.data_trb, e.ring.as_ref().map_or(0, Ring::head));
         // for an IN transfer the steps count from the first unanswered frame, not per queued transfer: once each until
-        // the device answers
+        // the device answers or `AGAIN` is over
         let (rung, restarted) = if input { (step >= 1, step >= 2) } else { (e.rung_again, true) };
         if !rung {
             if input {

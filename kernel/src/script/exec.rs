@@ -69,6 +69,8 @@ struct Run<'a> {
     exit_trap: Option<String>,
     err_trap: Option<String>,
     in_trap: bool,
+    /// The ERR trap ran for the last command: a function that ends with it is not a second failure.
+    err_told: bool,
     runtime: &'a efi::RuntimeServices,
     files: &'a mut Files,
 }
@@ -117,6 +119,7 @@ impl Run<'_> {
 
     /// Runs a command line; its status is in `status()` afterwards.
     fn execute(&mut self, command: &Command) -> Flow {
+        self.err_told = false;
         let line = match self.expand(&command.text) {
             Ok(line) => line,
             Err(error) => {
@@ -139,6 +142,10 @@ impl Run<'_> {
     /// Runs a line whose variables are replaced: a script word (`exit`, `return`, a function) or a shell command.
     fn dispatch(&mut self, line: &str) -> Flow {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let option = word == "set" && matches!(rest.trim(), "-e" | "+e" | "-u" | "+u");
+        if option || matches!(word, "local" | "trap" | "trace") {
+            set_status(0); // these succeed unless they say otherwise: no failure of the command before is theirs
+        }
         match word {
             "exit" => {
                 let code = rest.trim();
@@ -156,7 +163,7 @@ impl Run<'_> {
             "continue" if rest.trim().is_empty() => return Flow::Continue,
             "local" => self.local(rest),
             "trap" => self.trap(rest),
-            "set" if matches!(rest.trim(), "-e" | "+e" | "-u" | "+u") => self.option(rest.trim()),
+            "set" if option => self.option(rest.trim()),
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
                 "off" => self.echo = false,
@@ -208,8 +215,12 @@ impl Run<'_> {
                     return Flow::Done;
                 }
                 // the ERR trap runs with `set +e` too; its own `exit N` ends the script
-                if let Some(Flow::Exit(exit)) = self.run_trap(true) {
-                    return Flow::Exit(exit);
+                if !self.err_told {
+                    let trap = self.run_trap(true);
+                    self.err_told = true;
+                    if let Some(Flow::Exit(exit)) = trap {
+                        return Flow::Exit(exit);
+                    }
                 }
                 if !self.errexit {
                     set_status(code);
@@ -372,6 +383,7 @@ pub fn run_text(
                 exit_trap: None,
                 err_trap: None,
                 in_trap: false,
+                err_told: false,
                 runtime,
                 files,
             };

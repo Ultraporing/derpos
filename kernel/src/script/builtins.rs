@@ -55,22 +55,22 @@ fn evaluate_double(words: &[&str], quoted: &[bool], files: &mut Files) -> Result
     }
 }
 
-/// For each word of `pipe::words(args)`: was a quote in it?
+/// For each word of `pipe::words(args)`: was all of it in quotes? (`"a"*` is still a pattern)
 fn quoted_flags(args: &str) -> Vec<bool> {
-    let (mut out, mut quote, mut any, mut quoted) = (Vec::new(), None, false, false);
+    let (mut out, mut quote, mut any, mut quoted) = (Vec::new(), None, false, true);
     for c in args.chars() {
         match c {
             '"' | '\'' if quote.is_none() || quote == Some(c) => {
                 quote = if quote.is_some() { None } else { Some(c) };
-                (any, quoted) = (true, true);
+                any = true;
             }
             c if c.is_whitespace() && quote.is_none() => {
                 if any {
                     out.push(quoted);
-                    (any, quoted) = (false, false);
+                    (any, quoted) = (false, true);
                 }
             }
-            _ => any = true,
+            _ => (any, quoted) = (true, quoted && quote.is_some()),
         }
     }
     if any {

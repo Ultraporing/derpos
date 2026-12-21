@@ -277,12 +277,13 @@ fn script_checks(r: &mut R, o: &Outs) {
     );
     r.check(
         "DerpScript: ERR trap (not for an ignored failure), exit in it, empty word in [[ ]], quoted pattern",
-        has_all(&o[46], &["e1 1", "e2 0", "q1 1", "q2 0", "q3 1"])
+        has_all(&o[46], &["e1 1", "e2 0", "q1 1", "q2 0", "q3 1", "q4 0"])
             && o[46].contains("line 17 failed") == false
             && o[46]
                 .split_once("after-ignored")
                 .is_some_and(|(a, b)| !a.contains("err-trap") && b.contains("err-trap"))
-            && !o[46].contains("never"),
+            && !o[46].contains("never")
+            && o[46].matches("once-told").count() == 1,
     );
     r.check(
         "DerpScript: a here-string in a condition is refused before anything runs",

@@ -83,9 +83,12 @@ impl Controller {
         (e.data_trb, e.last_trb, e.length, e.residual) = (trb, trb, length, 0);
         (e.busy, e.submitted) = (true, true);
         (e.since, e.rung_again) = (cpu::ticks(), false);
-        // the clock runs from the first frame without an answer: a host that keeps asking does not put it off
-        if address & 0x80 == 0 && d.last_out == 0 {
-            (d.last_out, d.out_step) = (cpu::ticks().max(1), 0);
+        // the clock runs from the first frame without an answer: a host that keeps asking does not put it off.
+        // After a restart the watch begins again some time later (a quiet network answers nothing for long).
+        let now = cpu::ticks().max(1);
+        let again = d.out_step >= 2 && now.saturating_sub(d.last_out) > stuck::AGAIN;
+        if address & 0x80 == 0 && (d.last_out == 0 || again) {
+            (d.last_out, d.out_step) = (now, 0);
         }
         write32(self.doorbells + 4 * slot as usize, index as u32);
         Ok(())
