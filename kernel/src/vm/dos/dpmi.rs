@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 pub(super) const HOST: usize = 0xF_8000;
 const GDT: usize = HOST;
 const IDT: usize = HOST + 0x100;
-const STUBS: usize = 0x1000; // offset in the host code segment
+pub(super) const STUBS: usize = 0x1000; // offset in the host code segment
 const LDT: usize = HOST + 0x2000;
 pub(super) const LDT_ENTRIES: usize = 1024;
 /// The real mode address of the switch entry (a `vmmcall`).
@@ -23,7 +23,7 @@ pub(super) const SWITCH: u16 = 0x900;
 pub(super) const CALLBACKS: u16 = 0xA00;
 /// Where the hardware interrupts 8-15 are while the program is in protected mode (they are exceptions otherwise).
 pub(super) const IRQ_BASE: u8 = 0x50;
-const HOST_CODE: u16 = 0x08;
+pub(super) const HOST_CODE: u16 = 0x08;
 const LDT_SELECTOR: u16 = 0x10;
 
 pub struct Dpmi {
@@ -80,7 +80,7 @@ pub fn descriptor(base: u32, limit: u32, access: u8, flags: u8) -> u64 {
 }
 
 /// The parts of a descriptor as the VMCB holds them: attributes, limit (in bytes) and base.
-fn cached(d: u64) -> (u16, u32, u64) {
+pub(super) fn cached(d: u64) -> (u16, u32, u64) {
     let attributes = (d >> 40 & 0xFF) as u16 | ((d >> 52 & 0xF) as u16) << 8;
     let mut limit = (d & 0xFFFF) as u32 | ((d >> 48 & 0xF) as u32) << 16;
     if d >> 55 & 1 != 0 {
@@ -120,6 +120,8 @@ impl<H: Host> Dos<H> {
         for n in 0..16 {
             ram[((BIOS as usize) << 4) + CALLBACKS as usize + n * 4] = 0xCF; // iret
         }
+        let at = HOST + super::dpmi_exc::EXC_RET;
+        ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCF]); // the exception handlers return here
         let at = (BIOS as usize) << 4 | SWITCH as usize;
         ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCB]);
     }
@@ -244,7 +246,7 @@ impl<H: Host> Dos<H> {
         self.dpmi.exceptions = [(0, 0); 32];
     }
 
-    fn fail_exit(&mut self, message: &str) {
+    pub(super) fn fail_exit(&mut self, message: &str) {
         self.out(message.as_bytes());
         self.exit = Some(0xFF);
     }
@@ -257,6 +259,7 @@ impl<H: Host> Dos<H> {
             0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x16 | 0x1A | 0x20 | 0x21 | 0x29 | 0x2F | 0x33 => {
                 self.service(vector as u8)
             }
+            256 => self.exception_return(),
             v if v as u8 >= IRQ_BASE && (v as u8) < IRQ_BASE + 8 => self.pic_eoi(),
             v if v < 0x20 => {
                 // the stub's gate pushed (error code for 8 and 10-14, 17), EIP, CS, EFLAGS of the faulting instruction
@@ -266,6 +269,9 @@ impl<H: Host> Dos<H> {
                     let at = ss.wrapping_add(esp).wrapping_add(n * 4);
                     s.machine.memory.ram().get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 };
+                if self.exception_deliver(v, with_error) {
+                    return;
+                }
                 let first = with_error as usize;
                 let (error, eip, cs) =
                     (if with_error { dword(self, 0) } else { 0 }, dword(self, first), dword(self, first + 1));
