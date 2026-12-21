@@ -5,9 +5,11 @@ mod badptr;
 mod crt;
 mod files;
 mod gui;
+mod handlelist;
 mod mapping;
 mod memtime;
 mod once;
+mod overlapped;
 mod pipes;
 mod poke;
 mod pool;
@@ -19,7 +21,9 @@ mod sehfault;
 mod shlwapi;
 mod suspended;
 mod sync;
+mod sysext;
 mod tls;
+mod wsock;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -45,6 +49,8 @@ fn main() {
         Some("sehfilter") => sehfault::filter(),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
+        Some("sysext") => sysext::run(),
+        Some("wsock") => wsock::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
         Some("once") => once::run(),
         Some("pool") => pool::run(),
@@ -54,6 +60,11 @@ fn main() {
         Some("tls") => tls::run(),
         Some("procs") => procs::run(&args[2]),
         Some("pipes") => pipes::run(&args[2]),
+        Some("overlapped") => overlapped::run(),
+        Some("handlelist") => handlelist::run(&args[2]),
+        Some("handlechild") => handlelist::child(&args[2..]),
+        Some("capture") => overlapped::capture(&args[2]),
+        Some("capturechild") => overlapped::capture_child(&args[2..]),
         Some("procenv") => procenv::run(&args[2]),
         Some("suspended") => suspended::run(&args[2]),
         Some("child") => procs::child(&args[2..]),

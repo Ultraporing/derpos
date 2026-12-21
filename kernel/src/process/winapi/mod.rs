@@ -58,7 +58,10 @@ pub(super) struct State {
     env_block: u64,                     // the block GetEnvironmentStrings gave, 0 after the variables changed
     cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
     pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
+    priority_class: u32,                // SetPriorityClass: 0 is the normal class (sysinfo.rs)
+    sockets: u32,                       // WSAStartup calls not yet matched by WSACleanup (winsock.rs)
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
+    ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -90,17 +93,22 @@ mod mapping;
 mod memapi;
 mod namedpipes;
 mod native;
+mod ntpipes;
 mod ordinals;
+mod overlapped;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
 mod pipes;
 mod pool;
 mod poolapi;
+mod procattr;
 mod processes;
 mod registry;
 mod runtime;
 mod sync;
+mod sysinfo;
+mod sysmisc;
 mod system;
 mod tables;
 mod threadobj;
@@ -111,9 +119,11 @@ mod tls;
 mod usermem;
 mod wildcard;
 mod window;
+mod winsock;
 
 use apinames::*;
 use native::*;
+use overlapped::FLAG_OVERLAPPED;
 use pecheck::{IMPORT_DLLS, IMPORT_LIMIT};
 use tables::*;
 
@@ -243,13 +253,16 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 24] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 30] = [
     runtime::call,
     sync::call,
     timers::call,
     processes::call,
     pipes::call,
     namedpipes::call,
+    overlapped::call,
+    ntpipes::call,
+    procattr::call,
     threadobj::call,
     memapi::call,
     mapping::call,
@@ -268,6 +281,9 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 24] = [
     dll::call,
     system::call,
     crtsup::call,
+    sysinfo::call,
+    sysmisc::call,
+    winsock::call,
 ];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
@@ -277,6 +293,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         return Done::Exit(127);
     }
     let name = API.get(id as usize).copied().unwrap_or("");
+    p.poll_overlapped(false);
     for group in GROUPS {
         let done = group(p, rsp, name, a);
         if !matches!(done, Done::Next) {
@@ -289,5 +306,5 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
 
 /// The parts of the Windows layer that can be checked without a program (`selftest`).
 pub(super) fn selftest() -> bool {
-    paths::selftest() && cmdline::selftest()
+    paths::selftest() && cmdline::selftest() && sysinfo::selftest() && winsock::selftest()
 }

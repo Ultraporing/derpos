@@ -28,9 +28,21 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `WaitNamedPipeA/W`, `TransactNamedPipe`, `PeekNamedPipe`, `SetNamedPipeHandleState`, `GetNamedPipeInfo` and
   `GetNamedPipeHandleState`, in byte and message mode, inbound, outbound or duplex. The names belong to one run: the
   program and the programs it starts see each other's pipes, nothing else does. Limits: 32 names, 128 instances,
-  200 characters per name, 64 KiB per direction (a message at most that long). Every call waits (there is no
-  overlapped I/O, `PIPE_NOWAIT`, `CallNamedPipe` or client impersonation; an `OVERLAPPED` is ignored), and the
+  200 characters per name, 64 KiB per direction (a message at most that long). Calls wait, except on handles
+  opened with `FILE_FLAG_OVERLAPPED` (there is no `PIPE_NOWAIT`, `CallNamedPipe` or client impersonation), and the
   security attributes only decide whether a child inherits the handle
+- Overlapped I/O (#92): `ReadFile`, `WriteFile` and `ConnectNamedPipe` with an `OVERLAPPED` on a handle opened with
+  `FILE_FLAG_OVERLAPPED` (`CreateNamedPipe`, `CreateFile`), `GetOverlappedResult(Ex)`, `CancelIo`, `CancelIoEx`, the
+  event of the `OVERLAPPED` and `HasOverlappedIoCompleted`. What cannot finish at once returns `ERROR_IO_PENDING` and
+  is queued with the process (64 operations, 4 MiB of data waiting to be written); it finishes while the program runs:
+  in the wait functions, in `GetOverlappedResult` and at most once per tick in any other call, so a result can come up
+  to 10 ms late. The `OVERLAPPED` and the buffer are checked again at that moment. A written buffer is copied at the
+  call. Closing the handle cancels what waits. Files finish at once, from the offset in the `OVERLAPPED`. No
+  completion ports or `ReadFileEx` routines; `CancelIo` ends the operations of the handle of any thread. Rust's
+  `std::process::Command` with captured output works (it makes its pipes with `NtOpenFile`, `NtCreateNamedPipeFile`
+  and reads them overlapped); `NUL` opens as an empty device
+- `STARTUPINFOEX` with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`: the child inherits just the listed handles (they must be
+  inheritable). Other attributes are refused
 - Environment variables and the current folder of the program (`SetEnvironmentVariable`, `SetCurrentDirectory`);
   a relative name starts in the current folder once one is set, a folder is checked to exist
 - Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`, file mappings (`CreateFileMapping`,
@@ -44,6 +56,16 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded
+- Start-up questions of larger programs (#34): folders of Windows, machine and user name, drive letters, processors
+  (counts, masks, current number), priority classes (kept, not used), power status, disk space, `MulDiv`,
+  `VerifyVersionInfoW` and `RtlGetVersion` (Windows 10 22H2), interlocked lists, `ProcessPrng`/`BCryptGenRandom`/
+  `SystemFunction036`/`CryptGenRandom`, COM start-up (`CoInitializeEx`, `CoTaskMemAlloc`; no class is registered, so
+  `CoCreateInstance` fails with `REGDB_E_CLASSNOTREG`). Console calls (`GetConsoleScreenBufferInfo`,
+  `SetConsoleTextAttribute`, ...) fail with "invalid handle", like for a redirected console
+- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa` and
+  `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
+  `gethostbyname` with `WSAHOST_NOT_FOUND`, all other calls with `WSAENOTSOCK`. A program that can live without a
+  network starts; none can use one yet
 - Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
   `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
   `SetUnhandledExceptionFilter`; see below
@@ -52,8 +74,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 - 32-bit and 16-bit programs
 - Most programs with windows of their own, and 3D games
-- Completion routines of timers, overlapped I/O (so `std::process::Command` with captured output, which reads its pipes
-  that way), `STARTUPINFOEX` handle lists, file mappings between programs
+- Completion routines of timers and `ReadFileEx`, I/O completion ports, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.

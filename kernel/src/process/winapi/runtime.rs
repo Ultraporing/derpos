@@ -12,7 +12,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "ExitProcess" | "exit" | "_exit" | "terminate" => Done::Exit(a[0] as i32),
         // a few features the C runtime asks about: SSE2 and the ones every x86-64 CPU has; no fast fail
         "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
-        "GetStartupInfoW" => {
+        "GetStartupInfoW" | "GetStartupInfoA" => {
             if p.accessible(a[0], 104, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 104) }
                 p.store_dword(a[0], 104);
@@ -187,7 +187,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             super::super::report_stop(vector, error, rip, address);
             Done::Exit(139)
         }
-        "IsThreadAFiber" | "IsDebuggerPresent" | "GetProcessAffinityMask" => none,
+        "IsThreadAFiber" | "IsDebuggerPresent" => none,
         "SetThreadStackGuarantee" => Done::Return(1),
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
@@ -196,7 +196,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "RtlNtStatusToDosError" => Done::Return(5),
-        "GetSystemInfo" => {
+        "GetSystemInfo" | "GetNativeSystemInfo" => {
             if p.accessible(a[0], 48, true) {
                 let cpus = task::cpus().len();
                 let mut info = [0u8; 48];

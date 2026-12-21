@@ -68,6 +68,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }),
         // WriteFile and WriteConsoleA(handle, buffer, count, &written, reserved)
         "WriteFile" | "WriteConsoleA" => {
+            let ov = if name == "WriteFile" { p.stack_argument(rsp, 0) } else { 0 };
+            if p.wants_overlapped(a[0], ov) {
+                return p.overlapped_io(true, [a[0], a[1], a[2], a[3], ov]);
+            }
             let n = p.write(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
@@ -116,6 +120,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "ReadFile" => {
+            let ov = p.stack_argument(rsp, 0);
+            if p.wants_overlapped(a[0], ov) {
+                return p.overlapped_io(false, [a[0], a[1], a[2], a[3], ov]);
+            }
             p.winx.more_data = false;
             let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
@@ -179,13 +187,21 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 p.win_error = 87;
                 return Done::Return(INVALID_HANDLE as u64);
             };
+            let overlapped = p.stack_argument(rsp, 1) & FLAG_OVERLAPPED != 0;
+            if path.eq_ignore_ascii_case("NUL") || path.eq_ignore_ascii_case(NUL_PATH) {
+                let inherit = p.asks_inherit(a[3]);
+                return Done::Return(p.open_nul(inherit));
+            }
             if path.get(..named::PREFIX.len()).is_some_and(|head| head.eq_ignore_ascii_case(named::PREFIX)) {
                 let inherit = p.asks_inherit(a[3]);
-                return Done::Return(p.open_pipe_client(&path, a[1], inherit));
+                return Done::Return(p.open_pipe_client(&path, a[1], (inherit, overlapped)));
             }
             let handle = p.create_file(path, a[1], disposition);
-            if handle != INVALID_HANDLE as u64 && p.asks_inherit(a[3]) {
-                p.set_inherit(handle - HANDLE_BASE, true);
+            if handle != INVALID_HANDLE as u64 {
+                p.set_overlapped(handle - HANDLE_BASE, overlapped);
+                if p.asks_inherit(a[3]) {
+                    p.set_inherit(handle - HANDLE_BASE, true);
+                }
             }
             Done::Return(handle)
         }
@@ -194,6 +210,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "CloseHandle" => {
+            p.overlapped_closed(fd(a[0]));
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
         }

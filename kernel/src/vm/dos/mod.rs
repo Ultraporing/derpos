@@ -14,6 +14,7 @@ mod disk;
 mod dma;
 mod dpmi;
 mod dpmi31;
+mod dpmi_exc;
 mod dpmi_rm;
 mod ems;
 mod exec;

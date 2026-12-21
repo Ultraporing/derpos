@@ -78,6 +78,15 @@ pub const USB: Group = Group {
     run: g_usb,
 };
 
+pub const DOS_DPMI: Group = Group {
+    name: "dos-dpmi",
+    needs: 0,
+    heavy: false,
+    weight: 3,
+    checks: &["DOS: a DPMI exception (division by zero) reaches the program's handler, which skips the instruction"],
+    run: g_dos_dpmi,
+};
+
 pub const DOS_SOUND: Group = Group {
     name: "dos-sound",
     needs: 0,

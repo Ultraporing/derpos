@@ -28,7 +28,16 @@ const CALLS: &[(u32, u64, u8)] = &[
     (125, 10, 1),  // mprotect
     (145, 19, 2),  // readv (32 bit vectors, see `vectored`)
     (146, 20, 2),  // writev
+    (118, 74, 0),  // fsync
+    (133, 81, 0),  // fchdir
+    (12, 80, 1),   // chdir
+    (37, 62, 0),   // kill
+    (64, 110, 0),  // getppid
     (158, 24, 0),  // sched_yield
+    (168, 7, 1),   // poll
+    (220, 217, 2), // getdents64
+    (221, 72, 0),  // fcntl64
+    (295, 257, 2), // openat
     (183, 79, 1),  // getcwd
     (192, 9, 1),   // mmap2
     (199, 102, 0), // getuid32
@@ -48,6 +57,11 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     let saved = frame.saved;
     // eax; arguments ebx, ecx, edx, esi, edi, ebp. The upper halves of the registers mean nothing.
     let number = saved[14] as u32;
+    let raw = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
+    if let Some(result) = super::i386_calls::translated(number, raw) {
+        frame.saved[14] = result as u32 as u64;
+        return killed(frame);
+    }
     let mut a = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
     let answer = match number {
         243 => Some(set_thread_area(a[0])),
@@ -64,6 +78,17 @@ pub fn syscall32(frame: &mut Frame) -> bool {
         if pointers >> i & 1 != 0 && *value != 0 {
             *value += BASE; // null stays null
         }
+    }
+    // arguments that are signed ints: a negative one must stay negative in 64 bits
+    let signed: &[usize] = match number {
+        37 => &[0, 1], // kill(pid, signal)
+        168 => &[2],   // poll timeout
+        295 => &[0],   // openat directory (AT_FDCWD is -100)
+        192 => &[4],   // mmap2 descriptor (-1 for anonymous memory)
+        _ => &[],
+    };
+    for &i in signed {
+        a[i] = a[i] as u32 as i32 as i64 as u64;
     }
     if number == 192 {
         a[5] *= PAGE; // mmap2 counts the offset in pages

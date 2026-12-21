@@ -134,10 +134,11 @@ fn test_answer(nonce: u64, unix: i64, stratum: u8, leap: u8) -> [u8; 48] {
 }
 
 pub fn selftest() -> bool {
-    let nonce = 0x1122_3344_5566_7788;
+    // random like the real one (a fixed value here is flagged as a hard-coded nonce); odd, so that +2 differs
+    let nonce = u64::from_le_bytes(crate::rng::bytes::<8>()) | 1;
     let t = MIN_UNIX + 1_000_000;
     let good = parse(&test_answer(nonce, t, 2, 0), nonce) == Ok(t * 1000 + 500);
-    let spoofed = parse(&test_answer(nonce, t, 2, 0), nonce + 2).is_err();
+    let spoofed = parse(&test_answer(nonce, t, 2, 0), nonce.wrapping_add(2)).is_err();
     let mut kod = test_answer(nonce, t, 0, 0);
     kod[12..16].copy_from_slice(b"RATE");
     let kiss = parse(&kod, nonce).err().and_then(|r| r.kiss) == Some(*b"RATE");

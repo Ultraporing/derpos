@@ -116,6 +116,8 @@ impl Process {
                 if close_source {
                     self.close(descriptor);
                 }
+                let overlapped = self.is_overlapped(descriptor);
+                self.set_overlapped(new as u64, overlapped);
                 self.set_inherit(new as u64, inherit);
                 new as u64 + HANDLE_BASE
             }

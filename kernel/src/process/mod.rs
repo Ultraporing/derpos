@@ -19,6 +19,7 @@ mod family;
 mod fileops;
 mod files;
 mod i386;
+mod i386_calls;
 mod io;
 mod jobs;
 mod loader;
@@ -82,6 +83,10 @@ const PAGE_LIMIT: usize = 512 * 1024 * 1024 / 4096;
 const FILE_LIMIT: usize = 1 << 20;
 const OPEN_LIMIT: usize = 64;
 const PIPE_SIZE: usize = 64 * 1024;
+/// The path of the NUL device a Windows program opened: reads end at once, writes go nowhere.
+/// The marker of the handle of `\\??\\PIPE\\`, the root that anonymous pipes are made in.
+const PIPE_SYSTEM_PATH: &str = "\\Device\\NamedPipe\\";
+const NUL_PATH: &str = "\\\\.\\NUL";
 
 /// What the program asks of the thread that owns the volume.
 pub enum Request {

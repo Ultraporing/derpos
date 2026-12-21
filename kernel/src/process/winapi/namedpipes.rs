@@ -1,5 +1,5 @@
 //! Named pipes: CreateNamedPipe, ConnectNamedPipe, opening `\\.\pipe\name` with CreateFile, WaitNamedPipe and what
-//! goes with them. All calls block; overlapped I/O is not done (an OVERLAPPED is ignored, the call waits).
+//! goes with them. Calls block, except on a handle opened with FILE_FLAG_OVERLAPPED (overlapped.rs).
 
 use super::*;
 use crate::process::named::{self, INBOUND, OUTBOUND, UNLIMITED};
@@ -23,7 +23,7 @@ impl Process {
     }
 
     /// A descriptor for the end, or None when no more files can be open.
-    fn add_pipe_file(&mut self, end: PipeEnd, inherit: bool) -> Option<u64> {
+    pub(super) fn add_pipe_file(&mut self, end: PipeEnd, (inherit, overlapped): (bool, bool)) -> Option<u64> {
         let used = self.files.iter().filter(|f| f.is_some()).count();
         if used + 1 > OPEN_LIMIT {
             return None;
@@ -41,6 +41,7 @@ impl Process {
         };
         let descriptor = self.add_file(Some(file), first) as u64;
         self.set_inherit(descriptor, inherit);
+        self.set_overlapped(descriptor, overlapped);
         Some(descriptor + HANDLE_BASE)
     }
 
@@ -73,7 +74,7 @@ impl Process {
         };
         let end = instance.server_end();
         end.message_read.store(read_message, Ordering::Relaxed);
-        match self.add_pipe_file(end, inherit) {
+        match self.add_pipe_file(end, (inherit, open_mode & FLAG_OVERLAPPED != 0)) {
             Some(handle) => handle,
             None => {
                 self.win_error = 4; // too many open files
@@ -83,23 +84,28 @@ impl Process {
     }
 
     /// CreateFile of `\\.\pipe\name`: a client end of an instance that waits.
-    pub(super) fn open_pipe_client(&mut self, path: &str, access: u64, inherit: bool) -> u64 {
+    pub(super) fn open_pipe_client(&mut self, path: &str, access: u64, flags: (bool, bool)) -> u64 {
         let invalid = INVALID_HANDLE as u64;
         let Some(name) = named::short_name(path) else {
             self.win_error = 2;
             return invalid;
         };
+        let claimed = self.shared.named.lock().claim(&name);
+        match claimed {
+            Ok(instance) => self.join_instance(instance, access, flags),
+            Err(error) => {
+                self.win_error = error;
+                invalid
+            }
+        }
+    }
+
+    /// A client end of a claimed instance, for the access wanted; the claim is given up if that fails.
+    pub(super) fn join_instance(&mut self, instance: Arc<named::Instance>, access: u64, flags: (bool, bool)) -> u64 {
+        let invalid = INVALID_HANDLE as u64;
         let both = access & GENERIC_ALL != 0;
         let read = both || access & (GENERIC_READ | 1) != 0;
         let write = both || access & (GENERIC_WRITE | 2 | 4) != 0;
-        let claimed = self.shared.named.lock().claim(&name);
-        let instance = match claimed {
-            Ok(instance) => instance,
-            Err(error) => {
-                self.win_error = error;
-                return invalid;
-            }
-        };
         // the server reads what a client writes and the other way round
         let (can_read, can_write) = (instance.access & OUTBOUND != 0, instance.access & INBOUND != 0);
         if (read && !can_read) || (write && !can_write) || (!read && !write) {
@@ -116,7 +122,7 @@ impl Process {
         let token = Arc::new(());
         instance.attach(&token);
         end.client = Some(token);
-        match self.add_pipe_file(end, inherit) {
+        match self.add_pipe_file(end, flags) {
             Some(handle) => {
                 task::wake(key(&*instance)); // the server's ConnectNamedPipe
                 handle
@@ -130,13 +136,13 @@ impl Process {
     }
 
     /// The server end behind a handle, with its instance.
-    fn server_of(&mut self, handle: u64) -> Result<Arc<named::Instance>, u32> {
+    pub(super) fn server_of(&mut self, handle: u64) -> Result<Arc<named::Instance>, u32> {
         let descriptor = self.descriptor_of(handle).ok_or(6u32)?;
         let end = self.file(descriptor).and_then(|f| f.pipe.as_ref()).ok_or(6u32)?;
         end.instance.clone().ok_or(1u32)
     }
 
-    fn connect_named_pipe(&mut self, handle: u64) -> Done {
+    fn connect_named_pipe(&mut self, handle: u64, ov: u64) -> Done {
         let instance = match self.server_of(handle) {
             Ok(instance) => instance,
             Err(error) => return self.fail(error),
@@ -145,6 +151,9 @@ impl Process {
         if instance.is_claimed() {
             // a client came first (or went already)
             return self.fail(if instance.client_gone() { NO_DATA } else { PIPE_CONNECTED });
+        }
+        if self.wants_overlapped(handle, ov) {
+            return self.overlapped_connect(handle, instance, ov);
         }
         while !instance.is_claimed() {
             if self.interrupted() {
@@ -275,7 +284,7 @@ impl Process {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     match name {
         "CreateNamedPipeA" | "CreateNamedPipeW" => Done::Return(p.create_named_pipe(rsp, name.ends_with('W'), a)),
-        "ConnectNamedPipe" => p.connect_named_pipe(a[0]),
+        "ConnectNamedPipe" => p.connect_named_pipe(a[0], a[1]),
         "DisconnectNamedPipe" => p.disconnect_named_pipe(a[0]),
         "WaitNamedPipeA" => {
             let path = p.path(a[0]);
