@@ -141,6 +141,7 @@ impl Run<'_> {
 
     /// Runs a line whose variables are replaced: a script word (`exit`, `return`, a function) or a shell command.
     fn dispatch(&mut self, line: &str) -> Flow {
+        self.err_told = false; // a `$(...)` in the line may have set it
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         let option = word == "set" && matches!(rest.trim(), "-e" | "+e" | "-u" | "+u");
         if option || matches!(word, "local" | "trap" | "trace") {

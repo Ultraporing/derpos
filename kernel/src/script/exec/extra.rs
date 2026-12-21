@@ -136,6 +136,7 @@ impl Run<'_> {
         } else {
             here.text.clone()
         };
+        self.err_told = false; // a `$(...)` in the text may have set it
         crate::shell::execute_with_input(line, crate::vars::cut(&body, here::MAX_BODY), self.runtime, self.files);
         Flow::Done
     }

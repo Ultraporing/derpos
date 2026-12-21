@@ -26,7 +26,7 @@ pub const MORE_SCRIPTS: &[(&str, &str)] = &[
     (
         "C9.DS",
         "@trace off\ntrap 'echo err-trap' ERR\n-false\necho after-ignored\nset +e\nfalse\n[[ $V == x ]]\necho e1 $?\n[[ $V != x ]]\necho e2 $?\n\
-         set A=abc\n[[ $A == \"a*\" ]]\necho q1 $?\n[[ $A == a* ]]\necho q2 $?\n[[ \"$A\" == \"a*\" ]]\necho q3 $?\n[[ \"$A\" == \"a\"* ]]\necho q4 $?\n\
+         set A=abc\n[[ $A == \"a*\" ]]\necho q1 $?\n[[ $A == a* ]]\necho q2 $?\n[[ \"$A\" == \"a*\" ]]\necho q3 $?\n[[ \"$A\" == \"a\"* ]]\necho q4 $?\n[[ $A == \"*\"c ]]\necho q5 $?\n\
          trap 'echo once-told' ERR\nfunction f\n  false\nend\nf\nset -e\n\
          trap 'exit 7' ERR\nfalse\necho never\n",
     ),

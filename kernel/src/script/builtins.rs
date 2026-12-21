@@ -35,29 +35,28 @@ fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
     }
 }
 
-/// `[[ ... ]]`: like `test`, and `A == pattern` / `A != pattern` match with `*`, `?` and `[...]`.
-fn evaluate_double(words: &[&str], quoted: &[bool], files: &mut Files) -> Result<bool, &'static str> {
-    let literal = quoted.last() == Some(&true); // of the pattern, whatever the left side is
+/// `[[ ... ]]`: like `test`, and `A == pattern` / `A != pattern` match with `*`, `?` and `[...]`. `patterns` holds the
+/// same words as `pattern_words` gives them.
+fn evaluate_double(words: &[&str], patterns: &[String], files: &mut Files) -> Result<bool, &'static str> {
+    let fits = |text: &str| super::pattern::matches(patterns.last().map_or("", String::as_str), text);
     match words {
-        ["!", rest @ ..] => evaluate_double(rest, quoted.get(1..).unwrap_or(&[]), files).map(|v| !v),
-        // a quoted pattern is the text itself: `[[ $A == "a*" ]]` does not match "abc"
-        [text, "==" | "=", pattern] if literal => Ok(text == pattern),
-        [text, "!=", pattern] if literal => Ok(text != pattern),
-        [text, "==" | "=", pattern] => Ok(super::pattern::matches(pattern, text)),
-        [text, "!=", pattern] => Ok(!super::pattern::matches(pattern, text)),
+        ["!", rest @ ..] => evaluate_double(rest, patterns, files).map(|v| !v),
+        [text, "==" | "=", _] => Ok(fits(text)),
+        [text, "!=", _] => Ok(!fits(text)),
         // an unquoted empty variable is gone from the expanded line: `[[ $V == x ]]` is `[[ == x ]]` (compares "" with
         // x), `[[ x == $V ]]` is `[[ x == ]]` (compares x with "")
-        ["==" | "=", pattern] => Ok(if literal { pattern.is_empty() } else { super::pattern::matches(pattern, "") }),
-        ["!=", pattern] => Ok(if literal { !pattern.is_empty() } else { !super::pattern::matches(pattern, "") }),
+        ["==" | "=", _] => Ok(fits("")),
+        ["!=", _] => Ok(!fits("")),
         [text, "==" | "="] => Ok(text.is_empty()),
         [text, "!="] => Ok(!text.is_empty()),
         _ => evaluate(words, files),
     }
 }
 
-/// For each word of `pipe::words(args)`: was all of it in quotes? (`"a"*` is still a pattern)
-fn quoted_flags(args: &str) -> Vec<bool> {
-    let (mut out, mut quote, mut any, mut quoted) = (Vec::new(), None, false, true);
+/// The words of `pipe::words(args)` as patterns: a wildcard in quotes stands for itself (`"a*"` does not match "abc",
+/// `"a*"b*` matches "a*bc"), so it becomes a class of one character.
+fn pattern_words(args: &str) -> Vec<String> {
+    let (mut out, mut word, mut quote, mut any) = (Vec::new(), String::new(), None, false);
     for c in args.chars() {
         match c {
             '"' | '\'' if quote.is_none() || quote == Some(c) => {
@@ -66,15 +65,22 @@ fn quoted_flags(args: &str) -> Vec<bool> {
             }
             c if c.is_whitespace() && quote.is_none() => {
                 if any {
-                    out.push(quoted);
-                    (any, quoted) = (false, true);
+                    out.push(core::mem::take(&mut word));
+                    any = false;
                 }
             }
-            _ => (any, quoted) = (true, quoted && quote.is_some()),
+            '*' | '?' | '[' if quote.is_some() => {
+                word.extend(['[', c, ']']);
+                any = true;
+            }
+            c => {
+                word.push(c);
+                any = true;
+            }
         }
     }
     if any {
-        out.push(quoted);
+        out.push(word);
     }
     out
 }
@@ -129,7 +135,9 @@ pub fn run(command: &str, args: &str, files: &mut Files) -> bool {
                 set_status(2);
                 return true;
             }
-            match evaluate_double(&words, quoted_flags(args).get(..words.len()).unwrap_or(&[]), files) {
+            let mut patterns = pattern_words(args);
+            patterns.truncate(words.len()); // without the ]]
+            match evaluate_double(&words, &patterns, files) {
                 Ok(true) => {}
                 Ok(false) => set_status(1),
                 Err(message) => {
