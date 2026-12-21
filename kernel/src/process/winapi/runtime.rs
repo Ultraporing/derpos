@@ -180,8 +180,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetConsoleMode" => ok(false, p),
         "GetConsoleOutputCP" | "GetACP" => Done::Return(65001),
         "SetFileTime" => Done::Return(1),
+        // derpbase.dll found no handler for a CPU fault: the details are the four words the kernel wrote after the record
+        "DerpFaultStopped" => {
+            let word = |p: &mut Process, i: u64| p.read_qword(a[0].wrapping_add(i * 8)).unwrap_or(0);
+            let (vector, error, rip, address) = (word(p, 0), word(p, 1), word(p, 2), word(p, 3));
+            super::super::report_stop(vector, error, rip, address);
+            Done::Exit(139)
+        }
         "IsThreadAFiber" | "IsDebuggerPresent" | "GetProcessAffinityMask" => none,
-        "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
+        "SetThreadStackGuarantee" => Done::Return(1),
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 16) }

@@ -86,6 +86,10 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn ss(&self) -> u64 {
+        self.ss
+    }
+
     /// A thread that has not run yet: kernel segments, interrupts on, and
     /// `argument` in rcx.
     pub fn new(entry: u64, stack: u64, argument: u64) -> Frame {
@@ -199,8 +203,9 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if int80 || vector < 32 && from_user && vector != 2 && vector != 8 {
         let address: u64;
         unsafe { asm!("mov {}, cr2", out(reg) address) }
-        crate::process::fault(frame, address);
-        return crate::task::switch(pointer);
+        // SAFETY: the frame of this exception; `frame` is not used again
+        let ended = crate::process::fault(unsafe { &mut *pointer }, address);
+        return if ended { crate::task::switch(pointer) } else { pointer };
     }
     if vector == 2 && HALTING.load(Ordering::SeqCst) {
         halt_forever(); // another CPU failed

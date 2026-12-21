@@ -179,6 +179,9 @@ impl Process {
             self.map(at, true, false)?;
             at += PAGE;
         }
+        if self.windows {
+            self.guard_stack();
+        }
         Ok(())
     }
 

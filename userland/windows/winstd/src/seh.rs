@@ -8,25 +8,25 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// A CONTEXT of x86-64: 0x4D0 bytes, 16 aligned. The registers are at their offsets, as 64 bit words.
 #[repr(C, align(16))]
 #[derive(Clone)]
-struct Context([u64; 0x4D0 / 8]);
+pub(crate) struct Context(pub(crate) [u64; 0x4D0 / 8]);
 
 const RSP: usize = 0x98 / 8;
 const RIP: usize = 0xF8 / 8;
 
 #[repr(C)]
-struct Record {
-    code: u32,
+pub(crate) struct Record {
+    pub(crate) code: u32,
     flags: u32,
     nested: *mut Record,
     address: *mut c_void,
     count: u32,
-    information: [usize; 15],
+    pub(crate) information: [usize; 15],
 }
 
 #[repr(C)]
-struct Pointers {
-    record: *mut Record,
-    context: *mut Context,
+pub(crate) struct Pointers {
+    pub(crate) record: *mut Record,
+    pub(crate) context: *mut Context,
 }
 
 #[repr(C)]
@@ -72,12 +72,14 @@ unsafe extern "system" {
 }
 
 // what the filter, the termination handler and the language handler saw
-static MODE: AtomicU32 = AtomicU32::new(0);
-static CODE: AtomicU32 = AtomicU32::new(0);
-static COUNT: AtomicU32 = AtomicU32::new(0);
-static PARAMETERS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+pub(crate) static MODE: AtomicU32 = AtomicU32::new(0);
+pub(crate) static CODE: AtomicU32 = AtomicU32::new(0);
+pub(crate) static COUNT: AtomicU32 = AtomicU32::new(0);
+pub(crate) static PARAMETERS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static FINALLY: AtomicU32 = AtomicU32::new(0);
-static LOG: AtomicU64 = AtomicU64::new(0);
+pub(crate) static LOG: AtomicU64 = AtomicU64::new(0);
+/// The address of the record and the rip of the context, as the last filter saw them.
+pub(crate) static WHERE: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static LANDED: AtomicU64 = AtomicU64::new(0);
 #[unsafe(no_mangle)]
 static mut SEH_RBX: u64 = 0;
@@ -90,6 +92,8 @@ static mut SEH_R13: u64 = 0;
 extern "system" fn seh_filter(pointers: *const Pointers, _frame: u64) -> i32 {
     let record = unsafe { &*(*pointers).record };
     CODE.store(record.code, Ordering::SeqCst);
+    WHERE[0].store(record.address as u64, Ordering::SeqCst);
+    WHERE[1].store(unsafe { (*(*pointers).context).0[RIP] }, Ordering::SeqCst);
     COUNT.store(record.count, Ordering::SeqCst);
     PARAMETERS[0].store(record.information[0] as u64, Ordering::SeqCst);
     PARAMETERS[1].store(record.information[1] as u64, Ordering::SeqCst);
@@ -228,7 +232,7 @@ core::arch::global_asm!(
 );
 
 unsafe extern "C" {
-    fn seh_try(f: extern "system" fn()) -> u32;
+    pub(crate) fn seh_try(f: extern "system" fn()) -> u32;
     fn seh_finally(f: extern "system" fn());
     fn seh_catch(f: extern "system" fn()) -> usize;
 }
