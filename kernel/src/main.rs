@@ -118,6 +118,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let (fb_base, fb_size) = if linear { (mode.fb_base, mode.fb_size as u64) } else { (0, 0) };
 
     efi::find_boot_partition(boot, image);
+    let image_base = efi::image_base(boot, image).unwrap_or(0);
 
     // TSC frequency, while the firmware can still time for us.
     let start = cpu::rdtsc();
@@ -158,6 +159,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
         shown(info.stride),
         info.pixel_format != 0,
     );
+    println!("Image base: {image_base:#x}"); // for `derptool debug` (the debugger's slide)
     cpu::init(tsc_per_second);
     println!("Vector units: {}", cpu::vector_text());
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
