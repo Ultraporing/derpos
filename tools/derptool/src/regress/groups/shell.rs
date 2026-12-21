@@ -92,6 +92,7 @@ pub const STICK: Group = Group {
         "fork, wait and execve",
         "pipe, dup2, fork and exec",
         "signals: handler, default action, handler in a child",
+        "more Linux system calls: signal stack, limits, prctl, readlink, pwrite, mremap",
         "syscall benchmark runs",
         "Rust std program with musl",
         "program copies a file",

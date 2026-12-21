@@ -14,6 +14,7 @@
 mod elf32;
 mod evdev;
 mod events;
+mod extra;
 mod family;
 mod files;
 mod i386;
@@ -225,7 +226,9 @@ pub struct Process {
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
     own: Arc<Own>,
-    handlers: [SigAction; 65], // by signal number
+    handlers: [SigAction; 65],        // by signal number
+    signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
+    name: [u8; 16],                   // prctl PR_SET_NAME
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -345,6 +348,8 @@ impl Process {
             shared: Arc::default(),
             own: Arc::default(),
             handlers: [SigAction::default(); 65],
+            signal_stack: None,
+            name: extra::DEFAULT_NAME,
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private

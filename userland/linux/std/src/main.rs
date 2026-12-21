@@ -2,6 +2,8 @@
 //! DerpOS and on Linux. `hello-std ls DIR` lists a directory, `hello-std size FILE`
 //! prints a file's size.
 
+mod sys;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -62,6 +64,7 @@ fn main() {
             let done = unsafe { waitpid(second, &mut status, 0) };
             println!("fork: exec child finished {}, status {}", done == second, status >> 8);
         }
+        Some("sys") => sys::run(),
         Some("avx") => {
             #[target_feature(enable = "avx")]
             fn lanes(step: f32, rounds: u32) -> f32 {
