@@ -462,4 +462,13 @@ pub(super) const API: &[&str] = &[
     "HeapWalk",
     "HeapQueryInformation",
     "HeapSetInformation",
+    "CreateFileMappingA",
+    "CreateFileMappingW",
+    "OpenFileMappingA",
+    "OpenFileMappingW",
+    "MapViewOfFile",
+    "MapViewOfFileEx",
+    "UnmapViewOfFile",
+    "FlushViewOfFile",
+    "FormatMessageA",
 ];

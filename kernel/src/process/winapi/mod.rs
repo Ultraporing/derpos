@@ -51,6 +51,7 @@ pub(super) struct State {
     finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
     memory: memapi::Regions,
+    mappings: mapping::Mappings,
     pub(super) inherit: u64, // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
 }
 
@@ -74,8 +75,10 @@ mod dll;
 mod fileops;
 mod files;
 mod find;
+mod formatmsg;
 mod gdi;
 mod locale;
+mod mapping;
 mod memapi;
 mod native;
 mod ordinals;
@@ -140,6 +143,9 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
                 process.thread_ends(code as u32);
             }
             // all 32 bits: GetExitCodeProcess gives them back
+            if matches!(done, Done::Exit(_)) {
+                process.flush_mappings();
+            }
             process.thread_exit(matches!(done, Done::Exit(_)), code);
             own.unlock();
             cpu::cli();
@@ -229,7 +235,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 20] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 22] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -237,6 +243,8 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 20] = [
     pipes::call,
     threadobj::call,
     memapi::call,
+    mapping::call,
+    formatmsg::call,
     timeapi::call,
     locale::call,
     files::call,

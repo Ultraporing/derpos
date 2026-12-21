@@ -46,7 +46,7 @@ impl Regions {
 }
 
 /// The `mmap` rights of a `PAGE_*` value.
-fn rights(protect: u64) -> Option<u64> {
+pub(super) fn rights(protect: u64) -> Option<u64> {
     Some(match protect & 0xFF {
         0x01 => 0,
         0x02 => 1,

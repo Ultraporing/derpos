@@ -8,6 +8,7 @@
   export table (also `GetProcAddress` with a number); the well-known numbers of ws2_32 and oleaut32 map to their
   names, and the same number of two DLLs no longer shares one stub (#83).
 - Windows programs (#86): `CopyFile`, `MoveFile` and the open-file checks compare names by the rules of the volume. On ext4, btrfs, XFS, DerpFS and case-sensitive HFS+ `a.txt` and `A.txt` are two files (before, a copy was refused with error 32 and a rename of the case went through a temporary name); FAT, exFAT and NTFS still treat them as one.
+- Added (#88): Windows programs can use file mappings: `CreateFileMappingA/W`, `OpenFileMappingA/W`, `MapViewOfFile(Ex)`, `UnmapViewOfFile` and `FlushViewOfFile`, over a file or over the page file (shared memory of the threads of one program, also by name), with copy-on-write views. A view of a file is written back when it is unmapped, flushed or the program ends. Also `FormatMessageA/W` for system error codes.
 
 ## 0.20.1
 

@@ -170,7 +170,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         | "RtlCaptureContext"
         | "RtlLookupFunctionEntry"
         | "RtlVirtualUnwind"
-        | "FormatMessageW"
         | "GetProcessAffinityMask" => none,
         "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
         "InitializeSListHead" => {
