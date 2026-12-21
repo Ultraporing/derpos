@@ -19,7 +19,7 @@ fn every_rejection_names_its_reason() {
         parse(&pe.build()).err().unwrap()
     };
     assert!(reason(&|pe| pe.machine = 0x14C).contains("32-bit"));
-    assert!(reason(&|pe| pe.size_of_image = 0x500_0000).contains("64 MiB"));
+    assert!(reason(&|pe| pe.size_of_image = 0x1100_0000).contains("256 MiB"));
     assert!(reason(&|pe| pe.virtual_size = 0x20000).contains("outside the image"));
     assert!(reason(&|pe| pe.raw_size = Some(0x1000)).contains("cut off"));
     assert!(parse(b"MZ\0\0 a dos program").err().unwrap().contains("damaged"));

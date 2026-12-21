@@ -53,6 +53,15 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let nopie = linux(&nopie_dir);
     let winexe = windows("userland/windows/win", "hello-win.exe");
     let winstd = root.join("userland/windows/winstd").join("target").join("release").join("hello-winstd.exe");
+    // the same program with a 96 MiB longer image (#84), and one with an image no program may have
+    let grown = |extra: u32, name: &str| {
+        let file = work.join(name);
+        let data = fs::read(&winstd).ok().and_then(|d| super::bigimage::grow(&d, extra));
+        fs::write(&file, data.unwrap_or_else(|| fatal("cannot make a big image")))
+            .unwrap_or_else(|e| fatal(&format!("{name}: {e}")));
+        file
+    };
+    let (big, bigger) = (grown(96 << 20, "big.exe"), grown(300 << 20, "bigger.exe"));
     let testdll = windows("userland/windows/windll", "testdll.dll");
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
@@ -80,6 +89,8 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("TONE.WAV={}", tone.display()),
             format!("WIN.EXE={}", winexe.display()),
             format!("WINSTD.EXE={}", winstd.display()),
+            format!("BIG.EXE={}", big.display()),
+            format!("BIGGER.EXE={}", bigger.display()),
             format!("TESTDLL.DLL={}", testdll.display()),
             format!("OTHER.DLL={}", testdll.display()),
             format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows programs: images up to 256 MiB load (was 64 MiB). The DLLs and the import stubs lie behind the biggest possible image, and the heap and mappings start 384 MiB into the window (#84).
 - Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start
   scripts are `tools\run\run*.bat` (no longer in the root or in `kernel/`). `derptool layout` keeps the root small.
 - Windows programs: imports by ordinal keep the DLL they come from. A DLL loaded from a file resolves them from its

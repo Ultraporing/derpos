@@ -4,8 +4,8 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
-/// The biggest image the loader has room for.
-pub const IMAGE_LIMIT: u64 = 1 << 26;
+/// The biggest image the loader has room for (the address space of a Windows program: tables.rs).
+pub const IMAGE_LIMIT: u64 = 1 << 28;
 /// The most thread local storage a program may bring.
 pub const TLS_LIMIT: u64 = 0x100_0000;
 /// The most DLLs one image may import from, and the most functions from all of them.
@@ -83,7 +83,7 @@ pub fn parse(file: &[u8]) -> Result<Header, &'static str> {
         sections: Vec::new(),
     };
     if header.size > IMAGE_LIMIT {
-        return Err("the program's image is bigger than 64 MiB, more than DerpOS has room for yet");
+        return Err("the program's image is bigger than 256 MiB, more than DerpOS has room for yet");
     }
     if header.size == 0 || header.headers > header.size || header.entry >= header.size {
         return Err("damaged PE file: the image size, header size or entry point is wrong");

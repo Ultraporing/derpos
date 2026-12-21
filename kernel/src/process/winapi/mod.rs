@@ -10,7 +10,7 @@
 use super::*;
 
 /// Where the import stubs lie, from the program's image base.
-pub(super) const STUBS: u64 = 0x900_0000;
+pub(super) const STUBS: u64 = 0x1500_0000;
 /// Stubs that are machine code (memcpy, _initterm, ...) lie after the 16 byte system call stubs.
 const NATIVE: u64 = STUBS + SLOTS * 16;
 /// Different imported functions a program and its DLLs may have; only a bound against hostile files.
