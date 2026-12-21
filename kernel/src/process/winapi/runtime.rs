@@ -20,7 +20,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
-        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RaiseException" => none,
         "GetEnvironmentVariableW" => Done::Return(p.environment_variable(a[0], a[1], a[2])),
         "SetEnvironmentVariableA" | "SetEnvironmentVariableW" | "SetCurrentDirectoryA" | "SetCurrentDirectoryW" => {
             let wide = name.ends_with('W');
@@ -181,13 +180,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetConsoleMode" => ok(false, p),
         "GetConsoleOutputCP" | "GetACP" => Done::Return(65001),
         "SetFileTime" => Done::Return(1),
-        "IsThreadAFiber"
-        | "IsDebuggerPresent"
-        | "SetUnhandledExceptionFilter"
-        | "RtlCaptureContext"
-        | "RtlLookupFunctionEntry"
-        | "RtlVirtualUnwind"
-        | "GetProcessAffinityMask" => none,
+        "IsThreadAFiber" | "IsDebuggerPresent" | "GetProcessAffinityMask" => none,
         "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
@@ -216,7 +209,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "__p___argc" => Done::Return(SCRATCH),
         "__p___argv" => Done::Return(SCRATCH + 8),
         "_get_initial_narrow_environment" => Done::Return(SCRATCH + 0x10),
-        "__C_specific_handler" | "__CxxFrameHandler3" => Done::Return(1),
+        "__CxxFrameHandler3" => Done::Return(1),
         "_set_app_type"
         | "_seh_filter_exe"
         | "_configure_narrow_argv"

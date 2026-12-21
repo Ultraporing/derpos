@@ -1,0 +1,9 @@
+walk: 3 or more program frames, entries contain pc true, stack rises true
+lookup nowhere: true
+except: 1 code e0000001 parameters 2 [11, 22] registers 1111 2222 3333
+no exception: 0
+continue: 0 code e0000002 log 7
+finally: 1 ran 2 log 0
+finally without exception: ran 1
+language handler: value 55 log 101
+seh: done

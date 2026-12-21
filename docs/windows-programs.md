@@ -37,6 +37,9 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded
+- Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
+  `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
+  `SetUnhandledExceptionFilter`; see below
 
 ## What does not work yet
 
@@ -46,6 +49,22 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.
+
+## Exceptions and unwinding
+
+The x64 exception functions run in the program (`derpbase.dll`, `userland/windows/winbase/src/seh`), the way ntdll runs
+them on Windows; the kernel only says which module an address lies in (`RtlPcToFileHeader`). A frame is unwound with
+the unwind codes of the `.pdata` table of its module, and the handler of each frame is called in two passes: the first
+asks the filters (`__except`) or language handlers, the second runs the termination handlers (`__finally`, destructors)
+on the way to the frame that handles it. Language handlers of the C++ runtime DLLs that come from the installation use
+the same functions. An exception nobody handles ends the program with the exception code as its exit code (the filter
+of `SetUnhandledExceptionFilter` decides first). The tables are checked against the size of their image, chains and
+walks have limits, and a stack pointer that does not rise ends the walk.
+
+Not yet: processor exceptions (access violation, division by zero, `int3`) as exceptions of the program (they still end
+it), vectored handlers (`AddVectoredExceptionHandler` accepts and ignores them), the C++ handler of programs that bring no
+runtime DLL (`__CxxFrameHandler3` stays a stub), unwinding from the middle of an epilog, and the history table of
+`RtlLookupFunctionEntry`.
 
 ## File mappings
 

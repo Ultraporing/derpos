@@ -17,6 +17,11 @@ pub const SCRIPTS: &[(&str, &str)] = &[
     ("E.DS", "echo x-should-not-print\nif true\n  echo y\n"),
     ("H.DS", "echo shown\n@echo hidden\n"),
     ("N.DS", "@trace off\nset A=outer\nsource M.DS inner\necho $A $1\n"),
+    ("B1.DS", "echo x-should-not-print\nbreak\n"),
+    (
+        "B2.DS",
+        "@trace off\nfor i in a b c\n  for j in 1 2\n    if test $j = 2\n      continue\n    end\n    echo $i$j\n  end\nend\nwhile false\n  echo never\nend\nfor e in\n  echo never\nend\necho done $?\n",
+    ),
     ("M.DS", "set A=$1\necho in-source $1\n"),
 ];
 
@@ -28,7 +33,7 @@ pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
         let _ = fs::write(&path, text);
         args.push(format!("{name}={}", path.display()));
     }
-    for example in ["hello", "count", "sysinfo", "checks", "math"] {
+    for example in ["hello", "count", "sysinfo", "checks", "math", "loops"] {
         let path = root.join("examples").join(format!("{example}.ds"));
         args.push(format!("{}.DS={}", example.to_ascii_uppercase(), path.display()));
     }
@@ -182,6 +187,9 @@ pub fn script_steps() -> Vec<Step> {
         "echo exit=$?",
         "echo $(( 2 + 3 * 4 )) $(( (7 - 9) * 0x10 ))",
         "echo $(( 1 / 0 )) never",
-        "echo st=$?"
+        "echo st=$?",
+        "ds loops.ds",
+        "ds B1.DS",
+        "ds B2.DS"
     ]
 }

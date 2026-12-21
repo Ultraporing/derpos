@@ -42,16 +42,46 @@ pub(super) fn is_batch(path: &str) -> bool {
     lower.ends_with(".bat") || lower.ends_with(".cmd")
 }
 
-/// A `.COM` file, or an `.EXE` of DOS (MZ without the PE header): runs in the DOS machine.
+/// What a file is, as far as the choice of machine goes.
+#[derive(PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// A `.COM` file, or an MZ `.EXE` of DOS (also DOS extender programs): runs in the DOS machine.
+    Dos,
+    /// An MZ file with an NE header: a 16-bit Windows program.
+    Windows16,
+    /// Anything else (PE programs, Linux programs, scripts).
+    Other,
+}
+
+/// Tells DOS programs, 16-bit Windows programs (NE) and the rest apart by name and headers. Only the headers are
+/// read (a game executable is not read whole to look at them).
+pub fn classify_file(files: &mut Files, path: &str) -> Kind {
+    if path.to_ascii_lowercase().ends_with(".com") {
+        return Kind::Dos;
+    }
+    let mut head = [0u8; 0x40];
+    let read = files.read_at(path, 0, &mut head).unwrap_or(0);
+    if read < 2 || !head.starts_with(b"MZ") {
+        return Kind::Other;
+    }
+    if read < head.len() {
+        return Kind::Dos; // an MZ file without room for the PE offset
+    }
+    let at = u64::from(u32::from_le_bytes([head[0x3c], head[0x3d], head[0x3e], head[0x3f]]));
+    let mut signature = [0u8; 4];
+    match files.read_at(path, at, &mut signature) {
+        Ok(4) if &signature == b"PE\0\0" => Kind::Other,
+        Ok(4) if signature.starts_with(b"NE") => Kind::Windows16,
+        _ => Kind::Dos,
+    }
+}
+
 fn is_dos_program(files: &mut Files, path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".com") {
         return true;
     }
-    let Ok(file) = files.read(path) else { return false };
-    let pe = file.get(0x3c..0x40).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    let is_pe = pe.is_some_and(|at| file.get(at..at.saturating_add(4)) == Some(b"PE\0\0"));
-    file.starts_with(b"MZ") && !is_pe
+    classify_file(files, path) == Kind::Dos
 }
 
 fn pause() {

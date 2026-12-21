@@ -60,7 +60,9 @@ pub fn parse(file: &[u8]) -> Result<Header, &'static str> {
     let pe = number(0x3C, 4).unwrap_or(u64::MAX);
     // an MZ file without a PE header is a DOS program (DOS extender games too)
     if bytes(file, pe, 4) != Some(&b"PE\0\0"[..]) {
-        return Err("a DOS program, which DerpOS cannot run yet (or a damaged file)");
+        return Err(
+            "a DOS program (started through `run` or the explorer, it runs in the DOS machine), or a damaged file",
+        );
     }
     match number(pe + 4, 2)? {
         0x8664 => {}

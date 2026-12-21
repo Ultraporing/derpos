@@ -87,7 +87,8 @@ fn process_steps() -> Vec<Step> {
         "run musl.elf signal",
         "mount d0p1 -w",
         "run demo.elf bigseek big.bin",
-        "stat big.bin"
+        "stat big.bin",
+        "run musl.elf sys"
     ]
 }
 
@@ -270,6 +271,34 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
     r.check(
         "signals: handler, default action, handler in a child",
         has_all(&o[28], &["signal: handler ran 2 times", "child ended by signal 15", "handler in the child, status 5"]),
+    );
+    r.check(
+        "more Linux system calls: signal stack, limits, prctl, readlink, pwrite, mremap",
+        has_all(
+            &o[32],
+            &[
+                "sys: small signal stack refused -1 errno 12",
+                "sys: sigaltstack kept true",
+                "sys: handler on the signal stack true",
+                "sys: handler without SA_ONSTACK stays on the stack true",
+                "sys: stack limit 0 8388608 bad resource -1",
+                "sys: prlimit nofile 0 true",
+                "sys: prlimit of another process -1",
+                "sys: prctl name \"derp-prog\"",
+                "sys: prctl unknown option -1",
+                "sys: process group is own true session is own true",
+                "sys: getrusage 0 first word 0",
+                "sys: times counts true",
+                "sys: clock_getres 0 10000000 bad clock -1",
+                "sys: readlink of a file -1 errno 22, of a missing file -1 errno 2",
+                "sys: faccessat2 0 then -1 errno 2",
+                "sys: mremap grew and kept the contents true",
+                "sys: mremap with a bad address -1 errno 22",
+                "sys: pwrite wrote 2, file is \"aaZZb\"",
+                "sys: pwrite on the terminal -1 errno 29",
+                "sys: done",
+            ],
+        ),
     );
     let bench = o[27].lines().filter(|l| l.starts_with("bench:")).collect::<Vec<_>>().join("\n");
     r.say(bench);

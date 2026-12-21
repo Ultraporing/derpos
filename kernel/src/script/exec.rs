@@ -45,6 +45,9 @@ enum Flow {
     Failed(i32),
     /// `return`: ends the function (outside one: the script).
     Return(i32),
+    /// `break` / `continue`: the parser only lets them stand inside a loop.
+    Break,
+    Continue,
 }
 
 struct Run<'a> {
@@ -126,6 +129,8 @@ impl Run<'_> {
                 let body = self.functions.iter().find(|(n, _)| *n == name).map(|f| f.1).unwrap_or(&[]);
                 return self.call(name, body, crate::pipe::words(rest));
             }
+            "break" if rest.trim().is_empty() => return Flow::Break,
+            "continue" if rest.trim().is_empty() => return Flow::Continue,
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
                 "off" => self.echo = false,
@@ -157,6 +162,7 @@ impl Run<'_> {
                 set_status(code);
                 Flow::Done
             }
+            Flow::Break | Flow::Continue => Flow::Done, // not reachable: the parser refuses them outside a loop
             other => other,
         }
     }
@@ -180,6 +186,8 @@ impl Run<'_> {
                 Node::Command(command) => self.command(command),
                 Node::If { condition, then, otherwise } => self.branch(condition, then, otherwise),
                 Node::Repeat { head, body } => self.repeat(head, body),
+                Node::While { condition, body } => self.while_loop(condition, body),
+                Node::For { line, variable, items, body } => self.for_loop(*line, variable, items, body),
                 Node::Function { .. } => Flow::Done, // known from the start
             };
             if !matches!(flow, Flow::Done) {
@@ -217,7 +225,52 @@ impl Run<'_> {
                 crate::vars::variable_set(name, &alloc::format!("{round}"));
             }
             match self.block(body) {
+                Flow::Done | Flow::Continue => {}
+                Flow::Break => break,
+                other => return other,
+            }
+        }
+        Flow::Done
+    }
+
+    /// `while`: the condition is one step per round, so a loop that never ends meets the step limit.
+    fn while_loop(&mut self, condition: &Command, body: &[Node]) -> Flow {
+        loop {
+            if let Some(stop) = self.step() {
+                return stop;
+            }
+            match self.execute(condition) {
                 Flow::Done => {}
+                other => return other,
+            }
+            if status() != 0 {
+                set_status(0);
+                return Flow::Done;
+            }
+            match self.block(body) {
+                Flow::Done | Flow::Continue => {}
+                Flow::Break => return Flow::Done,
+                other => return other,
+            }
+        }
+    }
+
+    fn for_loop(&mut self, line: usize, variable: &str, items: &str, body: &[Node]) -> Flow {
+        let items = match crate::vars::expand_checked(items) {
+            Ok(items) => items,
+            Err(error) => {
+                println!("{}: line {line}: {error}", self.name);
+                return Flow::Failed(1);
+            }
+        };
+        for item in crate::pipe::words(&items) {
+            if let Some(stop) = self.step() {
+                return stop;
+            }
+            crate::vars::variable_set(variable, &item);
+            match self.block(body) {
+                Flow::Done | Flow::Continue => {}
+                Flow::Break => break,
                 other => return other,
             }
         }
@@ -265,6 +318,7 @@ pub fn run_text(
             match flow {
                 Flow::Done => 0,
                 Flow::Exit(code) | Flow::Failed(code) | Flow::Return(code) => code,
+                Flow::Break | Flow::Continue => 0,
             }
         }
     };

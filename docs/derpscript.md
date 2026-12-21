@@ -11,7 +11,7 @@ It is small on purpose: it has the rights of the commands you type and nothing m
     source <file> [arguments]      (the same engine, the lines are not shown)
 
 The file is read from the mounted volume (`mount d0p1`, then `ds hello.ds`). `examples/` in the repository holds
-examples (`hello.ds`, `count.ds`, `sysinfo.ds`, `checks.ds`, `math.ds`); `kernel\build.bat` copies them to the ESP folder `scripts`.
+examples (`hello.ds`, `count.ds`, `sysinfo.ds`, `checks.ds`, `math.ds`, `loops.ds`); `kernel\build.bat` copies them to the ESP folder `scripts`.
 The extension is matched in any case (FAT shows `HELLO.DS`).
 
 `-q` does not show the commands, `-n N` lowers the step limit for this run.
@@ -29,8 +29,14 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
 - Failure: a command that fails (status not 0) stops the script with `file: line N failed (status S)`. A line that
   starts with `-` may fail; the script goes on and `$?` holds the status. `@` and `-` can be combined (`@-cmd`).
 - `if <command>` ... `else` ... `end`: runs the command; status 0 is true. `then` after the command is allowed. The
-  condition may fail without stopping the script. Blocks nest up to 16 deep.
+  condition may fail without stopping the script. Blocks (if and loops) nest up to 16 deep.
 - `repeat N [VAR]` ... `end`: the body N times (N up to 1,000,000); `VAR` gets 1, 2, 3, ...
+- `while <command>` ... `end`: runs the body as long as the command succeeds (status 0); every round (the condition
+  included) is a step, so a loop that never ends meets the step limit. `do` after the command is allowed.
+- `for NAME in WORD...` ... `end`: the body once per word, `NAME` holds the word. Variables and `$(( ))` in the word
+  list are expanded once when the loop starts; quotes keep a word with spaces together (`for f in a "b c"`).
+- `break` and `continue` leave or restart the innermost `repeat`, `while` or `for`. Outside a loop (also at the top
+  of a function) they are an error found before the script runs.
 - `exit [code]`: ends the script with that status (default 0); `ds` leaves it in `$?`.
 - Arithmetic: `$(( expression ))` is replaced by its value, in scripts and at the prompt (not inside 'single
   quotes'). Whole 64-bit numbers (decimal or `0x` hex), `+ - * / %`, comparisons `< <= > >= == !=` and `&& || !`
