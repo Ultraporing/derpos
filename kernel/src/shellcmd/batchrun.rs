@@ -69,12 +69,30 @@ pub fn classify(path: &str, file: &[u8]) -> Kind {
     }
 }
 
+/// Like `classify`, but reads only the headers of the file (a game executable is not read whole to look at them).
+pub fn classify_file(files: &mut Files, path: &str) -> Kind {
+    if path.to_ascii_lowercase().ends_with(".com") {
+        return Kind::Dos;
+    }
+    let mut head = [0u8; 0x40];
+    if !matches!(files.read_at(path, 0, &mut head), Ok(n) if n == head.len()) || !head.starts_with(b"MZ") {
+        return Kind::Other;
+    }
+    let at = u64::from(u32::from_le_bytes([head[0x3c], head[0x3d], head[0x3e], head[0x3f]]));
+    let mut signature = [0u8; 4];
+    match files.read_at(path, at, &mut signature) {
+        Ok(4) if &signature == b"PE\0\0" => Kind::Other,
+        Ok(4) if signature.starts_with(b"NE") => Kind::Windows16,
+        _ => Kind::Dos,
+    }
+}
+
 fn is_dos_program(files: &mut Files, path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".com") {
         return true;
     }
-    files.read(path).is_ok_and(|file| classify(path, &file) == Kind::Dos)
+    classify_file(files, path) == Kind::Dos
 }
 
 fn pause() {

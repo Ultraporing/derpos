@@ -101,8 +101,8 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         return;
     }
     // a DOS program (.COM, MZ without PE) runs in the DOS machine, a 16-bit Windows program (NE) is refused
-    if let Ok(file) = files.read(path) {
-        match shellcmd::classify_program(path, &file) {
+    {
+        match shellcmd::classify_program(files, path) {
             shellcmd::Kind::Dos if words.last() == Some(&"&") => {
                 println!("run: a DOS program runs in the foreground");
                 script::fail();

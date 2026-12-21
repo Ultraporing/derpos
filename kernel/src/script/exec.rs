@@ -129,8 +129,8 @@ impl Run<'_> {
                 let body = self.functions.iter().find(|(n, _)| *n == name).map(|f| f.1).unwrap_or(&[]);
                 return self.call(name, body, crate::pipe::words(rest));
             }
-            "break" => return Flow::Break,
-            "continue" => return Flow::Continue,
+            "break" if rest.trim().is_empty() => return Flow::Break,
+            "continue" if rest.trim().is_empty() => return Flow::Continue,
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
                 "off" => self.echo = false,

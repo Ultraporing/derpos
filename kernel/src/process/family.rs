@@ -78,6 +78,7 @@ impl Process {
         core::mem::swap(&mut self.win_names, &mut new.win_names);
         core::mem::swap(&mut self.winx, &mut new.winx);
         self.signal_stack = None; // the new program's memory is elsewhere
+        self.name = super::extra::DEFAULT_NAME; // the name is the new program's
         for action in self.handlers.iter_mut() {
             if action.handler != 1 {
                 *action = SigAction::default(); // caught signals go back to the default
