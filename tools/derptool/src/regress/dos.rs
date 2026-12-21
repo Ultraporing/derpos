@@ -138,7 +138,24 @@ const T28: &[u8] = b"\xB8\x00\x3D\xBA\x24\x01\xCD\x21\x89\xC3\xB8\x00\x42\x31\xC
 /// INVD throws the cache of the whole machine away: the guest is ended, not run on to its exit code 5.
 const T29: &[u8] = b"\x0F\x08\xB8\x05\x4C\xCD\x21";
 
+/// An MZ `.EXE` of DOS (32 byte header, 29 byte module): prints a text and exits with 7, like T1.
+const EXE1: &[u8] =
+    b"MZ\x3D\x00\x01\x00\x00\x00\x02\x00\x00\x00\xFF\xFF\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x1C\x00\
+\x00\x00\x00\x00\x00\x00\x0E\x1F\xB4\x09\xBA\x0E\x00\xCD\x21\xB8\x07\x4C\xCD\x21Hello from DOS$";
+
+/// An MZ file with an NE header at 0x40: a 16-bit Windows program.
+fn ne_exe() -> Vec<u8> {
+    let mut v = vec![0u8; 0x44];
+    v[..2].copy_from_slice(b"MZ");
+    v[0x3C] = 0x40;
+    v[0x40..0x42].copy_from_slice(b"NE");
+    v
+}
+
 pub fn g_dos(r: &mut R) {
+    let (exe1, ne) = (r.work.join("h.exe"), r.work.join("w16.exe"));
+    let _ = fs::write(&exe1, EXE1);
+    let _ = fs::write(&ne, ne_exe());
     let (t28, t29) = (r.work.join("t28.com"), r.work.join("t29.com"));
     let _ = fs::write(&t28, T28);
     let _ = fs::write(&t29, T29);
@@ -216,6 +233,8 @@ pub fn g_dos(r: &mut R) {
             format!("HELLO.TXT={}", hello.display()),
             format!("T28.COM={}", t28.display()),
             format!("T29.COM={}", t29.display()),
+            format!("H.EXE={}", exe1.display()),
+            format!("W16.EXE={}", ne.display()),
         ],
     );
     let _ = fs::write(r.work.join("floppy.img"), floppy_image(b"HELLO   COM", T1));
@@ -357,7 +376,10 @@ pub fn g_dos(r: &mut R) {
             "write -a TEST.BAT call :s x\\ngoto :eof\\n:s\\necho sub %1\\n",
             "mount d0p1",
             "dos TEST.BAT first",
-            "run TEST.BAT second"
+            "run TEST.BAT second",
+            "run T1.COM",
+            "run H.EXE",
+            "run W16.EXE"
         ],
     );
     let skip = !o[0].contains("nested paging: yes");
@@ -368,6 +390,14 @@ pub fn g_dos(r: &mut R) {
             .all(|t| o[5].contains(t)),
     );
     r.check("DOS: run starts a batch file through the DOS machine", skip || o[6].contains("hello batch second"));
+    r.check(
+        "DOS: run starts a .COM and an MZ .EXE of DOS in the DOS machine",
+        skip || (o[7].contains("Hello from DOS") && o[8].contains("Hello from DOS") && o[8].contains("exit code 7")),
+    );
+    r.check(
+        "DOS: run refuses a 16-bit Windows program (NE) and says so",
+        skip || (o[9].contains("16-bit Windows") && !o[9].contains("Hello")),
+    );
 }
 
 /// A graphics program on the desktop gets a window and ends with a key typed into it.

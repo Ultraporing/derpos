@@ -27,6 +27,7 @@ mod textui;
 mod top;
 mod tz;
 mod virt;
+pub use batchrun::{Kind, classify as classify_program};
 pub use cpuinfo::cpuinfo;
 pub use display::display;
 pub use pager::show as page_text;

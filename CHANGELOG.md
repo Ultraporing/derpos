@@ -3,6 +3,7 @@
 ## Unreleased
 
 - DerpScript (#43): `while COMMAND`, `for NAME in WORDS`, `break` and `continue` join `repeat`. The loop condition and every round count as steps, so the step limit still stops an endless loop; `break` or `continue` outside a loop is found before the script runs. New example `examples/loops.ds`.
+- `run` and the explorer start DOS programs (`.COM`, MZ `.EXE` without a PE header) in the DOS machine, as batch files already did; a 16-bit Windows program (NE header) is told apart and refused with its own message. A DOS program cannot run in the background with `&` (#89).
 - Windows programs: images up to 256 MiB load (was 64 MiB). The DLLs and the import stubs lie behind the biggest possible image, and the heap and mappings start 384 MiB into the window (#84).
 - Added (#87): Windows programs can use the thread pool (`CreateThreadpoolWork/Timer/Wait`, `SubmitThreadpoolWork`, `SetThreadpoolTimer/Wait`, the `WaitForThreadpool...Callbacks` and `CloseThreadpool...` functions, cleanup groups, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem`, `SetEventWhenCallbackReturns`) and `SignalObjectAndWait`. Private pools share the workers of the default one.
 - Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start
