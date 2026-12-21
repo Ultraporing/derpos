@@ -21,7 +21,9 @@ mod sehfault;
 mod shlwapi;
 mod suspended;
 mod sync;
+mod sysext;
 mod tls;
+mod wsock;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -47,6 +49,8 @@ fn main() {
         Some("sehfilter") => sehfault::filter(),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
+        Some("sysext") => sysext::run(),
+        Some("wsock") => wsock::run(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
         Some("once") => once::run(),
         Some("pool") => pool::run(),

@@ -58,6 +58,8 @@ pub(super) struct State {
     env_block: u64,                     // the block GetEnvironmentStrings gave, 0 after the variables changed
     cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
     pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
+    priority_class: u32,                // SetPriorityClass: 0 is the normal class (sysinfo.rs)
+    sockets: u32,                       // WSAStartup calls not yet matched by WSACleanup (winsock.rs)
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
 }
@@ -105,6 +107,8 @@ mod processes;
 mod registry;
 mod runtime;
 mod sync;
+mod sysinfo;
+mod sysmisc;
 mod system;
 mod tables;
 mod threadobj;
@@ -115,6 +119,7 @@ mod tls;
 mod usermem;
 mod wildcard;
 mod window;
+mod winsock;
 
 use apinames::*;
 use native::*;
@@ -276,6 +281,9 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 27] = [
     dll::call,
     system::call,
     crtsup::call,
+    sysinfo::call,
+    sysmisc::call,
+    winsock::call,
 ];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
@@ -298,5 +306,5 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
 
 /// The parts of the Windows layer that can be checked without a program (`selftest`).
 pub(super) fn selftest() -> bool {
-    paths::selftest() && cmdline::selftest()
+    paths::selftest() && cmdline::selftest() && sysinfo::selftest() && winsock::selftest()
 }

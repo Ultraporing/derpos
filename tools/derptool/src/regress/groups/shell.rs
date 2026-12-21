@@ -139,6 +139,8 @@ pub const STICK: Group = Group {
         "Windows program: named pipes between threads and processes behave as on Windows",
         "Windows program: an exception nobody handles ends the program with its code",
         "Windows program: CPU faults are exceptions with Windows' codes and parameters, and vectored handlers work",
+        "Windows program: system questions, interlocked lists, random numbers and COM start-up as on Windows",
+        "Windows program: Winsock start-up and calls without a network behave as on Windows",
         "Windows program: a stack overflow is an exception the program can handle",
         "Windows program: a CPU fault nobody handles still stops the program with exit code 139",
         "Windows program: the unhandled exception filter sees a CPU fault",

@@ -56,6 +56,16 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded
+- Start-up questions of larger programs (#34): folders of Windows, machine and user name, drive letters, processors
+  (counts, masks, current number), priority classes (kept, not used), power status, disk space, `MulDiv`,
+  `VerifyVersionInfoW` and `RtlGetVersion` (Windows 10 22H2), interlocked lists, `ProcessPrng`/`BCryptGenRandom`/
+  `SystemFunction036`/`CryptGenRandom`, COM start-up (`CoInitializeEx`, `CoTaskMemAlloc`; no class is registered, so
+  `CoCreateInstance` fails with `REGDB_E_CLASSNOTREG`). Console calls (`GetConsoleScreenBufferInfo`,
+  `SetConsoleTextAttribute`, ...) fail with "invalid handle", like for a redirected console
+- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa` and
+  `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
+  `gethostbyname` with `WSAHOST_NOT_FOUND`, all other calls with `WSAENOTSOCK`. A program that can live without a
+  network starts; none can use one yet
 - Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
   `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
   `SetUnhandledExceptionFilter`; see below

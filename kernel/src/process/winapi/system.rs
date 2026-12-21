@@ -45,7 +45,7 @@ const BUILD: u32 = 19045;
 
 impl Process {
     /// `GetVersionEx`: an OSVERSIONINFO (without its service pack text, or the EX form behind it).
-    fn windows_version(&mut self, info: u64, wide: bool) -> bool {
+    pub(super) fn windows_version(&mut self, info: u64, wide: bool) -> bool {
         let size = self.peek32(info) as u64;
         let short = if wide { 276 } else { 148 };
         if (size != short && size != short + 8) || !self.accessible(info, size, true) {
@@ -105,7 +105,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "FreeEnvironmentStringsW" | "SetStdHandle" | "HeapValidate" => Done::Return(1),
         "GetVersionExA" | "GetVersionExW" => Done::Return(p.windows_version(a[0], name.ends_with('W')) as u64),
         "GetVersion" => Done::Return(u64::from(BUILD) << 16 | u64::from(MAJOR)),
-        "SetErrorMode" | "OutputDebugStringW" | "HeapCompact" | "InterlockedFlushSList" => Done::Return(0),
+        "SetErrorMode" | "OutputDebugStringW" | "HeapCompact" => Done::Return(0),
         "HeapSize" => Done::Return(p.peek64(a[2].wrapping_sub(16))),
         "GetUserDefaultLCID" => Done::Return(0x7F),
         "IsValidLocale" => Done::Return(u64::from(a[0] == 0x7F || a[0] == 0x409)),

@@ -69,6 +69,8 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe overlapped",
         "run winstd.exe capture winstd.exe",
         "run winstd.exe handlelist winstd.exe",
+        "run winstd.exe sysext",
+        "run winstd.exe wsock",
     ]
 }
 
@@ -183,6 +185,16 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             63,
             include_str!("../windows/handlelist.txt"),
             "Windows program: a child started with a handle list inherits only those handles",
+        ),
+        (
+            64,
+            include_str!("../windows/sysext.txt"),
+            "Windows program: system questions, interlocked lists, random numbers and COM start-up as on Windows",
+        ),
+        (
+            65,
+            include_str!("../windows/wsock.txt"),
+            "Windows program: Winsock start-up and calls without a network behave as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {
