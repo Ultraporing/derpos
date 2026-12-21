@@ -91,6 +91,11 @@ pub fn near(v: i32) -> i32 {
     v.clamp(-32768, 32767)
 }
 
+/// Is this a memory device context (never a window)?
+pub fn is_hidden(id: u32) -> bool {
+    TABLE.lock().iter().any(|w| w.id == id && !w.closed && w.hidden)
+}
+
 /// The program that made the window.
 pub fn owner(id: u32) -> Option<u32> {
     TABLE.lock().iter().find(|w| w.id == id && !w.closed).map(|w| w.owner)
@@ -173,7 +178,10 @@ fn surface(owner: u32, size: usize, color: u32, hidden: bool) -> Option<Vec<u32>
 pub fn with<R>(id: u32, act: impl FnOnce(&mut Native) -> R) -> Option<R> {
     let mut table = TABLE.lock();
     let window = table.iter_mut().find(|w| w.id == id && !w.closed)?;
-    VERSION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    // a memory context is never shown: drawing into it does not make the desktop paint again
+    if !window.hidden {
+        VERSION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     Some(act(window))
 }
 

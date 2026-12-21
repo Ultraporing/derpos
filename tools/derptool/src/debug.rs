@@ -41,7 +41,7 @@ fn lldb_script(efi: &Path, pdb: &Path, slide: i64, gdb: u16) -> String {
         "# DerpOS kernel debugging, written by `derptool debug`. Start: lldb -s <this file>\n\
          target create \"{efi}\"\n\
          target symbols add \"{pdb}\"\n\
-         target modules load --file derpos.efi --slide {sign}{slide:#x}\n\
+         target modules load --file {name} --slide {sign}{slide:#x}\n\
          gdb-remote 127.0.0.1:{gdb}\n\
          breakpoint set --name derpos::panic\n\
          breakpoint set --name rust_begin_unwind\n\
@@ -49,6 +49,7 @@ fn lldb_script(efi: &Path, pdb: &Path, slide: i64, gdb: u16) -> String {
          # when started with --base.\n",
         sign = if slide < 0 { "-" } else { "" },
         slide = slide.unsigned_abs(),
+        name = efi.file_name().map_or_else(|| String::from("derpos.efi"), |n| n.to_string_lossy().into_owned()),
         efi = efi.display(),
         pdb = pdb.display(),
     )

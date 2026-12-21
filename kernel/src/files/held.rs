@@ -124,7 +124,9 @@ impl Files {
         let at = self.held.iter().position(|h| h.id == id)?;
         let h = self.held.remove(at);
         if h.writable != writable || h.stale() {
-            return h.close().err().map(Err);
+            let closed = h.close();
+            self.prune_points();
+            return closed.err().map(Err);
         }
         let name = h.fs.name();
         if let Some(current) = self.take_current() {
@@ -136,10 +138,12 @@ impl Files {
 
     /// Writes back and unmounts the current volume only; nothing is promoted (a mount follows).
     pub(super) fn unmount_current_only(&mut self) -> Result<()> {
-        match self.take_current() {
+        let result = match self.take_current() {
             Some(h) => h.close(),
             None => Ok(()),
-        }
+        };
+        self.prune_points();
+        result
     }
 
     /// Unmounts one volume (current or in the background); when it was current, the next mounted one takes over.
@@ -164,6 +168,7 @@ impl Files {
                 result = done;
             }
         }
+        self.prune_points();
         result
     }
 
