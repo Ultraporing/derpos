@@ -143,9 +143,6 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
                 process.thread_ends(code as u32);
             }
             // all 32 bits: GetExitCodeProcess gives them back
-            if matches!(done, Done::Exit(_)) {
-                process.flush_mappings();
-            }
             process.thread_exit(matches!(done, Done::Exit(_)), code);
             own.unlock();
             cpu::cli();

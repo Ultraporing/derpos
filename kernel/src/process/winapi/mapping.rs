@@ -4,11 +4,14 @@
 //! `mmap`), over the page file (handle -1) it is zeros; every view of it is the same memory, so views and threads
 //! share it. Views that are asked to copy on write get a private copy of their part. What a writable file view held
 //! is written back to the file when the view is unmapped, flushed or the program ends, and the program's own open
-//! handles of that file are brought up to date, so that closing them does not store an older copy.
+//! handles of that file are brought up to date, so that closing them does not store an older copy. Only the pages that
+//! differ from what the mapping held when it was made or last written back are stored (a hash per page), so that a
+//! view nobody wrote to cannot overwrite newer data. A view that only reads is a read-only alias of the pages.
 //!
 //! The handle is an object block like those of `sync.rs`, but the kernel's own list decides what a handle means: a
 //! forged handle finds nothing. Pages cannot be given back to the system: a block that is let go is used again for
-//! the next mapping of about its size. Read-only blocks are not (their pages would have to become writable again).
+//! the next mapping of about its size and the same rights. Read-only blocks are not (their pages would have to become
+//! writable again).
 
 use super::memapi::rights;
 use super::sync::FILE_MAPPING;
@@ -28,7 +31,10 @@ const WRITE_CHUNK: u64 = 1 << 20;
 struct View {
     address: u64,
     length: u64,
-    copy: Option<(u64, u64)>, // the private block of a copy on write view: start and pages
+    offset: u64,               // where it starts in the mapping
+    copy: Option<(u64, u64)>,  // the private block of a copy on write view: start and pages
+    alias: Option<(u64, u64)>, // the read-only second mapping of the pages of a reading view: start and pages
+    plain: bool,               // a private copy that only reads: its pages were made read-only
 }
 
 struct Mapping {
@@ -36,7 +42,9 @@ struct Mapping {
     base: u64,
     pages: u64,
     size: u64,
-    protect: u32, // the PAGE_* it was made with
+    protect: u32,     // the PAGE_* it was made with
+    bits: u64,        // the rights of its block
+    hashes: Vec<u64>, // of each page when it was made or last stored (stored mappings only)
     path: Option<String>,
     views: Vec<View>,
     closed: bool, // the last handle is gone, views remain
@@ -52,7 +60,8 @@ impl Mapping {
 #[derive(Default)]
 pub(super) struct Mappings {
     list: Vec<Mapping>,
-    free: Vec<(u64, u64)>, // spare writable blocks: start and pages
+    free: Vec<(u64, u64, u64)>, // spare writable blocks: start, pages and rights
+    aliases: Vec<(u64, u64)>,   // address ranges of let go read-only views: start and pages
 }
 
 impl Process {
@@ -65,11 +74,16 @@ impl Process {
     fn map_block(&mut self, pages: u64, bits: u64, descriptor: Option<u64>) -> Option<(u64, u64)> {
         if descriptor.is_none() && bits & 2 != 0 {
             let spare = self.winx.mappings.free.iter().enumerate();
-            let pick = spare.filter(|(_, (_, n))| *n >= pages && *n <= pages * 2 + 16).min_by_key(|(_, (_, n))| *n);
-            if let Some((i, _)) = pick.map(|(i, &block)| (i, block)) {
-                let (base, n) = self.winx.mappings.free.swap_remove(i);
+            let fits = spare.filter(|(_, (_, n, r))| *n >= pages && *n <= pages * 2 + 16 && *r == bits);
+            let pick = fits.min_by_key(|(_, (_, n, _))| *n).map(|(i, _)| i);
+            if let Some(i) = pick {
+                let (base, n, _) = self.winx.mappings.free.swap_remove(i);
                 for page in 0..n {
-                    let physical = self.translate(base + page * PAGE, false)?;
+                    let Some(physical) = self.translate(base + page * PAGE, false) else {
+                        // not usable now, but not lost
+                        self.give_block((base, n), bits);
+                        return None;
+                    };
                     // SAFETY: a mapped page of this process
                     unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
                 }
@@ -83,10 +97,60 @@ impl Process {
         (start >= 0).then_some((start as u64, pages))
     }
 
-    fn give_block(&mut self, (base, pages): (u64, u64), writable: bool) {
-        if writable && self.winx.mappings.free.len() < KEPT_FREE {
-            self.winx.mappings.free.push((base, pages));
+    fn give_block(&mut self, (base, pages): (u64, u64), bits: u64) {
+        if bits & 2 != 0 && self.winx.mappings.free.len() < KEPT_FREE {
+            self.winx.mappings.free.push((base, pages, bits));
         }
+    }
+
+    /// The hash of the page at `address`.
+    fn page_hash(&mut self, address: u64) -> Option<u64> {
+        let physical = self.translate(address, false)? & !(PAGE - 1);
+        // SAFETY: a mapped page of this process
+        let words = unsafe { core::slice::from_raw_parts(physical as *const u64, (PAGE / 8) as usize) };
+        Some(
+            words
+                .iter()
+                .fold(0x9E37_79B9_7F4A_7C15, |h: u64, w| (h.rotate_left(5) ^ w).wrapping_mul(0x517C_C1B7_2722_0A95)),
+        )
+    }
+
+    /// Stores what was changed in `length` bytes of mapping `i` from `from` on: the pages whose hash is not the one
+    /// of the last time.
+    fn write_back(&mut self, i: usize, from: u64, length: u64) -> bool {
+        let m = &self.winx.mappings.list[i];
+        let (path, base, size) = (m.path.clone().unwrap_or_default(), m.base, m.size);
+        let end = from.saturating_add(length).min(size);
+        let mut runs: Vec<(u64, u64)> = Vec::new(); // pages
+        let mut fresh = Vec::new();
+        for page in from / PAGE..end.div_ceil(PAGE) {
+            let Some(hash) = self.page_hash(base + page * PAGE) else { continue };
+            if self.winx.mappings.list[i].hashes.get(page as usize) == Some(&hash) {
+                continue;
+            }
+            fresh.push((page, hash));
+            match runs.last_mut() {
+                Some(run) if run.1 == page => run.1 += 1,
+                _ => runs.push((page, page + 1)),
+            }
+        }
+        let mut whole = true;
+        for (first, last) in runs {
+            let (start, stop) = ((first * PAGE).max(from), (last * PAGE).min(end));
+            if !self.store_range(&path, start, base + start, stop - start) {
+                whole = false;
+                continue;
+            }
+            // a page only counts as stored if all of it was (up to the end of the mapping)
+            for &(page, hash) in fresh.iter().filter(|(p, _)| (first..last).contains(p)) {
+                if start <= page * PAGE && (stop >= (page + 1) * PAGE || stop == size) {
+                    if let Some(slot) = self.winx.mappings.list[i].hashes.get_mut(page as usize) {
+                        *slot = hash;
+                    }
+                }
+            }
+        }
+        whole
     }
 
     /// Writes `length` bytes of the program's memory at `address` into the file at `offset`, and into the program's
@@ -188,18 +252,31 @@ impl Process {
             // the bytes beyond the end of a file that has to grow are zeros: store them now, so that it is long enough
             if size > length && !self.store_range(&name, length, base + length, size - length) {
                 self.close_object(handle);
-                self.give_block((base, pages), writing);
+                self.give_block((base, pages), if writing { bits } else { 0 });
                 return self.mapping_fail(5);
             }
             path = Some(name);
         }
         let protect = protect as u32 & 0xFF;
+        let mut hashes = Vec::new();
+        if path.is_some() && matches!(protect, 0x04 | 0x40) {
+            if hashes.try_reserve_exact(pages as usize).is_err() {
+                self.close_object(handle);
+                self.give_block((base, pages), if writing { bits } else { 0 });
+                return self.mapping_fail(8);
+            }
+            for page in 0..pages {
+                hashes.push(self.page_hash(base + page * PAGE).unwrap_or(0));
+            }
+        }
         self.winx.mappings.list.push(Mapping {
             handle,
             base,
             pages,
             size,
             protect,
+            bits,
+            hashes,
             path,
             views: Vec::new(),
             closed: false,
@@ -243,16 +320,26 @@ impl Process {
         }
         let length = if bytes == 0 { size - offset } else { bytes };
         let copy = matches!(protect, 0x08 | 0x80) || access & (FILE_MAP_COPY | FILE_MAP_WRITE) == FILE_MAP_COPY;
-        let view = if copy {
+        let reading = access & (FILE_MAP_COPY | FILE_MAP_WRITE) == 0; // FILE_MAP_READ: the program may not write
+        let mut view = View { address: base + offset, length, offset, copy: None, alias: None, plain: false };
+        if copy {
             let Some((block, pages)) = self.map_block(length.div_ceil(PAGE), 3, None) else {
                 return self.mapping_fail(8);
             };
             // SAFETY: both blocks are mapped and the view lies inside the mapping
             unsafe { core::ptr::copy_nonoverlapping((base + offset) as *const u8, block as *mut u8, length as usize) }
-            View { address: block, length, copy: Some((block, pages)) }
-        } else {
-            View { address: base + offset, length, copy: None }
-        };
+            (view.address, view.copy) = (block, Some((block, pages)));
+            if reading {
+                (0..pages).for_each(|page| self.make_read_only(block + page * PAGE));
+                view.plain = true;
+            }
+        } else if reading && self.winx.mappings.list[i].bits & 2 != 0 {
+            let pages = length.div_ceil(PAGE);
+            let spare = self.winx.mappings.aliases.iter().position(|&(_, n)| n == pages);
+            let to = spare.map(|k| self.winx.mappings.aliases.swap_remove(k).0);
+            let Some(start) = self.alias_read_only(base + offset, pages, to) else { return self.mapping_fail(8) };
+            (view.address, view.alias) = (start, Some((start, pages)));
+        }
         let address = view.address;
         self.winx.mappings.list[i].views.push(view);
         self.win_error = 0;
@@ -262,7 +349,7 @@ impl Process {
     /// Releases a mapping whose handles are gone and whose views are, too.
     fn drop_mapping(&mut self, i: usize) {
         let m = self.winx.mappings.list.remove(i);
-        self.give_block((m.base, m.pages), matches!(m.protect, 0x04 | 0x08 | 0x40 | 0x80));
+        self.give_block((m.base, m.pages), m.bits);
     }
 
     fn unmap_view(&mut self, address: u64) -> Done {
@@ -271,11 +358,18 @@ impl Process {
         let Some((i, j)) = found else { return self.mapping_fail(487) };
         let view = self.winx.mappings.list[i].views.remove(j);
         if let Some(block) = view.copy {
-            self.give_block(block, true);
+            if view.plain {
+                self.protect(block.0, block.1 * PAGE, 3); // writable again for the next use
+            }
+            self.give_block(block, 3);
         } else if self.winx.mappings.list[i].stored() {
-            let path = self.winx.mappings.list[i].path.clone().unwrap_or_default();
-            let offset = address - self.winx.mappings.list[i].base;
-            self.store_range(&path, offset, address, view.length);
+            self.write_back(i, view.offset, view.length);
+        }
+        if let Some((start, pages)) = view.alias {
+            self.drop_alias(start, pages);
+            if self.winx.mappings.aliases.len() < KEPT_FREE {
+                self.winx.mappings.aliases.push((start, pages));
+            }
         }
         let m = &self.winx.mappings.list[i];
         if m.closed && m.views.is_empty() {
@@ -289,18 +383,20 @@ impl Process {
         let mut found = self.winx.mappings.list.iter().enumerate();
         let found = found.find_map(|(i, m)| {
             let inside = |v: &&View| (v.address..v.address + v.length).contains(&address);
-            m.views.iter().find(inside).map(|v| (i, v.address + v.length - address, v.copy.is_some()))
+            m.views
+                .iter()
+                .find(inside)
+                .map(|v| (i, v.address + v.length - address, v.offset + address - v.address, v.copy.is_some()))
         });
-        let Some((i, rest, private)) = found else { return self.mapping_fail(87) };
+        let Some((i, rest, offset, private)) = found else { return self.mapping_fail(87) };
         if bytes > rest {
             return self.mapping_fail(87);
         }
-        if !private && self.winx.mappings.list[i].stored() {
-            let m = &self.winx.mappings.list[i];
-            let (path, offset) = (m.path.clone().unwrap_or_default(), address - m.base);
-            if !self.store_range(&path, offset, address, if bytes == 0 { rest } else { bytes }) {
-                return self.mapping_fail(29);
-            }
+        if !private
+            && self.winx.mappings.list[i].stored()
+            && !self.write_back(i, offset, if bytes == 0 { rest } else { bytes })
+        {
+            return self.mapping_fail(29);
         }
         self.win_error = 0;
         Done::Return(1)
@@ -316,15 +412,20 @@ impl Process {
     }
 
     /// The program ends: what its views of files hold is stored.
-    pub(super) fn flush_mappings(&mut self) {
-        let mut jobs = Vec::new();
-        for m in self.winx.mappings.list.iter().filter(|m| m.stored()) {
-            for v in m.views.iter().filter(|v| v.copy.is_none()) {
-                jobs.push((m.path.clone().unwrap_or_default(), v.address - m.base, v.address, v.length));
+    pub(in crate::process) fn flush_mappings(&mut self) {
+        for i in 0..self.winx.mappings.list.len() {
+            if !self.winx.mappings.list[i].stored() {
+                continue;
             }
-        }
-        for (path, offset, address, length) in jobs {
-            self.store_range(&path, offset, address, length);
+            let views: Vec<(u64, u64)> = self.winx.mappings.list[i]
+                .views
+                .iter()
+                .filter(|v| v.copy.is_none())
+                .map(|v| (v.offset, v.length))
+                .collect();
+            for (offset, length) in views {
+                self.write_back(i, offset, length);
+            }
         }
     }
 }

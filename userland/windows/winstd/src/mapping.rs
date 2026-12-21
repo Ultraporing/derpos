@@ -36,6 +36,7 @@ unsafe extern "system" {
     fn UnmapViewOfFile(address: *const u8) -> i32;
     fn FlushViewOfFile(address: *const u8, bytes: usize) -> i32;
     fn CloseHandle(handle: usize) -> i32;
+    fn VirtualQuery(address: *const u8, info: *mut u8, length: usize) -> usize;
     fn GetLastError() -> u32;
     fn SetLastError(code: u32);
     fn CreateFileA(
@@ -60,6 +61,13 @@ unsafe extern "system" {
 
 fn last() -> u32 {
     unsafe { GetLastError() }
+}
+
+/// The `PAGE_*` protection of the page at `address` (the Protect field of MEMORY_BASIC_INFORMATION).
+fn protection(address: *const u8) -> u32 {
+    let mut info = [0u32; 12];
+    unsafe { VirtualQuery(address, info.as_mut_ptr().cast(), 48) };
+    info[9]
 }
 
 fn open(path: &str, access: u32) -> usize {
@@ -162,6 +170,32 @@ pub fn run() {
     let data = std::fs::read(file).unwrap();
     println!("grown: {} {} {} {}", data.len(), data[0] as char, data[18], data[99999]);
 
+    // a view that nobody wrote to does not store anything: newer data in the file stays
+    let handle = open(file, GENERIC_READ | GENERIC_WRITE);
+    let mapping = unsafe { CreateFileMappingA(handle, none, PAGE_READWRITE, 0, 0, std::ptr::null()) };
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0) };
+    unsafe { CloseHandle(handle) };
+    {
+        use std::io::Write;
+        let mut other = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+        other.write_all(b"NEW").unwrap();
+    }
+    unsafe { UnmapViewOfFile(view) };
+    unsafe { CloseHandle(mapping) };
+    println!("unchanged view: {}", String::from_utf8_lossy(&std::fs::read(file).unwrap()[..3]));
+
+    // a view for reading is read only, one for writing is not
+    let pages = unsafe { CreateFileMappingA(INVALID, none, PAGE_READWRITE, 0, 8192, std::ptr::null()) };
+    let reader = unsafe { MapViewOfFile(pages, FILE_MAP_READ, 0, 0, 0) };
+    let writer = unsafe { MapViewOfFile(pages, FILE_MAP_WRITE, 0, 0, 0) };
+    unsafe { writer.add(5000).write_volatile(7) };
+    println!("read view protect: {} write view protect: {} seen: {}", protection(reader), protection(writer), unsafe {
+        reader.add(5000).read_volatile()
+    });
+    unsafe { UnmapViewOfFile(reader) };
+    unsafe { UnmapViewOfFile(writer) };
+    unsafe { CloseHandle(pages) };
+
     // a file of nothing
     std::fs::remove_file(file).unwrap();
     std::fs::write(file, b"").unwrap();
@@ -178,5 +212,8 @@ pub fn run() {
             unsafe { FormatMessageA(0x1200, std::ptr::null(), id, language, text.as_mut_ptr(), 200, std::ptr::null()) };
         println!("message {id}: {n} {:?}", String::from_utf8_lossy(&text[..n as usize]));
     }
+    let mut text = [0u8; 200];
+    let n = unsafe { FormatMessageA(0x12FF, std::ptr::null(), 87, 0x409, text.as_mut_ptr(), 200, std::ptr::null()) };
+    println!("message 87 no break: {n} {:?}", String::from_utf8_lossy(&text[..n as usize]));
     println!("mapping: done");
 }

@@ -29,8 +29,11 @@ read view: JeLlo
 write mapping of a read handle: 0 5
 read mapping longer than the file: 0 8
 grown: 100000 J 0 1
+unchanged view: NEW
+read view protect: 2 write view protect: 4 seen: 7
 empty file: 0 1006
 message 87: 29 "The parameter is incorrect.\r\n"
 message 2: 44 "The system cannot find the file specified.\r\n"
 message 5: 19 "Access is denied.\r\n"
+message 87 no break: 27 "The parameter is incorrect."
 mapping: done
