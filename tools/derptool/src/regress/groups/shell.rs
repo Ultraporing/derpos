@@ -135,6 +135,7 @@ pub const STICK: Group = Group {
         "Windows program: a child started suspended waits for ResumeThread, as on Windows",
         "Windows program: a pool timer and wait run without any work item, as on Windows",
         "Windows program: structured exception handling and the x64 unwinder behave as on Windows",
+        "Windows program: named pipes between threads and processes behave as on Windows",
         "Windows program: an exception nobody handles ends the program with its code",
         "Ctrl+C stops a running program with exit code 130",
         "raw mode: Esc and the Up key arrive as bytes, the program keeps running",

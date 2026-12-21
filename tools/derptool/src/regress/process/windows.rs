@@ -59,6 +59,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe seh",
         "run winstd.exe sehbad",
         "echo alive",
+        "run winstd.exe pipes winstd.exe",
     ]
 }
 
@@ -148,6 +149,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             51,
             include_str!("../windows/seh.txt"),
             "Windows program: structured exception handling and the x64 unwinder behave as on Windows",
+        ),
+        (
+            54,
+            include_str!("../windows/pipes.txt"),
+            "Windows program: named pipes between threads and processes behave as on Windows",
         ),
     ];
     for (step, expected, check) in as_on_windows {
