@@ -54,7 +54,10 @@ pub(super) fn selftest() {
     results.push(("windows programs: drive letters of an installation, environment", process::winapi_selftest()));
     results.push(("batch files: steps, variables, loops, calls, hostile lines", crate::batch::selftest()));
     results.push(("mux: pane layout, borders, arrow moves", mux::selftest()));
-    results.push(("arithmetic: $(( )) operators, precedence, overflow and bad input", crate::arith::selftest()));
+    results.push((
+        "arithmetic: $(( )) operators, precedence, overflow and bad input",
+        crate::arith::selftest() && crate::script::pattern_selftest(),
+    ));
     results
         .push(("tcp: reassembly out of order, and the MSS option of an untrusted SYN-ACK", crate::net::tcp_selftest()));
     results
