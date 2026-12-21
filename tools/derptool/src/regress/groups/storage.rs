@@ -56,6 +56,8 @@ pub const OSDETECT: Group = Group {
         "lsos: the mounts of its fstab name the volume by label",
         "programs: a /@volume/ path reaches another volume, mounted read-only on first use, the current one stays",
         "programs: a volume that is not there is refused, and a path through /@volume/ cannot write a read-only volume",
+        "mount points: a program reaches a volume through its mount point, .. cannot leave it",
+        "mount points: the other way, a taken path and the root are refused, mount lists the point, umount detaches it",
         "desktop explorer: a detected system is listed above the drives and a click mounts its drive, a right click picks the user",
     ],
     run: g_osdetect,

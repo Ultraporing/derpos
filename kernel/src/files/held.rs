@@ -145,6 +145,7 @@ impl Files {
     /// Unmounts one volume (current or in the background); when it was current, the next mounted one takes over.
     pub fn unmount_volume(&mut self, name: &str) -> Result<()> {
         let id = self.volume_id(name)?;
+        self.drop_points_of(Some(&id));
         if self.mounted_volume.as_ref().is_some_and(|(m, _)| *m == id) {
             let result = self.unmount_current_only();
             self.promote();
@@ -178,5 +179,6 @@ impl Files {
             let rw = if writable { "read-write" } else { "read-only" };
             println!("{id}{named}  {rw}{}", if current { "  [current]" } else { "" });
         }
+        self.list_points();
     }
 }
