@@ -209,6 +209,7 @@ pub const TIME_SCRIPT: Group = Group {
         "test: numbers, strings, files",
         "DerpScript functions: arguments, recursion, return codes, arithmetic in repeat",
         "$(( )): precedence, hex, negative; division by zero stops the line",
+        "DerpScript loops: for, while, break and continue",
     ],
     run: g_time_script,
 };
