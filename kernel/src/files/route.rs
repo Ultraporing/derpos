@@ -39,8 +39,8 @@ impl Files {
     /// Whether two paths of a program name the same place: 2 the same spelling, 1 another spelling (case), 0 not.
     pub fn same_place(&mut self, a: &str, b: &str) -> u8 {
         let current = self.mounted_volume.as_ref().map(|(m, _)| m.clone());
-        let place = |files: &Files, path: &str| match split_volume(path) {
-            Some((id, rest)) => (Some(String::from(id)), files.absolute(&rest)),
+        let place = |files: &Files, path: &str| match files.locate(path) {
+            Some((id, rest)) => (Some(id), files.absolute(&rest)),
             None => (current.clone(), files.absolute(path)),
         };
         let (a, b) = (place(self, a), place(self, b));
@@ -90,9 +90,9 @@ impl Files {
 
     /// Runs `f` on the volume a path names (`/@<id>/...`), else on the current one.
     fn at_path<R>(&mut self, path: &str, f: impl FnOnce(&mut Files, &str) -> Result<R>) -> Result<R> {
-        match split_volume(path) {
+        match self.locate(path) {
             None => f(self, path),
-            Some((id, rest)) => self.on_volume(id, |v| f(v, &rest)).unwrap_or(Err("that volume is not mounted")),
+            Some((id, rest)) => self.on_volume(&id, |v| f(v, &rest)).unwrap_or(Err("that volume is not mounted")),
         }
     }
 
@@ -149,7 +149,7 @@ impl Files {
     }
 
     /// Makes the held volume `id` current whatever its writability; the current one goes to the background.
-    fn switch_any(&mut self, id: &str) -> Option<()> {
+    pub(super) fn switch_any(&mut self, id: &str) -> Option<()> {
         let at = self.held.iter().position(|h| h.id() == id)?;
         if self.held[at].is_stale() {
             return None;

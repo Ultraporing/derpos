@@ -9,6 +9,7 @@ mod guard;
 mod held;
 pub mod installs;
 mod label;
+mod mounttab;
 pub mod names;
 mod osdetect;
 mod places;
@@ -61,6 +62,7 @@ pub struct Files {
     program: bool,                           // the requests being served come from a program (guard.rs)
     held: Vec<held::Held>,                   // mounted volumes besides the current one (held.rs)
     run_as: Option<String>,                  // the user the requests being served are for (installs.rs)
+    points: Vec<mounttab::Point>,            // mount points of this console (mounttab.rs)
 }
 
 /// Cuts the next word, or a "quoted string", off `rest`.
@@ -97,6 +99,7 @@ impl Files {
             program: false,
             held: Vec::new(),
             run_as: None,
+            points: Vec::new(),
         };
         files.idents(); // read once here, so that Tab completion has the names without reading a disk
         files
@@ -457,6 +460,7 @@ impl Files {
     /// Writes back and unmounts every mounted volume, the current one and those in the background.
     pub fn unmount(&mut self) -> Result<()> {
         let held = self.unmount_held();
+        self.drop_points_of(None);
         self.cwd = String::from("/");
         self.mounted_volume = None;
         self.mounted_boot = false;
@@ -486,6 +490,7 @@ pub fn selftest() -> bool {
         && names::selftest()
         && drivemap::selftest()
         && route::selftest()
+        && mounttab::selftest()
         && winver::selftest()
         && fstab::selftest()
         && installs::selftest()

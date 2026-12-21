@@ -30,6 +30,7 @@ impl Files {
             "alias" => self.alias_command(args)?,
             "umount" => match word(&mut args) {
                 "" => self.unmount()?,
+                path if path.starts_with('/') => self.detach(path)?,
                 name => self.unmount_volume(name)?,
             },
             "eject" => {
