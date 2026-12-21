@@ -193,40 +193,4 @@ impl Process {
             _ => n as i64,
         }
     }
-
-    /// poll: event devices are ready when a record waits; terminals, pipes and files always are. Waits up to
-    /// `timeout` milliseconds (negative: no limit) while nothing is ready.
-    pub(super) fn poll(&mut self, entries: u64, count: u64, timeout: i32) -> i64 {
-        let deadline = (timeout > 0).then(|| cpu::ticks() + (timeout as u64 * cpu::TIMER_HZ).div_ceil(1000));
-        loop {
-            if count > 16 || !self.accessible(entries, count * 8, true) {
-                return if count > 16 { EINVAL } else { EFAULT };
-            }
-            let mut ready = 0;
-            for i in 0..count {
-                let entry = (entries + i * 8) as *mut u8;
-                // SAFETY: the `count` entries of 8 bytes were checked to be mapped and writable above.
-                let (descriptor, events) =
-                    unsafe { ((entry as *const i32).read_unaligned(), (entry.add(4) as *const i16).read_unaligned()) };
-                let valid =
-                    (0..=2).contains(&descriptor) || (descriptor >= 3 && self.file(descriptor as u64).is_some());
-                let revents: i16 = match self.device(descriptor as u64) {
-                    _ if !valid => 0x20,                                                    // POLLNVAL
-                    Some((which, _)) if self.shared.events.waiting(which) => events & 0x41, // POLLIN, POLLRDNORM
-                    Some(_) => 0,
-                    None => events & 5,
-                };
-                // SAFETY: as above.
-                unsafe { (entry.add(6) as *mut i16).write_unaligned(revents) }
-                ready += (revents != 0) as i64;
-            }
-            if ready > 0 || timeout == 0 || deadline.is_some_and(|d| cpu::ticks() >= d) {
-                return ready;
-            }
-            if self.interrupted() {
-                return EINTR;
-            }
-            self.sleep_unlocked(key(&*self.shared.events));
-        }
-    }
 }

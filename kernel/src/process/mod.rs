@@ -16,12 +16,14 @@ mod evdev;
 mod events;
 mod extra;
 mod family;
+mod fileops;
 mod files;
 mod i386;
 mod io;
 mod jobs;
 mod loader;
 mod memory;
+mod poll;
 mod run;
 mod signals;
 mod stats;
@@ -228,6 +230,7 @@ pub struct Process {
     own: Arc<Own>,
     handlers: [SigAction; 65],        // by signal number
     signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
+    cwd: String,                      // chdir: an absolute path, empty until the program changes directory
     name: [u8; 16],                   // prctl PR_SET_NAME
 }
 
@@ -349,6 +352,7 @@ impl Process {
             own: Arc::default(),
             handlers: [SigAction::default(); 65],
             signal_stack: None,
+            cwd: String::new(),
             name: extra::DEFAULT_NAME,
         });
         p.root = p.page()?;

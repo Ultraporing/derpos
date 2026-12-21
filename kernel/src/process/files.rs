@@ -27,7 +27,7 @@ impl Process {
         for i in 0..1024 {
             let physical = self.translate(address.checked_add(i)?, false)?;
             match unsafe { *(physical as *const u8) } {
-                0 => return String::from_utf8(bytes).ok(),
+                0 => return String::from_utf8(bytes).ok().map(|p| self.in_cwd(p)),
                 b => bytes.push(b),
             }
         }
@@ -252,9 +252,16 @@ impl Process {
     /// stat, lstat and newfstatat with a path.
     /// `follow`: stat, not lstat: a symbolic link shows what it points to.
     pub(super) fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
-        let Some(path) = self.path(path) else { return EFAULT };
+        match self.path(path).ok_or(EFAULT).and_then(|p| self.path_info_of(p, follow)) {
+            Ok((mode, size)) => self.fill_stat(address, mode, size),
+            Err(e) => e,
+        }
+    }
+
+    /// (mode, size) of the file at an already read path.
+    pub(super) fn path_info_of(&mut self, path: String, follow: bool) -> Result<(u32, u64), i64> {
         if evdev::is_device(&path) {
-            return self.fill_stat(address, 0o020640, 0); // an event device
+            return Ok((0o020640, 0)); // an event device
         }
         let mut found = self.lookup(&path);
         if follow && matches!(found, Ok((b'l', _))) {
@@ -269,9 +276,8 @@ impl Process {
                 }
             };
         }
-        match found {
-            Ok((kind, size)) => self.fill_stat(
-                address,
+        found.map(|(kind, size)| {
+            (
                 if kind == b'd' {
                     0o040755
                 } else if kind == b'l' {
@@ -280,9 +286,8 @@ impl Process {
                     0o100755
                 },
                 size,
-            ),
-            Err(e) => e,
-        }
+            )
+        })
     }
 
     pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
@@ -385,6 +390,28 @@ impl Process {
         let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else {
             return EBADF;
         };
+        if offset > i64::MAX as u64 {
+            return EINVAL;
+        }
+        if file.ranged.is_some() {
+            // a file on the volume: read from there, never more than one read of the usual size
+            let (path, size) = (file.path.clone(), file.len());
+            let n = length.min(size.saturating_sub(offset)).min(FILE_LIMIT as u64) as usize;
+            if n == 0 {
+                return 0;
+            }
+            if !self.accessible(address, n as u64, true) {
+                return EFAULT;
+            }
+            return match self.ask(Request::ReadAt(path, offset, n)) {
+                Ok(bytes) if bytes.len() <= n => {
+                    // SAFETY: the range was checked to be mapped and writable; `bytes` is at most `n` long.
+                    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) }
+                    bytes.len() as i64
+                }
+                _ => EIO,
+            };
+        }
         let from = (offset as usize).min(file.data.len());
         let n = (length as usize).min(file.data.len() - from);
         if !self.accessible(address, n as u64, true) {
@@ -417,18 +444,25 @@ impl Process {
 
     /// `struct stat` for a descriptor: type, size and block size.
     pub(super) fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
-        let (mode, size) = if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
+        match self.fd_info(descriptor) {
+            Ok((mode, size)) => self.fill_stat(address, mode, size),
+            Err(e) => e,
+        }
+    }
+
+    /// (mode, size) of an open descriptor.
+    pub(super) fn fd_info(&mut self, descriptor: u64) -> Result<(u32, u64), i64> {
+        Ok(if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
             (0o020620u32, 0u64) // a terminal
         } else if self.device(descriptor).is_some() {
             (0o020640, 0) // an event device
         } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
             (0o010600, 0) // a pipe
         } else if let Some(file) = self.file(descriptor) {
-            if file.dir { (0o040755, 0) } else { (0o100755, file.data.len() as u64) }
+            if file.dir { (0o040755, 0) } else { (0o100755, file.len()) }
         } else {
-            return EBADF;
-        };
-        self.fill_stat(address, mode, size)
+            return Err(EBADF);
+        })
     }
 
     fn fill_stat(&mut self, address: u64, mode: u32, size: u64) -> i64 {

@@ -19,7 +19,7 @@ pub(super) const DEFAULT_NAME: [u8; 16] = *b"program\0\0\0\0\0\0\0\0\0";
 
 impl Process {
     /// Writes `bytes` to user memory, or says why not.
-    fn put(&mut self, address: u64, bytes: &[u8]) -> i64 {
+    pub(super) fn put(&mut self, address: u64, bytes: &[u8]) -> i64 {
         if !self.accessible(address, bytes.len() as u64, true) {
             return EFAULT;
         }
@@ -29,7 +29,7 @@ impl Process {
     }
 
     /// Reads `N` bytes from user memory.
-    fn take<const N: usize>(&mut self, address: u64) -> Option<[u8; N]> {
+    pub(super) fn take<const N: usize>(&mut self, address: u64) -> Option<[u8; N]> {
         if !self.accessible(address, N as u64, false) {
             return None;
         }

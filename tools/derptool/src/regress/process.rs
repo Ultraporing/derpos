@@ -88,7 +88,8 @@ fn process_steps() -> Vec<Step> {
         "mount d0p1 -w",
         "run demo.elf bigseek big.bin",
         "stat big.bin",
-        "run musl.elf sys"
+        "run musl.elf sys",
+        "run musl.elf poll"
     ]
 }
 
@@ -297,6 +298,55 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
                 "sys: pwrite wrote 2, file is \"aaZZb\"",
                 "sys: pwrite on the terminal -1 errno 29",
                 "sys: done",
+            ],
+        ),
+    );
+    r.check(
+        "poll, ppoll, select, pselect6 on pipes with size caps and bad pointers",
+        has_all(
+            &o[33],
+            &[
+                "poll: empty pipe 0 revents 0",
+                "poll: write end 1 revents 4",
+                "poll: pipe with data 1 revents 1",
+                "poll: bad descriptor 1 revents 32",
+                "poll: bad pointer -1 errno 14",
+                "poll: too many entries -1 errno 22",
+                "ppoll: 1 revents 1",
+                "ppoll: bad mask size -1 errno 22",
+                "select: readable 1 bit 1",
+                "select: writable 1 bit 1",
+                "select: too many descriptors -1 errno 22",
+                "select: bad descriptor -1 errno 9",
+                "select: drained pipe 0",
+                "pselect6: writable 1",
+                "poll: writer closed hangup true",
+            ],
+        ),
+    );
+    r.check(
+        "chdir, getcwd, openat with a directory, statx, pread beyond 1 MiB",
+        has_all(
+            &o[33],
+            &[
+                "cwd: start /",
+                "cwd: chdir 0 now /subd",
+                "cwd: open through .. true",
+                "cwd: back 0 now /",
+                "cwd: missing -1 errno 2",
+                "cwd: a file -1 errno 20",
+                "cwd: tiny buffer null true errno 34",
+                "openat: directory true",
+                "openat: read 18 through the directory",
+                "openat: bad directory -1 errno 9",
+                "fchdir: 0 now /subd",
+                "statx: 0 size 18 regular true",
+                "statx: by descriptor 0 size 18",
+                "statx: missing -1 errno 2",
+                "statx: bad flags -1 errno 22",
+                "pread: 8 bytes at 1.5 MiB right true",
+                "pread: past the end 0",
+                "poll: done",
             ],
         ),
     );
