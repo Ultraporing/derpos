@@ -1,0 +1,24 @@
+work: true
+five callbacks: 5 on other threads: 5
+event when returned: 0 count 100
+try submit: 1 queue user work item: 1
+both ran: true
+timer: true set before: 0
+set: 1 fired yet: 0
+fired once: true
+only once: 1
+periodic: true
+cancelled: true set: 0
+wait: true
+signalled: true
+result: 0 event taken: 102
+timed out: true
+result: 102
+cancelled: ffffffff event still set: 0
+group: true count 3
+semaphore: 0
+event: 0
+timeout: 102 event set: 0
+no handle: ffffffff 6
+full semaphore: ffffffff 298
+pool done

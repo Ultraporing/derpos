@@ -50,6 +50,9 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run big.exe dll",
         "run big.exe threads 4",
         "run bigger.exe",
+        "run winstd.exe pool",
+        "run winstd.exe poolforged",
+        "echo alive",
     ]
 }
 
@@ -115,6 +118,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/mapping.txt"),
             "Windows program: file mappings and FormatMessage behave as on Windows",
         ),
+        (
+            45,
+            include_str!("../windows/pool.txt"),
+            "Windows program: the thread pool and SignalObjectAndWait behave as on Windows",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -135,6 +143,12 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
     r.check(
         "Windows program: addresses at the end of memory are refused",
         owin[38].contains("badptr: done") && owin[39].contains("alive"),
+    );
+    r.check(
+        "Windows program: forged thread pool handles and callbacks do no harm",
+        owin[46].contains("callback nowhere: true")
+            && owin[46].contains("pool forged done, work ran 1")
+            && owin[47].contains("alive"),
     );
     r.check(
         "Windows program: imports by ordinal come from the DLL's export table",

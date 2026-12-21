@@ -126,6 +126,8 @@ pub const STICK: Group = Group {
         "Windows program: file mappings and FormatMessage behave as on Windows",
         "Windows program: an image of 96 MiB more runs, with its DLL and threads (#84)",
         "Windows program: an image over 256 MiB is refused with its reason (#84)",
+        "Windows program: the thread pool and SignalObjectAndWait behave as on Windows",
+        "Windows program: forged thread pool handles and callbacks do no harm",
         "Ctrl+C stops a running program with exit code 130",
         "raw mode: Esc and the Up key arrive as bytes, the program keeps running",
         "raw mode without ISIG: Ctrl+C is read as byte 3",

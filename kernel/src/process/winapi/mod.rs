@@ -52,6 +52,7 @@ pub(super) struct State {
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
     memory: memapi::Regions,
     mappings: mapping::Mappings,
+    pool: pool::Pool,        // the thread pool: work, timers, waits and the workers
     pub(super) inherit: u64, // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
 }
 
@@ -86,6 +87,8 @@ pub(super) mod paths;
 mod pe;
 mod pecheck;
 mod pipes;
+mod pool;
+mod poolapi;
 mod processes;
 mod registry;
 mod runtime;
@@ -232,7 +235,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 22] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 23] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -241,6 +244,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 22] = [
     threadobj::call,
     memapi::call,
     mapping::call,
+    poolapi::call,
     formatmsg::call,
     timeapi::call,
     locale::call,
