@@ -390,7 +390,12 @@ impl Process {
         if let Some(i) = self.winx.pool.workers.iter().position(|w| w.tid == tid) {
             self.winx.pool.workers.remove(i);
             self.winx.pool.spawned = self.winx.pool.spawned.saturating_sub(1);
-            self.pool_kick();
+            // the others look again (one may have to poll now); no new worker is made here: a worker that fails or
+            // is interrupted would be replaced by one that fails the same way, or in a process that is ending
+            if let Some(word) = self.pool_word() {
+                word.fetch_add(1, Ordering::AcqRel);
+                self.futex_wake(self.winx.pool.signal, u64::MAX);
+            }
         }
         Next::Stop
     }
