@@ -17,6 +17,7 @@ pub(super) const THREAD: u64 = 5;
 pub(super) const PROCESS: u64 = 6; // COUNT: the process id (processes.rs)
 pub(super) const TIMER_MANUAL: u64 = 7; // timers.rs; COUNT: the period in ticks
 pub(super) const TIMER_AUTO: u64 = 8;
+pub(super) const FILE_MAPPING: u64 = 9; // mapping.rs: the kernel's own list says what it is
 const ALWAYS: u64 = 0; // not an object
 
 // offsets from the handle
@@ -67,7 +68,7 @@ impl Process {
             return None;
         }
         let tag = unsafe { ((handle - 8) as *const u64).read_volatile() };
-        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=TIMER_AUTO).contains(k))
+        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=FILE_MAPPING).contains(k))
     }
 
     pub(super) fn new_object(&mut self, kind: u64, state: u32, count: u32) -> u64 {
@@ -120,6 +121,11 @@ impl Process {
         handle
     }
 
+    /// The object that has this name.
+    pub(super) fn named_object(&self, name: &str) -> Option<u64> {
+        self.winx.waitable.names.iter().find(|(n, _)| n == name).map(|(_, h)| *h)
+    }
+
     /// `CloseHandle` of an object: the block is used again after the last handle, unless its thread still runs.
     pub(super) fn close_object(&mut self, handle: u64) {
         let Some(kind) = self.object_kind(handle) else { return };
@@ -128,6 +134,9 @@ impl Process {
         }
         if kind == THREAD && self.word(handle, STATE).load(Ordering::Acquire) != 0 {
             return;
+        }
+        if kind == FILE_MAPPING {
+            self.mapping_closed(handle);
         }
         self.winx.waitable.names.retain(|(_, h)| *h != handle);
         self.winx.waitable.held.lock().retain(|(_, h)| *h != handle);
@@ -160,6 +169,7 @@ impl Process {
                     || word.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok())
             }
             THREAD => seen == 0,
+            FILE_MAPPING => false, // never waited for (see wait_for)
             PROCESS => {
                 let id = self.word(handle, COUNT).load(Ordering::Acquire);
                 self.process_ended(id)
@@ -228,6 +238,10 @@ impl Process {
                 return WAIT_FAILED;
             }
             match self.object_kind(handle) {
+                Some(FILE_MAPPING) => {
+                    self.win_error = 6;
+                    return WAIT_FAILED;
+                }
                 Some(kind) => objects.push((i, handle, kind)),
                 // nothing, or an address that is no object
                 None if handle == 0 || (BASE..CURRENT_THREAD).contains(&handle) => {

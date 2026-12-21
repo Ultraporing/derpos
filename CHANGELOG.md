@@ -4,6 +4,7 @@
 
 - Repository layout: the test programs and ports are under `userland/`, example scripts under `examples/`, and the start
   scripts are `tools\run\run*.bat` (no longer in the root or in `kernel/`). `derptool layout` keeps the root small.
+- Added (#88): Windows programs can use file mappings: `CreateFileMappingA/W`, `OpenFileMappingA/W`, `MapViewOfFile(Ex)`, `UnmapViewOfFile` and `FlushViewOfFile`, over a file or over the page file (shared memory of the threads of one program, also by name), with copy-on-write views. A view of a file is written back when it is unmapped, flushed or the program ends. Also `FormatMessageA/W` for system error codes.
 
 ## 0.20.1
 

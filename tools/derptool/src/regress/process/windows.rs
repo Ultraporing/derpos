@@ -45,6 +45,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "echo alive",
         "run winstd.exe badptr",
         "echo alive",
+        "run winstd.exe mapping",
     ]
 }
 
@@ -105,6 +106,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         (31, include_str!("../windows/crtsys.txt"), "Windows program: a runtime DLL comes from the installed Windows"),
         (32, include_str!("../windows/shlwapi.txt"), "Windows program: the path and string functions of shlwapi"),
         (33, include_str!("../windows/once.txt"), "Windows program: one-time initialization behaves as on Windows"),
+        (
+            40,
+            include_str!("../windows/mapping.txt"),
+            "Windows program: file mappings and FormatMessage behave as on Windows",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {

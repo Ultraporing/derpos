@@ -23,7 +23,8 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 ## What works
 
 - Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance)
-- Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`
+- Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`, file mappings (`CreateFileMapping`,
+  `MapViewOfFile`, ...; see below)
 - Threads with thread local storage, also in DLLs; TLS callbacks
 - Events, semaphores, mutexes, waitable timers, `WaitForSingleObject`/`WaitForMultipleObjects`
 - One-time initialization (`InitOnce...`)
@@ -35,10 +36,18 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 - 32-bit and 16-bit programs
 - Most programs with windows of their own, and 3D games
-- Thread pools, `SignalObjectAndWait`, completion routines of timers, named pipes, file mappings
+- Thread pools, `SignalObjectAndWait`, completion routines of timers, named pipes, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.
+
+## File mappings
+
+A mapping over a file or over the page file (handle -1) works inside one program: its threads share the memory, also
+by name. Views of one mapping are the same memory. A view of a file is written back when it is unmapped, flushed
+(`FlushViewOfFile`) or the program ends, not at every write, and the program's own open handles of the file see it
+then. A mapping over a writable file may be longer than the file, which then grows. Copy-on-write views get their own
+copy. Not supported: mappings shared between programs, `SEC_IMAGE`, views at an address of the program's choice.
 
 ## Finding out why a program does not run
 
