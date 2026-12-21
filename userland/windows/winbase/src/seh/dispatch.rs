@@ -75,19 +75,37 @@ struct Step {
     function: u64,
     frame: Frame,
     next: Context,
+    /// `next` is the context of a CPU fault: it may be an address in no module (a call through a null pointer), which
+    /// is unwound like a leaf function.
+    faulted: bool,
 }
 
-/// Unwinds the frame `context` is in; None where the walk ends: an address in no module, or damaged tables.
-fn step(kind: u32, context: &Context) -> Option<Step> {
+/// Unwinds the frame `context` is in; None where the walk ends: an address in no module (except for a fault's own
+/// context, `faulted`), or damaged tables.
+fn step(kind: u32, context: &Context, faulted: bool) -> Option<Step> {
     let pc = context.rip();
-    let image = Image::at(module_of(pc)?)?;
+    if let Some(next) = super::fault::faulting_context(pc, context.rsp()) {
+        let frame = Frame { handler: 0, data: 0, frame: context.rsp() };
+        return (next.rsp() > context.rsp()).then_some(Step { base: 0, function: 0, frame, next, faulted: true });
+    }
+    let Some(image) = module_of(pc).and_then(Image::at) else {
+        let mut next = *context;
+        let frame = leaf(&mut next);
+        return (faulted && next.rsp() > context.rsp()).then_some(Step {
+            base: 0,
+            function: 0,
+            frame,
+            next,
+            faulted: false,
+        });
+    };
     let mut next = *context;
     let (function, frame) = match image.function_at(pc) {
         Some(entry) => (entry.address, virtual_unwind(kind, &image, pc, entry, &mut next)?),
         None => (0, leaf(&mut next)),
     };
     // the stack grows towards lower addresses: a frame that does not move the stack pointer up is a loop
-    (next.rsp() > context.rsp()).then_some(Step { base: image.base, function, frame, next })
+    (next.rsp() > context.rsp()).then_some(Step { base: image.base, function, frame, next, faulted: false })
 }
 
 /// Calls the language handler of a frame.
@@ -121,8 +139,11 @@ fn call(
 /// `original` (which it may have changed); false: nobody handled the exception.
 pub fn dispatch_exception(record: *mut Record, original: *mut Context) -> bool {
     let mut context = unsafe { *original };
+    // a raised exception starts in a module; a CPU fault may start anywhere
+    let mut faulted = true;
     for _ in 0..FRAME_LIMIT {
-        let Some(found) = step(UNW_FLAG_EHANDLER, &context) else { return false };
+        let Some(found) = step(UNW_FLAG_EHANDLER, &context, faulted) else { return false };
+        faulted = found.faulted;
         if found.frame.handler != 0 {
             match call(&found, UNW_FLAG_EHANDLER, record, original, &mut context, 0) {
                 CONTINUE_EXECUTION => return unsafe { (*record).flags } & EXCEPTION_NONCONTINUABLE == 0,
@@ -145,8 +166,9 @@ pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64
     let record = if record.is_null() { &mut local as *mut Record } else { record };
     let extra = if target_frame == 0 { EXCEPTION_EXIT_UNWIND } else { 0 };
     unsafe { (*record).flags |= EXCEPTION_UNWINDING | extra };
+    let mut faulted = true; // the first context may be a fault's
     for _ in 0..FRAME_LIMIT {
-        let found = step(UNW_FLAG_UHANDLER, unsafe { &*context });
+        let found = step(UNW_FLAG_UHANDLER, unsafe { &*context }, faulted);
         let Some(found) = found else {
             if target_frame == 0 {
                 break;
@@ -169,6 +191,7 @@ pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64
         if target_frame != 0 && found.frame.frame > target_frame {
             terminate(STATUS_BAD_STACK);
         }
+        faulted = found.faulted;
         unsafe { *context = found.next };
     }
     unsafe {

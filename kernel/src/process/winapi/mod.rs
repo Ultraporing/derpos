@@ -78,6 +78,7 @@ mod coninput;
 mod crtsup;
 mod dll;
 mod environ;
+mod faults;
 mod fileops;
 mod files;
 mod find;

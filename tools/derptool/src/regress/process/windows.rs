@@ -59,6 +59,12 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe seh",
         "run winstd.exe sehbad",
         "echo alive",
+        "run winstd.exe sehfault",
+        "run winstd.exe sehstack",
+        "run winstd.exe sehunhandled",
+        "echo alive",
+        "run winstd.exe sehfilter",
+        "echo alive",
     ]
 }
 
@@ -149,6 +155,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/seh.txt"),
             "Windows program: structured exception handling and the x64 unwinder behave as on Windows",
         ),
+        (
+            54,
+            include_str!("../windows/sehfault.txt"),
+            "Windows program: CPU faults are exceptions with Windows' codes and parameters, and vectored handlers work",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -221,5 +232,23 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             && owin[1].contains("HELLO.TXT has 18 bytes: Hello from FAT32!")
             && owin[1].contains("exit code 7")
             && owin[2].contains("written by a Windows program"),
+    );
+    r.check(
+        "Windows program: a stack overflow is an exception the program can handle",
+        owin[55].contains("overflow: 1 code c00000fd") && owin[55].contains("sehstack: done"),
+    );
+    r.check(
+        "Windows program: a CPU fault nobody handles still stops the program with exit code 139",
+        owin[56].contains("sehunhandled: dividing")
+            && owin[56].contains("program stopped: CPU exception 0")
+            && !owin[56].contains("still here")
+            && owin[56].contains("exit code 139")
+            && owin[57].contains("alive"),
+    );
+    r.check(
+        "Windows program: the unhandled exception filter sees a CPU fault",
+        owin[58].contains("top filter: code c0000094")
+            && !owin[58].contains("still here")
+            && owin[59].contains("alive"),
     );
 }

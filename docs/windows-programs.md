@@ -61,10 +61,23 @@ the same functions. An exception nobody handles ends the program with the except
 of `SetUnhandledExceptionFilter` decides first). The tables are checked against the size of their image, chains and
 walks have limits, and a stack pointer that does not rise ends the walk.
 
-Not yet: processor exceptions (access violation, division by zero, `int3`) as exceptions of the program (they still end
-it), vectored handlers (`AddVectoredExceptionHandler` accepts and ignores them), the C++ handler of programs that bring no
-runtime DLL (`__CxxFrameHandler3` stays a stub), unwinding from the middle of an epilog, and the history table of
-`RtlLookupFunctionEntry`.
+Processor faults are exceptions too (#85). The kernel writes an `EXCEPTION_RECORD` and a `CONTEXT` on the stack of the
+thread that faulted and continues it at `KiUserExceptionDispatcher` of `derpbase.dll`, which runs the vectored
+handlers, the frame handlers and the filter like `RaiseException` does. The codes are Windows': access violation
+(`0xC0000005`, parameter 0 is 0 read, 1 write, 8 execute, parameter 1 the address; a general protection fault is one
+with address -1), divide by zero, breakpoint (`int3`), single step, illegal instruction, privileged instruction,
+floating point and alignment faults. A stack overflow into the last 16 KiB of the first thread's stack is
+`STATUS_STACK_OVERFLOW` and has those pages to run its handler on (once; other threads' overflows still end the
+program). A handler that continues execution gets the registers it left in the context, including the floating point
+registers. The kernel trusts nothing the program controls: the frame is built only after the whole range on the stack is
+checked to be the program's writable memory, it starts zeroed, and when the frame does not fit, no `derpbase.dll` is
+loaded, or the fault happens inside `derpbase.dll`, the program ends as before (`program stopped: CPU exception`, exit
+code 139). A fault nobody handles ends the same way, after the filter of `SetUnhandledExceptionFilter` had its say.
+`AddVectoredExceptionHandler`, `AddVectoredContinueHandler` and their `Remove` functions work (64 handlers of each kind,
+kept in lock free tables).
+
+Not yet: the C++ handler of programs that bring no runtime DLL (`__CxxFrameHandler3` stays a stub), unwinding from the
+middle of an epilog, the history table of `RtlLookupFunctionEntry`, and faults of 32 bit programs.
 
 ## File mappings
 

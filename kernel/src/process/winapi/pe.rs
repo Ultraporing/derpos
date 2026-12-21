@@ -152,6 +152,7 @@ impl Process {
         self.write_qword(WIN_AREA + 0x1000 + 0x20, WIN_AREA + 0x1800)?;
         self.tls_thread(TLS_ARRAY)?;
         self.windows = true;
+        self.guard_stack();
         self.next_mapping = self.next_mapping.max(WIN_MAPPINGS);
         self.gs_base = WIN_AREA;
         let entry = image.checked_add(entry).filter(|&e| e < WIN_MAPPINGS).ok_or(BAD)?;

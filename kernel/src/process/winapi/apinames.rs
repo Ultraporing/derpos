@@ -70,6 +70,10 @@ pub(super) const USER_NAMES: &[&str] = &[
     "__C_specific_handler",
     "SetUnhandledExceptionFilter",
     "UnhandledExceptionFilter",
+    "AddVectoredExceptionHandler",
+    "RemoveVectoredExceptionHandler",
+    "AddVectoredContinueHandler",
+    "RemoveVectoredContinueHandler",
 ];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
@@ -506,4 +510,5 @@ pub(super) const API: &[&str] = &[
     "SetEventWhenCallbackReturns",
     "DisassociateCurrentThreadFromCallback",
     "CallbackMayRunLong",
+    "DerpFaultStopped",
 ];

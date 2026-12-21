@@ -1,0 +1,14 @@
+write null: 1 code c0000005 parameters 2 [1, 10] record at rip true (offset 0)
+read null: 1 code c0000005 parameters 2 [0, 10] record at rip true (offset 0)
+jump null: 1 code c0000005 parameters 2 [8, 10] record at rip true (offset 0)
+divide by zero: 1 code c0000094 parameters 0 [0, 0] record at rip true (offset 0)
+breakpoint: 1 code 80000003 parameters 1 [0, 0] record at rip true (offset 0)
+illegal instruction: 1 code c000001d parameters 0 [0, 0] record at rip true (offset 0)
+vectored repair: cell 7 handle true
+remove: 1 again 0
+order: 213
+removed: 1
+order after removing the first: 13
+remove nothing: 0
+continue handler: after continuing 1, after unwinding 1, removed 1
+sehfault: done

@@ -4,10 +4,12 @@
 
 mod context;
 mod dispatch;
+mod fault;
 mod image;
 mod memory;
 mod scope;
 mod unwind;
+mod vectored;
 
 use core::arch::{global_asm, naked_asm};
 use core::ffi::c_void;
@@ -30,25 +32,37 @@ pub struct Pointers {
 
 type TopFilter = unsafe extern "system" fn(*const Pointers) -> i32;
 
-/// An exception nobody handled: the filter of the program decides (-1 goes on where it happened), else it ends.
-fn unhandled(record: *mut Record, context: *mut Context) -> ! {
+/// An exception nobody handled: the filter of the program decides (-1 goes on where it happened), else it ends. A CPU
+/// fault the program did not handle ends as it always did (the kernel says what happened, exit code 139).
+fn unhandled(record: *mut Record, context: *mut Context, fault: bool) -> ! {
     let filter = FILTER.load(Ordering::Acquire);
     if filter != 0 {
         let pointers = Pointers { record, context };
         let run: TopFilter = unsafe { core::mem::transmute(filter) };
-        if unsafe { run(&pointers) } == -1 {
-            unsafe { RtlRestoreContext(context, record.cast()) };
+        match unsafe { run(&pointers) } {
+            -1 => unsafe { RtlRestoreContext(context, record.cast()) },
+            1 => terminate(unsafe { (*record).code }),
+            _ => {}
         }
+    }
+    if fault {
+        fault::stopped(record);
     }
     terminate(unsafe { (*record).code })
 }
 
 /// The body of RaiseException and RtlRaiseException: the exception happened in `context`, the caller's registers.
 extern "system" fn raise_record(record: *mut Record, context: *mut Context) -> ! {
-    if dispatch_exception(record, context) {
+    if find_handler(record, context) {
+        vectored::run_continue(record, context);
         unsafe { RtlRestoreContext(context, record.cast()) };
     }
-    unhandled(record, context)
+    unhandled(record, context, false)
+}
+
+/// The first pass: the vectored handlers, then the frames' handlers. True: go on with `context`.
+fn find_handler(record: *mut Record, context: *mut Context) -> bool {
+    vectored::run_exception(record, context) || dispatch_exception(record, context)
 }
 
 extern "system" fn raise_exception(
