@@ -59,7 +59,7 @@ impl Process {
     }
 
     /// The path text as the program wrote it.
-    fn path_text(&mut self, address: u64) -> Option<String> {
+    pub(super) fn path_text(&mut self, address: u64) -> Option<String> {
         let cwd = core::mem::take(&mut self.cwd);
         let text = self.path(address);
         self.cwd = cwd;

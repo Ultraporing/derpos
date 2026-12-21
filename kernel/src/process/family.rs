@@ -56,7 +56,7 @@ impl Process {
             if pointer == 0 {
                 break;
             }
-            match self.path(pointer) {
+            match self.path_text(pointer) {
                 Some(a) => arguments.push(a),
                 None => return EFAULT,
             }
