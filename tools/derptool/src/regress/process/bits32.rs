@@ -30,7 +30,8 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run znebad.exe",
         "run zneimp.exe",
         "run zne16.exe",
-        "echo alive"
+        "echo alive",
+        "run xlibc.elf faults"
     ]
 }
 
@@ -97,6 +98,17 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     );
     let waits = ["libc: waitid ok", "libc: thread fork ok", "libc: execd 2", "libc: thread exec ok"];
     r.check("32 bit program: waitid, fork and execve from threads", waits.iter().all(|w| o[18].contains(w)));
+    let faults = [
+        "libc: faults 1 1 1 1",
+        "libc: fatal faults 21 11 8",
+        "libc: restart ok interrupt ok",
+        "libc: sigsuspend ok sigchld ok",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit program: CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD",
+        faults.iter().all(|w| o[26].contains(w)),
+    );
     let win16 = ["hello from 16 bit", "segments kept", "MessageBox [NE16]: a box from 16 bit", "exit code 7"];
     let works = |out: &str| win16.iter().all(|w| out.contains(w));
     r.check("16 bit program: segments, relocations, KERNEL and USER by ordinal, preemption", works(&o[19]));

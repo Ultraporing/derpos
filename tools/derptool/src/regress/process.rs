@@ -96,7 +96,8 @@ fn process_steps() -> Vec<Step> {
         "run musl.elf sys",
         "run musl.elf poll",
         "run musl.elf epoll",
-        "run musl.elf mm"
+        "run musl.elf mm",
+        "run musl.elf faults"
     ]
 }
 
@@ -227,6 +228,14 @@ pub fn avx_check(r: &mut R, ov: &Outs) {
 }
 
 fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
+    let faults = [
+        "faults: segv true fpe true ill true trap true",
+        "faults: fatal 21 11 11",
+        "faults: restart true",
+        "faults: interrupt true",
+        "faults: sigsuspend true sigchld true",
+    ];
+    r.check("CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD", has_all(&o[36], &faults));
     r.check(
         "mprotect, munmap, mremap: rights restrict, memory goes back, late writes are harmless",
         has_all(

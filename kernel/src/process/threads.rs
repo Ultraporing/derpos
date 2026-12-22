@@ -110,6 +110,7 @@ impl Process {
         }
         if last {
             self.own.ended.store(true, Ordering::Release);
+            self.tell_parent();
             task::wake(key(&self.shared.family)); // wait4
         }
         // a thread that waits for this one (pthread_join) listens here

@@ -3,13 +3,14 @@
 //! flags and FS and GS (through `tls::load`, which drops every selector but the program's own). CS, SS, DS and ES are
 //! the kernel's choice, and of the FPU image only what `fxrstor` accepts.
 
-use super::signals::{HANDLER_CLEARS, USER_FLAGS};
+use super::sigfault::restartable32;
+use super::signals::{After, HANDLER_CLEARS, Info, USER_FLAGS, killed_for};
 use super::*;
 use crate::cpu::{USER_DATA, USER32_CODE};
+use crate::task::VectorState;
 
 const SA_SIGINFO: u64 = 4;
 const SA_RESTORER: u64 = 0x0400_0000;
-const SI_TKILL: i32 = -6;
 /// `struct sigcontext` of i386 in words: gs, fs, es, ds, di, si, bp, sp, bx, dx, cx, ax, trapno, err, ip, cs, flags,
 /// sp at the signal, ss, fpstate, oldmask, cr2.
 const CONTEXT: usize = 22;
@@ -21,30 +22,6 @@ const FRAME: usize = 8 + CONTEXT_BYTES + 4;
 /// Return address, signal, two pointers, siginfo, ucontext (flags, link, stack, context, mask).
 const RT_FRAME: usize = 16 + 128 + 20 + CONTEXT_BYTES + 8;
 const RT_UCONTEXT: usize = 16 + 128;
-const FXSAVE: usize = 512;
-
-#[repr(C, align(16))]
-struct Fxsave([u8; FXSAVE]);
-
-fn save_vectors() -> Fxsave {
-    let mut area = Fxsave([0; FXSAVE]);
-    // SAFETY: a 16 byte aligned area of 512 bytes. The kernel uses no vector registers of its own, so these are the
-    // thread's.
-    unsafe { core::arch::asm!("fxsave64 [{}]", in(reg) &mut area) }
-    area
-}
-
-/// Loads x87 and SSE registers from an image the program may have changed: reserved bits of MXCSR would fault.
-fn load_vectors(mut area: Fxsave) {
-    let allowed = match get32(&save_vectors().0, 28) {
-        0 => 0xFFBF,
-        mask => mask,
-    };
-    let mxcsr = get32(&area.0, 24) & allowed;
-    put32(&mut area.0, 24, mxcsr);
-    // SAFETY: aligned, and the only field that can raise an exception was sanitised
-    unsafe { core::arch::asm!("fxrstor64 [{}]", in(reg) &area) }
-}
 
 fn put32(bytes: &mut [u8], at: usize, value: u32) {
     bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -65,28 +42,25 @@ fn words<const N: usize>(values: [u64; 5]) -> [u8; N] {
 impl Process {
     /// Sends a 32 bit thread into its handler. False if the program's stack has no room or there is no restorer
     /// (there is no vDSO to return through).
-    pub(super) fn enter_handler32(
-        &mut self,
-        frame: &mut Frame,
-        signal: u64,
-        action: SigAction,
-        directed: bool,
-    ) -> bool {
+    pub(super) fn enter_handler32(&mut self, frame: &mut Frame, info: &Info, action: SigAction, blocked: u64) -> bool {
         if action.flags & SA_RESTORER == 0 {
             return false;
         }
-        let info = action.flags & SA_SIGINFO != 0;
-        let size = if info { RT_FRAME } else { FRAME };
+        let signal = info.signal;
+        let wants_info = action.flags & SA_SIGINFO != 0;
+        let size = if wants_info { RT_FRAME } else { FRAME };
         let top = self.handler_stack(frame.rsp, action.flags);
-        let Some(fpu) = top.checked_sub(FXSAVE as u64).map(|a| a & !63) else { return false };
+        let mut vectors = VectorState::new();
+        vectors.save();
+        let area = vectors.bytes().len() as u64;
+        let Some(fpu) = top.checked_sub(area).map(|a| a & !63) else { return false };
         // as Linux: the stack is 16 byte aligned where the handler's first argument lies
         let Some(start) = fpu.checked_sub(size as u64).and_then(|a| ((a + 4) & !15).checked_sub(4)) else {
             return false;
         };
-        if !self.accessible(BASE + start, fpu + FXSAVE as u64 - start, true) {
+        if !self.accessible(BASE + start, fpu + area - start, true) {
             return false;
         }
-        let blocked = task::blocked_signals();
         let [fs, gs] = crate::cpu::segments().map(u32::from);
         let mut context = [0u32; CONTEXT];
         (context[0], context[1], context[2], context[3]) = (gs, fs, USER_DATA as u32, USER_DATA as u32);
@@ -96,18 +70,16 @@ impl Process {
         (context[7], context[17]) = (frame.rsp as u32, frame.rsp as u32);
         (context[14], context[15], context[16]) = (frame.rip as u32, USER32_CODE as u32, frame.rflags as u32);
         (context[18], context[19], context[20]) = (USER_DATA as u32, fpu as u32, blocked as u32);
+        let [vector, error, cr2] = info.trap.map(|v| v as u32);
+        (context[12], context[13], context[21]) = (vector, error, cr2);
         let mut bytes = [0u8; RT_FRAME];
         put32(&mut bytes, 0, action.restorer as u32);
         put32(&mut bytes, 4, signal as u32);
-        let (context_at, info_at, uc_at) = if info {
+        let (context_at, info_at, uc_at) = if wants_info {
             let (info_at, uc_at) = (start + 16, start + RT_UCONTEXT as u64);
             put32(&mut bytes, 8, info_at as u32);
             put32(&mut bytes, 12, uc_at as u32);
-            put32(&mut bytes, 16, signal as u32); // si_signo
-            if directed {
-                put32(&mut bytes, 24, SI_TKILL as u32); // si_code; si_pid behind it
-                put32(&mut bytes, 28, self.id);
-            }
+            bytes[16..16 + 128].copy_from_slice(&info.bytes(false));
             // uc_stack: the signal stack
             match self.signal_stack {
                 Some((sp, length)) => {
@@ -127,9 +99,10 @@ impl Process {
         for (i, word) in context.iter().enumerate() {
             put32(&mut bytes, context_at + i * 4, *word);
         }
-        if self.put(BASE + fpu, &save_vectors().0) != 0 || self.put(BASE + start, &bytes[..size]) != 0 {
+        if self.put(BASE + fpu, vectors.bytes()) != 0 || self.put(BASE + start, &bytes[..size]) != 0 {
             return false;
         }
+        crate::task::reset_control();
         frame.rip = action.handler;
         frame.rsp = start;
         frame.rflags &= !HANDLER_CLEARS;
@@ -154,8 +127,15 @@ impl Process {
         };
         let Some(mask) = mask else { return false };
         if context[19] != 0 {
-            let Some(area) = self.take::<FXSAVE>(BASE + context[19] as u64) else { return false };
-            load_vectors(Fxsave(area));
+            let mut vectors = VectorState::new();
+            let (at, size) = (BASE + context[19] as u64, vectors.bytes().len() as u64);
+            if !self.accessible(at, size, false) {
+                return false;
+            }
+            // SAFETY: the range was checked; the buffer has that length
+            unsafe { core::ptr::copy_nonoverlapping(at as *const u8, vectors.bytes_mut().as_mut_ptr(), size as usize) }
+            vectors.sanitize();
+            vectors.restore();
         }
         for (word, register) in REGISTERS {
             frame.saved[register] = context[word] as u64;
@@ -272,6 +252,21 @@ impl Process {
         }
     }
 
+    /// sigsuspend (mask in edx, 32 signals) and rt_sigsuspend (pointer to 64). The result and the mask to restore.
+    fn suspend32(&mut self, number: u32, a: [u64; 6]) -> Option<(i64, Option<u64>)> {
+        let mask = match number {
+            72 => a[2],
+            179 if a[1] == 8 => match self.take::<8>(BASE + a[0]) {
+                Some(bytes) => u64::from_le_bytes(bytes),
+                None => return Some((EFAULT, None)),
+            },
+            179 => return Some((EINVAL, None)),
+            _ => return None,
+        };
+        let (result, old) = self.suspend(mask);
+        Some((result, Some(old)))
+    }
+
     /// sigaltstack with the `stack_t` of i386: pointer, flags, size.
     fn sigaltstack32(&mut self, new: u64, old: u64, stack: u64) -> i64 {
         let request = if new == 0 {
@@ -297,7 +292,7 @@ impl Process {
 /// Handles the i386 `number` if it is a signal call or waitid. `Some(true)` if the thread has ended. Interrupts are off
 /// on entry and on return.
 pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool> {
-    if !matches!(number, 29 | 67 | 119 | 126 | 173 | 174 | 175 | 176 | 186 | 238 | 270 | 284) {
+    if !matches!(number, 29 | 67 | 72 | 119 | 126 | 173 | 174 | 175 | 176 | 179 | 186 | 238 | 270 | 284) {
         return None;
     }
     let process = current()?;
@@ -306,11 +301,19 @@ pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool
     cpu::sti();
     own.lock();
     let mut good = true;
+    let mut after = After::default();
     if matches!(number, 119 | 173) {
         good = process.sigreturn32(frame, number == 173);
+    } else if let Some((result, old)) = process.suspend32(number, a) {
+        after.restore = old;
+        frame.saved[14] = result as u32 as u64;
     } else {
         let stack = frame.rsp;
-        frame.saved[14] = process.signal_call32(number, a, stack) as u32 as u64;
+        let result = process.signal_call32(number, a, stack);
+        if result == EINTR && restartable32(number, 0) {
+            after.restart = Some(number as u64);
+        }
+        frame.saved[14] = result as u32 as u64;
     }
     own.unlock();
     cpu::cli();
@@ -318,5 +321,5 @@ pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool
         end(139);
         return Some(true);
     }
-    Some(killed(frame))
+    Some(killed_for(current(), frame, after))
 }

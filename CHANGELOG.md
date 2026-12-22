@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added (#33, part): CPU faults are signals for Linux programs, 64 and 32 bit (`SIGSEGV`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP` with `si_code`, `si_addr` and the trap fields, also on the signal stack), `rt_sigsuspend`, `SA_RESTART` (read, write, ioctl, wait and futex waits without a timeout start again) and `SIGCHLD`. 64-bit signal frames now have Linux's layout and keep the vector registers (XSAVE) across a handler; ignored signals no longer interrupt system calls. `int3` reaches programs as a breakpoint. A Linux program ended by a fault has the exit code 128 + signal (Windows programs: 139 as before).
+
 - Fixed (#34, #95, #96): `MessageBoxA` no longer treats its texts as paths (long ones are cut); a `waveOut` callback
   may read all its arguments; 16-bit programs keep FS and GS over thread switches; imported names are filtered before
   they are printed; looped wave buffers are refused instead of being played once.

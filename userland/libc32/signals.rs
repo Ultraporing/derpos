@@ -23,6 +23,12 @@ pub struct Action {
     restorer: usize,
 }
 
+impl Action {
+    pub fn new(handler: usize, flags: i32) -> Action {
+        Action { handler, mask: [0; 32], flags, restorer: 0 }
+    }
+}
+
 static mut HITS: u32 = 0;
 static mut SEEN_TID: c_int = 0;
 static mut SEEN_CODE: i32 = 0;

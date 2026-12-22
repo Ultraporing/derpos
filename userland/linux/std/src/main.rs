@@ -3,6 +3,7 @@
 //! prints a file's size.
 
 mod epoll;
+mod faults;
 mod mm;
 mod poll;
 mod sys;
@@ -68,6 +69,7 @@ fn main() {
             println!("fork: exec child finished {}, status {}", done == second, status >> 8);
         }
         Some("sys") => sys::run(),
+        Some("faults") => faults::run(),
         Some("poll") => poll::run(),
         Some("epoll") => epoll::run(),
         Some("mm") => mm::run(),

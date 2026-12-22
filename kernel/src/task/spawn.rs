@@ -2,7 +2,8 @@
 //! next `spawn`. A new thread goes to an idle CPU if there is one, else into the queue of the spawning CPU.
 
 use super::rq::{HINTS, IDLE, RQ, count, this_cpu, with_local};
-use super::thread::{Link, State, Thread, User, VectorState, first_frame, new_stack};
+use super::thread::{Link, State, Thread, User, first_frame, new_stack};
+use super::vector::VectorState;
 use super::{Job, kernel_root, load_root, yield_now};
 use crate::cpu::{self, Frame};
 use crate::sync::Lock;

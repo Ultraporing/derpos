@@ -316,8 +316,8 @@ unsafe fn fill_idt(at: fn(u64) -> u64) {
                 offset_low: handler as u16,
                 selector: 0x08,
                 ist: (n == 8) as u8,
-                // programs may raise `int 0x80`, nothing else
-                flags: if n == INT80_VECTOR as usize { 0xEE } else { 0x8E },
+                // programs may raise `int 0x80`, `int3` and `into`, nothing else
+                flags: if [3, 4, INT80_VECTOR as usize].contains(&n) { 0xEE } else { 0x8E },
                 offset_mid: (handler >> 16) as u16,
                 offset_high: (handler >> 32) as u32,
                 zero: 0,
