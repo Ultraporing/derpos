@@ -1,0 +1,25 @@
+x87 invalid: 1 code c0000090 parameters [0]
+x87 denormal: 1 code c0000090 parameters [0]
+x87 zero divide: 1 code c000008e parameters [0]
+x87 overflow: 1 code c0000091 parameters [0]
+x87 underflow: 1 code c0000093 parameters [0]
+x87 inexact: 1 code c000008f parameters [0]
+hlt: 1 code c0000096 parameters []
+hlt behind prefixes: 1 code c0000096 parameters []
+wrmsr with rex: 1 code c0000096 parameters []
+in with a size prefix: 1 code c0000096 parameters []
+rep outsb: 1 code c0000096 parameters []
+mov from cr0: 1 code c0000096 parameters []
+lidt: 1 code c0000096 parameters []
+lgdt with a segment prefix: 1 code c0000096 parameters []
+ltr: 1 code c0000096 parameters []
+invlpg: 1 code c0000096 parameters []
+address that is none: 1 code c0000005 parameters [0, ffffffffffffffff]
+copy to null: 1 code c0000005
+length of null: 1 code c0000005
+once at null: 1 code c0000005 parameters [0, 10]
+frame handler goes on: 0 code c0000025 parameters []
+a noncontinuable exception went on
+vectored handler goes on: 0 code 0 parameters []
+vectored handler saw 1
+sehmore: done

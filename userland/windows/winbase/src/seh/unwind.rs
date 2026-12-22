@@ -1,6 +1,7 @@
 //! Undoing a function's prolog with its unwind codes: the registers of its caller, and the language handler.
 
 use super::context::Context;
+use super::epilog;
 use super::image::{Function, Image};
 
 pub const UNW_FLAG_EHANDLER: u32 = 1;
@@ -25,14 +26,27 @@ fn slots(operation: u8, info: u8, version: u8) -> Option<u64> {
         1 => 2 + u64::from(info != 0),
         4 | 8 => 2,
         5 | 9 => 3,
-        6 if version == 2 => 1, // an epilog description: it takes part in no unwinding of a call
+        6 if version == 2 => 1, // an epilog description: `epilog` reads the code instead
         _ => return None,
     })
 }
 
 /// A word of the stack of the program: the context says where it lies.
-fn stack(address: u64) -> u64 {
+pub fn stack(address: u64) -> u64 {
     unsafe { (address as *const u64).read_unaligned() }
+}
+
+/// The entry of the function that `function` is a part of: a part has chained unwind information.
+pub fn primary(image: &Image, mut function: Function) -> Option<Function> {
+    for _ in 0..CHAIN_LIMIT {
+        let info = u64::from(function.unwind & !1);
+        if image.byte(info)? >> 3 & CHAIN == 0 {
+            return Some(function);
+        }
+        let count = u64::from(image.byte(info + 2)?);
+        function = image.function_in(info + 4 + (count + 1 & !1) * 2)?;
+    }
+    None
 }
 
 /// Unwinds the function `function` once, at `pc`, so that `context` holds the caller's registers afterwards.
@@ -64,6 +78,9 @@ pub fn virtual_unwind(kind: u32, image: &Image, pc: u64, function: Function, con
             in_prolog = offset < prolog;
             if frame_register != 0 && !in_prolog {
                 frame = context.register(frame_register).wrapping_sub(frame_offset);
+            }
+            if !in_prolog && epilog::finish(image, pc, &function, frame_register, context).is_some() {
+                return Some(Frame { handler: 0, data: 0, frame });
             }
             first = false;
         }

@@ -3,11 +3,14 @@
 //! with a stack the unwinder keeps intact. The kernel only says which module an address lies in.
 
 mod context;
+mod cxx;
 mod dispatch;
+mod epilog;
 mod fault;
 mod image;
-mod memory;
+mod resume;
 mod scope;
+mod thread;
 mod unwind;
 mod vectored;
 
@@ -15,9 +18,11 @@ use core::arch::{global_asm, naked_asm};
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use context::{Context, RtlRestoreContext};
-use dispatch::{Dispatcher, Record, dispatch_exception, terminate, unwind};
+use crate::put;
+use context::Context;
+use dispatch::{Dispatcher, Record, dispatch_exception, special_frame, terminate, unwind};
 use image::{Image, module_of};
+use resume::RtlRestoreContext;
 
 const MAXIMUM_PARAMETERS: usize = 15;
 
@@ -53,6 +58,7 @@ fn unhandled(record: *mut Record, context: *mut Context, fault: bool) -> ! {
 
 /// The body of RaiseException and RtlRaiseException: the exception happened in `context`, the caller's registers.
 extern "system" fn raise_record(record: *mut Record, context: *mut Context) -> ! {
+    unsafe { (*thread::state()).fault = core::ptr::null_mut() };
     if find_handler(record, context) {
         vectored::run_continue(record, context);
         unsafe { RtlRestoreContext(context, record.cast()) };
@@ -101,7 +107,7 @@ macro_rules! shim {
             ".seh_stackalloc 0x508\n",
             ".seh_endprologue\n",
             "lea rax, [rsp + 0x30]\n",
-            crate::capture_context!("rax", "0x508", "0x510"),
+            crate::capture_context!("0x508", "0x510"),
             "mov [rsp + 0x20], rax\n",
             "call ",
             $target,
@@ -130,6 +136,7 @@ extern "system" fn raise_record_args(
     _unused3: u64,
     context: *mut Context,
 ) -> ! {
+    unsafe { (*record).address = (*context).rip() };
     raise_record(record, context)
 }
 
@@ -192,6 +199,13 @@ pub unsafe extern "system" fn RtlVirtualUnwind(
     _pointers: *mut c_void,
 ) -> *const c_void {
     let context = unsafe { &mut *context };
+    if let Some((next, _)) = special_frame(pc, context.rsp()) {
+        let at = context.rsp();
+        *context = next;
+        unsafe { put(data, 0) };
+        unsafe { put(frame, at) };
+        return core::ptr::null();
+    }
     let image = Image::at(base);
     let entry = image.as_ref().and_then(|i| i.function_in((function as u64).wrapping_sub(i.base)));
     let found = match (&image, entry) {
@@ -199,12 +213,8 @@ pub unsafe extern "system" fn RtlVirtualUnwind(
         _ => None,
     };
     let found = found.unwrap_or_else(|| unwind::leaf(context));
-    if !data.is_null() {
-        unsafe { data.write(found.data) };
-    }
-    if !frame.is_null() {
-        unsafe { frame.write(found.frame) };
-    }
+    unsafe { put(data, found.data) };
+    unsafe { put(frame, found.frame) };
     found.handler as *const c_void
 }
 

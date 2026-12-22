@@ -1,0 +1,195 @@
+tables 3:
+destroyed 1
+destroyed 3
+int 42
+destroyed 2
+destroyed 1
+destroyed 3
+long by reference 43
+destroyed 2
+destroyed 1
+destroyed 3
+class by value 44
+alive 2
+destroyed 2
+destroyed 1
+destroyed 3
+virtual base 1
+destroyed 2
+destroyed 1
+destroyed 3
+pointer to second base 20
+destroyed 2
+destroyed 1
+destroyed 3
+pointer to const 77
+destroyed 2
+destroyed 1
+destroyed 3
+anything 6
+destroyed 2
+destroyed 1
+destroyed 3
+anything 7
+destroyed 2
+nothing thrown 8
+destroyed 1
+destroyed 3
+destroyed 2
+destroyed 6
+first 1
+destroyed 7
+after the inner try 0
+destroyed 5
+destroyed 4
+nested gives 0
+destroyed 6
+first 1
+destroyed 7
+destroyed 5
+second int 2
+destroyed 4
+nested gives 2
+destroyed 6
+first 1
+destroyed 7
+destroyed 5
+again 1
+alive 1
+destroyed 4
+nested gives 201
+destroyed 6
+first 1
+destroyed 1
+destroyed 8
+in the catch block 43
+alive 1
+destroyed 7
+destroyed 5
+again 9
+alive 1
+destroyed 4
+nested gives 209
+destroyed 6
+first 1
+destroyed 7
+destroyed 5
+destroyed 4
+nested gives 100
+alive in the end 0
+rethrown by a function 8
+loop 166833
+uncaught in the destructor 1
+thrown and caught in the destructor 5
+after the destructor 9
+destroyed 22
+destroyed 21
+from a constructor 6
+destroyed 0
+destroyed 1
+destroyed 2
+destroyed 3
+from below 7
+uncaught in the end 0
+structured: 1 code e0000020
+tables 4:
+destroyed 1
+destroyed 3
+int 42
+destroyed 2
+destroyed 1
+destroyed 3
+long by reference 43
+destroyed 2
+destroyed 1
+destroyed 3
+class by value 44
+alive 2
+destroyed 2
+destroyed 1
+destroyed 3
+virtual base 1
+destroyed 2
+destroyed 1
+destroyed 3
+pointer to second base 20
+destroyed 2
+destroyed 1
+destroyed 3
+pointer to const 77
+destroyed 2
+destroyed 1
+destroyed 3
+anything 6
+destroyed 2
+destroyed 1
+destroyed 3
+anything 7
+destroyed 2
+nothing thrown 8
+destroyed 1
+destroyed 3
+destroyed 2
+destroyed 6
+first 1
+destroyed 7
+after the inner try 0
+destroyed 5
+destroyed 4
+nested gives 0
+destroyed 6
+first 1
+destroyed 7
+destroyed 5
+second int 2
+destroyed 4
+nested gives 2
+destroyed 6
+first 1
+destroyed 7
+destroyed 5
+again 1
+alive 1
+destroyed 4
+nested gives 201
+destroyed 6
+first 1
+destroyed 1
+destroyed 8
+in the catch block 43
+alive 1
+destroyed 7
+destroyed 5
+again 9
+alive 1
+destroyed 4
+nested gives 209
+destroyed 6
+first 1
+destroyed 7
+destroyed 5
+destroyed 4
+nested gives 100
+alive in the end 0
+rethrown by a function 8
+loop 166833
+uncaught in the destructor 1
+thrown and caught in the destructor 5
+after the destructor 9
+destroyed 22
+destroyed 21
+from a constructor 6
+destroyed 0
+destroyed 1
+destroyed 2
+destroyed 3
+from below 7
+uncaught in the end 0
+structured: 1 code e0000020
+rust:
+dropped 2 panicking true
+inner panic: Some(11)
+dropped 1 panicking true
+outer panic: Some("outer")
+panic of a thread: Some(12)
+cxx: done

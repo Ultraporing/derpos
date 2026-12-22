@@ -2,15 +2,19 @@
 //! EXCEPTION_RECORD and a CONTEXT on the stack of the faulting thread and continues there at
 //! `KiUserExceptionDispatcher` of `derpbase.dll` (userland/windows/winbase/src/seh/fault.rs), which looks for a
 //! handler. The program controls its stack pointer, so nothing here trusts it: the whole frame is checked to be the
-//! program's own writable memory before a byte is written, the frame starts zeroed (no kernel data in it), a fault
-//! inside the dispatcher itself ends the program, and a frame that does not fit ends it as before.
+//! program's own writable memory before a byte is written, the frame starts zeroed (no kernel data in it), and a frame that
+//! does not fit ends the program as before.
 
 use super::*;
 use crate::cpu::Frame;
 
-/// The last stack pages of the first thread are kept unmapped, so that a stack overflow has room for its frame.
-const RESERVE: u64 = 16 * 1024;
+/// The last pages of every stack are kept unmapped, so that a stack overflow has room for its frame and its handlers;
+/// the very last one stays unmapped, so that an overflow in the handlers cannot reach what lies below.
+const RESERVE: u64 = 28 * 1024;
 const STACK_LOW: u64 = STACK_TOP - STACK_SIZE;
+
+/// The longest instruction.
+const INSTRUCTION: usize = 15;
 
 const RECORD: usize = 0x98;
 const CONTEXT: usize = 0x4D0;
@@ -44,25 +48,47 @@ impl Process {
         self.set_present(STACK_LOW, STACK_LOW + RESERVE, false);
     }
 
-    /// The dispatcher in derpbase.dll, and where that DLL lies; None if the program did not load it.
-    fn dispatcher(&self) -> Option<(u64, core::ops::Range<u64>)> {
-        let dll = self.winx.dlls.iter().find(|d| d.stem == "derpbase")?;
-        let (_, entry) = dll.exports.iter().find(|(name, _)| name == "KiUserExceptionDispatcher")?;
-        Some((*entry, dll.base..dll.base + dll.size))
+    /// The same for the stack of a new thread.
+    pub(super) fn guard_thread_stack(&mut self, stack: core::ops::Range<u64>) {
+        self.set_present(stack.start, stack.start + RESERVE, false);
+        // stacks that lay here are gone: the list stays as short as the address space allows
+        self.winx.stacks.retain(|old| old.end <= stack.start || stack.end <= old.start);
+        self.winx.stacks.push(stack);
     }
 
-    /// An instruction that only the kernel may run: a #GP for it is a privileged instruction, else an access.
-    fn privileged_at(&mut self, rip: u64) -> bool {
-        if !self.accessible(rip, 2, false) {
-            return false;
+    /// The low end of the stack that `rsp` is in.
+    fn stack_of(&self, rsp: u64) -> Option<u64> {
+        if (STACK_LOW..STACK_TOP).contains(&rsp) {
+            return Some(STACK_LOW);
         }
-        // SAFETY: two readable bytes, checked above
-        let (first, second) = unsafe { ((rip as *const u8).read(), ((rip + 1) as *const u8).read()) };
-        matches!(first, 0x6C..=0x6F | 0xE4..=0xE7 | 0xEC..=0xEF | 0xF4 | 0xFA | 0xFB)
-            || first == 0x0F && matches!(second, 0x06 | 0x08 | 0x09 | 0x20..=0x23 | 0x30 | 0x32)
+        self.winx.stacks.iter().find(|stack| stack.contains(&rsp)).map(|stack| stack.start)
     }
 
-    fn classify(&mut self, frame: &Frame, address: u64) -> Option<Kind> {
+    /// `_resetstkoflw`: closes the last pages of the thread's stack again, unless it still uses them.
+    pub(super) fn rearm_stack(&mut self, rsp: u64) -> bool {
+        let Some(low) = self.stack_of(rsp).filter(|low| rsp >= low + RESERVE) else { return false };
+        self.set_present(low, low + RESERVE, false);
+        true
+    }
+
+    /// The dispatcher in derpbase.dll; None if the program did not load it.
+    fn dispatcher(&self) -> Option<u64> {
+        let dll = self.winx.dlls.iter().find(|d| d.stem == "derpbase")?;
+        dll.exports.iter().find(|(name, _)| name == "KiUserExceptionDispatcher").map(|(_, entry)| *entry)
+    }
+
+    /// Is it an instruction that only the kernel may run?
+    fn privileged_at(&mut self, rip: u64) -> bool {
+        let mut code = [0u8; INSTRUCTION];
+        for (i, byte) in code.iter_mut().enumerate() {
+            let Some(physical) = rip.checked_add(i as u64).and_then(|at| self.translate(at, false)) else { break };
+            // SAFETY: a byte of a page of the program that is mapped
+            *byte = unsafe { (physical as *const u8).read() };
+        }
+        is_privileged(&code)
+    }
+
+    fn classify(&mut self, frame: &Frame, address: u64, stack: Option<u64>) -> Option<Kind> {
         let (rip, error) = (frame.rip, frame.error);
         match frame.vector {
             0 => plain(0xC000_0094, rip),
@@ -76,7 +102,7 @@ impl Process {
             14 => {
                 // 0 read, 1 write, 8 execute
                 let access = if error & 16 != 0 { 8 } else { error >> 1 & 1 };
-                let overflow = (STACK_LOW - PAGE..STACK_LOW + RESERVE).contains(&address);
+                let overflow = stack.is_some_and(|low| (low..low + RESERVE).contains(&address));
                 let code = if overflow { STACK_OVERFLOW } else { ACCESS_VIOLATION };
                 Some(Kind { code, address: rip, parameters: [access, address], count: 2 })
             }
@@ -92,16 +118,13 @@ impl Process {
         if self.compat_root != 0 {
             return false;
         }
-        let Some((dispatcher, own_code)) = self.dispatcher() else { return false };
-        // the dispatcher or what it calls failed: going on would fault again and again
-        if own_code.contains(&frame.rip) {
-            return false;
-        }
-        let Some(kind) = self.classify(frame, address) else { return false };
+        let Some(dispatcher) = self.dispatcher() else { return false };
+        let stack = self.stack_of(frame.rsp);
+        let Some(kind) = self.classify(frame, address, stack) else { return false };
         let Some(base) = frame.rsp.checked_sub(FRAME as u64 - 8).map(|top| top & !15) else { return false };
         let start = base - 8;
-        if kind.code == STACK_OVERFLOW {
-            self.set_present(STACK_LOW, STACK_LOW + RESERVE, true);
+        if let Some(low) = stack.filter(|_| kind.code == STACK_OVERFLOW) {
+            self.set_present(low + PAGE, low + RESERVE, true);
         }
         if !self.accessible(start, FRAME as u64, true) {
             return false;
@@ -153,4 +176,42 @@ fn fill(bytes: &mut [u8; FRAME], frame: &Frame, kind: &Kind, address: u64) {
     for (i, value) in [frame.vector, frame.error, frame.rip, address].into_iter().enumerate() {
         put(bytes, AT_DETAILS + i * 8, value, 8);
     }
+}
+
+/// Does the code begin with a privileged instruction, prefixes or not? The I/O instructions belong to them, as no
+/// program may use ports.
+fn is_privileged(code: &[u8]) -> bool {
+    let prefix = |b: &u8| matches!(b, 0x26 | 0x2E | 0x36 | 0x3E | 0x40..=0x4F | 0x64..=0x67 | 0xF0 | 0xF2 | 0xF3);
+    let mut rest = code.iter().copied().skip_while(prefix);
+    let mut next = || rest.next().unwrap_or(0);
+    match next() {
+        // ins, outs, in, out, hlt, cli, sti
+        0x6C..=0x6F | 0xE4..=0xE7 | 0xEC..=0xEF | 0xF4 | 0xFA | 0xFB => true,
+        0x0F => match (next(), next()) {
+            (0x00, form) => matches!(form >> 3 & 7, 2 | 3), // lldt, ltr
+            // lgdt, lidt, invlpg (memory only); lmsw, xsetbv, swapgs
+            (0x01, form) => {
+                form < 0xC0 && matches!(form >> 3 & 7, 2 | 3 | 7) || form >> 3 & 7 == 6 || matches!(form, 0xD1 | 0xF8)
+            }
+            // sysret, clts, invd, wbinvd, mov from and to control and debug registers, wrmsr, rdmsr, sysexit
+            (0x06..=0x09 | 0x20..=0x23 | 0x30 | 0x32 | 0x35, _) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// For `selftest`: code that is privileged, and code that is not.
+pub(super) fn selftest() -> bool {
+    let yes: [&[u8]; 6] = [
+        &[0xF4],
+        &[0x2E, 0x66, 0xF4],
+        &[0x48, 0x0F, 0x30],
+        &[0x66, 0xED],
+        &[0x0F, 0x01, 0x1C, 0x24],
+        &[0x0F, 0x20, 0xC0],
+    ];
+    let no: [&[u8]; 6] =
+        [&[], &[0x66; 15], &[0x48, 0x8B, 0x00], &[0x0F, 0x01, 0x04, 0x24], &[0x0F, 0xAE, 0x08], &[0x0F, 0x01, 0xF9]];
+    yes.iter().all(|code| is_privileged(code)) && !no.iter().any(|code| is_privileged(code))
 }

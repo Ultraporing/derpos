@@ -3,7 +3,10 @@
 //! `InitOnceExecuteOnce` calls back into the program, which a system call could only do with contortions. The
 //! behaviour follows what Windows prints for `hello-winstd once`.
 #![no_std]
+// the loops of strlen and memset must not become calls of themselves
+#![no_builtins]
 
+mod cmem;
 mod seh;
 
 use core::ffi::c_void;

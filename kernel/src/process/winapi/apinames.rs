@@ -51,10 +51,6 @@ pub(super) const SYSTEM_DLLS: &[&str] = &[
     "cryptsp",
 ];
 
-/// C functions that are machine code in the program's window.
-pub(super) const NATIVE_NAMES: [&str; 8] =
-    ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr"];
-
 /// Functions that run in the program, from `derpbase.dll` (userland/windows/winbase).
 pub(super) const USER_NAMES: &[&str] = &[
     "InitOnceInitialize",
@@ -85,6 +81,27 @@ pub(super) const USER_NAMES: &[&str] = &[
     "RemoveVectoredExceptionHandler",
     "AddVectoredContinueHandler",
     "RemoveVectoredContinueHandler",
+    "__CxxFrameHandler3",
+    "__CxxFrameHandler4",
+    "_CxxThrowException",
+    "__current_exception",
+    "__current_exception_context",
+    "__uncaught_exception",
+    "__uncaught_exceptions",
+    "__std_exception_copy",
+    "__std_exception_destroy",
+    "__std_terminate",
+    "terminate",
+    "set_terminate",
+    // C functions on memory and strings (cmem.rs)
+    "memcpy",
+    "memmove",
+    "memset",
+    "memchr",
+    "strlen",
+    "strcmp",
+    "_initterm",
+    "_initterm_e",
 ];
 
 /// The functions that are system calls; the number of a stub is the position here (never 0).
@@ -144,7 +161,7 @@ pub(super) const API: &[&str] = &[
     "DeleteFileA",
     "CreateDirectoryA",
     "RemoveDirectoryA",
-    "AddVectoredExceptionHandler",
+    "_resetstkoflw",
     "SetThreadStackGuarantee",
     "WaitForSingleObject",
     "WaitForSingleObjectEx",
@@ -187,12 +204,8 @@ pub(super) const API: &[&str] = &[
     "WakeByAddressSingle",
     "memcmp",
     "wcslen",
-    "__current_exception",
-    "__current_exception_context",
-    "__CxxFrameHandler3",
     "_seh_filter_exe",
     "_set_app_type",
-    "terminate",
     "_configure_narrow_argv",
     "_initialize_narrow_environment",
     "_get_initial_narrow_environment",
@@ -212,6 +225,9 @@ pub(super) const API: &[&str] = &[
     "_configthreadlocale",
     "_set_new_mode",
     "free",
+    "malloc",
+    "calloc",
+    "abort",
     "SetConsoleCtrlHandler",
     "GetACP",
     "IsDebuggerPresent",

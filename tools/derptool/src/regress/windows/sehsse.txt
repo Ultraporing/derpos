@@ -1,0 +1,7 @@
+sse invalid: 1 code c0000090 parameters [0, 1f01]
+sse denormal: 1 code c0000090 parameters [0, 1e82]
+sse zero divide: 1 code c000008e parameters [0, 1d84]
+sse overflow: 1 code c0000091 parameters [0, 1ba8]
+sse underflow: 1 code c0000093 parameters [0, 17b0]
+sse inexact: 1 code c000008f parameters [0, fa0]
+sehsse: done

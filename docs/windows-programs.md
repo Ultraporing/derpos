@@ -117,8 +117,9 @@ The x64 exception functions run in the program (`derpbase.dll`, `userland/window
 them on Windows; the kernel only says which module an address lies in (`RtlPcToFileHeader`). A frame is unwound with
 the unwind codes of the `.pdata` table of its module, and the handler of each frame is called in two passes: the first
 asks the filters (`__except`) or language handlers, the second runs the termination handlers (`__finally`, destructors)
-on the way to the frame that handles it. Language handlers of the C++ runtime DLLs that come from the installation use
-the same functions. An exception nobody handles ends the program with the exception code as its exit code (the filter
+on the way to the frame that handles it. Language handlers of the C++ runtime (its DLLs, or a copy linked into the program) use
+the same functions; `STATUS_UNWIND_CONSOLIDATE`, their way to run a `catch` block below the frames that are given up, works.
+A frame is also unwound from the middle of an epilog, whose instructions are read as Windows does. An exception nobody handles ends the program with the exception code as its exit code (the filter
 of `SetUnhandledExceptionFilter` decides first). The tables are checked against the size of their image, chains and
 walks have limits, and a stack pointer that does not rise ends the walk.
 
@@ -127,18 +128,26 @@ thread that faulted and continues it at `KiUserExceptionDispatcher` of `derpbase
 handlers, the frame handlers and the filter like `RaiseException` does. The codes are Windows': access violation
 (`0xC0000005`, parameter 0 is 0 read, 1 write, 8 execute, parameter 1 the address; a general protection fault is one
 with address -1), divide by zero, breakpoint (`int3`), single step, illegal instruction, privileged instruction,
-floating point and alignment faults. A stack overflow into the last 16 KiB of the first thread's stack is
-`STATUS_STACK_OVERFLOW` and has those pages to run its handler on (once; other threads' overflows still end the
-program). A handler that continues execution gets the registers it left in the context, including the floating point
+floating point and alignment faults. The status of the x87 and SSE units says which floating point
+fault it was. A stack overflow into the last 28 KiB of a thread's stack is `STATUS_STACK_OVERFLOW` and has 24 of them to
+run its handler on. They are closed again as soon as the stack is unwound, so the next overflow is an exception too;
+`_resetstkoflw` does the same (on Windows a program has to call it). A handler that continues execution gets the registers it left in the context, including the floating point
 registers. The kernel trusts nothing the program controls: the frame is built only after the whole range on the stack is
 checked to be the program's writable memory, it starts zeroed, and when the frame does not fit, no `derpbase.dll` is
-loaded, or the fault happens inside `derpbase.dll`, the program ends as before (`program stopped: CPU exception`, exit
+loaded, or the search for a handler itself faults (a damaged stack), the program ends as before (`program stopped: CPU exception`, exit
 code 139). A fault nobody handles ends the same way, after the filter of `SetUnhandledExceptionFilter` had its say.
 `AddVectoredExceptionHandler`, `AddVectoredContinueHandler` and their `Remove` functions work (64 handlers of each kind,
-kept in lock free tables).
+kept in lock free tables). As on Windows, a vectored handler may go on after a noncontinuable
+exception, but a frame handler that tries gets `STATUS_NONCONTINUABLE_EXCEPTION`.
 
-Not yet: the C++ handler of programs that bring no runtime DLL (`__CxxFrameHandler3` stays a stub), unwinding from the
-middle of an epilog, the history table of `RtlLookupFunctionEntry`, and faults of 32 bit programs.
+C++ exceptions work without a runtime DLL, too (`seh/cxx`): `_CxxThrowException` and the handlers `__CxxFrameHandler3` and
+`__CxxFrameHandler4` read the tables Microsoft's compiler (and Rust, for panics) writes: destructors, `catch` by type,
+reference, base class and `...`, `throw;`, exceptions that leave a `catch` block, and `noexcept`. If a runtime DLL lies
+beside the program or in the installation, that one is used. `memcpy`, `strlen`, `_initterm` and their like also run in
+`derpbase.dll`, with unwind information, so that a fault in them can be caught.
+
+Not yet: the history table of `RtlLookupFunctionEntry`, dynamic exception specifications (`throw(type)`, removed in
+C++17), an exception in a `__finally` block that leaves a running unwind (a collided unwind), and faults of 32 bit programs.
 
 ## File mappings
 

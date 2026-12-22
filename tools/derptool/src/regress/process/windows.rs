@@ -92,6 +92,14 @@ pub(super) fn win_steps() -> Vec<Step> {
         "cp testdll.dll GAME/PLUG2/late.dll",
         "run GAME/winstd.exe dllpath",
         "run winstd.exe dllbroken",
+        "run winstd.exe cxx",
+        "run winstd.exe cxxnoexcept3",
+        "run winstd.exe cxxnoexcept4",
+        "run winstd.exe sehmore",
+        "run winstd.exe sehsse",
+        "run winstd.exe sehepilog",
+        "run winstd.exe sehbroken",
+        "echo alive",
     ]
 }
 
@@ -227,6 +235,21 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/dlls.txt"),
             "Windows program: DLL search order, forwarded exports, delay-loaded imports and module names as on Windows",
         ),
+        (
+            86,
+            include_str!("../windows/cxx.txt"),
+            "Windows program: C++ exceptions with the tables of __CxxFrameHandler3 and 4, and Rust panics, as on Windows",
+        ),
+        (
+            89,
+            include_str!("../windows/sehmore.txt"),
+            "Windows program: x87 faults, privileged instructions, faults in DLL functions and noncontinuable exceptions",
+        ),
+        (
+            91,
+            include_str!("../windows/sehepilog.txt"),
+            "Windows program: unwinding from every instruction of an epilog gives what Windows gives",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -316,8 +339,36 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         broken.iter().all(|line| owin[85].contains(line)),
     );
     r.check(
-        "Windows program: a stack overflow is an exception the program can handle",
-        owin[56].contains("overflow: 1 code c00000fd") && owin[56].contains("sehstack: done"),
+        "Windows program: a stack overflow is an exception the program can handle, again and again, in every thread",
+        (1..=3).all(|n| {
+            owin[56].contains(&format!("overflow {n}: 1 code c00000fd reset true"))
+                && owin[56].contains(&format!("overflow of a thread {n}: 1 code c00000fd reset true"))
+        }) && owin[56].contains("sehstack: done"),
+    );
+    r.check(
+        "Windows program: a C++ exception that leaves a noexcept function ends the program",
+        [87, 88].iter().all(|&step: &usize| {
+            owin[step].contains("noexcept: throwing")
+                && !owin[step].contains("still here")
+                && owin[step].contains("exit code -1073740791") // 0xC0000409
+        }),
+    );
+    // QEMU without KVM never raises SSE faults: then no line has an exception
+    let sse = include_str!("../windows/sehsse.txt");
+    let none = sse.lines().filter(|line| line.starts_with("sse ")).all(|line| {
+        let name = line.split(':').next().unwrap_or(line);
+        owin[90].contains(&format!("{name}: 0 code 0 "))
+    });
+    r.check(
+        "Windows program: SSE faults have Windows' codes (where the CPU raises them)",
+        owin[90].contains(sse) || none && owin[90].contains("sehsse: done"),
+    );
+    r.check(
+        "Windows program: a fault on a damaged stack ends the program only",
+        owin[92].contains("sehbroken: illegal instruction")
+            && !owin[92].contains("still here")
+            && owin[92].contains("exit code 139")
+            && owin[93].contains("alive"),
     );
     r.check(
         "Windows program: a CPU fault nobody handles still stops the program with exit code 139",
