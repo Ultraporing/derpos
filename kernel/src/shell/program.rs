@@ -51,6 +51,32 @@ pub fn serve_background(files: &mut Files) {
     }
 }
 
+/// The program and its option that the `#!` line at the start of a file names (nothing if it has none). As on Linux the
+/// rest of the line after the program is one argument. The file is untrusted, but it can only name a program that
+/// `run` could start anyway.
+fn interpreter(files: &mut Files, path: &str) -> Result<Vec<String>, String> {
+    let mut head = [0u8; 256];
+    let read = files.read_at(path, 0, &mut head).unwrap_or(0).min(head.len());
+    let Some(line) = head[..read].strip_prefix(b"#!") else {
+        let lower = path.to_ascii_lowercase();
+        return if read > 0 && (lower.ends_with(".sh") || lower.ends_with(".ps1")) {
+            Err(String::from("a script without a #! line; run its interpreter: run <program> <script>"))
+        } else {
+            Ok(Vec::new())
+        };
+    };
+    let end = line.iter().position(|&b| b == b'\n').or((read < head.len()).then_some(line.len()));
+    let line = end.and_then(|end| core::str::from_utf8(&line[..end]).ok()).map(str::trim);
+    let Some(line) = line.filter(|l| l.starts_with('/') && !l.contains(char::is_control)) else {
+        return Err(String::from("the #! line of the script does not name a program (/path/program)"));
+    };
+    let (program, option) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    if files.stat(program).is_err() {
+        return Err(alloc::format!("{program}: the interpreter of this script is not on the volume"));
+    }
+    Ok([program, option.trim()].iter().filter(|w| !w.is_empty()).map(|w| String::from(*w)).collect())
+}
+
 /// `run <file> [arguments]`: a program in user mode, with the keyboard as its
 /// input (not inside the desktop, which needs the keyboard itself).
 pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
@@ -100,6 +126,17 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         }
         shellcmd::Kind::Other => {}
     }
+    // a script of another system: the interpreter its first line names runs, with the script as its argument
+    let interpreted = match interpreter(files, path) {
+        Ok(front) => front,
+        Err(e) => {
+            println!("error: {e}");
+            script::fail();
+            return;
+        }
+    };
+    let words: Vec<&str> = interpreted.iter().map(String::as_str).chain(words).collect();
+    let path = words[0];
     // a desktop terminal collects its output too, but its keys reach the program (its own slot)
     let foreground = !console::capturing() || console::in_terminal();
     if words.last() == Some(&"&") {

@@ -1,8 +1,10 @@
 # DerpScript
 
 A DerpScript is a text file ending in `.ds` with one shell command per line, like `.sh`, `.bat` or `.ps1`.
-It is DerpOS's own dialect (blocks end with `end`, not `fi`/`done`), so `.sh` files are not run as they are; a `.bat`
-file runs through `dos`/`run` (docs/dos.md).
+It is DerpOS's own dialect (blocks end with `end`, not `fi`/`done`). Scripts of other systems are not translated: a
+`.bat` file runs in the DOS machine (docs/dos.md), and `run` starts any script whose first line is `#!/path/program`
+(a `.sh` file for example) with that program of the mounted volume, as Linux does. A DerpScript starts all of them, and
+the programs of the installed systems, with `run`.
 It is small on purpose: it has the rights of the commands you type and nothing more.
 
 ## Running
@@ -26,6 +28,10 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
 - Variables: `set NAME=value`, then `$NAME` or `${NAME}`. Variables are global (a script can leave one for the
   next). `$1` .. `$9` are the arguments of the script, `$0` its name, `$#` the number of arguments, `$?` the status of
   the last command. The arguments are restored when a script ends, so a nested script does not change the caller's.
+- `$@` is the list of all arguments (at most 64; `$10` and up work too), each one a word of its own even if it holds
+  spaces: `for F in $@`, `NAME $@`. In quotes (`"$@"`) empty arguments stay, without quotes they are left out. `$*` is
+  one text with spaces in between, and so is `$@` where one value is wanted (`set X=$@`, `[[ ]]`, here-documents).
+  `shift [n]` drops the first `n` arguments (default 1); it fails if there are fewer.
 - Shown commands: a script prints each command before it runs it (`> echo hi`) unless the line starts with `@`
   or `trace off` was given (`trace on` turns it back on). `source` does not show them.
 - Failure: a command that fails (status not 0) stops the script with `file: line N failed (status S)`. A line that
@@ -51,8 +57,9 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
 - Cutting: `${NAME#pattern}` and `${NAME##pattern}` remove the shortest or longest matching start, `${NAME%pattern}` and
   `${NAME%%pattern}` the end (the patterns of `case`: `*`, `?`, `[a-z]`). The value may be 4096 characters at most.
 - `$(command)` in a script line is replaced by the command's output (also from a function, a pipe such as
-  `$(ls | sort)` works; line breaks become spaces, 4096 characters at most). Not inside 'single quotes' and not at the
-  prompt. As the text lands in a command line, output with `|`, `>` or a quote is refused. Up to 4 levels, and a
+  `$(ls | sort)` works; line breaks become spaces, 4096 characters at most). Not inside
+  'single quotes' (a `'` inside "double quotes" is a plain character). It works at the prompt, too. As the text
+  lands in a command line, output with `|`, `>` or a quote is refused. Up to 4 levels, and a
   command inside `$( )` cannot use `$( )` again; `exit` or a failed script step inside it ends the line.
 - `local NAME[=value]...` in a function: the variable has its old value (or none) again when the function returns.
   Functions called from it still see the new value (as in the shell). At most 16 per call; outside a function an error.
@@ -63,6 +70,8 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
   error: the line does not run and `$?` is 1. Up to 1000 characters, 32 levels of parentheses.
   Assignment: `$(( X = expr ))`, `+= -= *= /= %=`, `X++`, `X--`, `++X`, `--X` set the variable (the value is the new one,
   for `X++` and `X--` the old one); one assignment per expression, on the left.
+  A line that is only `$(( ... ))` is a statement (`$(( X++ ))`): nothing is run, and only an error fails. As the
+  condition of `if` or `while` it is true when the value is not 0 (`while $(( X < 5 ))`).
 - Functions: `function NAME` ... `end` at the top level of a script defines NAME for the whole script (also above
   the definition). `NAME args` runs the body with its own `$0` (the function's name), `$1`..`$9` and `$#`; the caller's
   come back afterwards. `return [code]` leaves the function (default: the status of the last command); that code
@@ -75,7 +84,8 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
   `tail`, `rev`, `tee`); `cat <<EOF > file` writes a file. Only on a plain command line (not in an `if` or `while`
   condition); a missing end line is found before the script runs. At most 64 KiB.
 - Arrays: `set A=(one "two words" three)`, `set A[4]=five` (the elements in between are empty), `${A[1]}`, `${A[i+1]}`
-  (an expression), `${A[@]}` (all, separated by spaces), `${#A[@]}` (the number), `${#A[1]}` (length of an element),
+  (an expression), `${A[@]}` (all; like `$@` every element stays one word, so `for X in ${A[@]}` and
+  `set B=(${A[@]} more)` keep "two words" together), `${A[*]}` (one text, separated by spaces), `${#A[@]}` (the number), `${#A[1]}` (length of an element),
   `unset A`. At most 64 elements; an array is a row of ordinary variables (`A[0]`, ...), so the limit of 128 variables
   is shared.
 - `trap 'command' EXIT` runs the command when the script ends (also after an error or `exit`; its own `exit N` sets the
@@ -84,12 +94,17 @@ The extension is matched in any case (FAT shows `HELLO.DS`).
 - Options: a failing command ends the script (`set -e`, the default); `set +e` lets the script go on, `$?` holds the
   status. `set -u` makes `$NAME` and `${NAME}` of a variable that is not set an error (`${NAME:-x}` still works); a
   script's `set -u` ends with the script.
-- `[[ A == pattern ]]`, `[[ A != pattern ]]`: pattern match (`*`, `?`, `[...]`); everything else as `test`.
+- `[[ A == pattern ]]`, `[[ A != pattern ]]`: pattern match (`*`, `?`, `[...]`); a quoted character stands for itself,
+  also inside a class (`[a"*"]`). Everything else as `test`. Tests are combined with `&&` (binds tighter), `||`, `!`
+  and parentheses, with spaces around each: `[[ ( $X == a* || $X == b* ) && -n $Y ]]`. The right side is not looked at
+  when the left one decides. A quoted word is never an operator.
 - `test`, `[ ... ]`, `true`, `false` (also usable at the prompt):
   `test -z|-n TEXT`, `test A = B`, `test A != B`, `test A -eq|-ne|-lt|-le|-gt|-ge B` (whole numbers),
   `test -e|-f|-d PATH`, and `!` in front negates. Quote or use variables carefully: an empty `$X` disappears.
   `test` with one word is true if the word is not empty.
-- `sleep 2`, `sleep 0.5`, `sleep 250ms` (also `wait`): up to an hour.
+- `sleep 2`, `sleep 0.5`, `sleep 250ms` (also `wait 2`): up to an hour; Ctrl+C ends it.
+- Background programs: `run program &` starts one, `ps` lists them, `kill N` ends one, `wait` waits until all have
+  ended and `wait %N` until number N has (its exit code is the status).
 - `source file [args]`: runs another script. Total nesting of scripts: 8.
 
 The whole file is parsed before anything runs: a missing `end`, a stray `else` or a line over 1000 characters is

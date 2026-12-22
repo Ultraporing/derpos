@@ -10,7 +10,8 @@ const SHELL_KEYWORDS: &[&str] = &[
     "return", "exit", "export", "local", "select", "time", "!",
 ];
 
-const DS_KEYWORDS: &[&str] = &["if", "then", "else", "end", "repeat", "exit", "set", "source", "trace", "test"];
+const DS_KEYWORDS: &[&str] =
+    &["if", "then", "else", "end", "repeat", "exit", "set", "source", "trace", "test", "shift"];
 
 /// After these the next word is a command again.
 const LEADING: &[&str] = &["if", "then", "else", "elif", "do", "while", "until", "time", "!", "exec", "sudo"];

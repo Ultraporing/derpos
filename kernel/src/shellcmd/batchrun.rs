@@ -174,7 +174,8 @@ pub fn run_batch(
                 if dos {
                     super::dos::dos(&command.join(" "), files, runtime);
                 } else {
-                    crate::shell::execute(&format!("run {}", command.join(" ")), runtime, files);
+                    // not `execute`: a `$` in a batch file is a plain character
+                    crate::shell::execute_expanded(&format!("run {}", command.join(" ")), runtime, files);
                 }
                 level = script::status();
             }

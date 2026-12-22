@@ -255,6 +255,12 @@ pub const TIME_SCRIPT: Group = Group {
         "DerpScript: bad array index, here-string to a non-filter, bad trap, cuts that do not match",
         "DerpScript: ERR trap (not for an ignored failure), exit in it, empty word in [[ ]], quoted pattern",
         "DerpScript: a here-string in a condition is refused before anything runs",
+        "DerpScript $@ and ${A[@]}: elements with spaces stay whole, shift, more than nine arguments",
+        "DerpScript [[ ]]: && and ||, ! and parentheses, quoted characters inside a [...] class",
+        "DerpScript $(( )) as a statement and as a condition",
+        "$(command) at the prompt; output with a pipe character is refused",
+        "wait: all background programs, one with its exit code, an unknown number",
+        "run: a script with a #! line starts its interpreter, a missing one is explained",
     ],
     run: g_time_script,
 };

@@ -29,12 +29,26 @@ pub use vt::switch_console;
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let expanded;
+    if let Some(result) = vars::arithmetic_line(line) {
+        // `$(( X = 5 ))` alone: nothing is run
+        crate::script::set_status(result.is_err() as i32);
+        if let Err(error) = result {
+            println!("{error}");
+        }
+        return;
+    }
     let line = if line.contains('$') {
-        match vars::expand_checked(line) {
+        let done = match vars::has_command(line) {
+            true => script::expand_typed(line, runtime, files),
+            false => vars::expand_checked(line),
+        };
+        match done {
             Ok(text) => expanded = text,
             Err(error) => {
-                // a bad $(( )) : the line does not run, `$?` says it failed
-                println!("{error}");
+                // a bad $(( )) or $( ): the line does not run, `$?` says it failed (no text: it was told already)
+                if !error.is_empty() {
+                    println!("{error}");
+                }
                 crate::script::set_status(1);
                 return;
             }

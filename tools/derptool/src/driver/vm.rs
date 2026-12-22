@@ -296,7 +296,8 @@ impl Vm {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    fn send(&mut self, line: &str) {
+    /// Types a line without waiting for anything.
+    pub fn send(&mut self, line: &str) {
         let mut bytes = line.as_bytes().to_vec();
         bytes.push(b'\r');
         for b in bytes {
@@ -318,6 +319,11 @@ impl Vm {
     pub fn type_line(&mut self, line: &str) {
         self.send(line);
         sleep(Duration::from_millis(1500));
+    }
+
+    /// The serial output after position `from` of the log.
+    pub fn log_from(&self, from: usize) -> String {
+        String::from_utf8_lossy(self.log.get(from..).unwrap_or_default()).replace('\r', "")
     }
 
     pub fn log_text(&self) -> String {

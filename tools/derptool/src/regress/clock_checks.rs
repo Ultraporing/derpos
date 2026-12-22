@@ -231,6 +231,8 @@ fn script_checks(r: &mut R, o: &Outs) {
                 "README: capitalised",
                 "derpscript.ds has 13 characters, base derpscript",
                 "derpOS.ds",
+                "<two words>",
+                "list and pattern fit",
             ],
         ) && has_all(&o[37], &["fallback set", "inside X=101", "outside X=7", "tick 1", "tick 3", "12 24 23"])
             && !o[37].contains("tick 4"),
@@ -288,6 +290,47 @@ fn script_checks(r: &mut R, o: &Outs) {
     r.check(
         "DerpScript: a here-string in a condition is refused before anything runs",
         o[47].contains("goes on a plain command line") && !o[47].contains("x-should"),
+    );
+    list_checks(r, o);
+}
+
+fn list_checks(r: &mut R, o: &Outs) {
+    r.check(
+        "DerpScript $@ and ${A[@]}: elements with spaces stay whole, shift, more than nine arguments",
+        has_all(&o[48], &["n=3 1=[a b] 2=[c]", "n=4 1=[a b] 2=[c]", "n=4 1=[prea b] 2=[c]"])
+            && has_all(&o[48], &["item [a b]", "item [c]", "item []", "item [d|e]"])
+            && has_all(&o[48], &["el [one]", "el [two words]", "el [it's]", "5 two words", "len 18"])
+            && has_all(&o[48], &["n=0 1=[] 2=[]", "twelfth zz of 12", "after [] it's a b", "doc one two words it's"])
+            && has_all(&o[48], &["left 3 c", "left 1 d|e", "st=1"]),
+    );
+    r.check(
+        "DerpScript [[ ]]: && and ||, ! and parentheses, quoted characters inside a [...] class",
+        has_all(&o[49], &["r1=0", "r2=1", "r3=0", "r4=1", "r5=1", "r6=0", "r7=1", "r8=0", "r9=0", "r10=2"]),
+    );
+    r.check(
+        "DerpScript $(( )) as a statement and as a condition",
+        has_all(&o[50], &["X=5", "big", "N=5 X=-1", "division by zero", "failed (status 1)"])
+            && !o[50].contains("never"),
+    );
+    r.check(
+        "$(command) at the prompt; output with a pipe character is refused",
+        o[51].contains("[hi there] 2 $(echo raw)")
+            && o[52].contains("command substitution")
+            && !o[52].lines().any(|l| l.trim().starts_with("never"))
+            && o[53].contains("st=1"),
+    );
+    r.check(
+        "wait: all background programs, one with its exit code, an unknown number",
+        o[56].contains("done (0)")
+            && !o[56].contains("running")
+            && o[59].contains("w=0")
+            && o[60].contains("no such program"),
+    );
+    r.check(
+        "run: a script with a #! line starts its interpreter, a missing one is explained",
+        has_all(&o[61], &["I.SH is", "bytes"])
+            && o[62].contains("/nothing/sh: the interpreter")
+            && o[63].contains("without a #! line"),
     );
 }
 

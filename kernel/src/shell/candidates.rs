@@ -103,6 +103,7 @@ pub const COMMANDS: &[&str] = &[
     "settings",
     "sha256",
     "sha512",
+    "shift",
     "shutdown",
     "sleep",
     "sleeptest",
@@ -145,7 +146,7 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 /// Commands that `help` does not name (tests and aliases); every other entry of `COMMANDS` is in the help text.
-pub const UNLISTED: &[&str] = &["dos", "drivers", "jobs", "location", "sleeptest", "threads", "virt", "vmtest", "wait"];
+pub const UNLISTED: &[&str] = &["dos", "drivers", "jobs", "location", "sleeptest", "threads", "virt", "vmtest"];
 
 /// The words a command takes first.
 pub fn sub_commands(command: &str) -> &'static [&'static str] {
