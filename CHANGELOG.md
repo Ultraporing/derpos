@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed (#14, #33, #65, #95): a 16-bit program's own `int 80h` ends it instead of panicking the kernel; an
+  interrupted pipe write returns what it wrote; closed descriptors leave no epoll entries behind; Sound Blaster DSP
+  91h/99h use the block size; a 16-bit program's DOS write of 0 bytes sets the file length.
 - Added (#14): Linux programs get `signalfd`/`signalfd4`; a forked child can use the epoll it inherited; descriptors 0-2 can be watched by an epoll; `EPOLLET` reports only what is new; the terminal counts as readable (`poll`, `select`, epoll) only once input waits. Windows programs get the memory of file mappings, views and ended threads (stack and environment block) back.
 - Added (#65, part): DOS programs get Sound Blaster ADPCM (4, 2.6, 2 bits) and recording (the microphone only with
   `dos -m`, else silence), the mixer's FM volume, DPMI raw mode switches and state save (0305/0306), and VBE scan line

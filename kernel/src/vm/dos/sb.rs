@@ -124,7 +124,12 @@ impl Sb {
         match command {
             0x10 => self.current = [((data[0] as i16) - 128) << 8; 2],
             // the SB 2.0/Pro commands: stereo when the SB Pro mixer says so (register 0Eh, bit 1)
-            0x14 | 0x91 => self.start(word(0) + 1, false, false, self.pro_stereo(), false),
+            0x14 => self.start(word(0) + 1, false, false, self.pro_stereo(), false),
+            // high speed, single cycle: the length is the block size of 48h
+            0x91 => {
+                let block = self.block + 1;
+                self.start(block, false, false, self.pro_stereo(), false)
+            }
             0x1C | 0x90 => {
                 let block = self.block + 1;
                 self.start(block, true, false, self.pro_stereo(), false)
@@ -159,7 +164,11 @@ impl Sb {
             }
             // recording: one sample at once (silence: there is no transfer), and by DMA (the SB Pro's mono)
             0x20 => self.output.push_back(0x80),
-            0x24 | 0x99 => self.start_record(word(0) + 1, false, false, false, false),
+            0x24 => self.start_record(word(0) + 1, false, false, false, false),
+            0x99 => {
+                let block = self.block + 1;
+                self.start_record(block, false, false, false, false)
+            }
             0x2C | 0x98 => {
                 let block = self.block + 1;
                 self.start_record(block, true, false, false, false)
@@ -192,7 +201,7 @@ impl Sb {
     fn arguments(command: u8) -> usize {
         match command {
             0x10 | 0x40 | 0xE0 => 1,
-            0x14 | 0x16 | 0x17 | 0x24 | 0x41 | 0x42 | 0x48 | 0x74..=0x77 | 0x91 | 0x99 => 2,
+            0x14 | 0x16 | 0x17 | 0x24 | 0x41 | 0x42 | 0x48 | 0x74..=0x77 => 2,
             0xB0..=0xCF => 3,
             _ => 0,
         }

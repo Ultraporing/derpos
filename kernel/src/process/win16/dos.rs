@@ -144,6 +144,14 @@ impl Process {
             _ => return Err(INVALID_HANDLE),
         };
         if r.cx == 0 {
+            // writing nothing ends the file at the position
+            if write && r.bx >= FIRST_FILE {
+                let at = self.file(descriptor).map(|f| f.at() as u64).ok_or(INVALID_HANDLE)?;
+                let result = self.truncate(descriptor, at);
+                if result < 0 {
+                    return Err(dos_error(result));
+                }
+            }
             r.ax = 0;
             return Ok(());
         }
