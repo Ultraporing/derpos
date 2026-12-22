@@ -3,6 +3,7 @@
 
 mod badptr;
 mod crt;
+mod dlls;
 mod files;
 mod gdi;
 mod gui;
@@ -54,6 +55,9 @@ fn main() {
         Some("sysext") => sysext::run(),
         Some("wsock") => wsock::run(),
         Some("sysui") => sysui::run(),
+        Some("dlls") => dlls::run(),
+        Some("dllpath") => dlls::path(),
+        Some("dllloop") => dlls::endless(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
         Some("once") => once::run(),
         Some("pool") => pool::run(),

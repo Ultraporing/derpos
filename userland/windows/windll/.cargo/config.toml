@@ -3,4 +3,16 @@ target = "x86_64-pc-windows-msvc"
 
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld"
-rustflags = ["-C", "link-arg=/ENTRY:DllMain", "-C", "link-arg=/NODEFAULTLIB", "-C", "link-arg=/DYNAMICBASE"]
+# the fwd_ exports are forwarders: they name a function of another DLL (peer.dll is a copy of this one, 5 is counter)
+rustflags = [
+    "-C", "link-arg=/ENTRY:DllMain",
+    "-C", "link-arg=/NODEFAULTLIB",
+    "-C", "link-arg=/DYNAMICBASE",
+    "-C", "link-arg=/EXPORT:fwd_add=peer.add",
+    "-C", "link-arg=/EXPORT:fwd_loop=peer.fwd_loop",
+    "-C", "link-arg=/EXPORT:fwd_missing=nodll.nothing",
+    "-C", "link-arg=/EXPORT:fwd_number=peer.#5",
+    "-C", "link-arg=/EXPORT:fwd_system=kernel32.GetCurrentThreadId",
+    # an alias of add with a name of 300 characters, as C++ makes them
+    "-C", "link-arg=/EXPORT:long_nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn=add",
+]

@@ -46,6 +46,8 @@ pub(super) struct State {
     hives_missing: Vec<String>,
     keys: Vec<(usize, u32)>,          // open registry keys: hive and key cell
     init: Vec<(u64, u64)>,            // TLS callbacks and DllMain with their module, to call for the DLLs just loaded
+    program: String,                  // the program's file, as the shell named it
+    search: dllsearch::Search,        // where DLLs are looked for (dllsearch.rs)
     folder: String,                   // where the program lies, with its separator ("" for the current folder)
     absent: Vec<String>,              // modules that are not files (system DLLs), so that they are asked for once
     tls_modules: Vec<(Vec<u8>, u64)>, // each module's thread local storage: the data and the whole length (tls.rs)
@@ -77,8 +79,12 @@ type Fetch<'a> = Option<&'a mut dyn FnMut(&str) -> Option<Vec<u8>>>;
 pub(super) struct Dll {
     stem: String,
     base: u64,
-    size: u64, // of the image
-    exports: Vec<(String, u64)>,
+    path: String,                     // the file, as the file server knows it
+    size: u64,                        // of the image
+    exports: Vec<(String, u64)>,      // sorted by name
+    names: usize,                     // bytes of their names
+    directory: core::ops::Range<u64>, // the export directory: an export in it is a forwarder
+    look: dllsearch::Look,            // how it was looked for: its forwarders load from the same places
 }
 
 mod apinames;
@@ -88,6 +94,7 @@ mod coninput;
 mod crtsup;
 mod devices;
 mod dll;
+mod dllsearch;
 mod environ;
 mod faults;
 mod fileops;
@@ -264,7 +271,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 34] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 35] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -291,6 +298,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 34] = [
     threads::call,
     registry::call,
     dll::call,
+    dllsearch::call,
     system::call,
     crtsup::call,
     sysinfo::call,
@@ -321,5 +329,5 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
 
 /// The parts of the Windows layer that can be checked without a program (`selftest`).
 pub(super) fn selftest() -> bool {
-    paths::selftest() && cmdline::selftest() && sysinfo::selftest() && winsock::selftest()
+    paths::selftest() && cmdline::selftest() && sysinfo::selftest() && winsock::selftest() && dllsearch::selftest()
 }

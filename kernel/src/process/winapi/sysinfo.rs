@@ -58,7 +58,7 @@ impl Process {
         needed - 1
     }
 
-    fn put_chars(&mut self, wide: bool, address: u64, capacity: u64, text: &str) -> u64 {
+    pub(super) fn put_chars(&mut self, wide: bool, address: u64, capacity: u64, text: &str) -> u64 {
         if wide { self.put_wide(address, capacity, text) } else { self.put_narrow(address, capacity, text) }
     }
 
@@ -260,8 +260,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "SetProcessPriorityBoost" | "SetThreadPriorityBoost" | "SetThreadInformation" | "SetProcessInformation" => yes,
         // the state before: only the "stay" flag
         "SetThreadExecutionState" => Done::Return(0x8000_0000),
-        "SetDllDirectoryA" | "SetDllDirectoryW" | "SetDefaultDllDirectories" | "RemoveDllDirectory" => yes,
-        "AddDllDirectory" => Done::Return(1),
         "VirtualLock" | "VirtualUnlock" | "FlushInstructionCache" | "SetProcessWorkingSetSize" | "CancelIo" => yes,
         "SetHandleCount" => Done::Return(a[0]),
         "GetLargePageMinimum" => Done::Return(0),

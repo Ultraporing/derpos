@@ -5,16 +5,16 @@ use super::*;
 impl Process {
     /// Loads the program's PE32+ image; returns the entry point.
     pub(in crate::process) fn load_pe(&mut self, file: &[u8], fetch: &mut Fetch<'_>) -> Result<u64, &'static str> {
-        self.map_image(file, IMAGE, true, 0, fetch).map(|(entry, _)| entry)
+        self.map_image(file, IMAGE, None, 0, fetch).map(|(entry, _)| entry)
     }
 
-    /// Maps a PE32+ image at `image` (the program, or a DLL), relocates it and fills its imports.
+    /// Maps a PE32+ image at `image` (the program, or the DLL `module`), relocates it and fills its imports.
     /// Returns the entry point and the size.
     pub(super) fn map_image(
         &mut self,
         file: &[u8],
         image: u64,
-        main: bool,
+        module: Option<Dll>,
         depth: u32,
         fetch: &mut Fetch<'_>,
     ) -> Result<(u64, u64), &'static str> {
@@ -62,6 +62,13 @@ impl Process {
             }
             at += block;
         }
+        // a DLL is known before its imports are filled: two DLLs may import from each other
+        let main = module.is_none();
+        if let Some(mut module) = module {
+            (module.exports, module.directory) = self.exports(image);
+            module.names = module.exports.iter().map(|(name, _)| name.len()).sum();
+            self.winx.dlls.push(module);
+        }
         // imports: every function gets a stub
         const IMPORTS: &str = "damaged PE file: the import table is broken";
         // a bound against hostile tables: descriptors may all point at one long list
@@ -96,14 +103,7 @@ impl Process {
                     // a well-known number of a system DLL is that function, any other keeps its DLL
                     ordinals::known(&stem, n).map_or_else(|| ordinals::stub_name(&stem, n), String::from)
                 } else {
-                    let mut text = Vec::new();
-                    for k in 0..256 {
-                        match self.read_byte(image + (value & 0x7FFF_FFFF) + 2 + k).map_err(|_| IMPORTS)? {
-                            0 => break,
-                            b => text.push(b),
-                        }
-                    }
-                    String::from_utf8_lossy(&text).into_owned()
+                    self.c_string(image + (value & 0x7FFF_FFFF) + 2).map_err(|_| IMPORTS)?
                 };
                 let found = self.resolve_import(&dll, &function, ordinal, depth, fetch);
                 let stub = match found {
@@ -172,10 +172,11 @@ impl Process {
         Ok((self.stub_for("$dll_init")?, size))
     }
 
-    /// A NUL terminated string of the program's memory.
+    /// A NUL terminated string of the program's memory, cut at the length `GetProcAddress` takes: the names of
+    /// imports and exports are cut at the same place, so that long ones (C++) still match.
     pub(super) fn c_string(&mut self, address: u64) -> Result<String, &'static str> {
         let mut text = Vec::new();
-        for k in 0..260 {
+        for k in 0..1024 {
             match self.read_byte(address + k)? {
                 0 => break,
                 b => text.push(b),
@@ -201,9 +202,8 @@ impl Process {
         fetch: &mut Fetch<'_>,
     ) -> Option<u64> {
         let base = self.load_library(dll, depth, fetch)?;
-        let module = self.winx.dlls.iter().find(|d| d.base == base)?;
         let wanted = ordinal.map_or_else(|| String::from(function), |n| alloc::format!("#{n}"));
-        module.exports.iter().find(|(n, _)| *n == wanted).map(|(_, a)| *a)
+        self.export_address(base, &wanted, depth, fetch)
     }
 
     /// The C runtime's view of the command line: argc, argv and the wide command line, in the scratch page.

@@ -120,3 +120,16 @@ pub extern "system" fn thread() -> u32 {
     // SAFETY: no preconditions
     unsafe { GetCurrentThreadId() }
 }
+
+/// `add` (number 4) through an import from `testdll.dll`: that is this DLL itself, so the loader has to know a DLL
+/// before it fills its imports. The copies under other names import it from the first one.
+#[unsafe(no_mangle)]
+pub extern "system" fn own_import(a: i32, b: i32) -> i32 {
+    #[link(name = "testdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        #[link_ordinal(4)]
+        fn add_by_number(a: i32, b: i32) -> i32;
+    }
+    // SAFETY: it only adds
+    unsafe { add_by_number(a, b) }
+}

@@ -45,6 +45,10 @@ pub(super) const SYSTEM_DLLS: &[&str] = &[
     "hid",
     "shcore",
     "dwmapi",
+    "wsock32",
+    "combase",
+    "cryptbase",
+    "cryptsp",
 ];
 
 /// C functions that are machine code in the program's window.
@@ -856,4 +860,7 @@ pub(super) const API: &[&str] = &[
     "GetSystemMetricsForDpi",
     "DwmIsCompositionEnabled",
     "DwmFlush",
+    "LoadLibraryExA",
+    "GetDllDirectoryA",
+    "GetDllDirectoryW",
 ];
