@@ -28,11 +28,13 @@ mod seh;
 mod sehfault;
 mod sehmore;
 mod shlwapi;
+mod sizes;
 mod suspended;
 mod sync;
 mod sysext;
 mod sysui;
 mod tls;
+mod winpos;
 mod wsock;
 
 fn main() {
@@ -137,6 +139,9 @@ fn main() {
         Some("gui") => gui::run(),
         // off-screen drawing: memory device contexts, bitmaps and BitBlt
         Some("gdi") => gdi::run(),
+        // positions, sizes, DIB sections and bitmaps with no window shown, then one the user resizes
+        Some("winpos") => winpos::run(),
+        Some("sizes") => sizes::run(),
         // reads values below HKEY_CURRENT_USER with the registry functions of advapi32
         Some("reg") => {
             use std::ffi::c_void;

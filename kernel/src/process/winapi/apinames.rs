@@ -788,4 +788,12 @@ pub(super) const API: &[&str] = &[
     "LoadLibraryExA",
     "GetDllDirectoryA",
     "GetDllDirectoryW",
+    "MapWindowPoints",
+    "CreateFontIndirectW",
+    "GetTextMetricsW",
+    "GetDIBits",
+    "SetDIBits",
+    "CreateBitmap",
+    "GetObjectW",
+    "GdiFlush",
 ];

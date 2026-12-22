@@ -138,22 +138,59 @@ pub fn g_gui_win(r: &mut R) {
     let gdi: Vec<String> = include_str!("windows/gdi.txt").lines().map(|l| format!("expect:{l}")).collect();
     let mut steps = vec!["cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gdi", "wait:3"];
     steps.extend(gdi.iter().map(String::as_str));
+    // positions, messages, DIB sections and bitmaps: also as on Windows
+    let winpos: Vec<String> = include_str!("windows/winpos.txt").lines().map(|l| format!("expect:{l}")).collect();
+    steps.extend(["type:run winstd.exe winpos", "wait:3"]);
+    steps.extend(winpos.iter().map(String::as_str));
+    // a window the user maximises, restores, resizes by its corner, drags and turns the wheel over
+    steps.extend([
+        "type:run winstd.exe sizes",
+        "expect:sizes: size 400x200 kind 0",
+        "expect:sizes: move 108,131",
+        "wait:1",
+        "move:477,120",
+        "click",
+        "expect:sizes: size 1276x744 kind 2",
+        "expect:sizes: move 2,24",
+        "wait:1",
+        "move:1247,13",
+        "click",
+        "expect:sizes: move 108,131",
+        "wait:1",
+        "move:501,326",
+        "down",
+        "move:601,376",
+        "up",
+        "expect:sizes: size 499x251 kind 0",
+        "wait:1",
+        "move:200,118",
+        "down",
+        "move:250,148",
+        "up",
+        "expect:sizes: move 158,161",
+        "wait:1",
+        "move:300,300",
+        "wheel:1",
+        "expect:sizes: wheel 120 at 300,300",
+        "type:q",
+        "expect:sizes: end [150, 130, 665, 420] erased true",
+    ]);
     steps.extend([
         "type:run winstd.exe gui",
         "wait:3",
         "expect:foreign window refused",
-        "move:200,194",
+        "move:186,241",
         "click",
         "wait:1",
-        "move:150,246",
+        "move:136,293",
         "click",
         "wait:1",
         "type:hi",
         "wait:1",
-        "move:160,270",
+        "move:146,317",
         "click",
         "wait:1",
-        "move:400,130",
+        "move:386,177",
         "click",
         "wait:1",
         "button:2",

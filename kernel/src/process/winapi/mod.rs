@@ -96,6 +96,7 @@ mod completion;
 mod coninput;
 mod crtsup;
 mod devices;
+mod dib;
 mod dll;
 mod dllsearch;
 mod environ;
@@ -141,6 +142,7 @@ mod user32x;
 mod usermem;
 mod wildcard;
 mod window;
+mod winpos;
 mod winsock;
 
 use apinames::*;
@@ -276,7 +278,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 38] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 40] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -300,7 +302,9 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 38] = [
     fileops::call,
     find::call,
     coninput::call,
+    winpos::call,
     window::call,
+    dib::call,
     memdc::call,
     gdi::call,
     threads::call,

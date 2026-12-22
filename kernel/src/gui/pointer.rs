@@ -237,6 +237,12 @@ impl Desktop<'_> {
             }
         }
         if !left {
+            // a program window is resized when the button comes up: not for every step of the drag
+            if self.sizing
+                && let Some(window) = self.windows.last()
+            {
+                window.resized();
+            }
             self.drag = None;
             self.sizing = false;
             if core::mem::take(&mut self.scrolling) {
