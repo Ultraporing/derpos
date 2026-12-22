@@ -169,7 +169,7 @@ impl Process {
         match value {
             Some(v) => self.put_wide(buffer, size, &v),
             None => {
-                self.win_error = 203;
+                self.set_error(203);
                 0
             }
         }

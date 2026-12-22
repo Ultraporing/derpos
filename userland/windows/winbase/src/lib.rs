@@ -1,5 +1,5 @@
 //! `derpbase.dll`: functions of `kernel32` and `advapi32` that DerpOS runs in the program (user mode) instead of in
-//! the kernel. Built by the kernel's build.rs; the loader points the names in `USER_NAMES` (apinames.rs) here.
+//! the kernel. Built by the kernel's build.rs; the loader points the names in `USER_NAMES` (modulenames.rs) here.
 //! `InitOnceExecuteOnce` calls back into the program, which a system call could only do with contortions. The
 //! behaviour follows what Windows prints for `hello-winstd once`.
 #![no_std]

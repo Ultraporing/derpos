@@ -92,6 +92,11 @@ pub(super) fn win_steps() -> Vec<Step> {
         "cp testdll.dll GAME/PLUG2/late.dll",
         "run GAME/winstd.exe dllpath",
         "run winstd.exe dllbroken",
+        "run winstd.exe completion",
+        "run winstd.exe alertable winstd.exe",
+        "run winstd.exe pipecalls",
+        "run winstd.exe portforged",
+        "echo alive",
     ]
 }
 
@@ -227,6 +232,17 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/dlls.txt"),
             "Windows program: DLL search order, forwarded exports, delay-loaded imports and module names as on Windows",
         ),
+        (86, include_str!("../windows/completion.txt"), "Windows program: I/O completion ports behave as on Windows"),
+        (
+            87,
+            include_str!("../windows/alertable.txt"),
+            "Windows program: ReadFileEx, WriteFileEx and QueueUserAPC routines run in alertable waits as on Windows",
+        ),
+        (
+            88,
+            include_str!("../windows/pipecalls.txt"),
+            "Windows program: CallNamedPipe, overlapped TransactNamedPipe and PIPE_NOWAIT behave as on Windows",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -254,6 +270,23 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             && owin[46].contains("pool forged done, work ran 1")
             && owin[47].contains("alive"),
     );
+    let forged = [
+        "forged port: 0 6",
+        "bad address: 0 998 0 998",
+        "the packet is still there: 1 ffff800000001000",
+        "posts end: true 1450",
+        "ports end: true 1450",
+        "routines end: true 1450",
+        "they run: 192",
+        "no routine: 0 87",
+        "overlapped nowhere: 0 998",
+        "a routine nowhere",
+    ];
+    let refused = forged.iter().all(|line| owin[89].contains(line)) && !owin[89].contains("still here");
+    if !refused {
+        println!("forged ports: {}", owin[89]);
+    }
+    r.check("Windows program: forged completion ports and routines do no harm", refused && owin[90].contains("alive"));
     r.check(
         "Windows program: an exception nobody handles ends the program with its code",
         owin[52].contains("sehbad: raising")

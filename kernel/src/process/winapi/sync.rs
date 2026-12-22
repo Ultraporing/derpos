@@ -18,6 +18,7 @@ pub(super) const PROCESS: u64 = 6; // COUNT: the process id (processes.rs)
 pub(super) const TIMER_MANUAL: u64 = 7; // timers.rs; COUNT: the period in ticks
 pub(super) const TIMER_AUTO: u64 = 8;
 pub(super) const FILE_MAPPING: u64 = 9; // mapping.rs: the kernel's own list says what it is
+pub(super) const COMPLETION_PORT: u64 = 10; // completion.rs: the kernel's own list says what it is; STATE: packets
 const ALWAYS: u64 = 0; // not an object
 
 // offsets from the handle
@@ -31,6 +32,7 @@ const SIZE: u64 = 40; // with the tag
 
 pub(super) const ABANDONED: u32 = u32::MAX; // a mutex whose owner ended without releasing it
 const WAIT_ABANDONED: u64 = 0x80;
+pub(super) const WAIT_IO_COMPLETION: u64 = 0xC0;
 pub(super) const WAIT_TIMEOUT: u64 = 0x102;
 pub(super) const WAIT_FAILED: u64 = 0xFFFF_FFFF;
 pub(super) const STILL_ACTIVE: u32 = 259;
@@ -68,7 +70,7 @@ impl Process {
             return None;
         }
         let tag = unsafe { ((handle - 8) as *const u64).read_volatile() };
-        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=FILE_MAPPING).contains(k))
+        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=COMPLETION_PORT).contains(k))
     }
 
     pub(super) fn new_object(&mut self, kind: u64, state: u32, count: u32) -> u64 {
@@ -96,7 +98,7 @@ impl Process {
     pub(super) fn create_named(&mut self, name: u64, wide: bool, kind: u64, state: u32, count: u32) -> u64 {
         let name = if name == 0 { None } else { self.text_of(name, -1, wide) };
         if name.as_ref().is_some_and(|n| n.len() > NAME_LENGTH || self.winx.waitable.names.len() >= KEPT) {
-            self.win_error = 8;
+            self.set_error(8);
             return 0;
         }
         if let Some(name) = &name {
@@ -106,15 +108,15 @@ impl Process {
                 let events = |k| k == EVENT_MANUAL || k == EVENT_AUTO;
                 if found_kind.is_some_and(|k| k == kind || (events(k) && events(kind))) {
                     self.word(handle, REFERENCES).fetch_add(1, Ordering::AcqRel);
-                    self.win_error = 183;
+                    self.set_error(183);
                     return handle;
                 }
-                self.win_error = 6;
+                self.set_error(6);
                 return 0;
             }
         }
         let handle = self.new_object(kind, state, count);
-        self.win_error = if handle == 0 { 8 } else { 0 };
+        self.set_error(if handle == 0 { 8 } else { 0 });
         if let Some(name) = name.filter(|_| handle != 0) {
             self.winx.waitable.names.push((name, handle));
         }
@@ -138,6 +140,9 @@ impl Process {
         if kind == FILE_MAPPING {
             self.mapping_closed(handle);
         }
+        if kind == COMPLETION_PORT {
+            self.port_closed(handle);
+        }
         self.winx.waitable.names.retain(|(_, h)| *h != handle);
         self.winx.waitable.held.lock().retain(|(_, h)| *h != handle);
         if handle == self.winx.waitable.main_thread {
@@ -159,7 +164,7 @@ impl Process {
         let seen = word.load(Ordering::Acquire);
         let swap = |to| word.compare_exchange(seen, to, Ordering::AcqRel, Ordering::Relaxed).is_ok();
         let taken = match kind {
-            EVENT_MANUAL => seen != 0,
+            EVENT_MANUAL | COMPLETION_PORT => seen != 0,
             EVENT_AUTO => seen != 0 && swap(0),
             SEMAPHORE => seen != 0 && swap(seen - 1),
             TIMER_MANUAL | TIMER_AUTO => {
@@ -224,7 +229,7 @@ impl Process {
     fn release_mutex(&mut self, handle: u64) -> bool {
         let tid = task::current_tid();
         if self.word(handle, STATE).load(Ordering::Acquire) != tid {
-            self.win_error = 288; // not the owner
+            self.set_error(288); // not the owner
             return false;
         }
         if self.word(handle, COUNT).fetch_sub(1, Ordering::Relaxed) == 1 {
@@ -242,21 +247,26 @@ impl Process {
 
     /// The wait functions: for one of the handles, or for all of them.
     pub(super) fn wait_for(&mut self, handles: &[u64], all: bool, milliseconds: u64) -> u64 {
+        self.wait_objects(handles, all, milliseconds, false)
+    }
+
+    /// `wait_for`; an alertable wait also ends (WAIT_IO_COMPLETION) when there is a routine for the thread to run.
+    fn wait_objects(&mut self, handles: &[u64], all: bool, milliseconds: u64, alertable: bool) -> u64 {
         let mut objects = Vec::new();
         for (i, &handle) in handles.iter().enumerate() {
             if all && handles[..i].contains(&handle) {
-                self.win_error = 87;
+                self.set_error(87);
                 return WAIT_FAILED;
             }
             match self.object_kind(handle) {
                 Some(FILE_MAPPING) => {
-                    self.win_error = 6;
+                    self.set_error(6);
                     return WAIT_FAILED;
                 }
                 Some(kind) => objects.push((i, handle, kind)),
                 // nothing, or an address that is no object
                 None if handle == 0 || (BASE..CURRENT_THREAD).contains(&handle) => {
-                    self.win_error = 6;
+                    self.set_error(6);
                     return WAIT_FAILED;
                 }
                 // other handles (files, the process) are always signalled here
@@ -296,13 +306,19 @@ impl Process {
             for (handle, kind) in taken {
                 self.give_back(handle, kind);
             }
+            if alertable && self.has_apc() {
+                return WAIT_IO_COMPLETION;
+            }
             if deadline.is_some_and(|d| cpu::ticks() >= d) {
                 return WAIT_TIMEOUT;
             }
             // with several handles only one can be slept on, and a process ends without a wake: looked at again
             // after a tick
-            let mut until = if objects.len() > 1 || objects[0].2 == PROCESS || self.winx.ov.pending() {
+            let mut until = if objects.len() > 1 || objects[0].2 == PROCESS || alertable || self.winx.ov.pending() {
                 Some(deadline.unwrap_or(u64::MAX).min(cpu::ticks() + 1))
+            } else if matches!(objects[0].2, EVENT_MANUAL | EVENT_AUTO) {
+                // another thread may start an operation that sets the event just before the sleep
+                Some(deadline.unwrap_or(u64::MAX).min(cpu::ticks() + cpu::TIMER_HZ))
             } else {
                 deadline
             };
@@ -317,18 +333,24 @@ impl Process {
         }
     }
 
-    fn wait_multiple(&mut self, count: u64, array: u64, all: bool, milliseconds: u64) -> u64 {
+    fn wait_multiple(&mut self, [count, array, all, milliseconds]: [u64; 4], alertable: bool) -> u64 {
         let count = count & 0xFFFF_FFFF;
         if count == 0 || count > MAXIMUM_WAIT || !self.accessible(array, count * 8, false) {
-            self.win_error = 87;
+            self.set_error(87);
             return WAIT_FAILED;
         }
         let handles: Vec<u64> = (0..count).map(|i| self.peek64(array + i * 8)).collect();
-        self.wait_for(&handles, all, milliseconds)
+        self.wait_objects(&handles, all as u32 != 0, milliseconds, alertable)
+    }
+
+    /// The end of an alertable wait: the routines run first if that is why it ended.
+    fn wait_ends(&mut self, rsp: u64, result: u64) -> Done {
+        let ran = if result == WAIT_IO_COMPLETION { self.run_apcs(rsp, result) } else { None };
+        ran.unwrap_or(Done::Return(result))
     }
 }
 
-pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done {
+pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let wide = name.ends_with('W');
     let low = |v: u64| v as u32;
     let boolean = |ok: bool| Done::Return(ok as u64);
@@ -346,7 +368,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "CreateSemaphoreA" | "CreateSemaphoreW" | "CreateSemaphoreExW" => {
             let (count, maximum) = (a[1] as i32, a[2] as i32);
             if maximum <= 0 || count < 0 || count > maximum {
-                p.win_error = 87;
+                p.set_error(87);
                 return Done::Return(0);
             }
             Done::Return(p.create_named(a[3], wide, SEMAPHORE, count as u32, maximum as u32))
@@ -356,7 +378,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             let ex = name == "CreateMutexExW";
             let owned = if ex { a[2] & 1 != 0 } else { low(a[1]) != 0 };
             let handle = p.create_named(if ex { a[1] } else { a[2] }, wide, MUTEX, 0, 0);
-            let error = p.win_error;
+            let error = p.last_error();
             if owned && handle != 0 && error == 0 {
                 let _ = p.try_take(handle, MUTEX);
             }
@@ -372,14 +394,14 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 boolean(true)
             }
             _ => {
-                p.win_error = 6;
+                p.set_error(6);
                 boolean(false)
             }
         },
         // ReleaseSemaphore(handle, how many, &previous)
         "ReleaseSemaphore" => {
             if p.object_kind(a[0]) != Some(SEMAPHORE) {
-                p.win_error = 6;
+                p.set_error(6);
                 return boolean(false);
             }
             match p.release_semaphore(a[0], a[1] as i32) {
@@ -390,7 +412,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                     boolean(true)
                 }
                 None => {
-                    p.win_error = 298;
+                    p.set_error(298);
                     boolean(false)
                 }
             }
@@ -398,7 +420,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "ReleaseMutex" => match p.object_kind(a[0]) {
             Some(MUTEX) => boolean(p.release_mutex(a[0])),
             _ => {
-                p.win_error = 6;
+                p.set_error(6);
                 boolean(false)
             }
         },
@@ -412,21 +434,33 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 }
                 Some(SEMAPHORE) => {
                     let released = p.release_semaphore(a[0], 1).is_some();
-                    p.win_error = if released { 0 } else { 298 };
+                    p.set_error(if released { 0 } else { 298 });
                     released
                 }
                 Some(MUTEX) => p.release_mutex(a[0]),
                 _ => {
-                    p.win_error = 6;
+                    p.set_error(6);
                     false
                 }
             };
-            Done::Return(if signalled { p.wait_for(&[a[1]], false, a[2]) } else { WAIT_FAILED })
+            if !signalled {
+                return Done::Return(WAIT_FAILED);
+            }
+            let result = p.wait_objects(&[a[1]], false, a[2], low(a[3]) != 0);
+            p.wait_ends(rsp, result)
         }
-        "WaitForSingleObject" | "WaitForSingleObjectEx" => Done::Return(p.wait_for(&[a[0]], false, a[1])),
-        // WaitForMultipleObjects(count, &handles, all, milliseconds)
-        "WaitForMultipleObjects" | "WaitForMultipleObjectsEx" => {
-            Done::Return(p.wait_multiple(a[0], a[1], low(a[2]) != 0, a[3]))
+        "WaitForSingleObject" => Done::Return(p.wait_for(&[a[0]], false, a[1])),
+        // WaitForSingleObjectEx(handle, milliseconds, alertable)
+        "WaitForSingleObjectEx" => {
+            let result = p.wait_objects(&[a[0]], false, a[1], low(a[2]) != 0);
+            p.wait_ends(rsp, result)
+        }
+        // WaitForMultipleObjects(count, &handles, all, milliseconds), and alertable for Ex
+        "WaitForMultipleObjects" => Done::Return(p.wait_multiple(a, false)),
+        "WaitForMultipleObjectsEx" => {
+            let alertable = low(p.stack_argument(rsp, 0)) != 0;
+            let result = p.wait_multiple(a, alertable);
+            p.wait_ends(rsp, result)
         }
         _ => Done::Next,
     }

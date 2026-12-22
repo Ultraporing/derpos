@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let ok = |condition: bool, p: &mut Process| {
-        p.win_error = if condition { 0 } else { 5 };
+        p.set_error(if condition { 0 } else { 5 });
         Done::Return(condition as u64)
     };
     let none = Done::Return(0);
@@ -35,15 +35,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 },
                 (false, Some(n)) => p.set_current_folder(&n),
             };
-            p.win_error = result.err().unwrap_or(0);
+            p.set_error(result.err().unwrap_or(0));
             Done::Return(u64::from(result.is_ok()))
         }
         "ExpandEnvironmentStringsW" => Done::Return(p.expand_environment(a[0], a[1], a[2])),
         "GetCommandLineA" => Done::Return(p.cmdline),
         "GetCommandLineW" => Done::Return(SCRATCH + 0x800),
-        "GetLastError" => Done::Return(p.win_error as u64),
+        "GetLastError" => Done::Return(p.last_error() as u64),
         "SetLastError" => {
-            p.win_error = a[0] as u32;
+            p.set_error(a[0] as u32);
             none
         }
         // VirtualAlloc(address, size, type, protection)
@@ -77,13 +77,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "GetSystemTimeAsFileTime" | "GetSystemTimePreciseAsFileTime" => {
             p.store_qword(a[0], crate::clock::unix_time() * 10_000_000 + 116_444_736_000_000_000);
-            none
-        }
-        "Sleep" | "SleepEx" => {
-            let until = cpu::ticks() + (a[0] & 0xFFFF_FFFF).min(3_600_000) * cpu::TIMER_HZ / 1000;
-            while cpu::ticks() < until && !p.interrupted() {
-                task::sleep(1);
-            }
             none
         }
         "SwitchToThread" => {
@@ -139,7 +132,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return Done::Return(bytes.len() as u64);
             }
             if bytes.len() > capacity as usize || !p.accessible(narrow, bytes.len() as u64, true) {
-                p.win_error = 122;
+                p.set_error(122);
                 return none;
             }
             unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), narrow as *mut u8, bytes.len()) }
@@ -168,7 +161,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return Done::Return(units.len() as u64);
             }
             if units.len() > capacity as usize || !p.accessible(wide, units.len() as u64 * 2, true) {
-                p.win_error = 122;
+                p.set_error(122);
                 return none;
             }
             for (i, u) in units.iter().enumerate() {

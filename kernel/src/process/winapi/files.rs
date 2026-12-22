@@ -33,17 +33,17 @@ impl Process {
                 file.writing = false; // nothing is stored at close
             }
             self.close(result as u64);
-            self.win_error = error;
+            self.set_error(error);
             return INVALID_HANDLE as u64;
         }
         if result < 0 {
-            self.win_error = if result == ENOENT {
+            self.set_error(if result == ENOENT {
                 2
             } else if result == EEXIST {
                 80
             } else {
                 5
-            };
+            });
             INVALID_HANDLE as u64
         } else {
             result as u64 + HANDLE_BASE
@@ -54,7 +54,7 @@ impl Process {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let fd = |handle: u64| handle.wrapping_sub(HANDLE_BASE);
     let ok = |condition: bool, p: &mut Process| {
-        p.win_error = if condition { 0 } else { 5 };
+        p.set_error(if condition { 0 } else { 5 });
         Done::Return(condition as u64)
     };
     let none = Done::Return(0);
@@ -70,11 +70,16 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "WriteFile" | "WriteConsoleA" => {
             let ov = if name == "WriteFile" { p.stack_argument(rsp, 0) } else { 0 };
             if p.wants_overlapped(a[0], ov) {
-                return p.overlapped_io(true, [a[0], a[1], a[2], a[3], ov]);
+                return p.overlapped_io(true, [a[0], a[1], a[2], a[3], ov, 0]);
             }
             let n = p.write(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
+            }
+            // a full pipe that never waits: nothing went in, and that is no error
+            if n == EAGAIN && p.never_waits(a[0]) {
+                p.store_dword(a[3], 0);
+                return Done::Return(1);
             }
             if n == EPIPE && p.pipe_failed(a[0], 232) {
                 p.store_dword(a[3], 0);
@@ -122,16 +127,22 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "ReadFile" => {
             let ov = p.stack_argument(rsp, 0);
             if p.wants_overlapped(a[0], ov) {
-                return p.overlapped_io(false, [a[0], a[1], a[2], a[3], ov]);
+                return p.overlapped_io(false, [a[0], a[1], a[2], a[3], ov, 0]);
             }
             p.winx.more_data = false;
-            let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
+            // an empty pipe that never waits says so, even to a read of nothing
+            let empty = p.has_nothing_yet(a[0]);
+            let n = if empty { EAGAIN } else { p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF) };
+            if n == EAGAIN && p.pipe_failed(a[0], 232) {
+                p.store_dword(a[3], 0);
+                return none;
+            }
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
             }
             // a message of a pipe that did not fit
             if n >= 0 && core::mem::take(&mut p.winx.more_data) {
-                p.win_error = 234;
+                p.set_error(234);
                 return none;
             }
             // the end of a pipe is an error on Windows, not a read of nothing
@@ -168,7 +179,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     f.set_at(at);
                 }
             }
-            let status: u64 = if n < 0 {
+            let status: u64 = if n == EAGAIN && p.never_waits(a[0]) {
+                if name == "NtReadFile" { ioops::PIPE_EMPTY as u64 } else { 0 }
+            } else if n < 0 {
                 0xC000_0001
             } else if n == 0 && name == "NtReadFile" && length > 0 {
                 0xC000_0011
@@ -184,7 +197,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let disposition = p.stack_argument(rsp, 0) as u32;
             let path = if name == "CreateFileA" { p.path(a[0]) } else { p.wide(a[0], 1024) };
             let Some(path) = path else {
-                p.win_error = 87;
+                p.set_error(87);
                 return Done::Return(INVALID_HANDLE as u64);
             };
             let overlapped = p.stack_argument(rsp, 1) & FLAG_OVERLAPPED != 0;
@@ -285,12 +298,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     8
                 }
                 _ => {
-                    p.win_error = 87;
+                    p.set_error(87);
                     return Done::Return(0);
                 }
             };
             if a[3] < length as u64 || !p.accessible(a[2], length as u64, true) {
-                p.win_error = 24;
+                p.set_error(24);
                 return Done::Return(0);
             }
             unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }

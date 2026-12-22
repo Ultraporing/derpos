@@ -76,14 +76,14 @@ impl Process {
     /// `GetComputerName` and `GetUserName`: the size is in and out, in characters.
     fn put_name(&mut self, wide: bool, buffer: u64, size: u64, name: &str, with_nul: bool) -> Done {
         if !self.accessible(size, 4, true) {
-            self.win_error = INVALID_PARAMETER;
+            self.set_error(INVALID_PARAMETER);
             return Done::Return(0);
         }
         let capacity = u64::from(self.peek32(size));
         let needed = name.chars().count() as u64 + 1;
         if capacity < needed {
             self.store_dword(size, needed as u32);
-            self.win_error = if with_nul { INSUFFICIENT_BUFFER } else { BUFFER_OVERFLOW };
+            self.set_error(if with_nul { INSUFFICIENT_BUFFER } else { BUFFER_OVERFLOW });
             return Done::Return(0);
         }
         self.put_chars(wide, buffer, capacity, name);
@@ -191,7 +191,7 @@ fn bad_pointer(p: &mut Process, address: u64, size: u64, write: bool) -> u64 {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let wide = name.ends_with('W');
     let fail = |p: &mut Process, error: u32| {
-        p.win_error = error;
+        p.set_error(error);
         Done::Return(0)
     };
     let yes = Done::Return(1);
@@ -354,7 +354,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let (sp_major, sp_minor) = (u32::from(p.peek32(a[0] + 276) as u16), p.peek32(a[0] + 276) >> 16);
             let fits = version_fits([major, minor, build, platform, sp_major, sp_minor], a[1] as u32, a[2]);
             if !fits {
-                p.win_error = 1150; // ERROR_OLD_WIN_VERSION
+                p.set_error(1150); // ERROR_OLD_WIN_VERSION
             }
             Done::Return(u64::from(fits))
         }

@@ -22,7 +22,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 }
             };
             if p.winx.classes.len() >= KEPT_CLASSES {
-                p.win_error = 8;
+                p.set_error(8);
                 return Done::Return(0);
             }
             p.winx.classes.push((class_name.to_ascii_lowercase(), wndproc, color));
@@ -37,7 +37,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     p.output_terminal,
                     "\nthis Windows program needs the desktop: start it after 'gui'\n",
                 );
-                p.win_error = 1400;
+                p.set_error(1400);
                 return none;
             }
             let class = if a[1] >= 0x1_0000 { p.wide(a[1], 256).map(|c| c.to_ascii_lowercase()) } else { None };
@@ -61,7 +61,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                         text,
                     );
                     if handle == 0 {
-                        p.win_error = 1400;
+                        p.set_error(1400);
                     }
                     return Done::Return(handle);
                 }
@@ -71,7 +71,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 None => p.winx.classes.get((a[1] as usize).wrapping_sub(0xC000)).cloned(),
             };
             let Some((_, wndproc, background)) = entry else {
-                p.win_error = 1407;
+                p.set_error(1407);
                 return none;
             };
             let title = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
@@ -83,7 +83,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             };
             let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
             if id == 0 {
-                p.win_error = 8; // not enough memory
+                p.set_error(8); // not enough memory
                 return none;
             }
             let hwnd = WND_BASE + id as u64;

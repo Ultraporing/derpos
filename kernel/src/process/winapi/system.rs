@@ -49,7 +49,7 @@ impl Process {
         let size = self.peek32(info) as u64;
         let short = if wide { 276 } else { 148 };
         if (size != short && size != short + 8) || !self.accessible(info, size, true) {
-            self.win_error = 122;
+            self.set_error(122);
             return false;
         }
         // SAFETY: just checked

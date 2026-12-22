@@ -1,7 +1,9 @@
 //! A Windows program with Rust's standard library (and the MSVC runtime), run by DerpOS's PE loader
 //! and by Windows itself. `hello-winstd size FILE` prints a file's size, `copy A B` copies a file.
 
+mod alertable;
 mod badptr;
+mod completion;
 mod crt;
 mod dlls;
 mod files;
@@ -12,9 +14,11 @@ mod mapping;
 mod memtime;
 mod once;
 mod overlapped;
+mod pipecalls;
 mod pipes;
 mod poke;
 mod pool;
+mod portforged;
 mod procenv;
 mod procs;
 mod race;
@@ -69,6 +73,11 @@ fn main() {
         Some("procs") => procs::run(&args[2]),
         Some("pipes") => pipes::run(&args[2]),
         Some("overlapped") => overlapped::run(),
+        Some("completion") => completion::run(),
+        Some("alertable") => alertable::run(&args[2]),
+        Some("echochild") => alertable::echo_child(),
+        Some("pipecalls") => pipecalls::run(),
+        Some("portforged") => portforged::run(),
         Some("handlelist") => handlelist::run(&args[2]),
         Some("handlechild") => handlelist::child(&args[2..]),
         Some("capture") => overlapped::capture(&args[2]),

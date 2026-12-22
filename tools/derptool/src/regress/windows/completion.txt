@@ -1,0 +1,69 @@
+port: true
+nothing there: (0, 0, 0, true, 258)
+nothing comes: (0, 0, 0, true, 258)
+post: 1
+post: 1
+post: 1
+packet: (1, 1, 10, true, 0)
+packet: (1, 2, 20, true, 0)
+packet: (1, 3, 30, true, 0)
+empty again: (0, 0, 0, true, 258)
+several: 1 0 [(1, 0, 0, 1), (2, 0, 0, 2), (3, 0, 0, 3)]
+several: 1 0 [(4, 0, 0, 4), (5, 0, 0, 5)]
+several: 0 258 []
+room for none: 0 87
+new port on an old one: (0, 87)
+bogus port: (0, 0, 0, true, 6)
+post nowhere: 0 6
+closed under a waiter: (0, 0, 0, true, 735)
+connect: 0 997
+connect done early: false
+client: true
+connect event: 0
+connect result: (1, 0, 0) done true
+attach: (true, 0)
+attach again: (false, 87)
+attach the client: (true, 0)
+attach nothing: (false, 6)
+read: started
+not yet: (0, 0, 0, true, 258)
+write: started
+both ends: [(1, 5, 5, true, 0), (1, 5, 7, false, 0)]
+text: "hello" true
+write: started
+written: (1, 5, 7, true, 0)
+read: started
+read: (1, 5, 5, true, 0) "early"
+quiet write: started
+event: 0
+no packet: (0, 0, 0, true, 258)
+read: started
+read: (1, 5, 5, true, 0)
+read: started
+cancel: 1
+cancelled: (0, 0, 5, true, 995)
+read: started
+broken: (0, 0, 5, true, 109)
+read of a broken pipe: 0 109
+a failed start has no packet: (0, 0, 0, true, 258)
+connect: 0 997
+connect done early: false
+client: true
+connect event: 0
+connect result: (1, 0, 0) done true
+attach: (true, 0)
+skip: 1
+write: 1 7
+no packet: (0, 0, 0, true, 258)
+read: started
+write: started
+a packet for what waited: (1, 5, 8, true, 0)
+a port with a file: true
+write: started
+written: (1, 10, 3, true, 0)
+read: started
+read: (1, 4, 3, true, 0) "6789"
+a file that waits: (false, 87)
+workers: 1000 packets, sum 500500
+wrong errors: 0 0
+completion: done

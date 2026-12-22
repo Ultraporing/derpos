@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// LastErrorValue in the thread environment block.
+const LAST_ERROR: u64 = 0x68;
+
 impl Process {
     pub(super) fn read_byte(&mut self, address: u64) -> Result<u8, &'static str> {
         let physical = self.translate(address, false).ok_or("damaged PE file")?;
@@ -111,6 +114,16 @@ impl Process {
         } else {
             0
         }
+    }
+
+    /// The error code of the calling thread (GetLastError): it lies in the thread environment block, as on Windows, so
+    /// that threads do not see each other's errors.
+    pub(super) fn last_error(&mut self) -> u32 {
+        self.peek32(task::gs_base().wrapping_add(LAST_ERROR))
+    }
+
+    pub(super) fn set_error(&mut self, code: u32) {
+        self.store_dword(task::gs_base().wrapping_add(LAST_ERROR), code);
     }
 
     /// Wide or narrow text of the given length (in units; -1: up to the NUL).

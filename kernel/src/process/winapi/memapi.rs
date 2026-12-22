@@ -60,7 +60,7 @@ pub(super) fn rights(protect: u64) -> Option<u64> {
 
 impl Process {
     fn fail_with(&mut self, error: u32) -> Done {
-        self.win_error = error;
+        self.set_error(error);
         Done::Return(0)
     }
 

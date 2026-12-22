@@ -83,7 +83,7 @@ impl Process {
     /// `GetTimeZoneInformation`: 172 bytes; the dates of the changes are left empty.
     fn time_zone(&mut self, out: u64) -> u64 {
         if !self.accessible(out, 172, true) {
-            self.win_error = 87;
+            self.set_error(87);
             return 0xFFFF_FFFF;
         }
         let zone = zones::get(local::zone_index());
@@ -115,7 +115,7 @@ impl Process {
 
 pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let invalid = |p: &mut Process| {
-        p.win_error = 87;
+        p.set_error(87);
         Done::Return(0)
     };
     let store = |p: &mut Process, address: u64, time: i64| match p.accessible(address, 8, true) {

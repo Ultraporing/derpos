@@ -1,6 +1,6 @@
 //! Machine code for the C functions a program calls without a system call.
 
-use super::apinames::NATIVE_NAMES;
+use super::modulenames::NATIVE_NAMES;
 
 // Functions a Windows program calls like C: no system call, machine code in the program's window.
 // rdi and rsi are saved: they are not volatile in the Windows calling convention.

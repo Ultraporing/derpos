@@ -5,7 +5,7 @@ use crate::procs::{Handle, close, wide};
 use std::ffi::c_void;
 
 unsafe extern "system" {
-    fn CreateNamedPipeW(
+    pub fn CreateNamedPipeW(
         name: *const u16,
         open_mode: u32,
         pipe_mode: u32,
@@ -15,8 +15,8 @@ unsafe extern "system" {
         timeout: u32,
         security: *const c_void,
     ) -> Handle;
-    fn ConnectNamedPipe(pipe: Handle, overlapped: *mut Ov) -> i32;
-    fn CreateFileW(
+    pub fn ConnectNamedPipe(pipe: Handle, overlapped: *mut Ov) -> i32;
+    pub fn CreateFileW(
         name: *const u16,
         access: u32,
         share: u32,
@@ -25,82 +25,82 @@ unsafe extern "system" {
         flags: u32,
         template: Handle,
     ) -> Handle;
-    fn ReadFile(file: Handle, buffer: *mut u8, size: u32, done: *mut u32, overlapped: *mut Ov) -> i32;
-    fn WriteFile(file: Handle, buffer: *const u8, size: u32, done: *mut u32, overlapped: *mut Ov) -> i32;
-    fn CreateEventW(security: *const c_void, manual: i32, set: i32, name: *const u16) -> Handle;
-    fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+    pub fn ReadFile(file: Handle, buffer: *mut u8, size: u32, done: *mut u32, overlapped: *mut Ov) -> i32;
+    pub fn WriteFile(file: Handle, buffer: *const u8, size: u32, done: *mut u32, overlapped: *mut Ov) -> i32;
+    pub fn CreateEventW(security: *const c_void, manual: i32, set: i32, name: *const u16) -> Handle;
+    pub fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
     fn WaitForMultipleObjects(count: u32, handles: *const Handle, all: i32, milliseconds: u32) -> u32;
     fn GetOverlappedResult(file: Handle, overlapped: *mut Ov, done: *mut u32, wait: i32) -> i32;
-    fn GetOverlappedResultEx(file: Handle, overlapped: *mut Ov, done: *mut u32, ms: u32, alertable: i32) -> i32;
+    pub fn GetOverlappedResultEx(file: Handle, overlapped: *mut Ov, done: *mut u32, ms: u32, alertable: i32) -> i32;
     fn CancelIo(file: Handle) -> i32;
-    fn CancelIoEx(file: Handle, overlapped: *mut Ov) -> i32;
-    fn DeleteFileW(name: *const u16) -> i32;
-    fn GetLastError() -> u32;
+    pub fn CancelIoEx(file: Handle, overlapped: *mut Ov) -> i32;
+    pub fn DeleteFileW(name: *const u16) -> i32;
+    pub fn GetLastError() -> u32;
 }
 
-const DUPLEX: u32 = 3;
-const OVERLAPPED: u32 = 0x4000_0000;
-const GENERIC_READ: u32 = 0x8000_0000;
-const GENERIC_WRITE: u32 = 0x4000_0000;
-const OPEN_EXISTING: u32 = 3;
-const CREATE_ALWAYS: u32 = 2;
-const INVALID: Handle = -1;
+pub const DUPLEX: u32 = 3;
+pub const OVERLAPPED: u32 = 0x4000_0000;
+pub const GENERIC_READ: u32 = 0x8000_0000;
+pub const GENERIC_WRITE: u32 = 0x4000_0000;
+pub const OPEN_EXISTING: u32 = 3;
+pub const CREATE_ALWAYS: u32 = 2;
+pub const INVALID: Handle = -1;
 const PENDING: usize = 0x103;
 
 /// OVERLAPPED.
 #[repr(C)]
-struct Ov {
-    internal: usize,
-    internal_high: usize,
-    offset: u32,
-    offset_high: u32,
-    event: Handle,
+pub struct Ov {
+    pub internal: usize,
+    pub internal_high: usize,
+    pub offset: u32,
+    pub offset_high: u32,
+    pub event: Handle,
 }
 
 /// An OVERLAPPED with its own manual-reset event, where it stays.
-fn overlapped(offset: u32) -> Box<Ov> {
+pub fn overlapped(offset: u32) -> Box<Ov> {
     let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
     Box::new(Ov { internal: 0, internal_high: 0, offset, offset_high: 0, event })
 }
 
-fn last(ok: i32) -> u32 {
+pub fn last(ok: i32) -> u32 {
     if ok != 0 { 0 } else { unsafe { GetLastError() } }
 }
 
 /// The start of a read or write: "started" for done at once and for pending alike, else the error.
-fn started(ok: i32) -> String {
+pub fn started(ok: i32) -> String {
     match (ok, unsafe { GetLastError() }) {
         (0, 997 | 38) | (1, _) => "started".into(), // Windows may fail a read at the end of a file at once or later
         (_, e) => format!("error {e}"),
     }
 }
 
-fn read_start(file: Handle, buffer: &mut [u8], ov: &mut Ov) -> i32 {
+pub fn read_start(file: Handle, buffer: &mut [u8], ov: &mut Ov) -> i32 {
     unsafe { ReadFile(file, buffer.as_mut_ptr(), buffer.len() as u32, std::ptr::null_mut(), ov) }
 }
 
-fn write_start(file: Handle, data: &[u8], ov: &mut Ov) -> i32 {
+pub fn write_start(file: Handle, data: &[u8], ov: &mut Ov) -> i32 {
     unsafe { WriteFile(file, data.as_ptr(), data.len() as u32, std::ptr::null_mut(), ov) }
 }
 
 /// What GetOverlappedResult says without waiting: (answer, bytes, error).
-fn result(file: Handle, ov: &mut Ov, wait: bool) -> (i32, u32, u32) {
+pub fn result(file: Handle, ov: &mut Ov, wait: bool) -> (i32, u32, u32) {
     let mut n = 0;
     let ok = unsafe { GetOverlappedResult(file, ov, &mut n, wait as i32) };
     (ok, n, last(ok))
 }
 
-fn completed(ov: &Ov) -> bool {
+pub fn completed(ov: &Ov) -> bool {
     // HasOverlappedIoCompleted
     unsafe { std::ptr::read_volatile(&ov.internal) != PENDING }
 }
 
-fn pipe_name(short: &str) -> Vec<u16> {
+pub fn pipe_name(short: &str) -> Vec<u16> {
     wide(&format!("\\\\.\\pipe\\{short}"))
 }
 
 /// A server and a client, both for overlapped use; the client connects while the server's connect is pending.
-fn pair(short: &str) -> (Handle, Handle) {
+pub fn pair(short: &str) -> (Handle, Handle) {
     let server = unsafe {
         CreateNamedPipeW(pipe_name(short).as_ptr(), DUPLEX | OVERLAPPED, 0, 1, 4096, 4096, 0, std::ptr::null())
     };
