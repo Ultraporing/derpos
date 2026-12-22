@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml)
 [![release](https://github.com/Ultraporing/derpos/actions/workflows/release.yml/badge.svg)](https://github.com/Ultraporing/derpos/actions/workflows/release.yml)
-[![nightly](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml/badge.svg?branch=development)](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml)
+[![nightly](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml/badge.svg)](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Ultraporing/derpos/badge)](https://scorecard.dev/viewer/?uri=github.com/Ultraporing/derpos)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18186/badge)](https://www.bestpractices.dev/projects/18186)
 
