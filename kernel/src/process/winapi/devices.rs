@@ -67,7 +67,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         // hid
         "HidD_GetHidGuid" => {
             if p.accessible(a[0], 16, true) {
-                let _ = p.copy_in(a[0], &HID_GUID, true, false);
+                let _ = p.copy_out(a[0], &HID_GUID);
             }
             Done::Return(0)
         }

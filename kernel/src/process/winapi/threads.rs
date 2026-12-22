@@ -23,7 +23,7 @@ impl Process {
                 data[at + 8 + k * 8..at + 16 + k * 8].copy_from_slice(&a.to_le_bytes());
             }
         }
-        if self.copy_in(at, &data, true, false).is_err() {
+        if self.copy_out(at, &data).is_err() {
             return Done::Return(0);
         }
         Done::Enter(first.0 & !dllcalls::CHECKED, at, first.1)

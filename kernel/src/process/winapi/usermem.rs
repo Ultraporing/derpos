@@ -23,6 +23,15 @@ impl Process {
         Ok(self.read_dword(address)? as u64 | (self.read_dword(address + 4)? as u64) << 32)
     }
 
+    /// A write while the program runs: only into memory it has. `copy_in` maps what is missing, which is for the
+    /// loader: here it would take a page of a range that counts as free.
+    pub(super) fn copy_out(&mut self, address: u64, data: &[u8]) -> Result<(), &'static str> {
+        if !self.accessible(address, data.len() as u64, true) {
+            return Err("no such memory");
+        }
+        self.copy_in(address, data, true, false)
+    }
+
     pub(super) fn write_qword(&mut self, address: u64, value: u64) -> Result<(), &'static str> {
         self.copy_in(address, &value.to_le_bytes(), true, false)
     }

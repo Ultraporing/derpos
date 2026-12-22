@@ -194,7 +194,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 data[44 + i * 2..46 + i * 2].copy_from_slice(&c.to_le_bytes());
             }
             data[55] = 0x30;
-            let _ = p.copy_in(a[1], &data, true, false);
+            let _ = p.copy_out(a[1], &data);
             Done::Return(1)
         }
         "GetStockObject" => {

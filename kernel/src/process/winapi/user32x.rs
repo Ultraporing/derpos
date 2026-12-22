@@ -125,7 +125,7 @@ fn metric(index: u32) -> u64 {
 
 pub(super) fn rect_words(p: &mut Process, address: u64, words: &[i32]) -> bool {
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    p.accessible(address, bytes.len() as u64, true) && p.copy_in(address, &bytes, true, false).is_ok()
+    p.accessible(address, bytes.len() as u64, true) && p.copy_out(address, &bytes).is_ok()
 }
 
 impl Process {
@@ -158,7 +158,7 @@ impl Process {
         at(&mut mode, bits_at + 4, &(SCREEN.0 as u32).to_le_bytes());
         at(&mut mode, bits_at + 8, &(SCREEN.1 as u32).to_le_bytes());
         at(&mut mode, bits_at + 16, &60u32.to_le_bytes());
-        self.copy_in(address, &mode, true, false).is_ok()
+        self.copy_out(address, &mode).is_ok()
     }
 
     /// `EnumDisplaySettings(device, mode, devmode)`: the one mode is number 0 and the current one.
@@ -211,7 +211,7 @@ impl Process {
             } else {
                 let mut bytes = name.as_bytes().to_vec();
                 bytes.push(0);
-                let _ = self.copy_in(info + 40, &bytes, true, false);
+                let _ = self.copy_out(info + 40, &bytes);
             }
         }
         true
@@ -225,7 +225,7 @@ impl Process {
             self.set_error(ERROR_INVALID_PARAMETER);
             return false;
         }
-        let _ = self.copy_in(out + 4, &[0u8; 836], true, false);
+        let _ = self.copy_out(out + 4, &[0u8; 836]);
         self.put_wide(out + 4, 32, "\\\\.\\DISPLAY1");
         self.put_wide(out + 68, 128, "DerpOS display");
         self.store_dword(out + 324, 1 | 4); // attached to the desktop, the primary device
@@ -329,7 +329,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             let state: Vec<u8> = (0..256u32).map(|vk| if held(vk) { 0x80 } else { 0 }).collect();
-            let _ = p.copy_in(a[0], &state, true, false);
+            let _ = p.copy_out(a[0], &state);
             Done::Return(1)
         }
         "MapVirtualKeyW" | "MapVirtualKeyA" | "MapVirtualKeyExW" => {

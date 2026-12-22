@@ -3,6 +3,7 @@
 
 mod alertable;
 mod badptr;
+mod chainforged;
 mod completion;
 mod crt;
 mod cxx;
@@ -95,6 +96,7 @@ fn main() {
         Some("echochild") => alertable::echo_child(),
         Some("pipecalls") => pipecalls::run(),
         Some("portforged") => portforged::run(),
+        Some("chainforged") => chainforged::run(&args[2]),
         Some("handlelist") => handlelist::run(&args[2]),
         Some("handlechild") => handlelist::child(&args[2..]),
         Some("capture") => overlapped::capture(&args[2]),

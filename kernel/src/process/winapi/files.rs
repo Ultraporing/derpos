@@ -100,7 +100,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[1] as *const u16, units as usize) });
             let bytes = text.into_bytes();
             let buffer = p.heap_alloc(bytes.len() as u64);
-            if buffer == 0 || p.copy_in(buffer, &bytes, true, false).is_err() {
+            if buffer == 0 || p.copy_out(buffer, &bytes).is_err() {
                 return ok(false, p);
             }
             let written = p.write(fd(a[0]), buffer, bytes.len() as u64);

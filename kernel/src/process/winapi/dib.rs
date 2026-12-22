@@ -119,7 +119,7 @@ fn transfer(p: &mut Process, rsp: u64, a: [u64; 4], get: bool) -> u64 {
             for (pixel, out) in row.iter().zip(bytes.chunks_mut(size)) {
                 out[..3].copy_from_slice(&pixel.to_le_bytes()[..3]);
             }
-            let _ = p.copy_in(at, &bytes, true, false);
+            let _ = p.copy_out(at, &bytes);
         } else {
             // SAFETY: inside the buffer checked readable above
             unsafe { core::ptr::copy_nonoverlapping(at as *const u8, bytes.as_mut_ptr(), bytes.len()) };
@@ -204,7 +204,7 @@ fn object(p: &mut Process, [handle, size, out, _]: [u64; 4]) -> u64 {
     data[16..18].copy_from_slice(&1u16.to_le_bytes());
     data[18..20].copy_from_slice(&(shape.depth as u16).to_le_bytes());
     data[24..32].copy_from_slice(&shape.dib.to_le_bytes());
-    if p.copy_in(out, &data, true, false).is_ok() { 32 } else { 0 }
+    if p.copy_out(out, &data).is_ok() { 32 } else { 0 }
 }
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {

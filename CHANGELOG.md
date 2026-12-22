@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed (review): a Windows program inside a user profile can no longer write the registry hives or the Startup folder;
+  a forged list of DLL calls no longer halts the machine; maximised DOS graphics windows keep updating; a later `mmap`
+  can no longer take a decommitted page of another reservation; API results never map freed memory; the kernel write
+  protection is back on when a system call returns.
+
 - Added (#33, part): signals for 32-bit Linux programs (`rt_sigaction`, `sigaction`, both signal frames with their
   `sigreturn`, masks, `sigpending`, `sigaltstack`, `pause`); a returning frame only gets the registers and flags a program
   owns. For all Linux programs: `tkill` and `tgkill` reach the chosen thread, every thread has its own signal mask,

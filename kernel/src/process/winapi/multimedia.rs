@@ -34,7 +34,7 @@ impl Process {
         let n = (text.len() as u64).min(size - 1);
         let mut bytes = text.as_bytes()[..n as usize].to_vec();
         bytes.push(0);
-        if self.copy_in(buffer, &bytes, true, false).is_err() { MMSYSERR_INVALPARAM } else { 0 }
+        if self.copy_out(buffer, &bytes).is_err() { MMSYSERR_INVALPARAM } else { 0 }
     }
 }
 
@@ -57,7 +57,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 let mut caps = [0u8; 8];
                 caps[0..4].copy_from_slice(&1u32.to_le_bytes());
                 caps[4..8].copy_from_slice(&1_000_000u32.to_le_bytes());
-                let _ = p.copy_in(a[0], &caps, true, false);
+                let _ = p.copy_out(a[0], &caps);
                 0
             }
         }

@@ -105,6 +105,9 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe sehbroken",
         "echo alive",
         "run winstd.exe dllmain",
+        "run winstd.exe chainforged 0",
+        "run winstd.exe chainforged 1",
+        "echo alive",
     ]
 }
 
@@ -315,6 +318,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         println!("forged ports: {}", owin[89]);
     }
     r.check("Windows program: forged completion ports and routines do no harm", refused && owin[90].contains("alive"));
+    r.check(
+        "Windows program: a forged list of DLL calls ends the program only",
+        [99, 100].iter().all(|&s| owin[s].contains("chainforged: ") && !owin[s].contains("still here"))
+            && owin[101].contains("alive"),
+    );
     r.check(
         "Windows program: an exception nobody handles ends the program with its code",
         owin[52].contains("sehbad: raising")
