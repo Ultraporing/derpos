@@ -94,7 +94,8 @@ temporary file (`snapshot=on`).
 - User mode: `run` starts a static 64-bit ELF program (position independent, or linked at a fixed address
   between 0x200000 and the end of the range that `memmap` reports, normally 8 MiB) in its own
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
-  exit, mmap (anonymous),
+  exit, mmap (anonymous and private copies of files), munmap, mprotect and mremap, which give memory back and set
+  exactly the rights asked for, on every CPU,
   nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - 32-bit programs (Linux): static i386 ELF programs with a C library (musl) run in compatibility mode, on page tables

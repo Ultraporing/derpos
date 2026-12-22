@@ -99,6 +99,7 @@ pub const STICK: Group = Group {
         "poll, ppoll, select, pselect6 on pipes with size caps and bad pointers",
         "chdir, getcwd, openat with a directory, statx, pread beyond 1 MiB",
         "epoll, eventfd, timerfd, sendfile, nonblocking pipes, F_DUPFD",
+        "mprotect, munmap, mremap: rights restrict, memory goes back, late writes are harmless",
         "syscall benchmark runs",
         "Rust std program with musl",
         "program copies a file",

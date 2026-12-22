@@ -134,6 +134,21 @@ pub fn cpus() -> Vec<(u32, u64)> {
     (0..count()).map(|i| (HINTS[i].apic.load(Ordering::Relaxed), HINTS[i].switches.load(Ordering::Relaxed))).collect()
 }
 
+/// How many CPUs run threads.
+pub fn cpu_count() -> usize {
+    count()
+}
+
+/// The APIC id of a running CPU.
+pub fn apic_of(cpu: usize) -> u32 {
+    HINTS[cpu].apic.load(Ordering::Relaxed)
+}
+
+/// Like `current_cpu` without a lock, for interrupt handlers and code with interrupts off.
+pub fn this_cpu() -> usize {
+    rq::this_cpu(count())
+}
+
 /// Index of the CPU running the caller (it may move right afterwards).
 pub fn current_cpu() -> usize {
     rq::with_local(|_, cpu| cpu).unwrap_or(0)
