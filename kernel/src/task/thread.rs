@@ -131,6 +131,8 @@ pub(super) struct User {
     pub gs_base: u64,        // a Windows program's TEB
     pub tls: u64,            // a 32 bit program's segment (cpu/tls.rs), 0: none
     pub selectors: [u16; 2], // its FS and GS
+    /// A 16 bit program: its descriptor table, and DS and ES.
+    pub ldt: Option<(Arc<[u64]>, [u16; 2])>,
     pub process: usize,
     pub done: Arc<AtomicBool>,
     pub tid: u32,

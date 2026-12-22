@@ -12,7 +12,9 @@ mod thread;
 mod user;
 mod wait;
 
-pub use spawn::{Handle, exit_user, spawn, spawn_frame, spawn_thread, spawn_thread32, spawn_user, spawn_user32};
+pub use spawn::{
+    Handle, exit_user, spawn, spawn_frame, spawn_thread, spawn_thread32, spawn_user, spawn_user16, spawn_user32,
+};
 pub use stats::{Kind, ThreadInfo, cpu_ticks, steals, thread_list, threads};
 pub use switch::{charge, switch};
 pub use thread::new_stack;

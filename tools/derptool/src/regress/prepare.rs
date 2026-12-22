@@ -70,6 +70,20 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     fs::write(&partner, pair.1).unwrap_or_else(|e| fatal(&format!("zbrpeer.dll: {e}")));
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
+    let ne: Vec<String> = [
+        ("NE16.EXE", crate::ne16::program()),
+        ("NEGP.EXE", crate::ne16::over_limit()),
+        ("NEKS.EXE", crate::ne16::kernel_selector()),
+        ("NEBAD.EXE", crate::ne16::chain_loop()),
+        ("NEIMP.EXE", crate::ne16::unknown_import()),
+    ]
+    .into_iter()
+    .map(|(name, bytes)| {
+        let file = work.join(name);
+        fs::write(&file, bytes).unwrap_or_else(|e| fatal(&format!("{name}: {e}")));
+        format!("{name}={}", file.display())
+    })
+    .collect();
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
     fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));
     fs::write(&bad_interpreter, crate::badelf::interpreter())
@@ -104,6 +118,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("S.SH={}", work.join("s.sh").display()),
             format!("R.SH={}", work.join("r.sh").display()),
         ])
+        .args(&ne)
         .output()
         .unwrap_or_else(|e| fatal(&format!("cannot run mkdisk: {e}")));
     if !out.status.success() {

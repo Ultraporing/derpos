@@ -129,7 +129,19 @@ pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_bas
 
 /// The first thread of a 32 bit program: `root` is the kernel's view of its memory, `compat_root` its own.
 pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> (Handle, u32) {
-    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2]))
+    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2]), None)
+}
+
+/// The thread of a 16 bit Windows program: `ldt` holds its segments, `data` what DS and ES start with.
+pub fn spawn_user16(
+    frame: Frame,
+    root: u64,
+    compat_root: u64,
+    process: usize,
+    ldt: Arc<[u64]>,
+    data: [u16; 2],
+) -> (Handle, u32) {
+    start_user(frame, root, compat_root, process, 0, 0, 0, (0, [0; 2]), Some((ldt, data)))
 }
 
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
@@ -145,7 +157,7 @@ pub fn spawn_frame(
     clear_tid: u64,
     gs_base: u64,
 ) -> (Handle, u32) {
-    start_user(first, root, 0, process, fs_base, clear_tid, gs_base, (0, [0; 2]))
+    start_user(first, root, 0, process, fs_base, clear_tid, gs_base, (0, [0; 2]), None)
 }
 
 /// Another thread of a 32 bit program (fork, clone). `segments` is its thread storage descriptor and the FS and GS
@@ -158,7 +170,7 @@ pub fn spawn_thread32(
     clear_tid: u64,
     segments: (u64, [u16; 2]),
 ) -> (Handle, u32) {
-    start_user(frame, root, compat_root, process, 0, clear_tid, 0, segments)
+    start_user(frame, root, compat_root, process, 0, clear_tid, 0, segments, None)
 }
 
 fn start_user(
@@ -170,6 +182,7 @@ fn start_user(
     clear_tid: u64,
     gs_base: u64,
     segments: (u64, [u16; 2]),
+    ldt: Option<(Arc<[u64]>, [u16; 2])>,
 ) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
@@ -183,6 +196,7 @@ fn start_user(
         gs_base,
         tls: segments.0,
         selectors: segments.1,
+        ldt,
         process,
         done: done.clone(),
         tid,

@@ -256,8 +256,8 @@ pub fn g_dos(r: &mut R) {
         skip || (o[7].contains("Hello from DOS") && o[8].contains("Hello from DOS") && o[8].contains("exit code 7")),
     );
     r.check(
-        "DOS: run refuses a 16-bit Windows program (NE) and says so",
-        skip || (o[9].contains("16-bit Windows") && !o[9].contains("Hello")),
+        "DOS: run refuses a damaged 16-bit Windows program (NE) and says so",
+        skip || (o[9].contains("NE file") && !o[9].contains("Hello")),
     );
 }
 

@@ -40,6 +40,7 @@ mod thread_signals;
 mod threads;
 mod tty;
 mod wait;
+mod win16;
 mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
@@ -215,9 +216,10 @@ const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,            // the first GiB of its page tables is private (see mem::LOW_START)
-    compat_root: u64,     // a 32 bit program: its own view of its memory (elf32.rs), else 0
-    pages: BTreeSet<u64>, // everything allocated for it
+    low: bool,                   // the first GiB of its page tables is private (see mem::LOW_START)
+    compat_root: u64,            // a 32 or 16 bit program: its own view of its memory (elf32.rs), else 0
+    win16: Option<win16::Win16>, // a 16 bit Windows program: its segments
+    pages: BTreeSet<u64>,        // everything allocated for it
     space: space::Space,
     next_mapping: u64,
     brk: u64,
@@ -337,6 +339,7 @@ impl Process {
             root: 0,
             low: false,
             compat_root: 0,
+            win16: None,
             pages: BTreeSet::new(),
             space: space::Space::default(),
             next_mapping: MAPPINGS,
@@ -400,6 +403,9 @@ fn end(code: i32) {
 /// A CPU exception in user mode: a Windows program gets it as a structured exception (false: the thread goes on
 /// in its dispatcher); else it ends the program, not the system (true: the thread has ended).
 pub fn fault(frame: &mut Frame, address: u64) -> bool {
+    if win16::dos_call(frame) {
+        return true;
+    }
     if let Some(p) = current().filter(|p| p.windows) {
         cpu::sti();
         p.own.lock();

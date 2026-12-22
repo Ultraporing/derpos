@@ -23,6 +23,7 @@ mod linuxvm;
 mod lxbuild;
 mod mapgen;
 mod mbrwrap;
+mod ne16;
 mod ntpd;
 mod pescan;
 mod regress;
