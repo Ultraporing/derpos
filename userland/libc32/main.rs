@@ -9,6 +9,8 @@
 #![no_std]
 #![no_main]
 
+mod signals;
+
 use core::ffi::{c_char, c_int};
 
 #[link(name = "c", kind = "static")]
@@ -40,6 +42,14 @@ unsafe extern "C" {
     fn pthread_join(thread: usize, result: *mut *mut u8) -> c_int;
     fn pthread_mutex_lock(mutex: *mut u32) -> c_int;
     fn pthread_mutex_unlock(mutex: *mut u32) -> c_int;
+    fn pthread_self() -> usize;
+    fn pthread_kill(thread: usize, signal: c_int) -> c_int;
+    fn getpid() -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+    fn raise(signal: c_int) -> c_int;
+    fn pause() -> c_int;
+    fn sigaction(signal: c_int, action: *const signals::Action, old: *mut signals::Action) -> c_int;
+    fn sigaltstack(stack: *const usize, old: *mut usize) -> c_int;
 }
 
 /// True if the last call failed with `errno` set to `code` (musl's `syscall` gives -1 and errno, not -errno).
@@ -230,6 +240,8 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
                 return 9;
             } else if strcmp(mode, c"proc".as_ptr()) == 0 {
                 processes();
+            } else if strcmp(mode, c"signals".as_ptr()) == 0 {
+                signals::run();
             } else if strcmp(mode, c"threads".as_ptr()) == 0 {
                 threads();
             }

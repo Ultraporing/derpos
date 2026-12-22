@@ -377,7 +377,7 @@ impl Process {
         // the callback returns to the stub, which asks again; the thread's stack top is in its environment block
         let top = self.peek64(task::gs_base() + 8);
         let at = top.wrapping_sub(0x28);
-        if top % 16 != 0 || self.write_qword(at, self.winx.pool.stub).is_err() {
+        if top % 16 != 0 || self.copy_out(at, &self.winx.pool.stub.to_le_bytes()).is_err() {
             self.winx.pool.workers[index].running = None;
             self.winx.pool.finished(job.slot);
             return self.pool_retire(tid);

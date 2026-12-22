@@ -51,10 +51,14 @@ pub(super) fn run_with(
         tty::set_foreground(target, output_terminal, &shared);
     }
     shared.events.start(keys, process.windows);
-    let handle = match process.compat_root {
+    // locked until the first thread is known as a target, so that its `tkill` cannot come too early
+    own.lock();
+    let (handle, tid) = match process.compat_root {
         0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
         own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
     };
+    own.targets.add(tid, handle.clone());
+    own.unlock();
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
     let over = || {

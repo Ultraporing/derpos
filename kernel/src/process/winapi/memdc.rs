@@ -20,23 +20,33 @@ const MISSING: u32 = u32::MAX;
 
 /// A bitmap of the program. While it is selected into a context its pixels live in that context's surface.
 pub(super) struct Bitmap {
-    width: i32,
-    height: i32,
-    pixels: Vec<u32>,
-    dib: u64, // the program's own memory of a DIB section (0: the pixels are the kernel's)
-    top_down: bool,
-    selected: bool,
-    doomed: bool, // deleted while selected: it goes when it is taken out (as on Windows)
+    pub(super) width: i32,
+    pub(super) height: i32,
+    pub(super) pixels: Vec<u32>,
+    pub(super) dib: u64, // the program's own memory of a DIB section (0: the pixels are the kernel's)
+    pub(super) top_down: bool,
+    pub(super) depth: u8,     // 32, or 1 for a monochrome bitmap (stored as black and white)
+    pub(super) selected: u32, // the memory context it is selected into, 0 for none
+    doomed: bool,             // deleted while selected: it goes when it is taken out (as on Windows)
 }
 
 impl Bitmap {
-    /// The memory of a DIB section (address, bytes) to keep for reuse: munmap gives nothing back here.
+    /// The memory of a DIB section (address, bytes).
     fn dib_block(&self) -> Option<(u64, u64)> {
         (self.dib != 0).then_some((self.dib, self.width as u64 * self.height as u64 * 4))
     }
 }
 
-fn index(handle: u64) -> Option<usize> {
+/// The memory of a deleted DIB section goes back.
+fn drop_dib(p: &mut Process, block: Option<(u64, u64)>) {
+    if let Some((bits, bytes)) = block {
+        if p.unmap(bits, bytes.div_ceil(PAGE)) {
+            p.winx.dib_bytes -= bytes;
+        }
+    }
+}
+
+pub(super) fn index(handle: u64) -> Option<usize> {
     usize::try_from(handle.checked_sub(BITMAP_BASE)?).ok()
 }
 
@@ -71,7 +81,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "DeleteObject" if index(a[0]).is_some_and(|i| i < KEPT_BITMAPS) => {
             let refund = match index(a[0]).and_then(|i| p.winx.bitmaps.get_mut(i)) {
-                Some(Some(b)) if b.selected => {
+                Some(Some(b)) if b.selected != 0 => {
                     // Windows says yes and deletes the bitmap when it is taken out of the context
                     b.doomed = true;
                     return Done::Return(1);
@@ -80,7 +90,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 _ => return none,
             };
             p.winx.bitmap_pixels -= refund.0;
-            p.winx.dib_free.extend(refund.1);
+            drop_dib(p, refund.1);
             Done::Return(1)
         }
         // BitBlt(dest, x, y, w, h, source, source x, source y, operation)
@@ -101,7 +111,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetPixel" => {
             let Some(id) = context_of(p, a[0]) else { return Done::Return(0xFFFF_FFFF) };
             let (x, y) = (a[1] as i32, a[2] as i32);
-            let color = native::with(id, |w| {
+            let color = draw(p, id, (x, y, x.saturating_add(1), y.saturating_add(1)), |w| {
                 (x >= 0 && y >= 0 && x < w.width && y < w.height).then(|| w.pixels[(y * w.width + x) as usize])
             });
             Done::Return(
@@ -111,12 +121,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // Ellipse(context, left, top, right, bottom)
         "Ellipse" => {
             let Some(id) = context_of(p, a[0]) else { return none };
-            // a DIB section selected: the context has no surface to draw on
-            if native::with(id, |w| w.width == 0) != Some(false) {
-                return none;
-            }
+            let (left, top, right) = (a[1] as i32, a[2] as i32, a[3] as i32);
             let bottom = p.stack_argument(rsp, 0) as i32;
-            native::with(id, |w| w.ellipse(a[1] as i32, a[2] as i32, a[3] as i32, bottom));
+            draw(p, id, (left, top, right, bottom), |w| w.ellipse(left, top, right, bottom));
             Done::Return(1)
         }
         _ => Done::Next,
@@ -124,7 +131,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
 }
 
 /// A bitmap of the program's own, black; 0 when the size is not allowed or the program has too much.
-fn new_bitmap(p: &mut Process, width: i32, height: i32) -> u64 {
+pub(super) fn new_bitmap(p: &mut Process, width: i32, height: i32) -> u64 {
     if !(1..=LIMIT).contains(&width) || !(1..=LIMIT).contains(&height) {
         return 0;
     }
@@ -138,7 +145,7 @@ fn new_bitmap(p: &mut Process, width: i32, height: i32) -> u64 {
     }
     pixels.resize(size, 0);
     p.winx.bitmap_pixels += size;
-    add(p, Bitmap { width, height, pixels, dib: 0, top_down: true, selected: false, doomed: false })
+    add(p, Bitmap { width, height, pixels, dib: 0, top_down: true, depth: 32, selected: 0, doomed: false })
 }
 
 fn add(p: &mut Process, bitmap: Bitmap) -> u64 {
@@ -171,37 +178,21 @@ fn dib_section(p: &mut Process, a: [u64; 4]) -> Done {
         return none;
     }
     let bytes = width as u64 * height as u64 * 4;
-    // pages are not given back before the program ends: a deleted section of the same size is used again (zeroed),
-    // and the total of what was mapped is limited
-    let bits = match p.winx.dib_free.iter().position(|&(_, size)| size == bytes) {
-        Some(at) => {
-            let (bits, _) = p.winx.dib_free.swap_remove(at);
-            if !p.accessible(bits, bytes, true) {
-                return none;
-            }
-            // SAFETY: the program's own mapping of `bytes` bytes, checked writable just now
-            unsafe { core::ptr::write_bytes(bits as *mut u8, 0, bytes as usize) };
-            bits as i64
-        }
-        None => {
-            if p.winx.dib_bytes + bytes > DIB_BYTES {
-                return none;
-            }
-            let bits = p.mmap(0, bytes, 3, 0x22, u64::MAX, 0);
-            if bits < 0 {
-                return none;
-            }
-            p.winx.dib_bytes += bytes;
-            bits
-        }
-    };
+    if p.winx.dib_bytes + bytes > DIB_BYTES {
+        return none;
+    }
+    let bits = p.mmap(0, bytes, 3, 0x22, u64::MAX, 0);
+    if bits < 0 {
+        return none;
+    }
+    p.winx.dib_bytes += bytes;
     let bitmap =
-        Bitmap { width, height, pixels: Vec::new(), dib: bits as u64, top_down, selected: false, doomed: false };
+        Bitmap { width, height, pixels: Vec::new(), dib: bits as u64, top_down, selected: 0, depth: 32, doomed: false };
     let handle = add(p, bitmap);
     if handle != 0 {
         p.store_qword(a[3], bits as u64);
     } else {
-        p.winx.dib_free.push((bits as u64, bytes)); // no slot: the memory is kept for the next one
+        drop_dib(p, Some((bits as u64, bytes)));
     }
     Done::Return(handle)
 }
@@ -211,9 +202,18 @@ fn select(p: &mut Process, id: u32, handle: u64) -> u64 {
     let new = (handle != STOCK_BITMAP).then(|| index(handle)).flatten();
     if let Some(slot) = new {
         match p.winx.bitmaps.get(slot) {
-            Some(Some(b)) if !b.selected => {}
+            Some(Some(b)) if b.selected == 0 => {}
             _ => return 0, // nothing there, or in another context already
         }
+    }
+    // drawing into a DIB section goes through a surface of its size (see `draw`)
+    let mut shadow = Vec::new();
+    if let Some(Some(b)) = new.and_then(|i| p.winx.bitmaps.get(i))
+        && b.dib != 0
+    {
+        let size = b.width as usize * b.height as usize;
+        let Some(pixels) = native::replacement(p.id as u32, 0, size, 0) else { return 0 };
+        shadow = pixels;
     }
     let bitmaps = &mut p.winx.bitmaps;
     let mut freed = (0, None);
@@ -222,7 +222,7 @@ fn select(p: &mut Process, id: u32, handle: u64) -> u64 {
         let pixels = core::mem::take(&mut w.pixels);
         if let Some(slot) = index(old).and_then(|i| bitmaps.get_mut(i)) {
             if let Some(b) = slot {
-                b.selected = false;
+                b.selected = 0;
                 if b.dib == 0 {
                     b.pixels = pixels;
                 }
@@ -233,21 +233,21 @@ fn select(p: &mut Process, id: u32, handle: u64) -> u64 {
         }
         match new.and_then(|i| bitmaps.get_mut(i)).and_then(Option::as_mut) {
             Some(b) => {
-                b.selected = true;
-                // a DIB section is the program's memory: drawing functions have no surface there, blits read it
-                (w.width, w.height) = if b.dib == 0 { (b.width, b.height) } else { (0, 0) };
-                w.pixels = core::mem::take(&mut b.pixels);
+                b.selected = id;
+                (w.width, w.height) = (b.width, b.height);
+                w.dib = (b.dib != 0).then_some((b.dib, b.top_down));
+                w.pixels = if b.dib == 0 { core::mem::take(&mut b.pixels) } else { core::mem::take(&mut shadow) };
                 w.bitmap = handle;
             }
             None => {
-                (w.width, w.height, w.bitmap) = (1, 1, 0);
+                (w.width, w.height, w.bitmap, w.dib) = (1, 1, 0, None);
                 w.pixels = alloc::vec![0xFF_FFFF];
             }
         }
         old
     });
     p.winx.bitmap_pixels -= freed.0;
-    p.winx.dib_free.extend(freed.1);
+    drop_dib(p, freed.1);
     match old {
         Some(0) => STOCK_BITMAP,
         Some(old) => old,
@@ -286,9 +286,6 @@ fn blit(p: &mut Process, dest: [u64; 5], from: Option<(u64, i32, i32, i32, i32)>
         return none;
     }
     let Some((width, height)) = native::with(id, |d| (d.width, d.height)) else { return none };
-    if width == 0 || height == 0 {
-        return none; // a DIB section is selected: no surface to draw on
-    }
     // the rectangle of the destination that is inside the surface
     let (x0, y0) = ((x as i64).max(0), (y as i64).max(0));
     let (x1, y1) = ((x as i64 + w as i64).min(width as i64), (y as i64 + h as i64).min(height as i64));
@@ -343,7 +340,8 @@ fn blit(p: &mut Process, dest: [u64; 5], from: Option<(u64, i32, i32, i32, i32)>
             }
         }
     }
-    let done = native::with(id, |d| {
+    let area = (x0 as i32, y0 as i32, x1 as i32, y1 as i32);
+    let done = draw(p, id, area, |d| {
         let brush = d.context.brush.unwrap_or(0);
         let mut next = taken.iter();
         for py in y0..y1 {
@@ -376,4 +374,59 @@ fn source(p: &mut Process, handle: u64) -> Option<Source> {
         }
         _ => Some(Source::Surface(id)),
     }
+}
+
+/// Runs a drawing function on the context; `area` (left, top, right, bottom) is what it may read or change. For a
+/// DIB section that part is fetched from the program's memory before and written back after, without the lock of
+/// the window table held while the program's memory is touched.
+pub(super) fn draw<R>(
+    p: &mut Process,
+    id: u32,
+    area: (i32, i32, i32, i32),
+    act: impl FnOnce(&mut native::Native) -> R,
+) -> Option<R> {
+    let (dib, width, height) = native::peek(id, |w| (w.dib, w.width, w.height))?;
+    let Some((bits, top_down)) = dib else { return native::with(id, act) };
+    let (left, top) = (area.0.clamp(0, width), area.1.clamp(0, height));
+    let (right, bottom) = (area.2.clamp(left, width), area.3.clamp(top, height));
+    if !p.accessible(bits, width as u64 * height as u64 * 4, true) {
+        return None;
+    }
+    let (columns, rows) = ((right - left) as usize, (bottom - top) as usize);
+    if columns == 0 || rows == 0 {
+        return native::with(id, act);
+    }
+    let mut part: Vec<u32> = Vec::new();
+    part.try_reserve_exact(columns * rows).ok()?;
+    part.resize(columns * rows, 0);
+    // where a row of the area lies in the program's memory
+    let row_at = |y: i32| {
+        let row = if top_down { y } else { height - 1 - y };
+        bits + (row as u64 * width as u64 + left as u64) * 4
+    };
+    for (n, row) in part.chunks_mut(columns).enumerate() {
+        let from = row_at(top + n as i32) as *const u8;
+        // SAFETY: inside the program's mapping of the whole bitmap, checked above; bytes need no alignment
+        unsafe { core::ptr::copy_nonoverlapping(from, row.as_mut_ptr() as *mut u8, columns * 4) };
+    }
+    let start = |n: usize| (top as usize + n) * width as usize + left as usize;
+    let answer = native::with(id, |w| {
+        if (w.dib, w.width, w.height) != (dib, width, height) {
+            return None; // another thread selected something else meanwhile
+        }
+        for (n, row) in part.chunks(columns).enumerate() {
+            w.pixels[start(n)..start(n) + columns].copy_from_slice(row);
+        }
+        let answer = act(w);
+        for (n, row) in part.chunks_mut(columns).enumerate() {
+            row.copy_from_slice(&w.pixels[start(n)..start(n) + columns]);
+        }
+        Some(answer)
+    })??;
+    for (n, row) in part.chunks(columns).enumerate() {
+        let to = row_at(top + n as i32) as *mut u8;
+        // SAFETY: as for reading
+        unsafe { core::ptr::copy_nonoverlapping(row.as_ptr() as *const u8, to, columns * 4) };
+    }
+    Some(answer)
 }

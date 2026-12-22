@@ -23,10 +23,10 @@ impl Process {
                 data[at + 8 + k * 8..at + 16 + k * 8].copy_from_slice(&a.to_le_bytes());
             }
         }
-        if self.copy_in(at, &data, true, false).is_err() {
+        if self.copy_out(at, &data).is_err() {
             return Done::Return(0);
         }
-        Done::Enter(first.0, at, first.1)
+        Done::Enter(first.0 & !dllcalls::CHECKED, at, first.1)
     }
 
     /// A spin free lock on a word: 0 free, 1 taken, 2 taken and somebody waits (the futex mutex of Drepper).
@@ -102,6 +102,14 @@ impl Process {
         if ok.is_err() {
             return fail(self, 8);
         }
+        // with DLLs or TLS callbacks to tell, the thread starts in a stub that does so and goes on to its function
+        let function = match self.winx.started.is_empty() {
+            true => function,
+            false => match self.thread_start_stub() {
+                Ok(stub) if self.write_qword(block + dllcalls::THREAD_FUNCTION, function).is_ok() => stub,
+                _ => return fail(self, 8),
+            },
+        };
         let entry = match suspended {
             true => match self.stub_for("$thread_gate") {
                 Ok(a) => a,
@@ -245,7 +253,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 Done::Return(unsafe { (slot as *const u64).read_unaligned() })
             }
         }
-        "ExitThread" => Done::ThreadExit(a[0] as i32),
+        "ExitThread" => p.end_thread(rsp, a[0], Vec::new()),
         // CreateThread(attributes, stack size, function, parameter, flags, &id)
         "CreateThread" => {
             let (flags, id_address) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1));

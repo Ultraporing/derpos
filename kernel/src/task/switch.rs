@@ -13,6 +13,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
     if cpus == 0 {
         return frame;
     }
+    crate::cpu::tlb::restore_write_protect();
     let cpu = this_cpu(cpus);
     let mut rq = RQ[cpu].0.lock();
     let now = cpu::ticks();

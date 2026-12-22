@@ -3,9 +3,11 @@
 
 mod alertable;
 mod badptr;
+mod chainforged;
 mod completion;
 mod crt;
 mod cxx;
+mod dllmain;
 mod dlls;
 mod epilog;
 mod files;
@@ -28,11 +30,14 @@ mod seh;
 mod sehfault;
 mod sehmore;
 mod shlwapi;
+mod sizes;
 mod suspended;
 mod sync;
 mod sysext;
 mod sysui;
 mod tls;
+mod winpos;
+mod writes;
 mod wsock;
 
 fn main() {
@@ -80,6 +85,9 @@ fn main() {
         Some("poolforged") => pool::forged(),
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
+        Some("writes") => writes::run(),
+        Some("dllmain") => dllmain::run(),
+        Some("dllrefused") => println!("dllrefused: the program ran"),
         Some("procs") => procs::run(&args[2]),
         Some("pipes") => pipes::run(&args[2]),
         Some("overlapped") => overlapped::run(),
@@ -88,6 +96,7 @@ fn main() {
         Some("echochild") => alertable::echo_child(),
         Some("pipecalls") => pipecalls::run(),
         Some("portforged") => portforged::run(),
+        Some("chainforged") => chainforged::run(&args[2]),
         Some("handlelist") => handlelist::run(&args[2]),
         Some("handlechild") => handlelist::child(&args[2..]),
         Some("capture") => overlapped::capture(&args[2]),
@@ -137,6 +146,9 @@ fn main() {
         Some("gui") => gui::run(),
         // off-screen drawing: memory device contexts, bitmaps and BitBlt
         Some("gdi") => gdi::run(),
+        // positions, sizes, DIB sections and bitmaps with no window shown, then one the user resizes
+        Some("winpos") => winpos::run(),
+        Some("sizes") => sizes::run(),
         // reads values below HKEY_CURRENT_USER with the registry functions of advapi32
         Some("reg") => {
             use std::ffi::c_void;

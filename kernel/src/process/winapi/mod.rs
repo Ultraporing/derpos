@@ -39,15 +39,22 @@ pub(super) struct State {
     classes: Vec<(String, u64, Option<u32>)>, // window classes: lower case name, window procedure, background
     bitmaps: Vec<Option<memdc::Bitmap>>,      // GDI bitmaps (memdc.rs)
     bitmap_pixels: usize,
-    dib_bytes: u64,                  // DIB section memory mapped so far (never given back)
-    dib_free: Vec<(u64, u64)>,       // deleted DIB sections: address and size, reused by the next of that size
+    dib_bytes: u64,                  // DIB section memory that is mapped
     objects: Vec<(u8, Option<u32>)>, // GDI brushes (1) and pens (2) with their color; None is the null object
     quit: AtomicU64,                 // PostQuitMessage: 0 not asked, else the code plus 1
     hives: Vec<(String, Vec<u8>)>,   // registry hive files read so far
     hives_missing: Vec<String>,
     keys: Vec<(usize, u32)>,          // open registry keys: hive and key cell
-    init: Vec<(u64, u64)>,            // TLS callbacks and DllMain with their module, to call for the DLLs just loaded
+    init: Vec<dllcalls::Notify>,      // TLS callbacks and DllMain of the modules just loaded, not called yet
+    started: Vec<dllcalls::Notify>,   // those that were attached, in that order (dllcalls.rs)
+    quiet: Vec<u64>,                  // modules that want no thread notifications
+    loading: Vec<u64>,                // the DLLs being mapped: what they import, they need
+    starting: bool,                   // the DLLs that came with the program are being attached
+    late_errors: Vec<(u32, u32)>,     // thread and the last error to set when its attach calls are done
+    ending: Vec<u32>,                 // threads whose thread detach calls run
+    exiting: bool,                    // the process detach calls run
     program: String,                  // the program's file, as the shell named it
+    write_warned: bool,               // a refused write was reported (writeguard.rs)
     search: dllsearch::Search,        // where DLLs are looked for (dllsearch.rs)
     folder: String,                   // where the program lies, with its separator ("" for the current folder)
     absent: Vec<String>,              // modules that are not files (system DLLs), so that they are asked for once
@@ -86,6 +93,9 @@ pub(super) struct Dll {
     names: usize,                     // bytes of their names
     directory: core::ops::Range<u64>, // the export directory: an export in it is a forwarder
     look: dllsearch::Look,            // how it was looked for: its forwarders load from the same places
+    refs: u32,                        // LoadLibrary calls not yet matched by FreeLibrary
+    pinned: bool,                     // loaded with the program, or DerpOS's own: it never goes
+    needs: Vec<u64>,                  // the DLLs it imports from
 }
 
 mod apc;
@@ -96,7 +106,9 @@ mod completion;
 mod coninput;
 mod crtsup;
 mod devices;
+mod dib;
 mod dll;
+mod dllcalls;
 mod dllsearch;
 mod environ;
 mod faults;
@@ -141,7 +153,9 @@ mod user32x;
 mod usermem;
 mod wildcard;
 mod window;
+mod winpos;
 mod winsock;
+mod writeguard;
 
 use apinames::*;
 use modulenames::*;
@@ -276,7 +290,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 38] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 41] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -300,12 +314,15 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 38] = [
     fileops::call,
     find::call,
     coninput::call,
+    winpos::call,
     window::call,
+    dib::call,
     memdc::call,
     gdi::call,
     threads::call,
     registry::call,
     dll::call,
+    dllcalls::call,
     dllsearch::call,
     system::call,
     crtsup::call,
@@ -343,4 +360,5 @@ pub(super) fn selftest() -> bool {
         && winsock::selftest()
         && dllsearch::selftest()
         && faults::selftest()
+        && dllcalls::selftest()
 }

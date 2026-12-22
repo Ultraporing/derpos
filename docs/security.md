@@ -102,7 +102,8 @@ Out of scope for now: physical attacks, side channels between processes on one C
 
 - **Programs run in ring 3** with their own page tables; a system call argument that points outside the program's
   window is refused (`accessible`, checked arithmetic on address and length), also across page boundaries.
-- **No-execute pages**: every mapping has its own write and execute permission (`map(write, execute)`); data pages are not executable. Whether a program may ask for both at once (`mmap` with RWX) is not restricted yet.
+- **No-execute pages**: every mapping has its own write and execute permission; data pages are not executable. `mprotect` and `VirtualProtect` set exactly the rights asked for (they take rights away too), so a page is writable and executable only if a program asks for both at once (`mmap` with RWX), which is not restricted yet.
+- **Released memory** (`munmap`, `mremap`, `VirtualFree`, deleted DIB sections): every CPU drops its translations (shootdown) before a frame is used again. A released or forbidden page stays mapped for supervisor mode only, so a kernel pointer that another thread checked earlier never faults and never reaches freed memory; a late kernel write to a page that became read only is let through (CR0.WP is off until the CPU switches threads).
 - **Kernel write protect (CR0.WP) and SMEP** are switched on where the CPU has them (`security` shell
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
 - **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start

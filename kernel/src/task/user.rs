@@ -63,6 +63,25 @@ pub fn set_gs_base(value: u64) {
     cpu::set_gs_base(value);
 }
 
+/// The signals the running user thread has blocked (0 for a kernel thread).
+pub fn blocked_signals() -> u64 {
+    with_user(|u| u.blocked).unwrap_or(0)
+}
+
+pub fn set_blocked_signals(mask: u64) {
+    with_user(|u| u.blocked = mask);
+}
+
+/// Loads FS and GS of the running 32 bit thread; a selector that is not one of its own becomes null.
+pub fn set_selectors(selectors: [u16; 2]) {
+    with_local(|rq, cpu| {
+        // SAFETY: the running thread of this CPU, whose queue is locked
+        if let Some(user) = unsafe { (*rq.current).user.as_deref_mut() } {
+            cpu::load_segments(cpu, user.tls, selectors);
+        }
+    });
+}
+
 /// The thread storage descriptor and the FS and GS selectors of the running 32 bit thread.
 pub fn segments32() -> (u64, [u16; 2]) {
     (with_user(|u| u.tls).unwrap_or(0), cpu::segments())

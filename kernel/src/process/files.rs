@@ -5,6 +5,12 @@ use super::*;
 impl Process {
     /// Hands a request to the thread in `run` and waits for the answer.
     pub(super) fn ask(&mut self, request: Request) -> Response {
+        // a Windows program is held to its folders (files/winscope.rs)
+        let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.windows);
+        let request = match &changed {
+            Some(_) => Request::Guarded(self.own_program(), Box::new(request)),
+            None => request,
+        };
         while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
             task::wait(key(&self.shared.asking), 1);
         }
@@ -18,6 +24,9 @@ impl Process {
         };
         self.shared.asking.store(false, Ordering::Release);
         task::wake(key(&self.shared.asking));
+        if let (Some(path), Err(error)) = (changed, &response) {
+            self.write_refused(&path, error);
+        }
         response
     }
 
@@ -84,6 +93,13 @@ impl Process {
             1 | 2 => true,
             _ => return EINVAL,
         };
+        // a write that would only fail when the file is stored is refused now
+        if writing && self.windows {
+            match self.ask(Request::MayWrite(path.clone())) {
+                Ok(_) => {}
+                Err(error) => return Self::errno(error),
+            }
+        }
         // a file bigger than FILE_LIMIT that is not cut to zero stays on the volume
         if flags & 0x200 == 0 && procfs::file(&path).is_none() {
             if let Ok(size) =
@@ -307,6 +323,7 @@ impl Process {
             "file exists" | "already exists" => EEXIST,
             "cannot move between volumes" => -18, // EXDEV: `mv` programs copy then
             "read-only filesystem" => -30,
+            crate::files::winscope::REFUSED_SCOPE => -13, // EACCES
             e if e.contains("not empty") => -39,
             _ => EIO,
         }

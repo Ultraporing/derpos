@@ -90,6 +90,7 @@ fn start_thread(t: *mut Thread, fill: impl FnOnce(&mut Thread)) {
     }
 }
 
+#[derive(Clone)]
 pub struct Handle(pub(super) Arc<AtomicBool>);
 
 impl Handle {
@@ -122,13 +123,13 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
 }
 
 /// A thread that starts in user mode with the page tables `root`.
-pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> Handle {
-    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base).0
+pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> (Handle, u32) {
+    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base)
 }
 
 /// The first thread of a 32 bit program: `root` is the kernel's view of its memory, `compat_root` its own.
-pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> Handle {
-    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2])).0
+pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> (Handle, u32) {
+    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2]))
 }
 
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
@@ -186,6 +187,7 @@ fn start_user(
         done: done.clone(),
         tid,
         clear_tid,
+        blocked: super::blocked_signals(), // a new thread (clone, fork) has the mask of the one that makes it
     });
     let t = slot();
     start_thread(t, |th| {

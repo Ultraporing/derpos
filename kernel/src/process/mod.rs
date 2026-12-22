@@ -32,10 +32,14 @@ mod poll;
 mod run;
 mod sendfile;
 mod signals;
+mod signals32;
+mod space;
 mod stats;
 mod syscalls;
+mod thread_signals;
 mod threads;
 mod tty;
+mod wait;
 mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
@@ -51,6 +55,7 @@ pub use jobs::{
 };
 pub use run::run;
 use signals::killed_for;
+pub use space::write_to_restricted;
 pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
@@ -61,6 +66,7 @@ use crate::sync::Lock;
 use crate::{console, cpu, mem, println, procfs, task, text};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -113,8 +119,29 @@ pub enum Request {
     Same(String, String),
     /// Copies a file to a name that is not taken.
     Copy(String, String),
+    /// May the program change the file at this path? Asked when it opens one for writing (`files/winscope.rs`).
+    MayWrite(String),
+    /// A request of a Windows program that changes something, with the program's file: refused outside its folders.
+    Guarded(String, Box<Request>),
     /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
     Installation,
+}
+
+impl Request {
+    /// The paths this request would change (none for one that only reads).
+    pub fn changes(&self) -> Vec<&str> {
+        match self {
+            Request::Store(path, _)
+            | Request::Remove(path)
+            | Request::Mkdir(path)
+            | Request::WriteAt(path, ..)
+            | Request::SetLen(path, _)
+            | Request::MayWrite(path)
+            | Request::Copy(_, path) => alloc::vec![path.as_str()],
+            Request::Rename(from, to) => alloc::vec![from.as_str(), to.as_str()],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
@@ -180,13 +207,19 @@ const WRITABLE: u64 = 2;
 const USER: u64 = 4;
 const NO_EXECUTE: u64 = 1 << 63;
 const HUGE: u64 = 0x80;
+// bits of a page table entry that the CPU leaves to software
+const ALIAS: u64 = 1 << 9; // the frame belongs to another mapping
+const NONE: u64 = 1 << 10; // no rights: present for the kernel only
+const RETIRED: u64 = 1 << 11; // released: shows the sink page
+const EXACT: u64 = 1 << 52; // the rights were set on purpose and are not widened
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,        // the first GiB of its page tables is private (see mem::LOW_START)
-    compat_root: u64, // a 32 bit program: its own view of its memory (elf32.rs), else 0
-    pages: Vec<u64>,  // everything allocated for it
+    low: bool,            // the first GiB of its page tables is private (see mem::LOW_START)
+    compat_root: u64,     // a 32 bit program: its own view of its memory (elf32.rs), else 0
+    pages: BTreeSet<u64>, // everything allocated for it
+    space: space::Space,
     next_mapping: u64,
     brk: u64,
     brk_limit: u64,         // where the heap has to end
@@ -232,16 +265,17 @@ struct Shared {
 #[derive(Default)]
 struct Own {
     exit_code: AtomicI32,
-    busy: AtomicBool,     // the process is inside a system call: one thread at a time
-    exiting: AtomicBool,  // the whole process is ending
-    ended: AtomicBool,    // the last thread is gone and the exit code is in place
-    live: AtomicU32,      // threads that have not ended
+    busy: AtomicBool,                 // the process is inside a system call: one thread at a time
+    exiting: AtomicBool,              // the whole process is ending
+    ended: AtomicBool,                // the last thread is gone and the exit code is in place
+    live: AtomicU32,                  // threads that have not ended
     suspended: AtomicU32, // a Windows child started with CREATE_SUSPENDED: how often it must be resumed (processes.rs)
     pending: AtomicU64,   // signals sent, not yet delivered (bit n-1 is signal n)
-    blocked: AtomicU64,
+    targets: thread_signals::Targets, // every thread, and the signals sent to one of them
+    execing: AtomicU32,   // the thread in `execve`, whose others have to end; 0: none
     threads: Lock<Vec<task::Handle>>, // all but the first
-    pages: AtomicUsize,               // pages of memory it holds (its `pages`), for the task manager
-    address: AtomicUsize,             // where its `Process` lies: the `process` of its threads in `task::threads`
+    pages: AtomicUsize,   // pages of memory it holds (its `pages`), for the task manager
+    address: AtomicUsize, // where its `Process` lies: the `process` of its threads in `task::threads`
 }
 
 /// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
@@ -308,7 +342,8 @@ impl Process {
             root: 0,
             low: false,
             compat_root: 0,
-            pages: Vec::new(),
+            pages: BTreeSet::new(),
+            space: space::Space::default(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
             brk_limit: BRK_BASE + BRK_LIMIT,

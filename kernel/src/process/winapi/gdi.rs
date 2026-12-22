@@ -1,7 +1,19 @@
 //! Drawing: device contexts, brushes and text.
 
+use super::memdc;
 use super::*;
 use crate::gui::native::near;
+
+/// The rectangle (right and bottom excluded) around two points, both included.
+fn span(a: (i32, i32), b: (i32, i32)) -> (i32, i32, i32, i32) {
+    (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0).saturating_add(1), a.1.max(b.1).saturating_add(1))
+}
+
+/// What a line of text in the 8x16 font covers.
+fn text_area(x: i32, y: i32, text: &str) -> (i32, i32, i32, i32) {
+    let (x, y) = (near(x), near(y));
+    (x, y, x + crate::gui::native::columns(text.chars()) * 8, y + 16)
+}
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
@@ -9,27 +21,30 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // BeginPaint(window, &PAINTSTRUCT): erases with the class background; the structure holds the context and the area
         "BeginPaint" => {
             let Some(id) = window_of(p, a[0]) else { return none };
-            let Some((width, height)) = crate::gui::native::with(id, |w| {
+            let Some((width, height, erase, wndproc, filled)) = crate::gui::native::with(id, |w| {
                 w.paint = false;
-                if let Some(color) = w.background {
-                    let (width, height) = (w.width, w.height);
-                    w.fill(0, 0, width, height, color);
-                }
-                (w.width, w.height)
+                (w.width, w.height, core::mem::take(&mut w.erase), w.wndproc, w.background.is_some())
             }) else {
                 return none;
             };
+            let dc = DC_BASE + id as u64;
             if p.accessible(a[1], 72, true) {
                 let mut data = [0u8; 72];
-                data[0..8].copy_from_slice(&(DC_BASE + id as u64).to_le_bytes());
-                data[8..12].copy_from_slice(&1u32.to_le_bytes());
+                data[0..8].copy_from_slice(&dc.to_le_bytes());
+                data[8..12].copy_from_slice(&u32::from(erase && !filled).to_le_bytes());
                 data[20..24].copy_from_slice(&width.to_le_bytes());
                 data[24..28].copy_from_slice(&height.to_le_bytes());
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), a[1] as *mut u8, 72) }
             }
-            Done::Return(DC_BASE + id as u64)
+            // the window procedure erases the background (DefWindowProc fills it with the class brush)
+            match erase && wndproc != 0 {
+                true => p.call_chain(rsp, &[(wndproc, [a[0], 0x14, dc, 0])], Some(dc)),
+                false => Done::Return(dc),
+            }
         }
-        "EndPaint" | "ReleaseDC" | "DeleteObject" => Done::Return(1),
+        "EndPaint" | "ReleaseDC" | "DeleteObject" | "GdiFlush" => Done::Return(1),
+        // GetDC(0) is the screen: good for making compatible contexts and bitmaps, nothing is drawn on it
+        "GetDC" if a[0] == 0 => Done::Return(DC_BASE),
         "GetDC" => Done::Return(window_of(p, a[0]).map_or(0, |id| DC_BASE + id as u64)),
         "TextOutW" | "TextOutA" => {
             // TextOut(context, x, y, text, length)
@@ -37,7 +52,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let (Some(id), Some(text)) = (context_of(p, a[0]), p.text_of(a[3], length, name == "TextOutW")) else {
                 return none;
             };
-            crate::gui::native::with(id, |w| w.text(a[1] as i32, a[2] as i32, text.chars()));
+            let (x, y) = (a[1] as i32, a[2] as i32);
+            memdc::draw(p, id, text_area(x, y, &text), |w| w.text(x, y, text.chars()));
             Done::Return(1)
         }
         "SetTextColor" | "SetBkColor" => {
@@ -72,7 +88,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 }
             };
             if let Some(color) = color {
-                crate::gui::native::with(id, |w| w.fill(rect[0], rect[1], rect[2], rect[3], color));
+                let [left, top, right, bottom] = rect;
+                memdc::draw(p, id, (left, top, right, bottom), |w| w.fill(left, top, right, bottom, color));
             }
             Done::Return(1)
         }
@@ -81,7 +98,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let (left, top) = (near(a[1] as i32), near(a[2] as i32));
             let (right, bottom) = (near(a[3] as i32), near(p.stack_argument(rsp, 0) as i32));
             let Some(id) = context_of(p, a[0]) else { return none };
-            crate::gui::native::with(id, |w| {
+            let area = span((left, top), (right - 1, bottom - 1));
+            memdc::draw(p, id, area, |w| {
                 let context = w.context;
                 if let Some(color) = context.brush {
                     w.fill(left, top, right, bottom, color);
@@ -109,19 +127,21 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "LineTo" => {
             let Some(id) = context_of(p, a[0]) else { return none };
-            crate::gui::native::with(id, |w| {
-                let (from, color) = (w.context.at, w.context.pen);
-                if let Some(color) = color {
-                    w.line(from, (a[1] as i32, a[2] as i32), color);
+            let to = (a[1] as i32, a[2] as i32);
+            let Some(from) = crate::gui::native::peek(id, |w| w.context.at) else { return none };
+            memdc::draw(p, id, span((near(from.0), near(from.1)), (near(to.0), near(to.1))), |w| {
+                if let Some(color) = w.context.pen {
+                    w.line(from, to, color);
                 }
-                w.context.at = (a[1] as i32, a[2] as i32);
+                w.context.at = to;
             });
             Done::Return(1)
         }
         "StretchDIBits" => blit::stretch(p, rsp, a),
         "SetPixel" => {
             let Some(id) = context_of(p, a[0]) else { return none };
-            crate::gui::native::with(id, |w| w.pixel(a[1] as i32, a[2] as i32, rgb(a[3] as u32)));
+            let (x, y) = (a[1] as i32, a[2] as i32);
+            memdc::draw(p, id, span((x, y), (x, y)), |w| w.pixel(x, y, rgb(a[3] as u32)));
             Done::Return(a[3] & 0xFF_FFFF)
         }
         // DrawTextW(context, text, length, &rect, format): one line; DT_CENTER (1), DT_RIGHT (2), DT_VCENTER (4)
@@ -145,7 +165,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 rect[0]
             };
             let y = if format & 4 != 0 { rect[1] + (rect[3] - rect[1] - 16) / 2 } else { rect[1] };
-            crate::gui::native::with(id, |w| w.text(x, y, line.chars()));
+            memdc::draw(p, id, text_area(x, y, &line), |w| w.text(x, y, line.chars()));
             Done::Return(16)
         }
         // GetTextExtentPoint32W(context, text, length, &size)
@@ -157,6 +177,24 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (a[3] as *mut i32).add(1).write_unaligned(16);
                 }
             }
+            Done::Return(1)
+        }
+        // GetTextMetricsW(context, &metrics): the one font is 8x16
+        "GetTextMetricsW" => {
+            if context_of(p, a[0]).is_none() || !p.accessible(a[1], 60, true) {
+                return none;
+            }
+            let mut data = [0u8; 60];
+            // height, ascent, descent, leading twice, average and widest character, weight, overhang, resolution
+            for (i, v) in [16i32, 13, 3, 0, 0, 8, 16, 400, 0, 96, 96].iter().enumerate() {
+                data[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            // first, last, default and break character; fixed pitch (bit 0 clear)
+            for (i, c) in [32u16, 0xFFFD, 63, 32].iter().enumerate() {
+                data[44 + i * 2..46 + i * 2].copy_from_slice(&c.to_le_bytes());
+            }
+            data[55] = 0x30;
+            let _ = p.copy_out(a[1], &data);
             Done::Return(1)
         }
         "GetStockObject" => {

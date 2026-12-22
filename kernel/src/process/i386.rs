@@ -58,7 +58,9 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     // eax; arguments ebx, ecx, edx, esi, edi, ebp. The upper halves of the registers mean nothing.
     let number = saved[14] as u32;
     let raw = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
-    if let Some(ended) = super::i386_proc::handle(frame, number, raw) {
+    if let Some(ended) =
+        super::i386_proc::handle(frame, number, raw).or_else(|| super::signals32::handle(frame, number, raw))
+    {
         return ended;
     }
     if let Some(result) = super::i386_calls::translated(number, raw) {
@@ -68,8 +70,7 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     let mut a = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
     let answer = match number {
         243 => Some(set_thread_area(a[0])),
-        // accepted: no signals are delivered to 32 bit programs yet (rt_sigaction, rt_sigprocmask, set_robust_list)
-        174 | 175 | 311 => Some(0),
+        311 => Some(0), // set_robust_list: accepted
         _ => None,
     };
     let call = CALLS.iter().find(|c| c.0 == number);
@@ -108,7 +109,8 @@ pub fn syscall32(frame: &mut Frame) -> bool {
         frame.saved = saved;
         frame.saved[14] = result;
     }
-    ended
+    // signals only now: `syscall` leaves them to this, a handler must not see the translated registers
+    ended || killed(frame)
 }
 
 /// set_thread_area: the program's thread local storage, a data segment that it then loads into GS.

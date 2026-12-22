@@ -141,7 +141,9 @@ impl Desktop<'_> {
         }
         if wheel != 0 {
             let turn = u64::from(wheel.clamp(i16::MIN.into(), i16::MAX.into()) as u16);
-            native::mouse(id, WM_MOUSEWHEEL, turn << 16 | keys, x, y);
+            // unlike the other mouse messages, the wheel's gives the place on the screen
+            let (left, top) = super::native_place::origin(id);
+            native::post(id, WM_MOUSEWHEEL, turn << 16 | keys, super::native_place::lparam_pair(left + x, top + y));
         }
     }
 }

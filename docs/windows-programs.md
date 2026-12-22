@@ -10,6 +10,21 @@ no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far f
 In the file explorer, double-click it, or right-click and pick "Run as <name>". `--as` gives the program that Windows
 user's folder ([volumes.md](volumes.md)). Ctrl+C stops the program, Ctrl+Alt+Del stops it for sure.
 
+## What a program may write
+
+On the volumes of an installed Windows (its system volume and the drives it has letters for) a Windows program writes,
+renames and deletes only:
+
+- below its own folder (not when that is a whole volume, `\Windows`, `\Users`, `\Program Files` or `\ProgramData`),
+- below the profile of its user (`\Users\<name>`), except the registry hives (`NTUSER.DAT`, `UsrClass.dat`) and
+  `Startup` folders, which would act on the next start of that Windows,
+- below `\Windows\Temp`.
+
+Everything else answers with "access denied" (error 5), and the first refusal is printed with its reason. The volume
+must be mounted read-write (`mount <volume> -w`); a dirty or hibernated NTFS volume (Fast Startup) is never mounted
+read-write, so shut that Windows down fully first. There is no overlay that would keep such writes elsewhere. Volumes
+that belong to no installation, Linux programs and DOS programs are not restricted by this rule.
+
 ## Where DLLs come from
 
 1. DerpOS's own: the system functions (kernel32 and friends) and `shlwapi.dll`. These are never read from a file.
@@ -29,9 +44,14 @@ DLLs of one name can be loaded from two folders.
 Forwarded exports (`other.function`, `other.#5`) are followed when a program asks for the function. Delay-loaded
 imports work through the helper of the MSVC runtime. `GetModuleFileName` tells the real path of the program and its
 DLLs, so a program finds the files beside it. A DLL that is not there makes `LoadLibrary` fail with error 126, a file
-that is no 64-bit DLL with 193. Not yet: `DllMain` calls when a thread starts or ends or the program ends, unloading
-(`FreeLibrary` keeps the DLL), side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is
-loaded normally).
+that is no 64-bit DLL with 193. Not yet: side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
+
+`DllMain` and TLS callbacks are called when a module is loaded, when a thread starts and ends and when the program
+ends with `ExitProcess` (not after `TerminateProcess` or Ctrl+C). A `DllMain` that returns FALSE makes `LoadLibrary`
+fail with 1114, or ends the program at its start with `0xC0000142`. `FreeLibrary` drops a reference; the last one
+detaches the DLL and what only it needed. Their memory is not used again, and a DLL with thread local storage can be
+loaded at most about 128 times in one run. Different from Windows: the threads of the thread pool get no calls, and
+other threads keep running while the program ends.
 
 A DLL is a foreign program like the `.exe`: it runs in the program's own memory with the program's rights.
 
@@ -98,8 +118,13 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   (the keys held), `MapVirtualKey`, `ShowCursor`, `GetSystemMetrics` and `GetDeviceCaps` with more values,
   `EnumDisplaySettings`, `EnumDisplayDevices`, `ChangeDisplaySettings` (one mode, 1280 by 800, cannot be changed),
   `MonitorFrom...`, `GetMonitorInfo`, `EnumDisplayMonitors` (one monitor), DPI calls (always 96), `AdjustWindowRect`
-  (the frame of the desktop's windows), cursor and icon handles. A window lies at the screen origin for programs, so
-  `ClientToScreen` and `ScreenToClient` keep the point. Missing: real sound, joysticks, moving or resizing windows
+  (the frame of the desktop's windows), cursor and icon handles. Missing: real sound, joysticks
+- Window positions and sizes (#96): windows have real places on the screen (`GetWindowRect`, `GetClientRect`,
+  `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
+  resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,
+  maximises or resizes a window with a sizing frame, `WM_ERASEBKGND` when a paint begins, and `WM_MOUSEWHEEL` with
+  screen coordinates. Windows without a sizing frame keep their size. Not yet: minimise messages, `WM_GETMINMAXINFO`,
+  `WM_WINDOWPOSCHANGED`, hiding windows, the order of windows
 - Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
   `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
   `SetUnhandledExceptionFilter`; see below
@@ -109,8 +134,10 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   brush). A memory context is a hidden surface of the desktop table, so `FillRect`, `TextOut`, `Rectangle` and the rest
   draw on it like on a window. Sizes are at most 4096 per side, a program holds at most 24 Mi pixels of bitmaps,
   256 memory contexts and 128 MiB of DIB sections; handles are table indexes checked per program, and nothing is
-  drawn outside the surface. Not yet: drawing with GDI functions on a context that holds a DIB section (blits
-  from it work), mirrored blits, `GetDIBits`/`SetDIBits`, fonts and clipping regions
+  drawn outside the surface. The drawing functions work on DIB sections too. `GetDIBits` and `SetDIBits` (24 and 32 bit,
+  uncompressed), `CreateBitmap` (32 bit and monochrome), `GetObject` of a bitmap and `GetDC(0)` (for making compatible
+  bitmaps). There is one font of 8 by 16 (`GetTextMetrics`). Not yet: mirrored blits, other fonts and sizes, clipping
+  regions, menus and dialogs (`MessageBox` only writes its text to the terminal)
 
 ## What does not work yet
 

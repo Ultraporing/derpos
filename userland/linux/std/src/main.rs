@@ -3,6 +3,7 @@
 //! prints a file's size.
 
 mod epoll;
+mod mm;
 mod poll;
 mod sys;
 
@@ -69,6 +70,7 @@ fn main() {
         Some("sys") => sys::run(),
         Some("poll") => poll::run(),
         Some("epoll") => epoll::run(),
+        Some("mm") => mm::run(),
         Some("avx") => {
             #[target_feature(enable = "avx")]
             fn lanes(step: f32, rounds: u32) -> f32 {

@@ -4,8 +4,10 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 mod entry;
+pub mod tlb;
 mod tls;
-use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE, USER_DATA, USER32_CODE};
+use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE};
+pub use entry::{USER_DATA, USER32_CODE};
 pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
 pub use tls::{TLS_ENTRY, UserDesc, segments};
 
@@ -176,6 +178,10 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     // fault in the kernel: such a program faults in its own mode instead.
     // SAFETY: the frame that is about to be resumed
     unsafe {
+        // a late write (below) lifted the write protection for the rest of its system call only
+        if (*next).cs & 3 == 3 {
+            tlb::restore_write_protect();
+        }
         if (*next).cs == USER32_CODE {
             (*next).rip &= 0xFFFF_FFFF;
             (*next).ss = USER_DATA; // else its own segment could be emptied under `iretq`
@@ -198,6 +204,18 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     if vector == SYSCALL_MARK && from_user {
         let ended = crate::process::syscall(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
+    }
+    // the kernel wrote to a page a program had made read only after the pointer was checked (another thread did it)
+    if vector == 14 && !from_user && frame.error & 7 == 3 {
+        let address: u64;
+        unsafe { asm!("mov {}, cr2", out(reg) address) }
+        if crate::process::write_to_restricted(address) {
+            tlb::lift_write_protect();
+            // SAFETY: the frame of this exception. The stub takes a nonzero error slot for the flag of a thread to
+            // release, so the error code must not stay in it.
+            unsafe { (*pointer).error = 0 };
+            return pointer;
+        }
     }
     // `int 0x80` from a 64 bit program is a fault like any other
     if int80 || vector < 32 && from_user && vector != 2 && vector != 8 {
@@ -237,6 +255,10 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     }
     if vector == YIELD_VECTOR {
         return crate::task::switch(pointer); // software interrupt: no EOI
+    }
+    if vector == tlb::VECTOR {
+        tlb::answer();
+        return pointer;
     }
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt

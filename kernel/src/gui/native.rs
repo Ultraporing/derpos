@@ -3,6 +3,8 @@
 //! The desktop opens a window for every entry and sends it mouse and key events; the program's thread
 //! (see `winapi.rs`) reads the events and draws.
 
+pub use super::native_children::*;
+use super::native_place::Place;
 use crate::sync::Lock;
 use crate::text;
 use alloc::collections::VecDeque;
@@ -22,16 +24,6 @@ pub const WM_TIMER: u32 = 0x0113;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
-
-/// A control inside a window (class BUTTON or STATIC): the desktop draws it, a click on a button sends WM_COMMAND.
-pub struct Child {
-    pub handle: u64,
-    pub control: u64, // the id the program gave it (the menu argument of CreateWindowEx)
-    pub kind: u8,     // 0 static text, 1 button, 2 edit, 3 check box
-    pub checked: bool,
-    pub rect: (i32, i32, i32, i32), // x, y, width, height
-    pub text: String,
-}
 
 pub const WM_COMMAND: u32 = 0x0111;
 
@@ -71,10 +63,14 @@ pub struct Native {
     pub context: Context,
     pub timers: Vec<(u64, u64, u64, u64)>, // id, interval in ticks, next tick, timer function
     pub children: Vec<Child>,
-    pub pressed: Option<usize>, // the button held down by the mouse
-    pub focus: Option<usize>,   // the edit that gets the keys
-    pub hidden: bool,           // a memory device context (CreateCompatibleDC): never shown, no messages
-    pub bitmap: u64,            // the bitmap selected into a memory device context
+    pub pressed: Option<usize>,   // the button held down by the mouse
+    pub focus: Option<usize>,     // the edit that gets the keys
+    pub hidden: bool,             // a memory device context (CreateCompatibleDC): never shown, no messages
+    pub bitmap: u64,              // the bitmap selected into a memory device context
+    pub dib: Option<(u64, bool)>, // a DIB section is selected: its memory and whether the first row is the top one
+    pub erase: bool,              // the next paint sends WM_ERASEBKGND
+    pub shown: bool,              // shown once: the first showing sends WM_SIZE and WM_MOVE
+    pub place: Place,             // style and position (native_place.rs)
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
@@ -145,11 +141,20 @@ fn make(
         focus: None,
         hidden,
         bitmap: 0,
+        dib: None,
+        erase: !hidden,
+        shown: false,
+        place: Place::default(),
         raw_mouse: false,
         clip: false,
         cursor: (0, 0),
     };
-    TABLE.lock().push(window);
+    let mut table = TABLE.lock();
+    // until the program says otherwise, windows are placed in a cascade
+    let n = table.iter().filter(|w| !w.hidden && !w.closed).count() as i32;
+    let mut window = window;
+    (window.place.x, window.place.y) = (122 + 30 * n, 84 + 30 * n);
+    table.push(window);
     id
 }
 
@@ -174,6 +179,34 @@ fn surface(owner: u32, size: usize, color: u32, hidden: bool) -> Option<Vec<u32>
     pixels.try_reserve_exact(size).ok()?;
     pixels.resize(size, color);
     Some(pixels)
+}
+
+/// A new surface of `size` pixels in place of one of `old` pixels, if the program's share allows it.
+pub fn replacement(owner: u32, old: usize, size: usize, color: u32) -> Option<Vec<u32>> {
+    let used: usize = TABLE.lock().iter().filter(|w| w.owner == owner && !w.closed).map(|w| w.pixels.len()).sum();
+    if used.saturating_sub(old) + size > PIXELS_PER_PROGRAM || crate::mem::spare() / 4 < size {
+        return None;
+    }
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(size).ok()?;
+    pixels.resize(size, color);
+    Some(pixels)
+}
+
+/// Looks at the window without counting it as a change (nothing to redraw).
+pub fn peek<R>(id: u32, act: impl FnOnce(&Native) -> R) -> Option<R> {
+    TABLE.lock().iter().find(|w| w.id == id && !w.closed).map(act)
+}
+
+/// Posts a message of which only the newest one matters (position and size).
+pub fn post_latest(id: u32, message: u32, wparam: u64, lparam: u64) {
+    with(id, |w| {
+        w.events.retain(|e| e.message != message);
+        if w.events.len() < 256 {
+            w.events.push_back(Event { message, wparam, lparam });
+            crate::task::wake(crate::task::message_key(w.owner));
+        }
+    });
 }
 
 /// Runs `act` on the window if it exists and is not closed.
@@ -208,91 +241,6 @@ pub fn last_movement(events: &VecDeque<Event>, message: u32) -> Option<usize> {
     let movement = |m| m == WM_MOUSEMOVE || m == super::native_mouse::WM_INPUT;
     let newest = events.iter().enumerate().rev().take_while(|(_, e)| movement(e.message));
     newest.into_iter().find(|(_, e)| e.message == message).map(|(at, _)| at)
-}
-
-/// Handles of controls: this plus the window id times 256 plus the index.
-pub const CHILD_BASE: u64 = 0x4000_0000;
-
-pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), text: String) -> u64 {
-    with(id, |w| {
-        if w.children.len() >= 255 {
-            return 0;
-        }
-        let handle = CHILD_BASE + id as u64 * 256 + w.children.len() as u64;
-        let rect = (near(rect.0), near(rect.1), near(rect.2), near(rect.3));
-        w.children.push(Child { handle, control, kind, checked: false, rect, text });
-        handle
-    })
-    .unwrap_or(0)
-}
-
-pub fn set_child_text(handle: u64, text: String) -> bool {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| w.children.get_mut(index).map(|c| c.text = text).is_some()).unwrap_or(false)
-}
-
-pub fn child_text(handle: u64) -> Option<String> {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| w.children.get(index).map(|c| c.text.clone())).flatten()
-}
-
-/// A key for the window: an edit that has the focus takes it (text, backspace) and tells the parent with EN_CHANGE.
-pub fn key(id: u32, c: char) -> bool {
-    with(id, |w| {
-        let Some(index) = w.focus else { return false };
-        let Some(child) = w.children.get_mut(index).filter(|c| c.kind == 2) else { return false };
-        match c {
-            '\x08' => {
-                child.text.pop();
-            }
-            c if !c.is_control() && child.text.len() < 1024 => child.text.push(c),
-            _ => return matches!(c, '\r' | '\n' | '\t' | '\x08'),
-        }
-        let note = 0x300u64 << 16 | child.control & 0xFFFF;
-        let handle = child.handle;
-        if w.events.len() < 256 {
-            w.events.push_back(Event { message: WM_COMMAND, wparam: note, lparam: handle });
-        }
-        true
-    })
-    .unwrap_or(false)
-}
-
-/// BM_GETCHECK (0xF0) and BM_SETCHECK (0xF1) of a check box; other messages are not understood.
-pub fn child_message(handle: u64, message: u32, wparam: u64) -> u64 {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| {
-        let Some(child) = w.children.get_mut(index) else { return 0 };
-        match message {
-            0xF0 => child.checked as u64,
-            0xF1 => {
-                child.checked = wparam != 0;
-                0
-            }
-            _ => 0,
-        }
-    })
-    .unwrap_or(0)
-}
-
-pub fn child_by_control(id: u32, control: u64) -> u64 {
-    with(id, |w| w.children.iter().find(|c| c.control == control).map_or(0, |c| c.handle)).unwrap_or(0)
-}
-
-/// Controls to draw: rectangle, text, kind, pressed or focused
-pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, u8, bool, bool)> {
-    let table = TABLE.lock();
-    table
-        .iter()
-        .find(|w| w.id == id)
-        .map(|w| {
-            w.children
-                .iter()
-                .enumerate()
-                .map(|(i, c)| (c.rect, c.text.clone(), c.kind, w.pressed == Some(i) || w.focus == Some(i), c.checked))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// The mouse in the window at (x, y): a button takes the press and answers the release with WM_COMMAND; everything else
@@ -427,11 +375,12 @@ impl Native {
         let (dx, dy) = ((to.0 - x).abs(), -(to.1 - y).abs());
         let (sx, sy) = (if x < to.0 { 1 } else { -1 }, if y < to.1 { 1 } else { -1 });
         let mut error = dx + dy;
+        // as on Windows, the end point is not drawn
         for _ in 0..8192 {
-            self.pixel(x, y, color);
             if (x, y) == to {
                 break;
             }
+            self.pixel(x, y, color);
             let doubled = 2 * error;
             if doubled >= dy {
                 error += dy;

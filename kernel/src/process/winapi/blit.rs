@@ -33,7 +33,8 @@ pub(super) fn stretch(p: &mut Process, rsp: u64, a: [u64; 4]) -> Done {
     if !p.accessible(bits, width as u64 * height as u64 * 4, false) {
         return none;
     }
-    let done = crate::gui::native::with(id, |w| {
+    let area = (to_x, to_y, to_x.saturating_add(to_w), to_y.saturating_add(to_h));
+    let done = super::memdc::draw(p, id, area, |w| {
         let first_x = 0.max(to_x.saturating_neg());
         let last_x = to_w.min(w.width.saturating_sub(to_x));
         for y in 0.max(to_y.saturating_neg())..to_h.min(w.height.saturating_sub(to_y)) {

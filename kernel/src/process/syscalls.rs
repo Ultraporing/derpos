@@ -109,15 +109,14 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         270 => EFAULT,
         12 => process.set_brk(a),
-        // mprotect and munmap are accepted and ignored: pages stay as they are
         10 => process.protect(a, b, c),
-        11 => 0,
+        11 => process.munmap(a, b),
         13 => process.sigaction(a, b, c),
         14 => process.sigprocmask(a, b, c),
         15 => process.sigreturn(frame),
         62 => process.send_signal(a as i64, b),
-        200 => process.send_signal(process.id as i64, b),
-        234 => process.send_signal(a as i64, c),
+        200 => process.send_thread_signal(None, a as i32 as i64, b),
+        234 => process.send_thread_signal(Some(a as i32 as i64), b as i32 as i64, c),
         // pause: until a signal comes
         34 => {
             while !process.interrupted() {
@@ -230,6 +229,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         57 | 58 => process.fork(frame, 0),
         59 => process.exec(frame, a, b),
         61 => process.wait(a, b, c),
+        247 => process.waitid(a as i32 as i64, b as i32 as i64, c, d, e, false),
         // futex: wait, wake and their bit set forms
         202 => match a_op(b) {
             0 | 9 => process.futex_wait(a, d_val(c), e_timeout(d), b & 127 == 9, b & 256 != 0),
@@ -255,5 +255,6 @@ pub fn syscall(frame: &mut Frame) -> bool {
     }
     cpu::cli();
     frame.saved[14] = result as u64;
-    killed_for(Some(process), frame)
+    // a 32 bit program's call: `syscall32` delivers once its registers are back
+    frame.cs != cpu::USER32_CODE && killed_for(Some(process), frame)
 }

@@ -108,6 +108,7 @@ impl Process {
         let first = frame.thread_copy(stack);
         let (handle, tid) =
             task::spawn_thread32(first, self.root, self.compat_root, pointer, clear, (descriptor, selectors));
+        self.own.targets.add(tid, handle.clone());
         self.own.threads.lock().push(handle);
         for (flag, address) in [(CLONE_PARENT_SETTID, parent_tid), (CLONE_CHILD_SETTID, child_tid)] {
             if flags & flag != 0 {

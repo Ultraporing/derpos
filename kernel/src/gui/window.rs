@@ -2,7 +2,7 @@
 //! Minimised windows are kept aside (`Desktop::hidden`): they are not drawn, hit or given keys.
 
 use super::draw::Rect;
-use super::{App, Desktop, TASKBAR, TITLE, native};
+use super::{App, Desktop, TASKBAR, TITLE, native, native_place};
 
 pub(super) struct Window {
     pub app: App,
@@ -20,11 +20,27 @@ impl Window {
         Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
     }
 
-    /// Settings has a fixed layout; a program window with controls keeps the size its program gave it.
+    /// Tells a program window that the user gave it a new size.
+    pub fn resized(&self) {
+        if let App::Native(id) = self.app {
+            // the window of a DOS program (owned by no process) is scaled: its surface is the program's screen
+            if native::peek(id, |w| w.owner == 0) != Some(false) {
+                return;
+            }
+            let content = self.content();
+            native_place::user_size(id, content.w, content.h, self.restore.is_some());
+        }
+    }
+
+    /// Settings has a fixed layout; a program window with controls or without a sizing frame keeps the size its
+    /// program gave it (the windows of DOS programs, owned by no process, are scaled).
     fn sizable(&self) -> bool {
         match self.app {
             App::Settings => false,
-            App::Native(id) => native::children(id).is_empty(),
+            App::Native(id) => {
+                let frame = native::peek(id, |w| w.owner == 0 || w.place.style & native_place::THICK_FRAME != 0);
+                frame == Some(true) && native::children(id).is_empty()
+            }
             _ => true,
         }
     }
@@ -71,6 +87,7 @@ impl Desktop<'_> {
                 window.frame = screen;
             }
         }
+        window.resized();
         self.drag = None;
     }
 

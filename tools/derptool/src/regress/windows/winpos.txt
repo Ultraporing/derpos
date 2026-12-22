@@ -1,0 +1,18 @@
+pos: created [40, 50, 340, 250] [0, 0, 284, 161] [48, 81]
+pos: set 1 move 68,101 size 304,201 [60, 70, 380, 310] [0, 0, 304, 201] [68, 101]
+pos: move move 88,121 [80, 90, 400, 330] [0, 0, 304, 201] [88, 121]
+pos: size size 184,111 [80, 90, 280, 240] [0, 0, 184, 111] [88, 121]
+pos: same.
+pos: popup [10, 20, 110, 100] [0, 0, 100, 80] [10, 20] client [112, 29] map 0065004e [[78, 101], [83, 107]]
+pos: erase 1 302010
+dib: true fill ff0000 000000 pixel 00ff00 text 0000ff rect ffffff ff0000
+dib: ellipse ff0000 000000 line ffffff 000000 blit ff0000 000000 get 0000ff
+dib: own 563412 object 32 32x32 row 128 depth 32
+dib: false fill ff0000 000000 pixel 00ff00 text 0000ff rect ffffff ff0000
+dib: ellipse ff0000 000000 line ffffff 000000 blit ff0000 000000 get 0000ff
+dib: own 563412 object 32 32x32 row 128 depth 32
+bits: made 332211 030201
+bits: up 2 aabbcc 112233
+bits: 24 2 [33, 22, 11, 66, 55, 44] [cc, bb, aa, ff, ee, dd]
+bits: set 1 1 3x2 112233 000000
+bits: mono ffffff 000000 ffffff
