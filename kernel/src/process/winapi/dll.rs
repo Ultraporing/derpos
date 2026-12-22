@@ -230,10 +230,15 @@ impl Process {
         self.winx.next_dll = next;
         let look = self.winx.search.look.clone();
         let module = Dll { stem, path: path.clone(), base, size, exports: Vec::new(), names: 0, directory: 0..0, look };
+        let before = (self.winx.dlls.len(), self.winx.init.len(), self.winx.tls_modules.len());
         let Ok((entry, _)) = self.map_image(&file, base, Some(module), depth + 1, fetch) else {
+            // what was loaded for it may import from it (DLLs may need each other): all of that goes too, with the calls
+            // of its DllMain and TLS callbacks. Nothing older points there, imports are filled one DLL after the other.
+            // The memory stays used, so that a new DLL never lies where an old address may still point.
+            self.winx.dlls.truncate(before.0);
+            self.winx.init.truncate(before.1);
+            self.winx.tls_modules.truncate(before.2);
             // once is enough: a refused DLL is not mapped again for every function
-            self.winx.dlls.retain(|d| d.base != base);
-            self.winx.init.retain(|(_, module)| *module != base);
             self.refuse_dll(path);
             return None;
         };
