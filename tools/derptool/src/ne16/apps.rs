@@ -122,6 +122,16 @@ pub fn startup() -> Vec<u8> {
     p.word(&[0xBA], content);
     p.dos(0x4000, false); // write
     p.expect(12);
+    // writing nothing sets the length: to 20 and back to 12
+    for (at, length) in [(20, 20), (12, 12)] {
+        p.put(&[0x31, 0xC9]); // xor cx, cx
+        p.word(&[0xBA], at);
+        p.dos(0x4200, false);
+        p.dos(0x4000, false);
+        p.put(&[0x31, 0xD2]); // xor dx, dx
+        p.dos(0x4202, false);
+        p.expect(length);
+    }
     p.dos(0x3E00, false); // close
     p.word(&[0xBA], file);
     p.dos(0x3D00, false); // open for reading

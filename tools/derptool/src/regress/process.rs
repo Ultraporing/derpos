@@ -405,6 +405,7 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
                 "epoll: parent after child 1 data 15",
                 "epoll: through a copy 1",
                 "epoll: all closed 0",
+                "epoll: watched and closed 300",
             ],
         ),
     );

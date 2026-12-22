@@ -155,7 +155,8 @@ impl Process {
                     return if done > 0 { done as i64 } else { EAGAIN };
                 }
                 if self.interrupted() {
-                    return EINTR;
+                    // what is in the pipe counts: a restarted call would send it twice
+                    return if done > 0 { done as i64 } else { EINTR };
                 }
                 self.sleep_unlocked(key(&**target));
             }

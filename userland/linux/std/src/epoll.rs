@@ -266,6 +266,20 @@ unsafe fn more() {
         close(copy);
         println!("epoll: all closed {}", epoll_wait(ep, out.as_mut_ptr(), 4, 0));
         close(ends[1]);
+
+        // closed descriptors leave nothing behind, also while a second epoll watches the same
+        let other = epoll_create1(0);
+        let mut added = 0;
+        for _ in 0..300 {
+            let mut ends = [0 as c_int; 2];
+            pipe2(ends.as_mut_ptr(), 0);
+            let first = epoll_ctl(ep, 1, ends[0], &mut event(1, 1));
+            added += (first == 0 && epoll_ctl(other, 1, ends[0], &mut event(1, 2)) == 0) as u32;
+            close(ends[0]);
+            close(ends[1]);
+        }
+        println!("epoll: watched and closed {added}");
+        close(other);
         close(ep);
     }
 }

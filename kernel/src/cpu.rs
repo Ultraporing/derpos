@@ -195,7 +195,8 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
         }
         if compat_code((*next).cs) {
             (*next).rip &= 0xFFFF_FFFF;
-            // a 32 bit program's own segment could be emptied under `iretq`; a 16 bit one's table does not change
+            // A 32 bit program's own segment could be emptied under `iretq`. A 16 bit one's table changes inside its
+            // calls, but its code segments are never freed and `global_free` refuses the current SS.
             if (*next).cs == USER32_CODE {
                 (*next).ss = USER_DATA;
             }

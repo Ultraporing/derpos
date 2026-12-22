@@ -74,6 +74,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("ZNE16.EXE", crate::ne16::program()),
         ("ZNEGP.EXE", crate::ne16::over_limit()),
         ("ZNEKS.EXE", crate::ne16::kernel_selector()),
+        ("ZNEINT.EXE", crate::ne16::own_interrupt()),
         ("ZNEBAD.EXE", crate::ne16::chain_loop()),
         ("ZNEIMP.EXE", crate::ne16::unknown_import()),
         ("ZNECRT.EXE", crate::ne16::startup()),

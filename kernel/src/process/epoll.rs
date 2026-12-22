@@ -6,6 +6,7 @@
 //! the other side).
 
 use super::*;
+use alloc::sync::Weak;
 
 const O_CLOEXEC: u64 = 0o2000000;
 const EPOLL_CTL_ADD: u64 = 1;
@@ -26,8 +27,8 @@ const EPERM: i64 = -1;
 #[derive(Clone)]
 struct Entry {
     fd: u64,
-    /// The open file description watched; an entry whose description nobody but an epoll holds is dropped.
-    file: Arc<AtomicUsize>,
+    /// The open file description watched. Weak, so that only descriptors hold it: with none left the entry is dropped.
+    file: Weak<AtomicUsize>,
     events: u32,
     data: u64,
     /// `EPOLLONESHOT` reported it: off until `EPOLL_CTL_MOD`.
@@ -38,7 +39,7 @@ struct Entry {
 
 impl Entry {
     fn same(&self, other: &Entry) -> bool {
-        self.fd == other.fd && Arc::ptr_eq(&self.file, &other.file)
+        self.fd == other.fd && Weak::ptr_eq(&self.file, &other.file)
     }
 }
 
@@ -74,11 +75,12 @@ impl Process {
 
     /// The descriptor under which this process has the file of `entry`: the one it was added with, or a copy.
     fn holds(&mut self, entry: &Entry) -> Option<u64> {
-        if self.watched(entry.fd).is_some_and(|f| Arc::ptr_eq(&f, &entry.file)) {
+        let same = |f: Arc<AtomicUsize>| core::ptr::eq(Arc::as_ptr(&f), entry.file.as_ptr());
+        if self.watched(entry.fd).is_some_and(same) {
             return Some(entry.fd);
         }
         let count = 3 + self.files.len() as u64;
-        (0..count).find(|&fd| self.watched(fd).is_some_and(|f| Arc::ptr_eq(&f, &entry.file)))
+        (0..count).find(|&fd| self.watched(fd).is_some_and(same))
     }
 
     /// A count that only grows when something new arrives at the descriptor, for edge triggering. None where there
@@ -118,10 +120,10 @@ impl Process {
             let Some(raw) = self.take::<12>(event) else { return EFAULT };
             (u32::from_le_bytes(raw[..4].try_into().unwrap()), u64::from_le_bytes(raw[4..].try_into().unwrap()))
         };
-        let new = Entry { fd, file, events, data, off: false, seen: (0, 0) };
+        let new = Entry { fd, file: Arc::downgrade(&file), events, data, off: false, seen: (0, 0) };
         let mut entries = epoll.entries.lock();
         // a closed descriptor's entry is gone
-        entries.retain(|e| Arc::strong_count(&e.file) > 1);
+        entries.retain(|e| e.file.strong_count() > 0);
         let at = entries.iter().position(|e| e.same(&new));
         match (op, at) {
             (EPOLL_CTL_ADD, Some(_)) => EEXIST,
@@ -174,8 +176,7 @@ impl Process {
             let mut stale = Vec::new();
             let mut changed = Vec::new();
             for (i, entry) in snapshot.iter_mut().enumerate() {
-                // (the snapshot holds one more count than the epoll itself)
-                if Arc::strong_count(&entry.file) <= 2 {
+                if entry.file.strong_count() == 0 {
                     stale.push(i);
                     continue;
                 }

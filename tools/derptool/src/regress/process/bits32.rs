@@ -36,6 +36,7 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run zneuaf.exe",
         "mount d0p1",
         "run xlibc.elf faults",
+        "run zneint.exe",
     ]
 }
 
@@ -123,7 +124,8 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "16 bit program cannot reach beyond its segments or load a kernel selector",
         (stopped(&o[20], "CPU exception 13") || stopped(&o[20], "CPU exception 14"))
-            && stopped(&o[21], "CPU exception 13"),
+            && stopped(&o[21], "CPU exception 13")
+            && stopped(&o[31], "int 80h outside the thunks"),
     );
     r.check(
         "16 bit program: a looping relocation chain and an unknown import are refused",

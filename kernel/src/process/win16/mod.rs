@@ -38,6 +38,8 @@ pub(super) struct Win16 {
     /// A segment for structures the kernel hands to the program.
     scratch: u16,
     path: String,
+    /// The code segment of the thunks, the only one `int 0x80` may come from.
+    thunks: u16,
     stack_size: u16,
     stack_top: u32,
     local: memory::Local,
@@ -84,6 +86,7 @@ impl Process {
             environment: 0,
             scratch: 0,
             path: String::new(),
+            thunks: image::thunk_selector(image.segments.len()),
             stack_size: image.stack_size,
             stack_top: sp,
             local: memory::Local::new(image.heap),
@@ -184,7 +187,7 @@ fn enter(process: &mut Process, frame: &mut Frame, thunk: u16, e: api::Enter) ->
     words.extend(e.result);
     let thunks = frame.cs as u16;
     // the thunk's `retf`, or the stub behind it that returns the value kept
-    let back = thunk + if e.result.is_some() { 11 } else { 8 };
+    let back = thunk.checked_add(if e.result.is_some() { 11 } else { 8 })?;
     words.extend([window, message, wparam, (lparam >> 16) as u16, lparam as u16, thunks, back]);
     // as pushed: the last word is at the lowest address
     let data: Vec<u8> = words.iter().rev().flat_map(|w| w.to_le_bytes()).collect();
@@ -213,7 +216,17 @@ pub(super) fn syscall(frame: &mut Frame) -> Option<bool> {
     let own: &Own = unsafe { &*Arc::as_ptr(&process.own) };
     let index = frame.saved[14] as u32;
     let data = cpu::ldt::data_segments();
-    let thunk = (frame.rip as u16).wrapping_sub(8);
+    // a thunk's `int 0x80` returns to its byte 8; one anywhere else in the program's code ends it
+    let thunk = u16::try_from(frame.rip).ok().and_then(|ip| ip.checked_sub(8)).filter(|&at| {
+        at as usize % api::THUNK_BYTES == 0 && frame.cs as u16 == process.win16.as_ref().map_or(0, |w| w.thunks)
+    });
+    let Some(thunk) = thunk else {
+        cpu::sti();
+        println!("win16: int 80h outside the thunks");
+        cpu::cli();
+        end(255);
+        return Some(true);
+    };
     cpu::sti();
     own.lock();
     let mut call = Call {

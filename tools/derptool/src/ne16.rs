@@ -278,6 +278,11 @@ pub fn kernel_selector() -> Vec<u8> {
     hostile(&[0xB8, 0x10, 0x00, 0x8E, 0xD8]) // mov ax, 10h; mov ds, ax
 }
 
+/// `ZNEINT.EXE`: raises `int 80h` itself, outside the thunks.
+pub fn own_interrupt() -> Vec<u8> {
+    hostile(&[0x66, 0xB8, 0x01, 0x00, 0x00, 0x00, 0xCD, 0x80]) // mov eax, 1; int 80h
+}
+
 /// `ZNEBAD.EXE`: a relocation chain that loops.
 pub fn chain_loop() -> Vec<u8> {
     let mut p = Program::default();
