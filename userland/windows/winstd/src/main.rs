@@ -33,6 +33,7 @@ mod sync;
 mod sysext;
 mod sysui;
 mod tls;
+mod writes;
 mod wsock;
 
 fn main() {
@@ -80,6 +81,7 @@ fn main() {
         Some("poolforged") => pool::forged(),
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
+        Some("writes") => writes::run(),
         Some("procs") => procs::run(&args[2]),
         Some("pipes") => pipes::run(&args[2]),
         Some("overlapped") => overlapped::run(),

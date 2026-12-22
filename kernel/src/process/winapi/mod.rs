@@ -48,6 +48,7 @@ pub(super) struct State {
     keys: Vec<(usize, u32)>,          // open registry keys: hive and key cell
     init: Vec<(u64, u64)>,            // TLS callbacks and DllMain with their module, to call for the DLLs just loaded
     program: String,                  // the program's file, as the shell named it
+    write_warned: bool,               // a refused write was reported (writeguard.rs)
     search: dllsearch::Search,        // where DLLs are looked for (dllsearch.rs)
     folder: String,                   // where the program lies, with its separator ("" for the current folder)
     absent: Vec<String>,              // modules that are not files (system DLLs), so that they are asked for once
@@ -142,6 +143,7 @@ mod usermem;
 mod wildcard;
 mod window;
 mod winsock;
+mod writeguard;
 
 use apinames::*;
 use modulenames::*;

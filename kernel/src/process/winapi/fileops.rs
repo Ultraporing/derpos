@@ -208,7 +208,11 @@ impl Process {
     /// The text of `GetTempPath`: the installation's folder for temporary files, else the root of the volume.
     fn temp_path(&mut self) -> String {
         let temp = self.variable("temp").map(|t| alloc::format!("{t}\\"));
-        temp.unwrap_or_else(|| String::from("C:\\"))
+        // without a user the installation's own temp folder: its root is closed to programs
+        temp.unwrap_or_else(|| match self.variable("systemroot") {
+            Some(root) => alloc::format!("{root}\\Temp\\"),
+            None => String::from("C:\\"),
+        })
     }
 
     /// `GetTempPath(size, buffer)`: the length written without NUL, or with it the length needed.

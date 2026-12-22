@@ -171,6 +171,8 @@ pub const STICK: Group = Group {
         "Ctrl+C at the prompt gives up the line",
         "event device: a Linux program reads presses and releases with KEY_ codes",
         "console input records: a Windows program reads key records with ReadConsoleInputW",
+        "Windows program: writes in its folder, the profile and temp of an installed Windows",
+        "Windows program: writes elsewhere on an installed Windows are refused and said",
         "lsblk names BitLocker and APFS",
         "mount explains an unsupported volume",
     ],

@@ -10,6 +10,21 @@ no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far f
 In the file explorer, double-click it, or right-click and pick "Run as <name>". `--as` gives the program that Windows
 user's folder ([volumes.md](volumes.md)). Ctrl+C stops the program, Ctrl+Alt+Del stops it for sure.
 
+## What a program may write
+
+On the volumes of an installed Windows (its system volume and the drives it has letters for) a Windows program writes,
+renames and deletes only:
+
+- below its own folder (not when that is a whole volume, `\Windows`, `\Users`, `\Program Files` or `\ProgramData`),
+- below the profile of its user (`\Users\<name>`), except the registry hives (`NTUSER.DAT`, `UsrClass.dat`) and
+  `Startup` folders, which would act on the next start of that Windows,
+- below `\Windows\Temp`.
+
+Everything else answers with "access denied" (error 5), and the first refusal is printed with its reason. The volume
+must be mounted read-write (`mount <volume> -w`); a dirty or hibernated NTFS volume (Fast Startup) is never mounted
+read-write, so shut that Windows down fully first. There is no overlay that would keep such writes elsewhere. Volumes
+that belong to no installation, Linux programs and DOS programs are not restricted by this rule.
+
 ## Where DLLs come from
 
 1. DerpOS's own: the system functions (kernel32 and friends) and `shlwapi.dll`. These are never read from a file.
