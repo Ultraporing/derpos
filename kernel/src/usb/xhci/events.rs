@@ -9,10 +9,14 @@ impl Controller {
         }
     }
 
-    /// After the input look: clears Event Handler Busy on every ring. An interrupt for events that were read before
-    /// it arrived leaves it set, and while it is set the interrupter sends no further message.
-    pub fn rearm(&self) {
+    /// After the input look: reads what is left on the event rings and clears Event Handler Busy on every one. An
+    /// interrupt for events that were read before it arrived leaves it set, and while it is set the interrupter sends no
+    /// further message. The other way round, a ring that is not empty when the flag is cleared raises the next interrupt
+    /// at once: events for a driver that does not look now (a network adapter) must be read here, else the input thread
+    /// wakes without end and holds the USB lock most of the time (#209).
+    pub fn rearm(&mut self) {
         if self.interrupt && !self.dead {
+            self.handle_events();
             (0..self.rings.len()).for_each(|ring| self.acknowledge(ring));
         }
     }

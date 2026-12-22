@@ -12,7 +12,11 @@
 - Added (#16, part): a mount table. `mount <volume> <path> [-w]` puts a volume at a path (at most 8 per console; the current volume stays), `umount <path>` detaches it, `mount` lists the points. Requests of Linux and Windows programs resolve paths through the table: the longest whole-component prefix wins, `.` and `..` are cleaned first so `..` cannot climb out of a mounted volume, and the rest is resolved inside that volume only. Read-write exclusivity between terminals is unchanged. Not yet: the shell's own `ls`/`cat` and the explorer follow mount points.
 - Debugging (#18): `derptool debug` starts the kernel in QEMU with the gdbstub open and writes an LLDB command file (image, PDB, slide, breakpoints on the panic handler); the kernel prints its load address (`Image base: 0x...`) on the serial port for it. Symbols stay in `derpos.pdb`, the image is unchanged. See docs/debugging.md.
 - Added (#96, part): off-screen drawing for Windows programs: memory device contexts, compatible bitmaps and DIB sections, `BitBlt`, `StretchBlt`, `PatBlt`, `GetPixel` and `Ellipse` (the kind of calls SDL and simple GDI programs use). Sizes, counts and memory are limited per program, handles are checked against kernel tables, and nothing is drawn outside the surface. The test program checks them against Windows' own answers.
-- USB network adapter of a Linux driver (#209, not yet known to be fixed): a bulk IN transfer that stays silent for
+- Fixed (#209): a USB network adapter could lose or delay its answers, above all on slow machines. USB events that no
+  keyboard or mouse driver read raised the next interrupt at once; the input thread woke without end and held the USB
+  lock most of the time, so the Linux driver layer hardly got at its transfers. The input thread now reads all events,
+  and the layer waits for the lock after eight misses in a row.
+- USB network adapter of a Linux driver (#209): a bulk IN transfer that stays silent for
   a second after a frame was sent is reported and its doorbell is rung again; after three seconds the endpoint is
   stopped and the same transfer is queued again, once. Failed transfers are reported (up to 8 lines). The CI step
   shows these lines as warnings, so a run that needed one can be told from a clean one.

@@ -157,7 +157,7 @@ pub fn poll_input() -> u64 {
             m.poll(&mut controllers[m.controller], moved);
         }
         let mut due = u64::MAX;
-        for c in controllers.iter() {
+        for c in controllers.iter_mut() {
             c.rearm();
             due = due.min(if c.interrupt_driven() { c.next_look() } else { now + 1 });
         }
