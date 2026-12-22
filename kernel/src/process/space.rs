@@ -86,10 +86,11 @@ pub fn write_to_restricted(address: u64) -> bool {
         return false;
     }
     let mut table: u64;
-    // SAFETY: reading CR3; the tables it names are identity mapped
+    // SAFETY: reading CR3
     unsafe { core::arch::asm!("mov {}, cr3", out(reg) table) }
     for shift in [39, 30, 21, 12] {
-        let entry = unsafe { *((table & ADDRESS) as *const u64).add((address >> shift & 511) as usize) };
+        // SAFETY: the running tables, seen through the physical map
+        let entry = unsafe { *phys::ptr::<u64>(table & ADDRESS).add((address >> shift & 511) as usize) };
         if entry & PRESENT == 0 || (shift > 12 && entry & HUGE != 0) {
             return false;
         }
@@ -228,7 +229,7 @@ impl Process {
         for frame in frames {
             if self.pages.remove(&frame) {
                 // SAFETY: allocated by `page`, no longer mapped, and no CPU has a translation to it
-                unsafe { dealloc(frame as *mut u8, page_layout()) }
+                unsafe { mem::free_frame(frame) }
             }
         }
         self.own.pages.store(self.pages.len(), Ordering::Relaxed);
@@ -304,7 +305,7 @@ impl Process {
         for (i, chunk) in data.chunks(PAGE as usize).enumerate() {
             if let Some(entry) = self.mapped(start + i as u64 * PAGE) {
                 // SAFETY: a frame of this process, and a chunk is at most a page
-                unsafe { core::ptr::copy_nonoverlapping(chunk.as_ptr(), (entry & ADDRESS) as *mut u8, chunk.len()) }
+                unsafe { core::ptr::copy_nonoverlapping(chunk.as_ptr(), phys::ptr(entry & ADDRESS), chunk.len()) }
             }
         }
     }

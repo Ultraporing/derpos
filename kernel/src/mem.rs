@@ -260,6 +260,25 @@ pub fn reclaim_boot_services(map: &[u8], descriptor_size: usize) {
     add_regions(map, descriptor_size, &[BOOT_SERVICES_CODE, BOOT_SERVICES_DATA]);
 }
 
+const FRAME: Layout = match Layout::from_size_align(4096, 4096) {
+    Ok(layout) => layout,
+    Err(_) => panic!("frame layout"),
+};
+
+/// A zeroed 4 KiB frame for page tables and programs, as its physical address (`phys::ptr` to reach it).
+pub fn alloc_frame() -> Option<u64> {
+    // SAFETY: the layout is not empty
+    let at = unsafe { alloc::alloc::alloc_zeroed(FRAME) };
+    (!at.is_null()).then(|| crate::phys::of(at))
+}
+
+/// # Safety
+/// `frame` came from `alloc_frame`, is not freed yet and no CPU has a translation that reaches it for a program.
+pub unsafe fn free_frame(frame: u64) {
+    // the heap lies in the identity map: its pointer is the physical address
+    unsafe { alloc::alloc::dealloc(frame as *mut u8, FRAME) }
+}
+
 /// The biggest file a driver reads whole: a quarter of the memory, between 32 and 512 MiB (a Windows registry hive
 /// is up to some hundred MiB, a VM disk is not read whole).
 pub fn file_limit() -> u64 {

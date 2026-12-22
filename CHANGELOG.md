@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Fixed (#34, #95, #96): `MessageBoxA` no longer treats its texts as paths (long ones are cut); a `waveOut` callback
+  may read all its arguments; 16-bit programs keep FS and GS over thread switches; imported names are filtered before
+  they are printed; looped wave buffers are refused instead of being played once.
+
+- Changed (#15, part): a map of all physical memory in the upper half (supervisor only, not executable) and one
+  boundary between physical addresses and kernel pointers, used for page tables, device registers, DMA and program
+  memory. The kernel image, heap and stacks still run in the identity map.
+- Added (#95, first step): `run` starts a small 16-bit Windows program (NE): its segments run natively in compatibility
+  mode from a local descriptor table, with relocations and a handful of `KERNEL` and `USER` functions by ordinal
+  (`MessageBox` writes its text to the output; no 16-bit windows yet). Most Windows 3.x programs do not run yet.
+- Added (#34, part): Windows programs play sound: `winmm` wave output (`waveOutOpen`, `Write`, `Reset`, `Pause`,
+  `GetPosition`, `Close`, device caps, volume) on the mixer, with event, window and callback function notifications.
+  `MessageBox` shows a real box with buttons on the desktop (#96).
+
 - Fixed (review): a Windows program inside a user profile can no longer write the registry hives or the Startup folder;
   a forged list of DLL calls no longer halts the machine; maximised DOS graphics windows keep updating; a later `mmap`
   can no longer take a decommitted page of another reservation; API results never map freed memory; the kernel write

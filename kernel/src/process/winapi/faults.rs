@@ -81,9 +81,9 @@ impl Process {
     fn privileged_at(&mut self, rip: u64) -> bool {
         let mut code = [0u8; INSTRUCTION];
         for (i, byte) in code.iter_mut().enumerate() {
-            let Some(physical) = rip.checked_add(i as u64).and_then(|at| self.translate(at, false)) else { break };
+            let Some(byte_at) = rip.checked_add(i as u64).and_then(|at| self.translate(at, false)) else { break };
             // SAFETY: a byte of a page of the program that is mapped
-            *byte = unsafe { (physical as *const u8).read() };
+            *byte = unsafe { (byte_at as *const u8).read() };
         }
         is_privileged(&code)
     }

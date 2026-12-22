@@ -40,6 +40,7 @@ mod thread_signals;
 mod threads;
 mod tty;
 mod wait;
+mod win16;
 mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
@@ -63,8 +64,7 @@ pub use tty::{has_foreground, interrupt, kill};
 use crate::cpu::Frame;
 use crate::mem::LOW_START;
 use crate::sync::Lock;
-use crate::{console, cpu, mem, println, procfs, task, text};
-use alloc::alloc::{Layout, alloc_zeroed, dealloc};
+use crate::{console, cpu, mem, phys, println, procfs, task, text};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -216,9 +216,10 @@ const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,            // the first GiB of its page tables is private (see mem::LOW_START)
-    compat_root: u64,     // a 32 bit program: its own view of its memory (elf32.rs), else 0
-    pages: BTreeSet<u64>, // everything allocated for it
+    low: bool,                   // the first GiB of its page tables is private (see mem::LOW_START)
+    compat_root: u64,            // a 32 or 16 bit program: its own view of its memory (elf32.rs), else 0
+    win16: Option<win16::Win16>, // a 16 bit Windows program: its segments
+    pages: BTreeSet<u64>,        // everything allocated for it
     space: space::Space,
     next_mapping: u64,
     brk: u64,
@@ -331,10 +332,6 @@ const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
 const THREAD_LIMIT: u32 = 64;
 
-fn page_layout() -> Layout {
-    Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
-}
-
 impl Process {
     fn new() -> Result<Box<Process>, &'static str> {
         static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -342,6 +339,7 @@ impl Process {
             root: 0,
             low: false,
             compat_root: 0,
+            win16: None,
             pages: BTreeSet::new(),
             space: space::Space::default(),
             next_mapping: MAPPINGS,
@@ -368,8 +366,8 @@ impl Process {
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
         unsafe {
-            core::ptr::copy_nonoverlapping(task::kernel_root() as *const u64, p.root as *mut u64, 512);
-            if *(p.root as *const u64).add((BASE >> 39) as usize) != 0 {
+            core::ptr::copy_nonoverlapping(phys::ptr::<u64>(task::kernel_root()), phys::ptr(p.root), 512);
+            if *phys::ptr::<u64>(p.root).add((BASE >> 39) as usize) != 0 {
                 return Err("the user window is in use by the kernel");
             }
         }
@@ -383,7 +381,7 @@ impl Drop for Process {
         self.own.pages.store(0, Ordering::Relaxed);
         self.own.address.store(0, Ordering::Relaxed);
         for &page in &self.pages {
-            unsafe { dealloc(page as *mut u8, page_layout()) }
+            unsafe { mem::free_frame(page) }
         }
     }
 }
@@ -405,6 +403,9 @@ fn end(code: i32) {
 /// A CPU exception in user mode: a Windows program gets it as a structured exception (false: the thread goes on
 /// in its dispatcher); else it ends the program, not the system (true: the thread has ended).
 pub fn fault(frame: &mut Frame, address: u64) -> bool {
+    if win16::dos_call(frame) {
+        return true;
+    }
     if let Some(p) = current().filter(|p| p.windows) {
         cpu::sti();
         p.own.lock();

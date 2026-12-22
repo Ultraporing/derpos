@@ -178,6 +178,7 @@ pub fn init() {
             continue;
         }
         f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
+        let base = crate::phys::phys_to_virt(base as u64) as usize;
         match Hda::start(base) {
             Some(hda) => {
                 let index = (hda.output_stream - 0x80) / 0x20;
@@ -198,6 +199,11 @@ pub fn status() -> Option<String> {
 /// Checks of the mixer and the codec graph search, for `selftest`.
 pub fn selftest() -> bool {
     mixer::selftest() && paths::selftest() && wav::selftest()
+}
+
+/// Waits until the mixer has taken something or a sound was queued, at most `ticks` timer ticks.
+pub fn wait(ticks: u64) {
+    mixer::wait(ticks);
 }
 
 /// Is there a sound card with an output?

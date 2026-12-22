@@ -43,7 +43,7 @@ impl Hda {
         data.bytes().fill(0);
         let mut list = Dma::aligned(ENTRIES * 16, 128).ok_or("out of memory")?;
         for i in 0..ENTRIES {
-            let address = data.addr() + (i * CHUNK) as u64;
+            let address = data.phys() + (i * CHUNK) as u64;
             list.write32(i * 16, address as u32);
             list.write32(i * 16 + 4, (address >> 32) as u32);
             list.write32(i * 16 + 8, CHUNK as u32);
@@ -54,8 +54,8 @@ impl Hda {
         self.w32(sd + SD_CBL, bytes as u32);
         self.w16(sd + SD_LVI, (ENTRIES - 1) as u16);
         self.w16(sd + SD_FMT, 0x0011); // 48 kHz, 16 bit, two channels
-        self.w32(sd + SD_BDLPL, list.addr() as u32);
-        self.w32(sd + SD_BDLPU, (list.addr() >> 32) as u32);
+        self.w32(sd + SD_BDLPL, list.phys() as u32);
+        self.w32(sd + SD_BDLPU, (list.phys() >> 32) as u32);
         self.verb16_at(self.graphs[*g].addr, path.converter(), 0x2, 0x0011);
         self.w8(sd + SD_CTL, 2); // run
         Ok(Capture { data, _list: list, bytes, last: 0 })

@@ -246,7 +246,7 @@ impl Gpu {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         self.simple(RESOURCE_CREATE_2D, &[id, B8G8R8X8, width, height])?;
-        let address = memory.addr();
+        let address = memory.phys();
         // one memory entry: address (64 bit), length, padding
         let attached =
             self.simple(RESOURCE_ATTACH_BACKING, &[id, 1, address as u32, (address >> 32) as u32, length, 0]);

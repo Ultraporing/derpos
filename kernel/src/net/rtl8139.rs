@@ -74,7 +74,7 @@ impl Rtl8139 {
     pub fn start(base: usize) -> Option<Rtl8139> {
         let rx = Dma::new(RX_BYTES)?;
         let tx = Dma::new(TX_SLOTS * TX_BUFFER)?;
-        if rx.addr() + RX_BYTES as u64 > 1 << 32 || tx.addr() + (TX_SLOTS * TX_BUFFER) as u64 > 1 << 32 {
+        if rx.phys() + RX_BYTES as u64 > 1 << 32 || tx.phys() + (TX_SLOTS * TX_BUFFER) as u64 > 1 << 32 {
             return None;
         }
         let mut nic = Rtl8139 { base, mac: [0; 6], rx, tx, rx_at: 0, tx_at: 0 };
@@ -94,7 +94,7 @@ impl Rtl8139 {
         nic.write16(IMR, 0);
         nic.start_receiver();
         for slot in 0..TX_SLOTS {
-            nic.write32(TSAD0 + 4 * slot, (nic.tx.addr() + (slot * TX_BUFFER) as u64) as u32);
+            nic.write32(TSAD0 + 4 * slot, (nic.tx.phys() + (slot * TX_BUFFER) as u64) as u32);
         }
         nic.write32(TCR, 0x03 << 24); // normal interframe gap, default DMA burst
         Some(nic)
@@ -103,7 +103,7 @@ impl Rtl8139 {
     /// (Re)starts receiving at the start of the ring: broadcast, multicast and own address, WRAP, 8 KiB ring.
     fn start_receiver(&mut self) {
         self.write8(CMD, CMD_TX);
-        self.write32(RBSTART, self.rx.addr() as u32);
+        self.write32(RBSTART, self.rx.phys() as u32);
         self.write32(RCR, 1 << 7 | 1 << 3 | 1 << 2 | 1 << 1);
         self.rx_at = 0;
         self.write16(CAPR, 0u16.wrapping_sub(16));
@@ -143,7 +143,7 @@ impl Rtl8139 {
             return None;
         }
         let at = self.rx_at;
-        let ring = self.rx.addr() as usize;
+        let ring = self.rx.ptr() as usize;
         let (status, length) = unsafe {
             let header = (ring + at) as *const u16;
             (header.read_volatile(), header.add(1).read_volatile() as usize)

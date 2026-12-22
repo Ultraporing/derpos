@@ -4,6 +4,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 mod entry;
+pub mod ldt;
 pub mod tlb;
 mod tls;
 use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE};
@@ -92,6 +93,11 @@ impl Frame {
         self.ss
     }
 
+    /// A 16 bit program starts with segments of its own LDT (`process/win16`).
+    pub fn set_segments(&mut self, code: u64, stack: u64) {
+        (self.cs, self.ss) = (code, stack);
+    }
+
     /// A thread that has not run yet: kernel segments, interrupts on, and
     /// `argument` in rcx.
     pub fn new(entry: u64, stack: u64, argument: u64) -> Frame {
@@ -170,7 +176,12 @@ impl Deadline {
         rdtsc() > self.0
     }
 }
-static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
+static APIC_BASE: AtomicU64 = AtomicU64::new(0); // the registers' physical address; 0 = x2APIC (MSR access)
+
+/// Is this the code segment of a program in compatibility mode (32 bit: 0x3B, 16 bit: a selector of the LDT)?
+fn compat_code(cs: u64) -> bool {
+    cs == USER32_CODE || cs & 7 == 7
+}
 
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     let next = handle(pointer);
@@ -182,9 +193,12 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
         if (*next).cs & 3 == 3 {
             tlb::restore_write_protect();
         }
-        if (*next).cs == USER32_CODE {
+        if compat_code((*next).cs) {
             (*next).rip &= 0xFFFF_FFFF;
-            (*next).ss = USER_DATA; // else its own segment could be emptied under `iretq`
+            // a 32 bit program's own segment could be emptied under `iretq`; a 16 bit one's table does not change
+            if (*next).cs == USER32_CODE {
+                (*next).ss = USER_DATA;
+            }
         } else if (*next).cs & 3 == 3 && (*next).rip >> 47 != 0 {
             (*next).rip = 0;
         }
@@ -197,7 +211,7 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     let vector = frame.vector as u32;
     let from_user = frame.cs & 3 == 3;
     let int80 = vector == INT80_VECTOR && from_user;
-    if int80 && frame.cs == USER32_CODE {
+    if int80 && compat_code(frame.cs) {
         let ended = crate::process::syscall32(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
     }
@@ -316,14 +330,14 @@ pub fn timer_arm_before(deadline: u64) {
 fn apic_write(reg: u32, value: u32) {
     match APIC_BASE.load(Ordering::Relaxed) {
         0 => wrmsr(0x800 + (reg >> 4), value as u64),
-        base => unsafe { ((base + reg as u64) as *mut u32).write_volatile(value) },
+        base => unsafe { (crate::phys::ptr::<u32>(base + reg as u64)).write_volatile(value) },
     }
 }
 
 fn apic_read(reg: u32) -> u32 {
     match APIC_BASE.load(Ordering::Relaxed) {
         0 => rdmsr(0x800 + (reg >> 4)) as u32,
-        base => unsafe { ((base + reg as u64) as *const u32).read_volatile() },
+        base => unsafe { (crate::phys::ptr::<u32>(base + reg as u64)).read_volatile() },
     }
 }
 
@@ -406,7 +420,7 @@ fn timer_init(tsc_per_second: u64) {
     }
     let current = match APIC_BASE.load(Ordering::Relaxed) {
         0 => rdmsr(0x839) as u32,
-        base => unsafe { ((base + 0x390) as *const u32).read_volatile() },
+        base => unsafe { (crate::phys::ptr::<u32>(base + 0x390)).read_volatile() },
     };
     TIMER_COUNT.store((u32::MAX - current).max(1), Ordering::Relaxed);
     TSC_BASE.store(rdtsc(), Ordering::Relaxed);

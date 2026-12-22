@@ -90,7 +90,7 @@ impl Controller {
         let (slot, trb) = (d.slot, d.endpoints[index].data_trb);
         let ids = (index as u32) << 16 | (slot as u32) << 24;
         let Some(ring) = d.endpoints[index].ring.as_ref() else { return };
-        let at = trb.wrapping_sub(ring.page.addr()) as usize;
+        let at = trb.wrapping_sub(ring.page.phys()) as usize;
         if at >= RING_TRBS * 16 {
             return;
         }

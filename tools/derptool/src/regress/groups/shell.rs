@@ -31,6 +31,7 @@ pub const SHELL: Group = Group {
         "sleeps finer than a tick (sleeptest)",
         "top shows CPU load, memory, threads and the sorting",
         "checksum, compression and TLS crypto selftest",
+        "the physical memory map is there and supervisor only",
     ],
     run: g_shell,
 };
@@ -85,6 +86,9 @@ pub const STICK: Group = Group {
         "32 bit program: pthreads with clone, thread local storage and futex",
         "32 bit program: signal frames, masks and tgkill, forged frames",
         "32 bit program: waitid, fork and execve from threads",
+        "16 bit program: segments, relocations, KERNEL and USER by ordinal, preemption",
+        "16 bit program cannot reach beyond its segments or load a kernel selector",
+        "16 bit program: a looping relocation chain and an unknown import are refused",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

@@ -237,7 +237,7 @@ impl<H: Host> Dos<H> {
         self.vga.window = want;
         for page in 0..PLANE / 4096 {
             let host = match (want, self.vga.planes.as_ref()) {
-                (Some(plane), Some(planes)) => Some(planes[plane].address() + (page * 4096) as u64),
+                (Some(plane), Some(planes)) => Some(planes[plane].phys() + (page * 4096) as u64),
                 _ => None,
             };
             self.machine.memory.remap(WINDOW + (page * 4096) as u64, host);

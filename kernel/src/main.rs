@@ -54,6 +54,7 @@ mod nvme;
 mod paging;
 mod part;
 mod pci;
+mod phys;
 mod pipe;
 mod process;
 mod procfs;
@@ -165,6 +166,9 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let memory = unsafe { core::slice::from_raw_parts(map, size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, fb_base, fb_size);
+    if linear {
+        console::firmware_moved(phys::ptr(fb_base));
+    }
     cpu::move_to_alias();
     // Copies what it needs before boot services memory is reclaimed.
     acpi::init(rsdp, memory, descriptor_size);

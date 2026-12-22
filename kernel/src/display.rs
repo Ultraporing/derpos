@@ -94,7 +94,7 @@ pub fn init() {
         println!("display: the virtio-gpu did not take a picture; the firmware framebuffer stays");
         return;
     };
-    let fb = picture.memory.addr() as *mut u32;
+    let fb = picture.memory.ptr() as *mut u32;
     *DEVICE.lock() = Some(Device { gpu, picture, retired: Vec::new() });
     ACTIVE.store(true, Ordering::Release);
     console::use_framebuffer(fb, width as usize, height as usize, width as usize, true);
@@ -154,7 +154,7 @@ pub fn flush(fb: *const u32, x: usize, y: usize, width: usize, height: usize, co
 fn send(fb: Option<*const u32>, x: u32, y: u32, width: u32, height: u32) {
     let mut device = DEVICE.lock();
     let Some(d) = device.as_mut() else { return };
-    if fb.is_some_and(|fb| fb as usize != d.picture.memory.addr() as usize) {
+    if fb.is_some_and(|fb| fb as usize != d.picture.memory.ptr() as usize) {
         return; // a frame of the size before
     }
     if d.gpu.update(&d.picture, x, y, width, height).is_none() {
@@ -241,7 +241,7 @@ pub fn set_mode(width: u32, height: u32) -> Result<(), &'static str> {
         return Err("the device failed");
     }
     d.retired.push((old, now));
-    let fb = d.picture.memory.addr() as *mut u32;
+    let fb = d.picture.memory.ptr() as *mut u32;
     drop(device);
     console::use_framebuffer(fb, width as usize, height as usize, width as usize, true);
     screen::resized();

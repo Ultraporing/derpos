@@ -52,4 +52,17 @@ pub fn g_sound(r: &mut R) {
         o[2].contains("RECORDING") && o[2].contains("recording stopped") && o[2].contains("rec.wav: 48000 frames"),
     );
     r.check("bad record arguments are reported", o[3].contains("usage: record"));
+    // a Windows program plays through winmm: three buffers of 0.2 s are heard, the two held back by a reset are not
+    let (o, m) = sound_boot(r, steps!["mount d0p1", "run winstd.exe wave"]);
+    // the first sound: two buffers back to back; then the pause, and one more buffer after it
+    let first = measure_first(&r.work.join("out.wav")).or(m);
+    let expected = include_str!("windows/wave.txt");
+    r.check(
+        "winmm: buffers are done by event and callback, pause and reset",
+        expected.lines().all(|l| o[1].contains(l)),
+    );
+    r.check(
+        &format!("winmm: a Windows program's 1000 Hz sound reaches the card{}", fmt(&first)),
+        first.map(|m| (m.0 - 1000.0).abs() < 80.0 && m.1 > 0.35 && m.1 < 0.5 && m.2 > 6000).unwrap_or(false),
+    );
 }

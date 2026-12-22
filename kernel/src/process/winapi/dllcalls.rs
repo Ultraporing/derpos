@@ -127,7 +127,7 @@ impl Process {
             }
             return Done::Exit(INIT_FAILED_STATUS);
         }
-        let entry = |i: u64| at.wrapping_add(0x48 + i * 40); // index < count <= 4096 (ChainNext)
+        let entry = |i: u64| at.wrapping_add(0x50 + i * 40); // index < count <= 4096 (ChainNext)
         let failed = self.peek64(entry(index).wrapping_add(8));
         let function = self.peek64(entry(index)) & !CHECKED;
         let mut gone = alloc::vec![failed];

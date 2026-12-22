@@ -14,7 +14,7 @@ impl Uas {
         for (n, job) in jobs.iter().enumerate() {
             let at = n * 32;
             self.io.bytes()[at..at + 32].copy_from_slice(&iu::command(first + n as u16, &job.cdb));
-            list[n] = (self.io.addr() + at as u64, 32);
+            list[n] = (self.io.phys() + at as u64, 32);
         }
         c.queue_list(device, self.command, 0, &list[..jobs.len()]).map_err(|_| "cannot queue the commands")
     }

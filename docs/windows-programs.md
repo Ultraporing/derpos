@@ -111,14 +111,18 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
   `gethostbyname` with `WSAHOST_NOT_FOUND`, all other calls with `WSAENOTSOCK`. A program that can live without a
   network starts; none can use one yet
-- Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; wave, MIDI
-  and mixer calls say there is no device, `joyGetPosEx` and `PlaySound` fail), `version` (no file has version data),
+- Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
+  and sound input calls say there is no device, `joyGetPosEx` and `PlaySound` fail; sound output see below), `version` (no file has version data),
   `imm32` (no input context), `setupapi` and `hid` (no device set, `HidD_GetHidGuid` is real), and user32/gdi32:
   `GetCursorPos` (the pointer last seen in the program's window), `GetKeyState`/`GetAsyncKeyState`/`GetKeyboardState`
   (the keys held), `MapVirtualKey`, `ShowCursor`, `GetSystemMetrics` and `GetDeviceCaps` with more values,
   `EnumDisplaySettings`, `EnumDisplayDevices`, `ChangeDisplaySettings` (one mode, 1280 by 800, cannot be changed),
   `MonitorFrom...`, `GetMonitorInfo`, `EnumDisplayMonitors` (one monitor), DPI calls (always 96), `AdjustWindowRect`
-  (the frame of the desktop's windows), cursor and icon handles. Missing: real sound, joysticks
+  (the frame of the desktop's windows), cursor and icon handles. Missing: joysticks
+- Sound output (#34): `waveOutOpen`, `PrepareHeader`, `Write`, `Reset`, `Pause`, `Restart`, `GetPosition`, `Close`,
+  volume and device caps play through the mixer of the sound card (without a card there is no device). PCM of 8, 16, 24
+  or 32 bits and float, mono or stereo, 4 to 192 kHz. A buffer is done when the mixer has taken it: event, window
+  message or callback function (`CALLBACK_THREAD` is refused). Four devices per program; no loops of buffers
 - Window positions and sizes (#96): windows have real places on the screen (`GetWindowRect`, `GetClientRect`,
   `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
   resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,
@@ -137,7 +141,10 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   drawn outside the surface. The drawing functions work on DIB sections too. `GetDIBits` and `SetDIBits` (24 and 32 bit,
   uncompressed), `CreateBitmap` (32 bit and monochrome), `GetObject` of a bitmap and `GetDC(0)` (for making compatible
   bitmaps). There is one font of 8 by 16 (`GetTextMetrics`). Not yet: mirrored blits, other fonts and sizes, clipping
-  regions, menus and dialogs (`MessageBox` only writes its text to the terminal)
+  regions, menus and dialogs
+- `MessageBox` (A, W, Ex): on the desktop a window with the buttons of its type; the calling thread waits, Enter takes
+  the default button, Escape and the close button cancel. Without the desktop the text goes to the terminal and the
+  answer is No or Cancel where there is one. No icons; the program's other windows are not repainted meanwhile
 
 ## What does not work yet
 
@@ -147,6 +154,22 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.
+
+## 16-bit programs (Windows 3.x, NE)
+
+First step (#95). `run` starts an NE program; the CPU runs its code natively in compatibility mode, on the page tables
+of a 32-bit program, with one descriptor per segment in a local descriptor table (`kernel/src/process/win16`,
+`cpu/ldt.rs`). Data and stack segments are marked 32-bit, so returning from the kernel restores the whole stack pointer.
+The file is checked as hostile input: at most 32 segments of at most 64 KiB, 16 modules, 65536 patched places.
+
+- Loaded: code and data segments, the automatic data segment with heap and stack, internal and imported (by ordinal)
+  relocations: selectors, far pointers and offsets, chained or additive.
+- Functions: `KERNEL` `FatalExit` (1), `GetVersion` (3), `lstrcpy` (88), `lstrlen` (90), `OutputDebugString` (115);
+  `USER` `MessageBox` (1), which writes caption and text to the output. `INT 21h` with AH=4Ch ends the program.
+- Not there yet: windows and messages, `InitTask` and the start-up code of real compilers, movable segments and the
+  entry table, imports by name, floating point fixups, the PSP and command line, resources, local and global memory,
+  other `INT 21h` calls, NE libraries. A program that needs one of these is refused or stopped. Real Windows 3.x
+  programs therefore do not run yet.
 
 ## Exceptions and unwinding
 

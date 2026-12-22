@@ -57,6 +57,9 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
         user.fpu.save();
         if user.compat_root != 0 {
             user.selectors = cpu::segments();
+            if let Some((_, data)) = &mut user.ldt {
+                *data = cpu::ldt::data_segments();
+            }
         }
     }
     match &n.user {
@@ -71,6 +74,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
                 cpu::set_gs_base(user.gs_base);
             }
             load_root(user.root);
+            cpu::ldt::set(cpu, user.ldt.as_ref().map(|(table, data)| (&**table, *data, user.selectors)));
         }
         None => load_root(kernel_root()),
     }

@@ -25,15 +25,15 @@ impl Process {
             let directory = self.page()? | PRESENT | WRITABLE | USER;
             // SAFETY: tables of this process, not active anywhere yet
             unsafe {
-                *(window as *mut u64).add(i) = directory;
-                *(low as *mut u64).add(i) = directory;
+                *phys::ptr::<u64>(window).add(i) = directory;
+                *phys::ptr::<u64>(low).add(i) = directory;
             }
         }
         // SAFETY: as above; the last slot holds the kernel's entry pages, which only the kernel can touch
         unsafe {
-            *(self.root as *mut u64).add((BASE >> 39 & 511) as usize) = window | PRESENT | WRITABLE | USER;
-            *(user as *mut u64) = low | PRESENT | WRITABLE | USER;
-            *(user as *mut u64).add(511) = *(self.root as *const u64).add(511);
+            *phys::ptr::<u64>(self.root).add((BASE >> 39 & 511) as usize) = window | PRESENT | WRITABLE | USER;
+            *phys::ptr::<u64>(user) = low | PRESENT | WRITABLE | USER;
+            *phys::ptr::<u64>(user).add(511) = *phys::ptr::<u64>(self.root).add(511);
         }
         self.compat_root = user;
         Ok(())

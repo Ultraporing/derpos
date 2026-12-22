@@ -81,7 +81,7 @@ pub fn select(index: usize, interface: u8, alt: u8) -> i32 {
 pub fn submit(index: usize, endpoint: u8, buffer: u64, length: u32) -> i32 {
     let mut usb = USB.lock();
     match owned(&mut usb, index) {
-        Some((c, device)) => c.submit(device, endpoint, buffer, length).map_or(-EIO, |_| 0),
+        Some((c, device)) => c.submit(device, endpoint, crate::phys::virt_to_phys(buffer), length).map_or(-EIO, |_| 0),
         None => -ENODEV,
     }
 }

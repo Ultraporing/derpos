@@ -128,7 +128,7 @@ fn round(sum: &mut Vec<i32>, out: &mut Vec<i16>) -> usize {
     let mut frames = 0;
     let mut fed = [false; super::channel::CHANNELS];
     for (i, slot) in SLOTS.iter().enumerate() {
-        if !slot.used.load(Ordering::Acquire) {
+        if !slot.used.load(Ordering::Acquire) || slot.paused.load(Ordering::Acquire) {
             continue;
         }
         let class = CLASS_VOLUME[(slot.class.load(Ordering::Relaxed) as usize).min(2)].load(Ordering::Relaxed) as i32;

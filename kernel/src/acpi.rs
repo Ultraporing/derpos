@@ -3,6 +3,7 @@
 //! nothing refers to firmware memory afterwards. Damaged tables are skipped.
 
 use crate::efi::{self, MemoryDescriptor};
+use crate::phys;
 use crate::sync::Lock;
 use crate::{cpu, print, println};
 use alloc::boxed::Box;
@@ -105,7 +106,7 @@ pub fn find_rsdp(system: &efi::SystemTable) -> [u64; 2] {
 /// above that only what the memory map lists.
 fn mapped(map: &[u8], descriptor_size: usize, address: u64, length: u64) -> bool {
     let Some(end) = address.checked_add(length) else { return false };
-    if address < 0x1000 || end > 1 << 47 {
+    if address < 0x1000 || end > phys::SPAN {
         return false;
     }
     let mut at = address.max(4 << 30);
@@ -133,7 +134,7 @@ pub fn init(rsdp: [u64; 2], map: &[u8], descriptor_size: usize) {
         let mut copy = Vec::new();
         copy.try_reserve_exact(length).ok()?;
         for i in 0..length {
-            copy.push(unsafe { ((address + i as u64) as *const u8).read_volatile() });
+            copy.push(unsafe { phys::ptr::<u8>(address + i as u64).read_volatile() });
         }
         Some(copy)
     };
@@ -378,21 +379,21 @@ fn outw(port: u16, value: u16) {
 fn read16(register: Register) -> u16 {
     match register {
         Register::Io(port) => inw(port),
-        Register::Memory(address) => unsafe { (address as *const u16).read_volatile() },
+        Register::Memory(address) => unsafe { phys::ptr::<u16>(address).read_volatile() },
     }
 }
 
 fn write16(register: Register, value: u16) {
     match register {
         Register::Io(port) => outw(port, value),
-        Register::Memory(address) => unsafe { (address as *mut u16).write_volatile(value) },
+        Register::Memory(address) => unsafe { phys::ptr::<u16>(address).write_volatile(value) },
     }
 }
 
 fn write8(register: Register, value: u8) {
     match register {
         Register::Io(port) => cpu::outb(port, value),
-        Register::Memory(address) => unsafe { (address as *mut u8).write_volatile(value) },
+        Register::Memory(address) => unsafe { phys::ptr::<u8>(address).write_volatile(value) },
     }
 }
 

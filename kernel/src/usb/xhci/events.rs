@@ -26,7 +26,7 @@ impl Controller {
     /// Tells the controller how far a ring has been read; bit 3 clears Event Handler Busy.
     fn acknowledge(&self, ring: usize) {
         let r = &self.rings[ring];
-        write64(r.registers + 0x18, (r.page.addr() + r.index as u64 * 16) | 8);
+        write64(r.registers + 0x18, (r.page.phys() + r.index as u64 * 16) | 8);
     }
 
     fn drain(&mut self, ring: usize) -> bool {

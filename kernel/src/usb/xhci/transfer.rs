@@ -24,7 +24,7 @@ impl Controller {
         }
         let setup =
             kind as u64 | (request as u64) << 8 | (value as u64) << 16 | (index as u64) << 32 | (length as u64) << 48;
-        let (buffer, slot) = (d.buffer.addr(), d.slot);
+        let (buffer, slot) = (d.buffer.phys(), d.slot);
         let e = &mut d.endpoints[1];
         let ring = e.ring.as_mut().ok_or(Error::Failed)?;
         let transfer_type = if length == 0 {

@@ -61,7 +61,7 @@ impl Bochs {
         if f.read(4) & 2 == 0 {
             return None;
         }
-        let mut card = Bochs { registers: base(f, 2).map(|b| b + IN_BAR), memory, size: 0 };
+        let mut card = Bochs { registers: base(f, 2).map(|b| crate::phys::phys_to_virt(b + IN_BAR)), memory, size: 0 };
         if !(0xB0C0..=0xB0C5).contains(&card.read(ID)) {
             return None;
         }
@@ -139,7 +139,7 @@ pub fn init() -> bool {
     let mut found = None;
     pci::for_each(|f| {
         if found.is_none() && Bochs::matches(f) {
-            found = Bochs::start(f, screen as u64);
+            found = Bochs::start(f, crate::phys::of(screen));
         }
     });
     let Some(card) = found else { return false };
@@ -166,7 +166,7 @@ pub fn set_mode(width: u32, height: u32) -> Result<(), &'static str> {
         return Err("the card has no memory for this size, or the width is not a multiple of 8");
     }
     let Some(stride) = card.set_mode(width, height) else { return Err("the card did not take the new size") };
-    let memory = card.memory as *mut u32;
+    let memory = crate::phys::ptr::<u32>(card.memory);
     console::use_framebuffer(memory, width as usize, height as usize, stride as usize, bgr);
     screen::resized();
     Ok(())

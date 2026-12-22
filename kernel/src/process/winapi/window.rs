@@ -233,7 +233,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             // the list is on the stack: the stub that called us was entered by `ret` from the function, so the frame is just below
             let at = rsp.wrapping_sub(8);
             let (index, count, fixed, result) = (
-                p.peek64(at.wrapping_add(0x28)).wrapping_add(1),
+                p.peek64(at.wrapping_add(0x48)).wrapping_add(1),
                 p.peek64(at.wrapping_add(0x30)),
                 p.peek64(at.wrapping_add(0x40)),
                 p.peek64(at.wrapping_add(0x38)),
@@ -245,13 +245,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             // a DllMain that was asked whether it could start said no
-            let finished = at.wrapping_add(0x48 + (index - 1) * 40);
+            let finished = at.wrapping_add(0x50 + (index - 1) * 40);
             if p.peek64(finished) & dllcalls::CHECKED != 0 && a[0] as u32 == 0 {
                 return p.attach_refused(at, index - 1, count);
             }
-            let size = (0x48 + 40 * count).div_ceil(16) * 16;
+            let size = (0x50 + 40 * count).div_ceil(16) * 16;
             if index < count {
-                let entry = at.wrapping_add(0x48 + index * 40);
+                let entry = at.wrapping_add(0x50 + index * 40);
                 let (function, args) = (
                     p.peek64(entry),
                     [
@@ -261,7 +261,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                         p.peek64(entry.wrapping_add(32)),
                     ],
                 );
-                p.store_qword(at.wrapping_add(0x28), index);
+                p.store_qword(at.wrapping_add(0x48), index);
                 return Done::Enter(function & !dllcalls::CHECKED, at, args);
             }
             Done::Unwind(if fixed != 0 { result } else { a[0] }, at.wrapping_add(size))
@@ -432,11 +432,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "CreateFontW" | "CreateFontIndirectW" => Done::Return(1),
-        "MessageBoxW" => {
-            let (text, caption) = (p.wide(a[1], 512).unwrap_or_default(), p.wide(a[2], 128).unwrap_or_default());
-            console::print_for(p.output_terminal, &alloc::format!("\n[{caption}] {text}\n"));
-            Done::Return(1)
-        }
         _ => Done::Next,
     }
 }
