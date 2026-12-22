@@ -172,7 +172,7 @@ impl<H: Host> Dos<H> {
         }
     }
 
-    fn real_segment(&mut self, index: usize, segment: u16) {
+    pub(super) fn real_segment(&mut self, index: usize, segment: u16) {
         self.machine.set_descriptor(
             index,
             segment,

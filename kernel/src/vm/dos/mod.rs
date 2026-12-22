@@ -16,6 +16,7 @@ mod dpmi31;
 mod dpmi_exc;
 mod dpmi_frames;
 mod dpmi_irq;
+mod dpmi_raw;
 mod dpmi_rm;
 mod ems;
 mod exec;
@@ -28,9 +29,13 @@ mod mouse;
 mod opl;
 mod opl_synth;
 mod sb;
+mod sb_adpcm;
+mod sb_mixer;
+mod sb_record;
 mod textmode;
 mod timer;
 mod vbe;
+mod vbe_display;
 mod vga;
 mod xms;
 
@@ -113,6 +118,13 @@ pub trait Host {
     }
     fn audio_push(&mut self, _frames: &[i16]) {}
     fn audio_stop(&mut self) {}
+    /// The microphone for the card's recording, if the user allowed it: start it, take what arrived (48 kHz, one
+    /// sample per frame), stop it.
+    fn record_start(&mut self) -> bool {
+        false
+    }
+    fn record_take(&mut self, _samples: &mut VecDeque<i16>) {}
+    fn record_stop(&mut self) {}
     /// Offer the DPMI host (INT 2Fh AX=1687h) to protected mode programs.
     fn dpmi(&mut self) -> bool {
         false
@@ -251,6 +263,11 @@ impl<H: Host> Dos<H> {
                     if self.dpmi.active && (dpmi::CALLBACKS..dpmi::CALLBACKS + 64).contains(&ip) =>
                 {
                     self.callback_enter((ip - dpmi::CALLBACKS) as usize / 4)
+                }
+                Exit::Call { cs: BIOS, ip }
+                    if self.dpmi.active && ip == dpmi_raw::RAW_REAL && !self.machine.protected() =>
+                {
+                    self.raw_to_protected()
                 }
                 Exit::Call { ip, .. } if self.dpmi.active && self.machine.protected() => self.pm_call(ip),
                 Exit::Call { cs: ems::SEGMENT, ip: 0 } => self.ems_service(),
