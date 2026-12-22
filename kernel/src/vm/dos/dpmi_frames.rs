@@ -322,7 +322,7 @@ impl<H: Host> Dos<H> {
 
     pub(super) fn pushed(&mut self, n: usize) -> Option<u32> {
         let (at, size) = (self.pushed_at(n), self.word_size());
-        let bytes = self.machine.memory.ram().get(at..at.checked_add(size)?)?;
+        let bytes = self.linear(at, size)?;
         Some(bytes.iter().rev().fold(0, |v, &b| v << 8 | b as u32))
     }
 

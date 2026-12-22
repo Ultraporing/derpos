@@ -1,4 +1,4 @@
-# Shared by the DPMI test programs t31.s-t36.s. Each (T35 and T36 only the first way) is built for a 16 bit and (BITS32=1) a 32 bit DPMI client:
+# Shared by the DPMI test programs t31.s-t38.s. Each (T35 and up only the first way) is built for a 16 bit and (BITS32=1) a 32 bit DPMI client:
 #   llvm-mc --triple=i386-none-elf -filetype=obj -defsym BITS32=0 t31.s -o t31.o
 #   ld.lld -m elf_i386 --image-base 0 -Ttext 0x100 -e start --oformat binary t31.o -o t31.com
 # Their bytes are in dpmi_programs.rs. The code is 16 bit in both; a 32 bit client gets dword interrupt frames. Exit code 3: no DPMI host.

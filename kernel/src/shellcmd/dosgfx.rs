@@ -19,6 +19,15 @@ pub struct Gfx {
     pub stopped: bool,
 }
 
+/// The largest picture there is room for: a window of the desktop may be larger than the screen, the text console shows
+/// it on the frame buffer itself.
+pub fn limit() -> (usize, usize) {
+    if gui::active() {
+        return (4096, 4096);
+    }
+    console::framebuffer().map_or((0, 0), |(_, width, height, _, _)| (width, height))
+}
+
 impl Gfx {
     pub fn start(&mut self, title: &str, width: usize, height: usize) -> Result<(), &'static str> {
         if gui::active() {
@@ -31,10 +40,13 @@ impl Gfx {
             self.window = Some(id);
             return Ok(());
         }
-        let Some((fb, _, height, stride, _)) = console::framebuffer() else {
+        let Some((fb, screen_width, screen_height, stride, _)) = console::framebuffer() else {
             return Err("there is no frame buffer for a graphics mode");
         };
-        for row in 0..height {
+        if width > screen_width || height > screen_height {
+            return Err("the screen is too small for this graphics mode");
+        }
+        for row in 0..screen_height {
             unsafe { core::slice::from_raw_parts_mut(fb.add(row * stride), stride).fill(0) };
         }
         crate::display::damage_all();

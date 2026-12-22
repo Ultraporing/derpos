@@ -77,14 +77,13 @@ impl Dma {
         true
     }
 
-    /// One transfer of `channel` from `ram`: a byte (channels 0-3) or a little-endian word (4-7).
-    pub fn transfer(&mut self, channel: usize, ram: &[u8]) -> Option<u16> {
+    /// The next transfer of `channel`: its address and size, a byte (channels 0-3) or a little-endian word (4-7).
+    pub fn transfer(&mut self, channel: usize) -> (usize, usize) {
         let c = &mut self.channels[channel];
-        let value = if channel < 4 {
-            *ram.get((c.page as usize) << 16 | c.address as usize)? as u16
+        let transfer = if channel < 4 {
+            ((c.page as usize) << 16 | c.address as usize, 1)
         } else {
-            let at = (c.page as usize & 0xFE) << 16 | (c.address as usize) << 1;
-            u16::from_le_bytes(ram.get(at..at + 2)?.try_into().ok()?)
+            ((c.page as usize & 0xFE) << 16 | (c.address as usize) << 1, 2)
         };
         c.address = c.address.wrapping_add(1);
         if c.count == 0 {
@@ -98,6 +97,6 @@ impl Dma {
         } else {
             c.count -= 1;
         }
-        Some(value)
+        transfer
     }
 }

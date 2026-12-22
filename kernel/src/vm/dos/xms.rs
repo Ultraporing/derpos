@@ -305,6 +305,15 @@ impl<H: Host> Dos<H> {
     }
 
     fn copy_linear(&mut self, from: usize, to: usize, length: usize) {
+        if self.in_window(from, length) || self.in_window(to, length) {
+            // the window of a VESA mode is somewhere else in the RAM (and at most the first 1.1 MiB reach it)
+            let Some(data) = self.linear(from, length).map(|d| d.to_vec()) else { return };
+            if let Some(target) = self.linear(to, length) {
+                target.copy_from_slice(&data);
+            }
+            return;
+        }
+        self.window_return();
         let ram = self.machine.memory.ram();
         if from + length <= ram.len() && to + length <= ram.len() {
             ram.copy_within(from..from + length, to);
