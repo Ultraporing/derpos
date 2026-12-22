@@ -43,6 +43,8 @@ script, else gives up the line.
   write d0p1 (`run winstd.exe gui`, `write`, `cp`); what one terminal writes, the others and the explorer see at
   once. There is still one driver and one claim for the volume, held by the desktop's console. Each file system call
   takes that volume's own lock, so terminals and the explorer take turns on it; other volumes are not held up.
+  The desktop's mount points and the volumes that sit there are shared the same way (`docs/volumes.md`), as they are
+  when the terminal opens.
 - `umount` (or closing the window) in a terminal only lets go of its share: it writes back what is cached and the
   volume stays mounted for the explorer and the other terminals. When the explorer unmounts, ejects or remounts the
   volume, or opens another place (which unmounts the current volume), it is gone from the terminals too: their next

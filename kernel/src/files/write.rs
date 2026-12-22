@@ -97,22 +97,22 @@ impl Files {
         }
         // the data is the rest of the line as typed
         let data = if hex { parse_hex(args)? } else { unescape(args) };
-        let path = self.absolute(&name);
-        self.guard(&path, false)?;
         if let Some(offset) = offset {
-            if let Err(e) = self.write_range(&path, offset, &data, insert) {
+            let spot = self.spot(&name)?;
+            self.guard(&spot, false)?;
+            if let Err(e) = self.write_range(&name, offset, &data, insert) {
                 println!("write: {e}");
             }
             return Ok(());
         }
         if !append {
-            return self.fs()?.write_file(&path, &data);
+            return self.write(&name, &data);
         }
-        let path = self.resolve(&path)?;
-        let found = self.fs()?.stat(&path);
+        let spot = self.changing(&name)?;
+        let found = self.fs_on(&spot)?.stat(&spot.path);
         match found {
-            Ok(entry) => self.fs()?.write_at(&path, entry.size, &data),
-            Err(_) => self.fs()?.write_file(&path, &data), // not there yet: create it
+            Ok(entry) => self.fs_on(&spot)?.write_at(&spot.path, entry.size, &data),
+            Err(_) => self.fs_on(&spot)?.write_file(&spot.path, &data), // not there yet: create it
         }
     }
 }

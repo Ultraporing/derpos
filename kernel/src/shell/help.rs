@@ -45,7 +45,7 @@ chvt <1-6>  switch to another text console (also Alt+F1..F6; Shift+PgUp scrolls 
 mux [attach|ls]  terminal multiplexer: panes and windows; Ctrl+B then % or \" split, arrows, x, z, c, n, p, d detach (docs/mux.md)
 lsblk     disks and partitions
 lsos      installed operating systems (Windows, Linux) and the volume each is on
-mount <v> [-w]  mount a volume (read-only unless -w; v: id, alias or name from lsblk), umount
+mount <v> [<path>] [-w]  mount a volume, also at a path (read-only unless -w; v: id, alias or name from lsblk), umount [<v> or <path>]
 alias [<v> <name> | -d <name>]  names of your choice for volumes, kept by `settings save` (docs/volumes.md)
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
 unlock <v> [-w]  open a LUKS1, LUKS2 or BitLocker volume (password or 48-digit recovery password; -w: mount it read-write), lock [<v>] forgets the keys

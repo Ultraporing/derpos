@@ -63,17 +63,16 @@ impl Browser {
             } else if copy.contains(x, y) {
                 match selected.clone() {
                     None => Err("select something first"),
-                    Some(path) => {
-                        let message = format!("copied {path}");
-                        self.clipboard = Some(path);
-                        Ok(message)
-                    }
+                    Some(path) => files.spot_of(&path).map(|spot| {
+                        self.clipboard = Some(spot);
+                        format!("copied {path}")
+                    }),
                 }
             } else {
                 match self.clipboard.clone() {
                     None => Err("nothing copied yet"),
                     Some(from) => {
-                        let name = from.rsplit('/').next().unwrap_or("copy");
+                        let name = if from.name().is_empty() { "copy" } else { from.name() };
                         let dir = self.path.trim_end_matches('/');
                         let mut target = format!("{dir}/{name}");
                         let mut n = 1;
@@ -85,7 +84,7 @@ impl Browser {
                             self.ask_boot(Pending::Copy(from, target));
                             return None;
                         }
-                        files.copy_any(&from, &target).map(|()| String::from("pasted"))
+                        files.copy_spot(&from, &target).map(|()| String::from("pasted"))
                     }
                 }
             };

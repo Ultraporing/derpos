@@ -16,6 +16,7 @@ use super::trace;
 use super::viewer::Viewer;
 use super::widgets::{BAR_WIDTH, Scrollbar};
 use crate::files::Files;
+use crate::files::route::Spot;
 use crate::fs::{DirEntry, Kind};
 use crate::i18n::{T, tr};
 use alloc::format;
@@ -66,7 +67,8 @@ fn actions(area: Rect) -> [Rect; 5] {
 pub struct Browser {
     path: String,
     mounted: bool,
-    writable: bool, // the mounted volume allows writes
+    writable: bool,        // the volume of the folder shown takes writes
+    volume_writable: bool, // the current volume does (the places)
     mounted_name: Option<String>,
     entries: Vec<DirEntry>,
     places: Places,
@@ -76,7 +78,7 @@ pub struct Browser {
     pub(crate) status: String,
     selected: Option<usize>,
     armed: bool,                        // Delete was pressed once
-    clipboard: Option<String>,          // the path that Copy took
+    clipboard: Option<Spot>,            // what Copy took, on its volume
     renaming: Option<(String, String)>, // path being renamed, the new name typed so far
     grabbed: Option<usize>,             // the row the mouse button went down on
     pub launch: Option<String>,         // a program the user opened: the desktop runs it in a terminal
@@ -106,6 +108,7 @@ impl Browser {
             path: String::from("/"),
             mounted: false,
             writable: false,
+            volume_writable: false,
             mounted_name: None,
             entries: Vec::new(),
             places: Places::new(),
@@ -142,7 +145,7 @@ impl Browser {
             self.places.probe(crate::files::volumes_generation(), || (files.places(), files.systems()));
         }
         let volume = files.mounted_volume().map(|(name, writable)| (String::from(name), writable));
-        self.writable = volume.as_ref().is_some_and(|v| v.1);
+        self.volume_writable = volume.as_ref().is_some_and(|v| v.1);
         self.mounted_name = volume.map(|v| v.0);
         self.entries.clear();
         if !self.mounted {
@@ -169,6 +172,8 @@ impl Browser {
                 Err(e) => self.status = format!("error: {e}"),
             }
         }
+        // the folder may be on another volume than the current one (a mount point)
+        self.writable = self.mounted && files.volume_at(&self.path).is_some_and(|(_, writable)| writable);
         self.scroll = self.scroll.min(self.rows().saturating_sub(1));
     }
 
@@ -258,7 +263,7 @@ impl Browser {
 
     fn draw_window(&self, canvas: &mut Canvas, area: Rect, pointer: (i32, i32)) {
         let side = Rect::new(area.x, area.y, SIDEBAR, area.h);
-        let mounted = self.mounted_name.as_deref().map(|name| (name, self.writable));
+        let mounted = self.mounted_name.as_deref().map(|name| (name, self.volume_writable));
         self.places.draw(canvas, side, mounted, pointer);
         let area = main_area(area);
         canvas.fill(area, WHITE);

@@ -198,12 +198,18 @@ impl Files {
     pub fn list_for_completion(&mut self, dir: &str) -> Option<(Vec<crate::fs::DirEntry>, bool)> {
         let path = self.absolute(dir);
         self.drop_stale();
+        let spot = self.place(&path).ok()?;
+        let points = self.points_below(&path);
         // no waiting behind another terminal's long copy on the same volume: no completion this time
-        let mut fs = self.mounted.as_ref()?.try_lock()?;
+        let mut fs = self.handle(&spot.id).ok()?.try_lock()?;
         let name = fs.name();
         let any_case =
             matches!(name, "FAT32" | "FAT16" | "FAT12" | "exFAT" | "NTFS" | "HFS+") || name.starts_with("ISO");
-        fs.list(&path).ok().map(|entries| (entries, any_case))
+        let entries = fs.list(&spot.path).ok();
+        if points.is_empty() {
+            return entries.map(|entries| (entries, any_case));
+        }
+        Some((super::mounttab::with_points(entries.unwrap_or_default(), points), any_case))
     }
 
     /// Every volume with its file system, found by trying the drivers read-only (nothing stays mounted).

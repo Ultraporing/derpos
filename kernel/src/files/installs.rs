@@ -96,7 +96,7 @@ impl Files {
         let systems = self.systems_cached();
         let first = || systems.iter().find(|s| s.family == Family::Windows);
         match system_for(&systems, &current).or_else(first).and_then(|s| s.drives.first()) {
-            Some(id) => self.on_volume(id, |files| files.read(&path)).unwrap_or(Err("that volume is not mounted")),
+            Some(id) => self.for_program(|files| files.read(&super::route::volume_path(id, &path))),
             None => self.read(&path),
         }
     }

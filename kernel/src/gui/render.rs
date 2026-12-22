@@ -13,10 +13,12 @@ impl Desktop<'_> {
         self.take_notice();
         self.settings_service();
         self.task_manager_service();
-        if !self.running && self.viewer.is_some() {
+        if !self.running
+            && let Some(viewer) = &mut self.viewer
+        {
             // the editor needs to know whether the volume takes writes (its Save and Remount buttons)
-            let writable = unsafe { &*self.files }.mounted_volume().is_some_and(|v| v.1);
-            self.viewer.as_mut().map(|v| v.set_writable(writable));
+            let writable = unsafe { &*self.files }.volume_at(&viewer.place()).is_some_and(|v| v.1);
+            viewer.set_writable(writable);
         }
         if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));

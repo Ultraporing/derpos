@@ -184,7 +184,7 @@ impl Host for Shell<'_> {
         } else {
             match path.strip_prefix("A:") {
                 Some(rest) => self.floppy.as_mut()?.list(rest).ok()?,
-                None => self.files.list(path).ok()?,
+                None => self.files.list_dir(path).ok()?,
             }
         };
         Some(

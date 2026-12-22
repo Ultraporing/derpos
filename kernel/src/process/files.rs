@@ -304,7 +304,8 @@ impl Process {
     pub(super) fn errno(error: &str) -> i64 {
         match error {
             "not found" => ENOENT,
-            "file exists" => EEXIST,
+            "file exists" | "already exists" => EEXIST,
+            "cannot move between volumes" => -18, // EXDEV: `mv` programs copy then
             "read-only filesystem" => -30,
             e if e.contains("not empty") => -39,
             _ => EIO,

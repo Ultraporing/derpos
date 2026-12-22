@@ -258,10 +258,9 @@ impl Editor {
             self.say("this file can only be looked at: not saved");
             return false;
         }
-        match files.mounted_volume() {
+        match files.volume_at(path) {
             None => self.say("not saved: nothing mounted"),
             Some((volume, false)) => {
-                let volume = String::from(volume);
                 self.say(format!("not saved: {volume} is mounted read-only (mount {volume} -w)"));
             }
             Some(_) => {
@@ -446,7 +445,7 @@ pub fn edit(args: &str, files: &mut Files) {
     if note.is_empty() && !editor.editable {
         note = String::from("not plain UTF-8 text: view only");
     }
-    if let Some((volume, false)) = files.mounted_volume() {
+    if let Some((volume, false)) = files.volume_at(path) {
         note = format!("{volume} is mounted read-only: saving needs mount {volume} -w");
     }
     editor.say(note);
