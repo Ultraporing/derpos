@@ -111,14 +111,18 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
   `gethostbyname` with `WSAHOST_NOT_FOUND`, all other calls with `WSAENOTSOCK`. A program that can live without a
   network starts; none can use one yet
-- Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; wave, MIDI
-  and mixer calls say there is no device, `joyGetPosEx` and `PlaySound` fail), `version` (no file has version data),
+- Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
+  and sound input calls say there is no device, `joyGetPosEx` and `PlaySound` fail; sound output see below), `version` (no file has version data),
   `imm32` (no input context), `setupapi` and `hid` (no device set, `HidD_GetHidGuid` is real), and user32/gdi32:
   `GetCursorPos` (the pointer last seen in the program's window), `GetKeyState`/`GetAsyncKeyState`/`GetKeyboardState`
   (the keys held), `MapVirtualKey`, `ShowCursor`, `GetSystemMetrics` and `GetDeviceCaps` with more values,
   `EnumDisplaySettings`, `EnumDisplayDevices`, `ChangeDisplaySettings` (one mode, 1280 by 800, cannot be changed),
   `MonitorFrom...`, `GetMonitorInfo`, `EnumDisplayMonitors` (one monitor), DPI calls (always 96), `AdjustWindowRect`
-  (the frame of the desktop's windows), cursor and icon handles. Missing: real sound, joysticks
+  (the frame of the desktop's windows), cursor and icon handles. Missing: joysticks
+- Sound output (#34): `waveOutOpen`, `PrepareHeader`, `Write`, `Reset`, `Pause`, `Restart`, `GetPosition`, `Close`,
+  volume and device caps play through the mixer of the sound card (without a card there is no device). PCM of 8, 16, 24
+  or 32 bits and float, mono or stereo, 4 to 192 kHz. A buffer is done when the mixer has taken it: event, window
+  message or callback function (`CALLBACK_THREAD` is refused). Four devices per program; no loops of buffers
 - Window positions and sizes (#96): windows have real places on the screen (`GetWindowRect`, `GetClientRect`,
   `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
   resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,

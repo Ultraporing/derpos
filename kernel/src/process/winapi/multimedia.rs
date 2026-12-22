@@ -1,6 +1,6 @@
-//! winmm (#34): the millisecond timer, and the sound, MIDI, mixer and joystick functions. DerpOS has no sound card
-//! driver for programs and no joystick, so these report "no device" with the codes of Windows; a program that can
-//! live without sound (SDL falls back to its dummy driver) starts.
+//! winmm (#34): the millisecond timer, and the sound input, MIDI, mixer and joystick functions. There is no driver for
+//! these (and none for wave output without a sound card: `waveout.rs` answers when there is one), so they report "no
+//! device" with the codes of Windows; a program that can live without them starts.
 
 use super::*;
 

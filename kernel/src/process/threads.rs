@@ -97,6 +97,7 @@ impl Process {
         if last {
             self.flush_mappings(); // whatever the end of the program was: a return, a fault, a kill
             crate::gui::native::close_all(self.id as u32);
+            self.winx.end_sound();
             // the other end of a pipe must see the close
             self.files.clear();
             self.stdio = [None, None, None];

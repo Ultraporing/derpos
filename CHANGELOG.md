@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added (#34, part): Windows programs play sound: `winmm` wave output (`waveOutOpen`, `Write`, `Reset`, `Pause`,
+  `GetPosition`, `Close`, device caps, volume) on the mixer, with event, window and callback function notifications.
+
 - Fixed (review): a Windows program inside a user profile can no longer write the registry hives or the Startup folder;
   a forged list of DLL calls no longer halts the machine; maximised DOS graphics windows keep updating; a later `mmap`
   can no longer take a decommitted page of another reservation; API results never map freed memory; the kernel write

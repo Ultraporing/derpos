@@ -20,6 +20,7 @@ pub(super) const FREE: &[&str] = &[
     "Sleep",
     "SleepEx",
     "ApcReturn",
+    "WaveService",
     "GetQueuedCompletionStatus",
     "GetQueuedCompletionStatusEx",
     "WaitForMultipleObjects",

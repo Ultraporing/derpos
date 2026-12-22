@@ -624,6 +624,7 @@ pub(super) const API: &[&str] = &[
     "timeGetDevCaps",
     "timeGetSystemTime",
     "waveOutGetNumDevs",
+    "WaveService",
     "waveOutOpen",
     "waveOutClose",
     "waveOutWrite",
