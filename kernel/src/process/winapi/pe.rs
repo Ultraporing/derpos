@@ -156,20 +156,15 @@ impl Process {
         self.next_mapping = self.next_mapping.max(WIN_MAPPINGS);
         self.gs_base = WIN_AREA;
         let entry = image.checked_add(entry).filter(|&e| e < WIN_MAPPINGS).ok_or(BAD)?;
-        // DLLs that came with the program run their DllMain first: a stub calls them, then jumps to the real entry
-        let init = core::mem::take(&mut self.winx.init);
-        if init.is_empty() {
+        // DLLs that came with the program run their DllMain first: a stub has that done, then jumps to the real entry
+        self.winx.dlls.iter_mut().for_each(|d| d.pinned = true);
+        if self.winx.init.is_empty() {
             return Ok((entry, size));
         }
-        self.write_qword(DLL_TABLE - 8, entry)?;
-        if init.len() > DLL_CALLS {
+        if self.winx.init.len() > DLL_CALLS {
             return Err("too many DLLs to start");
         }
-        for (i, (main, module)) in init.iter().enumerate() {
-            self.write_qword(DLL_TABLE + i as u64 * 16, *main)?;
-            self.write_qword(DLL_TABLE + i as u64 * 16 + 8, *module)?;
-        }
-        Ok((self.stub_for("$dll_init")?, size))
+        Ok((self.start_stub(entry)?, size))
     }
 
     /// A NUL terminated string of the program's memory, cut at the length `GetProcAddress` takes: the names of
@@ -229,28 +224,22 @@ impl Process {
         self.copy_in(SCRATCH + 0x800, &wide, true, false)
     }
 
+    /// A stub of more than a system call, made on first use.
+    pub(super) fn native_stub(&mut self, name: &str, code: &[u8]) -> Result<u64, &'static str> {
+        if let Some(address) = self.winx.stubs.get(name) {
+            return Ok(*address);
+        }
+        let address = IMAGE + NATIVE + self.winx.natives * 128;
+        self.winx.natives += 1;
+        self.copy_in(address, code, false, true)?;
+        self.winx.stubs.insert(String::from(name), address);
+        Ok(address)
+    }
+
     /// The address of the stub for a function, made on first use.
     pub(super) fn stub_for(&mut self, name: &str) -> Result<u64, &'static str> {
         if let Some(address) = self.winx.stubs.get(name) {
             return Ok(*address);
-        }
-        if name == "$dll_init" {
-            // push rbx; push rsi; sub rsp, 40; mov rbx, TABLE; loop: call DllMain(module, 1, 0) for each; then jmp [entry]
-            let mut code = Vec::new();
-            code.extend_from_slice(&[0x53, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x48, 0xBB]);
-            code.extend_from_slice(&DLL_TABLE.to_le_bytes());
-            code.extend_from_slice(&[
-                0x48, 0x8B, 0x03, 0x48, 0x85, 0xC0, 0x74, 0x14, 0x48, 0x8B, 0x4B, 0x08, 0xBA, 1, 0, 0, 0,
-            ]);
-            code.extend_from_slice(&[0x45, 0x31, 0xC0, 0xFF, 0xD0, 0x48, 0x83, 0xC3, 0x10, 0xEB, 0xE4]);
-            code.extend_from_slice(&[0x48, 0x83, 0xC4, 0x28, 0x5E, 0x5B, 0x48, 0xB8]);
-            code.extend_from_slice(&(DLL_TABLE - 8).to_le_bytes());
-            code.extend_from_slice(&[0xFF, 0x20]);
-            let address = IMAGE + NATIVE + self.winx.natives * 128;
-            self.winx.natives += 1;
-            self.copy_in(address, &code, false, true)?;
-            self.winx.stubs.insert(String::from(name), address);
-            return Ok(address);
         }
         if USER_NAMES.contains(&name) {
             return self.resolve_import("derpbase", name, None, 0, &mut None).ok_or("derpbase.dll does not load");
@@ -262,6 +251,12 @@ impl Process {
             "$chain_next" => "ChainNext",
             "$thread_gate" => "ThreadGate",
             "$process_gate" => "ProcessGate",
+            "$dll_init" => "DllInit",
+            "$attach_end" => "AttachEnd",
+            "$nothing" => "Nothing",
+            "$thread_attach" => "ThreadAttach",
+            "$thread_finish" => "ThreadFinish",
+            "$process_finish" => "ProcessFinish",
             other => other,
         };
         let id = match API.iter().position(|k| *k == named && !k.is_empty()) {

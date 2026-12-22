@@ -219,6 +219,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if count > 4096 {
                 return none; // the list lies on the program's stack and can say anything
             }
+            // a DllMain that was asked whether it could start said no
+            let finished = at.wrapping_add(0x48 + (index - 1).min(4096) * 40);
+            if index >= 1 && p.peek64(finished) & dllcalls::CHECKED != 0 && a[0] as u32 == 0 {
+                return p.attach_refused(at, index - 1, count);
+            }
             let size = (0x48 + 40 * count).div_ceil(16) * 16;
             if index < count {
                 let entry = at.wrapping_add(0x48 + index * 40);
@@ -232,7 +237,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     ],
                 );
                 p.store_qword(at.wrapping_add(0x28), index);
-                return Done::Enter(function, at, args);
+                return Done::Enter(function & !dllcalls::CHECKED, at, args);
             }
             Done::Unwind(if fixed != 0 { result } else { a[0] }, at.wrapping_add(size))
         }

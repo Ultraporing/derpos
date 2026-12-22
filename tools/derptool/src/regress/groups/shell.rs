@@ -173,6 +173,7 @@ pub const STICK: Group = Group {
         "console input records: a Windows program reads key records with ReadConsoleInputW",
         "Windows program: writes in its folder, the profile and temp of an installed Windows",
         "Windows program: writes elsewhere on an installed Windows are refused and said",
+        "Windows program: DllMain and TLS callbacks at thread and process ends, FreeLibrary, a refusing DllMain",
         "lsblk names BitLocker and APFS",
         "mount explains an unsupported volume",
     ],

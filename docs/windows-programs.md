@@ -44,9 +44,14 @@ DLLs of one name can be loaded from two folders.
 Forwarded exports (`other.function`, `other.#5`) are followed when a program asks for the function. Delay-loaded
 imports work through the helper of the MSVC runtime. `GetModuleFileName` tells the real path of the program and its
 DLLs, so a program finds the files beside it. A DLL that is not there makes `LoadLibrary` fail with error 126, a file
-that is no 64-bit DLL with 193. Not yet: `DllMain` calls when a thread starts or ends or the program ends, unloading
-(`FreeLibrary` keeps the DLL), side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is
-loaded normally).
+that is no 64-bit DLL with 193. Not yet: side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
+
+`DllMain` and TLS callbacks are called when a module is loaded, when a thread starts and ends and when the program
+ends with `ExitProcess` (not after `TerminateProcess` or Ctrl+C). A `DllMain` that returns FALSE makes `LoadLibrary`
+fail with 1114, or ends the program at its start with `0xC0000142`. `FreeLibrary` drops a reference; the last one
+detaches the DLL and what only it needed. Their memory is not used again, and a DLL with thread local storage can be
+loaded at most about 128 times in one run. Different from Windows: the threads of the thread pool get no calls, and
+other threads keep running while the program ends.
 
 A DLL is a foreign program like the `.exe`: it runs in the program's own memory with the program's rights.
 

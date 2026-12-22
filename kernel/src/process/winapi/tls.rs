@@ -62,7 +62,7 @@ impl Process {
             }
             match self.read_qword(callbacks + i * 8).map_err(|_| BAD)? {
                 0 => break,
-                function => self.winx.init.push((function, image)),
+                function => self.winx.init.push(dllcalls::Notify { function, module: image, main: false }),
             }
         }
         Ok(())

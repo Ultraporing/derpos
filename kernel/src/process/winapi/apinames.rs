@@ -788,4 +788,10 @@ pub(super) const API: &[&str] = &[
     "LoadLibraryExA",
     "GetDllDirectoryA",
     "GetDllDirectoryW",
+    "DllInit",
+    "AttachEnd",
+    "Nothing",
+    "ThreadAttach",
+    "ThreadFinish",
+    "ProcessFinish",
 ];

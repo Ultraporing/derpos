@@ -88,12 +88,12 @@ fn closed_in_profile(rest: &[&str]) -> bool {
     const HIVES: [&str; 2] = ["ntuser.", "usrclass.dat"];
     let short = |n: &str| n.as_bytes().windows(2).any(|w| w[0] == b'~' && w[1].is_ascii_digit());
     let hive = |n: &str| HIVES.iter().any(|h| n.get(..h.len()).is_some_and(|head| head.eq_ignore_ascii_case(h)));
-    let in_windows_settings = rest.first().is_some_and(|n| same_name(n, "AppData"))
-        && rest.iter().skip(2).take(1).any(|n| same_name(n, "Microsoft"));
+    // the Startup folder lies under AppData: no short name there, it could be any folder on the way to it
+    let in_app_data = rest.first().is_some_and(|n| same_name(n, "AppData"));
     rest.iter().any(|n| same_name(n, "Startup"))
         || rest.last().is_some_and(|n| hive(n))
         || (rest.len() == 1 && short(rest[0]))
-        || (in_windows_settings && rest.iter().any(|n| short(n)))
+        || (in_app_data && rest.iter().any(|n| short(n)))
 }
 
 /// Is `spot` strictly inside one of the program's places?

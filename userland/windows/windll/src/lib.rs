@@ -1,6 +1,8 @@
 //! A small Windows DLL for testing LoadLibrary and GetProcAddress on DerpOS; it needs no runtime.
 #![no_std]
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     loop {}
@@ -8,13 +10,59 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 
 static mut COUNTER: i32 = 0;
 
+/// How often `DllMain` was called, by reason (0 process detach, 1 attach, 2 thread attach, 3 thread detach).
+static CALLS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// The same for the TLS callback.
+static CALLBACK_CALLS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn GetEnvironmentVariableA(name: *const u8, buffer: *mut u8, size: u32) -> u32;
+    fn GetStdHandle(which: u32) -> *mut u8;
+    fn WriteFile(file: *mut u8, data: *const u8, length: u32, written: *mut u32, overlapped: *mut u8) -> i32;
+}
+
+/// Is the variable set? `hello-winstd dllmain` steers the DLL with it.
+fn asked(name: &core::ffi::CStr) -> bool {
+    let mut value = [0u8; 4];
+    // SAFETY: a name that ends in a zero and a buffer of the size given
+    unsafe { GetEnvironmentVariableA(name.as_ptr().cast(), value.as_mut_ptr(), 4) != 0 }
+}
+
+fn say(text: &str) {
+    let mut written = 0;
+    // SAFETY: the text and the counter live across the call
+    unsafe {
+        let out = GetStdHandle(-11i32 as u32);
+        WriteFile(out, text.as_ptr(), text.len() as u32, &mut written, core::ptr::null_mut());
+    }
+}
+
 /// DLL_PROCESS_ATTACH (1) starts the counter at 100, so that a test sees that the loader called this.
 #[unsafe(no_mangle)]
-pub extern "system" fn DllMain(_module: *mut u8, reason: u32, _reserved: *mut u8) -> i32 {
+pub extern "system" fn DllMain(_module: *mut u8, reason: u32, reserved: *mut u8) -> i32 {
+    if let Some(count) = CALLS.get(reason as usize) {
+        count.fetch_add(1, Ordering::Relaxed);
+    }
     if reason == 1 {
+        // SAFETY: the loader calls this before anyone else can
         unsafe { COUNTER = 100 };
+        return !asked(c"DERP_DLL_REFUSE") as i32;
+    }
+    if reason == 0 && asked(c"DERP_DLL_TRACE") {
+        say(if reserved.is_null() { "dll: detach, freed\n" } else { "dll: detach, process ends\n" });
     }
     1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn zmain_calls(reason: u32) -> u32 {
+    CALLS.get(reason as usize).map_or(0, |c| c.load(Ordering::Relaxed))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn zcallback_calls(reason: u32) -> u32 {
+    CALLBACK_CALLS.get(reason as usize).map_or(0, |c| c.load(Ordering::Relaxed))
 }
 
 #[unsafe(no_mangle)]
@@ -66,6 +114,9 @@ static mut _tls_index: u32 = 0;
 static mut ATTACHED: u32 = 0;
 
 extern "system" fn on_load(_module: *mut u8, reason: u32, _reserved: *mut u8) {
+    if let Some(count) = CALLBACK_CALLS.get(reason as usize) {
+        count.fetch_add(1, Ordering::Relaxed);
+    }
     if reason == 1 {
         unsafe { ATTACHED += 1 };
     }

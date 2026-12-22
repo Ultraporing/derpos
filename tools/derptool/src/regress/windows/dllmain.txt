@@ -1,0 +1,18 @@
+loaded: true 1
+a thread: [1, 1, 1, 1]
+again: true
+free one: 1 true
+counter: 101
+dll: detach, freed
+free the last: 1
+gone: true
+loaded anew: 101 1
+dll: detach, freed
+free: 1
+dll: detach, freed
+refused: true 1114 true
+program with a refusing DLL: 0xc0000142
+loads again: true
+dllmain: done
+dll: detach, process ends
+dll: detach, process ends

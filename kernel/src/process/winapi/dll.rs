@@ -187,7 +187,7 @@ impl Process {
         let own = OWN_DLLS.contains(&stem.as_str());
         let by_path = name.contains(['/', '\\', ':']) && fetch.is_none() && !own;
         if !by_path && let Some(dll) = self.winx.dlls.iter().find(|d| d.stem == stem) {
-            return Some(dll.base);
+            return Some(self.needed(dll.base));
         }
         // every DLL keeps its export list in kernel memory: a program that names hundreds of them must not use it all
         let exported: usize = self.winx.dlls.iter().map(|d| d.exports.len()).sum();
@@ -210,7 +210,7 @@ impl Process {
         };
         let (path, file) = match found {
             Found::File(path, file) => (path, file),
-            Found::Loaded(base) => return Some(base),
+            Found::Loaded(base) => return Some(self.needed(base)),
             Found::Refused | Found::Missing => {
                 if matches!(found, Found::Refused) {
                     self.winx.search.error = 193;
@@ -231,9 +231,24 @@ impl Process {
         };
         self.winx.next_dll = next;
         let look = self.winx.search.look.clone();
-        let module = Dll { stem, path: path.clone(), base, size, exports: Vec::new(), names: 0, directory: 0..0, look };
+        let module = Dll {
+            stem,
+            path: path.clone(),
+            base,
+            size,
+            exports: Vec::new(),
+            names: 0,
+            directory: 0..0,
+            look,
+            refs: 0,
+            pinned: own,
+            needs: Vec::new(),
+        };
         let before = (self.winx.dlls.len(), self.winx.init.len(), self.winx.tls_modules.len());
-        let Ok((entry, _)) = self.map_image(&file, base, Some(module), depth + 1, fetch) else {
+        self.winx.loading.push(base);
+        let mapped = self.map_image(&file, base, Some(module), depth + 1, fetch);
+        self.winx.loading.pop();
+        let Ok((entry, _)) = mapped else {
             // what was loaded for it may import from it (DLLs may need each other): all of that goes too, with the calls
             // of its DllMain and TLS callbacks. Nothing older points there, imports are filled one DLL after the other.
             // The memory stays used, so that a new DLL never lies where an old address may still point.
@@ -245,9 +260,21 @@ impl Process {
             return None;
         };
         if entry != base {
-            self.winx.init.push((entry, base));
+            self.winx.init.push(dllcalls::Notify { function: entry, module: base, main: true });
         }
-        Some(base)
+        Some(self.needed(base))
+    }
+
+    /// The DLL that is being mapped, if there is one, needs the DLL at `base`.
+    fn needed(&mut self, base: u64) -> u64 {
+        if let Some(&parent) = self.winx.loading.last()
+            && parent != base
+            && let Some(dll) = self.winx.dlls.iter_mut().find(|d| d.base == parent)
+            && !dll.needs.contains(&base)
+        {
+            dll.needs.push(base);
+        }
+        base
     }
 }
 
@@ -264,8 +291,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(module.unwrap_or(0))
         }
         "GetModuleHandleExA" | "GetModuleHandleExW" => Done::Return(p.module_handle_ex(a, name.ends_with('W')) as u64),
-        // DLLs get no thread notifications anyway
-        "DisableThreadLibraryCalls" => Done::Return(1),
         // RtlPcToFileHeader(pc, &base): a C++ throw finds its module with it, msvcrt.dll already when it starts
         "RtlPcToFileHeader" => {
             let base = p.module_at(a[0]).unwrap_or(0);
@@ -274,7 +299,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "LoadLibraryA" | "LoadLibraryW" => load_call(p, rsp, a[0], name.ends_with('W'), 0),
         "LoadLibraryExA" | "LoadLibraryExW" => load_call(p, rsp, a[0], name.ends_with('W'), a[2] as u32),
-        "FreeLibrary" => Done::Return(1),
         "GetProcAddress" => procedure_call(p, rsp, a[0], a[1]),
         _ => Done::Next,
     }
@@ -298,7 +322,10 @@ fn load_call(p: &mut Process, rsp: u64, name: u64, wide: bool, flags: u32) -> Do
     let found = p.load_library(&name, 0, &mut None);
     p.winx.search.look = Default::default();
     if found.is_some() {
-        return started(p, rsp, found);
+        if let Some(dll) = found.and_then(|base| p.winx.dlls.iter_mut().find(|d| d.base == base)) {
+            dll.refs = dll.refs.saturating_add(1);
+        }
+        return p.attach(rsp, found.unwrap_or(0));
     }
     // the same name gives the same handle, and only names of the system are kept
     let stem = Process::module_stem(&name);
@@ -312,14 +339,6 @@ fn load_call(p: &mut Process, rsp: u64, name: u64, wide: bool, flags: u32) -> Do
         p.winx.modules.len() - 1
     });
     Done::Return(SYSTEM_HANDLES + index as u64 * 0x1_0000)
-}
-
-/// Returns `result` to the program after what was just loaded got its TLS callbacks and
-/// `DllMain(module, DLL_PROCESS_ATTACH, 0)`.
-fn started(p: &mut Process, rsp: u64, result: Option<u64>) -> Done {
-    let calls: Vec<(u64, [u64; 4])> =
-        core::mem::take(&mut p.winx.init).into_iter().map(|(f, m)| (f, [m, 1, 0, 0])).collect();
-    p.call_chain(rsp, &calls, Some(result.unwrap_or(0)))
 }
 
 /// `GetProcAddress(module, name or number)`. A function that is not implemented is not there: the program falls back
@@ -337,7 +356,9 @@ fn procedure_call(p: &mut Process, rsp: u64, module: u64, name: u64) -> Done {
             // a forwarder loads its DLL from where this one's own were looked for
             p.winx.absent.clear();
             p.winx.search.look = look;
+            p.winx.loading.push(module);
             let found = p.export_address(module, &function, 0, &mut None);
+            p.winx.loading.pop();
             p.winx.search.look = Default::default();
             found
         }
@@ -348,6 +369,9 @@ fn procedure_call(p: &mut Process, rsp: u64, module: u64, name: u64) -> Done {
     };
     if found.is_none() {
         p.set_error(127);
+        if !p.winx.init.is_empty() {
+            p.late_error(127);
+        }
     }
-    started(p, rsp, found)
+    p.attach(rsp, found.unwrap_or(0))
 }
