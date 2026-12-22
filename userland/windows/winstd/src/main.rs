@@ -5,7 +5,9 @@ mod alertable;
 mod badptr;
 mod completion;
 mod crt;
+mod cxx;
 mod dlls;
+mod epilog;
 mod files;
 mod gdi;
 mod gui;
@@ -24,6 +26,7 @@ mod procs;
 mod race;
 mod seh;
 mod sehfault;
+mod sehmore;
 mod shlwapi;
 mod suspended;
 mod sync;
@@ -51,9 +54,16 @@ fn main() {
         Some("seh") => seh::run(),
         Some("sehbad") => seh::unhandled(),
         Some("sehfault") => sehfault::run(),
-        Some("sehstack") => sehfault::stack(),
+        Some("sehstack") => sehmore::stack(sehfault::overflow),
         Some("sehunhandled") => sehfault::unhandled(),
         Some("sehfilter") => sehfault::filter(),
+        Some("sehepilog") => epilog::run(),
+        Some("sehsse") => sehmore::sse(),
+        Some("sehbroken") => sehfault::broken(),
+        Some("sehmore") => sehmore::run(),
+        Some("cxx") => cxx::run(),
+        Some("cxxnoexcept3") => cxx::leave_noexcept(3),
+        Some("cxxnoexcept4") => cxx::leave_noexcept(4),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
         Some("sysext") => sysext::run(),

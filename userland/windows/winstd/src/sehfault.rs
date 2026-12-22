@@ -1,6 +1,6 @@
 //! `hello-winstd sehfault`: CPU faults as structured exceptions (access violations with their read/write/execute
 //! information, divide by zero, breakpoint, illegal instruction), and the vectored handlers. The output is the same
-//! on Windows and DerpOS. `sehstack` (stack overflow) and `sehunhandled` check what only DerpOS promises.
+//! on Windows and DerpOS. `sehunhandled` checks what only DerpOS promises.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -14,6 +14,7 @@ unsafe extern "system" {
     fn AddVectoredContinueHandler(first: u32, handler: extern "system" fn(*const Pointers) -> i32) -> *mut c_void;
     fn RemoveVectoredContinueHandler(handle: *mut c_void) -> u32;
     fn RaiseException(code: u32, flags: u32, count: u32, arguments: *const usize);
+    fn VirtualAlloc(address: *mut c_void, size: usize, kind: u32, protection: u32) -> *mut c_void;
     fn SetUnhandledExceptionFilter(filter: usize) -> usize;
 }
 
@@ -177,16 +178,8 @@ fn recurse(depth: u64) -> u64 {
     below + u64::from(std::hint::black_box(filler)[3])
 }
 
-extern "system" fn overflow() {
+pub(crate) extern "system" fn overflow() {
     std::hint::black_box(recurse(0));
-}
-
-/// `hello-winstd sehstack`: a stack overflow is an exception the program can handle.
-pub fn stack() {
-    MODE.store(0, Ordering::SeqCst);
-    let result = unsafe { seh_try(overflow) };
-    println!("overflow: {result} code {:x}", CODE.load(Ordering::SeqCst));
-    println!("sehstack: done");
 }
 
 /// `hello-winstd sehunhandled`: a fault nobody handles ends the program as before (DerpOS: exit code 139).
@@ -200,6 +193,15 @@ extern "system" fn top_filter(pointers: *const Pointers) -> i32 {
     let record = unsafe { &*(*pointers).record };
     println!("top filter: code {:x}", record.code);
     1
+}
+
+/// `hello-winstd sehbroken`: a fault on a stack that ends right above: the search for a handler runs out of it.
+pub fn broken() {
+    println!("sehbroken: illegal instruction");
+    let size = 0x1_0000;
+    let stack = unsafe { VirtualAlloc(std::ptr::null_mut(), size, 0x3000, 4) };
+    unsafe { std::arch::asm!("mov rsp, {}", "ud2", in(reg) stack as usize + size - 16) };
+    println!("sehbroken: still here");
 }
 
 /// `hello-winstd sehfilter`: the unhandled exception filter of the program sees the fault.

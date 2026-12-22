@@ -2,15 +2,20 @@
 //! second pass, `unwind`). This is what ntdll's RtlDispatchException and RtlUnwindEx do on Windows; the frames are
 //! walked with the unwind tables of the program and its DLLs.
 
+use core::ptr::null_mut;
+
 use super::context::Context;
 use super::image::{Image, module_of};
+use super::thread::state;
 use super::unwind::{Frame, UNW_FLAG_EHANDLER, UNW_FLAG_UHANDLER, leaf, virtual_unwind};
 
 pub const EXCEPTION_NONCONTINUABLE: u32 = 1;
 pub const EXCEPTION_UNWINDING: u32 = 2;
 pub const EXCEPTION_EXIT_UNWIND: u32 = 4;
 pub const EXCEPTION_TARGET_UNWIND: u32 = 0x20;
+pub const STATUS_UNWIND_CONSOLIDATE: u32 = 0x8000_0029;
 const STATUS_UNWIND: u32 = 0xC000_0027;
+const STATUS_NONCONTINUABLE_EXCEPTION: u32 = 0xC000_0025;
 const STATUS_INVALID_DISPOSITION: u32 = 0xC000_0026;
 const STATUS_BAD_STACK: u32 = 0xC000_0028;
 
@@ -78,15 +83,25 @@ struct Step {
     /// `next` is the context of a CPU fault: it may be an address in no module (a call through a null pointer), which
     /// is unwound like a leaf function.
     faulted: bool,
+    /// The next frame has a catch block running on top of it: the record of that unwind, else null.
+    resumed: *mut Record,
+}
+
+/// The frames unwind codes cannot describe: the dispatcher of a CPU fault, whose caller is the code that faulted, and
+/// the one a catch block runs on, whose caller is the frame that catches (with the record of that unwind).
+pub fn special_frame(pc: u64, rsp: u64) -> Option<(Context, *mut Record)> {
+    let faulted = || super::fault::faulting_context(pc, rsp).map(|context| (context, null_mut()));
+    super::resume::consolidated(pc, rsp).or_else(faulted)
 }
 
 /// Unwinds the frame `context` is in; None where the walk ends: an address in no module (except for a fault's own
 /// context, `faulted`), or damaged tables.
-fn step(kind: u32, context: &Context, faulted: bool) -> Option<Step> {
+fn look(kind: u32, context: &Context, faulted: bool) -> Option<Step> {
     let pc = context.rip();
-    if let Some(next) = super::fault::faulting_context(pc, context.rsp()) {
+    if let Some((next, resumed)) = special_frame(pc, context.rsp()) {
         let frame = Frame { handler: 0, data: 0, frame: context.rsp() };
-        return (next.rsp() > context.rsp()).then_some(Step { base: 0, function: 0, frame, next, faulted: true });
+        let faulted = resumed.is_null();
+        return (next.rsp() > context.rsp()).then_some(Step { base: 0, function: 0, frame, next, faulted, resumed });
     }
     let Some(image) = module_of(pc).and_then(Image::at) else {
         let mut next = *context;
@@ -97,6 +112,7 @@ fn step(kind: u32, context: &Context, faulted: bool) -> Option<Step> {
             frame,
             next,
             faulted: false,
+            resumed: null_mut(),
         });
     };
     let mut next = *context;
@@ -105,13 +121,23 @@ fn step(kind: u32, context: &Context, faulted: bool) -> Option<Step> {
         None => (0, leaf(&mut next)),
     };
     // the stack grows towards lower addresses: a frame that does not move the stack pointer up is a loop
-    (next.rsp() > context.rsp()).then_some(Step { base: image.base, function, frame, next, faulted: false })
+    let (base, faulted, resumed) = (image.base, false, null_mut());
+    (next.rsp() > context.rsp()).then_some(Step { base, function, frame, next, faulted, resumed })
+}
+
+/// `look`, with a mark that a fault now comes from the walk: the stack or the tables are damaged.
+fn step(kind: u32, context: &Context, faulted: bool) -> Option<Step> {
+    let state = state();
+    unsafe { (&raw mut (*state).walking).write_volatile(1) };
+    let found = look(kind, context, faulted);
+    unsafe { (&raw mut (*state).walking).write_volatile(0) };
+    found
 }
 
 /// Calls the language handler of a frame.
 fn call(
     step: &Step,
-    kind: u32,
+    resumed: *mut Record,
     record: *mut Record,
     original: *mut Context,
     current: *mut Context,
@@ -130,9 +156,17 @@ fn call(
         scope: 0,
         fill: 0,
     };
-    let _ = kind;
+    unsafe { (*state()).resumed = resumed };
     let routine: Routine = unsafe { core::mem::transmute(step.frame.handler) };
     unsafe { routine(record, step.frame.frame, original, &mut dispatch) }
+}
+
+/// A handler gave an answer that cannot be followed: that is an exception of its own.
+fn raise_from(record: *mut Record, code: u32) {
+    let mut nested = Record::new(code, EXCEPTION_NONCONTINUABLE, 0);
+    nested.nested = record;
+    unsafe { super::RtlRaiseException(&mut nested) };
+    terminate(code)
 }
 
 /// The first pass: asks the handlers of the frames from `original` up. True: a handler said to go on with
@@ -140,18 +174,19 @@ fn call(
 pub fn dispatch_exception(record: *mut Record, original: *mut Context) -> bool {
     let mut context = unsafe { *original };
     // a raised exception starts in a module; a CPU fault may start anywhere
-    let mut faulted = true;
+    let (mut faulted, mut resumed) = (true, null_mut());
     for _ in 0..FRAME_LIMIT {
         let Some(found) = step(UNW_FLAG_EHANDLER, &context, faulted) else { return false };
         faulted = found.faulted;
         if found.frame.handler != 0 {
-            match call(&found, UNW_FLAG_EHANDLER, record, original, &mut context, 0) {
-                CONTINUE_EXECUTION => return unsafe { (*record).flags } & EXCEPTION_NONCONTINUABLE == 0,
+            match call(&found, resumed, record, original, &mut context, 0) {
+                CONTINUE_EXECUTION if unsafe { (*record).flags } & EXCEPTION_NONCONTINUABLE == 0 => return true,
+                CONTINUE_EXECUTION => raise_from(record, STATUS_NONCONTINUABLE_EXCEPTION),
                 CONTINUE_SEARCH | NESTED | COLLIDED => {}
-                _ => return false,
+                _ => raise_from(record, STATUS_INVALID_DISPOSITION),
             }
         }
-        context = found.next;
+        (context, resumed) = (found.next, found.resumed);
     }
     false
 }
@@ -166,7 +201,7 @@ pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64
     let record = if record.is_null() { &mut local as *mut Record } else { record };
     let extra = if target_frame == 0 { EXCEPTION_EXIT_UNWIND } else { 0 };
     unsafe { (*record).flags |= EXCEPTION_UNWINDING | extra };
-    let mut faulted = true; // the first context may be a fault's
+    let (mut faulted, mut resumed) = (true, null_mut()); // the first context may be a fault's
     for _ in 0..FRAME_LIMIT {
         let found = step(UNW_FLAG_UHANDLER, unsafe { &*context }, faulted);
         let Some(found) = found else {
@@ -180,7 +215,7 @@ pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64
             unsafe { (*record).flags |= EXCEPTION_TARGET_UNWIND };
         }
         if found.frame.handler != 0 {
-            match call(&found, UNW_FLAG_UHANDLER, record, context, context, target_ip) {
+            match call(&found, resumed, record, context, context, target_ip) {
                 CONTINUE_SEARCH | COLLIDED => {}
                 _ => terminate(STATUS_INVALID_DISPOSITION),
             }
@@ -191,7 +226,7 @@ pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64
         if target_frame != 0 && found.frame.frame > target_frame {
             terminate(STATUS_BAD_STACK);
         }
-        faulted = found.faulted;
+        (faulted, resumed) = (found.faulted, found.resumed);
         unsafe { *context = found.next };
     }
     unsafe {
@@ -202,7 +237,8 @@ pub fn unwind(target_frame: u64, target_ip: u64, record: *mut Record, value: u64
         if target_ip != 0 {
             (*context).set_rip(target_ip);
         }
-        super::context::RtlRestoreContext(context, record.cast());
+        (*context).settle();
+        super::resume::RtlRestoreContext(context, record.cast());
     }
     // RtlRestoreContext does not return
     loop {}

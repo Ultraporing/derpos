@@ -51,10 +51,6 @@ pub(super) const SYSTEM_DLLS: &[&str] = &[
     "cryptsp",
 ];
 
-/// C functions that are machine code in the program's window.
-pub(super) const NATIVE_NAMES: [&str; 8] =
-    ["memcpy", "memmove", "memset", "_initterm", "_initterm_e", "strlen", "strcmp", "memchr"];
-
 /// Functions that run in the program, from `derpbase.dll` (userland/windows/winbase).
 pub(super) const USER_NAMES: &[&str] = &[
     "InitOnceInitialize",
@@ -85,4 +81,25 @@ pub(super) const USER_NAMES: &[&str] = &[
     "RemoveVectoredExceptionHandler",
     "AddVectoredContinueHandler",
     "RemoveVectoredContinueHandler",
+    "__CxxFrameHandler3",
+    "__CxxFrameHandler4",
+    "_CxxThrowException",
+    "__current_exception",
+    "__current_exception_context",
+    "__uncaught_exception",
+    "__uncaught_exceptions",
+    "__std_exception_copy",
+    "__std_exception_destroy",
+    "__std_terminate",
+    "terminate",
+    "set_terminate",
+    // C functions on memory and strings (cmem.rs)
+    "memcpy",
+    "memmove",
+    "memset",
+    "memchr",
+    "strlen",
+    "strcmp",
+    "_initterm",
+    "_initterm_e",
 ];

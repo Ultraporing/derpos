@@ -9,7 +9,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     };
     let none = Done::Return(0);
     match name {
-        "ExitProcess" | "exit" | "_exit" | "terminate" => Done::Exit(a[0] as i32),
+        "ExitProcess" | "exit" | "_exit" => Done::Exit(a[0] as i32),
         // a few features the C runtime asks about: SSE2 and the ones every x86-64 CPU has; no fast fail
         "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
         "GetStartupInfoW" | "GetStartupInfoA" => {
@@ -50,6 +50,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "HeapFree" | "free" => Done::Return(1),
         "GetProcessHeap" => Done::Return(0x1000),
         "HeapAlloc" => Done::Return(p.heap_alloc(a[2])),
+        "malloc" => Done::Return(p.heap_alloc(a[0])),
+        // the heap gives every page out once, so that new memory is always zero
+        "calloc" => Done::Return(a[0].checked_mul(a[1]).map_or(0, |size| p.heap_alloc(size))),
+        "abort" => Done::Exit(0xC000_0409_u32 as i32),
         // HeapReAlloc(heap, flags, memory, size)
         "HeapReAlloc" => {
             let old = if a[2] >= 16 && p.accessible(a[2] - 16, 8, false) {
@@ -182,6 +186,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "IsThreadAFiber" | "IsDebuggerPresent" => none,
         "SetThreadStackGuarantee" => Done::Return(1),
+        "_resetstkoflw" => Done::Return(p.rearm_stack(rsp) as u64),
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 16) }
@@ -205,11 +210,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         // the C runtime start-up and shut-down
-        "__current_exception" | "__current_exception_context" | "__p__commode" => Done::Return(SCRATCH + 0x20),
+        "__p__commode" => Done::Return(SCRATCH + 0x20),
         "__p___argc" => Done::Return(SCRATCH),
         "__p___argv" => Done::Return(SCRATCH + 8),
         "_get_initial_narrow_environment" => Done::Return(SCRATCH + 0x10),
-        "__CxxFrameHandler3" => Done::Return(1),
         "_set_app_type"
         | "_seh_filter_exe"
         | "_configure_narrow_argv"

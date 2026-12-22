@@ -1,7 +1,7 @@
 //! Who would have to provide an imported function, following the rules of the kernel's loader.
 
 use super::apinames::API;
-use super::modulenames::{NATIVE_NAMES, RUNTIME_DLLS, SYSTEM_DLLS, USER_NAMES};
+use super::modulenames::{RUNTIME_DLLS, SYSTEM_DLLS, USER_NAMES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -33,7 +33,7 @@ pub fn stem(name: &str) -> String {
 
 pub fn classify(dll: &str, function: &str, local: &[Module], in_system: &dyn Fn(&str) -> bool) -> Kind {
     let ordinal = function.starts_with('#');
-    let implemented = !ordinal && ([API, &NATIVE_NAMES, USER_NAMES].iter().any(|names| names.contains(&function)));
+    let implemented = !ordinal && ([API, USER_NAMES].iter().any(|names| names.contains(&function)));
     let mut name = stem(dll);
     let crt = name.starts_with("api-ms-win-crt-");
     if crt {

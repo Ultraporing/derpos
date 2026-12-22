@@ -6,5 +6,5 @@ license = "GPL-2.0-or-later"
 description = "A program with Rust's standard library for Windows, for DerpOS's PE loader"
 
 [profile.release]
-panic = "abort"
+panic = "unwind"
 opt-level = "s"

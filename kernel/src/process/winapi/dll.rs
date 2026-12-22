@@ -22,7 +22,9 @@ const NOT_FOUND: u32 = 126;
 /// Does DerpOS provide the module's functions itself? Of the C runtimes it has the most used functions, for a program
 /// whose runtime is not there.
 fn is_provided(stem: &str) -> bool {
-    SYSTEM_DLLS.contains(&stem) || stem.starts_with("api-ms-") || matches!(stem, "msvcrt" | "ucrtbase" | "vcruntime140")
+    SYSTEM_DLLS.contains(&stem)
+        || stem.starts_with("api-ms-")
+        || matches!(stem, "msvcrt" | "ucrtbase" | "vcruntime140" | "vcruntime140_1")
 }
 
 impl Process {
@@ -112,7 +114,7 @@ impl Process {
             Some(number) => ordinals::known(stem, number.parse().ok()?)?,
             None => function,
         };
-        let implemented = NATIVE_NAMES.contains(&function) || USER_NAMES.contains(&function) || API.contains(&function);
+        let implemented = USER_NAMES.contains(&function) || API.contains(&function);
         if !is_provided(stem) || !implemented { None } else { self.stub_for(function).ok() }
     }
 

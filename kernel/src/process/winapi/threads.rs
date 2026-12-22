@@ -85,6 +85,7 @@ impl Process {
         }
         let (stack, block) = (stack as u64, block as u64);
         let top = stack + stack_size;
+        self.guard_thread_stack(stack..top);
         let return_stub = match self.stub_for("$thread_return") {
             Ok(a) => a,
             Err(_) => return fail(self, 8),
