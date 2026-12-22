@@ -68,6 +68,8 @@ struct Device {
     notify: Notify,
     instance: u64,
     tid: u32,
+    /// The service thread's stack at its first callback: every callback frame is built from it.
+    top: u64,
     queue: VecDeque<Buffer>,
     /// All samples pushed, not yet all played.
     draining: VecDeque<Buffer>,
@@ -212,6 +214,7 @@ impl Process {
             notify,
             instance,
             tid: 0,
+            top: 0,
             queue: VecDeque::new(),
             draining: VecDeque::new(),
             pushed: 0,
@@ -382,7 +385,13 @@ impl Process {
             if let Some((function, args)) = self.wave_notify(notify, handle, instance, WOM_DONE, header) {
                 // the callback returns to the stub, which goes on with the device; above the return address lie
                 // the shadow space and the fifth argument (0)
-                let top = self.peek64(task::gs_base() + 8);
+                // each return leaves the stack lower than it was: start from the first one, so that it does not run out
+                let now = self.peek64(task::gs_base() + 8);
+                let Some(device) = self.winx.waves.find(handle) else { return Step::Stop };
+                if device.top == 0 {
+                    device.top = now;
+                }
+                let top = device.top;
                 let at = top.wrapping_sub(0x38);
                 let mut frame = [0u8; 0x30];
                 frame[..8].copy_from_slice(&self.winx.waves.stub.to_le_bytes());

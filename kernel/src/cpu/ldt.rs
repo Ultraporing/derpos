@@ -68,9 +68,16 @@ pub fn set(cpu: usize, table: Option<(&[u64], [u16; 2], [u16; 2])>) {
             LOADED[cpu].store(true, Ordering::Relaxed);
             load_data(data);
             // `tls::load` has nulled the table's selectors: it ran without the table
-            let [fs, gs] = extra.map(|s| if loadable(descriptors, s) { s } else { 0 });
-            // SAFETY: null selectors, or segments of the loaded table that cannot fault (checked)
-            unsafe { asm!("mov fs, {0:x}", "mov gs, {1:x}", in(reg) fs, in(reg) gs) }
+            // only selectors of the table: the global ones `tls::load` has dealt with
+            let [fs, gs] = extra;
+            if fs & 4 != 0 && loadable(descriptors, fs) {
+                // SAFETY: a segment of the loaded table that cannot fault (checked)
+                unsafe { asm!("mov fs, {0:x}", in(reg) fs) }
+            }
+            if gs & 4 != 0 && loadable(descriptors, gs) {
+                // SAFETY: as for FS
+                unsafe { asm!("mov gs, {0:x}", in(reg) gs) }
+            }
         }
         None => {
             if LOADED[cpu].load(Ordering::Relaxed) {
