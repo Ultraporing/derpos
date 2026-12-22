@@ -36,7 +36,9 @@ pub fn find(module: &[u8], ordinal: u16) -> Option<u16> {
 }
 
 pub fn missing(module: &[u8], ordinal: u16) -> &'static str {
-    println!("win16: {}.{ordinal} is imported but not provided", alloc::string::String::from_utf8_lossy(module));
+    // the name is the file's: nothing in it may reach the terminal as a control sequence
+    let name: alloc::string::String = module.iter().filter(|b| matches!(b, b' '..=b'~')).map(|&b| b as char).collect();
+    println!("win16: {name}.{ordinal} is imported but not provided");
     "the program imports a function DerpOS does not provide"
 }
 

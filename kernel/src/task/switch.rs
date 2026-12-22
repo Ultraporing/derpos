@@ -74,7 +74,7 @@ pub fn switch(frame: *mut Frame) -> *mut Frame {
                 cpu::set_gs_base(user.gs_base);
             }
             load_root(user.root);
-            cpu::ldt::set(cpu, user.ldt.as_ref().map(|(table, data)| (&**table, *data)));
+            cpu::ldt::set(cpu, user.ldt.as_ref().map(|(table, data)| (&**table, *data, user.selectors)));
         }
         None => load_root(kernel_root()),
     }
