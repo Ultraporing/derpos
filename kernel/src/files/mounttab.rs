@@ -116,6 +116,25 @@ impl Files {
         }
     }
 
+    /// Runs `mount`, which may unmount volume `id` and mount it again (another mode): if it is mounted afterwards, its
+    /// mount points are kept, for the user asked for the change of mode only. Returns those that are gone. A volume
+    /// that is really unmounted, or whose medium was changed, takes its points with it: a later mount does not get
+    /// them back.
+    pub fn keeping_points<T>(&mut self, id: &str, mount: impl FnOnce(&mut Files) -> T) -> (T, Vec<String>) {
+        self.drop_stale();
+        let live = self.handle(id).is_ok();
+        let before = self.points.clone();
+        let result = mount(self);
+        if live && self.is_mounted(id) {
+            let mounted = self.mounted_list();
+            self.points = before.into_iter().filter(|p| mounted.iter().any(|(m, ..)| *m == p.id)).collect();
+            return (result, Vec::new());
+        }
+        let gone = before.into_iter().filter(|p| p.id == id).map(|p| p.path);
+        let gone = gone.filter(|path| !self.points.iter().any(|p| p.path == *path)).collect();
+        (result, gone)
+    }
+
     /// Forgets the mount points of every volume that is not mounted (any more).
     pub(super) fn prune_points(&mut self) {
         let mounted = self.mounted_list();

@@ -85,12 +85,11 @@ impl Browser {
         }
         // the tick box counts for one mount only: the next foreign disk is read-only again
         let writable = core::mem::take(&mut self.places.read_write);
-        let mounted = if writable {
-            mount_writable(files, name)
-        } else {
-            files.mount_volume(name, false).map_err(|e| e.message())
-        };
-        match mounted {
+        let (mounted, gone) = files.keeping_points(name, |files| match writable {
+            true => mount_writable(files, name),
+            false => files.mount_volume(name, false).map_err(|e| e.message()),
+        });
+        match mounted.map_err(|e| with_gone(e, &gone)) {
             Ok(fs) => {
                 trace::line(&format!("gui: explorer mounted {name} {fs} {}", if writable { "rw" } else { "ro" }));
                 self.path = String::from("/");
@@ -103,6 +102,11 @@ impl Browser {
             }
         }
     }
+}
+
+/// The message of a failed mount with the mount points that went with the volume.
+fn with_gone(message: String, gone: &[String]) -> String {
+    if gone.is_empty() { message } else { format!("{message}. No mount points any more: {}", gone.join(", ")) }
 }
 
 /// Mounts `name` read-write. The desktop's terminals get the desktop's volume read-only when they open, which
@@ -131,11 +135,10 @@ pub(in crate::gui) fn remount_writable(files: &mut Files, path: &str) -> Result<
         return Err(String::from("Log in before mounting a volume."));
     }
     // mount_volume writes back and replaces the current volume; others mounted in the background stay
-    match mount_writable(files, &name) {
-        Ok(_) => Ok(name),
-        Err(e) => {
+    let (mounted, gone) = files.keeping_points(&name, |files| {
+        mount_writable(files, &name).inspect_err(|_| {
             let _ = files.mount_volume(&name, false);
-            Err(e)
-        }
-    }
+        })
+    });
+    mounted.map(|_| name.clone()).map_err(|e| with_gone(e, &gone))
 }

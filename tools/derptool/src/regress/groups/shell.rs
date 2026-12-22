@@ -174,6 +174,7 @@ pub const HOSTILE_DISK: Group = Group {
     checks: &[
         "hostile disk: a name with a slash is not listed",
         "hostile disk: removing a folder that is the root again keeps the other files",
+        "hostile disk: folders nested too deep are neither removed nor copied, not even in part",
     ],
     run: crate::regress::hostile::g_hostile,
 };

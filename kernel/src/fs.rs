@@ -54,6 +54,10 @@ pub trait FileSystem: Send {
     fn rename(&mut self, _from: &str, _to: &str) -> Result<bool> {
         Ok(false)
     }
+    /// Can `rename` give a file another name in its folder?
+    fn renames(&self) -> bool {
+        false
+    }
     fn mkdir(&mut self, _path: &str) -> Result<()> {
         Err("read-only filesystem")
     }
