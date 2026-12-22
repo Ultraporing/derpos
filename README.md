@@ -38,6 +38,8 @@ data you care about.
 | ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
 | **Sound settings** | |
 | ![Settings: sound card, outputs and volumes](docs/screenshots/settings-sound.png) | |
+| **Windows message box** | |
+| ![A Windows program's message box with Yes, No and Cancel on the desktop](docs/screenshots/win-messagebox.png) | |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
 | **Text editor (desktop)** | **`edit` (text mode)** |

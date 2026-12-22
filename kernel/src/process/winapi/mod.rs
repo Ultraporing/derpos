@@ -131,6 +131,7 @@ mod mapping;
 mod memapi;
 mod memdc;
 mod modulenames;
+mod msgbox;
 mod multimedia;
 mod namedpipes;
 mod ntpipes;
@@ -300,7 +301,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 42] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -325,6 +326,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 42] = [
     find::call,
     coninput::call,
     winpos::call,
+    msgbox::call,
     window::call,
     dib::call,
     memdc::call,
@@ -373,4 +375,5 @@ pub(super) fn selftest() -> bool {
         && faults::selftest()
         && dllcalls::selftest()
         && wavefmt::selftest()
+        && msgbox::selftest()
 }

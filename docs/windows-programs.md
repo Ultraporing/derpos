@@ -141,7 +141,10 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   drawn outside the surface. The drawing functions work on DIB sections too. `GetDIBits` and `SetDIBits` (24 and 32 bit,
   uncompressed), `CreateBitmap` (32 bit and monochrome), `GetObject` of a bitmap and `GetDC(0)` (for making compatible
   bitmaps). There is one font of 8 by 16 (`GetTextMetrics`). Not yet: mirrored blits, other fonts and sizes, clipping
-  regions, menus and dialogs (`MessageBox` only writes its text to the terminal)
+  regions, menus and dialogs
+- `MessageBox` (A, W, Ex): on the desktop a window with the buttons of its type; the calling thread waits, Enter takes
+  the default button, Escape and the close button cancel. Without the desktop the text goes to the terminal and the
+  answer is No or Cancel where there is one. No icons; the program's other windows are not repainted meanwhile
 
 ## What does not work yet
 
