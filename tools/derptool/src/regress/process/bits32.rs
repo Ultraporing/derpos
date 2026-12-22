@@ -30,7 +30,11 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run znebad.exe",
         "run zneimp.exe",
         "run zne16.exe",
-        "echo alive"
+        "echo alive",
+        "mount d0p1 -w",
+        "run znecrt.exe alpha beta",
+        "run zneuaf.exe",
+        "mount d0p1"
     ]
 }
 
@@ -97,7 +101,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     );
     let waits = ["libc: waitid ok", "libc: thread fork ok", "libc: execd 2", "libc: thread exec ok"];
     r.check("32 bit program: waitid, fork and execve from threads", waits.iter().all(|w| o[18].contains(w)));
-    let win16 = ["hello from 16 bit", "segments kept", "MessageBox [NE16]: a box from 16 bit", "exit code 7"];
+    let win16 = ["hello from 16 bit", "segments kept", "[NE16] a box from 16 bit", "exit code 7"];
     let works = |out: &str| win16.iter().all(|w| out.contains(w));
     r.check("16 bit program: segments, relocations, KERNEL and USER by ordinal, preemption", works(&o[19]));
     // a real CPU reports the limit as exception 13, QEMU does not check limits and faults on the page (14)
@@ -116,5 +120,14 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
             && !o[22].contains("NOT STOPPED")
             && works(&o[24])
             && o[25].contains("alive"),
+    );
+    let crt = ["alpha beta|", "sixteen bits read back", "memory works", "exit code 5"];
+    r.check(
+        "16 bit program: start-up code, command line, DOS files, global and local memory, imports by name",
+        crt.iter().all(|w| o[27].contains(w)),
+    );
+    r.check(
+        "16 bit program: a freed selector kept in ES faults the program, not the kernel",
+        stopped(&o[28], "CPU exception 13") || stopped(&o[28], "CPU exception 14"),
     );
 }

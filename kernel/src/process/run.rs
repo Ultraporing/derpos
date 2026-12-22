@@ -33,7 +33,7 @@ pub(super) fn run_with(
     }
     // a 16 bit Windows program (NE) starts with segments of its own
     let (win16, entry, stack) = if win16::is_ne(file) {
-        let start = process.load_win16(file)?;
+        let start = process.load_win16(file, arguments)?;
         (Some(start), 0, 0)
     } else {
         let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;

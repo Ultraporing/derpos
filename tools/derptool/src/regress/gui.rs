@@ -234,6 +234,30 @@ pub fn g_gui_win(r: &mut R) {
         ],
     );
     r.check("desktop: MessageBox of a Windows program waits for a button", ok);
+    // a 16 bit program: its message loop, painting, a click and keys, and the end through WM_DESTROY
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "type:run znewin.exe",
+            "expect:win16: created",
+            "expect:win16: painted",
+            "wait:1",
+            "shot:win16-window",
+            "move:250,200",
+            "click",
+            "expect:win16: click",
+            "type:x",
+            "expect:win16: key",
+            "type:q",
+            "expect:win16: destroyed",
+            "expect:exit code 7",
+        ],
+    );
+    r.check("desktop: a 16 bit Windows program opens a window and runs its message loop", ok);
 }
 
 pub fn g_gui_bgout(r: &mut R) {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added (#95): 16-bit Windows programs start as compiled ones do (`InitTask`, PSP and command line), with movable
+  segments, imports by name, `INT 21h` file calls, global and local memory and windows with a message loop on the
+  desktop. No controls, menus, dialogs or resources yet.
+
 - Fixed (#34, #95, #96): `MessageBoxA` no longer treats its texts as paths (long ones are cut); a `waveOut` callback
   may read all its arguments; 16-bit programs keep FS and GS over thread switches; imported names are filtered before
   they are printed; looped wave buffers are refused instead of being played once.
