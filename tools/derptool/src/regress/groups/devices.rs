@@ -130,6 +130,8 @@ pub const SOUND: Group = Group {
         "sound: duplex codec lists an input",
         "record: 1 s from the microphone into a WAV file",
         "bad record arguments are reported",
+        "winmm: buffers are done by event and callback, pause and reset",
+        "winmm: a Windows program's 1000 Hz sound reaches the card (N Hz, N s)",
     ],
     run: g_sound,
 };

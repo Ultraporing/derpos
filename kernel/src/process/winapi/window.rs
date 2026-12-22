@@ -432,11 +432,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "CreateFontW" | "CreateFontIndirectW" => Done::Return(1),
-        "MessageBoxW" => {
-            let (text, caption) = (p.wide(a[1], 512).unwrap_or_default(), p.wide(a[2], 128).unwrap_or_default());
-            console::print_for(p.output_terminal, &alloc::format!("\n[{caption}] {text}\n"));
-            Done::Return(1)
-        }
         _ => Done::Next,
     }
 }

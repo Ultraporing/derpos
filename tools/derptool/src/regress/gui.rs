@@ -209,6 +209,31 @@ pub fn g_gui_win(r: &mut R) {
     ]);
     let (ok, _) = r.gui("gui", Some(&udisk), &steps);
     r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);
+    // message boxes: Enter takes the default button, Escape cancels, a click chooses
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "type:run winstd.exe msgbox",
+            "wait:3",
+            "shot:win-messagebox",
+            "key:ret",
+            "expect:msgbox: 1 answered 7",
+            "wait:2",
+            "key:esc",
+            "expect:msgbox: 2 answered 2",
+            "wait:2",
+            "key:esc",
+            "wait:1",
+            "move:193,147",
+            "click",
+            "expect:msgbox: 3 answered 6",
+        ],
+    );
+    r.check("desktop: MessageBox of a Windows program waits for a button", ok);
 }
 
 pub fn g_gui_bgout(r: &mut R) {

@@ -201,6 +201,11 @@ pub fn selftest() -> bool {
     mixer::selftest() && paths::selftest() && wav::selftest()
 }
 
+/// Waits until the mixer has taken something or a sound was queued, at most `ticks` timer ticks.
+pub fn wait(ticks: u64) {
+    mixer::wait(ticks);
+}
+
 /// Is there a sound card with an output?
 pub fn present() -> bool {
     HDA.lock().is_some()

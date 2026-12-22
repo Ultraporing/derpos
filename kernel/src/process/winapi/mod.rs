@@ -78,6 +78,14 @@ pub(super) struct State {
     cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
     monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
+    waves: waveout::Waves,              // open sound devices (waveout.rs)
+}
+
+impl State {
+    /// The program ends: its sound devices close.
+    pub(in crate::process) fn end_sound(&mut self) {
+        self.waves = Default::default();
+    }
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -123,6 +131,7 @@ mod mapping;
 mod memapi;
 mod memdc;
 mod modulenames;
+mod msgbox;
 mod multimedia;
 mod namedpipes;
 mod ntpipes;
@@ -151,6 +160,8 @@ mod timers;
 mod tls;
 mod user32x;
 mod usermem;
+mod wavefmt;
+mod waveout;
 mod wildcard;
 mod window;
 mod winpos;
@@ -290,7 +301,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 41] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -315,6 +326,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 41] = [
     find::call,
     coninput::call,
     winpos::call,
+    msgbox::call,
     window::call,
     dib::call,
     memdc::call,
@@ -329,6 +341,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 41] = [
     sysinfo::call,
     sysmisc::call,
     winsock::call,
+    waveout::call,
     multimedia::call,
     devices::call,
     user32x::call,
@@ -361,4 +374,6 @@ pub(super) fn selftest() -> bool {
         && dllsearch::selftest()
         && faults::selftest()
         && dllcalls::selftest()
+        && wavefmt::selftest()
+        && msgbox::selftest()
 }

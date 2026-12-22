@@ -1,0 +1,10 @@
+wave: devices true
+wave: open 0, signalled 0
+wave: unprepared 34
+wave: busy 33 33
+wave: done 2 position 2 8820
+wave: close 0
+wave: function 0
+wave: paused done 0
+wave: reset 0 done 2 calls 2
+wave: close 0 opened 1 calls 3 closed 1

@@ -70,6 +70,7 @@ pub struct Native {
     pub dib: Option<(u64, bool)>, // a DIB section is selected: its memory and whether the first row is the top one
     pub erase: bool,              // the next paint sends WM_ERASEBKGND
     pub shown: bool,              // shown once: the first showing sends WM_SIZE and WM_MOVE
+    pub system: bool,             // a box of the kernel's for the program: its events are not the program's messages
     pub place: Place,             // style and position (native_place.rs)
 }
 
@@ -144,6 +145,7 @@ fn make(
         dib: None,
         erase: !hidden,
         shown: false,
+        system: false,
         place: Place::default(),
         raw_mouse: false,
         clip: false,
@@ -329,7 +331,7 @@ pub fn close_all(owner: u32) {
 /// Returns the window and the message.
 pub fn next_message(owner: u32, filter: Option<u32>, now: u64) -> Option<(u32, Event)> {
     let mut table = TABLE.lock();
-    let mine = |w: &Native| w.owner == owner && !w.closed && filter.is_none_or(|f| f == w.id);
+    let mine = |w: &Native| w.owner == owner && !w.closed && !w.system && filter.is_none_or(|f| f == w.id);
     for w in table.iter_mut().filter(|w| mine(w)) {
         if let Some(event) = w.events.pop_front() {
             return Some((w.id, event));

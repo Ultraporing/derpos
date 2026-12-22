@@ -16,6 +16,7 @@ mod gui;
 mod handlelist;
 mod mapping;
 mod memtime;
+mod msgbox;
 mod once;
 mod overlapped;
 mod pipecalls;
@@ -36,6 +37,7 @@ mod sync;
 mod sysext;
 mod sysui;
 mod tls;
+mod wave;
 mod winpos;
 mod writes;
 mod wsock;
@@ -74,6 +76,8 @@ fn main() {
         Some("sysext") => sysext::run(),
         Some("wsock") => wsock::run(),
         Some("sysui") => sysui::run(),
+        Some("msgbox") => msgbox::run(),
+        Some("wave") => wave::run(),
         Some("dlls") => dlls::run(),
         Some("dllpath") => dlls::path(),
         Some("dllloop") => dlls::endless(),
