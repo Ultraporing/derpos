@@ -31,6 +31,7 @@ pub(super) struct State {
     slots: u64,
     natives: u64,
     stacks: Vec<core::ops::Range<u64>>, // of the threads the program made; the first one's place is fixed (faults.rs)
+    thread_blocks: Vec<(u64, u64)>,     // environment block and stack start of each, released when it ends
     heap_cur: u64,
     heap_end: u64,
     modules: Vec<String>,
@@ -209,6 +210,7 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             }
             if matches!(done, Done::ThreadExit(_)) {
                 process.thread_ends(code as u32);
+                process.release_thread_memory();
             }
             // all 32 bits: GetExitCodeProcess gives them back
             process.thread_exit(matches!(done, Done::Exit(_)), code);
@@ -224,21 +226,21 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             frame.rsp = rsp;
             frame.vector = 0x81; // not a plain syscall return: sysret would overwrite rcx
             (frame.saved[12], frame.saved[11], frame.saved[7], frame.saved[6]) = (args[0], args[1], args[2], args[3]);
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
         Done::Unwind(value, rsp) => {
             unlock();
             cpu::cli();
             frame.rsp = rsp;
             frame.saved[14] = value;
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
         Done::Next => unreachable!("`call` answers every function"),
         Done::Return(value) => {
             unlock();
             cpu::cli();
             frame.saved[14] = value;
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
     }
 }

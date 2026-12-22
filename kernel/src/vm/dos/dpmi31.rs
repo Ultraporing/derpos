@@ -222,6 +222,8 @@ impl<H: Host> Dos<H> {
                     self.fail31(INVALID_SELECTOR);
                 }
             }
+            0x0305 => self.state_save_addresses(),
+            0x0306 => self.raw_switch_addresses(),
             0x0400 => {
                 self.put(Reg::Ax, 0x005A);
                 self.machine.set_ebx(3); // 32 bit programs, interrupts reflected in real mode, no virtual memory

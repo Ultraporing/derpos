@@ -112,19 +112,23 @@ impl Process {
 
     /// `MessageBox(owner, text, caption, type)`; runs without the process lock while it waits.
     fn message_box(&mut self, [_, text, caption, flags]: [u64; 4], wide: bool) -> u64 {
-        let flags = flags as u32;
         self.own.lock();
         let text = self.clipped(text, TEXT, wide).unwrap_or_default();
         let caption = self.clipped(caption, CAPTION, wide).unwrap_or_else(|| String::from("Error"));
+        let answer = self.ask_box(&caption, &text, flags as u32);
+        self.own.unlock();
+        answer
+    }
+
+    /// Shows a box and waits for the answer. The caller holds the process lock, which is given up while it waits.
+    pub(in crate::process) fn ask_box(&mut self, caption: &str, text: &str, flags: u32) -> u64 {
         let choices = buttons(flags);
-        let id = if crate::gui::active() { open(self.id as u32, &caption, &text, choices) } else { 0 };
+        let id = if crate::gui::active() { open(self.id as u32, caption, text, choices) } else { 0 };
         if id == 0 {
             console::print_for(self.output_terminal, &alloc::format!("\n[{caption}] {text}\n"));
-        }
-        self.own.unlock();
-        if id == 0 {
             return unasked(choices);
         }
+        self.own.unlock();
         // MB_DEFBUTTON2 and 3
         let default = choices.get((flags >> 8 & 0xF) as usize).unwrap_or(&choices[0]).1;
         let answer = loop {
@@ -151,6 +155,7 @@ impl Process {
             }
         };
         native::close(id);
+        self.own.lock();
         answer
     }
 }

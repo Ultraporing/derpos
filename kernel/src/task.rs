@@ -10,6 +10,7 @@ mod stats;
 mod switch;
 mod thread;
 mod user;
+mod vector;
 mod wait;
 
 pub use spawn::{
@@ -31,6 +32,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use rq::{HINTS, IDLE, RQ, count, set_count};
 use spawn::{ALL, Ptr};
 use thread::{State, Thread, first_frame};
+pub use vector::{VectorState, reset_control};
 
 const STACK_SIZE: usize = 512 * 1024;
 const GUARD: usize = 4096;

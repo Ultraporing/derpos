@@ -135,6 +135,7 @@ impl<H: Host> Dos<H> {
         ram[bios + REAL_RET as usize..bios + REAL_RET as usize + 4].copy_from_slice(&STUB);
         let at = bios + SWITCH as usize;
         ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCB]);
+        self.dpmi_raw_install();
     }
 
     /// The GDT and the IDT for a program of the kind that switches now.
@@ -305,6 +306,7 @@ impl<H: Host> Dos<H> {
             256 => self.exception_return(),
             257 => self.callback_return(),
             258 => self.interrupt_return(),
+            super::dpmi_raw::RAW_VECTOR => self.raw_to_real(),
             v if (IRQ_BASE as usize..IRQ_BASE as usize + 8).contains(&v) => self.irq_unhooked(v as u8 - IRQ_BASE),
             v if v < 0x20 => {
                 // the stub's gate pushed (error code for 8 and 10-14, 17), EIP, CS, EFLAGS of the faulting instruction

@@ -39,7 +39,7 @@ data you care about.
 | **Sound settings** | |
 | ![Settings: sound card, outputs and volumes](docs/screenshots/settings-sound.png) | |
 | **Windows message box** | |
-| ![A Windows program's message box with Yes, No and Cancel on the desktop](docs/screenshots/win-messagebox.png) | |
+| ![A Windows program's message box with Yes, No and Cancel on the desktop](docs/screenshots/win-messagebox.png) | ![A 16-bit Windows program's window with text and a filled rectangle](docs/screenshots/win-16bit.png) |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
 | **Text editor (desktop)** | **`edit` (text mode)** |
@@ -98,12 +98,13 @@ temporary file (`snapshot=on`).
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous and private copies of files), munmap, mprotect and mremap, which give memory back and set
   exactly the rights asked for, on every CPU,
-  nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
+  nanosleep, getpid, sched_yield, arch_prctl, poll, select, epoll, eventfd, timerfd and signalfd (64-bit). A
+  faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - 32-bit programs (Linux): static i386 ELF programs with a C library (musl) run in compatibility mode, on page tables
-  that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork, execve and signals. Not yet:
+  that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork, execve and signals (also for CPU faults). Not yet:
   dynamically linked programs, 32-bit Windows programs (#33)
-- 16-bit Windows programs (NE): only a first step, small programs without windows run (#95, [docs](docs/windows-programs.md))
+- 16-bit Windows programs (NE): small ones run, with windows; real Windows 3.x programs likely need more (#95, [docs](docs/windows-programs.md))
 - Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, the thread pool, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
 - Sound (docs/sound.md): Intel HD Audio driver with a generic codec graph (output and input paths, headphone jacks), a kernel mixer (channels, rate conversion, class and master volumes); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit), `volume`, `record file.wav [s]` (REC on the taskbar); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games

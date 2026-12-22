@@ -143,6 +143,9 @@ impl Process {
                 let mut bytes = target.bytes.lock();
                 let room = PIPE_SIZE.saturating_sub(bytes.len()).min(data.len() - done);
                 bytes.extend(&data[done..done + room]);
+                if room > 0 {
+                    target.added.fetch_add(1, Ordering::AcqRel);
+                }
                 done += room;
             }
             task::wake(key(&**target));
@@ -152,7 +155,8 @@ impl Process {
                     return if done > 0 { done as i64 } else { EAGAIN };
                 }
                 if self.interrupted() {
-                    return EINTR;
+                    // what is in the pipe counts: a restarted call would send it twice
+                    return if done > 0 { done as i64 } else { EINTR };
                 }
                 self.sleep_unlocked(key(&**target));
             }

@@ -9,6 +9,7 @@
 #![no_std]
 #![no_main]
 
+mod faults;
 mod signals;
 
 use core::ffi::{c_char, c_int};
@@ -242,6 +243,8 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
                 processes();
             } else if strcmp(mode, c"signals".as_ptr()) == 0 {
                 signals::run();
+            } else if strcmp(mode, c"faults".as_ptr()) == 0 {
+                faults::run();
             } else if strcmp(mode, c"threads".as_ptr()) == 0 {
                 threads();
             }

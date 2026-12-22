@@ -18,7 +18,7 @@ mod setup;
 mod stream;
 mod wav;
 
-pub use capture::{MAX_SECONDS, RECORDING, record, source as record_source};
+pub use capture::{MAX_SECONDS, RECORDING, Recorder, record, source as record_source};
 pub use channel::{CLASS_NAMES, Class, Stream, list as channels};
 pub use wav::{parse_wav, tone, wav_file};
 

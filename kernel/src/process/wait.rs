@@ -14,7 +14,7 @@ const CLD_EXITED: u32 = 1;
 const CLD_KILLED: u32 = 2;
 
 /// The signal that ended a program with this exit code, if one did.
-fn ended_by(code: i32) -> Option<u32> {
+pub(super) fn ended_by(code: i32) -> Option<u32> {
     (129..=192).contains(&code).then(|| code as u32 - 128)
 }
 

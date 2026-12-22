@@ -2,7 +2,8 @@
 //! next `spawn`. A new thread goes to an idle CPU if there is one, else into the queue of the spawning CPU.
 
 use super::rq::{HINTS, IDLE, RQ, count, this_cpu, with_local};
-use super::thread::{Link, State, Thread, User, VectorState, first_frame, new_stack};
+use super::thread::{Link, State, Thread, User, first_frame, new_stack};
+use super::vector::VectorState;
 use super::{Job, kernel_root, load_root, yield_now};
 use crate::cpu::{self, Frame};
 use crate::sync::Lock;
@@ -10,7 +11,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// A pointer to a thread, which lives forever.
 pub(super) struct Ptr(pub *mut Thread);
@@ -138,7 +139,7 @@ pub fn spawn_user16(
     root: u64,
     compat_root: u64,
     process: usize,
-    ldt: Arc<[u64]>,
+    ldt: Arc<[AtomicU64]>,
     data: [u16; 2],
 ) -> (Handle, u32) {
     start_user(frame, root, compat_root, process, 0, 0, 0, (0, [0; 2]), Some((ldt, data)))
@@ -182,7 +183,7 @@ fn start_user(
     clear_tid: u64,
     gs_base: u64,
     segments: (u64, [u16; 2]),
-    ldt: Option<(Arc<[u64]>, [u16; 2])>,
+    ldt: Option<(Arc<[AtomicU64]>, [u16; 2])>,
 ) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));

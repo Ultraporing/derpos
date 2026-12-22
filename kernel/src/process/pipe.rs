@@ -11,6 +11,9 @@ pub(super) struct Pipe {
     pub(super) bytes: Lock<VecDeque<u8>>,
     pub(super) readers: AtomicU32,
     pub(super) writers: AtomicU32,
+    /// Counts of what was put in and taken out, for edge triggered epolls.
+    pub(super) added: AtomicU64,
+    pub(super) taken: AtomicU64,
     /// A pipe of message type: the length of each message in `bytes`, oldest first (always more than 0).
     marks: Lock<VecDeque<u32>>,
     message: AtomicBool,
@@ -30,6 +33,14 @@ impl Pipe {
     /// Takes up to `length` bytes; in message read mode not past the end of the first message. The flag says the
     /// message goes on (ERROR_MORE_DATA).
     pub(super) fn take(&self, length: usize, message_read: bool) -> (Vec<u8>, bool) {
+        let taken = self.take_bytes(length, message_read);
+        if !taken.0.is_empty() {
+            self.taken.fetch_add(1, Ordering::AcqRel);
+        }
+        taken
+    }
+
+    fn take_bytes(&self, length: usize, message_read: bool) -> (Vec<u8>, bool) {
         let mut bytes = self.bytes.lock();
         if !self.is_message() {
             let n = bytes.len().min(length);
@@ -74,6 +85,7 @@ impl Pipe {
         }
         bytes.extend(data);
         self.marks.lock().push_back(data.len() as u32);
+        self.added.fetch_add(1, Ordering::AcqRel);
         true
     }
 }

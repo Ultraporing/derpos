@@ -138,7 +138,7 @@ impl Process {
 
     /// A Windows path as DerpOS knows it. With `asking`, a drive letter goes to the volume that carries it in the
     /// program's installation; without (the shell is not serving yet) or without an installation it is dropped.
-    pub(super) fn dos_path(&mut self, path: &str, asking: bool) -> String {
+    pub(in crate::process) fn dos_path(&mut self, path: &str, asking: bool) -> String {
         let path = path.replace('\\', "/");
         let path = path.strip_prefix("//?/").or_else(|| path.strip_prefix("//./")).unwrap_or(&path);
         let Some((letter, rest)) =

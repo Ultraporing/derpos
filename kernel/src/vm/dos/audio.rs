@@ -73,7 +73,9 @@ impl<H: Host> Dos<H> {
     /// Feeds the host's stream with as many frames as fit: the speaker's wave, the AdLib and the Sound Blaster. Without
     /// a sound card the Sound Blaster still plays by the clock, so that programs get their interrupts.
     pub(super) fn audio_pump(&mut self) {
-        if self.opl.keyed || self.sb.playing {
+        self.sb_input_pump();
+        // a recording needs no output stream: the clock paces it
+        if self.opl.keyed || (self.sb.playing && !self.sb.recording) {
             self.audio_try_start();
         }
         let wanted = if self.audio.started {
@@ -88,19 +90,25 @@ impl<H: Host> Dos<H> {
         }
         let step = if self.speaker_on() { ((PIT_HZ * 65536) / (self.audio.divisor as u64 * 48_000)) as u32 } else { 0 };
         let mut frames = alloc::vec![0i16; wanted * 2];
+        let regs = core::mem::take(&mut self.opl.regs);
+        self.opl.synth.render(&regs, &mut frames);
+        self.opl.regs = regs;
+        let fm = self.sb.fm_gain();
+        for frame in frames.chunks_exact_mut(2) {
+            for (sample, gain) in frame.iter_mut().zip(fm) {
+                *sample = (*sample as i32 * gain / 1024) as i16;
+            }
+        }
         if step != 0 {
             for frame in frames.chunks_exact_mut(2) {
                 self.audio.phase = self.audio.phase.wrapping_add(step) & 0xFFFF;
                 let sample = if self.audio.phase < 32768 { AMPLITUDE } else { -AMPLITUDE };
-                frame[0] = sample;
-                frame[1] = sample;
+                frame[0] = frame[0].saturating_add(sample);
+                frame[1] = frame[1].saturating_add(sample);
             }
         } else {
             self.audio.phase = 0;
         }
-        let regs = core::mem::take(&mut self.opl.regs);
-        self.opl.synth.render(&regs, &mut frames);
-        self.opl.regs = regs;
         self.sb_render(&mut frames);
         if self.audio.started {
             self.host.audio_push(&frames);
@@ -108,6 +116,7 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn audio_end(&mut self) {
+        self.sb_input_end();
         if self.audio.started {
             self.host.audio_stop();
             self.audio.started = false;

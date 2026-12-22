@@ -273,21 +273,13 @@ impl Process {
         Ok(())
     }
 
-    /// Maps the pages at `from` a second time, read only and not executable, where the kernel chooses (`to` if given:
-    /// a range that was let go before). The frames stay the ones of `from`, which owns them.
-    pub(super) fn alias_read_only(&mut self, from: u64, pages: u64, to: Option<u64>) -> Option<u64> {
-        let start = match to {
-            Some(start) => start,
-            None => {
-                let start = self.next_mapping;
-                if pages == 0 || start.checked_add(pages * PAGE)? > self.map_limit {
-                    return None;
-                }
-                self.next_mapping += (pages + 1) * PAGE;
-                self.space.guards.insert(start + pages * PAGE);
-                start
-            }
-        };
+    /// Maps the pages at `from` a second time, read only and not executable, where the kernel chooses. The frames
+    /// stay the ones of `from`, which owns them.
+    pub(super) fn alias_read_only(&mut self, from: u64, pages: u64) -> Option<u64> {
+        if pages == 0 {
+            return None;
+        }
+        let start = self.place(pages, 1)?;
         for i in 0..pages {
             let entry = self.translate(from + i * PAGE, false).zip(self.entry(start + i * PAGE, true).ok().flatten());
             let Some((seen, entry)) = entry else {
@@ -302,7 +294,7 @@ impl Process {
 
     /// Takes the pages of an alias away again.
     pub(super) fn drop_alias(&mut self, start: u64, pages: u64) {
-        self.release(start, pages);
+        self.unmap(start, pages);
     }
 
     /// brk: the heap grows in pages and never shrinks.

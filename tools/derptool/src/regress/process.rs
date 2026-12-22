@@ -96,7 +96,8 @@ fn process_steps() -> Vec<Step> {
         "run musl.elf sys",
         "run musl.elf poll",
         "run musl.elf epoll",
-        "run musl.elf mm"
+        "run musl.elf mm",
+        "run musl.elf faults"
     ]
 }
 
@@ -227,6 +228,14 @@ pub fn avx_check(r: &mut R, ov: &Outs) {
 }
 
 fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
+    let faults = [
+        "faults: segv true fpe true ill true trap true",
+        "faults: fatal 21 11 11",
+        "faults: restart true",
+        "faults: interrupt true",
+        "faults: sigsuspend true sigchld true",
+    ];
+    r.check("CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD", has_all(&o[36], &faults));
     r.check(
         "mprotect, munmap, mremap: rights restrict, memory goes back, late writes are harmless",
         has_all(
@@ -375,6 +384,28 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
                 "pread: 8 bytes at 1.5 MiB right true",
                 "pread: past the end 0",
                 "poll: done",
+            ],
+        ),
+    );
+    r.check(
+        "signalfd, inherited epoll, epoll on the terminal, edge triggering",
+        has_all(
+            &o[34],
+            &[
+                "epoll: add stdin 0 ready 0",
+                "epoll: stdout ready 1 data 11",
+                "epoll: signalfd empty -1 errno 11",
+                "epoll: signalfd in epoll 0 1 data 12",
+                "epoll: signalfd read 128 signal 10 then 0",
+                "epoll: signalfd short read -1 errno 22",
+                "epoll: signalfd bad mask -1 errno 14",
+                "epoll: edge 1 0 1",
+                "epoll: child waits 1 data 14",
+                "epoll: child changes 0",
+                "epoll: parent after child 1 data 15",
+                "epoll: through a copy 1",
+                "epoll: all closed 0",
+                "epoll: watched and closed 300",
             ],
         ),
     );

@@ -2,7 +2,8 @@
 //!
 //! The video memory is a part of the guest's RAM behind its extended memory, so every access of the guest stays inside
 //! its own memory. A protected mode program reaches it at its address (INT 31h 0800 for a DPMI one); the window of
-//! 64 KiB at A0000 shows the bank function 05h chose. No panning, double buffering or protected mode interface.
+//! 64 KiB at A0000 shows the bank function 05h chose. Scan line length, display start, palette and the protected mode
+//! interface are in `vbe_display.rs`.
 
 use super::{BIOS, Dos, Host, VIDEO, VIDEO_BYTES};
 use crate::vm::Reg;
@@ -11,10 +12,10 @@ use alloc::vec::Vec;
 #[derive(Clone, Copy)]
 pub struct Mode {
     number: u16,
-    width: u16,
-    height: u16,
+    pub(super) width: u16,
+    pub(super) height: u16,
     /// Bytes per pixel: 1 with the palette, 2 as 5:6:5 bits.
-    bytes: u16,
+    pub(super) bytes: u16,
 }
 
 const fn mode(number: u16, width: u16, height: u16, bytes: u16) -> Mode {
@@ -46,11 +47,14 @@ const KEEP: u16 = 0x8000;
 
 /// The mode that is set.
 pub struct Active {
-    mode: Mode,
+    pub(super) mode: Mode,
     linear: bool,
     bank: u16,
     /// The RAM below the window holds the bank for a host access that crosses the window's edge (`linear`).
     lent: bool,
+    /// Bytes from one scan line to the next (4F06), and the byte of the video memory the picture starts at (4F07).
+    pub(super) pitch: usize,
+    pub(super) start: usize,
 }
 
 impl Active {
@@ -87,6 +91,7 @@ impl Mode {
         block[25] = self.bytes as u8 * 8;
         block[26] = 1; // banks (of the interleaved kind)
         block[27] = if self.bytes == 1 { 4 } else { 6 }; // packed pixels, direct colour
+        block[29] = (VIDEO_BYTES / self.size() - 1).min(255) as u8; // further picture pages
         block[30] = 1;
         if self.bytes == 2 {
             block[31..37].copy_from_slice(&[5, 11, 6, 5, 5, 0]); // size and position of red, green, blue
@@ -116,6 +121,10 @@ impl<H: Host> Dos<H> {
                 true
             }
             0x05 => self.vbe_window(bx),
+            0x06 => self.vbe_scan_line(bx),
+            0x07 => self.vbe_display_start(bx),
+            0x09 => self.vbe_palette(bx),
+            0x0A => self.vbe_protected_interface(bx),
             _ => return self.put(Reg::Ax, 0x0100), // not supported
         };
         self.put(Reg::Ax, if done { DONE } else { FAILED });
@@ -208,7 +217,14 @@ impl<H: Host> Dos<H> {
         }
         self.vga.reset_palette();
         self.vga.mode = BIOS_MODE;
-        self.vga.vbe = Some(Active { mode, linear: bx & LINEAR != 0, bank: 0, lent: false });
+        self.vga.vbe = Some(Active {
+            mode,
+            linear: bx & LINEAR != 0,
+            bank: 0,
+            lent: false,
+            pitch: mode.width as usize * mode.bytes as usize,
+            start: 0,
+        });
         self.show_bank(Some(0));
         if let Some(byte) = self.guest(0x40, 0x49, 1) {
             byte[0] = BIOS_MODE;
@@ -251,26 +267,6 @@ impl<H: Host> Dos<H> {
             self.machine.memory.alias(page as u64, from);
         }
     }
-
-    /// The picture as 0xRRGGBB, with its size.
-    pub(super) fn vbe_picture(&mut self) -> Option<(usize, usize, Vec<u32>)> {
-        self.window_return();
-        let mode = self.vga.vbe.as_ref()?.mode;
-        let table = self.vga.colours();
-        let data = self.machine.memory.ram().get(VIDEO..VIDEO + mode.size())?;
-        let rgb = if mode.bytes == 1 {
-            data.iter().map(|&p| table[p as usize]).collect()
-        } else {
-            data.chunks_exact(2).map(|p| wide(u16::from_le_bytes([p[0], p[1]]))).collect()
-        };
-        Some((mode.width as usize, mode.height as usize, rgb))
-    }
-}
-
-/// A 5:6:5 pixel as 0xRRGGBB.
-fn wide(pixel: u16) -> u32 {
-    let (r, g, b) = (pixel as u32 >> 11, pixel as u32 >> 5 & 63, pixel as u32 & 31);
-    (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2)
 }
 
 /// Is this range of guest addresses inside the video memory (what INT 31h 0800 may map)?
