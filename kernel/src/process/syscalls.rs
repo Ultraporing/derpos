@@ -1,5 +1,7 @@
 //! The Linux system call dispatcher.
 
+use super::sigfault::restartable;
+use super::signals::After;
 use super::*;
 
 /// Random bytes for the auxiliary vector and `getrandom`.
@@ -46,6 +48,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         task::exit_user();
         return true;
     }
+    let mut after = After::default();
     let result: i64 = match number {
         0 => process.read(a, b, c),
         1 => process.write(a, b, c),
@@ -117,6 +120,16 @@ pub fn syscall(frame: &mut Frame) -> bool {
         14 => process.sigprocmask(a, b, c),
         15 => process.sigreturn(frame),
         62 => process.send_signal(a as i64, b),
+        // rt_sigsuspend
+        130 if b != 8 => EINVAL,
+        130 => match process.take::<8>(a) {
+            Some(mask) => {
+                let (result, old) = process.suspend(u64::from_le_bytes(mask));
+                after.restore = Some(old);
+                result
+            }
+            None => EFAULT,
+        },
         200 => process.send_thread_signal(None, a as i32 as i64, b),
         234 => process.send_thread_signal(Some(a as i32 as i64), b as i32 as i64, c),
         // pause: until a signal comes
@@ -257,6 +270,9 @@ pub fn syscall(frame: &mut Frame) -> bool {
     }
     cpu::cli();
     frame.saved[14] = result as u64;
+    if result == EINTR && restartable(number, d) {
+        after.restart = Some(number);
+    }
     // a 32 bit program's call: `syscall32` delivers once its registers are back
-    frame.cs != cpu::USER32_CODE && killed_for(Some(process), frame)
+    frame.cs != cpu::USER32_CODE && killed_for(Some(process), frame, after)
 }

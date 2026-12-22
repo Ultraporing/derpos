@@ -2,6 +2,8 @@
 //! where the kernel sees it, and handled by `syscall`. Only calls whose structures look the same on both are passed
 //! on; what is not listed answers ENOSYS, which a C library takes as "use the older call".
 
+use super::sigfault::restartable32;
+use super::signals::{After, killed_for};
 use super::*;
 use crate::cpu::UserDesc;
 
@@ -107,14 +109,18 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     }
     frame.saved[14] = native;
     let ended = syscall(frame);
+    let mut after = After::default();
     if !ended {
         // the low half is right for addresses too (BASE is a multiple of 4 GiB) and for -errno
         let result = frame.saved[14] as u32 as u64;
         frame.saved = saved;
         frame.saved[14] = result;
+        if result as u32 as i32 as i64 == EINTR && restartable32(number, saved[10] as u32 as u64) {
+            after.restart = Some(number as u64);
+        }
     }
     // signals only now: `syscall` leaves them to this, a handler must not see the translated registers
-    ended || killed(frame)
+    ended || killed_for(current(), frame, after)
 }
 
 /// set_thread_area: the program's thread local storage, a data segment that it then loads into GS.

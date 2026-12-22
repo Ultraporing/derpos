@@ -27,6 +27,9 @@ impl Process {
         (child.signal_stack, child.name) = (self.signal_stack, self.name);
         child.cwd = self.cwd.clone();
         child.shared = self.shared.clone();
+        if let Some(own) = Arc::get_mut(&mut child.own) {
+            own.parent = Arc::downgrade(&self.own);
+        }
         child.own.live.store(1, Ordering::Release);
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;

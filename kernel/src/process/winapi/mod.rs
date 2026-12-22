@@ -226,21 +226,21 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             frame.rsp = rsp;
             frame.vector = 0x81; // not a plain syscall return: sysret would overwrite rcx
             (frame.saved[12], frame.saved[11], frame.saved[7], frame.saved[6]) = (args[0], args[1], args[2], args[3]);
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
         Done::Unwind(value, rsp) => {
             unlock();
             cpu::cli();
             frame.rsp = rsp;
             frame.saved[14] = value;
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
         Done::Next => unreachable!("`call` answers every function"),
         Done::Return(value) => {
             unlock();
             cpu::cli();
             frame.saved[14] = value;
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
     }
 }

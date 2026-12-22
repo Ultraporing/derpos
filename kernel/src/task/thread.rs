@@ -1,7 +1,8 @@
 //! A thread: its saved registers, state and place in the scheduler's lists.
 
+use super::vector::VectorState;
 use super::{GUARD, STACK_SIZE, mlfq};
-use crate::cpu::{self, Frame};
+use crate::cpu::Frame;
 use crate::paging;
 use alloc::alloc::{Layout, alloc_zeroed};
 use alloc::boxed::Box;
@@ -69,56 +70,6 @@ impl Thread {
             link: Link::None,
             next: core::ptr::null_mut(),
         }
-    }
-}
-
-/// The saved vector registers of a thread: an XSAVE area, or the 512 bytes of FXSAVE.
-pub(super) struct VectorState {
-    area: *mut u8,
-    layout: Layout,
-}
-
-unsafe impl Send for VectorState {}
-
-impl VectorState {
-    pub fn new() -> VectorState {
-        let layout = Layout::from_size_align(cpu::xsave_size().max(512), 64).unwrap();
-        let area = unsafe { alloc_zeroed(layout) };
-        assert!(!area.is_null(), "out of memory");
-        unsafe {
-            // x87 control word and MXCSR with all exceptions masked; XSTATE_BV stays 0
-            (area as *mut u16).write(0x037F);
-            (area.add(24) as *mut u32).write(0x1F80);
-        }
-        VectorState { area, layout }
-    }
-
-    pub fn save(&mut self) {
-        let mask = cpu::xsave_mask();
-        unsafe {
-            if mask != 0 {
-                core::arch::asm!("xsave64 [{}]", in(reg) self.area, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
-            } else {
-                core::arch::asm!("fxsave64 [{}]", in(reg) self.area);
-            }
-        }
-    }
-
-    pub fn restore(&self) {
-        let mask = cpu::xsave_mask();
-        unsafe {
-            if mask != 0 {
-                core::arch::asm!("xrstor64 [{}]", in(reg) self.area, in("eax") mask as u32, in("edx") (mask >> 32) as u32);
-            } else {
-                core::arch::asm!("fxrstor64 [{}]", in(reg) self.area);
-            }
-        }
-    }
-}
-
-impl Drop for VectorState {
-    fn drop(&mut self) {
-        unsafe { alloc::alloc::dealloc(self.area, self.layout) }
     }
 }
 

@@ -2,6 +2,8 @@
 //! They keep the registers of the program as they are (the translation of `i386.rs` would overwrite the ones a child
 //! has to start with) and move every user pointer to where the kernel sees it, null staying null.
 
+use super::sigfault::restartable32;
+use super::signals::{After, killed_for};
 use super::threads::futex_deadline;
 use super::*;
 use crate::cpu::{TLS_ENTRY, UserDesc};
@@ -46,7 +48,11 @@ pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool
     }
     cpu::cli();
     frame.saved[14] = result as u32 as u64;
-    Some(killed(frame))
+    let mut after = After::default();
+    if result == EINTR && restartable32(number, a[3]) {
+        after.restart = Some(number as u64);
+    }
+    Some(killed_for(current(), frame, after))
 }
 
 impl Process {

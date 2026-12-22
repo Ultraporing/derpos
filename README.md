@@ -102,7 +102,7 @@ temporary file (`snapshot=on`).
   faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - 32-bit programs (Linux): static i386 ELF programs with a C library (musl) run in compatibility mode, on page tables
-  that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork, execve and signals. Not yet:
+  that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork, execve and signals (also for CPU faults). Not yet:
   dynamically linked programs, 32-bit Windows programs (#33)
 - 16-bit Windows programs (NE): only a first step, small programs without windows run (#95, [docs](docs/windows-programs.md))
 - Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, the thread pool, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)

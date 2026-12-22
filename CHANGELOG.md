@@ -6,6 +6,7 @@
 - Added (#65, part): DOS programs get Sound Blaster ADPCM (4, 2.6, 2 bits) and recording (the microphone only with
   `dos -m`, else silence), the mixer's FM volume, DPMI raw mode switches and state save (0305/0306), and VBE scan line
   length, display start, palette and protected mode interface (4F06, 4F07, 4F09, 4F0A).
+- Added (#33, part): CPU faults are signals for Linux programs, 64 and 32 bit (`SIGSEGV`, `SIGFPE`, `SIGILL`, `SIGBUS`, `SIGTRAP` with `si_code`, `si_addr` and the trap fields, also on the signal stack), `rt_sigsuspend`, `SA_RESTART` (read, write, ioctl, wait and futex waits without a timeout start again) and `SIGCHLD`. 64-bit signal frames now have Linux's layout and keep the vector registers (XSAVE) across a handler; ignored signals no longer interrupt system calls. `int3` reaches programs as a breakpoint. A Linux program ended by a fault has the exit code 128 + signal (Windows programs: 139 as before).
 
 - Fixed (#34, #95, #96): `MessageBoxA` no longer treats its texts as paths (long ones are cut); a `waveOut` callback
   may read all its arguments; 16-bit programs keep FS and GS over thread switches; imported names are filtered before

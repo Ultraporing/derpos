@@ -32,6 +32,8 @@ mod pipe;
 mod poll;
 mod run;
 mod sendfile;
+mod sigfault;
+mod sigframe;
 mod signalfd;
 mod signals;
 mod signals32;
@@ -57,6 +59,7 @@ pub use jobs::{
     wake_background,
 };
 pub use run::run;
+use sigfault::exit_code_of;
 use signals::killed_for;
 pub use space::write_to_restricted;
 pub use stats::job_stats;
@@ -70,7 +73,7 @@ use crate::{console, cpu, mem, phys, println, procfs, task, text};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use pipe::{Pipe, PipeEnd};
@@ -278,6 +281,8 @@ struct Own {
     targets: thread_signals::Targets, // every thread, and the signals sent to one of them
     execing: AtomicU32,   // the thread in `execve`, whose others have to end; 0: none
     threads: Lock<Vec<task::Handle>>, // all but the first
+    parent: Weak<Own>,    // who gets SIGCHLD when this process ends (fork)
+    child_gone: AtomicU64, // the last child that ended: its id << 32 | exit code
     pages: AtomicUsize,   // pages of memory it holds (its `pages`), for the task manager
     address: AtomicUsize, // where its `Process` lies: the `process` of its threads in `task::threads`
 }
@@ -295,9 +300,6 @@ const SA_NODEFER: u64 = 0x4000_0000;
 const SA_RESETHAND: u64 = 0x8000_0000;
 /// Signals that cannot be caught, blocked or ignored: SIGKILL and SIGSTOP.
 const UNCATCHABLE: u64 = 1 << 8 | 1 << 18;
-/// Words of a saved context on the user stack: 15 registers, rip, rsp, rflags, old mask.
-const CONTEXT_WORDS: u64 = 19;
-
 /// The address of something, as the key threads wait and wake each other by.
 fn key<T>(x: &T) -> usize {
     x as *const T as usize
@@ -403,16 +405,21 @@ fn end(code: i32) {
     task::exit_user();
 }
 
-/// A CPU exception in user mode: a Windows program gets it as a structured exception (false: the thread goes on
-/// in its dispatcher); else it ends the program, not the system (true: the thread has ended).
+/// A CPU exception in user mode: a Windows program gets it as a structured exception, a Linux program with a handler
+/// as a signal (false: the thread goes on there); else it ends the program, not the system (true: the thread has
+/// ended).
 pub fn fault(frame: &mut Frame, address: u64) -> bool {
     if win16::dos_call(frame) {
         return true;
     }
-    if let Some(p) = current().filter(|p| p.windows) {
+    let mut code = 139;
+    if let Some(p) = current() {
+        if !p.windows && p.win16.is_none() {
+            code = exit_code_of(frame.vector, frame.error);
+        }
         cpu::sti();
         p.own.lock();
-        let delivered = p.deliver_fault(frame, address);
+        let delivered = if p.windows { p.deliver_fault(frame, address) } else { p.fault_signal(frame, address) };
         p.own.unlock();
         cpu::cli();
         if delivered {
@@ -420,7 +427,7 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
         }
     }
     report_stop(frame.vector, frame.error, frame.rip, address);
-    end(139);
+    end(code);
     true
 }
 
@@ -434,7 +441,7 @@ fn report_stop(vector: u64, error: u64, rip: u64, address: u64) {
 
 /// Called before returning to user mode: true if the thread was ended instead.
 pub fn killed(frame: &mut Frame) -> bool {
-    killed_for(current(), frame)
+    killed_for(current(), frame, Default::default())
 }
 
 const ENOENT: i64 = -2;

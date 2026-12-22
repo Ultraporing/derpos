@@ -95,8 +95,7 @@ impl Process {
             1 => plain(0x8000_0004, rip),
             3 => Some(Kind { code: BREAKPOINT, address: rip.wrapping_sub(1), parameters: [0; 2], count: 1 }),
             6 => plain(0xC000_001D, rip),
-            // int3 is a gate for the kernel only, so a program gets a #GP naming the vector (3 << 3 | 2); rip is the int3
-            13 if error == 0x1A => Some(Kind { code: BREAKPOINT, address: rip, parameters: [0; 2], count: 1 }),
+            4 => plain(0xC000_0095, rip),
             13 if self.privileged_at(rip) => plain(0xC000_0096, rip),
             13 => Some(Kind { code: ACCESS_VIOLATION, address: rip, parameters: [0, !0], count: 2 }),
             14 => {
