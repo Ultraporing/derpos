@@ -1,6 +1,16 @@
 //! Windows, messages and timers.
 
 use super::*;
+use crate::gui::native_place as place;
+
+const WS_VISIBLE: u64 = 0x1000_0000;
+
+fn erase_background(p: &mut Process, window: Option<u32>, context: u64) -> bool {
+    let color = window.and_then(|id| crate::gui::native::peek(id, |w| w.background)).flatten();
+    let (Some(color), Some(dc)) = (color, context_of(p, context)) else { return false };
+    let Some((width, height)) = crate::gui::native::peek(dc, |w| (w.width, w.height)) else { return false };
+    super::memdc::draw(p, dc, (0, 0, width, height), |w| w.fill(0, 0, width, height, color)).is_some()
+}
 
 /// Timers one window may have.
 const MAX_TIMERS: usize = 256;
@@ -75,11 +85,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             };
             let title = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
-            // the size given is the outer one on Windows: a frame and a title bar of about this much
+            // position and size given are the outer ones on Windows, with the frame and title bar of the style
+            let style = place::effective(a[3] as u32);
+            let (border, top) = place::insets(style);
+            let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
             let (width, height) = if width == i32::MIN || height == i32::MIN {
                 (640, 480)
             } else {
-                (width.max(60) - 16, height.max(60) - 39)
+                let near = crate::gui::native::near;
+                (near(width).max(60) - 2 * border, near(height).max(60) - top - border)
             };
             let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
             if id == 0 {
@@ -87,6 +101,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             let hwnd = WND_BASE + id as u64;
+            crate::gui::native::with(id, |w| {
+                w.place.style = style;
+                if x != i32::MIN {
+                    let near = crate::gui::native::near;
+                    (w.place.x, w.place.y) = (near(x) + border, near(y) + top);
+                }
+            });
             // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
             let create = p.heap_alloc(80);
             if create != 0 {
@@ -100,19 +121,20 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 let _ = p.copy_in(create, &data, true, false);
             }
             // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
-            p.call_chain(rsp, &[(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])], Some(hwnd))
+            let mut messages = alloc::vec![(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])];
+            if a[3] & WS_VISIBLE != 0 {
+                messages.extend(super::winpos::first_show(id, hwnd));
+            }
+            p.call_chain(rsp, &messages, Some(hwnd))
         }
-        "ShowWindow"
-        | "EnableWindow"
-        | "SetWindowPos"
-        | "MoveWindow"
+        "EnableWindow"
         | "SetForegroundWindow"
         | "BringWindowToTop"
         | "UpdateWindow"
         | "SetFocus"
         | "SetActiveWindow"
         | "SetCapture"
-        | "ReleaseCapture" => Done::Return((name != "ShowWindow" && name != "EnableWindow") as u64),
+        | "ReleaseCapture" => Done::Return((name != "EnableWindow") as u64),
         "IsWindow" | "IsWindowVisible" => {
             Done::Return(window_of(p, a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64)
         }
@@ -250,13 +272,23 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                         None => none,
                     }
                 }
+                // WM_PAINT: what BeginPaint and EndPaint would do, the erasing included
                 0xF => {
-                    if let Some(id) = id {
-                        crate::gui::native::with(id, |w| w.paint = false);
+                    let Some(id) = id else { return none };
+                    let taken = |w: &mut crate::gui::native::Native| {
+                        w.paint = false;
+                        (core::mem::take(&mut w.erase), w.wndproc)
+                    };
+                    match crate::gui::native::with(id, taken) {
+                        Some((true, wndproc)) if wndproc != 0 => {
+                            p.call_chain(rsp, &[(wndproc, [a[0], 0x14, DC_BASE + id as u64, 0])], Some(0))
+                        }
+                        _ => none,
                     }
-                    none
                 }
-                0x14 | 0x81 | 0x84 => Done::Return(1),
+                // WM_ERASEBKGND: the class background over the whole context in wparam
+                0x14 => Done::Return(erase_background(p, id, a[2]) as u64),
+                0x81 | 0x84 => Done::Return(1),
                 _ => none,
             }
         }
@@ -304,25 +336,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (-21, true) => core::mem::replace(&mut w.userdata, value),
                     (-4, false) => w.wndproc,
                     (-4, true) => core::mem::replace(&mut w.wndproc, value),
+                    (-16, false) => w.place.style.into(),
+                    (-16, true) => core::mem::replace(&mut w.place.style, value as u32).into(),
                     _ => 0,
                 })
                 .unwrap_or(0),
             )
-        }
-        "GetClientRect" | "GetWindowRect" => {
-            let Some((width, height)) =
-                window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| (w.width, w.height)))
-            else {
-                return none;
-            };
-            if !p.accessible(a[1], 16, true) {
-                return none;
-            }
-            let rect = [0i32, 0, width, height];
-            for (i, v) in rect.iter().enumerate() {
-                unsafe { (a[1] as *mut i32).add(i).write_unaligned(*v) }
-            }
-            Done::Return(1)
         }
         // RegisterRawInputDevices(devices, count, size): only the mouse (usage page 1, usage 2) is served
         "RegisterRawInputDevices" => {
@@ -374,7 +393,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "InvalidateRect" => {
             if let Some(id) = window_of(p, a[0]) {
-                crate::gui::native::with(id, |w| w.paint = true);
+                crate::gui::native::with(id, |w| (w.paint, w.erase) = (true, w.erase || a[2] != 0));
             }
             Done::Return(1)
         }
@@ -404,7 +423,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(1)
         }
-        "CreateFontW" => Done::Return(1),
+        "CreateFontW" | "CreateFontIndirectW" => Done::Return(1),
         "MessageBoxW" => {
             let (text, caption) = (p.wide(a[1], 512).unwrap_or_default(), p.wide(a[2], 128).unwrap_or_default());
             console::print_for(p.output_terminal, &alloc::format!("\n[{caption}] {text}\n"));

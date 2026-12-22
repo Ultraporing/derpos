@@ -1,8 +1,7 @@
 //! user32 and gdi32 beyond windows and drawing (#34), for SDL2 class programs: the pointer and the keys, the screen and
 //! its one monitor, display modes, DPI, cursor and icon handles, window frame sizes. Where the desktop knows the
 //! answer (the pointer in the window, the keys held) it is given; the screen is one monitor of 1280 by 800 whose
-//! mode cannot be changed. A window lies at the screen's origin as far as programs can see (`GetWindowRect`), so
-//! client and screen coordinates are the same.
+//! mode cannot be changed. Where windows lie and the pointer's place on the screen are in winpos.rs.
 
 use super::*;
 use crate::gui::native;
@@ -124,18 +123,7 @@ fn metric(index: u32) -> u64 {
     value as u64
 }
 
-/// The pointer of the program: where it was last seen in a window of the process.
-fn pointer(p: &Process) -> (i32, i32) {
-    let mut at = (0, 0);
-    native::of_process(p.id as u32, |w| {
-        if !w.hidden {
-            at = w.cursor;
-        }
-    });
-    at
-}
-
-fn rect_words(p: &mut Process, address: u64, words: &[i32]) -> bool {
+pub(super) fn rect_words(p: &mut Process, address: u64, words: &[i32]) -> bool {
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     p.accessible(address, bytes.len() as u64, true) && p.copy_in(address, &bytes, true, false).is_ok()
 }
@@ -272,16 +260,8 @@ impl Process {
         if !self.accessible(rect, 16, true) {
             return false;
         }
-        let (border, caption) = if style & 0x40000 != 0 && style & 0xC0_0000 == 0xC0_0000 {
-            (8, 23) // a sizing frame
-        } else if style & 0xC0_0000 == 0xC0_0000 {
-            (3, 23)
-        } else if style & 0x80_0000 != 0 {
-            (1, 0)
-        } else {
-            (0, 0)
-        };
-        let top = border + if caption != 0 { caption } else { 0 } + if menu { 20 } else { 0 };
+        let (border, top) = crate::gui::native_place::insets(style);
+        let top = top + if menu { 20 } else { 0 };
         let mut words = [0i32; 4];
         for (i, w) in words.iter_mut().enumerate() {
             *w = self.peek32(rect + i as u64 * 4) as i32;
@@ -334,23 +314,6 @@ impl Process {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
-        "GetCursorPos" => {
-            let (x, y) = pointer(p);
-            Done::Return(rect_words(p, a[0], &[x, y]) as u64)
-        }
-        "SetCursorPos" => {
-            let at = (native::near(a[0] as i32), native::near(a[1] as i32));
-            native::of_process(p.id as u32, |w| w.cursor = at);
-            Done::Return(1)
-        }
-        "ClientToScreen" | "ScreenToClient" => {
-            // the window lies at the origin of the screen: the point is the same in both
-            if window_of(p, a[0]).is_none() {
-                p.set_error(ERROR_INVALID_WINDOW);
-                return none;
-            }
-            Done::Return(p.point_of(a[1]).is_some() as u64)
-        }
         "ShowCursor" => {
             let step = if a[0] as u32 != 0 { 1 } else { -1 };
             p.winx.cursor_count = p.winx.cursor_count.saturating_add(step).clamp(-1_000_000, 1_000_000);

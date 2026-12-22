@@ -98,8 +98,13 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   (the keys held), `MapVirtualKey`, `ShowCursor`, `GetSystemMetrics` and `GetDeviceCaps` with more values,
   `EnumDisplaySettings`, `EnumDisplayDevices`, `ChangeDisplaySettings` (one mode, 1280 by 800, cannot be changed),
   `MonitorFrom...`, `GetMonitorInfo`, `EnumDisplayMonitors` (one monitor), DPI calls (always 96), `AdjustWindowRect`
-  (the frame of the desktop's windows), cursor and icon handles. A window lies at the screen origin for programs, so
-  `ClientToScreen` and `ScreenToClient` keep the point. Missing: real sound, joysticks, moving or resizing windows
+  (the frame of the desktop's windows), cursor and icon handles. Missing: real sound, joysticks
+- Window positions and sizes (#96): windows have real places on the screen (`GetWindowRect`, `GetClientRect`,
+  `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
+  resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,
+  maximises or resizes a window with a sizing frame, `WM_ERASEBKGND` when a paint begins, and `WM_MOUSEWHEEL` with
+  screen coordinates. Windows without a sizing frame keep their size. Not yet: minimise messages, `WM_GETMINMAXINFO`,
+  `WM_WINDOWPOSCHANGED`, hiding windows, the order of windows
 - Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
   `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
   `SetUnhandledExceptionFilter`; see below
@@ -109,8 +114,10 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   brush). A memory context is a hidden surface of the desktop table, so `FillRect`, `TextOut`, `Rectangle` and the rest
   draw on it like on a window. Sizes are at most 4096 per side, a program holds at most 24 Mi pixels of bitmaps,
   256 memory contexts and 128 MiB of DIB sections; handles are table indexes checked per program, and nothing is
-  drawn outside the surface. Not yet: drawing with GDI functions on a context that holds a DIB section (blits
-  from it work), mirrored blits, `GetDIBits`/`SetDIBits`, fonts and clipping regions
+  drawn outside the surface. The drawing functions work on DIB sections too. `GetDIBits` and `SetDIBits` (24 and 32 bit,
+  uncompressed), `CreateBitmap` (32 bit and monochrome), `GetObject` of a bitmap and `GetDC(0)` (for making compatible
+  bitmaps). There is one font of 8 by 16 (`GetTextMetrics`). Not yet: mirrored blits, other fonts and sizes, clipping
+  regions, menus and dialogs (`MessageBox` only writes its text to the terminal)
 
 ## What does not work yet
 

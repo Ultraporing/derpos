@@ -10,9 +10,11 @@ mod login;
 pub mod mouse;
 mod msgbox;
 pub mod native;
+mod native_children;
 mod native_draw;
 pub mod native_keys;
 pub mod native_mouse;
+pub mod native_place;
 mod pointer;
 mod present;
 mod rat;
@@ -123,9 +125,9 @@ impl Desktop<'_> {
             App::Settings => (160, 40, 760, 540),
             App::TaskManager => (180, 60, 780, 520),
             App::Native(id) => {
-                let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
-                (120 + 30 * n, 60 + 30 * n, w + 4, h + 4 + TITLE)
+                let (x, y) = native_place::origin(id);
+                (x - 2, y - 2 - TITLE, w + 4, h + 4 + TITLE)
             }
         };
         let (w, h) = (w.min(width), h.min(height));
@@ -227,6 +229,23 @@ impl Desktop<'_> {
         }
     }
 
+    /// Keeps the frames of program windows and the places programs know in step, in both directions.
+    fn place_native(&mut self) {
+        let (width, height) = (self.canvas.width, self.canvas.height - TASKBAR);
+        for window in &mut self.windows {
+            let App::Native(id) = window.app else { continue };
+            let content = window.content();
+            let Some((x, y, w, h)) = native_place::sync(id, (content.x, content.y)) else { continue };
+            // the program's own move: part of the title bar stays within reach
+            let (w, h) = ((w + 4).min(width), (h + 4 + TITLE).min(height));
+            let x = (x - 2).clamp(40 - w, (width - 40).max(40 - w));
+            let y = (y - 2 - TITLE).clamp(0, (height - TITLE).max(0));
+            (window.frame, window.restore) = (Rect::new(x, y, w, h), None);
+            let content = window.content();
+            native_place::followed(id, (content.x, content.y));
+        }
+    }
+
     /// The pointer in a program's window: client coordinates for its messages (the picture may be scaled).
     fn native_point(&self, window: &Window) -> Option<u64> {
         let App::Native(id) = window.app else { return None };
@@ -306,6 +325,7 @@ impl Desktop<'_> {
                 self.sync_login();
             }
             self.sync_native();
+            self.place_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
             self.poll_terminals();
