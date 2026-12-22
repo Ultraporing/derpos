@@ -78,20 +78,38 @@ impl Files {
         }
         let new = self.spare_name(to)?;
         self.copy_pieces(from, &new, size)?;
-        let done = self.swap_in(&new, to, taken);
-        if done.is_err() {
-            let _ = self.fs_on(&new).and_then(|mut fs| fs.remove(&new.path));
+        self.swap_in(&new, to, taken)
+    }
+
+    /// Removes the finished copy after a rename to `to` failed. A rename that broke off halfway leaves two names for
+    /// one file, and removing one would free the data of the other: then both stay.
+    fn drop_copy(&mut self, new: &Spot, to: &Spot) {
+        if self.has(to) {
+            println!("{} and {} may be the same file now: copy it before you delete one", to.path, new.path);
+        } else {
+            let _ = self.fs_on(new).and_then(|mut fs| fs.remove(&new.path));
         }
-        done
     }
 
     fn swap_in(&mut self, new: &Spot, to: &Spot, taken: bool) -> Result<()> {
         if !taken {
-            return self.rename_on(new, to);
+            let done = self.rename_on(new, to);
+            if done.is_err() {
+                self.drop_copy(new, to);
+            }
+            return done;
         }
-        let old = self.spare_name(to)?;
-        self.rename_on(to, &old)?;
+        // nothing has the name of the copy yet: until its own rename is tried it can go
+        let moved = self.spare_name(to).and_then(|old| self.rename_on(to, &old).map(|()| old));
+        let old = match moved {
+            Ok(old) => old,
+            Err(e) => {
+                let _ = self.fs_on(new).and_then(|mut fs| fs.remove(&new.path));
+                return Err(e);
+            }
+        };
         if let Err(e) = self.rename_on(new, to) {
+            self.drop_copy(new, to);
             if self.rename_on(&old, to).is_err() {
                 println!("the file that was {} is now called {}", to.path, old.path);
             }

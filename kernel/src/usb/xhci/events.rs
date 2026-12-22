@@ -3,22 +3,24 @@
 use super::*;
 
 impl Controller {
-    pub(super) fn handle_events(&mut self) {
-        for ring in 0..self.rings.len() {
-            self.drain(ring);
-        }
+    /// Reads all event rings. True if there was anything.
+    pub(super) fn handle_events(&mut self) -> bool {
+        (0..self.rings.len()).fold(false, |any, ring| self.drain(ring) | any)
     }
 
     /// After the input look: reads what is left on the event rings and clears Event Handler Busy on every one. An
     /// interrupt for events that were read before it arrived leaves it set, and while it is set the interrupter sends no
     /// further message. The other way round, a ring that is not empty when the flag is cleared raises the next interrupt
     /// at once: events for a driver that does not look now (a network adapter) must be read here, else the input thread
-    /// wakes without end and holds the USB lock most of the time (#209).
-    pub fn rearm(&mut self) {
-        if self.interrupt && !self.dead {
-            self.handle_events();
-            (0..self.rings.len()).for_each(|ring| self.acknowledge(ring));
+    /// wakes without end and holds the USB lock most of the time (#209). True if there were such events: one may be a key or a port change that came
+    /// after the look at them and has no interrupt of its own any more, so the caller looks again soon.
+    pub fn rearm(&mut self) -> bool {
+        if !self.interrupt || self.dead {
+            return false;
         }
+        let any = self.handle_events();
+        (0..self.rings.len()).for_each(|ring| self.acknowledge(ring));
+        any
     }
 
     /// Tells the controller how far a ring has been read; bit 3 clears Event Handler Busy.
@@ -27,7 +29,7 @@ impl Controller {
         write64(r.registers + 0x18, (r.page.addr() + r.index as u64 * 16) | 8);
     }
 
-    fn drain(&mut self, ring: usize) {
+    fn drain(&mut self, ring: usize) -> bool {
         let mut any = false;
         loop {
             let r = &self.rings[ring];
@@ -81,6 +83,7 @@ impl Controller {
         if any {
             self.acknowledge(ring);
         }
+        any
     }
 
     /// Waits until the events say `done`, sleeping on the interrupt where there is one. False after `ms`.
