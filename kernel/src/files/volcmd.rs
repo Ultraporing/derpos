@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 impl Files {
     /// Mounts the volumes of the setting `Storage.Mount`, if it names any and nothing is mounted: the first becomes
     /// the current one, the others stay mounted in the background (`held`). With a login this happens when
-    /// somebody has logged in. An entry with a path (`Games /mnt/games`) becomes a mount point (mounttab.rs). A volume that is missing or refused is reported and skipped.
+    /// somebody has logged in. An entry with a path (`Games /mnt/games`) becomes a mount point (mounttab.rs). A
+    /// volume that is missing or refused is reported and skipped.
     pub fn mount_at_start(&mut self) {
         let target = crate::settings::get().mount;
         let allowed = crate::session::gate() == crate::session::Gate::Open || crate::session::logged_in().is_some();
