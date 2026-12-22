@@ -73,7 +73,7 @@ fn start_pci(cards: &mut Vec<Card>) {
                 continue;
             }
             f.write(4, f.read(4) & 0xFFFF | 6);
-            super::rtl8139::Rtl8139::start(base).map(Nic::Realtek)
+            super::rtl8139::Rtl8139::start(crate::phys::phys_to_virt(base as u64) as usize).map(Nic::Realtek)
         } else {
             let base = (f.read(0x10) & !0xF) as usize;
             if base == 0 {
@@ -86,7 +86,7 @@ fn start_pci(cards: &mut Vec<Card>) {
                 id if is_igc(id) => "igc",
                 _ => "e1000",
             };
-            E1000::start(base, model).map(|nic| {
+            E1000::start(crate::phys::phys_to_virt(base as u64) as usize, model).map(|nic| {
                 nic.interrupt(f);
                 Nic::Intel(nic)
             })

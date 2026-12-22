@@ -36,6 +36,7 @@ pub fn g_shell(r: &mut R) {
     ]);
     let crypto = p.add(steps!["selftest"]);
     let mem = p.add(steps!["memtest", "int3"]);
+    let security = p.add(steps!["security"]);
     let all = r.boot(vec![], p.steps);
 
     let o = all.seg(basic);
@@ -48,6 +49,12 @@ pub fn g_shell(r: &mut R) {
         (Some(a), Some(b)) => r.check(&format!("timer rate ({} ticks in ~5 s)", b - a), (350..=800).contains(&(b - a))),
         _ => r.check("timer rate", false),
     }
+
+    let o = all.seg(security);
+    r.check(
+        "the physical memory map is there and supervisor only",
+        o[0].contains("physical memory map: at 0xffff800000000000"),
+    );
 
     let o = all.seg(hist);
     r.check("Up recalls the last command", o[2].matches("second").count() == 2);

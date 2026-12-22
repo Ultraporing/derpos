@@ -7,8 +7,8 @@ const LAST_ERROR: u64 = 0x68;
 
 impl Process {
     pub(super) fn read_byte(&mut self, address: u64) -> Result<u8, &'static str> {
-        let physical = self.translate(address, false).ok_or("damaged PE file")?;
-        Ok(unsafe { *(physical as *const u8) })
+        let seen = self.translate(address, false).ok_or("damaged PE file")?;
+        Ok(unsafe { *(seen as *const u8) })
     }
 
     pub(super) fn read_word16(&mut self, address: u64) -> Result<u16, &'static str> {

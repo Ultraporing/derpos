@@ -233,6 +233,12 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("kernel write protect (CR0.WP): {}", word(wp));
             println!("no-execute pages (EFER.NXE):   {}", word(nx));
             println!("SMEP (no kernel code from user pages): {}", if smep { "on" } else { "not offered by this CPU" });
+            if crate::phys::check() {
+                let base = crate::phys::BASE;
+                println!("physical memory map: at {base:#x}, supervisor only, not executable");
+            } else {
+                println!("physical memory map: MISSING");
+            }
             println!(
                 "UMIP: {}",
                 if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" }

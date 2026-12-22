@@ -183,7 +183,7 @@ impl Function {
             if low & 1 == 0 && table & 7 < 6 {
                 let high = if low >> 1 & 3 == 2 { self.read(bar + 4) as u64 } else { 0 };
                 let base = (high << 32 | (low & !0xF) as u64) + (table & !7) as u64;
-                let entry = (base + u64::from(index) * 16) as *mut u32;
+                let entry = crate::phys::ptr::<u32>(base + u64::from(index) * 16);
                 let control = self.read(cap);
                 unsafe {
                     // mask the function while the table is written

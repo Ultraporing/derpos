@@ -133,7 +133,7 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Car
     // SET_ETHERNET_PACKET_FILTER: directed and broadcast frames
     let _ = c.control(device, 0x21, 0x43, 0x000C, control as u16, &mut []);
     let (rx, tx) = (Dma::new(BUFFER)?, Dma::new(BUFFER)?);
-    let queued = c.submit(device, input, rx.addr(), BUFFER as u32).is_ok();
+    let queued = c.submit(device, input, rx.phys(), BUFFER as u32).is_ok();
     c.devices[device].drivers.push("ethernet");
     delay_ms(10);
     Some(Card {
@@ -178,7 +178,7 @@ impl Card {
                 bytes[length] = 0; // a transfer of whole packets would not end: one more byte does
                 length += 1;
             }
-            c.transfer(card.device, card.output, card.tx.addr(), length as u32, 1000).is_ok()
+            c.transfer(card.device, card.output, card.tx.phys(), length as u32, 1000).is_ok()
         })
         .unwrap_or(false)
     }
@@ -187,14 +187,14 @@ impl Card {
     pub fn receive(&mut self) -> Option<Vec<u8>> {
         self.with(false, |card, c| {
             if !card.queued {
-                card.queued = c.submit(card.device, card.input, card.rx.addr(), BUFFER as u32).is_ok();
+                card.queued = c.submit(card.device, card.input, card.rx.phys(), BUFFER as u32).is_ok();
                 return None;
             }
             match c.result(card.device, card.input) {
                 Ok(None) => None,
                 Ok(Some(length)) => {
                     let frame = (length > 0).then(|| card.rx.bytes()[..length.min(BUFFER)].to_vec());
-                    card.queued = c.submit(card.device, card.input, card.rx.addr(), BUFFER as u32).is_ok();
+                    card.queued = c.submit(card.device, card.input, card.rx.phys(), BUFFER as u32).is_ok();
                     frame
                 }
                 Err(_) => {

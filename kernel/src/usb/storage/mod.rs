@@ -102,7 +102,7 @@ impl Stick {
 
     /// INQUIRY: is it a disk (or a CD drive)? Also whether its medium can be taken out.
     fn inquiry(&mut self, c: &mut Controller) -> bool {
-        let data = self.io.addr() + 1024;
+        let data = self.io.phys() + 1024;
         self.io.bytes()[1024..1060].fill(0xFF);
         let ok = self.scsi(c, &[0x12, 0, 0, 0, 36, 0], data, 36, true) == Ok(true);
         let ok = ok && matches!(self.io.bytes()[1024] & 0x1F, 0 | 5 | 7);
@@ -127,7 +127,7 @@ impl Stick {
             }
             Reply::Failed(Some(sense)) => self.sense = sense,
             Reply::Failed(None) => {
-                let sense = self.io.addr() + 2048;
+                let sense = self.io.phys() + 2048;
                 self.sense = [0xFF, 0, 0];
                 if matches!(self.command(c, &[0x03, 0, 0, 0, 18, 0], sense, 18, true), Ok(Reply::Passed(_))) {
                     let d = &self.io.bytes()[2048..2062];
@@ -142,7 +142,7 @@ impl Stick {
 
     /// Size of the medium: (sectors, bytes per block). The reply is the device's word and is checked by the caller.
     fn capacity(&mut self, c: &mut Controller) -> Option<(u64, u32)> {
-        let data = self.io.addr() + 1024;
+        let data = self.io.phys() + 1024;
         let capacity10 = [0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         // a short reply would leave what the buffer held before
         if !(0..3).any(|_| self.scsi(c, &capacity10, data, 8, true) == Ok(true) && self.got >= 8) {
@@ -260,7 +260,7 @@ impl Stick {
 
     fn rw(&mut self, c: &mut Controller, lba: u64, count: usize, write: bool) -> Result<()> {
         let (command, length) = Stick::rw_command(lba, count, write);
-        let data = self.bounce.addr();
+        let data = self.bounce.phys();
         // retry once; not after the medium was changed or taken out
         let epoch = self.epoch();
         for _ in 0..2 {

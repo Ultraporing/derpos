@@ -67,11 +67,12 @@ impl Port {
     pub fn reachable(&self, address: u64, len: usize) -> bool {
         address % 2 == 0
             && crate::mem::is_heap(address, len)
-            && (self.wide || address.checked_add(len as u64).is_some_and(|end| end <= 1 << 32))
+            && (self.wide
+                || crate::phys::virt_to_phys(address).checked_add(len as u64).is_some_and(|end| end <= 1 << 32))
     }
 
     fn prepare(&mut self, slot: usize, c: &Command, write: bool, queued: bool) {
-        let table = self.page.addr() + 2048 + slot as u64 * 256;
+        let table = self.page.phys() + 2048 + slot as u64 * 256;
         let at = 2048 + slot * 256;
         let fis = &mut self.page.bytes()[at..at + 256];
         fis.fill(0);

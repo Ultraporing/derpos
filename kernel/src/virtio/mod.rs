@@ -62,7 +62,7 @@ fn bar_address(f: pci::Function, bar: u32) -> Option<usize> {
     if low & 6 == 4 {
         address |= (f.read(0x14 + 4 * bar) as u64) << 32;
     }
-    (address != 0).then_some(address as usize)
+    (address != 0).then_some(crate::phys::phys_to_virt(address) as usize)
 }
 
 /// Where the configuration structures of one device lie.
@@ -212,9 +212,9 @@ impl Queue {
                 last_used: 0,
                 next_available: 0,
             };
-            write64(common + 32, queue.descriptors.addr());
-            write64(common + 40, queue.available.addr());
-            write64(common + 48, queue.used.addr());
+            write64(common + 32, queue.descriptors.phys());
+            write64(common + 40, queue.available.phys());
+            write64(common + 48, queue.used.phys());
             write16(common + 28, 1); // queue_enable
             Some((queue, signals))
         }
@@ -227,11 +227,11 @@ impl Queue {
     }
 
     pub fn used_ring(&self) -> usize {
-        self.used.addr() as usize
+        self.used.ptr() as usize
     }
 
     pub fn buffer(&self, slot: usize) -> *mut u8 {
-        (self.buffers.addr() as usize + (slot % self.size) * self.buffer_size) as *mut u8
+        (self.buffers.ptr() as usize + (slot % self.size) * self.buffer_size) as *mut u8
     }
 
     pub fn buffer_size(&self) -> usize {
@@ -241,10 +241,10 @@ impl Queue {
     /// Descriptor `slot` describes `length` bytes of its buffer; `next` chains another one after it.
     pub fn descriptor(&self, slot: usize, length: usize, device_writes: bool, next: Option<usize>) {
         let slot = slot % self.size;
-        let at = (self.descriptors.addr() as usize + slot * 16) as *mut u8;
+        let at = (self.descriptors.ptr() as usize + slot * 16) as *mut u8;
         let flags = if device_writes { WRITE } else { 0 } | if next.is_some() { NEXT } else { 0 };
         unsafe {
-            (at as *mut u64).write_volatile(self.buffer(slot) as u64);
+            (at as *mut u64).write_volatile(crate::phys::of(self.buffer(slot)));
             (at.add(8) as *mut u32).write_volatile(length.min(self.buffer_size) as u32);
             (at.add(12) as *mut u16).write_volatile(flags);
             (at.add(14) as *mut u16).write_volatile(next.map_or(0, |n| (n % self.size) as u16));
@@ -253,7 +253,7 @@ impl Queue {
 
     /// Hands the chain starting at descriptor `slot` to the device.
     pub fn push(&mut self, slot: usize) {
-        let ring = self.available.addr() as usize;
+        let ring = self.available.ptr() as usize;
         unsafe {
             ((ring + 4 + 2 * (self.next_available as usize % self.size)) as *mut u16).write_volatile(slot as u16);
             fence(Ordering::SeqCst);
@@ -269,7 +269,7 @@ impl Queue {
 
     /// The next chain the device has finished: the id it reports (not checked) and the length it wrote.
     pub fn pop(&mut self) -> Option<(usize, usize)> {
-        let ring = self.used.addr() as usize;
+        let ring = self.used.ptr() as usize;
         unsafe {
             fence(Ordering::SeqCst);
             if ((ring + 2) as *const u16).read_volatile() == self.last_used {

@@ -7,10 +7,7 @@ impl Process {
         if self.pages.len() >= PAGE_LIMIT || crate::mem::spare() < PAGE as usize {
             return Err("program uses too much memory");
         }
-        let page = unsafe { alloc_zeroed(page_layout()) } as u64;
-        if page == 0 {
-            return Err("out of memory");
-        }
+        let page = mem::alloc_frame().ok_or("out of memory")?;
         self.pages.insert(page);
         self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         Ok(page)
@@ -27,7 +24,7 @@ impl Process {
     pub(super) fn entry(&mut self, address: u64, create: bool) -> Result<Option<*mut u64>, &'static str> {
         let mut table = self.root;
         for shift in [39, 30, 21] {
-            let entry = unsafe { (table as *mut u64).add((address >> shift & 511) as usize) };
+            let entry = unsafe { phys::ptr::<u64>(table).add((address >> shift & 511) as usize) };
             unsafe {
                 if *entry & PRESENT == 0 {
                     if !create {
@@ -46,7 +43,7 @@ impl Process {
                 table = *entry & ADDRESS;
             }
         }
-        Ok(Some(unsafe { (table as *mut u64).add((address >> 12 & 511) as usize) }))
+        Ok(Some(unsafe { phys::ptr::<u64>(table).add((address >> 12 & 511) as usize) }))
     }
 
     /// Takes the write right away from a mapped page (the loader had to write relocations and imports into it).
@@ -106,17 +103,17 @@ impl Process {
             return Err("the memory for programs that are not position independent is in use by the firmware");
         }
         unsafe {
-            let pml4 = self.root as *mut u64;
+            let pml4 = phys::ptr::<u64>(self.root);
             let old_pdpt = *pml4 & ADDRESS;
-            if *pml4 & PRESENT == 0 || *(old_pdpt as *const u64) & HUGE != 0 {
+            if *pml4 & PRESENT == 0 || *phys::ptr::<u64>(old_pdpt) & HUGE != 0 {
                 return Err("unexpected kernel page tables");
             }
             let pdpt = self.page()?;
-            core::ptr::copy_nonoverlapping(old_pdpt as *const u64, pdpt as *mut u64, 512);
-            let old_pd = *(pdpt as *const u64) & ADDRESS;
+            core::ptr::copy_nonoverlapping(phys::ptr::<u64>(old_pdpt), phys::ptr(pdpt), 512);
+            let old_pd = *phys::ptr::<u64>(pdpt) & ADDRESS;
             let pd = self.page()?;
-            core::ptr::copy_nonoverlapping(old_pd as *const u64, pd as *mut u64, 512);
-            *(pdpt as *mut u64) = pd | PRESENT | WRITABLE | USER;
+            core::ptr::copy_nonoverlapping(phys::ptr::<u64>(old_pd), phys::ptr(pd), 512);
+            *phys::ptr::<u64>(pdpt) = pd | PRESENT | WRITABLE | USER;
             *pml4 = pdpt | PRESENT | WRITABLE | USER;
         }
         self.low = true;
@@ -168,14 +165,14 @@ impl Process {
         })
     }
 
-    /// The physical address of a byte the program may read (and write).
+    /// Where the kernel reads (and writes) a byte the program may read (and write).
     pub(super) fn translate(&mut self, address: u64, write: bool) -> Option<u64> {
         if !self.user_address(address) {
             return None;
         }
         let entry = unsafe { *self.entry(address, false).ok()?? };
         let needed = PRESENT | USER | if write { WRITABLE } else { 0 };
-        (entry & needed == needed).then_some((entry & ADDRESS) + address % PAGE)
+        (entry & needed == needed).then_some(phys::phys_to_virt((entry & ADDRESS) + address % PAGE))
     }
 
     /// Is every byte of the range accessible to the program?
@@ -207,11 +204,11 @@ impl Process {
             let length = data.len().min((PAGE - offset) as usize);
             // a page that has rights keeps them: the frame is written
             let page = address - offset;
-            let physical = match self.mapped(page).filter(|e| e & EXACT != 0) {
+            let frame = match self.mapped(page).filter(|e| e & EXACT != 0) {
                 Some(entry) => entry & ADDRESS,
                 None => self.map(page, write, execute)?,
             };
-            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), (physical + offset) as *mut u8, length) }
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), phys::ptr(frame + offset), length) }
             address += length as u64;
             data = &data[length..];
         }
@@ -220,8 +217,8 @@ impl Process {
 
     /// An aligned word of the loaded image.
     pub(super) fn read_word(&mut self, address: u64) -> Result<u64, &'static str> {
-        let physical = self.translate(address, false).filter(|_| address % 8 == 0).ok_or("damaged ELF file")?;
-        Ok(unsafe { *(physical as *const u64) })
+        let seen = self.translate(address, false).filter(|_| address % 8 == 0).ok_or("damaged ELF file")?;
+        Ok(unsafe { *(seen as *const u64) })
     }
 
     /// A page of `child` at `address` with the content of the page `pte` and the same rights.
@@ -231,18 +228,18 @@ impl Process {
         // SAFETY: an entry of the child's tables, and two different frames
         unsafe {
             *entry = frame | (pte & !(ADDRESS | ALIAS));
-            core::ptr::copy_nonoverlapping((pte & ADDRESS) as *const u8, frame as *mut u8, PAGE as usize)
+            core::ptr::copy_nonoverlapping(phys::ptr::<u8>(pte & ADDRESS), phys::ptr(frame), PAGE as usize)
         }
         Ok(())
     }
 
     /// Copies every page of the user window into `child`.
     pub(super) fn copy_memory(&mut self, child: &mut Process) -> Result<(), &'static str> {
-        let pdpt = unsafe { *(self.root as *const u64).add((BASE >> 39 & 511) as usize) };
+        let pdpt = unsafe { *phys::ptr::<u64>(self.root).add((BASE >> 39 & 511) as usize) };
         if pdpt & PRESENT == 0 {
             return Ok(());
         }
-        let level = |table: u64, i: usize| unsafe { *(table as *const u64).add(i) };
+        let level = |table: u64, i: usize| unsafe { *phys::ptr::<u64>(table).add(i) };
         if self.low {
             // the private first GiB: only the 2 MiB slots of the fixed range hold program pages
             child.prepare_low()?;
@@ -293,12 +290,12 @@ impl Process {
         };
         for i in 0..pages {
             let entry = self.translate(from + i * PAGE, false).zip(self.entry(start + i * PAGE, true).ok().flatten());
-            let Some((physical, entry)) = entry else {
+            let Some((seen, entry)) = entry else {
                 self.drop_alias(start, i); // what was set is taken away again
                 return None;
             };
             // SAFETY: the entry of a page of the program's window
-            unsafe { *entry = (physical & ADDRESS) | PRESENT | USER | NO_EXECUTE | ALIAS | EXACT }
+            unsafe { *entry = (phys::virt_to_phys(seen) & ADDRESS) | PRESENT | USER | NO_EXECUTE | ALIAS | EXACT }
         }
         Some(start)
     }

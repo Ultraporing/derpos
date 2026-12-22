@@ -34,8 +34,8 @@ impl Process {
     pub(super) fn path(&mut self, address: u64) -> Option<String> {
         let mut bytes = Vec::new();
         for i in 0..1024 {
-            let physical = self.translate(address.checked_add(i)?, false)?;
-            match unsafe { *(physical as *const u8) } {
+            let byte_at = self.translate(address.checked_add(i)?, false)?;
+            match unsafe { *(byte_at as *const u8) } {
                 0 => return String::from_utf8(bytes).ok().map(|p| self.in_cwd(p)),
                 b => bytes.push(b),
             }

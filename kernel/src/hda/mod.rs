@@ -178,6 +178,7 @@ pub fn init() {
             continue;
         }
         f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
+        let base = crate::phys::phys_to_virt(base as u64) as usize;
         match Hda::start(base) {
             Some(hda) => {
                 let index = (hda.output_stream - 0x80) / 0x20;

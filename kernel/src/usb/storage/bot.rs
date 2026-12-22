@@ -54,7 +54,7 @@ impl Bulk {
         cbw[12] = if read { 0x80 } else { 0 };
         cbw[14] = if self.padded { 12 } else { command.len() as u8 };
         cbw[15..15 + command.len()].copy_from_slice(command);
-        let address = io.addr();
+        let address = io.phys();
         if c.transfer(device, self.output, address, 31, 5000) != Ok(31) {
             self.reset_recovery(c, device);
             return Err("I/O error");

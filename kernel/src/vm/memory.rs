@@ -1,5 +1,6 @@
 //! A guest's memory: one block of host memory, and the nested page tables that show it at guest address 0.
 
+use crate::phys;
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::vec::Vec;
 
@@ -24,8 +25,13 @@ impl Block {
         Ok(Block { start, layout })
     }
 
-    /// The host is identity mapped: this is the physical address too.
-    pub fn address(&self) -> u64 {
+    /// The address for the processor's tables and `vmrun`.
+    pub fn phys(&self) -> u64 {
+        phys::of(self.start)
+    }
+
+    /// Where the kernel reads and writes it.
+    pub fn virt(&self) -> u64 {
         self.start as u64
     }
 
@@ -63,42 +69,42 @@ impl Memory {
         let mut memory = Memory { ram: Block::new(bytes)?, tables: Vec::new() };
         memory.tables.push(Block::new(PAGE)?);
         for offset in (0..bytes).step_by(PAGE) {
-            let page = memory.ram.address() + offset as u64;
+            let page = memory.ram.phys() + offset as u64;
             memory.map(offset as u64, page)?;
         }
         Ok(memory)
     }
 
     fn map(&mut self, guest: u64, host: u64) -> Result<(), &'static str> {
-        let mut table = self.tables[0].address();
+        let mut table = self.tables[0].phys();
         for shift in [39, 30, 21] {
-            let entry = (table as *mut u64).wrapping_add((guest >> shift & 511) as usize);
+            let entry = phys::ptr::<u64>(table).wrapping_add((guest >> shift & 511) as usize);
             if unsafe { entry.read() } == 0 {
                 let next = Block::new(PAGE)?;
-                unsafe { entry.write(next.address() | ENTRY) }
+                unsafe { entry.write(next.phys() | ENTRY) }
                 self.tables.push(next);
             }
             table = unsafe { entry.read() } & !0xFFF;
         }
-        unsafe { (table as *mut u64).add((guest >> 12 & 511) as usize).write(host | ENTRY) }
+        unsafe { phys::ptr::<u64>(table).add((guest >> 12 & 511) as usize).write(host | ENTRY) }
         Ok(())
     }
 
     /// Shows the guest page at `guest` from the host page at `host`, or from the guest's own RAM again.
     pub fn remap(&mut self, guest: u64, host: Option<u64>) {
-        let target = host.unwrap_or(self.ram.address() + guest);
+        let target = host.unwrap_or(self.ram.phys() + guest);
         let _ = self.map(guest, target);
     }
 
     /// Shows the guest page at `guest` from another page of the guest's own RAM (`offset`; ignored outside of it).
     pub fn alias(&mut self, guest: u64, offset: usize) {
         if offset % PAGE == 0 && offset.checked_add(PAGE).is_some_and(|end| end <= self.ram.layout.size()) {
-            let _ = self.map(guest, self.ram.address() + offset as u64);
+            let _ = self.map(guest, self.ram.phys() + offset as u64);
         }
     }
 
     pub fn root(&self) -> u64 {
-        self.tables[0].address()
+        self.tables[0].phys()
     }
 
     pub fn ram(&mut self) -> &mut [u8] {

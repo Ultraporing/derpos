@@ -57,7 +57,7 @@ impl Stick {
                     let (command, length) = Stick::rw_command(lba, bytes / block, write);
                     let mut cdb = [0; 16];
                     cdb[..length].copy_from_slice(&command[..length]);
-                    jobs.push(uas::Job { cdb, data: u.buffer(n).addr(), length: bytes, read: !write });
+                    jobs.push(uas::Job { cdb, data: u.buffer(n).phys(), length: bytes, read: !write });
                 }
                 let run = u.run(c, self.device, &jobs);
                 self.strike(run.is_ok());

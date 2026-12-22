@@ -3,7 +3,7 @@
 //! goes from real mode straight to long mode on the kernel's page tables.
 
 use crate::efi::{CONVENTIONAL_MEMORY, MemoryDescriptor};
-use crate::{acpi, cpu, paging, println, task};
+use crate::{acpi, cpu, paging, phys, println, task};
 use core::arch::{asm, global_asm};
 
 // Offsets of the data block at the start of the trampoline.
@@ -98,7 +98,7 @@ extern "win64" fn ap_main() -> ! {
 
 /// Writes `value` into the trampoline copy at `page`.
 unsafe fn patch<T>(page: u64, offset: u64, value: T) {
-    unsafe { ((page + offset) as *mut T).write_unaligned(value) }
+    unsafe { phys::ptr::<T>(page + offset).write_unaligned(value) }
 }
 
 pub fn init(low_page: Option<u64>) {
@@ -121,7 +121,7 @@ pub fn init(low_page: Option<u64>) {
     unsafe {
         let from = &raw const ap_trampoline;
         let length = &raw const ap_trampoline_end as usize - from as usize;
-        core::ptr::copy_nonoverlapping(from, page as *mut u8, length);
+        core::ptr::copy_nonoverlapping(from, phys::ptr(page), length);
         let long = &raw const ap_long as u64 - from as u64;
         patch(page, GDTR_BASE, (page + GDT) as u32);
         patch(page, JUMP, (page + long) as u32);

@@ -79,13 +79,13 @@ impl Process {
             if let Some(i) = pick {
                 let (base, n, _) = self.winx.mappings.free.swap_remove(i);
                 for page in 0..n {
-                    let Some(physical) = self.translate(base + page * PAGE, false) else {
+                    let Some(seen) = self.translate(base + page * PAGE, false) else {
                         // not usable now, but not lost
                         self.give_block((base, n), bits);
                         return None;
                     };
                     // SAFETY: a mapped page of this process
-                    unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
+                    unsafe { core::ptr::write_bytes(seen as *mut u8, 0, PAGE as usize) }
                 }
                 return Some((base, n));
             }
@@ -105,9 +105,9 @@ impl Process {
 
     /// The hash of the page at `address`.
     fn page_hash(&mut self, address: u64) -> Option<u64> {
-        let physical = self.translate(address, false)? & !(PAGE - 1);
+        let seen = self.translate(address, false)? & !(PAGE - 1);
         // SAFETY: a mapped page of this process
-        let words = unsafe { core::slice::from_raw_parts(physical as *const u64, (PAGE / 8) as usize) };
+        let words = unsafe { core::slice::from_raw_parts(seen as *const u64, (PAGE / 8) as usize) };
         Some(
             words
                 .iter()
