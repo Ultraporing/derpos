@@ -8,7 +8,7 @@
 //! translations.
 
 use super::*;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 /// The mappings' free ranges that are remembered; beyond that the smallest is forgotten (only addresses are lost).
 const KEPT_HOLES: usize = 4096;
@@ -21,15 +21,16 @@ const ENODEV: i64 = -19;
 /// Which parts of the area that mmap chooses addresses in are free again.
 #[derive(Default)]
 pub(super) struct Space {
-    holes: BTreeMap<u64, u64>, // start to end, not touching each other
-    low: Option<u64>,          // the lowest address that was chosen: below it nothing is handed out again
-    sink: u64,                 // the frame that released pages show the kernel
+    holes: BTreeMap<u64, u64>,        // start to end, not touching each other
+    low: Option<u64>,                 // the lowest address that was chosen: below it nothing is handed out again
+    sink: u64,                        // the frame that released pages show the kernel
+    pub(super) guards: BTreeSet<u64>, // the unused pages behind placements: no reservation owns them
 }
 
 impl Space {
     /// What a fork takes over: the sink is a page of the parent.
     pub(super) fn inherited(&self) -> Space {
-        Space { holes: self.holes.clone(), low: self.low, sink: 0 }
+        Space { holes: self.holes.clone(), low: self.low, sink: 0, guards: self.guards.clone() }
     }
 
     fn add_hole(&mut self, mut start: u64, mut end: u64) {
@@ -148,6 +149,7 @@ impl Process {
                 return None; // the stack is above
             }
             self.next_mapping = start + length + PAGE;
+            self.space.guards.insert(start + length);
             if self.vacant(start, pages) {
                 self.space.low = Some(self.space.low.map_or(start, |low| low.min(start)));
                 return Some(start);
@@ -160,8 +162,9 @@ impl Process {
         let Some(low) = self.space.low else { return };
         let (start, end) = (start.max(low), (start + pages * PAGE).min(self.next_mapping));
         if start < end {
-            // with the unused page behind it, so that neighbours join
-            let after = if end + PAGE <= self.next_mapping && self.mapped(end).is_none() { PAGE } else { 0 };
+            // with the unused page behind it, so that neighbours join; a page that is only decommitted is not one
+            let guard = self.space.guards.remove(&end);
+            let after = if guard && self.mapped(end).is_none() { PAGE } else { 0 };
             self.space.add_hole(start, end + after);
         }
     }

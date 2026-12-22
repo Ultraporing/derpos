@@ -23,6 +23,10 @@ impl Window {
     /// Tells a program window that the user gave it a new size.
     pub fn resized(&self) {
         if let App::Native(id) = self.app {
+            // the window of a DOS program (owned by no process) is scaled: its surface is the program's screen
+            if native::peek(id, |w| w.owner == 0) != Some(false) {
+                return;
+            }
             let content = self.content();
             native_place::user_size(id, content.w, content.h, self.restore.is_some());
         }

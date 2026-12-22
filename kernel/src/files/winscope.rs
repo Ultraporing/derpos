@@ -99,6 +99,13 @@ fn closed_in_profile(rest: &[&str]) -> bool {
 /// Is `spot` strictly inside one of the program's places?
 fn inside(spot: &Spot, allowed: &Allowed, system_volumes: &[&str]) -> bool {
     let path = names(&spot.path);
+    // whichever rule allows the place: what stays closed in a profile stays closed, also for a program in there
+    if system_volumes.contains(&spot.id.as_str())
+        && let Some([_, rest @ ..]) = below(&path, &["Users"])
+        && closed_in_profile(rest)
+    {
+        return false;
+    }
     let own = names(allowed.folder.1);
     let on_system = system_volumes.contains(&allowed.folder.0);
     if spot.id == allowed.folder.0 && !shared_folder(&own, on_system) && below(&path, &own).is_some() {
@@ -106,9 +113,9 @@ fn inside(spot: &Spot, allowed: &Allowed, system_volumes: &[&str]) -> bool {
     }
     if let Some((volume, user)) = allowed.profile
         && spot.id == volume
-        && let Some(rest) = below(&path, &["Users", user])
+        && below(&path, &["Users", user]).is_some()
     {
-        return !closed_in_profile(rest);
+        return true;
     }
     allowed.system == Some(spot.id.as_str()) && below(&path, &["Windows", "Temp"]).is_some()
 }
@@ -122,7 +129,13 @@ pub fn selftest() -> bool {
     };
     let in_windows = Allowed { folder: ("d0p3", "/Windows/System32"), ..game };
     let at_root = Allowed { folder: ("d1p1", ""), ..game };
-    may(&game, "d0p3", "/games/one/save.dat")
+    let in_profile = Allowed { folder: ("d0p3", "/Users/Anna"), ..game };
+    let in_roaming = Allowed { folder: ("d0p3", "/Users/Anna/AppData/Roaming"), ..game };
+    let startup = "/Users/Anna/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/a.bat";
+    may(&in_profile, "d0p3", "/Users/Anna/save.dat")
+        && !may(&in_profile, "d0p3", "/Users/Anna/NTUSER.DAT")
+        && !may(&in_roaming, "d0p3", startup)
+        && may(&game, "d0p3", "/games/one/save.dat")
         && may(&game, "d0p3", "/Users/anna/AppData/Local/Temp/x")
         && may(&game, "d0p3", "/Windows/Temp/x")
         && !may(&game, "d0p3", "/Games/One")

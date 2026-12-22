@@ -287,6 +287,7 @@ impl Process {
                     return None;
                 }
                 self.next_mapping += (pages + 1) * PAGE;
+                self.space.guards.insert(start + pages * PAGE);
                 start
             }
         };

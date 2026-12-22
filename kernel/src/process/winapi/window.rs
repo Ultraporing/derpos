@@ -118,7 +118,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 data[48..52].copy_from_slice(&(a[3] as u32).to_le_bytes());
                 data[56..64].copy_from_slice(&a[2].to_le_bytes());
                 data[64..72].copy_from_slice(&a[1].to_le_bytes());
-                let _ = p.copy_in(create, &data, true, false);
+                let _ = p.copy_out(create, &data);
             }
             // WM_NCCREATE and WM_CREATE go to the window procedure before CreateWindowEx returns
             let mut messages = alloc::vec![(wndproc, [hwnd, 0x81, 0, create]), (wndproc, [hwnd, 1, 0, create])];
@@ -241,9 +241,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if count > 4096 {
                 return none; // the list lies on the program's stack and can say anything
             }
+            if index == 0 || index > count {
+                return none;
+            }
             // a DllMain that was asked whether it could start said no
-            let finished = at.wrapping_add(0x48 + (index - 1).min(4096) * 40);
-            if index >= 1 && p.peek64(finished) & dllcalls::CHECKED != 0 && a[0] as u32 == 0 {
+            let finished = at.wrapping_add(0x48 + (index - 1) * 40);
+            if p.peek64(finished) & dllcalls::CHECKED != 0 && a[0] as u32 == 0 {
                 return p.attach_refused(at, index - 1, count);
             }
             let size = (0x48 + 40 * count).div_ceil(16) * 16;
@@ -388,7 +391,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             data[30..32].copy_from_slice(&wheel.to_le_bytes());
             data[36..40].copy_from_slice(&i32::from(dx).to_le_bytes());
             data[40..44].copy_from_slice(&i32::from(dy).to_le_bytes());
-            let _ = p.copy_in(a[2], &data, true, false);
+            let _ = p.copy_out(a[2], &data);
             Done::Return(48)
         }
         // the pointer is held inside the program's window, whatever rectangle is given

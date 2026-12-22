@@ -80,14 +80,14 @@ pub(super) fn answer() {
     apic_write(0xB0, 0);
 }
 
-/// Lets the running kernel code write to read only pages until the CPU switches threads. Only for a write to a
+/// Lets the running kernel code write to read only pages until it returns to a program or the CPU switches threads. Only for a write to a
 /// program's page that the program restricted after the kernel had checked the pointer (`process::space`).
 pub(super) fn lift_write_protect() {
     LIFTED.store(true, Ordering::Release);
     set_write_protect(false);
 }
 
-/// Called at every thread switch.
+/// Called at every thread switch and on every return to a program.
 pub fn restore_write_protect() {
     if LIFTED.load(Ordering::Acquire) {
         set_write_protect(true);

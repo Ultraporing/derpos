@@ -77,7 +77,7 @@ impl Process {
         let done = match u64::try_from(block) {
             Ok(block) => self
                 .copy_in(block, &template, true, false)
-                .and_then(|()| self.write_qword(array + module as u64 * 8, block)),
+                .and_then(|()| self.copy_out(array + module as u64 * 8, &block.to_le_bytes())),
             Err(_) => Err(NO_ROOM),
         };
         self.winx.tls_modules[module] = (template, length);

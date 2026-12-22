@@ -166,6 +166,7 @@ pub const STICK: Group = Group {
         "Windows program: ReadFileEx, WriteFileEx and QueueUserAPC routines run in alertable waits as on Windows",
         "Windows program: CallNamedPipe, overlapped TransactNamedPipe and PIPE_NOWAIT behave as on Windows",
         "Windows program: forged completion ports and routines do no harm",
+        "Windows program: a forged list of DLL calls ends the program only",
         "Windows program: std::process::Command captures a child's output and error streams",
         "Windows program: a child started with a handle list inherits only those handles",
         "Ctrl+C stops a running program with exit code 130",

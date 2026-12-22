@@ -75,7 +75,7 @@ impl Process {
         }
         let mut bytes = text.as_bytes().to_vec();
         bytes.push(0);
-        self.copy_in(at, &bytes, true, false).is_ok()
+        self.copy_out(at, &bytes).is_ok()
     }
 
     /// FormatMessage(flags, source, id, language, buffer, size, arguments)

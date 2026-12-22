@@ -178,6 +178,10 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     // fault in the kernel: such a program faults in its own mode instead.
     // SAFETY: the frame that is about to be resumed
     unsafe {
+        // a late write (below) lifted the write protection for the rest of its system call only
+        if (*next).cs & 3 == 3 {
+            tlb::restore_write_protect();
+        }
         if (*next).cs == USER32_CODE {
             (*next).rip &= 0xFFFF_FFFF;
             (*next).ss = USER_DATA; // else its own segment could be emptied under `iretq`

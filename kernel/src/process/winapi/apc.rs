@@ -91,7 +91,7 @@ impl Process {
         let at = (back.wrapping_sub(FRAME + 8) & !15).wrapping_sub(8);
         let stub = self.winx.ov.apc_stub;
         let frame = [(at, stub), (at.wrapping_add(BACK), back), (at.wrapping_add(RESULT), result)];
-        if frame.into_iter().any(|(address, value)| self.write_qword(address, value).is_err()) {
+        if frame.into_iter().any(|(address, value)| self.copy_out(address, &value.to_le_bytes()).is_err()) {
             return Done::Exit(139); // the stack is used up
         }
         let [a, b, c] = apc.args;
