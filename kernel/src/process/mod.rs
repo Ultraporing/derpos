@@ -32,10 +32,13 @@ mod poll;
 mod run;
 mod sendfile;
 mod signals;
+mod signals32;
 mod stats;
 mod syscalls;
+mod thread_signals;
 mod threads;
 mod tty;
+mod wait;
 mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
@@ -232,16 +235,17 @@ struct Shared {
 #[derive(Default)]
 struct Own {
     exit_code: AtomicI32,
-    busy: AtomicBool,     // the process is inside a system call: one thread at a time
-    exiting: AtomicBool,  // the whole process is ending
-    ended: AtomicBool,    // the last thread is gone and the exit code is in place
-    live: AtomicU32,      // threads that have not ended
+    busy: AtomicBool,                 // the process is inside a system call: one thread at a time
+    exiting: AtomicBool,              // the whole process is ending
+    ended: AtomicBool,                // the last thread is gone and the exit code is in place
+    live: AtomicU32,                  // threads that have not ended
     suspended: AtomicU32, // a Windows child started with CREATE_SUSPENDED: how often it must be resumed (processes.rs)
     pending: AtomicU64,   // signals sent, not yet delivered (bit n-1 is signal n)
-    blocked: AtomicU64,
+    targets: thread_signals::Targets, // every thread, and the signals sent to one of them
+    execing: AtomicU32,   // the thread in `execve`, whose others have to end; 0: none
     threads: Lock<Vec<task::Handle>>, // all but the first
-    pages: AtomicUsize,               // pages of memory it holds (its `pages`), for the task manager
-    address: AtomicUsize,             // where its `Process` lies: the `process` of its threads in `task::threads`
+    pages: AtomicUsize,   // pages of memory it holds (its `pages`), for the task manager
+    address: AtomicUsize, // where its `Process` lies: the `process` of its threads in `task::threads`
 }
 
 /// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.

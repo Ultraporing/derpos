@@ -17,8 +17,8 @@ pub use stats::{Kind, ThreadInfo, cpu_ticks, steals, thread_list, threads};
 pub use switch::{charge, switch};
 pub use thread::new_stack;
 pub use user::{
-    clear_tid, current_process, current_tid, fs_base, gs_base, segments32, set_clear_tid, set_fs_base, set_gs_base,
-    set_root, set_tls, set_views32,
+    blocked_signals, clear_tid, current_process, current_tid, fs_base, gs_base, segments32, set_blocked_signals,
+    set_clear_tid, set_fs_base, set_gs_base, set_root, set_selectors, set_tls, set_views32,
 };
 pub use wait::{cancel_wait, prepare_wait, sleep, sleep_us, wait, wait_us, wake};
 

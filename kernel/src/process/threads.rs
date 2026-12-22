@@ -148,6 +148,7 @@ impl Process {
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
         let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);
+        self.own.targets.add(tid, handle.clone());
         self.own.threads.lock().push(handle);
         for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
             if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {
