@@ -184,6 +184,10 @@ impl FileSystem for Fat32 {
         self.rename_entry(from, to)
     }
 
+    fn renames(&self) -> bool {
+        true
+    }
+
     fn mkdir(&mut self, path: &str) -> Result<()> {
         self.writable_check()?;
         let (dir, leaf) = self.parent(path)?;

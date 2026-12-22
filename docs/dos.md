@@ -9,7 +9,7 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
 - The guest starts in real mode; its interrupt table points into stubs at `F000:0000` (`0F 01 D9 CF`: `vmmcall; iret`).
   A software interrupt leaves the guest with VMMCALL, the host serves it from the guest's registers and returns; the
   stub's `iret` restores the caller's flags (carry and zero are changed in the flags saved on the stack).
-- Served: INT 10h (teletype and text, mode query; graphics modes end the program with a message), 11h, 12h, 13h
+- Served: INT 10h (teletype and text, mode query; graphics modes other than 13h and the VESA ones end the program with a message), 11h, 12h, 13h
   (fails), 14h/17h (fail), 15h (a few), 16h (keyboard), 1Ah (ticks), 20h, 21h, 27h, 29h, 2Fh, 33h (no mouse driver).
   INT 21h: console input and output, `$` strings, buffered input, vectors (25h/35h), date and time, DTA, version,
   open/close/read/seek (files are read as a whole, read only), write to the console, IOCTL device info, memory
@@ -56,7 +56,9 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   ADPCM yet.
 - Interrupt controller: mask registers (21h, A1h), the in-service register (read after OCW3) for the timer, keyboard and
   Sound Blaster lines, end-of-interrupt, and the vector base set by ICW1-4 (extenders move it off 8-15).
-- DPMI 0.9 host, stage 1 (`dos -p <program>`; off by default because DOS extenders such as DOS/4GW then take it instead of their own switching): INT 2Fh 1687h, the switch entry, host-owned GDT/IDT/LDT, INT 31h descriptors (0000-000C), real-mode vectors, protected-mode vectors, version, memory (0500-0502) from the XMS pool; INT 21h and the other BIOS/DOS services work from protected mode. DOS memory (0100/0101) and real-mode interrupt calls (0300) of host-served vectors work. The environment segment in the PSP (word 2Ch) is a selector while the program runs and is restored at its end; DJGPP programs start (tested with DOjS 1.14). Exceptions (faults, INT 31h 0203) are delivered to the program's handler with the DPMI 0.9 frame on the faulting stack; it resumes at the (checked) frame the handler returns, `dpmi_exc.rs`. Not yet: real-mode calls of the program's own code (0301/0302), callbacks, hardware interrupt reflection.
+- DPMI 0.9 host, stage 1 (`dos -p <program>`; off by default because DOS extenders such as DOS/4GW then take it instead of their own switching): INT 2Fh 1687h, the switch entry, host-owned GDT/IDT/LDT, INT 31h descriptors (0000-000C), real-mode vectors, protected-mode vectors, version, memory (0500-0502) from the XMS pool; INT 21h and the other BIOS/DOS services work from protected mode. DOS memory (0100/0101) works. The environment segment in the PSP (word 2Ch) is a selector while the program runs and is restored at its end; DJGPP programs start (tested with DOjS 1.14). Exceptions (faults, INT 31h 0203) are delivered to the program's handler with the DPMI 0.9 frame on the faulting stack; it resumes at the (checked) frame the handler returns, `dpmi_exc.rs`. Not yet: raw mode switches (0305/0306), real-mode software interrupts passed up to protected-mode handlers.
+- DPMI, between the modes (`dpmi_frames.rs`, `dpmi_rm.rs`, `dpmi_irq.rs`): real-mode calls (0300 interrupt, 0301 far procedure, 0302 IRET procedure) with parameters from the program's stack and the caller's or a host stack. A vector the host serves itself runs at once; everything else runs in the guest after a switch to real mode, DOS EXEC included. Real-mode callbacks (0303/0304, 16 of them) call the program's handler with the registers in its call structure and the real-mode stack at DS:(E)SI. A hardware interrupt (timer, keyboard, Sound Blaster) goes to the program's protected-mode handler (0205, or INT 21h 25h) in either mode, otherwise to a hooked real-mode vector; INT 1Ch follows the same rule for timer ticks. What is interrupted is kept as a frame on the host's side, at most 8 deep, each with stacks of its own; a return that fits no frame ends the program. A software interrupt from protected mode that the host does not serve goes to a hooked real-mode vector and returns its registers and flags. 16-bit programs get 16-bit interrupt frames, 32-bit ones dwords. 0900-0902 handle the interrupt flag.
+- VESA modes (INT 10h 4F00-4F03 and 4F05, VBE 2.0, `vbe.rs`): 640x400, 640x480, 800x600 and 1024x768 with 256 colours, the last three also with 5:6:5 bits. The 2 MiB of video memory are guest RAM behind the extended memory: a linear frame buffer (a DPMI program maps it with INT 31h 0800, which accepts nothing else) and the 64 KiB window at A0000 with bank switching; host services (file reads, XMS and BIOS block moves, DMA) that touch the window use the bank it shows. On the text console only modes that fit the screen are offered. Not yet: panning and page flipping (4F07), scan line length (4F06), the protected-mode interface (4F0A).
 - EXEC (4Bh, load and execute): the parent's registers, PSP, transfer area and memory blocks are kept, the child
   gets the largest free block (the parent must shrink its own with 4Ah first, as on DOS), 4Dh returns the exit code.
 - EMS 4.0 (INT 67h, device name EMMXXXX0): 8 MiB in pages of 16 KiB, a window of four pages at E000:0000 (a mapping
@@ -70,8 +72,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   is mounted read only.
 - The mouse (INT 33h): reset, position and ranges, buttons, movement counters (0Bh). Relative movement comes from the
   window as a game's raw mouse (the pointer stays inside after a click, Windows key or Alt+Tab free it) or, in the
-  text console, from the pointer devices; a tablet's changes are turned into movement. The cursor is the program's
-  to draw.
+  text console or in text mode in a terminal window, from the pointer devices (from the first INT 33h call on); a
+  tablet's changes are turned into movement. The cursor is the program's to draw.
 - Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
   gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
   PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the
@@ -90,8 +92,8 @@ Old DOS games often start through a `.BAT`, and Windows has `.CMD`; both run wit
 
 ## Not there yet (in this order)
 
-1. Speaker and Sound Blaster, a speed limit ("turbo button").
-3. A DPMI host, sound (speaker, Sound Blaster), floppy and CD-ROM drives (see issue).
+1. A speed limit ("turbo button").
+2. More of DPMI and VESA (see above), Sound Blaster recording and ADPCM.
 
 ## Security
 

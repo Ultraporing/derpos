@@ -90,6 +90,13 @@ impl Memory {
         let _ = self.map(guest, target);
     }
 
+    /// Shows the guest page at `guest` from another page of the guest's own RAM (`offset`; ignored outside of it).
+    pub fn alias(&mut self, guest: u64, offset: usize) {
+        if offset % PAGE == 0 && offset.checked_add(PAGE).is_some_and(|end| end <= self.ram.layout.size()) {
+            let _ = self.map(guest, self.ram.address() + offset as u64);
+        }
+    }
+
     pub fn root(&self) -> u64 {
         self.tables[0].address()
     }

@@ -19,7 +19,7 @@ pub mod script;
 mod target;
 
 pub use event::{Event, KeyEvent, Mods, MouseEvent, Source};
-pub use target::{Target, close, focus, open, queues, route_serial, set_focus, want_pointer};
+pub use target::{Target, close, focus, open, queues, route_serial, set_focus, want_pointer, wants_pointer};
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -115,8 +115,8 @@ pub fn submit(event: Event) {
         Event::Key(key) => key_target(key),
         Event::Mouse(_) if MOUSE_WANTED.load(Ordering::Relaxed) => Target::DESKTOP,
         // a program that reads the pointer itself gets it only while it has the focus
-        Event::Mouse(_) => match target::pointer() {
-            Some(program) if program == focus() => program,
+        Event::Mouse(_) => match focus() {
+            program if wants_pointer(program) => program,
             _ => return,
         },
     };
@@ -140,6 +140,14 @@ pub fn send_char(target: Target, c: char) {
     if target.console_number().is_some() {
         crate::process::wake_background();
     }
+}
+
+/// Hands a pointer report to a program of a terminal window that asked for them (the desktop reads them first).
+pub fn send_mouse(target: Target, report: MouseEvent) {
+    if target::deliver(target, Event::Mouse(report)) {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
+    }
+    crate::process::wake_background();
 }
 
 /// Pointer reports are only kept while the desktop wants them.

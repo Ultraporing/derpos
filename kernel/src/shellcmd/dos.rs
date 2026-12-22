@@ -1,6 +1,6 @@
 //! `dos <program.com|.exe> [arguments]`: runs a DOS program in a real mode guest (docs: vm/dos).
 
-use super::dosgfx::Gfx;
+use super::dosgfx::{self, Gfx};
 use crate::efi;
 use crate::files::Files;
 use crate::fs::{FileSystem, Kind};
@@ -23,6 +23,8 @@ struct Shell<'a> {
     dpmi: bool,
     gfx: Gfx,
     title: String,
+    /// The program uses the mouse driver: pointer reports come to the queue of its console.
+    pointing: bool,
     /// The mouse of the text console since the last look, and the buttons held.
     mouse: (i32, i32),
     buttons: u8,
@@ -73,10 +75,6 @@ impl Host for Shell<'_> {
         if self.gfx.has_window() {
             return self.gfx.poll();
         }
-        // the pointer of the text console goes to the desktop's queue
-        while let Some(input::Event::Mouse(report)) = input::next_event(input::Target::DESKTOP) {
-            self.pointer(report);
-        }
         loop {
             let event = input::script::next()
                 .map(|c| input::Event::Key(typed_key(c)))
@@ -107,6 +105,13 @@ impl Host for Shell<'_> {
             self.shown = self.buttons;
             (moved.0, moved.1, self.buttons)
         })
+    }
+
+    fn use_mouse(&mut self) {
+        if !core::mem::replace(&mut self.pointing, true) {
+            input::want_pointer(input::console_target(), true);
+            crate::gui::report("gui: a DOS program reads the mouse"); // tests move it after this line
+        }
     }
 
     fn idle(&mut self) {
@@ -184,7 +189,7 @@ impl Host for Shell<'_> {
         } else {
             match path.strip_prefix("A:") {
                 Some(rest) => self.floppy.as_mut()?.list(rest).ok()?,
-                None => self.files.list(path).ok()?,
+                None => self.files.list_dir(path).ok()?,
             }
         };
         Some(
@@ -211,6 +216,10 @@ impl Host for Shell<'_> {
             self.gfx.end();
             Ok(())
         }
+    }
+
+    fn graphics_limit(&mut self) -> (usize, usize) {
+        dosgfx::limit()
     }
 
     fn show(&mut self, width: usize, height: usize, rgb: &[u32]) {
@@ -300,11 +309,10 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     };
     let rest: String = words[1..].join(" ");
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    // the pointer of the text console is kept for the program while it runs
+    // the PS/2 mouse reports only while somebody wants it: in the text console that is the program
     let console_mouse = !crate::gui::active();
     if console_mouse {
         crate::gui::mouse::enable();
-        input::wanted_mouse(true);
     }
     let result = dos::run(
         Shell {
@@ -315,6 +323,7 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             stopped: false,
             dpmi,
             gfx: Gfx::default(),
+            pointing: false,
             mouse: (0, 0),
             buttons: 0,
             shown: 0,
@@ -326,8 +335,8 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
         name,
         &rest,
     );
+    input::want_pointer(input::console_target(), false);
     if console_mouse {
-        input::wanted_mouse(false);
         crate::gui::mouse::disable();
     }
     match result {

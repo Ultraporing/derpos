@@ -41,8 +41,25 @@ pub fn g_hostile(r: &mut R) {
     let steps =
         p.add(steps!["mount d0p1 -w", "ls", "rm -r loopdir", "ls", "cat KEEP.TXT", "cp -r loopdir copy", "echo alive"]);
     let _ = fs::copy(r.udisk.with_file_name("hostile.img"), r.work.join("hostile.img"));
+    // 34 folders in each other: more than a walk goes into
+    let mut nested = steps!["mkdir n", "write n/keep.txt first"];
+    let mut path = String::from("n");
+    for _ in 0..33 {
+        path += "/n";
+        nested.push(Step::from(format!("mkdir {path}")));
+    }
+    nested.extend(steps!["rm -r n", "cp -r n m", "ls", "cat n/keep.txt"]);
+    let deep = p.add(nested);
     let all = r.boot(r.ide("hostile.img", false), p.steps);
     checks(r, &all.seg(steps));
+    let o = all.seg(deep);
+    r.check(
+        "hostile disk: folders nested too deep are neither removed nor copied, not even in part",
+        o[35].contains("too deep")
+            && o[36].contains("too deep")
+            && !o[37].lines().any(|l| l.trim_end().ends_with(" m"))
+            && o[38].contains("first"),
+    );
 }
 
 fn checks(r: &mut R, o: &Outs) {

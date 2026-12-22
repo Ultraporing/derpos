@@ -3,6 +3,7 @@
 
 use super::{USB, Usb, xhci};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const PER_CONTROLLER: usize = 64;
 /// Linux's errors (negated) that the layer passes back.
@@ -10,6 +11,10 @@ const EIO: i32 = 5;
 const ENODEV: i32 = 19;
 const EPIPE: i32 = 32;
 const EINPROGRESS: i32 = 115;
+
+/// How often in a row `poll` may find the USB lock taken before it waits for it, and how often it did.
+const MISSES: u32 = 8;
+static MISSED: AtomicU32 = AtomicU32::new(0);
 
 fn locate(usb: &mut Usb, index: usize) -> Option<(&mut xhci::Controller, usize)> {
     let device = index % PER_CONTROLLER;
@@ -83,8 +88,13 @@ pub fn submit(index: usize, endpoint: u8, buffer: u64, length: u32) -> i32 {
 
 /// -EINPROGRESS while the transfer goes, the bytes moved when it is done, or an error.
 pub fn poll(index: usize, endpoint: u8) -> i32 {
-    // the network may be inside USB code already (a frame being sent): look again at the next tick
-    let Some(mut usb) = USB.try_lock() else { return -EINPROGRESS };
+    // somebody else is using USB (a disk transfer): look again at the next tick, but not for ever
+    let mut usb = match USB.try_lock() {
+        Some(usb) => usb,
+        None if MISSED.fetch_add(1, Ordering::Relaxed) < MISSES => return -EINPROGRESS,
+        None => USB.lock(),
+    };
+    MISSED.store(0, Ordering::Relaxed);
     let Some((c, device)) = owned(&mut usb, index) else { return -ENODEV };
     match c.result(device, endpoint) {
         Ok(None) => {

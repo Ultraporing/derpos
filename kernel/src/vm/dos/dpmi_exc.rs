@@ -1,7 +1,7 @@
 //! DPMI: processor exceptions delivered to the program's own handlers (INT 31h 0202/0203).
 //!
 //! A fault of the program ends in the host's stub of its vector. If the program set a handler for it, the host builds
-//! the DPMI 0.9 exception frame on the faulting stack and enters the handler through the stub's own `iretd`. The
+//! the DPMI 0.9 exception frame on the faulting stack and enters the handler through the stub's own `iret`. The
 //! handler changes the frame (typically the address to continue at) and returns with a far return to a second stub,
 //! where the host takes the values back, checks them against the program's descriptors and resumes. Frame, lowest
 //! address first, words for 16 bit programs and dwords for 32 bit ones: return IP, return CS, error code, IP, CS,
@@ -14,10 +14,10 @@ use super::{Dos, Host};
 /// The offset (in the host code segment) of the stub the handler returns to; its vector number is 256.
 pub(super) const EXC_RET: usize = STUBS + 0x400;
 /// The flags a resumed program may set itself (arithmetic, direction, trap, interrupt; not IOPL, NT, VM).
-const FLAGS_MASK: u32 = 0x0FD5;
+pub(super) const FLAGS_MASK: u32 = 0x0FD5;
 
 /// A present, code segment descriptor (not a system one).
-fn is_code(d: u64) -> bool {
+pub(super) fn is_code(d: u64) -> bool {
     d >> 47 & 1 != 0 && d >> 44 & 1 != 0 && d >> 43 & 1 != 0
 }
 
@@ -33,30 +33,24 @@ impl<H: Host> Dos<H> {
         if sel == 0 || self.ldt_get(sel).is_none_or(|d| !is_code(d)) {
             return false;
         }
-        let (ss, attr, _, base) = self.machine.descriptor(2);
+        let (ss, attr, _, _) = self.machine.descriptor(2);
         let sp = self.stack_pointer(attr);
-        let ram = self.machine.memory.ram();
-        let at = (base as usize).wrapping_add(sp as usize);
         let first = with_error as usize;
-        let dword =
-            |n: usize| ram.get(at + n * 4..at + n * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let error = if with_error { self.pushed(0) } else { Some(0) };
         let (Some(error), Some(eip), Some(cs), Some(flags)) =
-            (if with_error { dword(0) } else { Some(0) }, dword(first), dword(first + 1), dword(first + 2))
+            (error, self.pushed(first), self.pushed(first + 1), self.pushed(first + 2))
         else {
             return false;
         };
         let bit32 = self.dpmi.bit32;
-        let size = if bit32 { 4 } else { 2 };
-        let Some(old_sp) = sp.checked_add(((first + 3) * 4) as u32).filter(|s| bit32 || *s <= 0xFFFF) else {
+        let size = self.word_size();
+        let Some(old_sp) = sp.checked_add(((first + 3) * size) as u32).filter(|s| bit32 || *s <= 0xFFFF) else {
             return false;
         };
-        let total = 12 + 8 * size;
+        let total = 11 * size;
         let Some(new_sp) = old_sp.checked_sub(total as u32) else { return false };
-        // the entry (an iretd frame for the stub) and below it the frame the handler sees
-        let mut out = alloc::vec::Vec::with_capacity(total);
-        for v in [if bit32 { off } else { off & 0xFFFF }, sel as u32, flags & !0x300] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
+        // the entry (an iret frame for the stub) and below it the frame the handler sees
+        let mut out = self.iret_frame(off, sel, flags & !0x300);
         for v in [EXC_RET as u32, HOST_CODE as u32, error, eip, cs, flags, old_sp, ss as u32] {
             out.extend_from_slice(&v.to_le_bytes()[..size]);
         }
@@ -72,7 +66,7 @@ impl<H: Host> Dos<H> {
         let sp = self.stack_pointer(attr);
         let size = if self.dpmi.bit32 { 4 } else { 2 };
         let at = (base as usize).wrapping_add(sp as usize);
-        let Some(raw) = self.machine.memory.ram().get(at..at + 6 * size).map(|b| b.to_vec()) else {
+        let Some(raw) = self.linear(at, 6 * size).map(|b| b.to_vec()) else {
             return self.fail_exit("DPMI: exception frame lost");
         };
         let field = |n: usize| (0..size).fold(0u32, |v, i| v | (raw[n * size + i] as u32) << (8 * i));
@@ -83,23 +77,20 @@ impl<H: Host> Dos<H> {
         if !is_code(cd) || !is_stack(sd) {
             return self.fail_exit("DPMI: exception handler returned bad selectors");
         }
-        // the iretd of the stub takes the program back; its frame goes on the program's stack
-        let Some(sp12) = new_sp.checked_sub(12) else { return self.fail_exit("DPMI: exception stack") };
-        let mut frame = [0u8; 12];
-        for (i, v) in [eip, cs as u32, flags & FLAGS_MASK | 2].into_iter().enumerate() {
-            frame[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
-        }
-        match self.client(new_ss, sp12, 12) {
+        // the iret of the stub takes the program back; its frame goes on the program's stack
+        let frame = self.iret_frame(eip, cs, flags & FLAGS_MASK | 2);
+        let Some(low) = new_sp.checked_sub(frame.len() as u32) else { return self.fail_exit("DPMI: exception stack") };
+        match self.client(new_ss, low, frame.len()) {
             Some(dst) => dst.copy_from_slice(&frame),
             None => return self.fail_exit("DPMI: exception stack"),
         }
         let (attributes, limit, base) = cached(sd);
         self.machine.set_descriptor(2, new_ss, attributes, limit, base);
-        self.machine.set_esp(sp12);
+        self.machine.set_esp(low);
     }
 
     /// The stack pointer as the program's stack segment sees it (16 bits unless the segment is a big one).
-    fn stack_pointer(&self, attributes: u16) -> u32 {
+    pub(super) fn stack_pointer(&self, attributes: u16) -> u32 {
         let esp = self.machine.esp();
         if attributes >> 10 & 1 != 0 { esp } else { esp & 0xFFFF }
     }

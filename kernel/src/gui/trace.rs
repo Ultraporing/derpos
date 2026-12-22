@@ -16,6 +16,8 @@ pub fn on() -> bool {
 /// One line on the serial port (not in the terminal window).
 pub fn line(text: &str) {
     if on() {
+        // a print on another CPU does not get between the characters: the tests look for the whole line
+        let _console = crate::console::CONSOLE.lock();
         for b in text.bytes().chain(*b"\r\n") {
             crate::serial::put(b);
         }

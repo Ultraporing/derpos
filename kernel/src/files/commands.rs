@@ -45,26 +45,27 @@ impl Files {
             "pwd" => println!("{}", self.cwd),
             "find" => {
                 let first = word(&mut args);
-                let (start, pattern) =
-                    if first.starts_with('/') || first == "." || first == ".." || self.is_dir(&self.absolute(first)) {
-                        (self.absolute(first), word(&mut args).to_lowercase())
-                    } else {
-                        (self.cwd.clone(), first.to_lowercase())
-                    };
+                let (start, pattern) = if first.starts_with('/') || first == "." || first == ".." || self.is_dir(first)
+                {
+                    (self.absolute(first), word(&mut args).to_lowercase())
+                } else {
+                    (self.cwd.clone(), first.to_lowercase())
+                };
                 let mut found = 0;
                 self.find(&start, &pattern, &mut found, 0)?;
                 println!("{found} found");
             }
             "du" => {
                 let path = self.absolute(word(&mut args));
-                let (mut bytes, mut files, mut folders) = (0u64, 0u64, 0u64);
-                self.measure(&path, &mut bytes, &mut files, &mut folders, 0)?;
+                let mut sum = (0, 0, 0);
+                self.measure(&path, &mut sum, 0)?;
+                let (bytes, files, folders) = sum;
                 println!("{bytes} bytes in {files} files and {folders} folders");
             }
             "hexdump" => {
                 let path = self.absolute(word(&mut args));
                 let count = word(&mut args).parse::<usize>().unwrap_or(256).min(4096);
-                let data = self.read_abs(&path)?;
+                let data = self.read(&path)?;
                 for (n, row) in data.iter().take(count).copied().collect::<Vec<u8>>().chunks(16).enumerate() {
                     let hex: String =
                         (0..16).map(|i| row.get(i).map_or(String::from("   "), |b| format!("{b:02x} "))).collect();
@@ -80,7 +81,7 @@ impl Files {
             "reg" => {
                 let path = self.absolute(word(&mut args));
                 let key_path = word(&mut args);
-                let data = self.read_abs(&path)?;
+                let data = self.read(&path)?;
                 let hive = crate::registry::Hive::new(&data).ok_or("not a registry hive")?;
                 let key = hive.find(&key_path).ok_or("no such key")?;
                 println!(
@@ -101,7 +102,7 @@ impl Files {
             }
             "cmp" => {
                 let (a, b) = (self.absolute(word(&mut args)), self.absolute(word(&mut args)));
-                let (da, db) = (self.read_abs(&a)?, self.read_abs(&b)?);
+                let (da, db) = (self.read(&a)?, self.read(&b)?);
                 match da.iter().zip(&db).position(|(x, y)| x != y) {
                     Some(at) => println!("differ at byte {at}: {:02x} and {:02x}", da[at], db[at]),
                     None if da.len() != db.len() => println!(
@@ -179,18 +180,18 @@ impl Files {
             }
             "cat" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
+                let data = self.read(&path)?;
                 crate::highlight::out::cat(&path, &data);
             }
             "sum" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
+                let data = self.read(&path)?;
                 let sum = data.iter().fold(0u32, |s, &b| s.wrapping_add(b as u32));
                 println!("{} bytes, sum {sum}", data.len());
             }
             "crc32" | "sha256" | "sha512" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
+                let data = self.read(&path)?;
                 let digest = match command {
                     "crc32" => crc32(&data).to_be_bytes().to_vec(),
                     "sha256" => sha256(&data).to_vec(),
@@ -203,51 +204,7 @@ impl Files {
             }
             "write" => self.write_command(args)?,
             "cut" => self.cut_command(args),
-            "cp" | "mv" => {
-                let (recursive, first) = self.options(&mut args, if command == "cp" { "rf" } else { "f" });
-                let to = word(&mut args);
-                if first.is_empty() || to.is_empty() {
-                    println!(
-                        "usage: {command} {}<from> <to or folder>",
-                        if command == "cp" { "[-r] [-f] " } else { "[-f] " }
-                    );
-                    crate::script::fail();
-                } else {
-                    let from = self.absolute(first);
-                    let mut to = self.absolute(to);
-                    if self.is_dir(&to) {
-                        // into the folder, under the same name
-                        let name = from.rsplit('/').next().unwrap_or("");
-                        to = self.absolute(&format!("{}/{name}", to.trim_end_matches('/')));
-                    }
-                    if command == "mv" {
-                        self.guard(&from, true)?;
-                    }
-                    self.guard(&to, false)?;
-                    if from == to || to.starts_with(&format!("{}/", from.trim_end_matches('/'))) {
-                        println!("{command}: cannot copy a file onto itself or a folder into itself");
-                    } else if self.is_dir(&from) {
-                        if command == "cp" && !recursive {
-                            println!("cp: {first} is a folder (use cp -r)");
-                        } else {
-                            self.copy_tree(&from, &to)?;
-                            if command == "mv" {
-                                self.remove_tree(&from)?;
-                            }
-                        }
-                    } else {
-                        let data = self.read_abs(&from)?;
-                        self.fs()?.write_file(&to, &data)?;
-                        if command == "mv" {
-                            // only after the copy reads back the same
-                            if self.read_abs(&to)? != data {
-                                return Err("mv: the copy does not match, the original is kept");
-                            }
-                            self.fs()?.remove(&from)?;
-                        }
-                    }
-                }
-            }
+            "cp" | "mv" => self.transfer_command(command, args)?,
             "touch" => {
                 let name = word(&mut args);
                 if name.is_empty() {
@@ -255,15 +212,14 @@ impl Files {
                     crate::script::fail();
                 } else {
                     let path = self.absolute(name);
-                    if self.read_abs(&path).is_err() {
-                        self.guard(&path, false)?;
-                        self.fs()?.write_file(&path, &[])?;
+                    if self.read(&path).is_err() {
+                        self.write(&path, &[])?;
                     }
                 }
             }
             "wc" => {
                 let path = self.absolute(word(&mut args));
-                let data = self.read_abs(&path)?;
+                let data = self.read(&path)?;
                 let words = String::from_utf8_lossy(&data).split_whitespace().count();
                 println!("{} lines, {words} words, {} bytes", data.iter().filter(|&&b| b == b'\n').count(), data.len());
             }
@@ -274,7 +230,7 @@ impl Files {
                     None => (10, first),
                 };
                 let path = self.absolute(name);
-                let data = self.read_abs(&path)?;
+                let data = self.read(&path)?;
                 let text = String::from_utf8_lossy(&data);
                 let lines: Vec<&str> = text.lines().collect();
                 let shown = if command == "head" {
@@ -286,21 +242,13 @@ impl Files {
                     println!("{}", line.chars().filter(|c| !c.is_control()).collect::<String>());
                 }
             }
-            "mkdir" => {
-                let path = self.absolute(word(&mut args));
-                self.fs()?.mkdir(&path)?;
-            }
+            "mkdir" => self.make_dir(word(&mut args))?,
             "rm" => {
                 let (recursive, name) = self.options(&mut args, "rf");
-                let path = self.absolute(name);
-                if path == "/" {
-                    return Err("rm: refusing to remove the root");
-                }
-                self.guard(&path, true)?;
                 if recursive {
-                    self.remove_tree(&path)?;
+                    self.remove_all(name)?;
                 } else {
-                    self.fs()?.remove(&path)?;
+                    self.remove_entry(name)?;
                 }
             }
             _ => {
@@ -313,7 +261,7 @@ impl Files {
 
     /// The options before the names: `-r`, `-f` or both in one word, only the letters in `allowed`. `-f` opens the
     /// boot file guard (guard.rs) for this one command. Returns whether `-r` was given and the first other word.
-    fn options<'a>(&mut self, args: &mut &'a str, allowed: &str) -> (bool, &'a str) {
+    pub(super) fn options<'a>(&mut self, args: &mut &'a str, allowed: &str) -> (bool, &'a str) {
         let mut recursive = false;
         loop {
             let w = word(args);

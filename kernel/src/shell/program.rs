@@ -15,46 +15,29 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
     match request {
         process::Request::Load(path) => match path.strip_prefix("/@windows/") {
             Some(name) => files.windows_file(name),
-            None => routed(files, &path, |f, p| f.read(p)),
+            None => files.read(&path),
         },
-        process::Request::List(path) => {
-            routed(files, &path, |f, p| f.list(p).map(|entries| process::encode_listing(&entries)))
-        }
-        process::Request::Store(path, data) => routed(files, &path, |f, p| f.write(p, &data).map(|()| Vec::new())),
-        process::Request::Remove(path) => routed(files, &path, |f, p| f.remove_entry(p).map(|()| Vec::new())),
-        process::Request::Mkdir(path) => routed(files, &path, |f, p| f.make_dir(p).map(|()| Vec::new())),
-        process::Request::Rename(from, to) => match (files.locate(&from), files.locate(&to)) {
-            (None, None) => files.move_any(&from, &to).map(|()| Vec::new()),
-            (Some((a, from)), Some((b, to))) if a == b => files
-                .on_volume(&a, |f| f.move_any(&from, &to).map(|()| Vec::new()))
-                .unwrap_or(Err("that volume is not mounted")),
-            _ => Err("cannot move between volumes"),
+        process::Request::List(path) => files.list_dir(&path).map(|entries| process::encode_listing(&entries)),
+        process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
+        process::Request::Remove(path) => files.remove_entry(&path).map(|()| Vec::new()),
+        process::Request::Mkdir(path) => files.make_dir(&path).map(|()| Vec::new()),
+        process::Request::Rename(from, to) => match files.same_volume(&from, &to)? {
+            true => files.move_any(&from, &to).map(|()| Vec::new()),
+            false => Err("cannot move between volumes"), // the program copies then, as on its own system
         },
         process::Request::Same(a, b) => Ok(alloc::vec![files.same_place(&a, &b)]),
-        process::Request::Copy(from, to) => files.copy_routed(&from, &to).map(|()| Vec::new()),
-        process::Request::Stat(path) => routed(files, &path, |f, p| f.stat(p).map(|e| e.size.to_le_bytes().to_vec())),
-        process::Request::ReadAt(path, offset, length) => routed(files, &path, |f, p| {
+        process::Request::Copy(from, to) => files.copy_file_new(&from, &to).map(|()| Vec::new()),
+        process::Request::Stat(path) => files.stat(&path).map(|e| e.size.to_le_bytes().to_vec()),
+        process::Request::ReadAt(path, offset, length) => {
             let mut buffer = alloc::vec![0u8; length];
-            f.read_at(p, offset, &mut buffer).map(|n| {
+            files.read_at(&path, offset, &mut buffer).map(|n| {
                 buffer.truncate(n);
                 buffer
             })
-        }),
-        process::Request::SetLen(path, length) => {
-            routed(files, &path, |f, p| f.set_len(p, length).map(|()| Vec::new()))
         }
-        process::Request::WriteAt(path, offset, data) => {
-            routed(files, &path, |f, p| f.write_at(p, offset, &data).map(|()| Vec::new()))
-        }
+        process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
+        process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
-    }
-}
-
-/// Runs a request on the volume a path names (`/@d0p2/...`, see `files/route.rs`), else on the current one.
-fn routed(files: &mut Files, path: &str, f: impl FnOnce(&mut Files, &str) -> process::Response) -> process::Response {
-    match files.locate(path) {
-        None => f(files, path),
-        Some((id, rest)) => files.on_volume(&id, |files| f(files, &rest)).unwrap_or(Err("that volume is not mounted")),
     }
 }
 

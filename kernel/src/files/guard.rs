@@ -15,6 +15,7 @@
 //! and only the shell's `-f` and the explorer's confirmation (`forced`) open it, for one command.
 
 use super::Files;
+use super::route::Spot;
 use crate::block::Result;
 
 pub const REFUSED: &str =
@@ -23,7 +24,7 @@ pub const REFUSED: &str =
 pub const PRIVATE: &str = "DerpOS's own settings and accounts are closed to programs";
 
 /// The path as FAT and NTFS find it: without the dots and spaces at the end of its names, in lower case.
-fn folded(path: &str) -> alloc::string::String {
+pub(super) fn folded(path: &str) -> alloc::string::String {
     let parts: alloc::vec::Vec<&str> = path.split('/').map(|p| p.trim_end_matches(['.', ' '])).collect();
     parts.join("/").trim_end_matches('/').chars().flat_map(char::to_lowercase).collect()
 }
@@ -50,7 +51,11 @@ impl Files {
 
     /// Would changing `path` (relative or absolute) touch a boot file of the boot volume?
     pub fn is_guarded(&self, path: &str, removal: bool) -> bool {
-        self.mounted_boot && guarded(&self.absolute(path), removal)
+        self.place(path).is_ok_and(|spot| self.is_boot_file(&spot, removal))
+    }
+
+    fn is_boot_file(&self, spot: &Spot, removal: bool) -> bool {
+        self.is_boot_volume(&spot.id) && guarded(&spot.path, removal)
     }
 
     /// Runs `serve` for a request that comes from a program: DerpOS's own files stay closed to it.
@@ -62,14 +67,14 @@ impl Files {
     }
 
     /// Refuses a program one of DerpOS's own files.
-    pub(super) fn keep_private(&self, path: &str) -> Result<()> {
-        if self.program && private(path) { Err(PRIVATE) } else { Ok(()) }
+    pub(super) fn keep_private(&self, spot: &Spot) -> Result<()> {
+        if self.program && private(&spot.path) { Err(PRIVATE) } else { Ok(()) }
     }
 
     /// Refuses a change of a boot file unless `-f` or a confirmation opened the guard.
-    pub(super) fn guard(&self, path: &str, removal: bool) -> Result<()> {
-        self.keep_private(&self.absolute(path))?;
-        if !self.force && self.is_guarded(path, removal) { Err(REFUSED) } else { Ok(()) }
+    pub(super) fn guard(&self, spot: &Spot, removal: bool) -> Result<()> {
+        self.keep_private(spot)?;
+        if !self.force && self.is_boot_file(spot, removal) { Err(REFUSED) } else { Ok(()) }
     }
 
     /// Runs `change` with the guard open: the explorer, after the user confirmed.
