@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added (#14): Linux programs get `signalfd`/`signalfd4`; a forked child can use the epoll it inherited; descriptors 0-2 can be watched by an epoll; `EPOLLET` reports only what is new; the terminal counts as readable (`poll`, `select`, epoll) only once input waits. Windows programs get the memory of file mappings, views and ended threads (stack and environment block) back.
 - Fixed (#34, #95, #96): `MessageBoxA` no longer treats its texts as paths (long ones are cut); a `waveOut` callback
   may read all its arguments; 16-bit programs keep FS and GS over thread switches; imported names are filtered before
   they are printed; looped wave buffers are refused instead of being played once.

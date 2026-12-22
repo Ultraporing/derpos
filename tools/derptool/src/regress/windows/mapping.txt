@@ -36,4 +36,5 @@ message 87: 29 "The parameter is incorrect.\r\n"
 message 2: 44 "The system cannot find the file specified.\r\n"
 message 5: 19 "Access is denied.\r\n"
 message 87 no break: 27 "The parameter is incorrect."
+released: mappings true threads true
 mapping: done

@@ -31,6 +31,7 @@ pub(super) struct State {
     slots: u64,
     natives: u64,
     stacks: Vec<core::ops::Range<u64>>, // of the threads the program made; the first one's place is fixed (faults.rs)
+    thread_blocks: Vec<(u64, u64)>,     // environment block and stack start of each, released when it ends
     heap_cur: u64,
     heap_end: u64,
     modules: Vec<String>,
@@ -209,6 +210,7 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             }
             if matches!(done, Done::ThreadExit(_)) {
                 process.thread_ends(code as u32);
+                process.release_thread_memory();
             }
             // all 32 bits: GetExitCodeProcess gives them back
             process.thread_exit(matches!(done, Done::Exit(_)), code);

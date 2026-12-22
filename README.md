@@ -98,7 +98,8 @@ temporary file (`snapshot=on`).
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
   exit, mmap (anonymous and private copies of files), munmap, mprotect and mremap, which give memory back and set
   exactly the rights asked for, on every CPU,
-  nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
+  nanosleep, getpid, sched_yield, arch_prctl, poll, select, epoll, eventfd, timerfd and signalfd (64-bit). A
+  faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
 - 32-bit programs (Linux): static i386 ELF programs with a C library (musl) run in compatibility mode, on page tables
   that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork, execve and signals. Not yet:

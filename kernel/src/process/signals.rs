@@ -21,7 +21,7 @@ impl Process {
     }
 
     /// Takes a waiting signal: `Some(true)` if it was sent to this thread, `None` if another thread took it first.
-    fn take_signal(&self, bit: u64) -> Option<bool> {
+    pub(super) fn take_signal(&self, bit: u64) -> Option<bool> {
         if self.own.targets.any() && self.own.targets.take(task::current_tid(), bit) {
             return Some(true);
         }

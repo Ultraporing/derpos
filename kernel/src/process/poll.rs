@@ -1,5 +1,5 @@
 //! poll, ppoll, select and pselect6. Event devices are ready when a record waits, a pipe when it holds bytes (or
-//! has lost its other end), terminals and files always. All sizes are capped and every pointer checked first.
+//! has lost its other end), the terminal when input waits (and always for writing), files always. All sizes are capped and every pointer checked first.
 
 use super::*;
 
@@ -26,10 +26,18 @@ impl Process {
             return POLLNVAL;
         }
         if descriptor < 3 && self.stdio[descriptor as usize].is_none() {
-            return events & (POLLIN | POLLOUT); // the terminal
+            // the terminal: readable once a line or a key waits
+            let shared = &self.shared;
+            let readable = !shared.input.lock().is_empty()
+                || shared.input_end.load(Ordering::Acquire)
+                || shared.tty_nowait.load(Ordering::Acquire);
+            return events & (if readable { POLLIN | POLLOUT } else { POLLOUT });
         }
         if let Some((which, _)) = self.device(descriptor) {
             return if self.shared.events.waiting(which) { events & 0x41 } else { 0 };
+        }
+        if let Some(fds::Special::Signal(s)) = self.special_of(descriptor) {
+            return if self.signals_waiting(s.mask()) != 0 { events & POLLIN } else { 0 };
         }
         if let Some(special) = self.file(descriptor).and_then(|f| f.special.as_ref()) {
             return special.ready(events);

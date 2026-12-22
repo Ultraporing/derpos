@@ -77,8 +77,7 @@ impl Process {
         let stack_size = stack_reserve(stack_size, flags) + super::faults::RESERVE;
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
         // the thread environment block and the array of its thread local storage
-        let block_size = 0x2000;
-        let block = self.mmap(0, block_size, 3, 0x22, u64::MAX, 0);
+        let block = self.mmap(0, BLOCK_SIZE, 3, 0x22, u64::MAX, 0);
         let suspended = flags & 4 != 0;
         let done = self.new_thread_object(function, suspended);
         if stack < 0 || block < 0 || done == 0 {
@@ -87,6 +86,7 @@ impl Process {
         let (stack, block) = (stack as u64, block as u64);
         let top = stack + stack_size;
         self.guard_thread_stack(stack..top);
+        self.winx.thread_blocks.push((block, stack));
         let return_stub = match self.stub_for("$thread_return") {
             Ok(a) => a,
             Err(_) => return fail(self, 8),
@@ -132,6 +132,24 @@ impl Process {
         done
     }
 }
+
+impl Process {
+    /// The calling thread ends: its stack and environment block are given back, as on Windows. The first thread's
+    /// stay (their place is fixed).
+    pub(super) fn release_thread_memory(&mut self) {
+        let block = task::gs_base();
+        let Some(i) = self.winx.thread_blocks.iter().position(|&(b, _)| b == block) else { return };
+        let (_, stack) = self.winx.thread_blocks.swap_remove(i);
+        if let Some(j) = self.winx.stacks.iter().position(|s| s.start == stack) {
+            let s = self.winx.stacks.swap_remove(j);
+            self.unmap(s.start, (s.end - s.start) / PAGE);
+        }
+        self.unmap(block, BLOCK_SIZE / PAGE);
+    }
+}
+
+/// The size of a new thread's environment block and thread local storage array.
+const BLOCK_SIZE: u64 = 0x2000;
 
 /// The bytes of stack a thread can use. A size without STACK_SIZE_PARAM_IS_A_RESERVATION (0x10000) is a commit size,
 /// as on Windows: the reserve stays 1 MiB unless the size is larger. The guard comes on top.

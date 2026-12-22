@@ -215,5 +215,29 @@ pub fn run() {
     let mut text = [0u8; 200];
     let n = unsafe { FormatMessageA(0x12FF, std::ptr::null(), 87, 0x409, text.as_mut_ptr(), 200, std::ptr::null()) };
     println!("message 87 no break: {n} {:?}", String::from_utf8_lossy(&text[..n as usize]));
+    released();
     println!("mapping: done");
+}
+
+/// Far more than a program can hold, one after the other: what a mapping, a view or a thread had is given back.
+fn released() {
+    const SIZE: u32 = 8 << 20;
+    let mut mappings = true;
+    for round in 0..100 {
+        let protect = if round % 2 == 0 { PAGE_READWRITE } else { PAGE_READONLY };
+        let handle = unsafe { CreateFileMappingA(INVALID, std::ptr::null(), protect, 0, SIZE, std::ptr::null()) };
+        let reading = unsafe { MapViewOfFile(handle, FILE_MAP_READ, 0, 0, 0) };
+        let copy = unsafe { MapViewOfFile(handle, FILE_MAP_COPY, 0, 0, 0) };
+        mappings &= handle != 0 && !reading.is_null() && (round % 2 != 0 || !copy.is_null());
+        unsafe {
+            UnmapViewOfFile(reading);
+            UnmapViewOfFile(copy);
+            CloseHandle(handle);
+        }
+    }
+    let threads = (0..300).all(|i| {
+        let thread = std::thread::Builder::new().stack_size(2 << 20).spawn(move || std::hint::black_box(i));
+        thread.is_ok_and(|t| t.join().is_ok_and(|v| v == i))
+    });
+    println!("released: mappings {mappings} threads {threads}");
 }

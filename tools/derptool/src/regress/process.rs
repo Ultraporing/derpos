@@ -379,6 +379,27 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
         ),
     );
     r.check(
+        "signalfd, inherited epoll, epoll on the terminal, edge triggering",
+        has_all(
+            &o[34],
+            &[
+                "epoll: add stdin 0 ready 0",
+                "epoll: stdout ready 1 data 11",
+                "epoll: signalfd empty -1 errno 11",
+                "epoll: signalfd in epoll 0 1 data 12",
+                "epoll: signalfd read 128 signal 10 then 0",
+                "epoll: signalfd short read -1 errno 22",
+                "epoll: signalfd bad mask -1 errno 14",
+                "epoll: edge 1 0 1",
+                "epoll: child waits 1 data 14",
+                "epoll: child changes 0",
+                "epoll: parent after child 1 data 15",
+                "epoll: through a copy 1",
+                "epoll: all closed 0",
+            ],
+        ),
+    );
+    r.check(
         "epoll, eventfd, timerfd, sendfile, nonblocking pipes, F_DUPFD",
         has_all(
             &o[34],

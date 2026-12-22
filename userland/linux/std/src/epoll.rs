@@ -20,6 +20,9 @@ unsafe extern "C" {
     fn read(fd: c_int, buffer: *mut c_void, length: usize) -> isize;
     fn write(fd: c_int, buffer: *const c_void, length: usize) -> isize;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
+    fn fork() -> c_int;
+    fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    fn getpid() -> c_int;
 }
 
 fn errno() -> i32 {
@@ -185,11 +188,84 @@ pub fn run() {
         println!("epoll: F_DUPFD from 20 gives {}", high >= 20);
         println!("epoll: dup3 same descriptor {} errno {}", dup3(source, source, 0), errno());
         println!("epoll: dup3 to 30 {}", dup3(source, 30, 0));
-        let _ = syscall;
+        more();
     }
     println!("epoll: done");
 }
 
 unsafe extern "C" {
     fn close(fd: c_int) -> c_int;
+}
+
+/// signalfd, an epoll inherited by fork, the terminal in an epoll and edge triggering.
+unsafe fn more() {
+    const NONBLOCK: c_int = 0o4000;
+    const EDGE: u32 = 1 << 31;
+    unsafe {
+        let ep = epoll_create1(0);
+        let mut out = [[0u8; 12]; 4];
+
+        // the terminal: ready for writing, not for reading while nothing was typed
+        let added = epoll_ctl(ep, 1, 0, &mut event(1, 10));
+        println!("epoll: add stdin {added} ready {}", epoll_wait(ep, out.as_mut_ptr(), 4, 0));
+        epoll_ctl(ep, 1, 1, &mut event(4, 11));
+        let n = epoll_wait(ep, out.as_mut_ptr(), 4, 0);
+        println!("epoll: stdout ready {n} data {}", parts(&out[0]).1);
+        epoll_ctl(ep, 2, 0, std::ptr::null_mut());
+        epoll_ctl(ep, 2, 1, std::ptr::null_mut());
+
+        // signalfd: a blocked signal is read as a record
+        let mask = 1u64 << (10 - 1); // SIGUSR1
+        syscall(14, 0i64, &mask as *const u64, 0i64, 8i64);
+        let signals = syscall(289, -1i64, &mask as *const u64, 8i64, NONBLOCK as i64) as c_int;
+        let mut record = [0u8; 128];
+        let empty = read(signals, record.as_mut_ptr().cast(), 128);
+        println!("epoll: signalfd empty {empty} errno {}", errno());
+        epoll_ctl(ep, 1, signals, &mut event(1, 12));
+        let before = epoll_wait(ep, out.as_mut_ptr(), 4, 0);
+        syscall(62, getpid() as i64, 10i64);
+        let after = epoll_wait(ep, out.as_mut_ptr(), 4, 1000);
+        println!("epoll: signalfd in epoll {before} {after} data {}", parts(&out[0]).1);
+        let got = read(signals, record.as_mut_ptr().cast(), 128);
+        println!("epoll: signalfd read {got} signal {} then {}", record[0], epoll_wait(ep, out.as_mut_ptr(), 4, 0));
+        let short = read(signals, record.as_mut_ptr().cast(), 64);
+        println!("epoll: signalfd short read {short} errno {}", errno());
+        let bad = syscall(289, -1i64, 8i64, 8i64, 0i64);
+        println!("epoll: signalfd bad mask {bad} errno {}", errno());
+        epoll_ctl(ep, 2, signals, std::ptr::null_mut());
+        close(signals);
+
+        // edge triggering: reported once, again when more arrives
+        let mut ends = [0 as c_int; 2];
+        pipe2(ends.as_mut_ptr(), NONBLOCK);
+        epoll_ctl(ep, 1, ends[0], &mut event(1 | EDGE, 13));
+        write(ends[1], b"a".as_ptr().cast(), 1);
+        let first = epoll_wait(ep, out.as_mut_ptr(), 4, 0);
+        let second = epoll_wait(ep, out.as_mut_ptr(), 4, 0);
+        write(ends[1], b"b".as_ptr().cast(), 1);
+        println!("epoll: edge {first} {second} {}", epoll_wait(ep, out.as_mut_ptr(), 4, 0));
+
+        // a forked child waits on and changes the epoll of its parent
+        epoll_ctl(ep, 3, ends[0], &mut event(1, 14));
+        let child = fork();
+        if child == 0 {
+            let n = epoll_wait(ep, out.as_mut_ptr(), 4, 1000);
+            println!("epoll: child waits {n} data {}", parts(&out[0]).1);
+            println!("epoll: child changes {}", epoll_ctl(ep, 3, ends[0], &mut event(1, 15)));
+            std::process::exit(0);
+        }
+        let mut status = 0;
+        waitpid(child, &mut status, 0);
+        let n = epoll_wait(ep, out.as_mut_ptr(), 4, 0);
+        println!("epoll: parent after child {n} data {}", parts(&out[0]).1);
+
+        // a closed descriptor whose copy is open stays watched
+        let copy = dup3(ends[0], 40, 0);
+        close(ends[0]);
+        println!("epoll: through a copy {}", epoll_wait(ep, out.as_mut_ptr(), 4, 0));
+        close(copy);
+        println!("epoll: all closed {}", epoll_wait(ep, out.as_mut_ptr(), 4, 0));
+        close(ends[1]);
+        close(ep);
+    }
 }
