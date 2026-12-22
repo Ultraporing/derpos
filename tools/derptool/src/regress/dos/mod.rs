@@ -4,6 +4,7 @@ mod dpmi;
 mod dpmi_programs;
 mod images;
 mod programs;
+mod sb_programs;
 mod sound;
 
 use super::*;

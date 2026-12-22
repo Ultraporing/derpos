@@ -27,7 +27,7 @@ pub struct Vga {
     pub mode: u8,
     /// The VESA mode, if one is set (vbe.rs).
     pub vbe: Option<super::vbe::Active>,
-    palette: [[u8; 3]; 256],
+    pub(super) palette: [[u8; 3]; 256],
     write_index: u8,
     read_index: u8,
     write_phase: u8,

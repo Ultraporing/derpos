@@ -1,11 +1,13 @@
 //! Sound Blaster 16 (ports 220h-22Fh, IRQ 7, 8-bit DMA channel 1 and 16-bit channel 5 of the 8237 controllers in
 //! `dma.rs`, DSP 4.05): 8- and 16-bit, mono and stereo, signed and unsigned playback by single-cycle and auto-init
 //! DMA (the SB 2.0 commands and the SB16 Bxh/Cxh ones), the output rate (41h) or time constant, direct DAC output,
-//! the mixer's master and voice volumes, IRQ and DMA set-up and interrupt status, and the version and test commands that games use to find
-//! the card. The program is told through the BLASTER variable. Samples are read from guest memory as the audio
-//! stream (or, without a sound card, the clock) asks for them, so the interrupts at the end of every block come
-//! in real time.
+//! Creative ADPCM (`sb_adpcm.rs`), recording (`sb_record.rs`), the mixer (`sb_mixer.rs`), and the version and test
+//! commands that games use to find the card. The program is told through the BLASTER variable. Samples are read from
+//! guest memory as the
+//! audio stream (or, without a sound card, the clock) asks for them, so the interrupts at the end of every block
+//! come in real time.
 
+use super::sb_adpcm::{Adpcm, Packing};
 use super::{Dos, Host};
 use crate::cpu;
 use alloc::collections::VecDeque;
@@ -15,8 +17,6 @@ const BASE: u16 = 0x220;
 /// IRQ 7 is INT 0Fh.
 pub(super) const IRQ_VECTOR: usize = 0x0F;
 const OUTPUT_RATE: u64 = 48_000;
-/// The mixer registers kept (volumes and the rest are stored, IRQ/DMA/status are computed).
-const MIXER_REGISTERS: usize = 0x50;
 
 #[derive(Default)]
 pub struct Sb {
@@ -34,20 +34,28 @@ pub struct Sb {
     remaining: u32,
     auto_init: bool,
     paused: bool,
-    sixteen: bool,
-    stereo: bool,
-    signed: bool,
+    pub(super) sixteen: bool,
+    pub(super) stereo: bool,
+    pub(super) signed: bool,
+    /// The transfer is ADPCM; or it records.
+    adpcm: Option<Adpcm>,
+    pub(super) recording: bool,
+    /// The host's side of a recording: asked for (and when last used), given, and the frames that arrived.
+    pub(super) listening: bool,
+    pub(super) heard: u64,
+    pub(super) microphone: bool,
+    pub(super) input: VecDeque<i16>,
     /// Resampling: the accumulator in 1/48000 units and the current left and right samples.
-    acc: u64,
+    pub(super) acc: u64,
     current: [i16; 2],
     /// The 8-bit and 16-bit interrupt lines are high (until 22Eh or 22Fh is read); a delivery waits; one is served.
     pub line: bool,
-    line16: bool,
+    pub(super) line16: bool,
     pub pending_irq: bool,
     pub in_service: bool,
     last_tsc: u64,
-    mixer_index: u8,
-    mixer: Vec<u8>,
+    pub(super) mixer_index: u8,
+    pub(super) mixer: Vec<u8>,
 }
 
 impl Sb {
@@ -78,9 +86,37 @@ impl Sb {
         self.sixteen = sixteen;
         self.stereo = stereo;
         self.signed = signed;
+        self.adpcm = None;
+        self.recording = false;
         self.playing = true;
         self.paused = false;
         self.acc = OUTPUT_RATE;
+    }
+
+    fn start_record(&mut self, length: u32, auto_init: bool, sixteen: bool, stereo: bool, signed: bool) {
+        self.start(length, auto_init, sixteen, stereo, signed);
+        self.recording = true;
+        self.current = [0; 2];
+    }
+
+    /// An ADPCM transfer of `length` bytes; the first byte of a transfer with `reference` is the first sample.
+    fn start_adpcm(&mut self, length: u32, auto_init: bool, packing: Packing, reference: bool) {
+        self.start(length, auto_init, false, false, false);
+        self.adpcm = Some(Adpcm::new(packing, reference));
+    }
+
+    /// A transferred sample (ADPCM: byte) is done: the end of the block raises the interrupt (and starts over in
+    /// auto-init).
+    pub(super) fn count_sample(&mut self) {
+        self.remaining = self.remaining.saturating_sub(1);
+        if self.remaining == 0 {
+            self.raise(self.sixteen);
+            if self.auto_init {
+                self.remaining = self.block + 1;
+            } else {
+                self.playing = false;
+            }
+        }
     }
 
     fn command(&mut self, command: u8, data: &[u8; 3]) {
@@ -93,10 +129,40 @@ impl Sb {
                 let block = self.block + 1;
                 self.start(block, true, false, self.pro_stereo(), false)
             }
-            // SB16: Bxh 16-bit, Cxh 8-bit; bit 3 would be recording (not done), bit 2 auto-init
-            0xB0..=0xCF if command & 0x08 == 0 => {
+            // SB16: Bxh 16-bit, Cxh 8-bit; bit 3 records, bit 2 auto-init
+            0xB0..=0xCF => {
                 let mode = data[0];
-                self.start(word(1) + 1, command & 4 != 0, command < 0xC0, mode & 0x20 != 0, mode & 0x10 != 0)
+                let (length, auto, sixteen) = (word(1) + 1, command & 4 != 0, command < 0xC0);
+                let (stereo, signed) = (mode & 0x20 != 0, mode & 0x10 != 0);
+                if command & 0x08 == 0 {
+                    self.start(length, auto, sixteen, stereo, signed)
+                } else {
+                    self.start_record(length, auto, sixteen, stereo, signed)
+                }
+            }
+            // ADPCM: 4, 2.6 and 2 bits, single-cycle (with or without reference byte) and auto-init (with one)
+            0x74..=0x77 | 0x16 | 0x17 => {
+                let packing = match command {
+                    0x74 | 0x75 => Packing::Four,
+                    0x76 | 0x77 => Packing::Three,
+                    _ => Packing::Two,
+                };
+                self.start_adpcm(word(0) + 1, false, packing, command & 1 != 0)
+            }
+            0x7D | 0x7F | 0x1F => {
+                let packing = match command {
+                    0x7D => Packing::Four,
+                    0x7F => Packing::Three,
+                    _ => Packing::Two,
+                };
+                self.start_adpcm(self.block + 1, true, packing, true)
+            }
+            // recording: one sample at once (silence: there is no transfer), and by DMA (the SB Pro's mono)
+            0x20 => self.output.push_back(0x80),
+            0x24 | 0x99 => self.start_record(word(0) + 1, false, false, false, false),
+            0x2C | 0x98 => {
+                let block = self.block + 1;
+                self.start_record(block, true, false, false, false)
             }
             0x40 => {
                 self.time_constant = data[0];
@@ -126,62 +192,10 @@ impl Sb {
     fn arguments(command: u8) -> usize {
         match command {
             0x10 | 0x40 | 0xE0 => 1,
-            0x14 | 0x41 | 0x42 | 0x48 | 0x91 => 2,
+            0x14 | 0x16 | 0x17 | 0x24 | 0x41 | 0x42 | 0x48 | 0x74..=0x77 | 0x91 | 0x99 => 2,
             0xB0..=0xCF => 3,
             _ => 0,
         }
-    }
-
-    fn pro_stereo(&self) -> bool {
-        self.mixer.get(0x0E).is_some_and(|r| r & 2 != 0)
-    }
-
-    fn mixer_read(&mut self) -> u8 {
-        match self.mixer_index {
-            0x80 => 0x04,        // IRQ 7
-            0x81 => 0x02 | 0x20, // DMA 1 and 5
-            0x82 => self.line as u8 | (self.line16 as u8) << 1,
-            i => self.mixer.get(i as usize).copied().unwrap_or(0),
-        }
-    }
-
-    fn mixer_write(&mut self, value: u8) {
-        if self.mixer.is_empty() {
-            self.mixer_reset();
-        }
-        let m = &mut self.mixer;
-        match self.mixer_index {
-            0x00 => self.mixer_reset(),
-            // SB Pro master (22h) and voice (04h): left and right nibbles, kept in step with the SB16 registers
-            0x22 | 0x04 => {
-                let at = if self.mixer_index == 0x22 { 0x30 } else { 0x32 };
-                m[self.mixer_index as usize] = value;
-                m[at] = value & 0xF0 | 0x08;
-                m[at + 1] = value << 4 | 0x08;
-            }
-            i => {
-                if let Some(register) = m.get_mut(i as usize) {
-                    *register = value;
-                }
-            }
-        }
-    }
-
-    /// The SB16 defaults: master and voice at 24 of 31, the rest off.
-    fn mixer_reset(&mut self) {
-        self.mixer.clear();
-        self.mixer.resize(MIXER_REGISTERS, 0);
-        self.mixer[0x22] = 0xCC;
-        self.mixer[0x04] = 0xCC;
-        self.mixer[0x30..0x34].fill(0xC0);
-    }
-
-    /// The digital output's gain per side in 1/1024: master times voice (5 bits each, registers 30h-33h). Full
-    /// until the program touches the mixer.
-    fn gain(&self) -> [i32; 2] {
-        let Some(r) = self.mixer.get(0x30..0x34) else { return [1024; 2] };
-        let side = |master: u8, voice: u8| (master >> 3) as i32 * (voice >> 3) as i32 * 1024 / (31 * 31);
-        [side(r[0], r[2]), side(r[1], r[3])]
     }
 }
 
@@ -212,7 +226,8 @@ impl<H: Host> Dos<H> {
                     // the mixer keeps its settings
                     let speaker = self.sb.speaker;
                     let mixer = core::mem::take(&mut self.sb.mixer);
-                    self.sb = Sb { speaker, mixer, ..Sb::default() };
+                    let (listening, microphone, heard) = (self.sb.listening, self.sb.microphone, self.sb.heard);
+                    self.sb = Sb { speaker, mixer, listening, microphone, heard, ..Sb::default() };
                     self.sb.output.push_back(0xAA);
                 }
                 self.sb.reset = value == 1;
@@ -283,23 +298,35 @@ impl<H: Host> Dos<H> {
         })
     }
 
-    /// The next sample of the block: the end of the block raises the interrupt (and starts over in auto-init).
+    /// The next sample of the block.
     fn sb_next(&mut self) -> Option<i16> {
+        if self.sb.adpcm.is_some() {
+            return self.sb_next_adpcm();
+        }
         let Some(sample) = self.sb_fetch() else {
             self.sb.playing = false;
             return None;
         };
-        let sb = &mut self.sb;
-        sb.remaining = sb.remaining.saturating_sub(1);
-        if sb.remaining == 0 {
-            sb.raise(sb.sixteen);
-            if sb.auto_init {
-                sb.remaining = sb.block + 1;
-            } else {
-                sb.playing = false;
-            }
-        }
+        self.sb.count_sample();
         Some(sample)
+    }
+
+    /// The next decoded sample: a byte is fetched when the last one's are used up. The block ends with its last sample.
+    fn sb_next_adpcm(&mut self) -> Option<i16> {
+        if self.sb.adpcm.as_ref()?.empty() {
+            let (at, bytes) = self.dma.transfer(1);
+            let Some(byte) = self.linear(at, bytes).map(|b| b[0]) else {
+                self.sb.playing = false;
+                return None;
+            };
+            self.sb.adpcm.as_mut()?.feed(byte);
+        }
+        let decoder = self.sb.adpcm.as_mut()?;
+        let (sample, byte_done) = (decoder.pop()?, decoder.empty());
+        if byte_done {
+            self.sb.count_sample();
+        }
+        Some(((sample as i16) - 128) << 8)
     }
 
     /// Adds `frames.len() / 2` stereo frames of the card's output to `frames` and advances the playback.
@@ -310,6 +337,12 @@ impl<H: Host> Dos<H> {
         let rate = self.sb.rate();
         let gain = self.sb.gain();
         for frame in frames.chunks_exact_mut(2) {
+            if self.sb.recording {
+                if self.sb.playing && !self.sb.paused {
+                    self.sb_record_frame(rate, OUTPUT_RATE);
+                }
+                continue;
+            }
             if self.sb.playing && !self.sb.paused {
                 self.sb.acc += rate;
                 while self.sb.acc >= OUTPUT_RATE && self.sb.playing {

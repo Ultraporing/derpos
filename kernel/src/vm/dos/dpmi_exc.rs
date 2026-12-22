@@ -22,7 +22,7 @@ pub(super) fn is_code(d: u64) -> bool {
 }
 
 /// A present, writable data segment descriptor.
-fn is_stack(d: u64) -> bool {
+pub(super) fn is_stack(d: u64) -> bool {
     d >> 47 & 1 != 0 && d >> 44 & 1 != 0 && d >> 43 & 1 == 0 && d >> 41 & 1 != 0
 }
 

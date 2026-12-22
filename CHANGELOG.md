@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added (#65, part): DOS programs get Sound Blaster ADPCM (4, 2.6, 2 bits) and recording (the microphone only with
+  `dos -m`, else silence), the mixer's FM volume, DPMI raw mode switches and state save (0305/0306), and VBE scan line
+  length, display start, palette and protected mode interface (4F06, 4F07, 4F09, 4F0A).
+
 - Fixed (#34, #95, #96): `MessageBoxA` no longer treats its texts as paths (long ones are cut); a `waveOut` callback
   may read all its arguments; 16-bit programs keep FS and GS over thread switches; imported names are filtered before
   they are printed; looped wave buffers are refused instead of being played once.

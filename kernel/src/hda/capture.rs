@@ -85,21 +85,51 @@ impl Hda {
     }
 }
 
+/// A running recording that the caller takes from as it goes (the DOS machine's Sound Blaster); ends when dropped.
+pub struct Recorder {
+    capture: Option<Capture>,
+    _indicator: Indicator,
+}
+
+impl Recorder {
+    pub fn start() -> Result<Recorder, &'static str> {
+        if RECORDING.swap(true, Ordering::AcqRel) {
+            return Err("another recording is running");
+        }
+        let indicator = Indicator;
+        let capture = HDA.lock().as_ref().ok_or("no sound card")?.capture_start()?;
+        Ok(Recorder { capture: Some(capture), _indicator: indicator })
+    }
+
+    /// Appends what arrived (48 kHz interleaved stereo) to `out`, up to `limit` samples in all.
+    pub fn take(&mut self, out: &mut Vec<i16>, limit: usize) -> usize {
+        let Some(capture) = self.capture.as_mut() else { return 0 };
+        HDA.lock().as_ref().map_or(0, |h| h.capture_take(capture, out, limit))
+    }
+}
+
+impl Drop for Recorder {
+    fn drop(&mut self) {
+        let Some(capture) = self.capture.take() else { return };
+        match HDA.lock().as_ref() {
+            Some(h) => h.capture_stop(capture),
+            // the device could not be stopped: its memory must never be reused
+            None => core::mem::forget(capture),
+        }
+    }
+}
+
 /// Records `seconds` of 48 kHz 16-bit stereo from the input path; returns the interleaved samples.
 pub fn record(seconds: u32) -> Result<Vec<i16>, &'static str> {
     let seconds = seconds.clamp(1, MAX_SECONDS);
-    if RECORDING.swap(true, Ordering::AcqRel) {
-        return Err("another recording is running");
-    }
-    let _indicator = Indicator;
-    let mut capture = HDA.lock().as_ref().ok_or("no sound card")?.capture_start()?;
+    let mut recorder = Recorder::start()?;
     let want = 48_000 * 2 * seconds as usize;
     let mut out = Vec::with_capacity(want);
     let end = cpu::Deadline::after_ms(seconds as u64 * 1000 + 2000);
     let silent = cpu::Deadline::after_ms(1000);
     let mut result = Ok(());
     while out.len() < want {
-        let got = HDA.lock().as_ref().map_or(0, |h| h.capture_take(&mut capture, &mut out, want));
+        let got = recorder.take(&mut out, want);
         if end.expired() || (out.is_empty() && got == 0 && silent.expired()) {
             result = Err("the input delivers no data");
             break;
@@ -109,11 +139,7 @@ pub fn record(seconds: u32) -> Result<Vec<i16>, &'static str> {
         }
         task::sleep(1);
     }
-    match HDA.lock().as_ref() {
-        Some(h) => h.capture_stop(capture),
-        // the device could not be stopped: its memory must never be reused
-        None => core::mem::forget(capture),
-    }
+    drop(recorder);
     result.map(|()| out)
 }
 
