@@ -50,16 +50,18 @@ pub fn open(start: Start) -> Result<u8, &'static str> {
     let id = mux::claim_slot().ok_or("every screen is in use by terminal windows and mux panes")?;
     console::open_terminal(id, start.home, start.cols, start.rows);
     let volume = start.volume;
+    // the slot may have been used before: no key of then is kept. Before the thread starts, so that what is typed
+    // into the new window at once is not thrown away
+    input::close(Target::console(id));
     task::spawn(move || {
         let Some(runtime) = runtime() else { return };
         task::set_console(id);
         session::duress::adopt();
-        // the slot may have been used before: nothing of that shell is kept
+        // nothing of the shell that had the slot before is kept
         vars::forget_mine();
         line::forget_mine();
         script::set_status(0);
         script::clear_interrupt();
-        while input::next_char(Target::console(id)).is_some() {}
         let mut files = Files::new();
         if let Some(shared) = volume {
             files.adopt(shared);

@@ -33,5 +33,6 @@ steps are listed at the top of `driver.rs`. Look at the screenshots you take.
 - Terminal commands inside the desktop are sent with `type:`: their prompt
   appears when they finish.
 - New FAT32 files need 8.3 names (`mkdir Dokumente` fails).
-- Use your own `--port` (and the next one) when several runs are in parallel.
+- Runs in parallel need no `--port`: derptool listens on free ports of its own and QEMU connects to them.
+- Wait for a line of `gui trace` (`expect:`, `new:`) instead of a fixed `wait:` before keys, clicks or typing.
 - QEMU ignores memory caching types: caching mistakes do not show up here.

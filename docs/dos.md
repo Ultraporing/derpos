@@ -72,8 +72,8 @@ services served by DerpOS. It needs a CPU with AMD-V and nested paging (`virt` t
   is mounted read only.
 - The mouse (INT 33h): reset, position and ranges, buttons, movement counters (0Bh). Relative movement comes from the
   window as a game's raw mouse (the pointer stays inside after a click, Windows key or Alt+Tab free it) or, in the
-  text console, from the pointer devices; a tablet's changes are turned into movement. The cursor is the program's
-  to draw.
+  text console or in text mode in a terminal window, from the pointer devices (from the first INT 33h call on); a
+  tablet's changes are turned into movement. The cursor is the program's to draw.
 - Interrupts into the guest: the timer chip (ports 40h/43h, counted from the host's clock at the rate the program set)
   gives INT 8, the keyboard gives INT 9 with scan codes at port 60h (press and release, cursor and function keys),
   PIC end-of-interrupt (20h) and mask (21h) are taken. An interrupt is delivered only if the program hooked the

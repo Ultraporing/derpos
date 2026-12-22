@@ -277,24 +277,29 @@ pub fn g_gui_dos(r: &mut R) {
         &[
             "cmd:mount d0p1",
             "type:gui trace",
-            "wait:2",
+            // every step waits for the line that says the desktop is ready for the next one, however busy the host is
+            "expect:gui: terminal 1 opened",
             "type:dos T6.COM",
-            // the window is on top (and gets the keys) when this line comes, however busy the host is
             "expect:gui: program window 1 opened",
-            "wait:1",
             "key:a",
-            "wait:2",
+            "expect:gui: program window 1 closed",
             "type:echo after-dos",
-            "expect:after-dos",
+            "expect:\nafter-dos",
+            // T9 stays in the terminal window (text mode with the mouse)
             "type:dos T9.COM",
-            // T9 stays in the terminal window (text mode with the mouse): no window line to wait for
-            "wait:3",
+            "expect:gui: a DOS program reads the mouse",
             "move:300,300",
             "move:400,380",
-            "wait:2",
-            "type:echo mouse-ok",
             "expect:exit code 11",
-            "expect:mouse-ok",
+            "type:echo mouse-ok",
+            "expect:\nmouse-ok",
+            // the text console hands the mouse to the program in front, too (the trace stays on)
+            "key:ctrl-alt-q",
+            "expect:back in text mode",
+            "type:dos T9.COM",
+            "new:gui: a DOS program reads the mouse",
+            "mon:mouse_move 20 20",
+            "new:exit code 11",
         ],
     );
     r.check("desktop: a DOS graphics program gets a window, keys and the mouse", ok);

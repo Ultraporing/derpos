@@ -3,7 +3,7 @@
 //!
 //! CLI: `derptool drive --work <dir> [options] step [step ...]`
 //!   options: --shots <dir> --efi <file> --disk <img> --smp N --mem MiB --cpu <model> --sound <wav | none (duplex codec, silence)>
-//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --nic2 <model> --before <monitor command, repeatable> --qemu <QEMU argument, repeatable> --gpu <display device> --pointer <usb device> --port <serial port; monitor = port+1; default free pair>
+//!            --gdb <port> --nvme4k --net --boot-disk (start from the --disk image, not the esp folder) --nic <model> --nic2 <model> --before <monitor command, repeatable> --qemu <QEMU argument, repeatable> --gpu <display device> --pointer <usb device> --port <port QEMU connects its serial line to; monitor = port+1; default: free ones>
 //!   steps:   cmd:<line> type:<line> expect:<text> new:<text> shot:<name> move:<x>,<y> click rclick down up wheel:<n> key:<name> wait:<seconds>
 //!            screen:<name>:<W>x<H>:<RRGGBB>[:<min>] (a screenshot of that size showing that color, see shotcheck.rs)
 //!            mon:<QEMU monitor command> (e.g. `mon:device_add usb-kbd,bus=pointers.0,id=k`; `--pointer none`: only the controller;
@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 pub use cli::run;
 #[allow(unused_imports)] // encode_png is library API (see above) without a caller yet
 pub use png::{encode_png, read_ppm, write_png};
-pub use vm::{Vm, accel_args};
+pub use vm::{Vm, accel_args, accept, listen};
 
 pub type Res<T> = Result<T, String>;
 

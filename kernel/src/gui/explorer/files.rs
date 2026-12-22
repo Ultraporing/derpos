@@ -25,7 +25,10 @@ impl Browser {
                 .and_then(|n| self.entries.get(n))
                 .map(|e| (format!("{}/{}", self.path.trim_end_matches('/'), e.name), e.name.clone()));
             match selected {
-                Some(entry) => self.renaming = Some(entry),
+                Some(entry) => {
+                    super::trace::line(&format!("gui: explorer renaming {}", entry.1));
+                    self.renaming = Some(entry);
+                }
                 None => self.status = String::from("select something first"),
             }
             return None;

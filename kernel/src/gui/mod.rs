@@ -198,6 +198,14 @@ impl Desktop<'_> {
     fn sync_native(&mut self) {
         self.natives = native::list();
         let natives = &self.natives;
+        for w in self.windows.iter().chain(&self.hidden) {
+            if let App::Native(id) = w.app
+                && !natives.iter().any(|n| n.0 == id)
+            {
+                // gone before the next key is read: what is typed after this line goes to the window below
+                trace::line(&alloc::format!("gui: program window {id} closed"));
+            }
+        }
         self.hidden.retain(|w| match w.app {
             App::Native(id) => natives.iter().any(|n| n.0 == id),
             _ => true,
@@ -349,6 +357,11 @@ impl Desktop<'_> {
 /// `gui trace`: the desktop reports its state on the serial port, for the regression tests.
 pub fn set_trace(on: bool) {
     trace::set(on);
+}
+
+/// A status line for the regression tests from a part of the kernel that works for the desktop.
+pub fn report(text: &str) {
+    trace::line(text);
 }
 
 /// Is the desktop running? Only then can a program open windows.

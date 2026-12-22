@@ -141,8 +141,9 @@ impl R {
             self.esp_ready.set(true);
         }
         BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let port = free_port();
-        let monitor = free_port();
+        // QEMU connects to these; a port it had to listen on could be taken by another run before it does
+        let lines = crate::driver::listen(0).and_then(|serial| Ok((serial, crate::driver::listen(0)?)));
+        let ((serial_line, port), (monitor_line, monitor)) = lines.unwrap_or_else(|e| fatal(&e));
         let mut args = crate::driver::accel_args();
         args.extend(sv![
             "-machine",
@@ -156,9 +157,9 @@ impl R {
             "-display",
             "none",
             "-monitor",
-            format!("tcp:127.0.0.1:{monitor},server=on,wait=off"),
+            format!("tcp:127.0.0.1:{monitor}"),
             "-serial",
-            format!("tcp:127.0.0.1:{port},server=on,wait=off"),
+            format!("tcp:127.0.0.1:{port}"),
             "-drive",
             format!("if=pflash,format=raw,readonly=on,file={}", share.join("edk2-x86_64-code.fd").display()),
             "-drive",
@@ -177,20 +178,9 @@ impl R {
                 .spawn()
                 .unwrap_or_else(|e| fatal(&format!("cannot start QEMU: {e}"))),
         );
-        let mut conn = None;
-        let give_up = Instant::now() + Duration::from_secs(40);
-        while Instant::now() < give_up {
-            if let Ok(Some(_)) = q.0.try_wait() {
-                return None;
-            }
-            if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
-                let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
-                conn = Some(Conn { stream: s, log: Vec::new(), closed: false, after: 0 });
-                break;
-            }
-            sleep(Duration::from_millis(50));
-        }
-        let mut c = conn?;
+        let stream = crate::driver::accept(&serial_line, &mut q.0, 40.0).ok()?;
+        let mut mon = crate::driver::accept(&monitor_line, &mut q.0, 40.0).ok()?;
+        let mut c = Conn { stream, log: Vec::new(), closed: false, after: 0 };
         c.until(b"derp> ", 90.0);
         if c.closed {
             return None;
@@ -198,7 +188,6 @@ impl R {
         c.after = c.log.len();
         let mut outputs = Vec::new();
         let mut carry = String::new();
-        let mut mon: Option<TcpStream> = None;
         let mut unanswered = 0; // commands in a row after which no prompt came
         for step in steps {
             let (bytes, echo) = match step {
@@ -207,13 +196,8 @@ impl R {
                     continue;
                 }
                 Step::M(command) => {
-                    // a QEMU monitor command (media change); the connection is made at the first one
-                    if mon.is_none() {
-                        mon = TcpStream::connect(("127.0.0.1", monitor)).ok();
-                    }
-                    if let Some(m) = mon.as_mut() {
-                        let _ = m.write_all(format!("{command}\r\n").as_bytes());
-                    }
+                    // a QEMU monitor command (media change)
+                    let _ = mon.write_all(format!("{command}\r\n").as_bytes());
                     sleep(Duration::from_millis(500));
                     continue;
                 }
@@ -295,7 +279,6 @@ impl R {
             c.arg("--disk").arg(d);
         }
         c.arg("--efi").arg(self.build.join("esp").join("EFI").join("BOOT").join("BOOTX64.EFI"));
-        c.arg("--port").arg(free_port().to_string());
         c.args(extra);
         c.args(steps);
         c.stdout(f).stderr(Stdio::null());

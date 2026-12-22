@@ -1,10 +1,11 @@
 //! Two DLLs that import from each other, one of them broken: copies of `testdll.dll`, which imports from itself. The
-//! loader sees that `badtest.dll` is broken (its thread local storage ends before it starts) only after its imports
-//! were filled, and by then `badpeer.dll` is loaded against it.
+//! loader sees that `zbroken.dll` is broken (its thread local storage ends before it starts) only after its imports
+//! were filled, and by then `zbrpeer.dll` is loaded against it.
+//! The names start with z: files that sort first on the stick would move the entries the desktop tests click on.
 
 const OLD: &[u8] = b"testdll.dll";
-const BROKEN: &[u8] = b"badtest.dll";
-const PARTNER: &[u8] = b"badpeer.dll";
+const BROKEN: &[u8] = b"zbroken.dll";
+const PARTNER: &[u8] = b"zbrpeer.dll";
 
 /// `dll` with every mention of its own name (its import) turned into `name`; None if there is none.
 fn importing(dll: &[u8], name: &[u8]) -> Option<Vec<u8>> {
@@ -27,7 +28,7 @@ fn tls_directory(dll: &[u8]) -> Option<usize> {
     })
 }
 
-/// `badtest.dll` and `badpeer.dll`, made from `testdll.dll`.
+/// `zbroken.dll` and `zbrpeer.dll`, made from `testdll.dll`.
 pub fn pair(testdll: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut broken = importing(testdll, PARTNER)?;
     let at = tls_directory(&broken)?;
