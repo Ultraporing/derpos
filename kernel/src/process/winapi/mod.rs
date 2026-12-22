@@ -106,6 +106,7 @@ mod locale;
 mod mapping;
 mod memapi;
 mod memdc;
+mod modulenames;
 mod multimedia;
 mod namedpipes;
 mod native;
@@ -139,6 +140,7 @@ mod window;
 mod winsock;
 
 use apinames::*;
+use modulenames::*;
 use native::*;
 use overlapped::FLAG_OVERLAPPED;
 use pecheck::{IMPORT_DLLS, IMPORT_LIMIT};

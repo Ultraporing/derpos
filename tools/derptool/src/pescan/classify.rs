@@ -1,6 +1,7 @@
 //! Who would have to provide an imported function, following the rules of the kernel's loader.
 
-use super::apinames::{API, NATIVE_NAMES, RUNTIME_DLLS, SYSTEM_DLLS, USER_NAMES};
+use super::apinames::API;
+use super::modulenames::{NATIVE_NAMES, RUNTIME_DLLS, SYSTEM_DLLS, USER_NAMES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
