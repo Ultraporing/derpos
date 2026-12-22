@@ -261,6 +261,7 @@ pub const TIME_SCRIPT: Group = Group {
         "$(command) at the prompt; output with a pipe character is refused",
         "wait: all background programs, one with its exit code, an unknown number",
         "run: a script with a #! line starts its interpreter, a missing one is explained",
+        "$( ) at the prompt: set -u ends with the line, its EXIT trap runs",
     ],
     run: g_time_script,
 };

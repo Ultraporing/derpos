@@ -110,13 +110,15 @@ impl Process {
 
     fn advance_read(&mut self, reading: &Reading) -> Option<(u32, u32)> {
         let Reading { pipe, message, buffer, length } = reading;
-        if *length == 0 {
-            return Some((0, 0));
-        }
         // the writers first: bytes written before the last close are still read
         let open = pipe.writers.load(Ordering::Acquire) != 0;
         if pipe.bytes.lock().is_empty() {
             return if open { None } else { Some((BROKEN, 0)) };
+        }
+        // a read of nothing waits for data too; of a message it leaves all of it
+        if *length == 0 {
+            let more = pipe.is_message() && message.load(Ordering::Relaxed);
+            return Some((if more { OVERFLOW } else { 0 }, 0));
         }
         if !self.accessible(*buffer, *length as u64, true) {
             return Some((NO_ACCESS, 0));

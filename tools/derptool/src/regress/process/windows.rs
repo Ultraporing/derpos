@@ -379,7 +379,7 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
     );
     r.check(
         "Windows program: a C++ exception that leaves a noexcept function ends the program",
-        [87, 88].iter().all(|&step: &usize| {
+        [91, 92].iter().all(|&step: &usize| {
             owin[step].contains("noexcept: throwing")
                 && !owin[step].contains("still here")
                 && owin[step].contains("exit code -1073740791") // 0xC0000409
@@ -389,18 +389,18 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
     let sse = include_str!("../windows/sehsse.txt");
     let none = sse.lines().filter(|line| line.starts_with("sse ")).all(|line| {
         let name = line.split(':').next().unwrap_or(line);
-        owin[90].contains(&format!("{name}: 0 code 0 "))
+        owin[94].contains(&format!("{name}: 0 code 0 "))
     });
     r.check(
         "Windows program: SSE faults have Windows' codes (where the CPU raises them)",
-        owin[90].contains(sse) || none && owin[90].contains("sehsse: done"),
+        owin[94].contains(sse) || none && owin[94].contains("sehsse: done"),
     );
     r.check(
         "Windows program: a fault on a damaged stack ends the program only",
-        owin[92].contains("sehbroken: illegal instruction")
-            && !owin[92].contains("still here")
-            && owin[92].contains("exit code 139")
-            && owin[93].contains("alive"),
+        owin[96].contains("sehbroken: illegal instruction")
+            && !owin[96].contains("still here")
+            && owin[96].contains("exit code 139")
+            && owin[97].contains("alive"),
     );
     r.check(
         "Windows program: a CPU fault nobody handles still stops the program with exit code 139",

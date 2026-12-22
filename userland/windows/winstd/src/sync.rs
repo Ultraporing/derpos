@@ -232,11 +232,29 @@ pub fn bad_thread() {
     }
 }
 
+/// Needs 40 KiB of stack at once.
+extern "system" fn deep(value: usize) -> u32 {
+    let mut local = [value as u8; 40 * 1024];
+    std::hint::black_box(&mut local);
+    u32::from(local[local.len() - 1])
+}
+
+/// A small stack size is what is committed, or what is reserved: the thread has all of it in both cases.
+fn small_stacks() {
+    for flags in [0, 0x1_0000] {
+        let mut id = 0;
+        let thread = unsafe { CreateThread(std::ptr::null(), 0x1_0000, deep, 9, flags, &mut id) };
+        println!("small stack: {} {}", wait(thread, 5000), exit_code(thread));
+        unsafe { CloseHandle(thread) };
+    }
+}
+
 pub fn run() {
     events();
     semaphores_and_mutexes();
     thread_control();
     other_handles();
+    small_stacks();
     println!("sync: done");
     leave_main_thread();
 }

@@ -223,7 +223,12 @@ pub fn expand_typed(line: &str, runtime: &efi::RuntimeServices, files: &mut File
             STEPS[vt].store(0, Ordering::Relaxed);
             LIMIT[vt].store(MAX_STEPS, Ordering::Relaxed);
         }
-        Run::new("shell", Vec::new(), false, runtime, files).expand(line)
+        let mut run = Run::new("shell", Vec::new(), false, runtime, files);
+        let nounset = crate::vars::nounset();
+        let text = run.expand(line);
+        run.finish(super::status()); // the EXIT trap a `$( )` set
+        crate::vars::set_nounset(nounset);
+        text
     })
 }
 
