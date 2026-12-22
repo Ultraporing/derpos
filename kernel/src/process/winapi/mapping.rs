@@ -9,9 +9,7 @@
 //! view nobody wrote to cannot overwrite newer data. A view that only reads is a read-only alias of the pages.
 //!
 //! The handle is an object block like those of `sync.rs`, but the kernel's own list decides what a handle means: a
-//! forged handle finds nothing. Pages cannot be given back to the system: a block that is let go is used again for
-//! the next mapping of about its size and the same rights. Read-only blocks are not (their pages would have to become
-//! writable again).
+//! forged handle finds nothing. A block is given back to the system when its mapping or view goes.
 
 use super::memapi::rights;
 use super::sync::FILE_MAPPING;
@@ -19,10 +17,9 @@ use super::*;
 
 /// Offsets of views are multiples of this (64 KiB).
 const GRANULE: u64 = 0x1_0000;
-/// The most mappings, views and spare blocks the kernel keeps for a program: it decides how many there would be.
+/// The most mappings and views the kernel keeps for a program: it decides how many there would be.
 const KEPT: usize = 1024;
 const KEPT_VIEWS: usize = 4096;
-const KEPT_FREE: usize = 64;
 const FILE_MAP_COPY: u64 = 1;
 const FILE_MAP_WRITE: u64 = 2;
 const SEC_IMAGE: u64 = 0x100_0000;
@@ -60,8 +57,6 @@ impl Mapping {
 #[derive(Default)]
 pub(super) struct Mappings {
     list: Vec<Mapping>,
-    free: Vec<(u64, u64, u64)>, // spare writable blocks: start, pages and rights
-    aliases: Vec<(u64, u64)>,   // address ranges of let go read-only views: start and pages
 }
 
 impl Process {
@@ -70,37 +65,13 @@ impl Process {
         Done::Return(0)
     }
 
-    /// A block of `pages` pages: a spare one, zeroed, or new (over the bytes of the open file `descriptor`).
-    fn map_block(&mut self, pages: u64, bits: u64, descriptor: Option<u64>) -> Option<(u64, u64)> {
-        if descriptor.is_none() && bits & 2 != 0 {
-            let spare = self.winx.mappings.free.iter().enumerate();
-            let fits = spare.filter(|(_, (_, n, r))| *n >= pages && *n <= pages * 2 + 16 && *r == bits);
-            let pick = fits.min_by_key(|(_, (_, n, _))| *n).map(|(i, _)| i);
-            if let Some(i) = pick {
-                let (base, n, _) = self.winx.mappings.free.swap_remove(i);
-                for page in 0..n {
-                    let Some(seen) = self.translate(base + page * PAGE, false) else {
-                        // not usable now, but not lost
-                        self.give_block((base, n), bits);
-                        return None;
-                    };
-                    // SAFETY: a mapped page of this process
-                    unsafe { core::ptr::write_bytes(seen as *mut u8, 0, PAGE as usize) }
-                }
-                return Some((base, n));
-            }
-        }
+    /// A new block of `pages` pages, over the bytes of the open file `descriptor` if there is one.
+    fn map_block(&mut self, pages: u64, bits: u64, descriptor: Option<u64>) -> Option<u64> {
         let start = match descriptor {
             Some(fd) => self.mmap(0, pages * PAGE, bits, 0x2, fd, 0),
             None => self.mmap(0, pages * PAGE, bits, 0x22, u64::MAX, 0),
         };
-        (start >= 0).then_some((start as u64, pages))
-    }
-
-    fn give_block(&mut self, (base, pages): (u64, u64), bits: u64) {
-        if bits & 2 != 0 && self.winx.mappings.free.len() < KEPT_FREE {
-            self.winx.mappings.free.push((base, pages, bits));
-        }
+        (start >= 0).then_some(start as u64)
     }
 
     /// The hash of the page at `address`.
@@ -243,7 +214,7 @@ impl Process {
         }
         let pages = size.div_ceil(PAGE);
         let bits = if copy { rights & !2 } else { rights };
-        let Some((base, pages)) = self.map_block(pages, bits, backing.as_ref().map(|b| b.0)) else {
+        let Some(base) = self.map_block(pages, bits, backing.as_ref().map(|b| b.0)) else {
             self.close_object(handle);
             return self.mapping_fail(8);
         };
@@ -252,7 +223,7 @@ impl Process {
             // the bytes beyond the end of a file that has to grow are zeros: store them now, so that it is long enough
             if size > length && !self.store_range(&name, length, base + length, size - length) {
                 self.close_object(handle);
-                self.give_block((base, pages), if writing { bits } else { 0 });
+                self.unmap(base, pages);
                 return self.mapping_fail(5);
             }
             path = Some(name);
@@ -262,7 +233,7 @@ impl Process {
         if path.is_some() && matches!(protect, 0x04 | 0x40) {
             if hashes.try_reserve_exact(pages as usize).is_err() {
                 self.close_object(handle);
-                self.give_block((base, pages), if writing { bits } else { 0 });
+                self.unmap(base, pages);
                 return self.mapping_fail(8);
             }
             for page in 0..pages {
@@ -323,7 +294,8 @@ impl Process {
         let reading = access & (FILE_MAP_COPY | FILE_MAP_WRITE) == 0; // FILE_MAP_READ: the program may not write
         let mut view = View { address: base + offset, length, offset, copy: None, alias: None, plain: false };
         if copy {
-            let Some((block, pages)) = self.map_block(length.div_ceil(PAGE), 3, None) else {
+            let pages = length.div_ceil(PAGE);
+            let Some(block) = self.map_block(pages, 3, None) else {
                 return self.mapping_fail(8);
             };
             // SAFETY: both blocks are mapped and the view lies inside the mapping
@@ -336,9 +308,7 @@ impl Process {
         } else if reading && access & 0x20 == 0 && self.winx.mappings.list[i].bits & 2 != 0 {
             // (a view with FILE_MAP_EXECUTE keeps the mapping itself: the alias is not executable)
             let pages = length.div_ceil(PAGE);
-            let spare = self.winx.mappings.aliases.iter().position(|&(_, n)| n == pages);
-            let to = spare.map(|k| self.winx.mappings.aliases.swap_remove(k).0);
-            let Some(start) = self.alias_read_only(base + offset, pages, to) else { return self.mapping_fail(8) };
+            let Some(start) = self.alias_read_only(base + offset, pages) else { return self.mapping_fail(8) };
             (view.address, view.alias) = (start, Some((start, pages)));
         }
         let address = view.address;
@@ -350,7 +320,7 @@ impl Process {
     /// Releases a mapping whose handles are gone and whose views are, too.
     fn drop_mapping(&mut self, i: usize) {
         let m = self.winx.mappings.list.remove(i);
-        self.give_block((m.base, m.pages), m.bits);
+        self.unmap(m.base, m.pages);
     }
 
     fn unmap_view(&mut self, address: u64) -> Done {
@@ -358,20 +328,13 @@ impl Process {
         let found = found.find_map(|(i, m)| m.views.iter().position(|v| v.address == address).map(|j| (i, j)));
         let Some((i, j)) = found else { return self.mapping_fail(487) };
         let view = self.winx.mappings.list[i].views.remove(j);
-        if let Some(block) = view.copy {
-            // writable again for the next use; a block that stays read only is not kept
-            let writable = !view.plain || self.protect(block.0, block.1 * PAGE, 3) >= 0;
-            if writable {
-                self.give_block(block, 3);
-            }
+        if let Some((block, pages)) = view.copy {
+            self.unmap(block, pages);
         } else if self.winx.mappings.list[i].stored() {
             self.write_back(i, view.offset, view.length);
         }
         if let Some((start, pages)) = view.alias {
             self.drop_alias(start, pages);
-            if self.winx.mappings.aliases.len() < KEPT_FREE {
-                self.winx.mappings.aliases.push((start, pages));
-            }
         }
         let m = &self.winx.mappings.list[i];
         if m.closed && m.views.is_empty() {

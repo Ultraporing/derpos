@@ -215,7 +215,9 @@ A mapping over a file or over the page file (handle -1) works inside one program
 by name. Views of one mapping are the same memory. A view of a file is written back when it is unmapped, flushed
 (`FlushViewOfFile`) or the program ends, not at every write, and the program's own open handles of the file see it
 then. A mapping over a writable file may be longer than the file, which then grows. Copy-on-write views get their own
-copy. Not supported: mappings shared between programs, `SEC_IMAGE`, views at an address of the program's choice.
+copy. The memory of a mapping and its views is given back when they are gone, as are the stack and environment block of
+a thread that ends. Not supported: mappings shared between programs, `SEC_IMAGE`, views at an address of the
+program's choice.
 
 ## Finding out why a program does not run
 

@@ -86,9 +86,11 @@ pub fn syscall(frame: &mut Frame) -> bool {
             None => EFAULT,
         },
         217 => process.getdents(a, b, c),
-        // epoll, eventfd, timerfd and sendfile (fds.rs, sendfile.rs)
+        // epoll, eventfd, timerfd, signalfd and sendfile (epoll.rs, fds.rs, signalfd.rs, sendfile.rs)
         213 | 291 => process.epoll_create(a, number == 291),
         233 => process.epoll_ctl(a, b, c, d),
+        282 => process.signalfd(a, b, c, 0),
+        289 => process.signalfd(a, b, c, d),
         232 => process.epoll_wait(a, b, c, d, 0, 8),
         281 => process.epoll_wait(a, b, c, d, e, f),
         284 => process.eventfd(a, 0),

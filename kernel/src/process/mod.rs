@@ -12,6 +12,7 @@
 //! program's private page tables map its pages there in place of the identity map.
 
 mod elf32;
+mod epoll;
 mod evdev;
 mod events;
 mod extra;
@@ -31,6 +32,7 @@ mod pipe;
 mod poll;
 mod run;
 mod sendfile;
+mod signalfd;
 mod signals;
 mod signals32;
 mod space;
@@ -174,7 +176,7 @@ struct OpenFile {
     writing: bool,
     dir: bool,                      // `data` is a listing, read with getdents
     ranged: Option<Arc<AtomicU64>>, // a file not held in memory: its size; reads and writes go to the volume
-    special: Option<fds::Special>,  // an eventfd, timerfd or epoll descriptor (fds.rs)
+    special: Option<fds::Special>,  // an eventfd, timerfd, signalfd or epoll descriptor (fds.rs)
 }
 
 impl OpenFile {
@@ -260,6 +262,7 @@ struct Shared {
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
     events: Arc<events::Events>,       // press and release events for event devices and console records
     named: Lock<named::Registry>,      // the named pipes of this run (named.rs)
+    console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll
 }
 
 /// What belongs to one process (the first and the ones made by fork).

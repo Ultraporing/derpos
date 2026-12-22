@@ -143,6 +143,9 @@ impl Process {
                 let mut bytes = target.bytes.lock();
                 let room = PIPE_SIZE.saturating_sub(bytes.len()).min(data.len() - done);
                 bytes.extend(&data[done..done + room]);
+                if room > 0 {
+                    target.added.fetch_add(1, Ordering::AcqRel);
+                }
                 done += room;
             }
             task::wake(key(&**target));

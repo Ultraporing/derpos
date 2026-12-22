@@ -137,7 +137,7 @@ impl Process {
     }
 
     /// An address range for `pages` pages at a multiple of `align` pages, with nothing mapped in it.
-    fn place(&mut self, pages: u64, align: u64) -> Option<u64> {
+    pub(super) fn place(&mut self, pages: u64, align: u64) -> Option<u64> {
         let (length, align) = (pages * PAGE, align * PAGE);
         while let Some(start) = self.space.take_hole(length, align) {
             if self.vacant(start, pages) {

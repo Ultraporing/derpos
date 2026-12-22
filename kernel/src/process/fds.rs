@@ -1,10 +1,5 @@
-//! eventfd, timerfd and epoll: descriptors that are not files. Every size is capped (events per call, entries per
-//! epoll), every user pointer is checked before use, and an epoll only looks at the descriptor table of the process
-//! that made it, so a descriptor number from another process can never name a file by accident.
-//!
-//! Known limits: an epoll inherited by a forked child answers EINVAL there (the parent's table is the one it watches,
-//! and a child that dropped stale entries would damage the parent's), and descriptors 0-2 (the console) cannot be
-//! watched: they are not open files here, so `epoll_ctl` answers EBADF.
+//! eventfd, timerfd and the other descriptors that are not files (epoll.rs, signalfd.rs). Every user pointer is
+//! checked before use.
 
 use super::*;
 
@@ -12,24 +7,12 @@ const O_NONBLOCK: u64 = 0o4000;
 const O_CLOEXEC: u64 = 0o2000000;
 const EFD_SEMAPHORE: u64 = 1;
 const TFD_TIMER_ABSTIME: u64 = 1;
-const EPOLL_CTL_ADD: u64 = 1;
-const EPOLL_CTL_DEL: u64 = 2;
-const EPOLL_CTL_MOD: u64 = 3;
-const EPOLLONESHOT: u32 = 1 << 30;
-/// Reported whether asked for or not: error and hangup.
-const ALWAYS: u32 = 0x18;
-/// The most events one `epoll_wait` gives back.
-const EVENT_LIMIT: u64 = 1024;
-/// The most descriptors one epoll watches.
-const ENTRY_LIMIT: usize = 256;
-const EEXIST: i64 = -17;
-const ENOSPC: i64 = -28;
-const EPERM: i64 = -1;
 const NS_PER_TICK: u64 = 1_000_000_000 / cpu::TIMER_HZ;
 
 pub(super) struct EventFd {
     count: Lock<u64>,
     semaphore: bool,
+    written: AtomicU64, // for edge triggered epolls
     nonblock: AtomicBool,
 }
 
@@ -44,6 +27,17 @@ struct TimerState {
 impl TimerState {
     fn due(&self, now: u64) -> bool {
         self.next != 0 && now >= self.next
+    }
+
+    /// The tick of the latest expiry that was not read; 0 if none.
+    fn latest(&self, now: u64) -> u64 {
+        if !self.due(now) {
+            return 0;
+        }
+        match self.interval {
+            0 => self.next,
+            i => now - (now - self.next) % i,
+        }
     }
 
     /// Takes the expirations since the last call.
@@ -68,27 +62,11 @@ pub(super) struct TimerFd {
 }
 
 #[derive(Clone)]
-struct Entry {
-    fd: u64,
-    /// The open file description watched; an entry whose description is gone (nobody but this epoll holds it) or
-    /// is no longer at `fd` is dropped.
-    file: Arc<AtomicUsize>,
-    events: u32,
-    data: u64,
-    /// `EPOLLONESHOT` reported it: off until `EPOLL_CTL_MOD`.
-    off: bool,
-}
-
-pub(super) struct Epoll {
-    owner: u32,
-    entries: Lock<Vec<Entry>>,
-}
-
-#[derive(Clone)]
 pub(super) enum Special {
     Event(Arc<EventFd>),
     Timer(Arc<TimerFd>),
-    Epoll(Arc<Epoll>),
+    Epoll(Arc<epoll::Epoll>),
+    Signal(Arc<signalfd::SignalFd>),
 }
 
 impl Special {
@@ -96,7 +74,17 @@ impl Special {
         match self {
             Special::Event(e) => Some(&e.nonblock),
             Special::Timer(t) => Some(&t.nonblock),
+            Special::Signal(s) => Some(&s.nonblock),
             Special::Epoll(_) => None,
+        }
+    }
+
+    /// For edge triggered epolls: changes when something new arrived.
+    pub(super) fn activity(&self) -> Option<u64> {
+        match self {
+            Special::Event(e) => Some(e.written.load(Ordering::Acquire)),
+            Special::Timer(t) => Some(t.state.lock().latest(cpu::ticks())),
+            Special::Epoll(_) | Special::Signal(_) => None,
         }
     }
 
@@ -114,7 +102,8 @@ impl Special {
                     0
                 }
             }
-            Special::Epoll(_) => 0,
+            // signalfd needs the process: poll.rs
+            Special::Epoll(_) | Special::Signal(_) => 0,
         }
     }
 }
@@ -146,7 +135,7 @@ fn timespec(ticks: u64) -> [u8; 16] {
 
 impl Process {
     /// A new descriptor for `special`.
-    fn add_special(&mut self, special: Special) -> i64 {
+    pub(super) fn add_special(&mut self, special: Special) -> i64 {
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         if first >= OPEN_LIMIT {
             return EMFILE;
@@ -165,7 +154,7 @@ impl Process {
         self.add_file(Some(file), first)
     }
 
-    fn special_of(&mut self, descriptor: u64) -> Option<Special> {
+    pub(super) fn special_of(&mut self, descriptor: u64) -> Option<Special> {
         self.file(descriptor).and_then(|f| f.special.clone())
     }
 
@@ -177,6 +166,7 @@ impl Process {
         self.add_special(Special::Event(Arc::new(EventFd {
             count: Lock::new(initial as u32 as u64),
             semaphore: flags & EFD_SEMAPHORE != 0,
+            written: AtomicU64::new(0),
             nonblock: AtomicBool::new(flags & O_NONBLOCK != 0),
         })))
     }
@@ -265,6 +255,7 @@ impl Process {
                     value
                 }
                 Special::Timer(t) => t.state.lock().take(cpu::ticks()),
+                Special::Signal(s) => return self.read_signals(s, address, length),
                 Special::Epoll(_) => return EINVAL,
             };
             if got > 0 {
@@ -302,6 +293,7 @@ impl Process {
                 let mut count = e.count.lock();
                 if count.checked_add(value).is_some_and(|sum| sum < u64::MAX) {
                     *count += value;
+                    e.written.fetch_add(1, Ordering::AcqRel);
                     drop(count);
                     task::wake(key(&**e));
                     task::wake(key(&*self.shared.events)); // a poll or epoll_wait
@@ -316,142 +308,5 @@ impl Process {
             }
             self.sleep_unlocked(key(&**e));
         }
-    }
-
-    pub(super) fn epoll_create(&mut self, argument: u64, flags: bool) -> i64 {
-        // epoll_create has a size that only has to be positive; epoll_create1 has flags
-        if flags && argument & !O_CLOEXEC != 0 || !flags && (argument as i32) <= 0 {
-            return EINVAL;
-        }
-        self.add_special(Special::Epoll(Arc::new(Epoll { owner: self.id, entries: Lock::default() })))
-    }
-
-    /// The epoll of a descriptor, if this process made it.
-    fn epoll_of(&mut self, descriptor: u64) -> Result<Arc<Epoll>, i64> {
-        match self.special_of(descriptor) {
-            Some(Special::Epoll(e)) if e.owner == self.id => Ok(e),
-            Some(_) => Err(EINVAL),
-            None if self.file(descriptor).is_some() => Err(EINVAL),
-            None => Err(EBADF),
-        }
-    }
-
-    pub(super) fn epoll_ctl(&mut self, epfd: u64, op: u64, fd: u64, event: u64) -> i64 {
-        let epoll = match self.epoll_of(epfd) {
-            Ok(e) => e,
-            Err(e) => return e,
-        };
-        if fd == epfd || !(EPOLL_CTL_ADD..=EPOLL_CTL_MOD).contains(&op) {
-            return EINVAL;
-        }
-        let Some(target) = self.file(fd) else { return EBADF };
-        // files and directories cannot be polled, as on Linux; epolls do not nest here
-        let pollable = target.pipe.is_some() || target.device.is_some();
-        match &target.special {
-            Some(Special::Epoll(_)) => return EINVAL,
-            None if !pollable => return EPERM,
-            _ => {}
-        }
-        let file = target.at.clone();
-        let (events, data) = if op == EPOLL_CTL_DEL {
-            (0, 0)
-        } else {
-            let Some(raw) = self.take::<12>(event) else { return EFAULT };
-            (u32::from_le_bytes(raw[..4].try_into().unwrap()), u64::from_le_bytes(raw[4..].try_into().unwrap()))
-        };
-        let mut entries = epoll.entries.lock();
-        // a closed descriptor's entry is gone; a number that now names another file does not match either
-        entries.retain(|e| Arc::strong_count(&e.file) > 1);
-        let at = entries.iter().position(|e| e.fd == fd && Arc::ptr_eq(&e.file, &file));
-        match (op, at) {
-            (EPOLL_CTL_ADD, Some(_)) => EEXIST,
-            (EPOLL_CTL_ADD, None) if entries.len() >= ENTRY_LIMIT => ENOSPC,
-            (EPOLL_CTL_ADD, None) => {
-                entries.push(Entry { fd, file, events, data, off: false });
-                0
-            }
-            (_, None) => ENOENT,
-            (EPOLL_CTL_DEL, Some(i)) => {
-                entries.remove(i);
-                0
-            }
-            (_, Some(i)) => {
-                entries[i] = Entry { fd, file, events, data, off: false };
-                0
-            }
-        }
-    }
-
-    /// epoll_wait and epoll_pwait (the signal mask is checked and not applied).
-    pub(super) fn epoll_wait(
-        &mut self,
-        epfd: u64,
-        events: u64,
-        max: u64,
-        timeout: u64,
-        mask: u64,
-        mask_size: u64,
-    ) -> i64 {
-        let epoll = match self.epoll_of(epfd) {
-            Ok(e) => e,
-            Err(e) => return e,
-        };
-        if max == 0 || max > EVENT_LIMIT {
-            return EINVAL;
-        }
-        if mask != 0 && (mask_size != 8 || !self.accessible(mask, 8, false)) {
-            return if mask_size != 8 { EINVAL } else { EFAULT };
-        }
-        if !self.accessible(events, max * 12, true) {
-            return EFAULT;
-        }
-        let ms = timeout as i32;
-        let deadline = (ms > 0).then(|| cpu::ticks() + (ms as u64 * cpu::TIMER_HZ).div_ceil(1000));
-        let mut out: Vec<u8> = Vec::new();
-        let found = self.block_until(ms == 0, deadline, |p| {
-            out.clear();
-            let snapshot: Vec<Entry> = epoll.entries.lock().clone();
-            let mut stale = Vec::new();
-            let mut fired = Vec::new();
-            for (i, entry) in snapshot.iter().enumerate() {
-                let here = p.file(entry.fd).is_some_and(|f| Arc::ptr_eq(&f.at, &entry.file));
-                // (the snapshot holds one more count than the epoll itself)
-                if !here || Arc::strong_count(&entry.file) <= 2 {
-                    stale.push(i);
-                    continue;
-                }
-                if entry.off || out.len() / 12 >= max as usize {
-                    continue;
-                }
-                let ready = p.readiness(entry.fd as i32, (entry.events & 0xFFFF) as i16) as u16 as u32;
-                let report = ready & (entry.events | ALWAYS);
-                if report != 0 {
-                    out.extend_from_slice(&report.to_le_bytes());
-                    out.extend_from_slice(&entry.data.to_le_bytes());
-                    if entry.events & EPOLLONESHOT != 0 {
-                        fired.push(i);
-                    }
-                }
-            }
-            if !stale.is_empty() || !fired.is_empty() {
-                let mut entries = epoll.entries.lock();
-                for &i in &fired {
-                    let wanted = &snapshot[i];
-                    if let Some(e) =
-                        entries.iter_mut().find(|e| e.fd == wanted.fd && Arc::ptr_eq(&e.file, &wanted.file))
-                    {
-                        e.off = true;
-                    }
-                }
-                entries.retain(|e| {
-                    !stale.iter().any(|&i| snapshot[i].fd == e.fd && Arc::ptr_eq(&snapshot[i].file, &e.file))
-                });
-            }
-            (out.len() / 12) as i64
-        });
-        if found > 0 && self.put(events, &out) != 0 {
-            return EFAULT;
-        }
-        found
     }
 }
