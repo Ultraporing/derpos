@@ -114,7 +114,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         shellcmd::run_script_command(path, &owned[1..], runtime, files);
         return;
     }
-    // a DOS program (.COM, MZ without PE) runs in the DOS machine, a 16-bit Windows program (NE) is refused
+    // a DOS program (.COM, MZ without PE) runs in the DOS machine; PE, ELF and 16 bit Windows (NE) programs run natively
     match shellcmd::classify_program(files, path) {
         shellcmd::Kind::Dos if words.last() == Some(&"&") => {
             println!("run: a DOS program runs in the foreground");
@@ -126,12 +126,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
             shellcmd::run("dos", &quoted.join(" "), runtime, files);
             return;
         }
-        shellcmd::Kind::Windows16 => {
-            println!("error: a 16-bit Windows program (NE), which DerpOS cannot run");
-            script::fail();
-            return;
-        }
-        shellcmd::Kind::Other => {}
+        shellcmd::Kind::Windows16 | shellcmd::Kind::Other => {}
     }
     // a script of another system: the interpreter its first line names runs, with the script as its argument
     let interpreted = match interpreter(files, path) {

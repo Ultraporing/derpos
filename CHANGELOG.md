@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added (#95, first step): `run` starts a small 16-bit Windows program (NE): its segments run natively in compatibility
+  mode from a local descriptor table, with relocations and a handful of `KERNEL` and `USER` functions by ordinal
+  (`MessageBox` writes its text to the output; no 16-bit windows yet). Most Windows 3.x programs do not run yet.
+
 - Fixed (review): a Windows program inside a user profile can no longer write the registry hives or the Startup folder;
   a forged list of DLL calls no longer halts the machine; maximised DOS graphics windows keep updating; a later `mmap`
   can no longer take a decommitted page of another reservation; API results never map freed memory; the kernel write

@@ -35,7 +35,7 @@ pub const DOS: Group = Group {
         "DOS: a batch file sets variables, takes parameters, runs a program, tests ERRORLEVEL, loops and calls",
         "DOS: run starts a batch file through the DOS machine",
         "DOS: run starts a .COM and an MZ .EXE of DOS in the DOS machine",
-        "DOS: run refuses a 16-bit Windows program (NE) and says so",
+        "DOS: run refuses a damaged 16-bit Windows program (NE) and says so",
         "DOS: the rarer INT 21h functions answer (free disk space)",
         "DOS: expanded memory pages are mapped into the window and keep their contents",
         "DOS: text written straight to the screen memory is shown and kept as text",

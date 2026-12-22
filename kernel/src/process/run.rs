@@ -31,8 +31,14 @@ pub(super) fn run_with(
     if let Some(program) = arguments.first() {
         process.set_program_folder(program);
     }
-    let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
-    let stack = process.build_stack(arguments)?;
+    // a 16 bit Windows program (NE) starts with segments of its own
+    let (win16, entry, stack) = if win16::is_ne(file) {
+        let start = process.load_win16(file)?;
+        (Some(start), 0, 0)
+    } else {
+        let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
+        (None, entry, process.build_stack(arguments)?)
+    };
     let shared = process.shared.clone();
     if let Some(id) = job
         && let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id)
@@ -53,9 +59,12 @@ pub(super) fn run_with(
     shared.events.start(keys, process.windows);
     // locked until the first thread is known as a target, so that its `tkill` cannot come too early
     own.lock();
-    let (handle, tid) = match process.compat_root {
-        0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
-        own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
+    let (handle, tid) = match win16 {
+        Some(s) => task::spawn_user16(s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data),
+        None => match process.compat_root {
+            0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
+            own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
+        },
     };
     own.targets.add(tid, handle.clone());
     own.unlock();
