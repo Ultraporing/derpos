@@ -238,11 +238,11 @@ impl Process {
                 // PR_SET_NAME: up to 15 bytes of a string
                 let mut name = [0u8; 16];
                 for i in 0..15 {
-                    let Some(physical) = arg.checked_add(i).and_then(|at| self.translate(at, false)) else {
+                    let Some(byte_at) = arg.checked_add(i).and_then(|at| self.translate(at, false)) else {
                         return EFAULT;
                     };
                     // SAFETY: translate gave the address of a byte the program may read.
-                    match unsafe { *(physical as *const u8) } {
+                    match unsafe { *(byte_at as *const u8) } {
                         0 => break,
                         byte => name[i as usize] = byte,
                     }

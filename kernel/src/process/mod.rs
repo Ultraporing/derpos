@@ -63,8 +63,7 @@ pub use tty::{has_foreground, interrupt, kill};
 use crate::cpu::Frame;
 use crate::mem::LOW_START;
 use crate::sync::Lock;
-use crate::{console, cpu, mem, println, procfs, task, text};
-use alloc::alloc::{Layout, alloc_zeroed, dealloc};
+use crate::{console, cpu, mem, phys, println, procfs, task, text};
 use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -331,10 +330,6 @@ const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
 const THREAD_LIMIT: u32 = 64;
 
-fn page_layout() -> Layout {
-    Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
-}
-
 impl Process {
     fn new() -> Result<Box<Process>, &'static str> {
         static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -368,8 +363,8 @@ impl Process {
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
         unsafe {
-            core::ptr::copy_nonoverlapping(task::kernel_root() as *const u64, p.root as *mut u64, 512);
-            if *(p.root as *const u64).add((BASE >> 39) as usize) != 0 {
+            core::ptr::copy_nonoverlapping(phys::ptr::<u64>(task::kernel_root()), phys::ptr(p.root), 512);
+            if *phys::ptr::<u64>(p.root).add((BASE >> 39) as usize) != 0 {
                 return Err("the user window is in use by the kernel");
             }
         }
@@ -383,7 +378,7 @@ impl Drop for Process {
         self.own.pages.store(0, Ordering::Relaxed);
         self.own.address.store(0, Ordering::Relaxed);
         for &page in &self.pages {
-            unsafe { dealloc(page as *mut u8, page_layout()) }
+            unsafe { mem::free_frame(page) }
         }
     }
 }

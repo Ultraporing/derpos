@@ -170,7 +170,7 @@ impl Deadline {
         rdtsc() > self.0
     }
 }
-static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
+static APIC_BASE: AtomicU64 = AtomicU64::new(0); // the registers' physical address; 0 = x2APIC (MSR access)
 
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     let next = handle(pointer);
@@ -316,14 +316,14 @@ pub fn timer_arm_before(deadline: u64) {
 fn apic_write(reg: u32, value: u32) {
     match APIC_BASE.load(Ordering::Relaxed) {
         0 => wrmsr(0x800 + (reg >> 4), value as u64),
-        base => unsafe { ((base + reg as u64) as *mut u32).write_volatile(value) },
+        base => unsafe { (crate::phys::ptr::<u32>(base + reg as u64)).write_volatile(value) },
     }
 }
 
 fn apic_read(reg: u32) -> u32 {
     match APIC_BASE.load(Ordering::Relaxed) {
         0 => rdmsr(0x800 + (reg >> 4)) as u32,
-        base => unsafe { ((base + reg as u64) as *const u32).read_volatile() },
+        base => unsafe { (crate::phys::ptr::<u32>(base + reg as u64)).read_volatile() },
     }
 }
 
@@ -406,7 +406,7 @@ fn timer_init(tsc_per_second: u64) {
     }
     let current = match APIC_BASE.load(Ordering::Relaxed) {
         0 => rdmsr(0x839) as u32,
-        base => unsafe { ((base + 0x390) as *const u32).read_volatile() },
+        base => unsafe { (crate::phys::ptr::<u32>(base + 0x390)).read_volatile() },
     };
     TIMER_COUNT.store((u32::MAX - current).max(1), Ordering::Relaxed);
     TSC_BASE.store(rdtsc(), Ordering::Relaxed);

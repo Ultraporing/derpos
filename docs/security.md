@@ -106,6 +106,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
 - **Released memory** (`munmap`, `mremap`, `VirtualFree`, deleted DIB sections): every CPU drops its translations (shootdown) before a frame is used again. A released or forbidden page stays mapped for supervisor mode only, so a kernel pointer that another thread checked earlier never faults and never reaches freed memory; a late kernel write to a page that became read only is let through (CR0.WP is off until the CPU switches threads).
 - **Kernel write protect (CR0.WP) and SMEP** are switched on where the CPU has them (`security` shell
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
+- **Physical memory map**: all RAM and device memory is also mapped from `0xffff800000000000` on, for supervisor mode
+  only and without execution. Page tables, device registers, DMA addresses and program frames go through one boundary
+  (`phys.rs`). The kernel image, heap and stacks still run in the identity map (writable and executable), and programs
+  share it without the user bit.
 - **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start
   (`rng.rs`). Seeds from timing jitter are flagged as not secure.
 - **DerpOS login (step 1, first slice)**: optional and off while no account exists, so tests and the first start

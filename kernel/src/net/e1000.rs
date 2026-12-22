@@ -128,12 +128,12 @@ impl E1000 {
         }
         // receive ring: every descriptor points at its buffer
         for i in 0..RX {
-            let descriptor = (nic.rx.addr() + i as u64 * 16) as *mut u64;
-            unsafe { descriptor.write_volatile(nic.rx_buffers.addr() + (i * BUFFER) as u64) }
+            let descriptor = (nic.rx.ptr() as usize + i * 16) as *mut u64;
+            unsafe { descriptor.write_volatile(nic.rx_buffers.phys() + (i * BUFFER) as u64) }
         }
         let (rx, tx) = nic.rings();
-        nic.write(rx + RING_LOW, nic.rx.addr() as u32);
-        nic.write(rx + RING_LOW + 4, (nic.rx.addr() >> 32) as u32);
+        nic.write(rx + RING_LOW, nic.rx.phys() as u32);
+        nic.write(rx + RING_LOW + 4, (nic.rx.phys() >> 32) as u32);
         nic.write(rx + RING_LEN, (RX * 16) as u32);
         nic.write(rx + RING_HEAD, 0);
         if nic.igb() {
@@ -143,8 +143,8 @@ impl E1000 {
         }
         nic.write(rx + RING_TAIL, (RX - 1) as u32);
         nic.write(RCTL, 1 << 1 | 1 << 15 | 1 << 26); // enable, accept broadcast, strip CRC
-        nic.write(tx + RING_LOW, nic.tx.addr() as u32);
-        nic.write(tx + RING_LOW + 4, (nic.tx.addr() >> 32) as u32);
+        nic.write(tx + RING_LOW, nic.tx.phys() as u32);
+        nic.write(tx + RING_LOW + 4, (nic.tx.phys() >> 32) as u32);
         nic.write(tx + RING_LEN, (TX * 16) as u32);
         nic.write(tx + RING_HEAD, 0);
         nic.write(tx + RING_TAIL, 0);
@@ -192,13 +192,13 @@ impl E1000 {
             return false;
         }
         let slot = self.tx_at;
-        let buffer = (self.tx_buffers.addr() as usize + slot * BUFFER) as *mut u8;
+        let buffer = (self.tx_buffers.ptr() as usize + slot * BUFFER) as *mut u8;
         let length = frame.len().max(60);
         unsafe {
             core::ptr::write_bytes(buffer, 0, length);
             core::ptr::copy_nonoverlapping(frame.as_ptr(), buffer, frame.len());
-            let descriptor = (self.tx.addr() as usize + slot * 16) as *mut u8;
-            (descriptor as *mut u64).write_volatile(buffer as u64);
+            let descriptor = (self.tx.ptr() as usize + slot * 16) as *mut u8;
+            (descriptor as *mut u64).write_volatile(crate::phys::of(buffer));
             if self.igc() {
                 // an advanced data descriptor: length, type 3, end of packet, add CRC, report status, extended
                 // descriptor; the payload length again in the upper bits of the status word
@@ -224,7 +224,7 @@ impl E1000 {
 
     /// The next received frame, if any.
     pub(super) fn receive(&mut self) -> Option<Vec<u8>> {
-        let descriptor = (self.rx.addr() as usize + self.rx_at * 16) as *mut u8;
+        let descriptor = (self.rx.ptr() as usize + self.rx_at * 16) as *mut u8;
         // legacy write-back: length at 8, status at 12; the 82576 runs advanced descriptors: status at 8, length at
         // 12, written over the buffer address, which is written again before the descriptor goes back
         let (status, length_at) = if self.igb() { (8, 12) } else { (12, 8) };
@@ -233,10 +233,10 @@ impl E1000 {
                 return None;
             }
             let length = (descriptor.add(length_at) as *const u16).read_volatile() as usize;
-            let buffer = (self.rx_buffers.addr() as usize + self.rx_at * BUFFER) as *const u8;
+            let buffer = (self.rx_buffers.ptr() as usize + self.rx_at * BUFFER) as *const u8;
             let frame = core::slice::from_raw_parts(buffer, length.min(BUFFER)).to_vec();
             if self.igb() {
-                (descriptor as *mut u64).write_volatile(buffer as u64);
+                (descriptor as *mut u64).write_volatile(crate::phys::of(buffer));
                 (descriptor.add(8) as *mut u64).write_volatile(0);
             } else {
                 descriptor.add(12).write_volatile(0);

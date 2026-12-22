@@ -9,7 +9,7 @@ mod queue;
 use crate::block::{self, BlockDevice, Result};
 use crate::dma::Dma;
 use crate::sync::Mutex;
-use crate::{cpu, irq, pci, println};
+use crate::{cpu, irq, pci, phys, println};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use queue::{BATCH, Command, DEPTH, Doorbells, Queue};
@@ -56,7 +56,7 @@ impl Controller {
     }
 
     fn identify(&mut self, cns: u32, nsid: u32) -> Result<()> {
-        let prp1 = self.bounce.addr();
+        let prp1 = self.bounce.phys();
         self.admin(Command { opcode: 6, nsid, prp1, cdw10: cns, ..Default::default() })
     }
 }
@@ -112,7 +112,7 @@ impl Namespace {
     /// One bounce buffer full at a time, for memory a device cannot reach by its address.
     fn bounced(&self, c: &mut Controller, opcode: u8, lba: u64, len: usize) -> Result<()> {
         let list = &mut c.prp_lists.bytes()[..4096];
-        let command = self.command(opcode, lba, len, queue::prps(c.bounce.addr(), len, list));
+        let command = self.command(opcode, lba, len, queue::prps(c.bounce.phys(), len, list));
         queue::run(&mut c.io, c.bells, &mut c.dead, &[command])
     }
 
@@ -144,7 +144,7 @@ impl BlockDevice for Namespace {
         let mut guard = self.controller.lock();
         let c = &mut *guard;
         if reachable(buf) {
-            return self.direct(c, 2, lba, buf.as_mut_ptr() as u64, buf.len());
+            return self.direct(c, 2, lba, phys::of(buf.as_ptr()), buf.len());
         }
         self.read_bounced(c, lba, buf)
     }
@@ -164,7 +164,7 @@ impl BlockDevice for Namespace {
                 r.result = self.read_bounced(c, r.lba, r.buf);
                 continue;
             }
-            let (start, len) = (r.buf.as_mut_ptr() as u64, r.buf.len());
+            let (start, len) = (phys::of(r.buf.as_ptr()), r.buf.len());
             for done in (0..len).step_by(max) {
                 pieces.push((i, r.lba + (done / self.sector) as u64, start + done as u64, max.min(len - done)));
             }
@@ -190,7 +190,7 @@ impl BlockDevice for Namespace {
         let mut guard = self.controller.lock();
         let c = &mut *guard;
         if reachable(buf) {
-            return self.direct(c, 1, lba, buf.as_ptr() as u64, buf.len());
+            return self.direct(c, 1, lba, phys::of(buf.as_ptr()), buf.len());
         }
         let step = c.max_bytes.min(BOUNCE);
         for chunk in buf.chunks(step) {
@@ -297,7 +297,7 @@ pub fn init() {
             continue;
         }
         f.write(4, f.read(4) & 0xFFFF | 6);
-        if start(f, base as usize).is_none() {
+        if start(f, phys::phys_to_virt(base) as usize).is_none() {
             println!("nvme: controller could not be started");
         }
     }

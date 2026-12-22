@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changed (#15, part): a map of all physical memory in the upper half (supervisor only, not executable) and one
+  boundary between physical addresses and kernel pointers, used for page tables, device registers, DMA and program
+  memory. The kernel image, heap and stacks still run in the identity map.
+
 - Fixed (review): a Windows program inside a user profile can no longer write the registry hives or the Startup folder;
   a forged list of DLL calls no longer halts the machine; maximised DOS graphics windows keep updating; a later `mmap`
   can no longer take a decommitted page of another reservation; API results never map freed memory; the kernel write

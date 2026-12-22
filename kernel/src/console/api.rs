@@ -57,6 +57,12 @@ pub fn use_framebuffer(fb: *mut u32, width: usize, height: usize, stride: usize,
     CONSOLE.lock().switch(fb, width, height, stride, bgr);
 }
 
+/// The firmware's framebuffer is reached at `fb` from now on (the kernel's tables replaced the firmware's).
+pub fn firmware_moved(fb: *mut u32) {
+    let mut c = CONSOLE.lock();
+    (c.fb, c.firmware.0) = (fb, fb);
+}
+
 /// Back to the firmware's framebuffer (after a display device failed).
 pub fn use_firmware_framebuffer() {
     let mut c = CONSOLE.lock();

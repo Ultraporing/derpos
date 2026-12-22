@@ -210,7 +210,7 @@ impl Keyboard {
                 }
             }
         }
-        if c.submit(self.device, self.endpoint, self.report.addr(), self.length).is_err() {
+        if c.submit(self.device, self.endpoint, self.report.phys(), self.length).is_err() {
             self.errors = 3;
             self.held = None;
         }
@@ -232,7 +232,7 @@ pub fn start(c: &mut Controller, controller: usize, device: usize) -> Option<Key
     let _ = c.control(device, 0x21, 0x0A, 0, interface.number as u16, &mut []); // report on change
     let report = Dma::new(4096)?;
     let length = ((packet & 0x7FF) as u32).clamp(8, 64);
-    c.submit(device, endpoint, report.addr(), length).ok()?;
+    c.submit(device, endpoint, report.phys(), length).ok()?;
     c.devices[device].drivers.push("keyboard");
     let keyboard = Keyboard {
         controller,

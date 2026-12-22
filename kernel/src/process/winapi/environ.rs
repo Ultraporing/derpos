@@ -98,8 +98,8 @@ impl Process {
             let first = address.checked_add(i * size).ok_or(INVALID_PARAMETER)?;
             let mut unit = 0u16;
             for byte in 0..size {
-                let physical = self.translate(first + byte, false).ok_or(INVALID_PARAMETER)?;
-                unit |= u16::from(unsafe { (physical as *const u8).read() }) << (8 * byte);
+                let byte_at = self.translate(first + byte, false).ok_or(INVALID_PARAMETER)?;
+                unit |= u16::from(unsafe { (byte_at as *const u8).read() }) << (8 * byte);
             }
             if unit != 0 {
                 if entry.len() >= MAX_VARIABLE_UNITS {

@@ -103,8 +103,8 @@ impl Process {
                     8 => {
                         let target = IMAGE.checked_add(self.read_word(at)?).ok_or(BAD)?;
                         let value = IMAGE.wrapping_add(self.read_word(at + 16)?);
-                        let physical = self.translate(target, false).filter(|_| target % 8 == 0).ok_or(BAD)?;
-                        unsafe { *(physical as *mut u64) = value }
+                        let byte_at = self.translate(target, false).filter(|_| target % 8 == 0).ok_or(BAD)?;
+                        unsafe { *(byte_at as *mut u64) = value }
                     }
                     _ => return Err("unsupported relocation"),
                 }

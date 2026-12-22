@@ -28,10 +28,10 @@ impl Queue {
         Some(Queue { submit: Dma::new(4096)?, complete: Dma::new(4096)?, tail: 0, head: 0, phase: 1, id })
     }
     pub fn submit_addr(&self) -> u64 {
-        self.submit.addr()
+        self.submit.phys()
     }
     pub fn complete_addr(&self) -> u64 {
-        self.complete.addr()
+        self.complete.phys()
     }
 }
 
@@ -106,7 +106,7 @@ pub fn run_each(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Co
 
     let mut failed = 0u32;
     while outstanding != 0 {
-        let entry = q.complete.addr() as usize + q.head * 16;
+        let entry = q.complete.ptr() as usize + q.head * 16;
         let phase = q.phase;
         let arrived = irq::wait_for(bells.base, TIMEOUT_MS, bells.msi, || {
             (unsafe { ((entry + 14) as *const u16).read_volatile() } & 1) == phase
@@ -116,7 +116,7 @@ pub fn run_each(q: &mut Queue, bells: Doorbells, dead: &mut bool, commands: &[Co
         }
         // every completion that is there already, then one head doorbell for all of them
         loop {
-            let entry = q.complete.addr() as usize + q.head * 16;
+            let entry = q.complete.ptr() as usize + q.head * 16;
             let dword3 = unsafe { ((entry + 12) as *const u32).read_volatile() };
             if (dword3 >> 16) as u16 & 1 != q.phase {
                 break;
@@ -160,7 +160,7 @@ fn give_up<T>(bells: Doorbells, dead: &mut bool, message: &str) -> Result<T> {
     Err("I/O error")
 }
 
-/// PRP entries for `len` bytes at the (identity mapped, dword aligned) address `start`; a third page or more goes
+/// PRP entries for `len` bytes at the (physical, dword aligned) address `start`; a third page or more goes
 /// into `list` (one page, so at most 512 pages per command).
 pub fn prps(start: u64, len: usize, list: &mut [u8]) -> (u64, u64) {
     let first_page = start & !0xFFF;
@@ -174,7 +174,7 @@ pub fn prps(start: u64, len: usize, list: &mut [u8]) -> (u64, u64) {
                 let page = first_page + i as u64 * 4096;
                 list[(i - 1) * 8..i * 8].copy_from_slice(&page.to_le_bytes());
             }
-            (start, list.as_ptr() as u64)
+            (start, crate::phys::of(list.as_ptr()))
         }
     }
 }

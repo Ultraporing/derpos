@@ -22,8 +22,8 @@ impl Process {
     pub(super) fn cstr(&mut self, address: u64, limit: u64) -> Option<String> {
         let mut bytes = Vec::new();
         for i in 0..limit {
-            let physical = self.translate(address.checked_add(i)?, false)?;
-            match unsafe { (physical as *const u8).read() } {
+            let byte_at = self.translate(address.checked_add(i)?, false)?;
+            match unsafe { (byte_at as *const u8).read() } {
                 0 => return Some(String::from_utf8_lossy(&bytes).into_owned()),
                 b => bytes.push(b),
             }
@@ -35,8 +35,8 @@ impl Process {
     pub(super) fn cbytes(&mut self, address: u64, limit: u64) -> Option<Vec<u8>> {
         let mut bytes = Vec::new();
         for i in 0..limit {
-            let physical = self.translate(address.checked_add(i)?, false)?;
-            match unsafe { (physical as *const u8).read() } {
+            let byte_at = self.translate(address.checked_add(i)?, false)?;
+            match unsafe { (byte_at as *const u8).read() } {
                 0 => return Some(bytes),
                 b => bytes.push(b),
             }

@@ -7,7 +7,7 @@ mod port;
 use crate::block::{self, BlockDevice, Request, Result};
 use crate::dma::Dma;
 use crate::sync::Mutex;
-use crate::{cpu, pci, println};
+use crate::{cpu, pci, phys, println};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -113,12 +113,12 @@ impl Drive {
         let address = buf.as_mut_ptr() as u64;
         if port.reachable(address, buf.len()) {
             let mut list = Vec::new();
-            pieces(&mut list, 0, lba, address, buf.len());
+            pieces(&mut list, 0, lba, phys::virt_to_phys(address), buf.len());
             let mut result = Ok(());
             Self::run(port, READ_DMA_EXT, &list, false, |_, e| result = Err(e));
             return result;
         }
-        let bounce = port.bounce.addr();
+        let bounce = port.bounce.phys();
         for chunk in buf.chunks_mut(BOUNCE) {
             let (sectors, bytes) = ((chunk.len() / 512) as u32, chunk.len());
             port.one(Command { command: READ_DMA_EXT, lba, sectors, buffer: bounce, bytes }, false)?;
@@ -152,7 +152,7 @@ impl BlockDevice for Drive {
             }
             let address = r.buf.as_mut_ptr() as u64;
             if port.reachable(address, r.buf.len()) {
-                pieces(&mut list, i, r.lba, address, r.buf.len());
+                pieces(&mut list, i, r.lba, phys::virt_to_phys(address), r.buf.len());
             } else {
                 r.result = self.read_into(&mut port, r.lba, r.buf);
             }
@@ -165,12 +165,12 @@ impl BlockDevice for Drive {
         let address = buf.as_ptr() as u64;
         if port.reachable(address, buf.len()) {
             let mut list = Vec::new();
-            pieces(&mut list, 0, lba, address, buf.len());
+            pieces(&mut list, 0, lba, phys::virt_to_phys(address), buf.len());
             let mut result = Ok(());
             Self::run(&mut port, WRITE_DMA_EXT, &list, true, |_, e| result = Err(e));
             return result;
         }
-        let bounce = port.bounce.addr();
+        let bounce = port.bounce.phys();
         for chunk in buf.chunks(BOUNCE) {
             port.bounce.bytes()[..chunk.len()].copy_from_slice(chunk);
             let (sectors, bytes) = ((chunk.len() / 512) as u32, chunk.len());
@@ -198,13 +198,13 @@ fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'stati
         return;
     }
     let (Some(page), Some(bounce)) = (Dma::new(4096), Dma::new(BOUNCE)) else { return };
-    if !wide && (page.addr() + 4096 > u32::MAX as u64 || bounce.addr() + BOUNCE as u64 > u32::MAX as u64) {
+    if !wide && (page.phys() + 4096 > u32::MAX as u64 || bounce.phys() + BOUNCE as u64 > u32::MAX as u64) {
         return;
     }
-    regs.write(CLB, page.addr() as u32);
-    regs.write(CLB + 4, (page.addr() >> 32) as u32);
-    regs.write(FB, (page.addr() + 1024) as u32);
-    regs.write(FB + 4, ((page.addr() + 1024) >> 32) as u32);
+    regs.write(CLB, page.phys() as u32);
+    regs.write(CLB + 4, (page.phys() >> 32) as u32);
+    regs.write(FB, (page.phys() + 1024) as u32);
+    regs.write(FB + 4, ((page.phys() + 1024) >> 32) as u32);
     regs.write(SERR, u32::MAX);
     regs.write(CMD, regs.read(CMD) | 0x10);
     regs.write(CMD, regs.read(CMD) | 1);
@@ -215,7 +215,7 @@ fn port_init(regs: Regs, cap: u32, function: pci::Function, hba: Option<(&'stati
         core::hint::spin_loop();
     }
     let mut port = Port { regs, page, bounce, dead: false, irq: hba, function, wide, slots: 1, ncq: false };
-    let identify = Command { command: IDENTIFY, buffer: port.bounce.addr(), bytes: 512, ..Default::default() };
+    let identify = Command { command: IDENTIFY, buffer: port.bounce.phys(), bytes: 512, ..Default::default() };
     let usable = regs.read(SIG) == 0x101 && port.one(identify, false).is_ok();
     let mut sectors = 0;
     if usable {
@@ -259,7 +259,7 @@ pub fn init() {
             continue;
         }
         f.write(4, f.read(4) & 0xFFFF | 6); // memory space, bus master
-        let hba = Regs(bar as usize);
+        let hba = Regs(phys::phys_to_virt(bar as u64) as usize);
         hba.write(4, hba.read(4) | 0x8000_0000); // AHCI enable
         if hba.read(0x24) & 1 != 0 {
             hba.write(0x28, hba.read(0x28) | 2); // take over from firmware
@@ -274,7 +274,12 @@ pub fn init() {
         let message = f.message_interrupt("ahci", interrupt, shared as *const Hba as u64).is_some();
         for i in 0..32 {
             if implemented & (1 << i) != 0 {
-                port_init(Regs(bar as usize + 0x100 + i * 0x80), cap, f, message.then_some((shared, i)));
+                port_init(
+                    Regs(phys::phys_to_virt(bar as u64) as usize + 0x100 + i * 0x80),
+                    cap,
+                    f,
+                    message.then_some((shared, i)),
+                );
             }
         }
         if message {
