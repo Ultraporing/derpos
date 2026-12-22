@@ -78,9 +78,13 @@ impl<H: Host> Dos<H> {
         let target = match kind {
             RealCall::Interrupt(vector) => {
                 let (ip, cs) = self.vector(vector as usize);
-                // EXEC needs a real mode CPU to load the child into
-                let exec = vector == 0x21 && regs.dword(28) >> 8 & 0xFF == 0x4B;
-                if cs == BIOS && ip == vector as u16 * 4 && !exec {
+                // EXEC needs a real mode CPU to load the child into, the end of a program one to go on with its parent
+                let switches = match vector {
+                    0x20 | 0x27 => true,
+                    0x21 => matches!(regs.word(28) >> 8, 0x00 | 0x4B | 0x4C),
+                    _ => false,
+                };
+                if cs == BIOS && ip == vector as u16 * 4 && !switches {
                     return self.serve_real(vector, regs, sel, offset);
                 }
                 (cs, ip)

@@ -299,9 +299,9 @@ impl<H: Host> Dos<H> {
         let vector = (ip as usize).wrapping_sub(STUBS) / 4;
         match vector {
             0x31 => self.int31(),
-            0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x16 | 0x1A | 0x20 | 0x21 | 0x29 | 0x2F | 0x33 => {
-                self.service(vector as u8)
-            }
+            0x10..=0x17 | 0x1A | 0x20 | 0x21 | 0x29 | 0x2F | 0x33 => self.service(vector as u8),
+            // not exceptions but BIOS vectors that programs hook and chain to (INT 1Bh, 1Ch), or call
+            0x18..=0x1F => self.reflect_software(vector),
             256 => self.exception_return(),
             257 => self.callback_return(),
             258 => self.interrupt_return(),
@@ -336,6 +336,7 @@ impl<H: Host> Dos<H> {
                 );
                 self.fail_exit(&text);
             }
+            v if v < 256 => self.reflect_software(v),
             _ => {}
         }
     }

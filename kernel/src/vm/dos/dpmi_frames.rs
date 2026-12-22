@@ -22,6 +22,8 @@ const REAL_STACKS: u16 = 0xC000;
 const REAL_STACK: u16 = 0x400;
 /// The size of a handler's stack in protected mode, for each level.
 pub(super) const HANDLER_STACK: usize = 0x2000;
+/// Carry, parity, adjust, zero, sign, overflow: what a software interrupt may answer with.
+const ARITHMETIC: u16 = 0x8D5;
 /// Interrupt and trap flag.
 const IF_TF: u32 = 0x300;
 
@@ -40,12 +42,12 @@ pub(super) struct State {
 pub(super) enum Frame {
     /// The program called real mode code; the results go into its call structure (selector, offset).
     Call { program: State, structure: (u16, u32) },
-    /// A hardware interrupt of protected mode is served by the program's real mode handler.
-    Reflected { program: State },
+    /// An interrupt of protected mode is served by a real mode handler; a software interrupt returns its registers.
+    Reflected { program: State, software: bool },
     /// A real mode callback runs: how it goes on is in the call structure the handler gives back.
     Callback,
-    /// A hardware interrupt of real mode code is served by the protected mode handler.
-    Interrupt { interrupted: State },
+    /// A hardware interrupt of real mode code is served by the protected mode handler; `eoi`: the host ends it.
+    Interrupt { interrupted: State, eoi: bool },
 }
 
 /// The real mode call structure of DPMI (50 bytes), as a copy.
@@ -252,7 +254,16 @@ impl<H: Host> Dos<H> {
                 }
                 self.carry(false);
             }
-            Some(Frame::Reflected { program }) => self.set_state(&program),
+            Some(Frame::Reflected { program, software }) => {
+                let result = self.state();
+                self.set_state(&program);
+                if software {
+                    self.set_general(result.general);
+                    for bit in (0..12).map(|n| 1u16 << n).filter(|b| b & ARITHMETIC != 0) {
+                        self.flag(bit, result.flags as u16 & bit != 0);
+                    }
+                }
+            }
             _ => self.fail_exit("DPMI: a return from real mode without a call"),
         }
     }
@@ -361,24 +372,29 @@ impl<H: Host> Dos<H> {
     }
 
     /// Calls the program's handler for a hardware interrupt that came while real mode code runs.
-    pub(super) fn interrupt_enter(&mut self, target: (u16, u32)) -> bool {
+    pub(super) fn interrupt_enter(&mut self, target: (u16, u32), eoi: bool) -> bool {
         let interrupted = self.state();
-        self.enter_handler(Frame::Interrupt { interrupted }, target, INTERRUPT_RET)
+        self.enter_handler(Frame::Interrupt { interrupted, eoi }, target, INTERRUPT_RET)
     }
 
     pub(super) fn interrupt_return(&mut self) {
         match self.dpmi.frames.pop() {
-            Some(Frame::Interrupt { interrupted }) => self.set_state(&interrupted),
+            Some(Frame::Interrupt { interrupted, eoi }) => {
+                self.set_state(&interrupted);
+                if eoi {
+                    self.pic_eoi();
+                }
+            }
             _ => self.fail_exit("DPMI: a return from an interrupt that was none"),
         }
     }
 
     /// Runs the real mode handler of `vector` for an interrupt that came in protected mode.
-    pub(super) fn reflect(&mut self, vector: usize) -> bool {
+    pub(super) fn reflect(&mut self, vector: usize, software: bool) -> bool {
         let (ip, cs) = self.vector(vector);
         let program = self.state();
         let stack = Self::real_return_frame(Some(2));
-        self.enter_real(Frame::Reflected { program }, (cs, ip), None, self.real_stack(), &stack, 0)
+        self.enter_real(Frame::Reflected { program, software }, (cs, ip), None, self.real_stack(), &stack, 0)
     }
 
     /// The flags real mode code of a call starts with: those of the structure, interrupts and tracing off for handlers.

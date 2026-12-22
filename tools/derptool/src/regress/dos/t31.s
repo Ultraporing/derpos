@@ -89,6 +89,12 @@ start:
   movl $0xFFF0, %edi
   int $0x31
   jnc fail
+  # 10: a software interrupt with a real mode handler, called from protected mode
+  incb step
+  int $0x60
+  jnc fail
+  cmpw $0x3333, %ax
+  jne fail
   EXIT 31
 fail:
   movb step, %al

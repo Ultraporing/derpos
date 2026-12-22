@@ -65,7 +65,9 @@ impl<H: Host> Dos<H> {
     pub(super) fn raise(&mut self, irq: u8) -> bool {
         if !self.machine.protected() {
             if let Some(handler) = self.pm_irq_handler(irq) {
-                return self.machine.ready() && self.interrupt_enter(handler);
+                // the BIOS, which calls INT 1Ch for a tick, would end the interrupt
+                let eoi = self.pm_handler(8 + irq as usize).is_none();
+                return self.machine.ready() && self.interrupt_enter(handler, eoi);
             }
         }
         self.machine.inject(self.timer.base + irq)
@@ -78,7 +80,7 @@ impl<H: Host> Dos<H> {
         let default = if irq == 0 { DEFAULT_8 } else { DEFAULT_IRET };
         if self.vector(vector) != (default, BIOS) {
             // the program's real mode handler; it ends the interrupt itself
-            if !self.reflect(vector) {
+            if !self.reflect(vector, false) {
                 self.pic_eoi();
             }
             return;
@@ -90,7 +92,15 @@ impl<H: Host> Dos<H> {
         if let Some((sel, offset)) = self.pm_handler(USER_TICK) {
             self.chain(sel, offset);
         } else if self.vector(USER_TICK) != (DEFAULT_IRET, BIOS) {
-            self.reflect(vector);
+            self.reflect(vector, false);
+        }
+    }
+
+    /// The program calls a software interrupt the host does not serve, or passes one on: a real mode handler gets it
+    /// with the program's registers and gives its own back; without one nothing happens.
+    pub(super) fn reflect_software(&mut self, vector: usize) {
+        if self.vector(vector) != (DEFAULT_IRET, BIOS) {
+            self.reflect(vector, true);
         }
     }
 

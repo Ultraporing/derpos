@@ -45,16 +45,32 @@ start:
   movw $0x0201, %ax
   movb $0x1C, %bl
   int $0x31
-  # 7: a protected mode INT 1Ch handler gets them in both modes
+  # 7: a protected mode INT 1Ch handler gets them in both modes; it passes them on and leaves their end to the BIOS
   incb step
+  movw $0x0204, %ax
   movb $0x1C, %bl
-  call hook
+  int $0x31
+.if BITS32
+  movl %edx, before
+  movw %cx, before + 4
+.else
+  movw %dx, before
+  movw %cx, before + 2
+.endif
+  movw $0x0205, %ax
+  movw %cs, %cx
+  movl $usertick, %edx
+  int $0x31
   jc fail
   call wait
   jb fail
   incb step
   call realwait
   jne fail
+  inb $0x20, %al
+  testb $1, %al
+  jnz fail
+  int $0x1C
   # 9: the virtual interrupt flag
   incb step
   movw $0x0900, %ax
@@ -118,6 +134,16 @@ tick:
   popw %ax
   popw %ds
   IRETP
+usertick:
+  pushw %ds
+  movw %cs:datasel, %ds
+  incw ticks
+  popw %ds
+.if BITS32
+  ljmpl *%cs:before
+.else
+  ljmpw *%cs:before
+.endif
 realtick:
   incw %cs:ticks
   iretw
@@ -143,4 +169,5 @@ spin:
 step: .byte 4
 ticks: .word 0
 old: .long 0, 0
+before: .long 0, 0
 regs: .fill 50, 1, 0
