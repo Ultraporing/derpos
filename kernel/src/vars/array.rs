@@ -18,6 +18,11 @@ fn element(name: &str, index: usize) -> String {
     variable_get(&format!("{name}[{index}]")).unwrap_or_default()
 }
 
+/// Every element, in order (an unset one is empty).
+pub(super) fn all(name: &str) -> Vec<String> {
+    (0..length(name)).map(|i| element(name, i)).collect()
+}
+
 /// Forgets the array of that name.
 pub fn unset(name: &str) {
     for i in 0..length(name) {
@@ -96,7 +101,7 @@ pub fn lookup(inner: &str, expand: &mut dyn FnMut(&str) -> Result<String, String
     };
     let index = expand(index)?;
     if matches!(index.trim(), "@" | "*") {
-        let all: Vec<String> = (0..length(name)).map(|i| element(name, i)).collect();
+        let all = all(name);
         return Ok(Some(if count { format!("{}", all.len()) } else { all.join(" ") }));
     }
     let value = element(name, index_of(&index)?);

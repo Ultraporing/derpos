@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Evaluates the words of `test`; `Err` is a message about misuse.
-fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
+pub(super) fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
     match words {
         [] => Ok(false),
         ["!", rest @ ..] => evaluate(rest, files).map(|v| !v),
@@ -35,56 +35,6 @@ fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
     }
 }
 
-/// `[[ ... ]]`: like `test`, and `A == pattern` / `A != pattern` match with `*`, `?` and `[...]`. `patterns` holds the
-/// same words as `pattern_words` gives them.
-fn evaluate_double(words: &[&str], patterns: &[String], files: &mut Files) -> Result<bool, &'static str> {
-    let fits = |text: &str| super::pattern::matches(patterns.last().map_or("", String::as_str), text);
-    match words {
-        ["!", rest @ ..] => evaluate_double(rest, patterns, files).map(|v| !v),
-        [text, "==" | "=", _] => Ok(fits(text)),
-        [text, "!=", _] => Ok(!fits(text)),
-        // an unquoted empty variable is gone from the expanded line: `[[ $V == x ]]` is `[[ == x ]]` (compares "" with
-        // x), `[[ x == $V ]]` is `[[ x == ]]` (compares x with "")
-        ["==" | "=", _] => Ok(fits("")),
-        ["!=", _] => Ok(!fits("")),
-        [text, "==" | "="] => Ok(text.is_empty()),
-        [text, "!="] => Ok(!text.is_empty()),
-        _ => evaluate(words, files),
-    }
-}
-
-/// The words of `pipe::words(args)` as patterns: a wildcard in quotes stands for itself (`"a*"` does not match "abc",
-/// `"a*"b*` matches "a*bc"), so it becomes a class of one character.
-fn pattern_words(args: &str) -> Vec<String> {
-    let (mut out, mut word, mut quote, mut any) = (Vec::new(), String::new(), None, false);
-    for c in args.chars() {
-        match c {
-            '"' | '\'' if quote.is_none() || quote == Some(c) => {
-                quote = if quote.is_some() { None } else { Some(c) };
-                any = true;
-            }
-            c if c.is_whitespace() && quote.is_none() => {
-                if any {
-                    out.push(core::mem::take(&mut word));
-                    any = false;
-                }
-            }
-            '*' | '?' | '[' if quote.is_some() => {
-                word.extend(['[', c, ']']);
-                any = true;
-            }
-            c => {
-                word.push(c);
-                any = true;
-            }
-        }
-    }
-    if any {
-        out.push(word);
-    }
-    out
-}
-
 /// `sleep 2`, `sleep 1.5`, `sleep 250ms`: waits, up to an hour; stops early when the script is interrupted.
 fn sleep(args: &str) {
     let text = args.trim();
@@ -102,9 +52,35 @@ fn sleep(args: &str) {
         return;
     };
     let end = cpu::Deadline::after_ms(milliseconds);
-    while !end.expired() && !interrupt::interrupted() {
-        task::sleep(1);
+    super::interruptible(|| {
+        while !end.expired() && !interrupt::interrupted() {
+            task::sleep(1);
+        }
+    });
+}
+
+/// `wait`: until every program in the background of this console has ended. `wait %2`: until program 2 has, and its
+/// exit code is the status. Ctrl+C stops waiting (status 130); the programs go on.
+fn wait(which: &str, files: &mut Files) {
+    let id = which.strip_prefix('%').map(|n| n.parse::<u32>().ok());
+    let known = |id: u32| crate::process::job_info().into_iter().find(|job| job.0 == id);
+    if id.is_some_and(|id| id.and_then(known).is_none()) {
+        println!("wait: no such program (numbers: ps)");
+        return fail();
     }
+    let id = id.flatten();
+    super::interruptible(|| {
+        while crate::process::job_info().iter().any(|job| job.2.is_none() && id.is_none_or(|id| id == job.0)) {
+            if interrupt::interrupted() {
+                return set_status(130);
+            }
+            crate::shell::serve_background(files); // they may need a file to go on
+            task::sleep(1);
+        }
+        if let Some((_, _, Some(code))) = id.and_then(known) {
+            set_status(code);
+        }
+    });
 }
 
 /// Runs the command if it is one of these; false if it is not.
@@ -127,25 +103,15 @@ pub fn run(command: &str, args: &str, files: &mut Files) -> bool {
                 }
             }
         }
-        "[[" => {
-            let owned = crate::pipe::words(args);
-            let mut words: Vec<&str> = owned.iter().map(String::as_str).collect();
-            if words.pop() != Some("]]") {
-                println!("[[: needs a ]] at the end");
+        "[[" => match super::condition::run(args, files) {
+            Ok(true) => {}
+            Ok(false) => set_status(1),
+            Err(message) => {
+                println!("[[: {message}");
                 set_status(2);
-                return true;
             }
-            let mut patterns = pattern_words(args);
-            patterns.truncate(words.len()); // without the ]]
-            match evaluate_double(&words, &patterns, files) {
-                Ok(true) => {}
-                Ok(false) => set_status(1),
-                Err(message) => {
-                    println!("[[: {message}");
-                    set_status(2);
-                }
-            }
-        }
+        },
+        "wait" if args.trim().is_empty() || args.trim().starts_with('%') => wait(args.trim(), files),
         "sleep" | "wait" => sleep(args),
         _ => return false,
     }

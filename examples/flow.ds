@@ -1,4 +1,4 @@
-# flow.ds: elif, case, ${} forms, local, assignments in $(( )) and $(command). Run: ds flow.ds
+# flow.ds: elif, case, lists, ${} forms, local, assignments in $(( )) and $(command). Run: ds flow.ds
 @trace off
 function kind
   if test $1 -lt 0
@@ -50,3 +50,14 @@ while test $(( I++ )) -lt 3
   echo tick $I
 end
 echo $(( X += 5 )) $(( X *= 2 )) $(( --X ))
+
+function each
+  for item in $@
+    echo "<$item>"
+  end
+end
+set LIST=(one "two words" three)
+each ${LIST[@]} last
+if [[ $NAME == *.ds && ( ${#LIST[@]} -eq 3 || $X -lt 0 ) ]]
+  echo list and pattern fit
+end

@@ -2,7 +2,10 @@
 
 mod array;
 mod assign;
+mod list;
 mod param;
+
+pub use list::{restore_parameters, shift, swap_parameters};
 
 use crate::console::SLOTS;
 use crate::{println, script};
@@ -124,12 +127,44 @@ pub type Substitute<'a> = &'a mut dyn FnMut(&str) -> Result<String, String>;
 
 /// `expand`, with an error for a bad `$(( ... ))` (the line must then not run).
 pub fn expand_checked(line: &str) -> Result<String, String> {
-    expand_at(line, 0, &mut None)
+    expand_at(line, 0, list::takes_words(line), &mut None)
 }
 
 /// `expand_checked` that also runs `$(command)` through `substitute` (outside 'single quotes').
 pub fn expand_with(line: &str, substitute: Substitute) -> Result<String, String> {
-    expand_at(line, 0, &mut Some(substitute))
+    expand_at(line, 0, list::takes_words(line), &mut Some(substitute))
+}
+
+/// Like `expand_with` for a text that is no command line (a here-document, a number): lists are joined with spaces.
+pub fn expand_text(text: &str, substitute: Substitute) -> Result<String, String> {
+    expand_at(text, 0, false, &mut Some(substitute))
+}
+
+/// Is there a `$(command)` in the line (not only `$(( ))`)?
+pub fn has_command(line: &str) -> bool {
+    line.match_indices("$(").any(|(i, _)| !line[i + 2..].starts_with('('))
+}
+
+/// A line that is only `$(( ... ))`, a statement of its own: its value. `None` if the line is something else.
+pub fn arithmetic_line(line: &str) -> Option<Result<i64, String>> {
+    let inner = line.trim().strip_prefix("$((")?;
+    let chars: Vec<char> = inner.chars().collect();
+    let end = arithmetic_end(&chars, 0)?;
+    (end + 2 == chars.len()).then(|| arithmetic(&chars[..end], 0))
+}
+
+/// The value of what stands inside `$(( ))`; assignments in it are done.
+fn arithmetic(inner: &[char], depth: usize) -> Result<i64, String> {
+    let text: String = inner.iter().collect();
+    let mut eval = |expr: &str| {
+        // `$NAME` inside is replaced first, names without `$` are looked up by the evaluator
+        let expr = expand_at(expr, depth + 1, false, &mut None)?;
+        crate::arith::eval(&expr, &variable_get).map_err(|e| alloc::format!("arithmetic: {e}"))
+    };
+    match assign::run(&text, &mut eval)? {
+        Some(value) => Ok(value),
+        None => eval(&text),
+    }
 }
 
 /// The end of a `$(` or `${` whose text starts at `from`: the index of the matching closer.
@@ -148,16 +183,20 @@ fn closer(chars: &[char], from: usize, open: char, close: char) -> Option<usize>
     None
 }
 
-fn expand_at(line: &str, depth: usize, sub: &mut Option<Substitute>) -> Result<String, String> {
+/// `lists`: `$@` and `${NAME[@]}` keep their elements as separate words (else they are joined with spaces).
+fn expand_at(line: &str, depth: usize, lists: bool, sub: &mut Option<Substitute>) -> Result<String, String> {
     if depth > 8 {
         return Err(String::from("expansion nested too deeply"));
     }
     let mut out = String::new();
     let chars: Vec<char> = line.chars().collect();
-    let (mut i, mut single) = (0, false);
+    // inside 'single quotes' nothing is replaced; each kind of quote is a plain character inside the other
+    let (mut i, mut single, mut double) = (0, false, false);
     while i < chars.len() {
-        if chars[i] == '\'' {
-            single = !single; // inside 'single quotes' nothing is replaced
+        match chars[i] {
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            _ => {}
         }
         if chars[i] != '$' || single {
             out.push(chars[i]);
@@ -166,17 +205,7 @@ fn expand_at(line: &str, depth: usize, sub: &mut Option<Substitute>) -> Result<S
         }
         if chars.get(i + 1) == Some(&'(') && chars.get(i + 2) == Some(&'(') {
             let end = arithmetic_end(&chars, i + 3).ok_or_else(|| String::from("arithmetic: missing ))"))?;
-            let text: String = chars[i + 3..end].iter().collect();
-            let mut eval = |expr: &str| {
-                // `$NAME` inside is replaced first, names without `$` are looked up by the evaluator
-                let expr = expand_at(expr, depth + 1, &mut None)?;
-                crate::arith::eval(&expr, &variable_get).map_err(|e| alloc::format!("arithmetic: {e}"))
-            };
-            let value = match assign::run(&text, &mut eval)? {
-                Some(value) => value,
-                None => eval(&text)?,
-            };
-            out.push_str(&alloc::format!("{value}"));
+            out.push_str(&alloc::format!("{}", arithmetic(&chars[i + 3..end], depth)?));
             i = end + 2;
             continue;
         }
@@ -198,8 +227,11 @@ fn expand_at(line: &str, depth: usize, sub: &mut Option<Substitute>) -> Result<S
             let end = closer(&chars, start, '{', '}');
             let inner: String = end.map_or_else(String::new, |e| chars[start..e].iter().collect());
             match end {
+                Some(end) if lists && let Some(elements) = list::elements(&inner) => {
+                    i = put_list(&mut out, &elements, &chars, end + 1, &mut double);
+                }
                 Some(end) if !inner.is_empty() => {
-                    let mut word = |text: &str| expand_at(text, depth + 1, &mut None);
+                    let mut word = |text: &str| expand_at(text, depth + 1, false, &mut None);
                     out.push_str(&param::value(&inner, &mut word)?);
                     i = end + 1;
                 }
@@ -217,10 +249,26 @@ fn expand_at(line: &str, depth: usize, sub: &mut Option<Substitute>) -> Result<S
             i += 1;
             continue;
         }
+        if lists && name == "@" {
+            i = put_list(&mut out, &list::arguments(), &chars, end, &mut double);
+            continue;
+        }
         out.push_str(&param::checked_value(&name)?);
         i = end;
     }
     Ok(out)
+}
+
+/// Writes a list as separate words; `"$@"` without any elements is no word at all, not an empty one, so its quotes go
+/// away. Returns where the line goes on (`next` is the character after the variable).
+fn put_list(out: &mut String, elements: &[String], chars: &[char], next: usize, double: &mut bool) -> usize {
+    if elements.is_empty() && *double && out.ends_with('"') && chars.get(next) == Some(&'"') {
+        out.pop();
+        *double = false;
+        return next + 1;
+    }
+    list::write(out, elements, *double);
+    next
 }
 
 /// `set`, `set NAME=value`, `unset NAME`.
