@@ -76,6 +76,9 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("ZNEKS.EXE", crate::ne16::kernel_selector()),
         ("ZNEBAD.EXE", crate::ne16::chain_loop()),
         ("ZNEIMP.EXE", crate::ne16::unknown_import()),
+        ("ZNECRT.EXE", crate::ne16::startup()),
+        ("ZNEUAF.EXE", crate::ne16::use_after_free()),
+        ("ZNEWIN.EXE", crate::ne16::window()),
     ]
     .into_iter()
     .map(|(name, bytes)| {

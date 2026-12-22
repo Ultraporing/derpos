@@ -49,7 +49,7 @@ mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
 pub fn winapi_selftest() -> bool {
-    winapi::selftest()
+    winapi::selftest() && win16::selftest()
 }
 
 pub use i386::syscall32;
@@ -409,8 +409,8 @@ fn end(code: i32) {
 /// as a signal (false: the thread goes on there); else it ends the program, not the system (true: the thread has
 /// ended).
 pub fn fault(frame: &mut Frame, address: u64) -> bool {
-    if win16::dos_call(frame) {
-        return true;
+    if let Some(ended) = win16::dos_call(frame) {
+        return ended;
     }
     let mut code = 139;
     if let Some(p) = current() {

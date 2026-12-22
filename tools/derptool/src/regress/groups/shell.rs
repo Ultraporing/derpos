@@ -90,6 +90,8 @@ pub const STICK: Group = Group {
         "16 bit program: segments, relocations, KERNEL and USER by ordinal, preemption",
         "16 bit program cannot reach beyond its segments or load a kernel selector",
         "16 bit program: a looping relocation chain and an unknown import are refused",
+        "16 bit program: start-up code, command line, DOS files, global and local memory, imports by name",
+        "16 bit program: a freed selector kept in ES faults the program, not the kernel",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

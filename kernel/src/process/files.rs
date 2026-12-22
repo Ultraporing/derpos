@@ -3,10 +3,15 @@
 use super::*;
 
 impl Process {
+    /// Whether the program is held to its own folders where it writes (a Windows program of any kind).
+    fn confined(&self) -> bool {
+        self.windows || self.win16.is_some()
+    }
+
     /// Hands a request to the thread in `run` and waits for the answer.
     pub(super) fn ask(&mut self, request: Request) -> Response {
         // a Windows program is held to its folders (files/winscope.rs)
-        let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.windows);
+        let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.confined());
         let request = match &changed {
             Some(_) => Request::Guarded(self.own_program(), Box::new(request)),
             None => request,
@@ -94,7 +99,7 @@ impl Process {
             _ => return EINVAL,
         };
         // a write that would only fail when the file is stored is refused now
-        if writing && self.windows {
+        if writing && self.confined() {
             match self.ask(Request::MayWrite(path.clone())) {
                 Ok(_) => {}
                 Err(error) => return Self::errno(error),

@@ -7,7 +7,7 @@ use crate::paging;
 use alloc::alloc::{Layout, alloc_zeroed};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicBool, AtomicU8};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum State {
@@ -83,7 +83,7 @@ pub(super) struct User {
     pub tls: u64,            // a 32 bit program's segment (cpu/tls.rs), 0: none
     pub selectors: [u16; 2], // its FS and GS
     /// A 16 bit program: its descriptor table, and DS and ES.
-    pub ldt: Option<(Arc<[u64]>, [u16; 2])>,
+    pub ldt: Option<(Arc<[AtomicU64]>, [u16; 2])>,
     pub process: usize,
     pub done: Arc<AtomicBool>,
     pub tid: u32,

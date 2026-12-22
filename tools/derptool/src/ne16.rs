@@ -1,6 +1,10 @@
 //! The 16 bit Windows test programs of the regression test: NE files built by hand (code segment, automatic data
 //! segment, relocations, imports by ordinal), so that no 16 bit toolchain and no file of Microsoft's is needed.
 
+mod apps;
+
+pub use apps::{startup, use_after_free, window};
+
 /// Iterations of the loop that the timer has to interrupt many times.
 const SPINS: u32 = 20_000_000;
 
@@ -12,6 +16,10 @@ enum Target {
     Code(u16),
     /// A far pointer to an imported function: module (from 1) and ordinal.
     Import(u16, u16),
+    /// A far pointer to an imported function by name: module (from 1) and name.
+    Name(u16, &'static str),
+    /// A far pointer through the entry table (a movable segment): ordinal (from 1).
+    Entry(u16),
 }
 
 #[derive(Default)]
@@ -21,6 +29,8 @@ struct Program {
     fixes: Vec<(u16, Target)>,
     /// Places of `jne fail` whose distance is filled in at the end.
     fails: Vec<usize>,
+    /// Offsets in the code segment that the entry table names.
+    entries: Vec<u16>,
 }
 
 impl Program {
@@ -102,12 +112,25 @@ impl Program {
             let at = records[0].1;
             self.code[at as usize..at as usize + 2].copy_from_slice(&at.to_le_bytes());
         }
+        const NE: usize = 0x40;
+        const MODULES: [&str; 3] = ["KERNEL", "USER", "GDI"];
+        // the imported names: the modules', then the functions imported by name
+        let mut names = vec![0u8];
+        let mut name = |text: &str| {
+            let at = names.len() as u16;
+            names.push(text.len() as u8);
+            names.extend_from_slice(text.as_bytes());
+            at
+        };
+        let modules: Vec<u16> = MODULES.iter().map(|m| name(m)).collect();
         let mut table = (records.len() as u16).to_le_bytes().to_vec();
         for (target, at) in records {
             let (kind, flags, first, second) = match target {
                 Target::DataSelector => (2, 0, 2, 0),
                 Target::Code(offset) => (3, 0, 1, offset),
                 Target::Import(module, ordinal) => (3, 1, module, ordinal),
+                Target::Name(module, function) => (3, 2, module, name(function)),
+                Target::Entry(ordinal) => (3, 0, 0xFF, ordinal),
             };
             table.extend_from_slice(&[kind, flags]);
             for value in [at, first, second] {
@@ -115,7 +138,6 @@ impl Program {
             }
         }
 
-        const NE: usize = 0x40;
         let mut out = vec![0u8; NE + 0x40];
         out[..2].copy_from_slice(b"MZ");
         out[0x3C] = NE as u8;
@@ -125,25 +147,35 @@ impl Program {
         };
         let segment_table = out.len();
         out.resize(segment_table + 16, 0);
-        // module references into the imported names table
         let references = out.len();
-        out.extend_from_slice(&[1, 0, 8, 0]);
-        let names = out.len();
-        out.push(0);
-        for name in ["KERNEL", "USER"] {
-            out.push(name.len() as u8);
-            out.extend_from_slice(name.as_bytes());
+        for module in modules {
+            out.extend_from_slice(&module.to_le_bytes());
         }
-        // header: automatic data segment 2, heap, stack, CS:IP = 1:0, SS:SP = 2:0, 2 segments, 2 modules
+        let names_at = out.len();
+        out.extend_from_slice(&names);
+        // the entry table: one bundle of movable entries (exported, int 3Fh, segment 1, offset)
+        let entry_table = out.len();
+        if !self.entries.is_empty() {
+            out.extend_from_slice(&[self.entries.len() as u8, 0xFF]);
+            for offset in &self.entries {
+                out.extend_from_slice(&[1, 0xCD, 0x3F, 1]);
+                out.extend_from_slice(&offset.to_le_bytes());
+            }
+        }
+        out.push(0);
+        let entry_length = out.len() - entry_table;
+        // header: automatic data segment 2, heap, stack, CS:IP = 1:0, SS:SP = 2:0, 2 segments, 3 modules
         for (at, value) in [(0x0E, 2), (0x10, 0x400), (0x12, 0x1000), (0x14, 0), (0x16, 1), (0x18, 0), (0x1A, 2)] {
             set(&mut out, at, value);
         }
-        for (at, value) in [(0x1C, 2), (0x1E, 2), (0x32, 4)] {
+        for (at, value) in [(0x1C, 2), (0x1E, MODULES.len() as u16), (0x32, 4)] {
             set(&mut out, at, value);
         }
+        set(&mut out, 0x04, (entry_table - NE) as u16);
+        set(&mut out, 0x06, entry_length as u16);
         set(&mut out, 0x22, (segment_table - NE) as u16);
         set(&mut out, 0x28, (references - NE) as u16);
-        set(&mut out, 0x2A, (names - NE) as u16);
+        set(&mut out, 0x2A, (names_at - NE) as u16);
         out[NE + 0x36] = 2; // Windows
         let relocations: &[u8] = &table;
         for (i, (data, flags, extra)) in

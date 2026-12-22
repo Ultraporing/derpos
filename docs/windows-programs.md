@@ -157,19 +157,28 @@ A program that calls a missing function stops and names it: `the Windows functio
 
 ## 16-bit programs (Windows 3.x, NE)
 
-First step (#95). `run` starts an NE program; the CPU runs its code natively in compatibility mode, on the page tables
-of a 32-bit program, with one descriptor per segment in a local descriptor table (`kernel/src/process/win16`,
-`cpu/ldt.rs`). Data and stack segments are marked 32-bit, so returning from the kernel restores the whole stack pointer.
-The file is checked as hostile input: at most 32 segments of at most 64 KiB, 16 modules, 65536 patched places.
+![A 16-bit Windows program's window](screenshots/win-16bit.png)
 
-- Loaded: code and data segments, the automatic data segment with heap and stack, internal and imported (by ordinal)
-  relocations: selectors, far pointers and offsets, chained or additive.
-- Functions: `KERNEL` `FatalExit` (1), `GetVersion` (3), `lstrcpy` (88), `lstrlen` (90), `OutputDebugString` (115);
-  `USER` `MessageBox` (1), which writes caption and text to the output. `INT 21h` with AH=4Ch ends the program.
-- Not there yet: windows and messages, `InitTask` and the start-up code of real compilers, movable segments and the
-  entry table, imports by name, floating point fixups, the PSP and command line, resources, local and global memory,
-  other `INT 21h` calls, NE libraries. A program that needs one of these is refused or stopped. Real Windows 3.x
-  programs therefore do not run yet.
+`run` starts an NE program; the CPU runs its code natively in compatibility mode, on the page tables of a 32-bit
+program, with one descriptor per segment in a local descriptor table (`kernel/src/process/win16`, `cpu/ldt.rs`). Data
+and stack segments are marked 32-bit, so returning from the kernel restores the whole stack pointer. The file is checked
+as hostile input: at most 128 segments of at most 64 KiB, 16 modules, 4096 entry points, 65536 patched places; the
+program may use 255 segments in all. A window procedure is not called by the kernel: the call that sends the message
+goes on at the procedure on the program's own stack, which returns into the call's thunk.
+
+- Loaded: code and data segments, the automatic data segment with stack and local heap, the entry table with movable
+  segments, imports by ordinal and by name. Floating point fixups are left out (the CPU has an FPU).
+- Start-up: `InitTask`, `WaitEvent`, `InitApp`; a PSP with the command line and an environment segment.
+- `KERNEL`: strings, `GlobalAlloc` and friends (at most 64 KiB a block), a local heap (the handle is the offset),
+  `MakeProcInstance`, `GetModuleFileName`, `DOS3Call`, `OutputDebugString`, `FatalExit`.
+- `INT 21h`: output (02h, 09h), files (3Ch to 42h, under the same rules about where a Windows program may write),
+  date and time, version, PSP, end (4Ch).
+- `USER` and `GDI`: top level windows on the desktop, a message loop, window procedures, painting with `TextOut`,
+  rectangles, lines and solid brushes, timers, `MessageBox`.
+- Not there yet: controls and child windows, menus, dialogs, resources, `wsprintf`, fonts and bitmaps, mouse capture,
+  searching folders, segments larger than 64 KiB, NE libraries. A program that needs one of these is refused or
+  stopped. Only test programs of this repository have been run, in QEMU without KVM, which ignores segment limits:
+  real Windows 3.x programs are likely to need more.
 
 ## Exceptions and unwinding
 
