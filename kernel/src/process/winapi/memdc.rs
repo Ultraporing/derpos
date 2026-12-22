@@ -31,9 +31,18 @@ pub(super) struct Bitmap {
 }
 
 impl Bitmap {
-    /// The memory of a DIB section (address, bytes) to keep for reuse: munmap gives nothing back here.
+    /// The memory of a DIB section (address, bytes).
     fn dib_block(&self) -> Option<(u64, u64)> {
         (self.dib != 0).then_some((self.dib, self.width as u64 * self.height as u64 * 4))
+    }
+}
+
+/// The memory of a deleted DIB section goes back.
+fn drop_dib(p: &mut Process, block: Option<(u64, u64)>) {
+    if let Some((bits, bytes)) = block {
+        if p.unmap(bits, bytes.div_ceil(PAGE)) {
+            p.winx.dib_bytes -= bytes;
+        }
     }
 }
 
@@ -81,7 +90,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 _ => return none,
             };
             p.winx.bitmap_pixels -= refund.0;
-            p.winx.dib_free.extend(refund.1);
+            drop_dib(p, refund.1);
             Done::Return(1)
         }
         // BitBlt(dest, x, y, w, h, source, source x, source y, operation)
@@ -169,37 +178,21 @@ fn dib_section(p: &mut Process, a: [u64; 4]) -> Done {
         return none;
     }
     let bytes = width as u64 * height as u64 * 4;
-    // pages are not given back before the program ends: a deleted section of the same size is used again (zeroed),
-    // and the total of what was mapped is limited
-    let bits = match p.winx.dib_free.iter().position(|&(_, size)| size == bytes) {
-        Some(at) => {
-            let (bits, _) = p.winx.dib_free.swap_remove(at);
-            if !p.accessible(bits, bytes, true) {
-                return none;
-            }
-            // SAFETY: the program's own mapping of `bytes` bytes, checked writable just now
-            unsafe { core::ptr::write_bytes(bits as *mut u8, 0, bytes as usize) };
-            bits as i64
-        }
-        None => {
-            if p.winx.dib_bytes + bytes > DIB_BYTES {
-                return none;
-            }
-            let bits = p.mmap(0, bytes, 3, 0x22, u64::MAX, 0);
-            if bits < 0 {
-                return none;
-            }
-            p.winx.dib_bytes += bytes;
-            bits
-        }
-    };
-    let (dib, pixels) = (bits as u64, Vec::new());
-    let bitmap = Bitmap { width, height, pixels, dib, top_down, depth: 32, selected: 0, doomed: false };
+    if p.winx.dib_bytes + bytes > DIB_BYTES {
+        return none;
+    }
+    let bits = p.mmap(0, bytes, 3, 0x22, u64::MAX, 0);
+    if bits < 0 {
+        return none;
+    }
+    p.winx.dib_bytes += bytes;
+    let bitmap =
+        Bitmap { width, height, pixels: Vec::new(), dib: bits as u64, top_down, selected: 0, depth: 32, doomed: false };
     let handle = add(p, bitmap);
     if handle != 0 {
         p.store_qword(a[3], bits as u64);
     } else {
-        p.winx.dib_free.push((bits as u64, bytes)); // no slot: the memory is kept for the next one
+        drop_dib(p, Some((bits as u64, bytes)));
     }
     Done::Return(handle)
 }
@@ -254,7 +247,7 @@ fn select(p: &mut Process, id: u32, handle: u64) -> u64 {
         old
     });
     p.winx.bitmap_pixels -= freed.0;
-    p.winx.dib_free.extend(freed.1);
+    drop_dib(p, freed.1);
     match old {
         Some(0) => STOCK_BITMAP,
         Some(old) => old,

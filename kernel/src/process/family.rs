@@ -19,6 +19,7 @@ impl Process {
         }
         (child.next_mapping, child.brk, child.aux) = (self.next_mapping, self.brk, self.aux);
         (child.brk_limit, child.map_limit) = (self.brk_limit, self.map_limit);
+        child.space = self.space.inherited();
         child.output_terminal = self.output_terminal;
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
@@ -84,6 +85,7 @@ impl Process {
         task::set_clear_tid(0); // the address was in the old program
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
+        core::mem::swap(&mut self.space, &mut new.space);
         self.own.pages.store(self.pages.len(), Ordering::Relaxed);
         core::mem::swap(&mut self.low, &mut new.low);
         (self.next_mapping, self.brk, self.aux) = (new.next_mapping, new.brk, new.aux);

@@ -33,6 +33,7 @@ mod run;
 mod sendfile;
 mod signals;
 mod signals32;
+mod space;
 mod stats;
 mod syscalls;
 mod thread_signals;
@@ -54,6 +55,7 @@ pub use jobs::{
 };
 pub use run::run;
 use signals::killed_for;
+pub use space::write_to_restricted;
 pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
@@ -64,6 +66,7 @@ use crate::sync::Lock;
 use crate::{console, cpu, mem, println, procfs, task, text};
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -204,13 +207,19 @@ const WRITABLE: u64 = 2;
 const USER: u64 = 4;
 const NO_EXECUTE: u64 = 1 << 63;
 const HUGE: u64 = 0x80;
+// bits of a page table entry that the CPU leaves to software
+const ALIAS: u64 = 1 << 9; // the frame belongs to another mapping
+const NONE: u64 = 1 << 10; // no rights: present for the kernel only
+const RETIRED: u64 = 1 << 11; // released: shows the sink page
+const EXACT: u64 = 1 << 52; // the rights were set on purpose and are not widened
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,        // the first GiB of its page tables is private (see mem::LOW_START)
-    compat_root: u64, // a 32 bit program: its own view of its memory (elf32.rs), else 0
-    pages: Vec<u64>,  // everything allocated for it
+    low: bool,            // the first GiB of its page tables is private (see mem::LOW_START)
+    compat_root: u64,     // a 32 bit program: its own view of its memory (elf32.rs), else 0
+    pages: BTreeSet<u64>, // everything allocated for it
+    space: space::Space,
     next_mapping: u64,
     brk: u64,
     brk_limit: u64,         // where the heap has to end
@@ -333,7 +342,8 @@ impl Process {
             root: 0,
             low: false,
             compat_root: 0,
-            pages: Vec::new(),
+            pages: BTreeSet::new(),
+            space: space::Space::default(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
             brk_limit: BRK_BASE + BRK_LIMIT,

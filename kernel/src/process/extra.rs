@@ -291,31 +291,4 @@ impl Process {
         }
         written
     }
-
-    /// mremap: shrinking keeps the address; growing moves the contents to a new mapping (`MREMAP_MAYMOVE`).
-    /// The old mapping stays, as `munmap` does not release pages in this kernel.
-    fn mremap(&mut self, old: u64, old_length: u64, new_length: u64, flags: u64) -> i64 {
-        if old % PAGE != 0 || old_length == 0 || new_length == 0 || flags & !1 != 0 {
-            return EINVAL;
-        }
-        if !self.accessible(old, old_length, false) {
-            return EFAULT;
-        }
-        if new_length <= old_length {
-            return old as i64;
-        }
-        if flags & 1 == 0 {
-            return ENOMEM;
-        }
-        let start = self.mmap(0, new_length, 3, 0x22, u64::MAX, 0);
-        if start < 0 {
-            return start;
-        }
-        // SAFETY: `accessible` checked the old range; the new pages are other pages, so the slices do not overlap.
-        let data = unsafe { core::slice::from_raw_parts(old as *const u8, old_length as usize) };
-        if self.copy_in(start as u64, data, true, false).is_err() {
-            return ENOMEM;
-        }
-        start
-    }
 }

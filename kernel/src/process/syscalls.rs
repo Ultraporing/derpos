@@ -109,9 +109,8 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         270 => EFAULT,
         12 => process.set_brk(a),
-        // mprotect and munmap are accepted and ignored: pages stay as they are
         10 => process.protect(a, b, c),
-        11 => 0,
+        11 => process.munmap(a, b),
         13 => process.sigaction(a, b, c),
         14 => process.sigprocmask(a, b, c),
         15 => process.sigreturn(frame),

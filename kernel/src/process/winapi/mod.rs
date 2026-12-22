@@ -39,8 +39,7 @@ pub(super) struct State {
     classes: Vec<(String, u64, Option<u32>)>, // window classes: lower case name, window procedure, background
     bitmaps: Vec<Option<memdc::Bitmap>>,      // GDI bitmaps (memdc.rs)
     bitmap_pixels: usize,
-    dib_bytes: u64,                  // DIB section memory mapped so far (never given back)
-    dib_free: Vec<(u64, u64)>,       // deleted DIB sections: address and size, reused by the next of that size
+    dib_bytes: u64,                  // DIB section memory that is mapped
     objects: Vec<(u8, Option<u32>)>, // GDI brushes (1) and pens (2) with their color; None is the null object
     quit: AtomicU64,                 // PostQuitMessage: 0 not asked, else the code plus 1
     hives: Vec<(String, Vec<u8>)>,   // registry hive files read so far
