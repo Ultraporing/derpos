@@ -135,6 +135,7 @@ pub(super) struct User {
     pub done: Arc<AtomicBool>,
     pub tid: u32,
     pub clear_tid: u64, // written with 0 (and woken) when the thread ends
+    pub blocked: u64,   // the signals it has blocked (bit n-1 is signal n)
 }
 
 /// A stack above an unmapped guard page; returns its top. Never freed.

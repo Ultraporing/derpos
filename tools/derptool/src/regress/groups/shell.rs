@@ -83,6 +83,8 @@ pub const STICK: Group = Group {
         "memory of ended children comes back, and a program cannot take the last of it",
         "32 bit program: fork, vfork, waitpid, wait4 and execve",
         "32 bit program: pthreads with clone, thread local storage and futex",
+        "32 bit program: signal frames, masks and tgkill, forged frames",
+        "32 bit program: waitid, fork and execve from threads",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

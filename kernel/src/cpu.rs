@@ -5,7 +5,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 mod entry;
 mod tls;
-use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE, USER_DATA, USER32_CODE};
+use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE};
+pub use entry::{USER_DATA, USER32_CODE};
 pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
 pub use tls::{TLS_ENTRY, UserDesc, segments};
 

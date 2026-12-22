@@ -22,7 +22,8 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run demo.elf eatmem",
         "echo alive",
         "run xlibc.elf proc",
-        "run xlibc.elf threads"
+        "run xlibc.elf threads",
+        "run xlibc.elf signals"
     ]
 }
 
@@ -73,4 +74,20 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit program: pthreads with clone, thread local storage and futex",
         threads.iter().all(|w| o[17].contains(w)),
     );
+    let signals = [
+        "libc: frames ok",
+        "libc: sigreturn sanitised ok",
+        "libc: sigmask ok",
+        "libc: sigaltstack ok",
+        "libc: signal arguments ok",
+        "libc: forged frames ok",
+        "libc: pthread_kill ok",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit program: signal frames, masks and tgkill, forged frames",
+        signals.iter().all(|w| o[18].contains(w)),
+    );
+    let waits = ["libc: waitid ok", "libc: thread fork ok", "libc: execd 2", "libc: thread exec ok"];
+    r.check("32 bit program: waitid, fork and execve from threads", waits.iter().all(|w| o[18].contains(w)));
 }

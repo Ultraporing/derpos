@@ -144,7 +144,8 @@ impl Process {
             26 if a % PAGE == 0 => 0, // msync: pages are never backed by a file that changes
             26 => EINVAL,
             127 if b == 8 => {
-                let pending = self.own.pending.load(Ordering::Acquire) & self.own.blocked.load(Ordering::Acquire);
+                let directed = self.own.targets.of(task::current_tid());
+                let pending = (self.own.pending.load(Ordering::Acquire) | directed) & task::blocked_signals();
                 self.put(a, &pending.to_le_bytes())
             }
             127 => EINVAL,
@@ -160,47 +161,61 @@ impl Process {
 
     /// rt_sigaltstack: the stack that handlers marked `SA_ONSTACK` run on.
     fn sigaltstack(&mut self, new: u64, old: u64, rsp: u64) -> i64 {
-        let on = self.signal_stack.is_some_and(|(sp, size)| rsp > sp && rsp <= sp.saturating_add(size));
-        let mut out = [0u8; 24];
-        if let Some((sp, size)) = self.signal_stack {
-            out[..8].copy_from_slice(&sp.to_le_bytes());
-            out[16..].copy_from_slice(&size.to_le_bytes());
-        } else {
-            out[8..12].copy_from_slice(&SS_DISABLE.to_le_bytes());
-        }
-        if on {
-            out[8..12].copy_from_slice(&SS_ONSTACK.to_le_bytes());
-        }
         let request = if new == 0 {
             None
         } else {
             let Some(v) = self.take::<24>(new) else { return EFAULT };
             let sp = u64::from_le_bytes(v[..8].try_into().unwrap());
             let flags = u32::from_le_bytes(v[8..12].try_into().unwrap());
-            let size = u64::from_le_bytes(v[16..].try_into().unwrap());
-            if on {
-                return EPERM; // not while running on it
-            }
-            if flags & !(SS_DISABLE | SS_AUTODISARM) != 0 {
-                return EINVAL;
-            }
-            if flags & SS_DISABLE != 0 {
-                Some(None)
-            } else if size < MIN_SIGNAL_STACK {
-                return ENOMEM;
-            } else if sp.checked_add(size).is_none() {
-                return EINVAL;
-            } else {
-                Some(Some((sp, size)))
-            }
+            Some((sp, flags, u64::from_le_bytes(v[16..].try_into().unwrap())))
         };
+        let (change, (sp, flags, size)) = match self.signal_stack_change(request, rsp) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        let mut out = [0u8; 24];
+        out[..8].copy_from_slice(&sp.to_le_bytes());
+        out[8..12].copy_from_slice(&flags.to_le_bytes());
+        out[16..].copy_from_slice(&size.to_le_bytes());
         if old != 0 && self.put(old, &out) != 0 {
             return EFAULT;
         }
-        if let Some(stack) = request {
-            self.signal_stack = stack;
+        if let Some(change) = change {
+            self.signal_stack = change;
         }
         0
+    }
+
+    /// What `sigaltstack` does, for both widths. `request` is the new stack (pointer, flags, size), `rsp` the
+    /// program's stack pointer. Gives the change to make (if any) and what was set before.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn signal_stack_change(
+        &self,
+        request: Option<(u64, u32, u64)>,
+        rsp: u64,
+    ) -> Result<(Option<Option<(u64, u64)>>, (u64, u32, u64)), i64> {
+        let on = self.signal_stack.is_some_and(|(sp, size)| rsp > sp && rsp <= sp.saturating_add(size));
+        let old = match self.signal_stack {
+            Some((sp, size)) => (sp, if on { SS_ONSTACK } else { 0 }, size),
+            None => (0, SS_DISABLE, 0),
+        };
+        let Some((sp, flags, size)) = request else { return Ok((None, old)) };
+        if on {
+            return Err(EPERM); // not while running on it
+        }
+        if flags & !(SS_DISABLE | SS_AUTODISARM) != 0 {
+            return Err(EINVAL);
+        }
+        let change = if flags & SS_DISABLE != 0 {
+            None
+        } else if size < MIN_SIGNAL_STACK {
+            return Err(ENOMEM);
+        } else if sp.checked_add(size).is_none() {
+            return Err(EINVAL);
+        } else {
+            Some((sp, size))
+        };
+        Ok((Some(change), old))
     }
 
     /// Where a handler starts: the top of the signal stack if the handler asked for it and the thread is not on it.
