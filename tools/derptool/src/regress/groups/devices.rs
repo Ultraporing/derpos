@@ -94,6 +94,8 @@ pub const DOS_DPMI: Group = Group {
         "DOS: a VESA mode is set and its linear frame buffer mapped and drawn from protected mode",
         "DOS: a DPMI program started by EXEC ends in either mode and its parent goes on",
         "DOS: the VESA frame buffer works for a 32 bit program",
+        "DOS: a file read into the window of a VESA mode lands in the bank it shows, edges too",
+        "DOS: VESA modes larger than the screen of the text console are not offered and refused",
     ],
     run: g_dos_dpmi,
 };

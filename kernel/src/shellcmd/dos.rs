@@ -1,6 +1,6 @@
 //! `dos <program.com|.exe> [arguments]`: runs a DOS program in a real mode guest (docs: vm/dos).
 
-use super::dosgfx::Gfx;
+use super::dosgfx::{self, Gfx};
 use crate::efi;
 use crate::files::Files;
 use crate::fs::{FileSystem, Kind};
@@ -211,6 +211,10 @@ impl Host for Shell<'_> {
             self.gfx.end();
             Ok(())
         }
+    }
+
+    fn graphics_limit(&mut self) -> (usize, usize) {
+        dosgfx::limit()
     }
 
     fn show(&mut self, width: usize, height: usize, rgb: &[u32]) {

@@ -66,7 +66,7 @@ impl<H: Host> Dos<H> {
         let sp = self.stack_pointer(attr);
         let size = if self.dpmi.bit32 { 4 } else { 2 };
         let at = (base as usize).wrapping_add(sp as usize);
-        let Some(raw) = self.machine.memory.ram().get(at..at + 6 * size).map(|b| b.to_vec()) else {
+        let Some(raw) = self.linear(at, 6 * size).map(|b| b.to_vec()) else {
             return self.fail_exit("DPMI: exception frame lost");
         };
         let field = |n: usize| (0..size).fold(0u32, |v, i| v | (raw[n * size + i] as u32) << (8 * i));

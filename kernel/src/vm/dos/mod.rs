@@ -125,6 +125,10 @@ pub trait Host {
     fn graphics(&mut self, _on: bool, _width: usize, _height: usize) -> Result<(), &'static str> {
         Err("this host has no graphics screen")
     }
+    /// The largest graphics screen (width, height) there is room for.
+    fn graphics_limit(&mut self) -> (usize, usize) {
+        (0, 0)
+    }
     /// A finished picture of the size asked for, as 0xRRGGBB.
     fn show(&mut self, _width: usize, _height: usize, _rgb: &[u32]) {}
     /// Text for the console of the host (Unicode), as the program ends.
@@ -235,6 +239,7 @@ impl<H: Host> Dos<H> {
         loop {
             self.update_ticks();
             self.deliver_interrupts();
+            self.window_return();
             match self.machine.run() {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
                 Exit::Call { cs: BIOS, ip } if ip == xms::ENTRY + 5 => self.xms_call(),
@@ -281,7 +286,7 @@ impl<H: Host> Dos<H> {
                     // the exit leaves the instruction pointer at the HLT: go on behind it once the interrupt came
                     let eip = self.machine.eip();
                     let at = (self.machine.descriptor(1).3 as usize).wrapping_add(eip as usize);
-                    if self.machine.memory.ram().get(at) == Some(&0xF4) {
+                    if self.linear(at, 1).is_some_and(|b| b[0] == 0xF4) {
                         self.machine.set_eip(eip.wrapping_add(1));
                     }
                 }
@@ -323,7 +328,7 @@ impl<H: Host> Dos<H> {
     /// The guest's memory at `segment:offset`, if all `length` bytes are inside its RAM.
     fn guest(&mut self, segment: u16, offset: u16, length: usize) -> Option<&mut [u8]> {
         let start = ((segment as usize) << 4) + offset as usize;
-        self.machine.memory.ram().get_mut(start..start.checked_add(length)?)
+        self.linear(start, length)
     }
 
     /// A flag of the interrupt's caller: the `iret` of the stub restores it from the stack.
@@ -335,7 +340,7 @@ impl<H: Host> Dos<H> {
         if self.dpmi.active && self.machine.protected() {
             // protected mode: the stub's gate pushed EIP, CS and EFLAGS
             let at = self.pushed_at(2);
-            if let Some(word) = self.machine.memory.ram().get_mut(at..at.saturating_add(2)) {
+            if let Some(word) = self.linear(at, 2) {
                 let flags = u16::from_le_bytes([word[0], word[1]]);
                 let flags = if on { flags | mask } else { flags & !mask };
                 word.copy_from_slice(&flags.to_le_bytes());

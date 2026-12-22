@@ -36,7 +36,7 @@ const BIOS_MODE: u8 = 0x62;
 const LIST: u16 = 0xB00;
 const NAME: u16 = 0xB40;
 const BANK: usize = 0x1_0000;
-const WINDOW: u64 = 0xA_0000;
+const WINDOW: usize = 0xA_0000;
 /// The answers in AX: done, and refused.
 const DONE: u16 = 0x004F;
 const FAILED: u16 = 0x014F;
@@ -49,11 +49,24 @@ pub struct Active {
     mode: Mode,
     linear: bool,
     bank: u16,
+    /// The RAM below the window holds the bank for a host access that crosses the window's edge (`linear`).
+    lent: bool,
+}
+
+impl Active {
+    /// Where the bank of the window is in the guest's RAM.
+    fn base(&self) -> usize {
+        VIDEO + self.bank as usize * BANK
+    }
 }
 
 impl Mode {
     fn size(&self) -> usize {
         self.width as usize * self.height as usize * self.bytes as usize
+    }
+
+    fn fits(&self, (width, height): (usize, usize)) -> bool {
+        self.width as usize <= width && self.height as usize <= height
     }
 
     /// The mode information block of function 01h.
@@ -91,7 +104,7 @@ impl<H: Host> Dos<H> {
             0x00 => self.vbe_information(),
             0x01 => {
                 let number = self.reg(Reg::Cx) & 0x3FFF;
-                match MODES.iter().find(|m| m.number == number) {
+                match self.vbe_mode(number) {
                     Some(m) => self.vbe_answer(&m.information()),
                     None => false,
                 }
@@ -108,6 +121,46 @@ impl<H: Host> Dos<H> {
         self.put(Reg::Ax, if done { DONE } else { FAILED });
     }
 
+    /// The mode of this number, if the host's screen has room for it.
+    fn vbe_mode(&mut self, number: u16) -> Option<Mode> {
+        let limit = self.host.graphics_limit();
+        MODES.into_iter().find(|m| m.number == number && m.fits(limit))
+    }
+
+    /// Does this range of guest addresses touch the window at A0000 while it shows video memory?
+    pub(super) fn in_window(&self, start: usize, length: usize) -> bool {
+        self.vga.vbe.is_some() && length > 0 && start < WINDOW + BANK && start.saturating_add(length) > WINDOW
+    }
+
+    /// The guest's memory at a linear address, as the guest sees it: every access of the host's services comes here.
+    /// In a VESA mode a range in the window at A0000 is one of the bank it shows. A range across an edge of the window
+    /// is not in one piece there: the ordinary RAM below the window holds the bank until `window_return`.
+    pub(super) fn linear(&mut self, start: usize, length: usize) -> Option<&mut [u8]> {
+        self.window_return();
+        let end = start.checked_add(length)?;
+        let mut at = start;
+        if self.in_window(start, length) {
+            let active = self.vga.vbe.as_mut()?;
+            let base = active.base();
+            if start >= WINDOW && end <= WINDOW + BANK {
+                at = base + (start - WINDOW);
+            } else {
+                active.lent = true;
+                self.machine.memory.ram().copy_within(base..base + BANK, WINDOW);
+            }
+        }
+        self.machine.memory.ram().get_mut(at..at + length)
+    }
+
+    /// Brings what the host wrote across an edge of the window into the bank (before anything else looks at it).
+    pub(super) fn window_return(&mut self) {
+        if let Some(active) = self.vga.vbe.as_mut().filter(|a| a.lent) {
+            active.lent = false;
+            let base = active.base();
+            self.machine.memory.ram().copy_within(WINDOW..WINDOW + BANK, base);
+        }
+    }
+
     /// Copies an information block to the caller's ES:DI.
     fn vbe_answer(&mut self, block: &[u8]) -> bool {
         let (es, di) = (self.reg(Reg::Es), self.reg(Reg::Di));
@@ -121,7 +174,9 @@ impl<H: Host> Dos<H> {
     }
 
     fn vbe_information(&mut self) -> bool {
-        let list: Vec<u8> = MODES.iter().map(|m| m.number).chain([0xFFFF]).flat_map(u16::to_le_bytes).collect();
+        let limit = self.host.graphics_limit();
+        let modes = MODES.iter().filter(|m| m.fits(limit));
+        let list: Vec<u8> = modes.map(|m| m.number).chain([0xFFFF]).flat_map(u16::to_le_bytes).collect();
         let bios = (BIOS as usize) << 4;
         let ram = self.machine.memory.ram();
         for (at, bytes) in [(LIST, &list[..]), (NAME, b"DerpOS\0")] {
@@ -143,7 +198,7 @@ impl<H: Host> Dos<H> {
         if number < 0x100 {
             return self.set_video_mode(number as u8 & 0x7F).is_ok();
         }
-        let Some(&mode) = MODES.iter().find(|m| m.number == number) else { return false };
+        let Some(mode) = self.vbe_mode(number) else { return false };
         self.leave_graphics();
         if self.host.graphics(true, mode.width as usize, mode.height as usize).is_err() {
             return false;
@@ -153,7 +208,7 @@ impl<H: Host> Dos<H> {
         }
         self.vga.reset_palette();
         self.vga.mode = BIOS_MODE;
-        self.vga.vbe = Some(Active { mode, linear: bx & LINEAR != 0, bank: 0 });
+        self.vga.vbe = Some(Active { mode, linear: bx & LINEAR != 0, bank: 0, lent: false });
         self.show_bank(Some(0));
         if let Some(byte) = self.guest(0x40, 0x49, 1) {
             byte[0] = BIOS_MODE;
@@ -163,6 +218,7 @@ impl<H: Host> Dos<H> {
 
     /// Ends the mode, if one is set: the window shows the guest's ordinary memory again.
     pub(super) fn vbe_leave(&mut self) {
+        self.window_return();
         if self.vga.vbe.take().is_some() {
             self.show_bank(None);
         }
@@ -171,6 +227,7 @@ impl<H: Host> Dos<H> {
     /// Function 05h: which bank the window at A0000 shows (BH = 0 sets, 1 asks; BL is the window).
     fn vbe_window(&mut self, bx: u16) -> bool {
         let wanted = self.reg(Reg::Dx);
+        self.window_return();
         let Some(active) = self.vga.vbe.as_mut() else { return false };
         match bx {
             0x0000 if (wanted as usize) < VIDEO_BYTES / BANK => {
@@ -189,14 +246,15 @@ impl<H: Host> Dos<H> {
 
     fn show_bank(&mut self, bank: Option<u16>) {
         for offset in (0..BANK).step_by(4096) {
-            let page = WINDOW + offset as u64;
-            let from = bank.map_or(page as usize, |b| VIDEO + b as usize * BANK + offset);
-            self.machine.memory.alias(page, from);
+            let page = WINDOW + offset;
+            let from = bank.map_or(page, |b| VIDEO + b as usize * BANK + offset);
+            self.machine.memory.alias(page as u64, from);
         }
     }
 
     /// The picture as 0xRRGGBB, with its size.
     pub(super) fn vbe_picture(&mut self) -> Option<(usize, usize, Vec<u32>)> {
+        self.window_return();
         let mode = self.vga.vbe.as_ref()?.mode;
         let table = self.vga.colours();
         let data = self.machine.memory.ram().get(VIDEO..VIDEO + mode.size())?;

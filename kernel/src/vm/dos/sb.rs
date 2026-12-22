@@ -271,9 +271,10 @@ impl<H: Host> Dos<H> {
 
     /// Reads the next sample through DMA: a byte on channel 1 or a word on channel 5, as a signed 16-bit value.
     fn sb_fetch(&mut self) -> Option<i16> {
+        let channel = if self.sb.sixteen { 5 } else { 1 };
+        let (at, bytes) = self.dma.transfer(channel);
+        let raw = self.linear(at, bytes)?.iter().rev().fold(0u16, |v, &b| v << 8 | b as u16);
         let sb = &self.sb;
-        let channel = if sb.sixteen { 5 } else { 1 };
-        let raw = self.dma.transfer(channel, self.machine.memory.ram())?;
         Some(match (sb.sixteen, sb.signed) {
             (false, false) => ((raw as u8 as i16) - 128) << 8,
             (false, true) => (raw as u8 as i8 as i16) << 8,

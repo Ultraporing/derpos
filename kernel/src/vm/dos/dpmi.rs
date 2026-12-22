@@ -358,6 +358,6 @@ impl<H: Host> Dos<H> {
             return None;
         }
         let start = (base as usize).checked_add(offset as usize)?;
-        self.machine.memory.ram().get_mut(start..start.checked_add(length)?)
+        self.linear(start, length)
     }
 }
