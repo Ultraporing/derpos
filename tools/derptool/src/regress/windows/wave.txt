@@ -7,4 +7,6 @@ wave: close 0
 wave: function 0
 wave: paused done 0
 wave: reset 0 done 2 calls 2
+wave: loop 8
 wave: close 0 opened 1 calls 3 closed 1
+wave: bad arguments 0

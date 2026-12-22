@@ -87,16 +87,35 @@ fn open(owner: u32, caption: &str, text: &str, choices: &[(&str, u64)]) -> u32 {
 }
 
 impl Process {
+    /// A string of the program, cut off after `limit` units; bytes that are not UTF-8 (or UTF-16) become U+FFFD.
+    fn clipped(&mut self, address: u64, limit: u64, wide: bool) -> Option<String> {
+        let size = if wide { 2 } else { 1 };
+        let mut units = Vec::new();
+        for i in 0..limit {
+            let mut unit = [0u8; 2];
+            for (k, byte) in unit.iter_mut().take(size).enumerate() {
+                let at = self.translate(address.checked_add(i * size as u64 + k as u64)?, false)?;
+                // SAFETY: a byte of the program's readable memory, translated
+                *byte = unsafe { (at as *const u8).read() };
+            }
+            match u16::from_le_bytes(unit) {
+                0 => break,
+                u => units.push(u),
+            }
+        }
+        Some(if wide {
+            String::from_utf16_lossy(&units)
+        } else {
+            String::from_utf8_lossy(&units.iter().map(|&u| u as u8).collect::<Vec<_>>()).into_owned()
+        })
+    }
+
     /// `MessageBox(owner, text, caption, type)`; runs without the process lock while it waits.
     fn message_box(&mut self, [_, text, caption, flags]: [u64; 4], wide: bool) -> u64 {
         let flags = flags as u32;
         self.own.lock();
-        let read = |p: &mut Process, at: u64, limit: u64| {
-            let text = if wide { p.wide(at, limit) } else { p.path(at) };
-            text.map(|t| t.chars().take(limit as usize).collect::<String>())
-        };
-        let text = read(self, text, TEXT).unwrap_or_default();
-        let caption = read(self, caption, CAPTION).unwrap_or_else(|| String::from("Error"));
+        let text = self.clipped(text, TEXT, wide).unwrap_or_default();
+        let caption = self.clipped(caption, CAPTION, wide).unwrap_or_else(|| String::from("Error"));
         let choices = buttons(flags);
         let id = if crate::gui::active() { open(self.id as u32, &caption, &text, choices) } else { 0 };
         if id == 0 {

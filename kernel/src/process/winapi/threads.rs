@@ -6,9 +6,11 @@ impl Process {
     /// Makes the program call functions (window procedures) before the system call returns. Each call is the function
     /// and rcx, rdx, r8, r9. The result of the system call is `result`, or the last function's if that is None.
     /// A frame on the program's stack holds the list; the stub `$chain_next` goes through it.
+    // The frame: return address, shadow space, the fifth argument of each function (0 at 0x28), count, result,
+    // whether that is the answer, index (at 0x48) and the calls from 0x50.
     pub(super) fn call_chain(&mut self, rsp: u64, calls: &[(u64, [u64; 4])], result: Option<u64>) -> Done {
         let Some(first) = calls.first() else { return Done::Return(result.unwrap_or(0)) };
-        let size = (0x48 + 40 * calls.len() as u64).div_ceil(16) * 16;
+        let size = (0x50 + 40 * calls.len() as u64).div_ceil(16) * 16;
         let Some(at) = rsp.checked_sub(size) else { return Done::Return(0) };
         let Ok(stub) = self.stub_for("$chain_next") else { return Done::Return(0) };
         let mut data = alloc::vec![0u8; size as usize];
@@ -17,7 +19,7 @@ impl Process {
         data[0x38..0x40].copy_from_slice(&result.unwrap_or(0).to_le_bytes());
         data[0x40..0x48].copy_from_slice(&(result.is_some() as u64).to_le_bytes());
         for (i, (function, args)) in calls.iter().enumerate() {
-            let at = 0x48 + i * 40;
+            let at = 0x50 + i * 40;
             data[at..at + 8].copy_from_slice(&function.to_le_bytes());
             for (k, a) in args.iter().enumerate() {
                 data[at + 8 + k * 8..at + 16 + k * 8].copy_from_slice(&a.to_le_bytes());

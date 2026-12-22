@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed (#34, #95, #96): `MessageBoxA` no longer treats its texts as paths (long ones are cut); a `waveOut` callback
+  may read all its arguments; 16-bit programs keep FS and GS over thread switches; imported names are filtered before
+  they are printed; looped wave buffers are refused instead of being played once.
+
 - Changed (#15, part): a map of all physical memory in the upper half (supervisor only, not executable) and one
   boundary between physical addresses and kernel pointers, used for page tables, device registers, DMA and program
   memory. The kernel image, heap and stacks still run in the identity map.

@@ -43,8 +43,14 @@ const DONE: u32 = 1;
 static OPENED: AtomicU32 = AtomicU32::new(0);
 static DONE_CALLS: AtomicU32 = AtomicU32::new(0);
 static CLOSED: AtomicU32 = AtomicU32::new(0);
+static BAD_CALLS: AtomicU32 = AtomicU32::new(0);
 
-unsafe extern "system" fn callback(_device: isize, message: u32, instance: usize, _header: usize, _: usize) {
+unsafe extern "system" fn callback(device: isize, message: u32, instance: usize, header: usize, reserved: usize) {
+    // every argument is read: the fifth lies on the stack
+    let reserved = std::hint::black_box(reserved);
+    if device == 0 || reserved != 0 || (message == 0x3BD) != (header != 0) {
+        BAD_CALLS.fetch_add(1, Ordering::SeqCst);
+    }
     if instance != 77 {
         return;
     }
@@ -138,6 +144,13 @@ pub fn run() {
         let reset = waveOutReset(device);
         println!("wave: reset {reset} done {} calls {}", finished(&held), DONE_CALLS.load(Ordering::SeqCst));
         waveOutRestart(device);
+        // loops are not provided by DerpOS (Windows plays them)
+        let mut looped = header(&samples);
+        looped.loops = 3;
+        waveOutPrepareHeader(device, &mut looped, SIZE);
+        looped.flags |= 4 | 8;
+        println!("wave: loop {}", waveOutWrite(device, &mut looped, SIZE));
+        waveOutUnprepareHeader(device, &mut looped, SIZE);
         let mut again = header(&samples);
         waveOutPrepareHeader(device, &mut again, SIZE);
         waveOutWrite(device, &mut again, SIZE);
@@ -155,5 +168,6 @@ pub fn run() {
             d.load(Ordering::SeqCst),
             c.load(Ordering::SeqCst)
         );
+        println!("wave: bad arguments {}", BAD_CALLS.load(Ordering::SeqCst));
     }
 }

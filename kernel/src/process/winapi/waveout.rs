@@ -42,6 +42,7 @@ const HEADER_SIZE: u64 = 48;
 const HEADER_FLAGS: u64 = 24;
 const DONE: u32 = 1;
 const PREPARED: u32 = 2;
+const BEGINLOOP: u32 = 4;
 const INQUEUE: u32 = 0x10;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -147,7 +148,7 @@ impl Process {
                     self.futex_wake(event, u64::MAX);
                 }
             }
-            // the fifth argument (the second parameter) is 0: the frame of the call holds zeros there
+            // the fifth argument (the second parameter) is 0: both frames of such a call hold zero there
             Notify::Function(function) => return Some((function, [handle, message as u64, instance, header])),
         }
         None
@@ -271,6 +272,10 @@ impl Process {
                 if flags & PREPARED == 0 {
                     return UNPREPARED;
                 }
+                // WHDR_BEGINLOOP: repeating is not provided, and playing such a buffer once would be wrong
+                if flags & BEGINLOOP != 0 && self.peek32(header + 28) > 1 {
+                    return NOTSUPPORTED;
+                }
                 if length > LONGEST || !self.accessible(data, length, false) {
                     return INVALPARAM;
                 }
@@ -375,10 +380,13 @@ impl Process {
             device.draining.pop_front();
             self.wave_flags(header, INQUEUE, DONE);
             if let Some((function, args)) = self.wave_notify(notify, handle, instance, WOM_DONE, header) {
-                // the callback returns to the stub, which goes on with the device
+                // the callback returns to the stub, which goes on with the device; above the return address lie
+                // the shadow space and the fifth argument (0)
                 let top = self.peek64(task::gs_base() + 8);
-                let at = top.wrapping_sub(0x28);
-                if top % 16 != 0 || self.copy_out(at, &self.winx.waves.stub.to_le_bytes()).is_err() {
+                let at = top.wrapping_sub(0x38);
+                let mut frame = [0u8; 0x30];
+                frame[..8].copy_from_slice(&self.winx.waves.stub.to_le_bytes());
+                if top % 16 != 0 || self.copy_out(at, &frame).is_err() {
                     return Step::Stop;
                 }
                 return Step::Call(function, args, at);

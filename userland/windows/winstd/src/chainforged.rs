@@ -7,7 +7,7 @@ unsafe extern "system" {
 }
 
 // the callback: the fourth argument goes where DerpOS has the index of the running call
-core::arch::global_asm!(".globl forge_chain", "forge_chain:", "mov [rsp + 0x28], r9", "xor eax, eax", "ret");
+core::arch::global_asm!(".globl forge_chain", "forge_chain:", "mov [rsp + 0x48], r9", "xor eax, eax", "ret");
 
 unsafe extern "system" {
     fn forge_chain();

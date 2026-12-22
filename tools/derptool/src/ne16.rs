@@ -162,7 +162,7 @@ impl Program {
     }
 }
 
-/// `NE16.EXE`: calls KERNEL and USER functions, a far call inside its segment, keeps DS and ES over many timer
+/// `NE16.EXE`: calls KERNEL and USER functions, a far call inside its segment, keeps DS, ES, FS and GS over many timer
 /// interrupts and ends with exit code 7 (1 if anything is not as expected).
 pub fn program() -> Vec<u8> {
     let mut p = Program::default();
@@ -176,6 +176,7 @@ pub fn program() -> Vec<u8> {
     p.put(&[0xB8]); // mov ax, SEG data
     p.fixes.push((p.code.len() as u16, Target::DataSelector));
     p.put(&[0xFF, 0xFF, 0x8E, 0xC0]); // mov es, ax
+    p.put(&[0x8E, 0xE0, 0x8E, 0xE8]); // mov fs, ax; mov gs, ax
     p.call(Target::Import(1, 3)); // GetVersion
     p.expect(0x0A03);
     p.push_far(buffer);
@@ -202,6 +203,11 @@ pub fn program() -> Vec<u8> {
     p.word(&[0x26, 0x80, 0x3E], marker); // the same through ES
     p.put(&[0x5A]);
     p.jne_fail();
+    for prefix in [0x64, 0x65] {
+        p.word(&[prefix, 0x80, 0x3E], marker); // and through FS and GS
+        p.put(&[0x5A]);
+        p.jne_fail();
+    }
     p.put(&[0x66, 0x49]); // dec ecx
     let back = (spin as isize - (p.code.len() as isize + 2)) as i8;
     p.put(&[0x75, back as u8]); // jnz
