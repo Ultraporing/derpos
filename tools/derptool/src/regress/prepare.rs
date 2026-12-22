@@ -71,11 +71,11 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
     let ne: Vec<String> = [
-        ("NE16.EXE", crate::ne16::program()),
-        ("NEGP.EXE", crate::ne16::over_limit()),
-        ("NEKS.EXE", crate::ne16::kernel_selector()),
-        ("NEBAD.EXE", crate::ne16::chain_loop()),
-        ("NEIMP.EXE", crate::ne16::unknown_import()),
+        ("ZNE16.EXE", crate::ne16::program()),
+        ("ZNEGP.EXE", crate::ne16::over_limit()),
+        ("ZNEKS.EXE", crate::ne16::kernel_selector()),
+        ("ZNEBAD.EXE", crate::ne16::chain_loop()),
+        ("ZNEIMP.EXE", crate::ne16::unknown_import()),
     ]
     .into_iter()
     .map(|(name, bytes)| {

@@ -24,12 +24,12 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run xlibc.elf proc",
         "run xlibc.elf threads",
         "run xlibc.elf signals",
-        "run ne16.exe",
-        "run negp.exe",
-        "run neks.exe",
-        "run nebad.exe",
-        "run neimp.exe",
-        "run ne16.exe",
+        "run zne16.exe",
+        "run znegp.exe",
+        "run zneks.exe",
+        "run znebad.exe",
+        "run zneimp.exe",
+        "run zne16.exe",
         "echo alive"
     ]
 }

@@ -162,7 +162,7 @@ impl Program {
     }
 }
 
-/// `NE16.EXE`: calls KERNEL and USER functions, a far call inside its segment, keeps DS, ES, FS and GS over many timer
+/// `ZNE16.EXE`: calls KERNEL and USER functions, a far call inside its segment, keeps DS, ES, FS and GS over many timer
 /// interrupts and ends with exit code 7 (1 if anything is not as expected).
 pub fn program() -> Vec<u8> {
     let mut p = Program::default();
@@ -236,17 +236,17 @@ fn hostile(body: &[u8]) -> Vec<u8> {
     p.file(false)
 }
 
-/// `NEGP.EXE`: reads behind the end of its data segment (QEMU does not check limits: the page fault stops it there).
+/// `ZNEGP.EXE`: reads behind the end of its data segment (QEMU does not check limits: the page fault stops it there).
 pub fn over_limit() -> Vec<u8> {
     hostile(&[0xA0, 0x00, 0xF0]) // mov al, [0F000h]
 }
 
-/// `NEKS.EXE`: loads the kernel's data selector.
+/// `ZNEKS.EXE`: loads the kernel's data selector.
 pub fn kernel_selector() -> Vec<u8> {
     hostile(&[0xB8, 0x10, 0x00, 0x8E, 0xD8]) // mov ax, 10h; mov ds, ax
 }
 
-/// `NEBAD.EXE`: a relocation chain that loops.
+/// `ZNEBAD.EXE`: a relocation chain that loops.
 pub fn chain_loop() -> Vec<u8> {
     let mut p = Program::default();
     p.debug("NOT STOPPED\n");
@@ -254,7 +254,7 @@ pub fn chain_loop() -> Vec<u8> {
     p.file(true)
 }
 
-/// `NEIMP.EXE`: imports a function that does not exist.
+/// `ZNEIMP.EXE`: imports a function that does not exist.
 pub fn unknown_import() -> Vec<u8> {
     let mut p = Program::default();
     p.text("x");
