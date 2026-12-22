@@ -10,9 +10,14 @@ use alloc::vec::Vec;
 /// What a replacement or a substring may grow to.
 const MAX_RESULT: usize = 64 * 1024;
 
-/// The value of a name (`?` is the status of the last command); unset is `None`.
+/// The value of a name (`?` is the status of the last command, `@` and `*` are all arguments in one text); unset is
+/// `None`.
 pub fn value_of(name: &str) -> Option<String> {
-    if name == "?" { Some(format!("{}", script::status())) } else { variable_get(name) }
+    match name {
+        "?" => Some(format!("{}", script::status())),
+        "@" | "*" => Some(super::list::arguments().join(" ")),
+        _ => variable_get(name),
+    }
 }
 
 /// The value of a name for `$NAME`; with `set -u` a name that is not set is an error.
@@ -24,9 +29,9 @@ pub fn checked_value(name: &str) -> Result<String, String> {
     }
 }
 
-/// The length of the name at the start of `inner` (a name, `?` or `#`).
+/// The length of the name at the start of `inner` (a name, `?`, `#`, `@` or `*`).
 pub fn name_len(inner: &[char]) -> usize {
-    if matches!(inner.first(), Some('?' | '#')) {
+    if matches!(inner.first(), Some('?' | '#' | '@' | '*')) {
         return 1;
     }
     inner.iter().take_while(|c| c.is_alphanumeric() || **c == '_').count()
@@ -43,6 +48,9 @@ pub fn value(inner: &str, expand: &mut dyn FnMut(&str) -> Result<String, String>
         let name: String = chars[1..].iter().collect();
         if name_len(&chars[1..]) != chars.len() - 1 {
             return Err(bad());
+        }
+        if matches!(name.as_str(), "@" | "*") {
+            return checked_value("#"); // the number of arguments
         }
         return Ok(format!("{}", value_of(&name).map_or(0, |v| v.chars().count())));
     }
@@ -67,11 +75,14 @@ pub fn value(inner: &str, expand: &mut dyn FnMut(&str) -> Result<String, String>
             return Ok(v);
         }
         let word = expand(word)?;
-        if name.is_empty() || matches!(name.as_str(), "?" | "#") {
+        if name.is_empty() || matches!(name.as_str(), "?" | "#" | "@" | "*") {
             return Err(bad());
         }
         variable_set(&name, &word);
         return Ok(word);
+    }
+    if matches!(name.as_str(), "@" | "*") {
+        return Err(bad()); // the forms below cut one text, not a list
     }
     let current = current.unwrap_or_default();
     if let Some(range) = rest.strip_prefix(':') {

@@ -202,14 +202,14 @@ impl Process {
 
     fn monitor_info(&mut self, [monitor, info, _, _]: [u64; 4], wide: bool) -> bool {
         if monitor != MONITOR {
-            self.win_error = ERROR_INVALID_MONITOR;
+            self.set_error(ERROR_INVALID_MONITOR);
             return false;
         }
         let size = self.peek32(info);
         // MONITORINFO is 40 bytes, MONITORINFOEX has the device name (32 characters) after it
         let extended = size == if wide { 104 } else { 72 };
         if (size != 40 && !extended) || !self.accessible(info, size as u64, true) {
-            self.win_error = ERROR_INVALID_PARAMETER;
+            self.set_error(ERROR_INVALID_PARAMETER);
             return false;
         }
         let words = [0, 0, SCREEN.0, SCREEN.1, 0, 0, SCREEN.0, SCREEN.1 - TASKBAR, 1];
@@ -234,7 +234,7 @@ impl Process {
             return false;
         }
         if self.peek32(out) as u64 != DISPLAY_DEVICE_W {
-            self.win_error = ERROR_INVALID_PARAMETER;
+            self.set_error(ERROR_INVALID_PARAMETER);
             return false;
         }
         let _ = self.copy_in(out + 4, &[0u8; 836], true, false);
@@ -261,7 +261,7 @@ impl Process {
             0x70 => number(self, 10),                                             // SPI_GETMOUSESPEED
             _ => {
                 let _ = value;
-                self.win_error = ERROR_INVALID_PARAMETER;
+                self.set_error(ERROR_INVALID_PARAMETER);
                 false
             }
         }
@@ -346,7 +346,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "ClientToScreen" | "ScreenToClient" => {
             // the window lies at the origin of the screen: the point is the same in both
             if window_of(p, a[0]).is_none() {
-                p.win_error = ERROR_INVALID_WINDOW;
+                p.set_error(ERROR_INVALID_WINDOW);
                 return none;
             }
             Done::Return(p.point_of(a[1]).is_some() as u64)
@@ -441,7 +441,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // EnumDisplayMonitors(context, clip, function, data): the one monitor goes to the function
         "EnumDisplayMonitors" => {
             if a[2] == 0 {
-                p.win_error = ERROR_INVALID_PARAMETER;
+                p.set_error(ERROR_INVALID_PARAMETER);
                 return none;
             }
             if p.winx.monitor_rect == 0 {
@@ -468,14 +468,14 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // RegisterRawInputDevices is in window.rs; no other device is a raw input device here
         "GetRawInputDeviceList" => {
             if !p.accessible(a[1], 4, true) {
-                p.win_error = ERROR_INVALID_PARAMETER;
+                p.set_error(ERROR_INVALID_PARAMETER);
                 return Done::Return(u32::MAX as u64);
             }
             p.store_dword(a[1], 0);
             none
         }
         "GetRawInputDeviceInfoW" => {
-            p.win_error = ERROR_INVALID_PARAMETER;
+            p.set_error(ERROR_INVALID_PARAMETER);
             Done::Return(u32::MAX as u64)
         }
         "SystemParametersInfoW" | "SystemParametersInfoA" => Done::Return(p.system_parameter(a[0], a[1], a[2]) as u64),

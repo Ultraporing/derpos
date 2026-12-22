@@ -64,8 +64,8 @@ fn an_import_is_sorted_by_who_would_have_to_provide_it() {
     assert_eq!(kind("KERNEL32.dll", "ExitProcess"), Kind::Present);
     assert_eq!(kind("KERNEL32.dll", "NoSuchFunctionW"), Kind::Core);
     assert_eq!(kind("api-ms-win-core-file-l1-1-0.dll", "NoSuchFunctionW"), Kind::Core);
-    assert_eq!(kind("api-ms-win-crt-heap-l1-1-0.dll", "malloc"), Kind::Runtime);
-    assert_eq!(kind("VCRUNTIME140.dll", "_CxxThrowException"), Kind::Runtime);
+    assert_eq!(kind("api-ms-win-crt-utility-l1-1-0.dll", "qsort"), Kind::Runtime);
+    assert_eq!(kind("VCRUNTIME140.dll", "__RTDynamicCast"), Kind::Runtime);
     assert_eq!(kind("helper.dll", "help"), Kind::Present);
     assert_eq!(kind("helper.dll", "#3"), Kind::Ordinal);
     assert_eq!(kind("d3d11.dll", "D3D11CreateDevice"), Kind::System);

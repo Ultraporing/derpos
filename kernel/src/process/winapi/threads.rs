@@ -66,14 +66,13 @@ impl Process {
     /// The handle is a thread object (`sync.rs`); CREATE_SUSPENDED threads go through `ThreadGate` first.
     pub(super) fn create_thread(&mut self, [stack_size, function, parameter, flags]: [u64; 4], id_address: u64) -> u64 {
         let fail = |p: &mut Process, code| {
-            p.win_error = code;
+            p.set_error(code);
             0
         };
         if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
             return fail(self, 8);
         }
-        let stack_size =
-            if stack_size == 0 { 1 << 20 } else { stack_size.clamp(1 << 16, 64 << 20) }.div_ceil(PAGE) * PAGE;
+        let stack_size = stack_reserve(stack_size, flags) + super::faults::RESERVE;
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
         // the thread environment block and the array of its thread local storage
         let block_size = 0x2000;
@@ -85,6 +84,7 @@ impl Process {
         }
         let (stack, block) = (stack as u64, block as u64);
         let top = stack + stack_size;
+        self.guard_thread_stack(stack..top);
         let return_stub = match self.stub_for("$thread_return") {
             Ok(a) => a,
             Err(_) => return fail(self, 8),
@@ -123,6 +123,20 @@ impl Process {
     }
 }
 
+/// The bytes of stack a thread can use. A size without STACK_SIZE_PARAM_IS_A_RESERVATION (0x10000) is a commit size,
+/// as on Windows: the reserve stays 1 MiB unless the size is larger. The guard comes on top.
+fn stack_reserve(size: u64, flags: u64) -> u64 {
+    const DEFAULT: u64 = 1 << 20;
+    const MAXIMUM: u64 = 64 << 20;
+    let size = size.min(MAXIMUM);
+    let reserve = match (size, flags & 0x1_0000 != 0) {
+        (0, _) => DEFAULT,
+        (_, true) => size.max(1 << 16),
+        (_, false) => size.max(DEFAULT).next_multiple_of(DEFAULT),
+    };
+    reserve.div_ceil(PAGE) * PAGE
+}
+
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let none = Done::Return(0);
     match name {
@@ -130,7 +144,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "WaitOnAddress" => {
             let size = a[2];
             if !matches!(size, 1 | 2 | 4 | 8) || !p.accessible(a[0], size, false) || !p.accessible(a[1], size, false) {
-                p.win_error = 87;
+                p.set_error(87);
                 return none;
             }
             let deadline = if a[3] & 0xFFFF_FFFF == 0xFFFF_FFFF { None } else { deadline_in(a[3] & 0xFFFF_FFFF) };
@@ -144,14 +158,14 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             if size == 4 && a[0] % 4 == 0 {
                 let expected = unsafe { (a[1] as *const u32).read_unaligned() } as u64;
                 if p.futex_wait_until(a[0], expected, deadline) == ETIMEDOUT {
-                    p.win_error = 1460;
+                    p.set_error(1460);
                     return none;
                 }
                 return Done::Return(1);
             }
             while equal(p) {
                 if deadline.is_some_and(|d| cpu::ticks() >= d) {
-                    p.win_error = 1460;
+                    p.set_error(1460);
                     return none;
                 }
                 if p.interrupted() {
@@ -194,7 +208,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let r = p.futex_wait_until(a[0], seen, deadline);
             p.srw_acquire(a[1]);
             if r == ETIMEDOUT {
-                p.win_error = 1460;
+                p.set_error(1460);
                 return none;
             }
             Done::Return(1)
@@ -210,7 +224,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // without fibers, their storage is the thread's
         "TlsAlloc" | "FlsAlloc" => {
             if p.winx.tls_slots >= 64 {
-                p.win_error = 1168;
+                p.set_error(1168);
                 return Done::Return(0xFFFF_FFFF);
             }
             p.winx.tls_slots += 1;
@@ -220,10 +234,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "TlsGetValue" | "TlsSetValue" | "FlsGetValue" | "FlsSetValue" => {
             let slot = task::gs_base() + 0x200 + (a[0] & 63) * 8;
             if a[0] >= 64 || !p.accessible(slot, 8, true) {
-                p.win_error = 87;
+                p.set_error(87);
                 return none;
             }
-            p.win_error = 0;
+            p.set_error(0);
             if name.ends_with("SetValue") {
                 unsafe { (slot as *mut u64).write_unaligned(a[1]) };
                 Done::Return(1)

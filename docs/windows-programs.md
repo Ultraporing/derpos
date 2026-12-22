@@ -40,22 +40,32 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance, the
   environment and current folder of a child)
 - Named pipes (#92): `CreateNamedPipeA/W`, `ConnectNamedPipe`, `DisconnectNamedPipe`, `CreateFile` of `\\.\pipe\name`,
-  `WaitNamedPipeA/W`, `TransactNamedPipe`, `PeekNamedPipe`, `SetNamedPipeHandleState`, `GetNamedPipeInfo` and
-  `GetNamedPipeHandleState`, in byte and message mode, inbound, outbound or duplex. The names belong to one run: the
-  program and the programs it starts see each other's pipes, nothing else does. Limits: 32 names, 128 instances,
-  200 characters per name, 64 KiB per direction (a message at most that long). Calls wait, except on handles
-  opened with `FILE_FLAG_OVERLAPPED` (there is no `PIPE_NOWAIT`, `CallNamedPipe` or client impersonation), and the
-  security attributes only decide whether a child inherits the handle
-- Overlapped I/O (#92): `ReadFile`, `WriteFile` and `ConnectNamedPipe` with an `OVERLAPPED` on a handle opened with
-  `FILE_FLAG_OVERLAPPED` (`CreateNamedPipe`, `CreateFile`), `GetOverlappedResult(Ex)`, `CancelIo`, `CancelIoEx`, the
-  event of the `OVERLAPPED` and `HasOverlappedIoCompleted`. What cannot finish at once returns `ERROR_IO_PENDING` and
-  is queued with the process (64 operations, 4 MiB of data waiting to be written); it finishes while the program runs:
-  in the wait functions, in `GetOverlappedResult` and at most once per tick in any other call, so a result can come up
+  `WaitNamedPipeA/W`, `CallNamedPipeA/W`, `TransactNamedPipe`, `PeekNamedPipe`, `SetNamedPipeHandleState`,
+  `GetNamedPipeInfo` and `GetNamedPipeHandleStateA/W`, in byte and message mode, inbound, outbound or duplex. The
+  names belong to one run: the program and the programs it starts see each other's pipes, nothing else does. Limits:
+  32 names, 128 instances, 200 characters per name, 64 KiB per direction (a message at most that long). Calls wait,
+  except on handles opened with `FILE_FLAG_OVERLAPPED` and in the mode `PIPE_NOWAIT` (a transaction waits even then, as
+  on Windows). There is no client impersonation, and the security attributes only decide whether a child inherits the
+  handle
+- Overlapped I/O (#92): `ReadFile`, `WriteFile`, `ConnectNamedPipe` and `TransactNamedPipe` with an `OVERLAPPED` on a
+  handle opened with `FILE_FLAG_OVERLAPPED` (`CreateNamedPipe`, `CreateFile`), `GetOverlappedResult(Ex)`, `CancelIo`,
+  `CancelIoEx`, the event of the `OVERLAPPED` and `HasOverlappedIoCompleted`. What cannot finish at once returns
+  `ERROR_IO_PENDING` and is queued with the process (64 operations, 4 MiB of data waiting to be written); it finishes
+  while the program runs: in the wait functions, in `GetOverlappedResult` and at most once per tick in any other call, so a result can come up
   to 10 ms late. The `OVERLAPPED` and the buffer are checked again at that moment. A written buffer is copied at the
-  call. Closing the handle cancels what waits. Files finish at once, from the offset in the `OVERLAPPED`. No
-  completion ports or `ReadFileEx` routines; `CancelIo` ends the operations of the handle of any thread. Rust's
+  call. Closing the handle cancels what waits. Files finish at once, from the offset in the `OVERLAPPED`. `CancelIo`
+  ends the operations the calling thread started, `CancelIoEx` those of any thread. Rust's
   `std::process::Command` with captured output works (it makes its pipes with `NtOpenFile`, `NtCreateNamedPipeFile`
   and reads them overlapped); `NUL` opens as an empty device
+- Completion ports (#92): `CreateIoCompletionPort`, `GetQueuedCompletionStatus(Ex)`, `PostQueuedCompletionStatus` and
+  `SetFileCompletionNotificationModes` (`FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`), for named pipes and files and with any
+  number of threads. Limits: 64 ports, 16384 packets per port; when a port is full, posting to it and starting an
+  operation on its files fail with error 1450, so no result is lost. The number of threads that may run at once is
+  ignored. No `BindIoCompletionCallback`, no thread pool I/O objects and no sockets
+- Completion routines (#92): `ReadFileEx`, `WriteFileEx` and `QueueUserAPC` (at most 1024 waiting). They run in their
+  thread while it waits alertably: `SleepEx`, `WaitForSingleObjectEx`, `WaitForMultipleObjectsEx`,
+  `SignalObjectAndWait`, `GetOverlappedResultEx` and `GetQueuedCompletionStatusEx`. Unlike on Windows a routine queued
+  for a thread that has not begun yet runs at its first alertable wait, not before its function
 - `STARTUPINFOEX` with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`: the child inherits just the listed handles (they must be
   inheritable). Other attributes are refused
 - Environment variables and the current folder of the program (`SetEnvironmentVariable`, `SetCurrentDirectory`);
@@ -106,7 +116,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 - 32-bit and 16-bit programs
 - Most programs with windows of their own, and 3D games
-- Completion routines of timers and `ReadFileEx`, I/O completion ports, file mappings between programs
+- Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.
@@ -117,8 +127,9 @@ The x64 exception functions run in the program (`derpbase.dll`, `userland/window
 them on Windows; the kernel only says which module an address lies in (`RtlPcToFileHeader`). A frame is unwound with
 the unwind codes of the `.pdata` table of its module, and the handler of each frame is called in two passes: the first
 asks the filters (`__except`) or language handlers, the second runs the termination handlers (`__finally`, destructors)
-on the way to the frame that handles it. Language handlers of the C++ runtime DLLs that come from the installation use
-the same functions. An exception nobody handles ends the program with the exception code as its exit code (the filter
+on the way to the frame that handles it. Language handlers of the C++ runtime (its DLLs, or a copy linked into the program) use
+the same functions; `STATUS_UNWIND_CONSOLIDATE`, their way to run a `catch` block below the frames that are given up, works.
+A frame is also unwound from the middle of an epilog, whose instructions are read as Windows does. An exception nobody handles ends the program with the exception code as its exit code (the filter
 of `SetUnhandledExceptionFilter` decides first). The tables are checked against the size of their image, chains and
 walks have limits, and a stack pointer that does not rise ends the walk.
 
@@ -127,18 +138,26 @@ thread that faulted and continues it at `KiUserExceptionDispatcher` of `derpbase
 handlers, the frame handlers and the filter like `RaiseException` does. The codes are Windows': access violation
 (`0xC0000005`, parameter 0 is 0 read, 1 write, 8 execute, parameter 1 the address; a general protection fault is one
 with address -1), divide by zero, breakpoint (`int3`), single step, illegal instruction, privileged instruction,
-floating point and alignment faults. A stack overflow into the last 16 KiB of the first thread's stack is
-`STATUS_STACK_OVERFLOW` and has those pages to run its handler on (once; other threads' overflows still end the
-program). A handler that continues execution gets the registers it left in the context, including the floating point
+floating point and alignment faults. The status of the x87 and SSE units says which floating point
+fault it was. A stack overflow into the last 28 KiB of a thread's stack is `STATUS_STACK_OVERFLOW` and has 24 of them to
+run its handler on. They are closed again as soon as the stack is unwound, so the next overflow is an exception too;
+`_resetstkoflw` does the same (on Windows a program has to call it). A handler that continues execution gets the registers it left in the context, including the floating point
 registers. The kernel trusts nothing the program controls: the frame is built only after the whole range on the stack is
 checked to be the program's writable memory, it starts zeroed, and when the frame does not fit, no `derpbase.dll` is
-loaded, or the fault happens inside `derpbase.dll`, the program ends as before (`program stopped: CPU exception`, exit
+loaded, or the search for a handler itself faults (a damaged stack), the program ends as before (`program stopped: CPU exception`, exit
 code 139). A fault nobody handles ends the same way, after the filter of `SetUnhandledExceptionFilter` had its say.
 `AddVectoredExceptionHandler`, `AddVectoredContinueHandler` and their `Remove` functions work (64 handlers of each kind,
-kept in lock free tables).
+kept in lock free tables). As on Windows, a vectored handler may go on after a noncontinuable
+exception, but a frame handler that tries gets `STATUS_NONCONTINUABLE_EXCEPTION`.
 
-Not yet: the C++ handler of programs that bring no runtime DLL (`__CxxFrameHandler3` stays a stub), unwinding from the
-middle of an epilog, the history table of `RtlLookupFunctionEntry`, and faults of 32 bit programs.
+C++ exceptions work without a runtime DLL, too (`seh/cxx`): `_CxxThrowException` and the handlers `__CxxFrameHandler3` and
+`__CxxFrameHandler4` read the tables Microsoft's compiler (and Rust, for panics) writes: destructors, `catch` by type,
+reference, base class and `...`, `throw;`, exceptions that leave a `catch` block, and `noexcept`. If a runtime DLL lies
+beside the program or in the installation, that one is used. `memcpy`, `strlen`, `_initterm` and their like also run in
+`derpbase.dll`, with unwind information, so that a fault in them can be caught.
+
+Not yet: the history table of `RtlLookupFunctionEntry`, dynamic exception specifications (`throw(type)`, removed in
+C++17), an exception in a `__finally` block that leaves a running unwind (a collided unwind), and faults of 32 bit programs.
 
 ## File mappings
 

@@ -74,7 +74,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         // SetWaitableTimer(handle, &due, period, routine, argument, resume); SetWaitableTimerEx alike
         "SetWaitableTimer" | "SetWaitableTimerEx" | "CancelWaitableTimer" => {
             if !matches!(p.object_kind(a[0]), Some(TIMER_MANUAL | TIMER_AUTO)) {
-                p.win_error = 6;
+                p.set_error(6);
                 return Done::Return(0);
             }
             if name == "CancelWaitableTimer" {
@@ -83,16 +83,16 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             }
             let period = a[2] as i32;
             if period < 0 || !p.accessible(a[1], 8, false) {
-                p.win_error = 87;
+                p.set_error(87);
                 return Done::Return(0);
             }
             if a[3] != 0 {
-                p.win_error = 50;
+                p.set_error(50);
                 return Done::Return(0);
             }
             let due = p.peek64(a[1]) as i64;
             p.set_timer(a[0], due, period as u64);
-            p.win_error = 0;
+            p.set_error(0);
             Done::Return(1)
         }
         _ => Done::Next,

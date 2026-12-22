@@ -1,20 +1,45 @@
 //! The patterns of `case`: `*`, `?`, `[abc]`, `[a-z]` and `[!abc]` (case matters).
 
-/// Does `text` match `pattern`? A `*` can take any number of characters; no recursion, so no pattern can run deep.
+use alloc::vec::Vec;
+
+/// A character of a pattern.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mark {
+    /// It means what it means in a pattern (`*`, `[`, ...).
+    Pattern(char),
+    /// It was in quotes and stands for itself, also inside a `[...]`.
+    Plain(char),
+}
+
+impl Mark {
+    fn char(self) -> char {
+        let (Mark::Pattern(c) | Mark::Plain(c)) = self;
+        c
+    }
+}
+
+/// Does `text` match `pattern`?
 pub fn matches(pattern: &str, text: &str) -> bool {
-    let (p, t): (alloc::vec::Vec<char>, alloc::vec::Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    matches_marks(&pattern.chars().map(Mark::Pattern).collect::<Vec<_>>(), text)
+}
+
+/// `matches` for a pattern with quoted parts. A `*` can take any number of characters; no recursion, so no pattern can
+/// run deep.
+pub fn matches_marks(p: &[Mark], text: &str) -> bool {
+    use Mark::Pattern;
+    let t: Vec<char> = text.chars().collect();
     let (mut pi, mut ti) = (0, 0);
     let mut star: Option<(usize, usize)> = None; // where the last `*` was, and the text position it has taken up to
     while ti < t.len() {
         let (ok, width) = match p.get(pi) {
-            Some('*') => {
+            Some(Pattern('*')) => {
                 star = Some((pi, ti));
                 pi += 1;
                 continue;
             }
-            Some('?') => (true, 1),
-            Some('[') => class(&p, pi, t[ti]),
-            Some(&c) => (c == t[ti], 1),
+            Some(Pattern('?')) => (true, 1),
+            Some(Pattern('[')) => class(p, pi, t[ti]),
+            Some(c) => (c.char() == t[ti], 1),
             None => (false, 0),
         };
         if ok {
@@ -28,26 +53,26 @@ pub fn matches(pattern: &str, text: &str) -> bool {
             return false;
         }
     }
-    p[pi..].iter().all(|&c| c == '*')
+    p[pi..].iter().all(|&c| c == Pattern('*'))
 }
 
 /// Does the `[...]` at `p[at]` hold `c`, and how many pattern characters is it (an unclosed `[` is a plain one)?
-fn class(p: &[char], at: usize, c: char) -> (bool, usize) {
-    let close = p[at + 1..].iter().skip(1).position(|&x| x == ']').map(|e| at + 2 + e);
+fn class(p: &[Mark], at: usize, c: char) -> (bool, usize) {
+    let close = p[at + 1..].iter().skip(1).position(|&x| x == Mark::Pattern(']')).map(|e| at + 2 + e);
     let Some(close) = close else { return (c == '[', 1) };
     let mut set = &p[at + 1..close];
-    let negate = matches!(set.first(), Some('!' | '^'));
+    let negate = matches!(set.first(), Some(Mark::Pattern('!' | '^')));
     if negate {
         set = &set[1..];
     }
     let mut hit = false;
     let mut i = 0;
     while i < set.len() {
-        if set.get(i + 1) == Some(&'-') && i + 2 < set.len() {
-            hit |= set[i] <= c && c <= set[i + 2];
+        if set.get(i + 1) == Some(&Mark::Pattern('-')) && i + 2 < set.len() {
+            hit |= set[i].char() <= c && c <= set[i + 2].char();
             i += 3;
         } else {
-            hit |= set[i] == c;
+            hit |= set[i].char() == c;
             i += 1;
         }
     }
@@ -82,7 +107,7 @@ pub fn trim_suffix<'a>(text: &'a str, pattern: &str, longest: bool) -> Option<&'
 }
 
 /// Every character boundary of the text, the start and the end included (none if the text is long).
-fn cut_points(text: &str) -> Option<alloc::vec::Vec<usize>> {
+fn cut_points(text: &str) -> Option<Vec<usize>> {
     if text.len() > MAX_TRIM {
         return None;
     }
@@ -107,4 +132,14 @@ pub fn selftest() -> bool {
         && matches("*.ds", "x.ds")
         && matches("a*b*c", "aXbYbZc")
         && matches("[", "[")
+        && quoted_class()
+}
+
+/// `[a"*]-"z]`: the quoted `*`, `]` and `-` are characters of the class.
+fn quoted_class() -> bool {
+    let plain = |text: &str| text.chars().map(Mark::Plain).collect::<Vec<_>>();
+    let open = |text: &str| text.chars().map(Mark::Pattern).collect::<Vec<_>>();
+    let class = [open("[a"), plain("*]-"), open("z]")].concat();
+    ["a", "*", "]", "-", "z"].iter().all(|c| matches_marks(&class, c))
+        && ["b", "[", "", "az"].iter().all(|c| !matches_marks(&class, c))
 }

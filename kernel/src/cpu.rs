@@ -444,14 +444,15 @@ fn harden() {
     use core::arch::x86_64::{__cpuid, __cpuid_count};
     let extended = if __cpuid(0).eax >= 7 { __cpuid_count(7, 0) } else { __cpuid(0) };
     let has = |bit: u32, reg: u32| __cpuid(0).eax >= 7 && reg >> bit & 1 != 0;
-    let mut cr4_bits = 0u64;
+    // faults of the x87 and SSE units arrive as exceptions 16 and 19 (CR0.NE, CR4.OSFXSR and OSXMMEXCPT)
+    let mut cr4_bits = 3u64 << 9;
     if has(7, extended.ebx) {
         cr4_bits |= 1 << 20; // SMEP
     }
     unsafe {
         let (cr0, cr4): (u64, u64);
         asm!("mov {}, cr0", out(reg) cr0);
-        asm!("mov cr0, {}", in(reg) cr0 | 1 << 16);
+        asm!("mov cr0, {}", in(reg) cr0 | 1 << 16 | 1 << 5);
         asm!("mov {}, cr4", out(reg) cr4);
         asm!("mov cr4, {}", in(reg) cr4 | cr4_bits);
     }

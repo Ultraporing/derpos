@@ -92,6 +92,18 @@ pub(super) fn win_steps() -> Vec<Step> {
         "cp testdll.dll GAME/PLUG2/late.dll",
         "run GAME/winstd.exe dllpath",
         "run winstd.exe dllbroken",
+        "run winstd.exe completion",
+        "run winstd.exe alertable winstd.exe",
+        "run winstd.exe pipecalls",
+        "run winstd.exe portforged",
+        "run winstd.exe cxx",
+        "run winstd.exe cxxnoexcept3",
+        "run winstd.exe cxxnoexcept4",
+        "run winstd.exe sehmore",
+        "run winstd.exe sehsse",
+        "run winstd.exe sehepilog",
+        "run winstd.exe sehbroken",
+        "echo alive",
     ]
 }
 
@@ -227,6 +239,32 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             include_str!("../windows/dlls.txt"),
             "Windows program: DLL search order, forwarded exports, delay-loaded imports and module names as on Windows",
         ),
+        (86, include_str!("../windows/completion.txt"), "Windows program: I/O completion ports behave as on Windows"),
+        (
+            87,
+            include_str!("../windows/alertable.txt"),
+            "Windows program: ReadFileEx, WriteFileEx and QueueUserAPC routines run in alertable waits as on Windows",
+        ),
+        (
+            88,
+            include_str!("../windows/pipecalls.txt"),
+            "Windows program: CallNamedPipe, overlapped TransactNamedPipe and PIPE_NOWAIT behave as on Windows",
+        ),
+        (
+            90,
+            include_str!("../windows/cxx.txt"),
+            "Windows program: C++ exceptions with the tables of __CxxFrameHandler3 and 4, and Rust panics, as on Windows",
+        ),
+        (
+            93,
+            include_str!("../windows/sehmore.txt"),
+            "Windows program: x87 faults, privileged instructions, faults in DLL functions and noncontinuable exceptions",
+        ),
+        (
+            95,
+            include_str!("../windows/sehepilog.txt"),
+            "Windows program: unwinding from every instruction of an epilog gives what Windows gives",
+        ),
     ];
     for (step, expected, check) in as_on_windows {
         if !owin[step].contains(expected) {
@@ -254,6 +292,23 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             && owin[46].contains("pool forged done, work ran 1")
             && owin[47].contains("alive"),
     );
+    let forged = [
+        "forged port: 0 6",
+        "bad address: 0 998 0 998",
+        "the packet is still there: 1 ffff800000001000",
+        "posts end: true 1450",
+        "ports end: true 1450",
+        "routines end: true 1450",
+        "they run: 192",
+        "no routine: 0 87",
+        "overlapped nowhere: 0 998",
+        "a routine nowhere",
+    ];
+    let refused = forged.iter().all(|line| owin[89].contains(line)) && !owin[89].contains("still here");
+    if !refused {
+        println!("forged ports: {}", owin[89]);
+    }
+    r.check("Windows program: forged completion ports and routines do no harm", refused && owin[90].contains("alive"));
     r.check(
         "Windows program: an exception nobody handles ends the program with its code",
         owin[52].contains("sehbad: raising")
@@ -316,8 +371,36 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
         broken.iter().all(|line| owin[85].contains(line)),
     );
     r.check(
-        "Windows program: a stack overflow is an exception the program can handle",
-        owin[56].contains("overflow: 1 code c00000fd") && owin[56].contains("sehstack: done"),
+        "Windows program: a stack overflow is an exception the program can handle, again and again, in every thread",
+        (1..=3).all(|n| {
+            owin[56].contains(&format!("overflow {n}: 1 code c00000fd reset true"))
+                && owin[56].contains(&format!("overflow of a thread {n}: 1 code c00000fd reset true"))
+        }) && owin[56].contains("sehstack: done"),
+    );
+    r.check(
+        "Windows program: a C++ exception that leaves a noexcept function ends the program",
+        [91, 92].iter().all(|&step: &usize| {
+            owin[step].contains("noexcept: throwing")
+                && !owin[step].contains("still here")
+                && owin[step].contains("exit code -1073740791") // 0xC0000409
+        }),
+    );
+    // QEMU without KVM never raises SSE faults: then no line has an exception
+    let sse = include_str!("../windows/sehsse.txt");
+    let none = sse.lines().filter(|line| line.starts_with("sse ")).all(|line| {
+        let name = line.split(':').next().unwrap_or(line);
+        owin[94].contains(&format!("{name}: 0 code 0 "))
+    });
+    r.check(
+        "Windows program: SSE faults have Windows' codes (where the CPU raises them)",
+        owin[94].contains(sse) || none && owin[94].contains("sehsse: done"),
+    );
+    r.check(
+        "Windows program: a fault on a damaged stack ends the program only",
+        owin[96].contains("sehbroken: illegal instruction")
+            && !owin[96].contains("still here")
+            && owin[96].contains("exit code 139")
+            && owin[97].contains("alive"),
     );
     r.check(
         "Windows program: a CPU fault nobody handles still stops the program with exit code 139",

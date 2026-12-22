@@ -66,7 +66,7 @@ pub(super) struct Mappings {
 
 impl Process {
     fn mapping_fail(&mut self, error: u32) -> Done {
-        self.win_error = error;
+        self.set_error(error);
         Done::Return(0)
     }
 
@@ -238,7 +238,7 @@ impl Process {
             return self.mapping_fail(8);
         }
         let handle = self.create_named(name, wide, FILE_MAPPING, 0, 0);
-        if handle == 0 || self.win_error == 183 {
+        if handle == 0 || self.last_error() == 183 {
             return Done::Return(handle); // no memory or name taken: the error is set
         }
         let pages = size.div_ceil(PAGE);
@@ -281,7 +281,7 @@ impl Process {
             views: Vec::new(),
             closed: false,
         });
-        self.win_error = 0;
+        self.set_error(0);
         Done::Return(handle)
     }
 
@@ -343,7 +343,7 @@ impl Process {
         }
         let address = view.address;
         self.winx.mappings.list[i].views.push(view);
-        self.win_error = 0;
+        self.set_error(0);
         Done::Return(address)
     }
 
@@ -377,7 +377,7 @@ impl Process {
         if m.closed && m.views.is_empty() {
             self.drop_mapping(i);
         }
-        self.win_error = 0;
+        self.set_error(0);
         Done::Return(1)
     }
 
@@ -400,7 +400,7 @@ impl Process {
         {
             return self.mapping_fail(29);
         }
-        self.win_error = 0;
+        self.set_error(0);
         Done::Return(1)
     }
 

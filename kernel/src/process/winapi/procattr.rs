@@ -19,17 +19,17 @@ impl Process {
         let count = count & 0xFFFF_FFFF;
         let needed = HEADER + count * ENTRY;
         if count == 0 || count > MOST_ENTRIES || !self.accessible(size_at, 8, true) {
-            self.win_error = 87;
+            self.set_error(87);
             return false;
         }
         let have = self.peek64(size_at);
         self.store_qword(size_at, needed);
         if list == 0 || have < needed {
-            self.win_error = INSUFFICIENT_BUFFER;
+            self.set_error(INSUFFICIENT_BUFFER);
             return false;
         }
         if !self.accessible(list, needed, true) {
-            self.win_error = 87;
+            self.set_error(87);
             return false;
         }
         self.store_dword(list, count as u32);
@@ -45,7 +45,7 @@ impl Process {
         let room =
             used < capacity && capacity <= MOST_ENTRIES && self.accessible(a[0], HEADER + capacity * ENTRY, true);
         if !known || !room || a[3] == 0 || size > MOST_HANDLES * 8 {
-            self.win_error = 87;
+            self.set_error(87);
             return false;
         }
         let at = a[0] + HEADER + used * ENTRY;

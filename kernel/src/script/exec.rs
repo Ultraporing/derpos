@@ -3,10 +3,13 @@
 
 mod extra;
 
+pub use extra::{expand_typed, interruptible};
+
 use super::parse::{self, Command, Node};
 use super::{interrupt, set_status, status};
 use crate::console::SLOTS;
 use crate::files::Files;
+use crate::vars::{restore_parameters, swap_parameters};
 use crate::{efi, println, shell};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -75,34 +78,32 @@ struct Run<'a> {
     files: &'a mut Files,
 }
 
-/// The positional parameters `$0`..`$9` and `$#`, saved around a script and restored after it.
-fn swap_parameters(name: &str, args: &[String]) -> Vec<(String, Option<String>)> {
-    let mut saved = Vec::new();
-    let mut set = |key: String, value: Option<String>| {
-        saved.push((key.clone(), crate::vars::variable_get(&key)));
-        match value {
-            Some(v) => crate::vars::variable_set(&key, &v),
-            None => crate::vars::variable_unset(&key),
+impl<'a> Run<'a> {
+    fn new(
+        name: &'a str,
+        functions: Vec<(&'a str, &'a [Node])>,
+        echo: bool,
+        runtime: &'a efi::RuntimeServices,
+        files: &'a mut Files,
+    ) -> Run<'a> {
+        Run {
+            name,
+            functions,
+            calls: 0,
+            locals: Vec::new(),
+            substitutions: 0,
+            capturing: false,
+            echo,
+            errexit: true,
+            exit_trap: None,
+            err_trap: None,
+            in_trap: false,
+            err_told: false,
+            runtime,
+            files,
         }
-    };
-    set(String::from("0"), Some(String::from(name)));
-    for n in 1..=9usize {
-        set(alloc::format!("{n}"), args.get(n - 1).cloned());
     }
-    set(String::from("#"), Some(alloc::format!("{}", args.len())));
-    saved
-}
 
-fn restore_parameters(saved: Vec<(String, Option<String>)>) {
-    for (key, old) in saved.into_iter().rev() {
-        match old {
-            Some(v) => crate::vars::variable_set(&key, &v),
-            None => crate::vars::variable_unset(&key),
-        }
-    }
-}
-
-impl Run<'_> {
     /// Counts one step; `Some` when the script has to stop.
     fn step(&self) -> Option<Flow> {
         if interrupt::interrupted() {
@@ -120,6 +121,19 @@ impl Run<'_> {
     /// Runs a command line; its status is in `status()` afterwards.
     fn execute(&mut self, command: &Command) -> Flow {
         self.err_told = false;
+        if command.here.is_none()
+            && let Some(result) = crate::vars::arithmetic_line(&command.text)
+        {
+            // `$(( X++ ))` alone on a line: nothing is run, only an error is a failure
+            if self.echo && !command.quiet {
+                println!("> {}", command.text);
+            }
+            set_status(result.is_err() as i32);
+            if let Err(error) = result {
+                println!("{error}");
+            }
+            return Flow::Done;
+        }
         let line = match self.expand(&command.text) {
             Ok(line) => line,
             Err(error) => {
@@ -139,12 +153,27 @@ impl Run<'_> {
         }
     }
 
+    /// Runs the condition of an `if` or `while`; `$(( ))` alone is true if it is not 0.
+    fn condition(&mut self, command: &Command) -> Flow {
+        let Some(result) = crate::vars::arithmetic_line(&command.text) else { return self.execute(command) };
+        match result {
+            Ok(value) => {
+                if self.echo && !command.quiet {
+                    println!("> {}", command.text);
+                }
+                set_status((value == 0) as i32);
+                Flow::Done
+            }
+            Err(error) => self.expansion_failed(command.line, &error),
+        }
+    }
+
     /// Runs a line whose variables are replaced: a script word (`exit`, `return`, a function) or a shell command.
     fn dispatch(&mut self, line: &str) -> Flow {
         self.err_told = false; // a `$(...)` in the line may have set it
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         let option = word == "set" && matches!(rest.trim(), "-e" | "+e" | "-u" | "+u");
-        if option || matches!(word, "local" | "trap" | "trace") {
+        if option || matches!(word, "local" | "trap" | "trace" | "shift") {
             set_status(0); // these succeed unless they say otherwise: no failure of the command before is theirs
         }
         match word {
@@ -164,6 +193,12 @@ impl Run<'_> {
             "continue" if rest.trim().is_empty() => return Flow::Continue,
             "local" => self.local(rest),
             "trap" => self.trap(rest),
+            "shift" => {
+                if !crate::vars::shift(rest) {
+                    println!("shift: there are not that many arguments");
+                    super::fail();
+                }
+            }
             "set" if option => self.option(rest.trim()),
             "trace" => match rest.trim() {
                 "on" => self.echo = true,
@@ -185,7 +220,13 @@ impl Run<'_> {
             println!("{}: functions nested more than {MAX_CALLS} deep", self.name);
             return Flow::Failed(2);
         }
-        let saved = swap_parameters(name, &args);
+        let saved = match swap_parameters(name, &args) {
+            Ok(saved) => saved,
+            Err(error) => {
+                println!("{}: {name}: {error}", self.name);
+                return Flow::Failed(2);
+            }
+        };
         self.calls += 1;
         self.locals.push(Vec::new());
         let flow = self.block(body);
@@ -257,7 +298,7 @@ impl Run<'_> {
             if let Some(stop) = self.step() {
                 return stop;
             }
-            match self.execute(condition) {
+            match self.condition(condition) {
                 Flow::Done => {}
                 other => return other,
             }
@@ -269,7 +310,7 @@ impl Run<'_> {
     }
 
     fn repeat(&mut self, head: &Command, body: &[Node]) -> Flow {
-        let line = match self.expand(&head.text) {
+        let line = match self.expand_text(&head.text) {
             Ok(line) => line,
             Err(error) => return self.expansion_failed(head.line, &error),
         };
@@ -302,7 +343,7 @@ impl Run<'_> {
             if let Some(stop) = self.step() {
                 return stop;
             }
-            match self.execute(condition) {
+            match self.condition(condition) {
                 Flow::Done => {}
                 other => return other,
             }
@@ -338,6 +379,41 @@ impl Run<'_> {
     }
 }
 
+fn run_tree(
+    name: &str,
+    tree: &[Node],
+    args: &[String],
+    options: Options,
+    runtime: &efi::RuntimeServices,
+    files: &mut Files,
+) -> i32 {
+    let saved = match swap_parameters(name, args) {
+        Ok(saved) => saved,
+        Err(error) => {
+            println!("{name}: {error}");
+            return 2;
+        }
+    };
+    let functions = tree
+        .iter()
+        .filter_map(|node| match node {
+            Node::Function { name, body } => Some((name.as_str(), body.as_slice())),
+            _ => None,
+        })
+        .collect();
+    let mut run = Run::new(name, functions, options.echo, runtime, files);
+    let nounset = crate::vars::nounset();
+    let flow = run.block(tree);
+    let code = match flow {
+        Flow::Done | Flow::Break | Flow::Continue => 0,
+        Flow::Exit(code) | Flow::Failed(code) | Flow::Return(code) => code,
+    };
+    let code = run.finish(code);
+    crate::vars::set_nounset(nounset);
+    restore_parameters(saved);
+    code
+}
+
 /// Runs the text of a script. Returns the exit status; it is also left in `status()`.
 pub fn run_text(
     name: &str,
@@ -363,42 +439,7 @@ pub fn run_text(
             println!("{name}: {error}");
             2
         }
-        Ok(tree) => {
-            let saved = swap_parameters(name, args);
-            let functions = tree
-                .iter()
-                .filter_map(|node| match node {
-                    Node::Function { name, body } => Some((name.as_str(), body.as_slice())),
-                    _ => None,
-                })
-                .collect();
-            let mut run = Run {
-                name,
-                functions,
-                calls: 0,
-                locals: Vec::new(),
-                substitutions: 0,
-                capturing: false,
-                echo: options.echo,
-                errexit: true,
-                exit_trap: None,
-                err_trap: None,
-                in_trap: false,
-                err_told: false,
-                runtime,
-                files,
-            };
-            let nounset = crate::vars::nounset();
-            let flow = run.block(&tree);
-            let code = match flow {
-                Flow::Done | Flow::Break | Flow::Continue => 0,
-                Flow::Exit(code) | Flow::Failed(code) | Flow::Return(code) => code,
-            };
-            let code = run.finish(code);
-            crate::vars::set_nounset(nounset);
-            restore_parameters(saved);
-            code
-        }
+        Ok(tree) => run_tree(name, &tree, args, options, runtime, files),
     };
     if DEPTH[super::vt()].fetch_sub(1, Ordering::Relaxed) == 1 {
         interrupt::clear();

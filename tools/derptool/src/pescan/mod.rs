@@ -8,6 +8,8 @@
 mod apinames;
 mod classify;
 mod image;
+#[path = "../../../../kernel/src/process/winapi/modulenames.rs"]
+mod modulenames;
 // the fields only the kernel needs to map an image are not read here
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/process/winapi/pecheck.rs"]

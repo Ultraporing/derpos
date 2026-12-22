@@ -8,7 +8,7 @@ const NO_MORE_ITEMS: u32 = 259;
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let fails = |p: &mut Process, error| {
-        p.win_error = error;
+        p.set_error(error);
         Done::Return(0)
     };
     let succeeds = Done::Return(1);

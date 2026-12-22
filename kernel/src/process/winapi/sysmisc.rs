@@ -69,7 +69,7 @@ impl Process {
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let fail = |p: &mut Process, error: u32| {
-        p.win_error = error;
+        p.set_error(error);
         Done::Return(0)
     };
     match name {

@@ -222,7 +222,7 @@ impl Process {
     pub(super) fn child_thread_count(&mut self, handle: u64, resume: bool) -> u64 {
         let own = self.process_handle(handle).and_then(|id| self.own_of(id));
         let Some(own) = own else {
-            self.win_error = 6;
+            self.set_error(6);
             return u64::from(u32::MAX);
         };
         let before = own.suspended.load(Ordering::Acquire);
@@ -233,7 +233,7 @@ impl Process {
         } else if before > 0 && before < 127 {
             own.suspended.store(before + 1, Ordering::Release);
         } else {
-            self.win_error = 5; // a running thread cannot be stopped
+            self.set_error(5); // a running thread cannot be stopped
             return u64::from(u32::MAX);
         }
         u64::from(before)
@@ -248,7 +248,7 @@ impl Process {
                 true
             }
             _ => {
-                self.win_error = 5;
+                self.set_error(5);
                 false
             }
         }
@@ -273,7 +273,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "CreateProcessA" | "CreateProcessW" => match p.create_process(rsp, name.ends_with('W'), a) {
             Ok(()) => boolean(true),
             Err(error) => {
-                p.win_error = error;
+                p.set_error(error);
                 boolean(false)
             }
         },
@@ -281,14 +281,14 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "OpenProcess" => {
             let id = a[2] as u32;
             if p.own_of(id).is_none() {
-                p.win_error = 87;
+                p.set_error(87);
                 return Done::Return(0);
             }
             Done::Return(p.new_object(PROCESS, 1, id))
         }
         "GetExitCodeProcess" => {
             let Some(id) = p.process_handle(a[0]) else {
-                p.win_error = 6;
+                p.set_error(6);
                 return boolean(false);
             };
             let code = p.exit_code_of(id);
@@ -306,7 +306,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Some(id) if id == p.id => Done::Exit(a[1] as i32),
             Some(id) => boolean(p.terminate(id, a[1] as u32)),
             None => {
-                p.win_error = 6;
+                p.set_error(6);
                 boolean(false)
             }
         },

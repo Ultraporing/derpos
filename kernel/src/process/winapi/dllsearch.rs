@@ -209,7 +209,7 @@ impl Process {
     /// `GetModuleFileName(module, buffer, size)`: the length, or `size` and error 122 if the name had to be cut.
     fn module_file_name(&mut self, [module, buffer, size, _]: [u64; 4], wide: bool) -> u64 {
         let Some(mut name) = self.module_file(module) else {
-            self.win_error = FILE_NOT_FOUND;
+            self.set_error(FILE_NOT_FOUND);
             return 0;
         };
         let size = size & 0xFFFF_FFFF;
@@ -219,7 +219,7 @@ impl Process {
             name.pop();
         }
         if cut {
-            self.win_error = 122;
+            self.set_error(122);
         }
         if size != 0 {
             self.put_chars(wide, buffer, size, &name);
@@ -248,7 +248,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
     let wide = name.ends_with('W');
     let answer = |p: &mut Process, result: Result<u64, u32>| {
         Done::Return(result.unwrap_or_else(|error| {
-            p.win_error = error;
+            p.set_error(error);
             0
         }))
     };

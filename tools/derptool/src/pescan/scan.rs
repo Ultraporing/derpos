@@ -1,8 +1,8 @@
 //! Walking folders (read only) and judging every program with the DLLs beside it.
 
-use super::apinames::SYSTEM_DLLS;
 use super::classify::{Kind, Module, classify, stem};
 use super::image;
+use super::modulenames::SYSTEM_DLLS;
 use super::pecheck::{DLL_ROOM, Header, parse};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

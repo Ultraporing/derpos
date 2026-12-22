@@ -193,7 +193,6 @@ pub struct Process {
     map_limit: u64,         // and the mappings the kernel places: below the stack
     gs_base: u64,           // a Windows program's TEB
     windows: bool,          // a Windows program: its system calls are Win32 stubs (winapi.rs)
-    win_error: u32,         // GetLastError
     cmdline: u64,           // GetCommandLineA
     win_names: Vec<String>, // imports that are not implemented
     winx: winapi::State,
@@ -316,7 +315,6 @@ impl Process {
             map_limit: STACK_TOP - STACK_SIZE - PAGE,
             gs_base: 0,
             windows: false,
-            win_error: 0,
             cmdline: 0,
             win_names: Vec::new(),
             winx: winapi::State::default(),

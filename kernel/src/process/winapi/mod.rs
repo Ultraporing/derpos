@@ -11,7 +11,7 @@ use super::*;
 
 /// Where the import stubs lie, from the program's image base.
 pub(super) const STUBS: u64 = 0x1500_0000;
-/// Stubs that are machine code (memcpy, _initterm, ...) lie after the 16 byte system call stubs.
+/// Stubs that are machine code (the calls of DllMain) lie after the 16 byte system call stubs.
 const NATIVE: u64 = STUBS + SLOTS * 16;
 /// Different imported functions a program and its DLLs may have; only a bound against hostile files.
 const SLOTS: u64 = 16384;
@@ -30,6 +30,7 @@ pub(super) struct State {
     stubs: alloc::collections::BTreeMap<String, u64>, // by name: thousands of imports must not search a list each
     slots: u64,
     natives: u64,
+    stacks: Vec<core::ops::Range<u64>>, // of the threads the program made; the first one's place is fixed (faults.rs)
     heap_cur: u64,
     heap_end: u64,
     modules: Vec<String>,
@@ -87,9 +88,11 @@ pub(super) struct Dll {
     look: dllsearch::Look,            // how it was looked for: its forwarders load from the same places
 }
 
+mod apc;
 mod apinames;
 mod blit;
 mod cmdline;
+mod completion;
 mod coninput;
 mod crtsup;
 mod devices;
@@ -102,19 +105,21 @@ mod files;
 mod find;
 mod formatmsg;
 mod gdi;
+mod ioops;
 mod locale;
 mod mapping;
 mod memapi;
 mod memdc;
+mod modulenames;
 mod multimedia;
 mod namedpipes;
-mod native;
 mod ntpipes;
 mod ordinals;
 mod overlapped;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
+mod pipecalls;
 mod pipes;
 mod pool;
 mod poolapi;
@@ -139,7 +144,7 @@ mod window;
 mod winsock;
 
 use apinames::*;
-use native::*;
+use modulenames::*;
 use overlapped::FLAG_OVERLAPPED;
 use pecheck::{IMPORT_DLLS, IMPORT_LIMIT};
 use tables::*;
@@ -271,14 +276,17 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 35] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 38] = [
     runtime::call,
     sync::call,
     timers::call,
     processes::call,
     pipes::call,
     namedpipes::call,
+    pipecalls::call,
     overlapped::call,
+    completion::call,
+    apc::call,
     ntpipes::call,
     procattr::call,
     threadobj::call,
@@ -329,5 +337,10 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
 
 /// The parts of the Windows layer that can be checked without a program (`selftest`).
 pub(super) fn selftest() -> bool {
-    paths::selftest() && cmdline::selftest() && sysinfo::selftest() && winsock::selftest() && dllsearch::selftest()
+    paths::selftest()
+        && cmdline::selftest()
+        && sysinfo::selftest()
+        && winsock::selftest()
+        && dllsearch::selftest()
+        && faults::selftest()
 }

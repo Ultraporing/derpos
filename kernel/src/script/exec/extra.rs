@@ -1,13 +1,15 @@
 //! Parts of the engine that go beyond running one line: `$(command)`, `case`, `local`, here-documents, `trap` and
 //! `set -e` / `set -u`.
 
-use super::{Flow, Run};
+use super::{DEPTH, Flow, LIMIT, MAX_STEPS, Run, STEPS};
+use crate::files::Files;
 use crate::script::here::{self, Here};
 use crate::script::parse::Clause;
-use crate::script::pattern;
-use crate::{console, println};
+use crate::script::{self, interrupt, pattern};
+use crate::{console, efi, println};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
 
 /// `$( )` inside each other, and what one may give back (it becomes part of one command line).
 const MAX_SUBSTITUTION_DEPTH: u32 = 4;
@@ -18,7 +20,13 @@ const MAX_LOCALS: usize = 16;
 const MAX_TRAP: usize = 1000;
 
 impl Run<'_> {
-    /// Replaces the variables, `$(( ))` and `$(command)` of a script line.
+    /// `expand` for a text that is no command line: `$@` and `${A[@]}` are joined with spaces.
+    pub(super) fn expand_text(&mut self, text: &str) -> Result<String, String> {
+        crate::vars::expand_text(text, &mut |inner| self.substitute(inner))
+    }
+
+    /// Replaces the variables, `$(( ))` and `$(command)` of a script line; the elements of `$@` and `${A[@]}` stay
+    /// separate words.
     pub(super) fn expand(&mut self, text: &str) -> Result<String, String> {
         crate::vars::expand_with(text, &mut |inner| self.substitute(inner))
     }
@@ -65,7 +73,7 @@ impl Run<'_> {
         };
         let word = crate::pipe::words(&word).join(" ");
         for clause in clauses {
-            let patterns = match self.expand(&clause.patterns) {
+            let patterns = match self.expand_text(&clause.patterns) {
                 Ok(patterns) => patterns,
                 Err(error) => return self.expansion_failed(line, &error),
             };
@@ -123,7 +131,7 @@ impl Run<'_> {
     pub(super) fn run_here(&mut self, line: &str, here: &Here) -> Flow {
         let body = if here.expand {
             // a quote in the text is a plain character: hide it from the expansion, which keeps 'single quotes' literal
-            match self.expand(&here.text.replace('\'', "\u{E000}")) {
+            match self.expand_text(&here.text.replace('\'', "\u{E000}")) {
                 Ok(text) => text.replace('\u{E000}', "'"),
                 Err(error) => {
                     if !error.is_empty() {
@@ -203,4 +211,36 @@ impl Run<'_> {
             _ => code,
         }
     }
+}
+
+/// Replaces the variables and every `$(command)` of a line typed at the prompt. The commands run like those of a
+/// script: with its step limit, and Ctrl+C ends them.
+pub fn expand_typed(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) -> Result<String, String> {
+    interruptible(|| {
+        let vt = script::vt();
+        if DEPTH[vt].load(Ordering::Relaxed) == 1 {
+            // not inside a script: that one's budget goes on
+            STEPS[vt].store(0, Ordering::Relaxed);
+            LIMIT[vt].store(MAX_STEPS, Ordering::Relaxed);
+        }
+        let mut run = Run::new("shell", Vec::new(), false, runtime, files);
+        let nounset = crate::vars::nounset();
+        let text = run.expand(line);
+        run.finish(super::status()); // the EXIT trap a `$( )` set
+        crate::vars::set_nounset(nounset);
+        text
+    })
+}
+
+/// Runs `work` as if a script ran, so that Ctrl+C sets `interrupted()` (which `work` has to look at).
+pub fn interruptible<T>(work: impl FnOnce() -> T) -> T {
+    let vt = script::vt();
+    if DEPTH[vt].fetch_add(1, Ordering::Relaxed) == 0 {
+        interrupt::clear();
+    }
+    let result = work();
+    if DEPTH[vt].fetch_sub(1, Ordering::Relaxed) == 1 {
+        interrupt::clear();
+    }
+    result
 }

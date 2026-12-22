@@ -1,9 +1,13 @@
 //! A Windows program with Rust's standard library (and the MSVC runtime), run by DerpOS's PE loader
 //! and by Windows itself. `hello-winstd size FILE` prints a file's size, `copy A B` copies a file.
 
+mod alertable;
 mod badptr;
+mod completion;
 mod crt;
+mod cxx;
 mod dlls;
+mod epilog;
 mod files;
 mod gdi;
 mod gui;
@@ -12,14 +16,17 @@ mod mapping;
 mod memtime;
 mod once;
 mod overlapped;
+mod pipecalls;
 mod pipes;
 mod poke;
 mod pool;
+mod portforged;
 mod procenv;
 mod procs;
 mod race;
 mod seh;
 mod sehfault;
+mod sehmore;
 mod shlwapi;
 mod suspended;
 mod sync;
@@ -47,9 +54,16 @@ fn main() {
         Some("seh") => seh::run(),
         Some("sehbad") => seh::unhandled(),
         Some("sehfault") => sehfault::run(),
-        Some("sehstack") => sehfault::stack(),
+        Some("sehstack") => sehmore::stack(sehfault::overflow),
         Some("sehunhandled") => sehfault::unhandled(),
         Some("sehfilter") => sehfault::filter(),
+        Some("sehepilog") => epilog::run(),
+        Some("sehsse") => sehmore::sse(),
+        Some("sehbroken") => sehfault::broken(),
+        Some("sehmore") => sehmore::run(),
+        Some("cxx") => cxx::run(),
+        Some("cxxnoexcept3") => cxx::leave_noexcept(3),
+        Some("cxxnoexcept4") => cxx::leave_noexcept(4),
         Some("sync") => sync::run(),
         Some("crt") => crt::run(),
         Some("sysext") => sysext::run(),
@@ -69,6 +83,11 @@ fn main() {
         Some("procs") => procs::run(&args[2]),
         Some("pipes") => pipes::run(&args[2]),
         Some("overlapped") => overlapped::run(),
+        Some("completion") => completion::run(),
+        Some("alertable") => alertable::run(&args[2]),
+        Some("echochild") => alertable::echo_child(),
+        Some("pipecalls") => pipecalls::run(),
+        Some("portforged") => portforged::run(),
         Some("handlelist") => handlelist::run(&args[2]),
         Some("handlechild") => handlelist::child(&args[2..]),
         Some("capture") => overlapped::capture(&args[2]),

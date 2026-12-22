@@ -99,6 +99,7 @@ extern "system" fn seh_filter(pointers: *const Pointers, _frame: u64) -> i32 {
     PARAMETERS[1].store(record.information[1] as u64, Ordering::SeqCst);
     match MODE.load(Ordering::SeqCst) {
         0 => 1,
+        2 if record.code != 0xE000_0031 => 1, // goes on after that one only
         _ => -1,
     }
 }

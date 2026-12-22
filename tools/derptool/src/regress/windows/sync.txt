@@ -31,5 +31,7 @@ duplicated output: 1
 event before file: 0
 nothing: 4294967295 6
 twice: 4294967295 87
+small stack: 0 9
+small stack: 0 9
 sync: done
 main thread: 0 3

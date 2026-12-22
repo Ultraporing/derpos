@@ -35,7 +35,7 @@ fn parse_address(text: &str) -> Option<u32> {
 
 pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let fails = |p: &mut Process, error: u32, value: u64| {
-        p.win_error = error;
+        p.set_error(error);
         Done::Return(value)
     };
     match name {
@@ -67,9 +67,9 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             Done::Return(0)
         }
         // the error code is the one of GetLastError
-        "WSAGetLastError" => Done::Return(u64::from(p.win_error)),
+        "WSAGetLastError" => Done::Return(u64::from(p.last_error())),
         "WSASetLastError" => {
-            p.win_error = a[0] as u32;
+            p.set_error(a[0] as u32);
             Done::Return(0)
         }
         "htons" | "ntohs" => Done::Return(u64::from((a[0] as u16).swap_bytes())),
@@ -118,7 +118,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         // getaddrinfo(node, service, hints, &result): there is no name service
         "getaddrinfo" => {
             p.store_qword(a[3], 0);
-            p.win_error = WSAHOST_NOT_FOUND;
+            p.set_error(WSAHOST_NOT_FOUND);
             Done::Return(u64::from(WSAHOST_NOT_FOUND))
         }
         "freeaddrinfo" => Done::Return(0),

@@ -22,7 +22,9 @@ const NOT_FOUND: u32 = 126;
 /// Does DerpOS provide the module's functions itself? Of the C runtimes it has the most used functions, for a program
 /// whose runtime is not there.
 fn is_provided(stem: &str) -> bool {
-    SYSTEM_DLLS.contains(&stem) || stem.starts_with("api-ms-") || matches!(stem, "msvcrt" | "ucrtbase" | "vcruntime140")
+    SYSTEM_DLLS.contains(&stem)
+        || stem.starts_with("api-ms-")
+        || matches!(stem, "msvcrt" | "ucrtbase" | "vcruntime140" | "vcruntime140_1")
 }
 
 impl Process {
@@ -112,7 +114,7 @@ impl Process {
             Some(number) => ordinals::known(stem, number.parse().ok()?)?,
             None => function,
         };
-        let implemented = NATIVE_NAMES.contains(&function) || USER_NAMES.contains(&function) || API.contains(&function);
+        let implemented = USER_NAMES.contains(&function) || API.contains(&function);
         if !is_provided(stem) || !implemented { None } else { self.stub_for(function).ok() }
     }
 
@@ -168,7 +170,7 @@ impl Process {
         };
         self.store_qword(out, module.unwrap_or(0));
         if module.is_none() {
-            self.win_error = NOT_FOUND;
+            self.set_error(NOT_FOUND);
         }
         module.is_some()
     }
@@ -257,7 +259,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             let module = p.text_of(a[0], -1, name.ends_with('W')).and_then(|m| p.find_module(&m));
             if module.is_none() {
-                p.win_error = NOT_FOUND;
+                p.set_error(NOT_FOUND);
             }
             Done::Return(module.unwrap_or(0))
         }
@@ -285,7 +287,7 @@ fn load_call(p: &mut Process, rsp: u64, name: u64, wide: bool, flags: u32) -> Do
     let (look, name) = match look {
         Ok(found) => found,
         Err(error) => {
-            p.win_error = error;
+            p.set_error(error);
             return Done::Return(0);
         }
     };
@@ -302,7 +304,7 @@ fn load_call(p: &mut Process, rsp: u64, name: u64, wide: bool, flags: u32) -> Do
     let stem = Process::module_stem(&name);
     let known = p.winx.modules.iter().position(|m| *m == stem);
     if known.is_none() && (!is_provided(&stem) || p.winx.modules.len() >= 1024) {
-        p.win_error = p.winx.search.error;
+        p.set_error(p.winx.search.error);
         return Done::Return(0);
     }
     let index = known.unwrap_or_else(|| {
@@ -345,7 +347,7 @@ fn procedure_call(p: &mut Process, rsp: u64, module: u64, name: u64) -> Done {
         }
     };
     if found.is_none() {
-        p.win_error = 127;
+        p.set_error(127);
     }
     started(p, rsp, found)
 }

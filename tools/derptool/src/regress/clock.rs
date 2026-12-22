@@ -44,8 +44,8 @@ pub const SCRIPTS: &[(&str, &str)] = &[
 ];
 
 /// A small stick (scripts.img) with the test scripts and the examples of the repository's examples folder.
-pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
-    let mut args: Vec<String> = vec![s_(&work.join("scripts.img"))];
+pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path, musl: &Path) {
+    let mut args: Vec<String> = vec![s_(&work.join("scripts.img")), format!("MUSL.ELF={}", musl.display())];
     for (name, text) in SCRIPTS.iter().chain(super::clock_scripts::MORE_SCRIPTS) {
         let path = work.join(name.to_ascii_lowercase());
         let _ = fs::write(&path, text);
@@ -219,6 +219,28 @@ pub fn script_steps() -> Vec<Step> {
         "ds C7.DS",
         "ds C8.DS",
         "ds C9.DS",
-        "ds C10.DS"
+        "ds C10.DS",
+        // 48: lists, conditions, statements
+        "ds D1.DS \"a b\" c '' \"d|e\"",
+        "ds D2.DS",
+        "ds D3.DS",
+        // 51: $( ) at the prompt
+        "echo [$(echo hi there)] $(( 1 + 1 )) '$(echo raw)'",
+        "echo never $(ls /nosuchfolder | grep x) $(echo \"a|b\")",
+        "echo st=$?",
+        // 54: programs in the background, scripts of other systems
+        "run musl.elf sleep 2 &",
+        "wait",
+        "ps",
+        "run musl.elf size nothing &",
+        "wait %2",
+        "echo w=$?",
+        "wait %9",
+        "run I.SH",
+        "run J.SH",
+        "run K.SH",
+        // 64: what `set -u` and a trap inside $( ) do ends with the line
+        "echo a$(set -u)b $(trap 'echo left' EXIT)c",
+        "echo u=[$nosuchvar]",
     ]
 }

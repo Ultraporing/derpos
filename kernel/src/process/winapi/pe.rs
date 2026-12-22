@@ -255,44 +255,35 @@ impl Process {
         if USER_NAMES.contains(&name) {
             return self.resolve_import("derpbase", name, None, 0, &mut None).ok_or("derpbase.dll does not load");
         }
-        let address = if NATIVE_NAMES.contains(&name) {
-            let code = native_code(name);
-            let address = IMAGE + NATIVE + self.winx.natives * 128;
-            self.winx.natives += 1;
-            self.copy_in(address, code, false, true)?;
-            address
-        } else {
-            // stubs that run after a function of the program returned: its result is in rax, the call gets it in r10
-            let thread_return = name == "$thread_return" || name == "$chain_next";
-            let named = match name {
-                "$thread_return" => "ExitThread",
-                "$chain_next" => "ChainNext",
-                "$thread_gate" => "ThreadGate",
-                "$process_gate" => "ProcessGate",
-                other => other,
-            };
-            let id = match API.iter().position(|k| *k == named && !k.is_empty()) {
-                Some(n) => n as u64,
-                None => {
-                    self.win_names.push(String::from(name));
-                    UNKNOWN + self.win_names.len() as u64 - 1
-                }
-            };
-            if self.winx.slots >= SLOTS {
-                return Err("too many imports");
-            }
-            let address = IMAGE + STUBS + self.winx.slots * 16;
-            self.winx.slots += 1;
-            // mov r10, rcx; mov eax, id; syscall; ret
-            let mut code = [0xCC; 16];
-            // the thread function's result is in rax; ExitThread's argument is in r10
-            code[..3].copy_from_slice(if thread_return { &[0x49, 0x89, 0xC2] } else { &[0x49, 0x89, 0xCA] });
-            code[3] = 0xB8;
-            code[4..8].copy_from_slice(&(id as u32).to_le_bytes());
-            code[8..11].copy_from_slice(&[0x0F, 0x05, 0xC3]);
-            self.copy_in(address, &code, false, true)?;
-            address
+        // stubs that run after a function of the program returned: its result is in rax, the call gets it in r10
+        let thread_return = name == "$thread_return" || name == "$chain_next";
+        let named = match name {
+            "$thread_return" => "ExitThread",
+            "$chain_next" => "ChainNext",
+            "$thread_gate" => "ThreadGate",
+            "$process_gate" => "ProcessGate",
+            other => other,
         };
+        let id = match API.iter().position(|k| *k == named && !k.is_empty()) {
+            Some(n) => n as u64,
+            None => {
+                self.win_names.push(String::from(name));
+                UNKNOWN + self.win_names.len() as u64 - 1
+            }
+        };
+        if self.winx.slots >= SLOTS {
+            return Err("too many imports");
+        }
+        let address = IMAGE + STUBS + self.winx.slots * 16;
+        self.winx.slots += 1;
+        // mov r10, rcx; mov eax, id; syscall; ret
+        let mut code = [0xCC; 16];
+        // the thread function's result is in rax; ExitThread's argument is in r10
+        code[..3].copy_from_slice(if thread_return { &[0x49, 0x89, 0xC2] } else { &[0x49, 0x89, 0xCA] });
+        code[3] = 0xB8;
+        code[4..8].copy_from_slice(&(id as u32).to_le_bytes());
+        code[8..11].copy_from_slice(&[0x0F, 0x05, 0xC3]);
+        self.copy_in(address, &code, false, true)?;
         self.winx.stubs.insert(String::from(name), address);
         Ok(address)
     }
