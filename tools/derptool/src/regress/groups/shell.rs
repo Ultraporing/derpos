@@ -148,6 +148,7 @@ pub const STICK: Group = Group {
         "Windows program: DLL search order, forwarded exports, delay-loaded imports and module names as on Windows",
         "Windows program: a forwarded export that names itself is not found, and the program goes on",
         "Windows program: a DLL is found in a folder of the program's own PATH",
+        "Windows program: a DLL that fails to load takes the DLLs loaded for it along",
         "Windows program: a stack overflow is an exception the program can handle",
         "Windows program: a CPU fault nobody handles still stops the program with exit code 139",
         "Windows program: the unhandled exception filter sees a CPU fault",

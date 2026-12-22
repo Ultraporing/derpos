@@ -210,3 +210,18 @@ pub fn endless() {
         println!("still works: {}", result(plug, c"fwd_add", 20, 22));
     }
 }
+
+/// `hello-winstd dllbroken`: `badtest.dll` and `badpeer.dll` import from each other and `badtest.dll` turns out to be
+/// broken when `badpeer.dll` is loaded already: neither may stay (derptool makes the two files).
+pub fn broken() {
+    unsafe {
+        println!("broken: {}", outcome(LoadLibraryA(c"badtest.dll".as_ptr())));
+        let gone = |name: &CStr| GetModuleHandleA(name.as_ptr()).is_null();
+        println!("gone: {} {}", gone(c"badtest.dll"), gone(c"badpeer.dll"));
+        println!("other: {} {}", counter(), counter());
+        // without its partner it loads anew: its DllMain and its thread local storage work
+        let partner = LoadLibraryA(c"badpeer.dll".as_ptr());
+        let (count, bump) = (result(partner, c"counter", 0, 0), result(partner, c"tls_bump", 0, 0));
+        println!("partner alone: {} {count} {bump}", outcome(partner));
+    }
+}

@@ -63,6 +63,11 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     };
     let (big, bigger) = (grown(96 << 20, "big.exe"), grown(300 << 20, "bigger.exe"));
     let testdll = windows("userland/windows/windll", "testdll.dll");
+    let (broken, partner) = (work.join("badtest.dll"), work.join("badpeer.dll"));
+    let pair = fs::read(&testdll).ok().and_then(|d| super::brokendll::pair(&d));
+    let pair = pair.unwrap_or_else(|| fatal("cannot make the broken DLLs"));
+    fs::write(&broken, pair.0).unwrap_or_else(|e| fatal(&format!("badtest.dll: {e}")));
+    fs::write(&partner, pair.1).unwrap_or_else(|e| fatal(&format!("badpeer.dll: {e}")));
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
@@ -93,6 +98,8 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("ZBIGGER.EXE={}", bigger.display()),
             format!("TESTDLL.DLL={}", testdll.display()),
             format!("OTHER.DLL={}", testdll.display()),
+            format!("BADTEST.DLL={}", broken.display()),
+            format!("BADPEER.DLL={}", partner.display()),
             format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),
             format!("S.SH={}", work.join("s.sh").display()),
             format!("R.SH={}", work.join("r.sh").display()),

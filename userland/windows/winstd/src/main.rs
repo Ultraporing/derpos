@@ -58,6 +58,7 @@ fn main() {
         Some("dlls") => dlls::run(),
         Some("dllpath") => dlls::path(),
         Some("dllloop") => dlls::endless(),
+        Some("dllbroken") => dlls::broken(),
         Some("shlwapi") => shlwapi::run(std::env::args().nth(2)),
         Some("once") => once::run(),
         Some("pool") => pool::run(),

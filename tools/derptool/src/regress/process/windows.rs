@@ -91,6 +91,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "cp testdll.dll GAME/testdll.dll",
         "cp testdll.dll GAME/PLUG2/late.dll",
         "run GAME/winstd.exe dllpath",
+        "run winstd.exe dllbroken",
     ]
 }
 
@@ -308,6 +309,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
     r.check(
         "Windows program: a DLL is found in a folder of the program's own PATH",
         owin[84].contains("not in the path: error 126") && owin[84].contains("in the path: loaded true plug2/late.dll"),
+    );
+    let broken = ["broken: error 193", "gone: true true", "other: 101 102", "partner alone: loaded 101 1001"];
+    r.check(
+        "Windows program: a DLL that fails to load takes the DLLs loaded for it along",
+        broken.iter().all(|line| owin[85].contains(line)),
     );
     r.check(
         "Windows program: a stack overflow is an exception the program can handle",
