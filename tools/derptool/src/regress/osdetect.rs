@@ -6,6 +6,8 @@ use super::*;
 pub fn g_osdetect(r: &mut R) {
     shell_mounts(r);
     explorer_mounts(r);
+    full_target(r);
+    remounted_points(r);
     let (a, b) = (r.new_disk("os1.img"), r.new_disk("os2.img"));
     let w = r.boot(
         r.ide_n(&base(&a), "a0", 0, false),
@@ -280,5 +282,100 @@ fn explorer_mounts(r: &mut R) {
     r.check(
         "desktop explorer: a mount point is listed as a folder and opens the mounted volume, a terminal has it too",
         ok,
+    );
+}
+
+/// Copies to a volume without room: nothing half written stays, and the file that was there is whole.
+fn full_target(r: &mut R) {
+    let fat = r.new_disk("os5.img");
+    let ex = r.work.join("os5ex.img");
+    make_exfat_disk(&ex);
+    let mut extra = r.u();
+    extra.extend(r.ide_n(&base(&fat), "d1", 2, false));
+    extra.extend(r.ide_n(&base(&ex), "d2", 3, false));
+    let mut all: Vec<Step> = Vec::new();
+    let mut s = |line: &str| {
+        all.push(Step::from(line.to_string()));
+        all.len() - 1
+    };
+    for line in ["mount d0p1 -w", "mount d1p1 /fat -w", "mount d2p1 /ex -w", "write BIG.BIN start"] {
+        s(line);
+    }
+    for line in ["truncate BIG.BIN 3000000", "poke BIG.BIN 2500000 marker", "write /fat/OLD.TXT old-one"] {
+        s(line);
+    }
+    let sum = s("crc32 BIG.BIN");
+    s("write /fat/FILL.BIN x");
+    s("truncate /fat/FILL.BIN 62000000");
+    s("cp BIG.BIN /fat/B1.BIN");
+    let fat = (s("cp BIG.BIN /fat/OLD.TXT"), s("cp BIG.BIN /fat/B2.BIN"), s("mv BIG.BIN /fat/OLD.TXT"));
+    let fat_after = (s("ls /fat"), s("cat /fat/OLD.TXT"), s("crc32 BIG.BIN"));
+    s("rm /fat/FILL.BIN");
+    s("cp BIG.BIN /fat/OLD.TXT");
+    let replaced = (s("crc32 /fat/OLD.TXT"), s("ls /fat"));
+    // exFAT has no rename here: a new name is written directly, an existing file is replaced by the driver
+    s("write /ex/old.txt old-one");
+    for n in 1..=30 {
+        s(&format!("cp BIG.BIN /ex/b{n}.bin"));
+    }
+    let ex_steps = (s("cp BIG.BIN /ex/last.bin"), s("cp BIG.BIN /ex/old.txt"), s("ls /ex"), s("cat /ex/old.txt"));
+    s("umount");
+    let o = r.boot(extra, all);
+    r.check(
+        "copy to a full FAT32 volume: no half file, the old file and the source stay, with room it is replaced",
+        o[fat.0].contains("error")
+            && o[fat.1].contains("error")
+            && o[fat.2].contains("error")
+            && o[fat_after.0].contains("B1.BIN")
+            && !o[fat_after.0].contains("B2.BIN")
+            && !o[fat_after.0].contains("DERPC")
+            && o[fat_after.1].contains("old-one")
+            && crc(&o[sum]).is_some()
+            && crc(&o[fat_after.2]) == crc(&o[sum])
+            && crc(&o[replaced.0]) == crc(&o[sum])
+            && !o[replaced.1].contains("DERPC"),
+    );
+    let problem = exfat_disk_problem(&ex);
+    r.check(
+        "copy to a full exFAT volume: no half file, the old file stays, no cluster is lost",
+        o[ex_steps.0].contains("error")
+            && o[ex_steps.1].contains("error")
+            && o[ex_steps.2].contains("b1.bin")
+            && !o[ex_steps.2].contains("last.bin")
+            && o[ex_steps.3].contains("old-one")
+            && problem.is_none(),
+    );
+}
+
+/// A volume that changes from read-only to read-write keeps its mount points, one that was unmounted does not.
+fn remounted_points(r: &mut R) {
+    let c = r.new_disk("os6.img");
+    let mut extra = r.u();
+    extra.extend(r.ide_n(&base(&c), "d1", 2, false));
+    let o = r.boot(
+        extra,
+        steps![
+            "mount d1p1 -w",
+            "write here.txt from-d1",
+            "mount d0p1",
+            "mount d1p1 /mnt/x",
+            "write /mnt/x/a.txt x",
+            "mount d1p1 -w",
+            "mount",
+            "write /mnt/x/a.txt written",
+            "cat a.txt",
+            "umount d1p1",
+            "mount d1p1 -w",
+            "mount",
+            "cat /mnt/x/here.txt"
+        ],
+    );
+    r.check(
+        "mount points: a volume mounted again read-write keeps them, after umount they are gone",
+        o[4].contains("error")
+            && o[6].contains("d1p1 at /mnt/x")
+            && o[8].contains("written")
+            && !o[11].contains("at /mnt/x")
+            && !o[12].contains("from-d1"),
     );
 }

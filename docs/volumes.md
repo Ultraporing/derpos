@@ -164,6 +164,10 @@ mounted; `umount <volume>` unmounts it and its mount points go with it. The path
 - `rm` and `mv` refuse a mount point and a folder above one. `cp -r` does not copy the volumes mounted below the folder
   (it says so); `find` and `du` do look into them.
 - A volume can be the current one and at a mount point at the same time; nothing is copied or moved onto itself.
+- A copy that fails (no room, read error) leaves no half file, and a file it was to replace stays: large files are
+  written under a spare name (`DERPC000.TMP`) first on FAT32, elsewhere the driver finds the room before it replaces.
+- `mount <volume> -w` on a volume that is mounted read-only keeps its mount points; `umount <volume>` drops them.
+- Copying and removing stop at 32 nested folders, before anything is changed (a made disk can hold a loop).
 - When a mount point goes, a shell whose folder is in it is put back to `/`.
 - `Storage.Mount` keeps mount points for the next start: `settings set Storage.Mount "Games -w, Music /mnt/music, d2p1
   /mnt/stick -w"`. The first volume without a path is the current one. A path in it has no comma.

@@ -117,7 +117,10 @@ impl Files {
     /// Mounts a volume of `lsblk` (replacing the current one; one held in the background becomes current without
     /// a new mount) and returns the file system's name. Shell `mount` and the explorer both go through here.
     pub fn mount_volume(&mut self, name: &str, writable: bool) -> Result<&'static str, MountError> {
-        let result = self.mount_replacing(name, writable);
+        let result = match self.volume_id(name) {
+            Ok(id) => self.keeping_points(&id, |files| files.mount_replacing(name, writable)).0,
+            Err(_) => self.mount_replacing(name, writable), // says why
+        };
         if result.is_err() {
             self.promote(); // the current one may be gone: another mounted volume takes over
         }

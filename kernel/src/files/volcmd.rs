@@ -60,7 +60,11 @@ impl Files {
 
     fn mount_named(&mut self, name: &str, writable: bool) -> Result<()> {
         let id = self.volume_id(name)?;
-        match self.mount_volume(&id, writable) {
+        let (mounted, gone) = self.keeping_points(&id, |files| files.mount_volume(&id, writable));
+        for path in gone {
+            println!("{path} is no mount point any more: {id} is not mounted");
+        }
+        match mounted {
             Ok(fs) => {
                 let shown = self.display_name(&id);
                 let named = if shown == id { String::new() } else { format!(", named {shown}") };

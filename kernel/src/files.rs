@@ -3,6 +3,7 @@
 mod alias;
 mod claims;
 mod commands;
+mod copyfile;
 mod drivemap;
 mod fstab;
 mod guard;

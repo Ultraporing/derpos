@@ -12,16 +12,17 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// How much of a file is copied or compared at a time.
-const CHUNK: usize = 1 << 20;
+/// The deepest nesting a walk goes into: a made disk can hold a folder that leads back to itself, and every level
+/// takes room on the kernel stack.
+pub(super) const MAX_DEPTH: u32 = 32;
 
+pub(super) const TOO_DEEP: &str = "folders are nested too deep (more than 32 levels, or a loop on the disk)";
 const ROOT: &str = "refusing to remove the root";
 const POINT: &str = "a volume is mounted there or below it (umount <path> first)";
 const EXISTS: &str = "the target exists";
-const DIFFERS: &str = "the copy does not match, the original is kept";
 
 /// `.` and `..` lead back up: no walk follows them.
-fn real(entries: Vec<DirEntry>) -> impl Iterator<Item = DirEntry> {
+pub(super) fn real(entries: Vec<DirEntry>) -> impl Iterator<Item = DirEntry> {
     entries.into_iter().filter(|e| e.name != "." && e.name != "..")
 }
 
@@ -166,17 +167,17 @@ impl Files {
             return Err(EXISTS);
         }
         let folder = self.is_folder(from);
-        if moving && folder && self.holds_links(from)? {
+        if folder && self.survey(from, 0)? && moving {
             return Err("there are symbolic links in it, which cannot be copied: nothing was moved");
         }
-        let mut done = if folder { self.copy_tree(from, to) } else { self.copy_file(from, to) };
+        let mut done = if folder { self.copy_tree(from, to, 0) } else { self.copy_file(from, to) };
         if !moving {
             return done;
         }
         // only after the copy reads back the same and has left the caches: the other disk may be a stick that is
         // pulled out next
         if done.is_ok() {
-            done = self.compare(from, to).and_then(|()| self.fs_on(to)?.sync());
+            done = self.compare(from, to, 0).and_then(|()| self.fs_on(to)?.sync());
         }
         if done.is_err() {
             if !taken {
@@ -195,104 +196,28 @@ impl Files {
         below(&top.path, &path.path) || (self.folds(top) && below(&folded(&top.path), &folded(&path.path)))
     }
 
-    /// Copies the content of one file. Where both file systems reach into files it goes piece by piece, so that a
-    /// big file need not fit in memory.
-    fn copy_file(&mut self, from: &Spot, to: &Spot) -> Result<()> {
-        let from = self.resolve(from)?;
-        self.keep_private(&from)?;
-        let entry = self.fs_on(&from)?.stat(&from.path)?;
-        if matches!(entry.kind, Kind::Directory) {
-            return Err("this is a folder");
+    /// Looks through a folder before anything in it is changed: is there a symbolic link in it? Err if it cannot be
+    /// read or is nested deeper than `MAX_DEPTH`.
+    fn survey(&mut self, folder: &Spot, depth: u32) -> Result<bool> {
+        if depth > MAX_DEPTH {
+            return Err(TOO_DEEP);
         }
-        // an existing file on the same volume may be the source under another name (hard link): emptying it first
-        // would lose both
-        let pieces = self.in_pieces(&from, to, entry.size)? && !(from.id == to.id && self.has(to));
-        if !pieces {
-            let data = self.fs_on(&from)?.read_file(&from.path)?;
-            return self.fs_on(to)?.write_file(&to.path, &data);
-        }
-        self.fs_on(to)?.write_file(&to.path, &[])?;
-        let mut block = alloc::vec![0u8; CHUNK];
-        let mut at = 0;
-        while at < entry.size {
-            let n = self.fs_on(&from)?.read_at(&from.path, at, &mut block)?;
-            if n == 0 {
-                return Err("the file ended early");
-            }
-            self.fs_on(to)?.write_at(&to.path, at, &block[..n])?;
-            at += n as u64;
-        }
-        Ok(())
-    }
-
-    fn in_pieces(&mut self, a: &Spot, b: &Spot, size: u64) -> Result<bool> {
-        Ok(size > CHUNK as u64 && self.fs_on(a)?.ranges() && self.fs_on(b)?.ranges())
-    }
-
-    /// Checks that everything in `from` (a file or a folder) is in `to` with the same content.
-    fn compare(&mut self, from: &Spot, to: &Spot) -> Result<()> {
-        if self.is_folder(from) {
-            if !self.is_folder(to) {
-                return Err(DIFFERS);
-            }
-            for entry in real(self.list_spot(from)?) {
-                self.compare(&from.child(&entry.name), &to.child(&entry.name))?;
-            }
-            return Ok(());
-        }
-        let from = self.resolve(from)?;
-        let size = self.fs_on(&from)?.stat(&from.path)?.size;
-        if !self.in_pieces(&from, to, size)? {
-            let data = self.fs_on(&from)?.read_file(&from.path)?;
-            let copy = self.fs_on(to)?.read_file(&to.path)?;
-            return if data == copy { Ok(()) } else { Err(DIFFERS) };
-        }
-        if self.fs_on(to)?.stat(&to.path)?.size != size {
-            return Err(DIFFERS);
-        }
-        let (mut a, mut b) = (alloc::vec![0u8; CHUNK], alloc::vec![0u8; CHUNK]);
-        let mut at = 0;
-        while at < size {
-            let n = self.fs_on(&from)?.read_at(&from.path, at, &mut a)?;
-            if n == 0 || !self.fill(to, at, &mut b[..n])? || a[..n] != b[..n] {
-                return Err(DIFFERS);
-            }
-            at += n as u64;
-        }
-        Ok(())
-    }
-
-    /// Reads exactly `out.len()` bytes; false if the file ends before.
-    fn fill(&mut self, spot: &Spot, at: u64, out: &mut [u8]) -> Result<bool> {
-        let mut done = 0;
-        while done < out.len() {
-            match self.fs_on(spot)?.read_at(&spot.path, at + done as u64, &mut out[done..])? {
-                0 => return Ok(false),
-                n => done += n,
-            }
-        }
-        Ok(true)
-    }
-
-    fn holds_links(&mut self, folder: &Spot) -> Result<bool> {
-        if !self.fs_on(folder)?.links() {
-            return Ok(false);
-        }
+        let mut links = false;
         for entry in real(self.list_spot(folder)?) {
-            match entry.kind {
-                Kind::Symlink(_) => return Ok(true),
-                Kind::Directory if self.holds_links(&folder.child(&entry.name))? => return Ok(true),
-                _ => {}
-            }
+            links |= match entry.kind {
+                Kind::Symlink(_) => true,
+                Kind::Directory => self.survey(&folder.child(&entry.name), depth + 1)?,
+                Kind::File => false,
+            };
         }
-        Ok(false)
+        Ok(links)
     }
 
     pub fn exists(&mut self, path: &str) -> bool {
         !self.points_below(&self.absolute(path)).is_empty() || self.spot(path).is_ok_and(|spot| self.has(&spot))
     }
 
-    fn has(&mut self, spot: &Spot) -> bool {
+    pub(super) fn has(&mut self, spot: &Spot) -> bool {
         self.fs_on(spot).is_ok_and(|mut fs| fs.stat(&spot.path).is_ok())
             || self.is_folder(spot)
             || self.fs_on(spot).is_ok_and(|mut fs| fs.read_file(&spot.path).is_ok())
@@ -302,13 +227,13 @@ impl Files {
         !self.points_below(&self.absolute(path)).is_empty() || self.spot(path).is_ok_and(|spot| self.is_folder(&spot))
     }
 
-    fn is_folder(&mut self, spot: &Spot) -> bool {
+    pub(super) fn is_folder(&mut self, spot: &Spot) -> bool {
         self.fs_on(spot).is_ok_and(|mut fs| fs.list(&spot.path).is_ok())
     }
 
     /// Prints the paths below `dir` whose names contain `pattern`, on the volumes mounted there too.
     pub(super) fn find(&mut self, dir: &str, pattern: &str, found: &mut u32, depth: u32) -> Result<()> {
-        if depth > 32 || *found >= 5000 {
+        if depth > MAX_DEPTH || *found >= 5000 {
             return Ok(());
         }
         for entry in real(self.list_dir(dir)?) {
@@ -326,7 +251,7 @@ impl Files {
 
     /// Adds up what is below a folder: bytes, files, folders.
     pub(super) fn measure(&mut self, path: &str, sum: &mut (u64, u64, u64), depth: u32) -> Result<()> {
-        if depth > 32 {
+        if depth > MAX_DEPTH {
             return Ok(());
         }
         for entry in real(self.list_dir(path)?) {
@@ -346,14 +271,17 @@ impl Files {
     }
 
     /// Copies a folder with everything in it. Links are skipped.
-    fn copy_tree(&mut self, from: &Spot, to: &Spot) -> Result<()> {
+    fn copy_tree(&mut self, from: &Spot, to: &Spot, depth: u32) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(TOO_DEEP);
+        }
         if !self.is_folder(to) {
             self.fs_on(to)?.mkdir(&to.path)?;
         }
         for entry in real(self.list_spot(from)?) {
             let (source, target) = (from.child(&entry.name), to.child(&entry.name));
             match entry.kind {
-                Kind::Directory => self.copy_tree(&source, &target)?,
+                Kind::Directory => self.copy_tree(&source, &target, depth + 1)?,
                 Kind::File => {
                     self.guard(&target, false)?;
                     self.copy_file(&source, &target)?;
@@ -364,23 +292,33 @@ impl Files {
         Ok(())
     }
 
-    /// Removes a file, or a folder with everything in it. Links are removed, not followed.
+    /// Removes a file, or a folder with everything in it. Links are removed, not followed. A folder nested too deep
+    /// (or made to look so) is refused before anything in it is removed.
     fn remove_tree(&mut self, spot: &Spot) -> Result<()> {
         // a link to a folder is removed itself: its target is not touched
         let parent = spot.path.rsplit_once('/').map_or("", |(parent, _)| parent);
         let parent = Spot { id: spot.id.clone(), path: String::from(if parent.is_empty() { "/" } else { parent }) };
         let entries = self.list_spot(&parent)?;
         let is_link = entries.iter().any(|e| e.name == spot.name() && matches!(e.kind, Kind::Symlink(_)));
-        if !is_link && let Ok(entries) = self.list_spot(spot) {
-            for entry in real(entries) {
-                let child = spot.child(&entry.name);
-                match entry.kind {
-                    Kind::Directory => self.remove_tree(&child)?,
-                    _ => self.fs_on(&child)?.remove(&child.path)?,
-                }
-            }
+        if !is_link && self.is_folder(spot) {
+            self.survey(spot, 0)?;
+            self.empty_folder(spot, 0)?;
         }
         self.fs_on(spot)?.remove(&spot.path)
+    }
+
+    fn empty_folder(&mut self, folder: &Spot, depth: u32) -> Result<()> {
+        if depth > MAX_DEPTH {
+            return Err(TOO_DEEP);
+        }
+        for entry in real(self.list_spot(folder)?) {
+            let child = folder.child(&entry.name);
+            if matches!(entry.kind, Kind::Directory) {
+                self.empty_folder(&child, depth + 1)?;
+            }
+            self.fs_on(&child)?.remove(&child.path)?;
+        }
+        Ok(())
     }
 }
 
