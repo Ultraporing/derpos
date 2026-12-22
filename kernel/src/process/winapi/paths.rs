@@ -39,6 +39,15 @@ impl Install {
         install
     }
 
+    /// The volume the program runs from and the shell's folder there.
+    pub(super) fn volume(&self) -> &str {
+        &self.volume
+    }
+
+    pub(super) fn folder(&self) -> &str {
+        &self.folder
+    }
+
     /// The letter of the volume `\Windows` lies on in this installation (`C` if the letters did not say).
     pub(super) fn system_letter(&self) -> char {
         let system = self.system.as_deref();

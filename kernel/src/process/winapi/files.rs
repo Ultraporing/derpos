@@ -42,7 +42,7 @@ impl Process {
             } else if result == EEXIST {
                 80
             } else {
-                5
+                fileops::windows_error(result)
             });
             INVALID_HANDLE as u64
         } else {

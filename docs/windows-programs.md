@@ -10,6 +10,21 @@ no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far f
 In the file explorer, double-click it, or right-click and pick "Run as <name>". `--as` gives the program that Windows
 user's folder ([volumes.md](volumes.md)). Ctrl+C stops the program, Ctrl+Alt+Del stops it for sure.
 
+## What a program may write
+
+On the volumes of an installed Windows (its system volume and the drives it has letters for) a Windows program writes,
+renames and deletes only:
+
+- below its own folder (not when that is a whole volume, `\Windows`, `\Users`, `\Program Files` or `\ProgramData`),
+- below the profile of its user (`\Users\<name>`), except the registry hives (`NTUSER.DAT`, `UsrClass.dat`) and
+  `Startup` folders, which would act on the next start of that Windows,
+- below `\Windows\Temp`.
+
+Everything else answers with "access denied" (error 5), and the first refusal is printed with its reason. The volume
+must be mounted read-write (`mount <volume> -w`); a dirty or hibernated NTFS volume (Fast Startup) is never mounted
+read-write, so shut that Windows down fully first. There is no overlay that would keep such writes elsewhere. Volumes
+that belong to no installation, Linux programs and DOS programs are not restricted by this rule.
+
 ## Where DLLs come from
 
 1. DerpOS's own: the system functions (kernel32 and friends) and `shlwapi.dll`. These are never read from a file.
@@ -29,9 +44,14 @@ DLLs of one name can be loaded from two folders.
 Forwarded exports (`other.function`, `other.#5`) are followed when a program asks for the function. Delay-loaded
 imports work through the helper of the MSVC runtime. `GetModuleFileName` tells the real path of the program and its
 DLLs, so a program finds the files beside it. A DLL that is not there makes `LoadLibrary` fail with error 126, a file
-that is no 64-bit DLL with 193. Not yet: `DllMain` calls when a thread starts or ends or the program ends, unloading
-(`FreeLibrary` keeps the DLL), side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is
-loaded normally).
+that is no 64-bit DLL with 193. Not yet: side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
+
+`DllMain` and TLS callbacks are called when a module is loaded, when a thread starts and ends and when the program
+ends with `ExitProcess` (not after `TerminateProcess` or Ctrl+C). A `DllMain` that returns FALSE makes `LoadLibrary`
+fail with 1114, or ends the program at its start with `0xC0000142`. `FreeLibrary` drops a reference; the last one
+detaches the DLL and what only it needed. Their memory is not used again, and a DLL with thread local storage can be
+loaded at most about 128 times in one run. Different from Windows: the threads of the thread pool get no calls, and
+other threads keep running while the program ends.
 
 A DLL is a foreign program like the `.exe`: it runs in the program's own memory with the program's rights.
 

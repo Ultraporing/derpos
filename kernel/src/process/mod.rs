@@ -116,8 +116,29 @@ pub enum Request {
     Same(String, String),
     /// Copies a file to a name that is not taken.
     Copy(String, String),
+    /// May the program change the file at this path? Asked when it opens one for writing (`files/winscope.rs`).
+    MayWrite(String),
+    /// A request of a Windows program that changes something, with the program's file: refused outside its folders.
+    Guarded(String, Box<Request>),
     /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
     Installation,
+}
+
+impl Request {
+    /// The paths this request would change (none for one that only reads).
+    pub fn changes(&self) -> Vec<&str> {
+        match self {
+            Request::Store(path, _)
+            | Request::Remove(path)
+            | Request::Mkdir(path)
+            | Request::WriteAt(path, ..)
+            | Request::SetLen(path, _)
+            | Request::MayWrite(path)
+            | Request::Copy(_, path) => alloc::vec![path.as_str()],
+            Request::Rename(from, to) => alloc::vec![from.as_str(), to.as_str()],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.

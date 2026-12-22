@@ -104,6 +104,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe sehepilog",
         "run winstd.exe sehbroken",
         "echo alive",
+        "run winstd.exe dllmain",
     ]
 }
 
@@ -238,6 +239,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             76,
             include_str!("../windows/dlls.txt"),
             "Windows program: DLL search order, forwarded exports, delay-loaded imports and module names as on Windows",
+        ),
+        (
+            98,
+            include_str!("../windows/dllmain.txt"),
+            "Windows program: DllMain and TLS callbacks at thread and process ends, FreeLibrary, a refusing DllMain",
         ),
         (86, include_str!("../windows/completion.txt"), "Windows program: I/O completion ports behave as on Windows"),
         (

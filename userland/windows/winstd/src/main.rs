@@ -6,6 +6,7 @@ mod badptr;
 mod completion;
 mod crt;
 mod cxx;
+mod dllmain;
 mod dlls;
 mod epilog;
 mod files;
@@ -35,6 +36,7 @@ mod sysext;
 mod sysui;
 mod tls;
 mod winpos;
+mod writes;
 mod wsock;
 
 fn main() {
@@ -82,6 +84,9 @@ fn main() {
         Some("poolforged") => pool::forged(),
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
+        Some("writes") => writes::run(),
+        Some("dllmain") => dllmain::run(),
+        Some("dllrefused") => println!("dllrefused: the program ran"),
         Some("procs") => procs::run(&args[2]),
         Some("pipes") => pipes::run(&args[2]),
         Some("overlapped") => overlapped::run(),

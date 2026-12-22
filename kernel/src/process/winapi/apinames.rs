@@ -796,4 +796,10 @@ pub(super) const API: &[&str] = &[
     "CreateBitmap",
     "GetObjectW",
     "GdiFlush",
+    "DllInit",
+    "AttachEnd",
+    "Nothing",
+    "ThreadAttach",
+    "ThreadFinish",
+    "ProcessFinish",
 ];

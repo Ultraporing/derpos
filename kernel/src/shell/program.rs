@@ -38,6 +38,13 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
         process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
+        process::Request::MayWrite(_) => Ok(Vec::new()),
+        process::Request::Guarded(program, request) => {
+            for path in request.changes() {
+                files.program_may_write(&program, path)?;
+            }
+            answer(files, *request)
+        }
     }
 }
 
