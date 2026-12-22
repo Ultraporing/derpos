@@ -410,7 +410,7 @@ impl Process {
             match next {
                 Next::Run(job, rsp) => return Done::Enter(job.callback, rsp, job.args),
                 Next::Stop => {
-                    self.win_error = 5;
+                    self.set_error(5);
                     return Done::Return(0);
                 }
                 Next::Sleep(seen, wake) => {

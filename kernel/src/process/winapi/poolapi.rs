@@ -24,7 +24,7 @@ impl Process {
 
     fn pool_create(&mut self, kind: Kind, [callback, context, environment]: [u64; 3]) -> u64 {
         if !self.accessible(callback, 1, false) {
-            self.win_error = 87;
+            self.set_error(87);
             return 0;
         }
         let group = self.pool_group_of(environment);
@@ -34,11 +34,11 @@ impl Process {
     fn pool_add(&mut self, object: Object) -> u64 {
         match self.winx.pool.add(object) {
             Some(handle) => {
-                self.win_error = 0;
+                self.set_error(0);
                 handle
             }
             None => {
-                self.win_error = 8;
+                self.set_error(8);
                 0
             }
         }
@@ -47,7 +47,7 @@ impl Process {
     /// Queues a callback of an object or without one.
     fn pool_submit(&mut self, job: Job) -> bool {
         let queued = self.winx.pool.enqueue(job);
-        self.win_error = if queued { 0 } else { 8 };
+        self.set_error(if queued { 0 } else { 8 });
         self.pool_kick();
         queued
     }
@@ -61,12 +61,12 @@ impl Process {
 
     fn pool_set_timer(&mut self, [handle, due, period]: [u64; 3]) -> bool {
         if due != 0 && !self.accessible(due, 8, false) {
-            self.win_error = 87;
+            self.set_error(87);
             return false;
         }
         let at = if due == 0 { 0 } else { due_ticks(self.peek64(due) as i64) };
         let Some(timer) = self.winx.pool.object(handle, Kind::Timer) else {
-            self.win_error = 6;
+            self.set_error(6);
             return false;
         };
         (timer.due, timer.period) = (at, period_ticks(period & 0xFFFF_FFFF));
@@ -76,14 +76,14 @@ impl Process {
 
     fn pool_set_wait(&mut self, [handle, target, timeout]: [u64; 3]) -> bool {
         if timeout != 0 && !self.accessible(timeout, 8, false) {
-            self.win_error = 87;
+            self.set_error(87);
             return false;
         }
         // a mutex belongs to the thread that took it: no worker takes it for the program
         let arm = target != 0 && self.object_kind(target) != Some(MUTEX);
         let due = if timeout == 0 { 0 } else { due_ticks(self.peek64(timeout) as i64) };
         let Some(wait) = self.winx.pool.object(handle, Kind::Wait) else {
-            self.win_error = 6;
+            self.set_error(6);
             return false;
         };
         (wait.armed, wait.target, wait.due) = (arm, target, due);
@@ -139,7 +139,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         // TrySubmitThreadpoolCallback(callback, context, environment)
         "TrySubmitThreadpoolCallback" => {
             if !p.accessible(a[0], 1, false) {
-                p.win_error = 87;
+                p.set_error(87);
                 return boolean(false);
             }
             boolean(p.pool_submit(Job::new(None, a[0], [INSTANCE, a[1], 0, 0])))
@@ -147,7 +147,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         // QueueUserWorkItem(function, context, flags): the function gets the context only
         "QueueUserWorkItem" => {
             if !p.accessible(a[0], 1, false) {
-                p.win_error = 87;
+                p.set_error(87);
                 return boolean(false);
             }
             boolean(p.pool_submit(Job::new(None, a[0], [a[1], 0, 0, 0])))

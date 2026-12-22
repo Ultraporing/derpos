@@ -16,6 +16,7 @@ const PIPE_BUSY: u32 = 0xC000_00AE;
 const OBJ_INHERIT: u32 = 2;
 const SYNCHRONOUS: u64 = 0x30; // FILE_SYNCHRONOUS_IO_ALERT and _NONALERT: without them the handle is overlapped
 const MESSAGE_TYPE: u64 = 1;
+const COMPLETE_OPERATION: u64 = 1; // calls never wait
 const GENERIC_READ: u64 = 0x8000_0000;
 const GENERIC_WRITE: u64 = 0x4000_0000;
 const NAME_LIMIT: u64 = 1024;
@@ -87,7 +88,7 @@ impl Process {
                     handle = Some(opened).filter(|&h| h != INVALID_HANDLE as u64);
                     if handle.is_some() {
                         SUCCESS
-                    } else if self.win_error == 5 {
+                    } else if self.last_error() == 5 {
                         ACCESS_DENIED
                     } else {
                         NO_RESOURCES
@@ -101,7 +102,7 @@ impl Process {
     /// NtCreateNamedPipeFile(&handle, access, attributes, &status block, share, disposition, options, type,
     /// read mode, completion mode, max instances, in quota, out quota, timeout): only anonymous pipes.
     fn nt_create_pipe(&mut self, rsp: u64, a: [u64; 4]) -> Done {
-        let [options, kind, _mode, _completion, max] = [2, 3, 4, 5, 6].map(|n| self.stack_argument(rsp, n));
+        let [options, kind, _mode, completion, max] = [2, 3, 4, 5, 6].map(|n| self.stack_argument(rsp, n));
         let Some(object) = self.object_attributes(a[2]) else {
             return self.nt_done(a[0], a[3], None, INVALID_PARAMETER);
         };
@@ -119,6 +120,7 @@ impl Process {
         }
         let instance = named::Instance::anonymous(access, kind & 0xFFFF_FFFF == MESSAGE_TYPE);
         let end = instance.server_end();
+        end.nonblock.store(completion & 0xFFFF_FFFF == COMPLETE_OPERATION, Ordering::Release);
         let handle = self.add_pipe_file(end, (object.inherit, options & SYNCHRONOUS == 0));
         match handle {
             Some(handle) => self.nt_done(a[0], a[3], Some(handle), SUCCESS),

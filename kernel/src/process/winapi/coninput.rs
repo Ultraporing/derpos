@@ -16,7 +16,7 @@ impl Process {
     fn console_input(&mut self, handle: u64) -> bool {
         let ok = handle == HANDLE_BASE && self.stdio[0].is_none();
         if !ok {
-            self.win_error = ERROR_INVALID_HANDLE;
+            self.set_error(ERROR_INVALID_HANDLE);
         }
         ok
     }
@@ -30,7 +30,7 @@ impl Process {
         let max = ((a[2] & 0xFFFF_FFFF) as usize).min(RECORDS);
         loop {
             if !self.accessible(a[1], (max * RECORD_SIZE) as u64, true) || !self.accessible(a[3], 4, true) {
-                self.win_error = ERROR_NOACCESS;
+                self.set_error(ERROR_NOACCESS);
                 return Done::Return(0);
             }
             let records = self.shared.events.records(max, peek);
@@ -52,11 +52,11 @@ impl Process {
                     }
                 }
                 self.store_dword(a[3], records.len() as u32);
-                self.win_error = 0;
+                self.set_error(0);
                 return Done::Return(1);
             }
             if self.interrupted() {
-                self.win_error = ERROR_OPERATION_ABORTED;
+                self.set_error(ERROR_OPERATION_ABORTED);
                 return Done::Return(0);
             }
             self.sleep_unlocked(key(&*self.shared.events));
@@ -77,7 +77,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 return Done::Return(0);
             }
             if !p.accessible(a[1], 4, true) {
-                p.win_error = ERROR_NOACCESS;
+                p.set_error(ERROR_NOACCESS);
                 return Done::Return(0);
             }
             let count = p.shared.events.record_count() as u32;

@@ -87,9 +87,11 @@ pub(super) struct Dll {
     look: dllsearch::Look,            // how it was looked for: its forwarders load from the same places
 }
 
+mod apc;
 mod apinames;
 mod blit;
 mod cmdline;
+mod completion;
 mod coninput;
 mod crtsup;
 mod devices;
@@ -102,6 +104,7 @@ mod files;
 mod find;
 mod formatmsg;
 mod gdi;
+mod ioops;
 mod locale;
 mod mapping;
 mod memapi;
@@ -116,6 +119,7 @@ mod overlapped;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
+mod pipecalls;
 mod pipes;
 mod pool;
 mod poolapi;
@@ -273,14 +277,17 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 35] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 38] = [
     runtime::call,
     sync::call,
     timers::call,
     processes::call,
     pipes::call,
     namedpipes::call,
+    pipecalls::call,
     overlapped::call,
+    completion::call,
+    apc::call,
     ntpipes::call,
     procattr::call,
     threadobj::call,

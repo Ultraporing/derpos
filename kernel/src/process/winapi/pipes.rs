@@ -37,7 +37,7 @@ impl Process {
     pub(super) fn open_marker(&mut self, path: &str, inherit: bool) -> u64 {
         let used = self.files.iter().filter(|f| f.is_some()).count();
         if used + 1 > OPEN_LIMIT {
-            self.win_error = 4;
+            self.set_error(4);
             return INVALID_HANDLE as u64;
         }
         let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
@@ -65,7 +65,7 @@ impl Process {
 
     /// The answer to a call with a handle that is none.
     pub(super) fn no_such_handle(&mut self) -> Done {
-        self.win_error = 6;
+        self.set_error(6);
         Done::Return(0)
     }
 
@@ -84,13 +84,13 @@ impl Process {
     pub(super) fn pipe_failed(&mut self, handle: u64, error: u32) -> bool {
         let Some(end) = self.pipe_end(handle) else { return false };
         // the server end of an instance without a client has its own errors
-        self.win_error = end.instance.as_ref().and_then(|i| i.state_error()).unwrap_or(error);
+        self.set_error(end.instance.as_ref().and_then(|i| i.state_error()).unwrap_or(error));
         true
     }
 
     fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
         let Ok((r, w)) = self.new_pipe() else {
-            self.win_error = 4; // too many open files
+            self.set_error(4); // too many open files
             return false;
         };
         let inherit = self.asks_inherit(attributes);
@@ -106,7 +106,7 @@ impl Process {
     /// `PeekNamedPipe`: what can be read, without taking it or waiting for it.
     fn peek_pipe(&mut self, rsp: u64, [handle, buffer, size, read]: [u64; 4]) -> bool {
         let Some(end) = self.pipe_end(handle).filter(|e| !e.write) else {
-            self.win_error = 6;
+            self.set_error(6);
             return false;
         };
         let (available_at, left_at) = (self.stack_argument(rsp, 0), self.stack_argument(rsp, 1));
@@ -118,12 +118,12 @@ impl Process {
             (bytes.len(), bytes.iter().take(wanted as usize).copied().collect::<Vec<u8>>())
         };
         if available == 0 && !open {
-            self.win_error = BROKEN_PIPE;
+            self.set_error(BROKEN_PIPE);
             return false;
         }
         if !data.is_empty() {
             if !self.accessible(buffer, data.len() as u64, true) {
-                self.win_error = 87;
+                self.set_error(87);
                 return false;
             }
             // SAFETY: just checked
@@ -159,7 +159,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 Some(descriptor) => p.inherits(descriptor) as u32,
                 None if p.object_kind(a[0]).is_some() => 0,
                 None => {
-                    p.win_error = 6;
+                    p.set_error(6);
                     return boolean(false);
                 }
             };

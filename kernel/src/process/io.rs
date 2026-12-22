@@ -81,6 +81,9 @@ impl Process {
             return EBADF;
         }
         let length = length.min(1 << 16);
+        if length == 0 {
+            return 0; // no buffer is needed for nothing
+        }
         if !self.accessible(address, length, true) {
             return EFAULT;
         }
@@ -88,7 +91,7 @@ impl Process {
             // the writers are looked at first: bytes written before the last close are still read
             let open = end.pipe.writers.load(Ordering::Acquire) != 0;
             let (data, more) = end.pipe.take(length as usize, end.message_read.load(Ordering::Relaxed));
-            if !data.is_empty() || length == 0 || !open {
+            if !data.is_empty() || !open {
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 if !data.is_empty() {
                     task::wake(key(&*end.pipe)); // room for a waiting writer

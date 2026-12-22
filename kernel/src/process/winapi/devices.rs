@@ -16,7 +16,7 @@ const HID_GUID: [u8; 16] =
 
 pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let fail = |p: &mut Process, error: u32, value: u64| {
-        p.win_error = error;
+        p.set_error(error);
         Done::Return(value)
     };
     match name {

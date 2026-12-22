@@ -57,7 +57,7 @@ fn without_breaks(text: &str) -> String {
 
 impl Process {
     fn fail_format(&mut self, error: u32) -> Done {
-        self.win_error = error;
+        self.set_error(error);
         Done::Return(0)
     }
 
@@ -116,7 +116,7 @@ impl Process {
         } else if buffer == 0 || !self.put_text(buffer, size, &text, wide) {
             return self.fail_format(122);
         }
-        self.win_error = 0;
+        self.set_error(0);
         Done::Return(units)
     }
 }
