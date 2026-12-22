@@ -221,6 +221,7 @@ impl Browser {
                     Ok(()) => format!("renamed to {name}"),
                     Err(e) => format!("error: {e}"),
                 };
+                trace::line(&format!("gui: explorer {}", self.status));
             }
             '\x08' | '\x7F' => {
                 name.pop();

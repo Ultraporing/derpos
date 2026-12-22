@@ -91,5 +91,7 @@ impl<H: Host> Dos<H> {
             }
             _ => {}
         }
+        // after a reset, so that no movement reported from here on is forgotten by it
+        self.host.use_mouse();
     }
 }

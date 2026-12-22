@@ -223,6 +223,7 @@ impl Desktop<'_> {
             self.right_press();
         }
         self.program_mouse(moved, held, &event);
+        self.terminal_mouse(moved, &event);
         if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
             let point = self.native_point(self.windows.last().unwrap());
             if let Some(point) = point {

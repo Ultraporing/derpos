@@ -483,10 +483,16 @@ pub fn key_input(id: u32, c: char) {
         return;
     }
     let vk = super::native_keys::vk(c);
-    if vk != 0 {
-        post(id, WM_KEYDOWN, vk as u64, 1);
-    }
-    if !c.is_control() || matches!(c, '\r' | '\x08' | '\t') {
-        post(id, WM_CHAR, if c == '\n' { 13 } else { c as u64 }, 1);
-    }
+    let typed = !c.is_control() || matches!(c, '\r' | '\x08' | '\t');
+    // both at once: a DOS program takes the character together with the key, and would miss it if it came later
+    with(id, |w| {
+        let down = (vk != 0).then_some((WM_KEYDOWN, vk as u64));
+        let char = typed.then_some((WM_CHAR, c as u64));
+        for (message, wparam) in down.into_iter().chain(char) {
+            if w.events.len() < 256 {
+                w.events.push_back(Event { message, wparam, lparam: 1 });
+            }
+        }
+        crate::task::wake(crate::task::message_key(w.owner));
+    });
 }

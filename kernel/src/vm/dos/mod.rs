@@ -69,6 +69,8 @@ pub trait Host {
     fn poll_mouse(&mut self) -> Option<(i32, i32, u8)> {
         None
     }
+    /// The program uses the mouse driver (called at every use): from now on its pointer reports are wanted.
+    fn use_mouse(&mut self) {}
     /// The whole content of a file, if it can be read.
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>>;
     /// Creates or replaces a file; false if that is not possible (read only volume, no space).

@@ -97,6 +97,21 @@ impl Desktop<'_> {
         self.y = self.y.clamp(area.y, area.y + area.h.max(1) - 1);
     }
 
+    /// A DOS program in text mode in the terminal window on top gets the pointer too if it asked for it. Not Linux and
+    /// Windows programs: their records hold places in the terminal, which nobody works out here yet (docs/input.md).
+    pub(super) fn terminal_mouse(&self, moved: (i32, i32), event: &mouse::Event) {
+        if self.start.open || self.notice.is_some() {
+            return;
+        }
+        let Some(App::Terminal(n)) = self.windows.last().map(|w| w.app) else { return };
+        let Some(slot) = self.terms.get(n).and_then(|t| t.slot) else { return };
+        let target = input::Target::console(slot);
+        if input::wants_pointer(target) && !process::has_foreground(target) {
+            let (dx, dy) = moved;
+            input::send_mouse(target, mouse::Event { dx, dy, absolute: None, ..*event });
+        }
+    }
+
     pub(super) fn program_mouse(&mut self, moved: (i32, i32), held: u8, event: &mouse::Event) {
         let Some(id) = self.mouse_window() else { return };
         let changed = held ^ event.buttons;
