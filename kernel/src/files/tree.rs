@@ -173,9 +173,10 @@ impl Files {
         if !moving {
             return done;
         }
-        // only after the copy reads back the same
+        // only after the copy reads back the same and has left the caches: the other disk may be a stick that is
+        // pulled out next
         if done.is_ok() {
-            done = self.compare(from, to);
+            done = self.compare(from, to).and_then(|()| self.fs_on(to)?.sync());
         }
         if done.is_err() {
             if !taken {

@@ -1,5 +1,7 @@
 //! One mounted volume, shared by the desktop's console and its terminal windows (issue #24, docs/terminals.md).
 //!
+//! The volumes at the desktop's mount points (mounttab.rs) are shared in the same way as the current one.
+//!
 //! The `Files` that mounted a volume owns it: it holds the claim (`claims`) and is the only one that writes it back
 //! and lets it go. A terminal window opened on the desktop borrows the same driver and cache (and with them the
 //! mount mode), so a volume mounted read-write before `gui` is read-write in every terminal, and two drivers never

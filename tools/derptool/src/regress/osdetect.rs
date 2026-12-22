@@ -176,6 +176,8 @@ fn shell_mounts(r: &mut R) {
     let itself = s("cat sub/red.txt");
     // current and at a mount point at once: a file is not moved onto itself
     s("mount d1p1 /alias -w");
+    s("mv sub/a.txt /alias/sub/A.TXT"); // refused or a new spelling, but never lost
+    let respelled = s("cat sub/a.txt");
     let onto = (s("mv sub/a.txt /alias/sub/a.txt"), s("cp -r / /alias/sub/deep"), s("cat sub/a.txt"));
     // read-only: nothing is written, a move leaves no copy
     s("umount d1p1");
@@ -227,7 +229,10 @@ fn shell_mounts(r: &mut R) {
     );
     r.check(
         "mount points: a volume that is current and at a mount point: nothing is moved or copied onto itself",
-        o[onto.0].contains("onto itself") && o[onto.1].contains("into itself") && o[onto.2].contains("from-d1"),
+        o[respelled].contains("from-d1")
+            && o[onto.0].contains("onto itself")
+            && o[onto.1].contains("into itself")
+            && o[onto.2].contains("from-d1"),
     );
     r.check(
         "mount points: a read-only one takes no writes, and a move from it leaves no copy",

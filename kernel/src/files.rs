@@ -242,6 +242,9 @@ impl Files {
 
     /// Creates or replaces a file.
     pub fn write(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        if !self.points_below(&self.absolute(path)).is_empty() {
+            return Err("this is a folder"); // on the way to a mount point: the file would be hidden
+        }
         let spot = self.spot(path)?;
         self.guard(&spot, false)?;
         self.fs_on(&spot)?.write_file(&spot.path, data)
