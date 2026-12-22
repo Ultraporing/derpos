@@ -1,4 +1,4 @@
-# The SB16 test program T26.COM of the dos regress group (bytes in dos.rs). Build:
+# The SB16 test program T26.COM of the dos regress group (bytes in programs.rs). Build:
 #   llvm-mc --triple=i386-none-elf -filetype=obj t26.s -o t26.o && llvm-objcopy -O binary --only-section=.text t26.o t26.com
 .code16
 .intel_syntax noprefix
