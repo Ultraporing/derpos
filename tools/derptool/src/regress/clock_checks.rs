@@ -332,6 +332,10 @@ fn list_checks(r: &mut R, o: &Outs) {
             && o[62].contains("/nothing/sh: the interpreter")
             && o[63].contains("without a #! line"),
     );
+    r.check(
+        "$( ) at the prompt: set -u ends with the line, its EXIT trap runs",
+        has_all(&o[64], &["left", "ab c"]) && o[65].contains("u=[]"),
+    );
 }
 
 /// Keys sent through the QEMU monitor go through the PS/2 path and the layout tables.

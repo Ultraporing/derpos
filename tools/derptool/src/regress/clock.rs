@@ -238,6 +238,9 @@ pub fn script_steps() -> Vec<Step> {
         "wait %9",
         "run I.SH",
         "run J.SH",
-        "run K.SH"
+        "run K.SH",
+        // 64: what `set -u` and a trap inside $( ) do ends with the line
+        "echo a$(set -u)b $(trap 'echo left' EXIT)c",
+        "echo u=[$nosuchvar]",
     ]
 }

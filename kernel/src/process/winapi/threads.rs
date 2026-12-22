@@ -72,8 +72,7 @@ impl Process {
         if self.own.live.load(Ordering::Acquire) >= THREAD_LIMIT {
             return fail(self, 8);
         }
-        let stack_size =
-            if stack_size == 0 { 1 << 20 } else { stack_size.clamp(1 << 16, 64 << 20) }.div_ceil(PAGE) * PAGE;
+        let stack_size = stack_reserve(stack_size, flags) + super::faults::RESERVE;
         let stack = self.mmap(0, stack_size, 3, 0x22, u64::MAX, 0);
         // the thread environment block and the array of its thread local storage
         let block_size = 0x2000;
@@ -122,6 +121,20 @@ impl Process {
         }
         done
     }
+}
+
+/// The bytes of stack a thread can use. A size without STACK_SIZE_PARAM_IS_A_RESERVATION (0x10000) is a commit size,
+/// as on Windows: the reserve stays 1 MiB unless the size is larger. The guard comes on top.
+fn stack_reserve(size: u64, flags: u64) -> u64 {
+    const DEFAULT: u64 = 1 << 20;
+    const MAXIMUM: u64 = 64 << 20;
+    let size = size.min(MAXIMUM);
+    let reserve = match (size, flags & 0x1_0000 != 0) {
+        (0, _) => DEFAULT,
+        (_, true) => size.max(1 << 16),
+        (_, false) => size.max(DEFAULT).next_multiple_of(DEFAULT),
+    };
+    reserve.div_ceil(PAGE) * PAGE
 }
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {

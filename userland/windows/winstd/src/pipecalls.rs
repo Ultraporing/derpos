@@ -116,7 +116,7 @@ fn serve(pipe: Handle, rounds: usize) -> std::thread::JoinHandle<Vec<String>> {
 fn calls() {
     println!("call nobody: {:?}", call("derp-call-none", "x", 10, 50));
     let pipe = server("derp-call", 0, MESSAGE);
-    let serving = serve(pipe, 4);
+    let serving = serve(pipe, 5);
     println!("call: {:?}", call("derp-call", "first", 100, 5000));
     println!("call: {:?}", call("derp-call", "second", 100, 5000));
     println!("little room: {:?}", call("derp-call", "third", 4, 5000));
@@ -133,6 +133,7 @@ fn calls() {
         )
     };
     println!("narrow name: {ok} {:?}", String::from_utf8_lossy(&out[..done as usize]));
+    println!("no room: {:?}", call("derp-call", "fifth", 0, 5000));
     println!("served: {:?}", serving.join().unwrap_or_default());
     close(pipe);
 
@@ -220,6 +221,32 @@ fn transactions() {
     close(pipe);
 }
 
+/// Reads and answers of no bytes: a read waits for data, and the data stays.
+fn nothing() {
+    let pipe = server("derp-zero", OVERLAPPED, MESSAGE);
+    let other = client("derp-zero", OVERLAPPED);
+    println!("mode: {:?}", set_mode(other, 2));
+    let (mut ov, mut wo) = (overlapped(0), overlapped(0));
+    let ok = read_start(pipe, &mut [], &mut ov);
+    println!("read of nothing: {ok} {} {}", last(ok), completed(&ov));
+    let _ = write_start(other, b"here", &mut wo);
+    println!("read of nothing: {:?}", result(pipe, &mut ov, true));
+    let mut data = [0u8; 8];
+    let _ = read_start(pipe, &mut data, &mut ov);
+    println!("data: {:?} {:?}", result(pipe, &mut ov, true), String::from_utf8_lossy(&data[..4]));
+    let (request, none) = (b"ask", std::ptr::null_mut());
+    let ok = unsafe { TransactNamedPipe(other, request.as_ptr(), 3, data.as_mut_ptr(), 0, none, &mut *ov) };
+    println!("transact: {ok} {}", last(ok));
+    let _ = read_start(pipe, &mut data, &mut wo);
+    println!("request: {:?}", result(pipe, &mut wo, true));
+    let _ = write_start(pipe, b"reply", &mut wo);
+    println!("no room: {:?}", result(other, &mut ov, true));
+    let _ = read_start(other, &mut data, &mut ov);
+    println!("answer: {:?} {:?}", result(other, &mut ov, true), String::from_utf8_lossy(&data[..5]));
+    close(other);
+    close(pipe);
+}
+
 fn never_waits() {
     let pipe = server("derp-nowait", 0, NOWAIT);
     println!("state: {:?}", state(pipe));
@@ -290,5 +317,6 @@ pub fn run() {
     calls();
     transactions();
     never_waits();
+    nothing();
     println!("pipecalls: done");
 }

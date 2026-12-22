@@ -66,6 +66,9 @@ pub fn consolidated(pc: u64, rsp: u64) -> Option<(Context, *mut Record)> {
 #[unsafe(naked)]
 pub unsafe extern "system" fn RtlRestoreContext(_context: *const Context, _record: *const u8) {
     naked_asm!(
+        // the program goes on: the fault that was handled is not the one a later stop is about
+        "mov rax, gs:[0x30]",
+        "mov qword ptr [rax + {fault}], 0",
         "test rdx, rdx",
         "jz 3f",
         "cmp dword ptr [rdx], {consolidate}",
@@ -136,5 +139,6 @@ pub unsafe extern "system" fn RtlRestoreContext(_context: *const Context, _recor
         call = sym seh_consolidate,
         overflowed = const thread::AT + offset_of!(State, overflowed),
         reset = sym _resetstkoflw,
+        fault = const thread::AT + offset_of!(State, fault),
     )
 }

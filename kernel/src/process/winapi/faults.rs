@@ -10,7 +10,7 @@ use crate::cpu::Frame;
 
 /// The last pages of every stack are kept unmapped, so that a stack overflow has room for its frame and its handlers;
 /// the very last one stays unmapped, so that an overflow in the handlers cannot reach what lies below.
-const RESERVE: u64 = 28 * 1024;
+pub(super) const RESERVE: u64 = 28 * 1024;
 const STACK_LOW: u64 = STACK_TOP - STACK_SIZE;
 
 /// The longest instruction.
