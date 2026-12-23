@@ -218,15 +218,6 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             own.unlock()
         }
     };
-    if matches!(done, Done::Exit(_)) {
-        if free {
-            own.lock();
-        }
-        process.jobs_end();
-        if free {
-            own.unlock();
-        }
-    }
     match done {
         Done::Exit(code) | Done::ThreadExit(code) => {
             // ending a thread changes the process: take the lock that a waiting function ran without

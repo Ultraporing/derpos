@@ -85,10 +85,14 @@ impl Process {
     }
 
     /// The program ends: its handles close.
-    pub(super) fn jobs_end(&mut self) {
+    pub(in crate::process) fn jobs_end(&mut self) {
         for at in 0..self.winx.jobs.len() {
             if self.winx.jobs[at].limits & KILL_ON_CLOSE != 0 {
-                self.end_job(at, 0);
+                // not `end_job`: the ending thread may have no TEB any more for a last error
+                let own = self.id;
+                for id in self.job_processes(at).into_iter().filter(|&id| id != own) {
+                    self.terminate(id, 0);
+                }
             }
         }
         self.winx.jobs.clear();

@@ -13,7 +13,7 @@ pub(super) fn serve_request(files: &mut Files, request: process::Request) -> pro
 
 fn answer(files: &mut Files, request: process::Request) -> process::Response {
     match request {
-        process::Request::Load(path) => match path.strip_prefix("/@windows/") {
+        process::Request::Load(path) | process::Request::Exec(path) => match path.strip_prefix("/@windows/") {
             Some(name) => files.windows_file(name),
             None => match path.strip_prefix("/@winsxs/") {
                 Some(spec) => files.winsxs_file(spec),

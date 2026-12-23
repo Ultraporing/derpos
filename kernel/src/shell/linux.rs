@@ -51,9 +51,19 @@ impl Root {
         clean // not reached: "/" matches every path
     }
 
+    /// As `answer`; a Windows or DOS program is not started here: what it writes would not be held to this tree.
+    fn serve(&self, files: &mut Files, tmp: &mut Tmp, request: Request) -> Response {
+        let runs = matches!(request, Request::Exec(_));
+        let data = self.answer(files, tmp, request)?;
+        if runs && data.starts_with(b"MZ") {
+            return Err(process::NOT_OF_SYSTEM);
+        }
+        Ok(data)
+    }
+
     /// Answers a program's request: the temporary folders from memory, all else from the system's volumes. A rename or
     /// copy from the one to the other is what it is between two volumes.
-    fn serve(&self, files: &mut Files, tmp: &mut Tmp, mut request: Request) -> Response {
+    fn answer(&self, files: &mut Files, tmp: &mut Tmp, mut request: Request) -> Response {
         let clean: Vec<String> = request.paths_mut().into_iter().map(|p| normalize(&format!("/{p}"))).collect();
         let inside = clean.iter().filter(|p| tmpfs::covers(p)).count();
         if inside == 0 {
@@ -176,6 +186,9 @@ fn run_in(files: &mut Files, root: &Root, path: &str, rest: &[String]) {
     let at = root.path(words[0]);
     let foreground = !console::capturing() || console::in_terminal();
     let result = files.for_program(|f| f.read(&at)).map_err(String::from).and_then(|file| {
+        if file.starts_with(b"MZ") {
+            return Err(format!("{}: {}", words[0], process::NOT_OF_SYSTEM));
+        }
         let mut tmp = Tmp::default();
         let serve = |request| root.serve(files, &mut tmp, request);
         process::run(&file, &words, serve, foreground.then_some(input::console_target()))

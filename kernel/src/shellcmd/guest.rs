@@ -20,17 +20,34 @@ const DEFAULT_MIB: core::ops::RangeInclusive<usize> = 128..=2048;
 struct Filter {
     /// 0: text, 1: after ESC, 2: in a CSI sequence, 3: in an operating system command.
     state: u8,
+    /// Cells the guest printed on the current line: a backspace erases no more than these, never the host's text.
+    column: usize,
 }
 
 impl Filter {
     fn byte(&mut self, b: u8, text: &mut String) -> bool {
         match (self.state, b) {
             (0, 0x1B) => self.state = 1,
-            (0, b'\n') => text.push('\n'),
-            (0, b'\t') => text.push_str("    "),
-            (0, 8) => return true, // backspace
-            (0, 32..=126) => text.push(b as char),
-            (0, 0x80..) => text.push('?'),
+            (0, b'\n') => {
+                self.column = 0;
+                text.push('\n');
+            }
+            (0, b'\t') => {
+                self.column += 4;
+                text.push_str("    ");
+            }
+            (0, 8) if self.column > 0 => {
+                self.column -= 1;
+                return true; // backspace
+            }
+            (0, 32..=126) => {
+                self.column += 1;
+                text.push(b as char);
+            }
+            (0, 0x80..) => {
+                self.column += 1;
+                text.push('?');
+            }
             (1, b'[') => self.state = 2,
             (1, b']') => self.state = 3,
             (1, _) => self.state = 0,

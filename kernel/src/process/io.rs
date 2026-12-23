@@ -115,7 +115,7 @@ impl Process {
         }
     }
 
-    fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+    pub(super) fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64, signal: bool) -> i64 {
         let Some(target) = end.target().cloned() else { return EBADF };
         let length = length.min(1 << 20);
         if length == 0 {
@@ -125,11 +125,11 @@ impl Process {
             return EFAULT;
         }
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
-        self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire))
+        self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire), signal)
     }
 
     /// Bytes into a pipe: all of them (waiting for room), or as many as fit with O_NONBLOCK.
-    pub(super) fn put_pipe(&mut self, target: &Arc<Pipe>, data: Vec<u8>, nonblock: bool) -> i64 {
+    pub(super) fn put_pipe(&mut self, target: &Arc<Pipe>, data: Vec<u8>, nonblock: bool, signal: bool) -> i64 {
         let length = data.len();
         let message = target.is_message();
         if message && data.len() > PIPE_SIZE {
@@ -139,7 +139,7 @@ impl Process {
         // a message goes in whole or not at all; an empty one is nothing
         while done < data.len() {
             if target.readers.load(Ordering::Acquire) == 0 {
-                if !self.windows && done == 0 {
+                if signal && !self.windows && done == 0 {
                     self.send_signal(0, 13); // SIGPIPE: what ends the writer of `yes | head` quietly
                 }
                 return if done > 0 { done as i64 } else { EPIPE };
@@ -300,7 +300,7 @@ impl Process {
             return length.min(1 << 20) as i64; // NUL takes everything
         }
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
-            return self.write_pipe(&end, address, length);
+            return self.write_pipe(&end, address, length, true);
         }
         let console = (descriptor == 1 || descriptor == 2) && self.stdio[descriptor as usize].is_none()
             || self.file(descriptor).is_some_and(|f| devfs::is_terminal(&f.path));

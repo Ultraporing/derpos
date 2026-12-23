@@ -170,7 +170,7 @@ impl Process {
     pub(super) fn registry_text(&mut self, address: u64, ansi: bool) -> Result<String, u32> {
         match address {
             0 => Ok(String::new()),
-            _ if ansi => self.path(address).ok_or(87),
+            _ if ansi => self.path_text(address).ok_or(87),
             _ => self.wide(address, 512).ok_or(87),
         }
     }
