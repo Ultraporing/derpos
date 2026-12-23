@@ -1,5 +1,6 @@
 //! Running a program on its own thread and serving its requests.
 
+use super::environ;
 use super::jobs::JOBS;
 use super::*;
 use crate::input::{self, Target};
@@ -30,6 +31,7 @@ pub(super) fn run_with(
     process.output_terminal = output_terminal;
     if let Some(program) = arguments.first() {
         process.set_program_folder(program);
+        process.exe = String::from(*program);
     }
     // a 16 bit Windows program (NE) starts with segments of its own
     let (win16, entry, stack) = if win16::is_ne(file) {
@@ -37,7 +39,7 @@ pub(super) fn run_with(
         (Some(start), 0, 0)
     } else {
         let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
-        (None, entry, process.build_stack(arguments)?)
+        (None, entry, process.build_stack(arguments, &environ::DEFAULT_ENV.map(|e| e.as_bytes().to_vec()))?)
     };
     let shared = process.shared.clone();
     if let Some(id) = job

@@ -44,18 +44,15 @@ impl Process {
 
     /// The path at `address`, read relative to the directory descriptor `dirfd` (or the current directory).
     fn path_at(&mut self, dirfd: u64, address: u64) -> Result<String, i64> {
-        let Some(path) = self.path(address) else { return Err(EFAULT) };
-        if dirfd as i32 == AT_FDCWD || path.starts_with('/') {
-            return Ok(path);
+        let Some(text) = self.path_text(address) else { return Err(EFAULT) };
+        if dirfd as i32 == AT_FDCWD || text.starts_with('/') {
+            return Ok(self.in_cwd(text));
         }
-        // `path()` already put the current directory in front: undo that, the base is the descriptor's
         let Some(directory) = self.file(dirfd) else { return Err(EBADF) };
         if !directory.dir {
             return Err(ENOTDIR);
         }
-        let base = directory.path.clone();
-        let relative = self.path_text(address).ok_or(EFAULT)?;
-        Ok(normalize(&[base.as_str(), "/", relative.as_str()].concat()))
+        Ok(normalize(&[directory.path.as_str(), "/", text.as_str()].concat()))
     }
 
     /// The path text as the program wrote it.
@@ -154,4 +151,89 @@ impl Process {
 /// number for the same library.
 pub(super) fn inode_of(path: &str) -> u64 {
     path.bytes().fold(0xCBF2_9CE4_8422_2325, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01B3)) | 1
+}
+
+impl Process {
+    /// newfstatat: the path relative to a directory descriptor.
+    pub(super) fn stat_at(&mut self, dirfd: u64, path: u64, address: u64, follow: bool) -> i64 {
+        match self.path_at(dirfd, path).and_then(|p| self.path_info_of(p, follow)) {
+            Ok(info) => self.fill_stat(address, info),
+            Err(e) => e,
+        }
+    }
+
+    /// faccessat: there are no access rights here, what exists may be used.
+    pub(super) fn access_at(&mut self, dirfd: u64, path: u64) -> i64 {
+        match self.path_at(dirfd, path) {
+            Ok(p) if super::evdev::is_device(&p) || super::devfs::is_device(&p) => 0,
+            Ok(p) => self.lookup(&p).err().unwrap_or(0),
+            Err(e) => e,
+        }
+    }
+
+    /// unlinkat and mkdirat: one request with the path relative to a directory descriptor.
+    pub(super) fn change_at(&mut self, dirfd: u64, path: u64, make: fn(String) -> Request) -> i64 {
+        match self.path_at(dirfd, path) {
+            Ok(path) => self.send_change(path, make),
+            Err(e) => e,
+        }
+    }
+}
+
+impl Process {
+    /// Sends one change of a path. A file that was removed stays usable through the descriptors that are open on it,
+    /// and is not stored again when they are closed.
+    pub(super) fn send_change(&mut self, path: String, make: fn(String) -> Request) -> i64 {
+        let request = make(path.clone());
+        let removes = matches!(request, Request::Remove(_));
+        if let Err(e) = self.ask(request) {
+            return Self::errno(e);
+        }
+        if removes {
+            self.files.iter_mut().flatten().filter(|f| f.path == path).for_each(|f| f.path.clear());
+        }
+        0
+    }
+}
+
+impl Process {
+    /// Before a descriptor is copied (dup, fork): a file that is written is from here on written straight to the
+    /// volume, so that all copies write the same file (`cmd >file` of a shell writes through such a copy).
+    pub(super) fn write_through(&mut self, descriptor: u64) -> i64 {
+        if self.confined() {
+            return 0;
+        }
+        let Some(file) = self.file(descriptor) else { return 0 };
+        if !file.writing || file.ranged.is_some() || file.path.is_empty() {
+            return 0;
+        }
+        let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+        let size = contents.len() as u64;
+        if let Err(e) = self.ask(Request::Store(path, contents)) {
+            return Self::errno(e);
+        }
+        if let Some(file) = self.file(descriptor) {
+            file.set_ranged(size);
+        }
+        0
+    }
+}
+
+impl Process {
+    /// Sets whether `execve` closes a descriptor (O_CLOEXEC, F_SETFD); gives the descriptor (or error) back.
+    pub(super) fn close_on_exec(&mut self, descriptor: i64, closes: bool) -> i64 {
+        if descriptor >= 3 && self.file(descriptor as u64).is_some() {
+            if closes {
+                self.cloexec.insert(descriptor as u64);
+            } else {
+                self.cloexec.remove(&(descriptor as u64));
+            }
+        }
+        descriptor
+    }
+
+    /// F_GETFD.
+    pub(super) fn closes_on_exec(&mut self, descriptor: u64) -> i64 {
+        self.cloexec.contains(&descriptor) as i64
+    }
 }

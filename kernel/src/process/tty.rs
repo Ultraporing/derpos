@@ -159,6 +159,11 @@ impl Process {
         if let Some((which, _)) = self.device(descriptor) {
             return self.device_ioctl(which, request, argument);
         }
+        // FIONBIO: O_NONBLOCK of a pipe or socket (what setblocking of some languages uses)
+        if request == 0x5421 && self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
+            let Some(on) = self.take::<4>(argument) else { return EFAULT };
+            return self.set_status_flags(descriptor, if on == [0; 4] { 0 } else { 0o4000 });
+        }
         // bytes waiting in a pipe
         if request == FIONREAD && self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
             let waiting = self
@@ -167,11 +172,12 @@ impl Process {
                 .map_or(0, |end| if end.write { 0 } else { end.pipe.bytes.lock().len().min(i32::MAX as usize) });
             return self.put(argument, &(waiting as u32).to_le_bytes());
         }
-        // the window size is asked on any of the three that is the terminal, the rest only on standard input
+        // the window size and the settings (isatty) are asked on any of the three, the rest only on standard input
         // standard output and error are also not a terminal while the shell collects them (`>`, a pipe)
-        let terminal = self.stdio.get(descriptor as usize).is_some_and(Option::is_none)
-            && (descriptor == 0 || crate::console::to_screen());
-        if !terminal || (descriptor != 0 && request != TIOCGWINSZ) {
+        let standard = self.stdio.get(descriptor as usize).is_some_and(Option::is_none);
+        let copy = self.file(descriptor).is_some_and(|f| super::devfs::is_terminal(&f.path));
+        let terminal = (standard || copy) && (descriptor == 0 || crate::console::to_screen());
+        if !terminal || (descriptor != 0 && request != TIOCGWINSZ && request != TCGETS) {
             return ENOTTY;
         }
         match request {

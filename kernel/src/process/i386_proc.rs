@@ -37,7 +37,7 @@ pub(super) fn handle(frame: &mut Frame, number: u32, a: [u64; 6]) -> Option<bool
     let signed = |value: u64| value as u32 as i32 as i64 as u64;
     let result = match number {
         2 | 190 => process.fork(frame, 0),
-        11 => process.exec(frame, at(a[0]), at(a[1])),
+        11 => process.exec(frame, at(a[0]), at(a[1]), at(a[2])),
         7 => process.wait4_32(signed(a[0]), at(a[1]), a[2], 0),
         114 => process.wait4_32(signed(a[0]), at(a[1]), a[2], at(a[3])),
         120 => process.clone32(frame, a),

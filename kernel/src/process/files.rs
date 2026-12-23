@@ -1,11 +1,10 @@
 //! Opening, stat, seek and close, and the file server requests.
 
-use super::fileops::inode_of;
 use super::*;
 
 impl Process {
     /// Whether the program is held to its own folders where it writes (a Windows program of any kind).
-    fn confined(&self) -> bool {
+    pub(super) fn confined(&self) -> bool {
         self.windows || self.win16.is_some()
     }
 
@@ -64,7 +63,7 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
-            let listing = procfs::list(&path).or_else(|| evdev::listing(&path));
+            let listing = procfs::list(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
             let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
@@ -90,6 +89,9 @@ impl Process {
             });
             return self.add_file(file, free);
         }
+        if let Some(result) = self.open_pseudo(&path, free) {
+            return result;
+        }
         if let Some(result) = self.open_device(&path, flags, free) {
             return result;
         }
@@ -106,8 +108,17 @@ impl Process {
                 Err(error) => return Self::errno(error),
             }
         }
+        // a new file of a Linux program exists from the open on (it may remove it at once and go on using it)
+        let mut created = false;
+        if writing && flags & 0x40 != 0 && !self.confined() && self.ask(Request::Stat(path.clone())) == Err("not found")
+        {
+            if let Err(e) = self.ask(Request::Store(path.clone(), Vec::new())) {
+                return Self::errno(e);
+            }
+            created = true;
+        }
         // a file bigger than FILE_LIMIT that is not cut to zero stays on the volume
-        if flags & 0x200 == 0 && procfs::file(&path).is_none() {
+        if flags & 0x200 == 0 && self.proc_file(&path).is_none() {
             if let Ok(size) =
                 self.ask(Request::Stat(path.clone())).map(|b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])))
             {
@@ -134,13 +145,13 @@ impl Process {
             }
         }
         let data = if writing {
-            let existing = if flags & 0x200 != 0 && flags & 0x80 == 0 {
+            let existing = if created || flags & 0x200 != 0 && flags & 0x80 == 0 {
                 Some(Vec::new())
             } else {
                 self.ask(Request::Load(path.clone())).ok()
             };
             match existing {
-                Some(_) if flags & 0xC0 == 0xC0 => return EEXIST,
+                Some(_) if !created && flags & 0xC0 == 0xC0 => return EEXIST,
                 Some(data) if data.len() <= FILE_LIMIT => {
                     if flags & 0x200 != 0 {
                         Vec::new()
@@ -152,13 +163,17 @@ impl Process {
                 None if flags & 0x40 != 0 => Vec::new(),
                 None => return ENOENT,
             }
-        } else if let Some(data) = procfs::file(&path) {
+        } else if let Some(data) = self.proc_file(&path) {
             data
         } else {
             match self.ask(Request::Load(path.clone())) {
                 Ok(data) if data.len() <= FILE_LIMIT => data,
                 Ok(_) => return EFBIG,
                 Err("not found") => return ENOENT,
+                // a directory may be opened for reading without O_DIRECTORY
+                Err(_) if matches!(self.lookup(&path), Ok((b'd', _))) => {
+                    return self.open_named(path, flags | 0o200000);
+                }
                 Err(_) => return EIO,
             }
         };
@@ -181,6 +196,7 @@ impl Process {
 
     pub(super) fn add_file(&mut self, file: Option<OpenFile>, free: usize) -> i64 {
         self.set_inherit(free as u64 + 3, false); // a new handle is private until asked otherwise
+        self.cloexec.remove(&(free as u64 + 3));
         if free == self.files.len() {
             self.files.push(file);
         } else {
@@ -215,7 +231,7 @@ impl Process {
         if path.trim_end_matches('/') == "/proc" {
             return Ok((b'd', 0));
         }
-        if let Some(data) = procfs::file(path) {
+        if let Some(data) = self.proc_file(path) {
             return Ok((b'f', data.len() as u64));
         }
         let trimmed = path.trim_end_matches('/');
@@ -274,49 +290,6 @@ impl Process {
         out.len() as i64
     }
 
-    /// stat, lstat and newfstatat with a path.
-    /// `follow`: stat, not lstat: a symbolic link shows what it points to.
-    pub(super) fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
-        match self.path(path).ok_or(EFAULT).and_then(|p| self.path_info_of(p, follow)) {
-            Ok(info) => self.fill_stat(address, info),
-            Err(e) => e,
-        }
-    }
-
-    /// (mode, size, inode) of the file at an already read path.
-    pub(super) fn path_info_of(&mut self, path: String, follow: bool) -> Result<(u32, u64, u64), i64> {
-        if evdev::is_device(&path) {
-            return Ok((0o020640, 0, inode_of(&path))); // an event device
-        }
-        let mut found = self.lookup(&path);
-        if follow && matches!(found, Ok((b'l', _))) {
-            // a folder if it can be listed, else a file of the size it has when read
-            found = if self.list(&path).is_ok() {
-                Ok((b'd', 0))
-            } else {
-                match self.ask(Request::Load(path.clone())) {
-                    Ok(data) => Ok((b'f', data.len() as u64)),
-                    Err("not found") => Err(ENOENT),
-                    Err(_) => Err(EIO),
-                }
-            };
-        }
-        let inode = inode_of(&path);
-        found.map(|(kind, size)| {
-            (
-                if kind == b'd' {
-                    0o040755
-                } else if kind == b'l' {
-                    0o120777
-                } else {
-                    0o100755
-                },
-                size,
-                inode,
-            )
-        })
-    }
-
     pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
         if descriptor < 3 {
             return self.stdio.get_mut(descriptor as usize)?.as_mut();
@@ -331,6 +304,7 @@ impl Process {
             "file exists" | "already exists" => EEXIST,
             "cannot move between volumes" => -18, // EXDEV: `mv` programs copy then
             "read-only filesystem" => -30,
+            "no space left" => -28,
             crate::files::winscope::REFUSED_SCOPE => -13, // EACCES
             e if e.contains("not empty") => -39,
             _ => EIO,
@@ -340,10 +314,7 @@ impl Process {
     /// unlink, rmdir, mkdir: one request with a path.
     pub(super) fn change(&mut self, path: u64, make: fn(String) -> Request) -> i64 {
         let Some(path) = self.path(path) else { return EFAULT };
-        match self.ask(make(path)) {
-            Ok(_) => 0,
-            Err(e) => Self::errno(e),
-        }
+        self.send_change(path, make)
     }
 
     pub(super) fn rename(&mut self, from: u64, to: u64) -> i64 {
@@ -471,45 +442,6 @@ impl Process {
         }
     }
 
-    /// `struct stat` for a descriptor: type, size and block size.
-    pub(super) fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
-        match self.fd_info(descriptor) {
-            Ok(info) => self.fill_stat(address, info),
-            Err(e) => e,
-        }
-    }
-
-    /// (mode, size, inode) of an open descriptor.
-    pub(super) fn fd_info(&mut self, descriptor: u64) -> Result<(u32, u64, u64), i64> {
-        let inode = self.file(descriptor).map_or(descriptor + 1, |f| inode_of(&f.path));
-        Ok(if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
-            (0o020620u32, 0u64, inode) // a terminal
-        } else if self.device(descriptor).is_some() {
-            (0o020640, 0, inode) // an event device
-        } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
-            (0o010600, 0, inode) // a pipe
-        } else if let Some(file) = self.file(descriptor) {
-            if file.dir { (0o040755, 0, inode) } else { (0o100755, file.len(), inode) }
-        } else {
-            return Err(EBADF);
-        })
-    }
-
-    fn fill_stat(&mut self, address: u64, (mode, size, inode): (u32, u64, u64)) -> i64 {
-        if !self.accessible(address, 144, true) {
-            return EFAULT;
-        }
-        let mut stat = [0u8; 144];
-        stat[8..16].copy_from_slice(&inode.to_le_bytes());
-        stat[16..24].copy_from_slice(&1u64.to_le_bytes()); // one link
-        stat[24..28].copy_from_slice(&mode.to_le_bytes());
-        stat[48..56].copy_from_slice(&size.to_le_bytes());
-        stat[56..64].copy_from_slice(&4096u64.to_le_bytes());
-        stat[64..72].copy_from_slice(&size.div_ceil(512).to_le_bytes());
-        unsafe { core::ptr::copy_nonoverlapping(stat.as_ptr(), address as *mut u8, 144) }
-        0
-    }
-
     pub(super) fn close(&mut self, descriptor: u64) -> i64 {
         if descriptor < 3 {
             self.stdio[descriptor as usize] = None;
@@ -517,7 +449,11 @@ impl Process {
         }
         let slot = descriptor.checked_sub(3).and_then(|i| self.files.get_mut(i as usize));
         let Some(file) = slot.and_then(Option::take) else { return EBADF };
-        if file.writing && file.ranged.is_none() && self.ask(Request::Store(file.path, file.data)).is_err() {
+        if file.writing
+            && !file.path.is_empty()
+            && file.ranged.is_none()
+            && self.ask(Request::Store(file.path, file.data)).is_err()
+        {
             return EIO;
         }
         0

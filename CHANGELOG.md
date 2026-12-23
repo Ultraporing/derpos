@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added (#28, first slice): `linux <program>` runs a program of an installed Linux (found by itself) with that system as its root and with its own libraries; `linux -l` lists the programs. The volume stays read-only unless mounted otherwise, `/tmp` of a run is in memory. Linux programs also get an environment, a stack that grows to 8 MiB, `socketpair`, `/dev/null`, `zero`, `random`, `stderr` and friends, `/proc/self`, `readlink` of symbolic links, `#!` in `execve`, `SIGPIPE`, and redirections of shells now reach the file.
+
 ## 0.21.0
 
 Milestone "Programs and 32-bit compatibility". Tested in QEMU only; tests on real hardware follow. What is left of its

@@ -14,7 +14,7 @@ pub mod mounttab;
 pub mod names;
 mod osdetect;
 mod places;
-pub use osdetect::System;
+pub use osdetect::{Family, System};
 pub use places::Place;
 mod range;
 pub mod route;
@@ -212,7 +212,12 @@ impl Files {
             return Ok(DirEntry { name, kind: Kind::Directory, size: 0 });
         }
         let spot = self.spot(&path)?;
-        self.follow(&spot, false, |fs, path| fs.stat(path))
+        let entry = self.follow(&spot, false, |fs, path| fs.stat(path))?;
+        if !matches!(entry.kind, Kind::Symlink(_)) {
+            return Ok(entry);
+        }
+        let target = self.resolve(&spot)?;
+        self.follow(&target, false, |fs, path| fs.stat(path))
     }
 
     /// Reads up to `out.len()` bytes at `offset` (symbolic links followed); how many were read.
