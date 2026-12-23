@@ -26,6 +26,7 @@ mod unlock;
 pub use unlock::volumes_generation;
 mod volcmd;
 pub mod winscope;
+pub mod winsxs;
 mod winver;
 mod write;
 
@@ -309,4 +310,5 @@ pub fn selftest() -> bool {
         && fstab::selftest()
         && installs::selftest()
         && winscope::selftest()
+        && winsxs::selftest()
 }

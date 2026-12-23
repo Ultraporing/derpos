@@ -8,7 +8,6 @@ const INVALID_FUNCTION: u32 = 1;
 const FILE_NOT_FOUND: u32 = 2;
 const PATH_NOT_FOUND: u32 = 3;
 const INVALID_HANDLE_ERROR: u32 = 6;
-const NOT_SUPPORTED: u32 = 50;
 const INVALID_PARAMETER: u32 = 87;
 /// The longest path that is looked at.
 const PATH_LIMIT: u64 = 4096;
@@ -174,8 +173,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         | "CreateSymbolicLinkW"
         | "DeviceIoControl"
         | "ReadDirectoryChangesW" => fail(p, INVALID_FUNCTION, 0),
-        // no list of other programs is given: INVALID_HANDLE_VALUE
-        "CreateToolhelp32Snapshot" => fail(p, NOT_SUPPORTED, u64::MAX),
         _ => Done::Next,
     }
 }

@@ -19,6 +19,7 @@ pub(super) const TIMER_MANUAL: u64 = 7; // timers.rs; COUNT: the period in ticks
 pub(super) const TIMER_AUTO: u64 = 8;
 pub(super) const FILE_MAPPING: u64 = 9; // mapping.rs: the kernel's own list says what it is
 pub(super) const COMPLETION_PORT: u64 = 10; // completion.rs: the kernel's own list says what it is; STATE: packets
+pub(super) const JOB: u64 = 11; // jobobj.rs: the kernel's own list says what it is
 const ALWAYS: u64 = 0; // not an object
 
 // offsets from the handle
@@ -70,7 +71,7 @@ impl Process {
             return None;
         }
         let tag = unsafe { ((handle - 8) as *const u64).read_volatile() };
-        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=COMPLETION_PORT).contains(k))
+        (tag & !0xFF == TAG).then_some(tag & 0xFF).filter(|k| (EVENT_MANUAL..=JOB).contains(k))
     }
 
     pub(super) fn new_object(&mut self, kind: u64, state: u32, count: u32) -> u64 {
@@ -158,6 +159,9 @@ impl Process {
         if kind == COMPLETION_PORT {
             self.port_closed(handle);
         }
+        if kind == JOB {
+            self.job_closed(handle);
+        }
         self.winx.waitable.names.retain(|(_, h)| *h != handle);
         self.winx.waitable.held.lock().retain(|(_, h)| *h != handle);
         if handle == self.winx.waitable.main_thread {
@@ -189,7 +193,7 @@ impl Process {
                     || word.compare_exchange(1, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok())
             }
             THREAD => seen == 0,
-            FILE_MAPPING => false, // never waited for (see wait_for)
+            FILE_MAPPING | JOB => false, // never signalled here
             PROCESS => {
                 let id = self.word(handle, COUNT).load(Ordering::Acquire);
                 self.process_ended(id)

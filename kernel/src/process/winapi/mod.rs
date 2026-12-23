@@ -45,22 +45,25 @@ pub(super) struct State {
     quit: AtomicU64,                 // PostQuitMessage: 0 not asked, else the code plus 1
     hives: Vec<(String, Vec<u8>)>,   // registry hive files read so far
     hives_missing: Vec<String>,
-    keys: Vec<(usize, u32)>,          // open registry keys: hive and key cell
-    init: Vec<dllcalls::Notify>,      // TLS callbacks and DllMain of the modules just loaded, not called yet
-    started: Vec<dllcalls::Notify>,   // those that were attached, in that order (dllcalls.rs)
-    quiet: Vec<u64>,                  // modules that want no thread notifications
-    loading: Vec<u64>,                // the DLLs being mapped: what they import, they need
-    starting: bool,                   // the DLLs that came with the program are being attached
-    late_errors: Vec<(u32, u32)>,     // thread and the last error to set when its attach calls are done
-    ending: Vec<u32>,                 // threads whose thread detach calls run
-    exiting: bool,                    // the process detach calls run
-    program: String,                  // the program's file, as the shell named it
-    write_warned: bool,               // a refused write was reported (writeguard.rs)
-    search: dllsearch::Search,        // where DLLs are looked for (dllsearch.rs)
-    folder: String,                   // where the program lies, with its separator ("" for the current folder)
-    absent: Vec<String>,              // modules that are not files (system DLLs), so that they are asked for once
-    tls_modules: Vec<(Vec<u8>, u64)>, // each module's thread local storage: the data and the whole length (tls.rs)
-    tls_arrays: Vec<u64>,             // the arrays of the threads, for modules loaded later
+    keys: Vec<Option<String>>, // open registry keys by their paths (registry.rs)
+    snapshots: Vec<Option<toolhelp::Snapshot>>,
+    jobs: Vec<jobobj::Job>,
+    assemblies: Vec<sidebyside::Assembly>, // what the manifest asks for (sidebyside.rs)
+    init: Vec<dllcalls::Notify>,           // TLS callbacks and DllMain of the modules just loaded, not called yet
+    started: Vec<dllcalls::Notify>,        // those that were attached, in that order (dllcalls.rs)
+    quiet: Vec<u64>,                       // modules that want no thread notifications
+    loading: Vec<u64>,                     // the DLLs being mapped: what they import, they need
+    starting: bool,                        // the DLLs that came with the program are being attached
+    late_errors: Vec<(u32, u32)>,          // thread and the last error to set when its attach calls are done
+    ending: Vec<u32>,                      // threads whose thread detach calls run
+    exiting: bool,                         // the process detach calls run
+    program: String,                       // the program's file, as the shell named it
+    write_warned: bool,                    // a refused write was reported (writeguard.rs)
+    search: dllsearch::Search,             // where DLLs are looked for (dllsearch.rs)
+    folder: String,                        // where the program lies, with its separator ("" for the current folder)
+    absent: Vec<String>,                   // modules that are not files (system DLLs), so that they are asked for once
+    tls_modules: Vec<(Vec<u8>, u64)>,      // each module's thread local storage: the data and the whole length (tls.rs)
+    tls_arrays: Vec<u64>,                  // the arrays of the threads, for modules loaded later
     tls_slots: u64,
     install: Option<paths::Install>, // the Windows installation the program belongs to, asked for when first needed
     finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
@@ -108,6 +111,7 @@ pub(super) struct Dll {
 }
 
 mod apc;
+mod apimore;
 mod apinames;
 mod blit;
 mod cmdline;
@@ -128,6 +132,7 @@ mod find;
 mod formatmsg;
 mod gdi;
 mod ioops;
+mod jobobj;
 mod legacypool;
 mod locale;
 mod mapping;
@@ -152,7 +157,10 @@ mod poolapi;
 mod procattr;
 mod processes;
 mod registry;
+mod regoverlay;
+mod regwrite;
 mod runtime;
+mod sidebyside;
 mod sync;
 mod sysinfo;
 mod sysmisc;
@@ -163,6 +171,8 @@ mod threads;
 mod timeapi;
 mod timers;
 mod tls;
+mod tokens;
+mod toolhelp;
 mod user32x;
 mod usermem;
 mod wavefmt;
@@ -173,10 +183,12 @@ mod winpos;
 mod winsock;
 mod writeguard;
 
+use apimore::MORE_API;
 use apinames::*;
 use modulenames::*;
 use overlapped::FLAG_OVERLAPPED;
 use pecheck::{IMPORT_DLLS, IMPORT_LIMIT};
+pub(super) use regoverlay::Overlay;
 use tables::*;
 
 enum Done {
@@ -196,7 +208,7 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
     let id = frame.saved[14];
     let args = [frame.saved[5], frame.saved[11], frame.saved[7], frame.saved[6]];
     cpu::sti();
-    let free = FREE.contains(&API.get(id as usize).copied().unwrap_or(""));
+    let free = FREE.contains(&api_name(id));
     if !free {
         own.lock();
     }
@@ -206,6 +218,15 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             own.unlock()
         }
     };
+    if matches!(done, Done::Exit(_)) {
+        if free {
+            own.lock();
+        }
+        process.jobs_end();
+        if free {
+            own.unlock();
+        }
+    }
     match done {
         Done::Exit(code) | Done::ThreadExit(code) => {
             // ending a thread changes the process: take the lock that a waiting function ran without
@@ -309,7 +330,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 47] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 51] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -331,6 +352,10 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 47] = [
     formatmsg::call,
     timeapi::call,
     locale::call,
+    toolhelp::call,
+    tokens::call,
+    jobobj::call,
+    regwrite::call,
     files::call,
     fileops::call,
     find::call,
@@ -359,13 +384,18 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 47] = [
     user32x::call,
 ];
 
+/// The function of a stub number: `API`, then `MORE_API`.
+fn api_name(id: u64) -> &'static str {
+    API.iter().chain(MORE_API).nth(id as usize).copied().unwrap_or("")
+}
+
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
     if id >= UNKNOWN {
         let name = p.win_names.get((id - UNKNOWN) as usize).cloned().unwrap_or_default();
         console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} is not implemented\n"));
         return Done::Exit(127);
     }
-    let name = API.get(id as usize).copied().unwrap_or("");
+    let name = api_name(id);
     p.poll_overlapped(false);
     for group in GROUPS {
         let done = group(p, rsp, name, a);
@@ -388,4 +418,7 @@ pub(super) fn selftest() -> bool {
         && dllcalls::selftest()
         && wavefmt::selftest()
         && msgbox::selftest()
+        && sidebyside::selftest()
+        && regoverlay::selftest()
+        && tokens::selftest()
 }

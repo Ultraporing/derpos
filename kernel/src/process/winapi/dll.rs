@@ -114,7 +114,7 @@ impl Process {
             Some(number) => ordinals::known(stem, number.parse().ok()?)?,
             None => function,
         };
-        let implemented = USER_NAMES.contains(&function) || API.contains(&function);
+        let implemented = [USER_NAMES, API, MORE_API].iter().any(|names| names.contains(&function));
         if !is_provided(stem) || !implemented { None } else { self.stub_for(function).ok() }
     }
 
@@ -149,6 +149,7 @@ impl Process {
     pub(in crate::process) fn set_program_folder(&mut self, program: &str) {
         self.winx.folder = String::from(program.rfind(['/', '\\']).map_or("", |end| &program[..=end]));
         self.winx.program = String::from(program);
+        self.own.image.lock().1 = String::from(program);
     }
 
     /// The module an address lies in: a DLL, or the program.

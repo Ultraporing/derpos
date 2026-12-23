@@ -1,0 +1,12 @@
+fiber before: 0
+fiber after: 1
+fiber 1 step 1 sum 3
+fiber 2 step 1 sum 5
+fiber 1 step 2 sum 8
+fiber 2 step 2 sum 12
+fiber 1 step 3 sum 19
+fiber 2 step 3 sum 27
+fiber 1 caught a panic: true
+fiber 2 caught a panic: true
+main kept 16.5
+back to a thread: 1 0

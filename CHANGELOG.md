@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Windows programs: process and module snapshots, job objects, tokens, fibers, registry writes (kept in memory for
+  the run, hive files are never changed) and Visual C++ runtimes from WinSxS as the program's manifest names them
+  (#238, #27).
+
 ## 0.21.0
 
 Milestone "Programs and 32-bit compatibility". Tested in QEMU only; tests on real hardware follow. What is left of its

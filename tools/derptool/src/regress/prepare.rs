@@ -125,6 +125,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("ZBROKEN.DLL={}", broken.display()),
             format!("ZBRPEER.DLL={}", partner.display()),
             format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),
+            format!("SXS.MAN={}", root.join("tools").join("fixtures").join("sxs.manifest").display()),
             format!("S.SH={}", work.join("s.sh").display()),
             format!("R.SH={}", work.join("r.sh").display()),
         ])
