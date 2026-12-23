@@ -32,7 +32,7 @@ pub(super) fn apps_steps() -> Vec<Step> {
         "cp /mnt/s/testdll.dll testdll.dll",
         "cp /mnt/s/testdll.dll other.dll",
         "run sxs.exe sxs",
-        "cp /mnt/s/sxs.man sxs.exe.manifest",
+        "cp /mnt/s/zsxs.man sxs.exe.manifest",
         "run sxs.exe sxs",
         "umount /mnt/s",
         "mount d0p1",
