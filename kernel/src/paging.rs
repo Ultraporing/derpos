@@ -6,6 +6,7 @@
 //! write-combining.
 
 use crate::efi::MemoryDescriptor;
+use crate::higher;
 use crate::pci;
 use crate::phys;
 use crate::sync::Lock;
@@ -112,19 +113,19 @@ pub fn map_write_combining(start: u64, size: u64) {
 }
 
 /// Where the pages needed to enter the kernel have a second, supervisor only mapping (the last PML4 slot), which the
-/// page tables of 32 bit programs share: `address` of the identity map is found at `alias(address)`.
+/// page tables of 32 bit programs share: a kernel address is found at `alias(address)`.
 const ALIAS: u64 = 0xFFFF_FF80_0000_0000;
 const NO_EXECUTE: u64 = 1 << 63;
 
 pub fn alias(address: u64) -> u64 {
-    ALIAS | address
+    ALIAS | phys::virt_to_phys(address)
 }
 
 /// Maps the page of `address` (below 512 GiB) at its alias too: code read-only, data without execution.
 pub fn alias_page(address: u64, execute: bool) {
     let _tables = TABLES.lock();
-    let at = alias(address & ADDRESS);
     let page = phys::virt_to_phys(address) & ADDRESS;
+    let at = alias(page);
     // SAFETY: the kernel's tables are active and only changed under TABLES
     unsafe {
         let root: u64;
@@ -202,6 +203,7 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
 
         init_cpu();
         map(root, framebuffer, framebuffer.saturating_add(framebuffer_size), PAT_HUGE);
+        *root.add(higher::SLOT) = higher::entry();
 
         asm!("wbinvd", "mov cr3, {}", in(reg) root as u64);
         phys::enable();
