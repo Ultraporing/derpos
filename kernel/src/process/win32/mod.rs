@@ -2,10 +2,12 @@
 //! program (`elf32.rs`). Every import is a stub of 16 bytes that puts its number into EAX, raises `int 0x80` and
 //! returns as the function's calling convention wants. The call reads the arguments from the program's stack, turns
 //! its addresses into the kernel's and hands them to the Windows layer of 64 bit programs (`winapi`), with a stack
-//! frame made up for the arguments past the fourth. Only the functions of `FUNCTIONS` are there.
+//! frame made up for the arguments past the fourth. Only the functions of `table.rs` are there.
 
 mod calls;
 mod image;
+mod local;
+mod table;
 
 pub(super) use image::is_pe32;
 
@@ -34,6 +36,8 @@ const FALLBACK: u32 = 0x40_0000;
 /// process block, the command lines and the frame of the calls.
 const TEB: u64 = 0x1_0000;
 const PEB: u64 = 0x1_1000;
+/// Where in the page of the process block its process parameters lie.
+const PARAMETERS: u64 = 0x800;
 /// Where `set_arguments` of the 64 bit layer puts the wide command line (`winapi`: `SCRATCH`).
 const SCRATCH: u64 = 0x1_2000;
 const FRAME: u64 = 0x1_4000;
@@ -92,6 +96,8 @@ impl Process {
         self.copy_in(BASE + TEB + 0x18, &(TEB as u32).to_le_bytes(), true, false)?;
         self.copy_in(BASE + TEB + 0x30, &(PEB as u32).to_le_bytes(), true, false)?;
         self.copy_in(BASE + PEB + 8, &image.base.to_le_bytes(), true, false)?;
+        // the process parameters, all zero: the C runtime reads their flags when it ends
+        self.copy_in(BASE + PEB + 0x10, &((PEB + PARAMETERS) as u32).to_le_bytes(), true, false)?;
         let line = arguments.join(" ");
         let mut narrow: Vec<u8> = line.bytes().take(1000).collect();
         narrow.push(0);

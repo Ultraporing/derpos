@@ -4,6 +4,8 @@
 
 - Fixed (review of batch 16): a Linux program is reached from the network only when started with `linux --listen` or `run --listen`; dead waiting connections free their places; descriptors a `recv` leaves are closed; host sockets stay off a guest's ports; keys held in a window come up when it loses the keys; a stored file that is renamed is not charged again; `connect` uses the bound port; `access` of `/developer` and the like says read-only again.
 - New (#235): first 32-bit Windows programs: simple PE32 console programs that import from `kernel32.dll` run in compatibility mode (docs/windows-programs.md).
+- New (#235): console programs built by Microsoft's compiler with its static C runtime (`cl /MT`) run as 32-bit Windows
+  programs: the runtime's 80 `kernel32` imports (start-up, stdio, heap, files, code pages).
 - New (#238): the store of the write overlay has a size limit (half its volume, at most 1 GiB, or the MiB in `winoverlay/limit`; 16384 files and folders), so a program cannot fill the volume.
 - Linux programs can listen on TCP ports and pass descriptors over Unix sockets (`SCM_RIGHTS`); tried with the tools
   of Alpine and Debian: Debian's `apt` queries (`access` now says that a volume is read-only) and `python3` and other

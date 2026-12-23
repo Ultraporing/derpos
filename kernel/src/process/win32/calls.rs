@@ -1,57 +1,14 @@
-//! The functions a 32 bit program can import, their stubs and the call into the 64 bit Windows layer.
+//! The stubs of the imports of a 32 bit program and the call into the 64 bit Windows layer.
 
+use super::table::FUNCTIONS;
 use super::*;
 use crate::process::winapi;
-
-/// A function of KERNEL32: how many 32 bit arguments it takes (it removes them itself) and which of them are
-/// addresses (bit n: argument n).
-struct Function {
-    name: &'static str,
-    arguments: u8,
-    pointers: u8,
-}
-
-const fn f(name: &'static str, arguments: u8, pointers: u8) -> Function {
-    Function { name, arguments, pointers }
-}
-
-const FUNCTIONS: &[Function] = &[
-    f("ExitProcess", 1, 0),
-    f("GetStdHandle", 1, 0),
-    f("WriteFile", 5, 0b11010),
-    f("ReadFile", 5, 0b11010),
-    f("WriteConsoleA", 5, 0b01010),
-    f("WriteConsoleW", 5, 0b01010),
-    f("CreateFileA", 7, 0b0000001),
-    f("CreateFileW", 7, 0b0000001),
-    f("CloseHandle", 1, 0),
-    f("GetFileSize", 2, 0b10),
-    f("SetFilePointer", 4, 0b0100),
-    f("DeleteFileA", 1, 1),
-    f("DeleteFileW", 1, 1),
-    f("CreateDirectoryA", 2, 1),
-    f("GetCommandLineA", 0, 0),
-    f("GetCommandLineW", 0, 0),
-    f("GetLastError", 0, 0),
-    f("SetLastError", 1, 0),
-    f("GetProcessHeap", 0, 0),
-    f("HeapAlloc", 3, 0),
-    f("HeapFree", 3, 0),
-    f("GetTickCount", 0, 0),
-    f("QueryPerformanceCounter", 1, 1),
-    f("QueryPerformanceFrequency", 1, 1),
-    f("GetSystemTimeAsFileTime", 1, 1),
-    f("GetCurrentProcessId", 0, 0),
-    f("GetCurrentThreadId", 0, 0),
-    f("Sleep", 1, 0),
-    f("GetModuleHandleA", 1, 1),
-];
 
 /// The number of the stub the entry point returns to, and the first one of the functions that are missing.
 const RETURN: u32 = u32::MAX;
 const MISSING: u32 = 0x1_0000;
 /// ERROR_NOT_SUPPORTED
-const NOT_SUPPORTED: u32 = 50;
+pub(super) const NOT_SUPPORTED: u32 = 50;
 /// FILE_FLAG_OVERLAPPED
 const OVERLAPPED: u32 = 0x4000_0000;
 
@@ -101,7 +58,7 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64, returned: u64) -> Res
         console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} is not implemented\n"));
         return Err(127);
     };
-    let mut args = [0u64; 7];
+    let mut args = [0u64; 8];
     for (i, value) in args.iter_mut().take(function.arguments as usize).enumerate() {
         let Some(v) = read32(p, esp + 4 + i as u64 * 4) else {
             println!("win32: the stack of the program is gone");
@@ -110,11 +67,11 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64, returned: u64) -> Res
         let pointer = function.pointers >> i & 1 != 0 && v != 0;
         *value = v as u64 + if pointer { BASE } else { 0 };
     }
+    if let Some(answer) = local::call(p, function.name, &args) {
+        keep_error(p);
+        return answer;
+    }
     match function.name {
-        "GetModuleHandleA" => {
-            let image = p.win32.as_ref().map_or(0, |w| w.image as u64);
-            return Ok(if args[0] == 0 { image } else { 0 });
-        }
         // the structures of overlapped I/O and of security differ between 32 and 64 bits
         "ReadFile" | "WriteFile" if args[4] != 0 => return Ok(refuse(p, 0)),
         "CreateFileA" | "CreateFileW" => {
@@ -124,6 +81,10 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64, returned: u64) -> Res
             args[3] = 0;
         }
         "CreateDirectoryA" => args[1] = 0,
+        // (handle, distance low, distance high, &position, method)
+        "SetFilePointerEx" => args = [args[0], args[1] | args[2] << 32, args[3], args[4], 0, 0, 0, 0],
+        // the program's own file may be asked for by its base
+        "GetModuleFileNameW" if p.win32.as_ref().is_some_and(|w| w.image as u64 == args[0]) => args[0] = 0,
         _ => {}
     }
     // the fifth and later arguments, where `stack_argument` of the 64 bit layer looks for them
@@ -132,13 +93,18 @@ pub(super) fn call(p: &mut Process, number: u32, esp: u64, returned: u64) -> Res
         p.store_qword(rsp + 0x28 + i as u64 * 8, *value);
     }
     let result = winapi::call32(p, rsp, function.name, [args[0], args[1], args[2], args[3]]);
-    // LastErrorValue of the 32 bit block, for programs that read it themselves
+    keep_error(p);
+    result
+}
+
+/// LastErrorValue of the 32 bit block, for programs that read it themselves.
+fn keep_error(p: &mut Process) {
     let error = p.peek32(BASE + TEB + 0x68);
     p.store_dword(BASE + TEB + 0x34, error);
-    result
 }
 
 fn refuse(p: &mut Process, result: u64) -> u64 {
     p.set_error(NOT_SUPPORTED);
+    keep_error(p);
     result
 }
