@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New (#26): under UEFI firmware the guest's disks are SATA disks on an AHCI controller, and `guest -d d1` gives it a whole disk with its partition table, never written and refused while a volume of it is mounted with `-w` (docs/guest.md).
 - Fixed (review of batch 18): 32-bit Windows DLLs may have long C++ names; all DLLs of a program share one limit for exports and names, and running out of memory fails only that run; DLLs already loaded are found at any depth; names with another extension than `.dll` load as they are; `GetModuleHandle` knows the program by stem or path, and `GetModuleFileNameW` cuts a too long name as Windows does.
 - New (#235): 32-bit Windows programs load their own DLLs and the installed C runtimes from SysWOW64 (so `cl /MD` programs can run), with `DllMain`, TLS callbacks, `__declspec(thread)` and `TlsAlloc` (docs/windows-programs.md).
 - New (#26): `guest -f <OVMF>` runs UEFI firmware in the virtual machine: it boots from the guest's disks, with a serial console, ACPI tables and power-off (docs/guest.md). The firmware image is supplied by the user.

@@ -1,6 +1,6 @@
 //! `guest [-m MiB] [-t seconds] [-c "arguments"] [-d disk] [-o system | <kernel> [initrd] | -f <firmware>]`: boots a 64-bit Linux
 //! kernel, or the installed Linux from its volume, in a virtual machine (docs/guest.md). The guest gets memory, a
-//! serial console and copy-on-write disks; the files and volumes are only read.
+//! serial console and copy-on-write disks; the disks, volumes and files are only read.
 
 mod disks;
 mod network;
@@ -17,7 +17,7 @@ use disks::{Disks, Source};
 use network::Network;
 use window::Window;
 
-const USAGE: &str = "usage: guest [-m MiB] [-t seconds] [-c \"kernel arguments\"] [-d volume|image]... \
+const USAGE: &str = "usage: guest [-m MiB] [-t seconds] [-c \"kernel arguments\"] [-d disk|volume|image]... \
                      [-g | -G WxH] [-n] [-o system | <bzImage> [initrd] | -f <firmware>]";
 /// Typed bytes that wait for the guest.
 const TYPED_ROOM: usize = 4096;

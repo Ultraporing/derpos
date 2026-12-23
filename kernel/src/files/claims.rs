@@ -61,6 +61,29 @@ pub fn exclusive(name: &str) -> Result<Exclusive, &'static str> {
     Ok(Exclusive(String::from(name)))
 }
 
+/// Keeps `name` from being mounted read-write anywhere while this lives; read-only mounts may stay. For a guest
+/// that reads a whole disk.
+pub struct ReadOnly(String);
+
+/// Refused while `name` is mounted read-write or in use.
+pub fn read_only(name: &str) -> Result<ReadOnly, &'static str> {
+    let mut claims = CLAIMS.lock();
+    if claims.iter().any(|(n, _, writable)| n == name && *writable) {
+        return Err("a volume of the disk is mounted read-write or in use: unmount it first (on every console)");
+    }
+    claims.push((String::from(name), NOBODY, false));
+    Ok(ReadOnly(String::from(name)))
+}
+
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        let mut claims = CLAIMS.lock();
+        if let Some(at) = claims.iter().position(|(n, owner, w)| *owner == NOBODY && !*w && *n == self.0) {
+            claims.remove(at);
+        }
+    }
+}
+
 impl Drop for Exclusive {
     fn drop(&mut self) {
         CLAIMS.lock().retain(|(n, owner, _)| *owner != NOBODY || *n != self.0);
