@@ -1,6 +1,7 @@
-//! ext2/3/4; writing (ext4 only) is in `ext4/write.rs`. Offsets follow the kernel.org ext4 disk layout
+//! ext2/3/4; writing (ext4 only) is in `ext4/write`, the journal in `ext4/journal`. Offsets follow the kernel.org ext4 disk layout
 //! documentation. Every on-disk value is untrusted.
 
+mod journal;
 mod read;
 mod write;
 
@@ -19,6 +20,7 @@ const MAX_DIR: u64 = 8 * 1024 * 1024;
 
 // incompat features
 const RECOVER: u32 = 0x4;
+const HAS_JOURNAL: u32 = 0x4; // compat
 const META_BG: u32 = 0x10;
 const IS_64BIT: u32 = 0x80;
 const SUPPORTED: u32 =
@@ -249,8 +251,12 @@ impl FileSystem for Ext4 {
     }
 }
 
-/// Ok(None) means "this is not ext2/3/4".
+/// Ok(None) means "this is not ext2/3/4". A writable mount of a volume that needs recovery replays its journal.
 pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSystem>>> {
+    open(volume, writable, true)
+}
+
+fn open(volume: &Volume, writable: bool, replay: bool) -> Result<Option<Box<dyn FileSystem>>> {
     if volume.sectors < 4 {
         return Ok(None);
     }
@@ -263,8 +269,8 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if incompat & !SUPPORTED != 0 {
         return Err("unsupported ext4 features");
     }
-    if incompat & RECOVER != 0 {
-        return Err("journal needs recovery: boot Linux once and shut it down cleanly");
+    if incompat & RECOVER != 0 && !writable {
+        return Err("journal needs recovery: mount read-write (-w) to replay it, or boot Linux");
     }
     if log_block > 6 {
         return Err("unsupported block size");
@@ -299,6 +305,16 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         || !(32..=64).contains(&ext.descriptor_size)
     {
         return Err("damaged ext4 superblock");
+    }
+    if incompat & RECOVER != 0 {
+        let journal = if rd32(&sb, 0x5C) & HAS_JOURNAL != 0 { rd32(&sb, 0xE0) } else { 0 };
+        if !replay || journal == 0 {
+            return Err("journal needs recovery: boot Linux once and shut it down cleanly");
+        }
+        let blocks = journal::replay(&ext, journal)?;
+        crate::println!("ext4: journal replayed ({blocks} blocks)");
+        // The replay may have changed anything: read the volume again.
+        return open(volume, writable, false);
     }
     if ext.inode(2)?.mode & TYPE_MASK != TYPE_DIR {
         return Err("damaged ext4: no root directory");

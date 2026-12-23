@@ -5,7 +5,7 @@ mod bootstick;
 mod common;
 mod mk4k;
 mod mkderpfs;
-mod mkdisk;
+pub(crate) mod mkdisk;
 mod mkext4;
 mod roots;
 mod system;

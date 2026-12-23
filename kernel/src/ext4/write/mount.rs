@@ -59,6 +59,7 @@ pub(in super::super) fn mount(ext: Ext4, superblock: [u8; 1024]) -> Result<Box<d
         // times must also not look like inode numbers (orphan list).
         time: time.max(1_767_225_600),
         failed: false,
+        journal: None,
     };
     if w.first_inode < 11 || w.first_inode > w.ext.inodes || w.time <= w.ext.inodes {
         return Err("damaged or unsupported ext4 superblock");
@@ -103,33 +104,21 @@ pub(in super::super) fn mount(ext: Ext4, superblock: [u8; 1024]) -> Result<Box<d
 
     if compat & HAS_JOURNAL != 0 {
         let number = rd32(&w.superblock, 0xE0);
-        if number == 0 {
-            return Err("external journal not supported for writing");
-        }
-        let journal = w.load(&tx, number)?;
-        let (first, journal_areas) = if journal.flags() & EXTENTS != 0 {
-            let (extents, index) = w.extents(&tx, &journal)?;
-            let first = extents.first().filter(|x| x.logical == 0).ok_or(DAMAGED)?.physical;
-            let mut list: Vec<(u64, u64)> =
-                extents.iter().map(|x| (x.physical, x.physical.saturating_add(x.length))).collect();
-            list.extend(index.iter().map(|&b| (b, b.saturating_add(1))));
-            (first, list)
-        } else {
-            (rd32(&journal.raw, 0x28) as u64, Vec::new())
-        };
-        let header = w.ext.block(first)?;
-        let big = |at: usize| u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
-        // Magic, then s_start (0: nothing to replay) and s_errno.
-        if first == 0 || big(0) != 0xC03B_3998 {
-            return Err("damaged ext4 journal");
-        }
-        if big(0x1C) != 0 || big(0x20) != 0 {
+        let journal = Journal::open(&w.ext, number)?;
+        if journal.start() != 0 {
             return Err("ext4 journal is not empty: boot Linux once and shut it down cleanly");
         }
         areas = w.reserved_areas.clone();
-        areas.extend(journal_areas);
+        areas.extend(journal.areas());
+        // The blocks of its extent tree belong to the journal inode too.
+        let inode = w.load(&tx, number)?;
+        if inode.flags() & EXTENTS != 0 {
+            let (_, index) = w.extents(&tx, &inode)?;
+            areas.extend(index.iter().map(|&b| (b, b.saturating_add(1))));
+        }
         // No file operation may free or reuse journal blocks.
         w.reserved_areas = merge(&mut areas);
+        w.journal = Some(journal);
     }
     if w.load(&tx, ROOT)?.kind() != TYPE_DIR {
         return Err("damaged ext4: no root directory");
