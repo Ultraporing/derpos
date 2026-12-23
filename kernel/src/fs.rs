@@ -5,6 +5,14 @@ use crate::block::Result;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+/// The size of a volume (statfs, `df`): blocks of `block` bytes.
+#[derive(Clone, Copy)]
+pub struct Space {
+    pub block: u64,
+    pub total: u64,
+    pub free: u64,
+}
+
 #[derive(Clone)]
 pub enum Kind {
     File,
@@ -142,6 +150,11 @@ pub trait FileSystem: Send {
     /// (0 at the first call) and returns (next `from`, end); done when they are equal. Only DerpFS can.
     fn scrub_free(&mut self, _from: u64, _max: u64) -> Result<(u64, u64)> {
         Err("this filesystem cannot erase its free space (DerpFS only)")
+    }
+
+    /// Size and free space, where the driver can tell without looking through the volume.
+    fn space(&mut self) -> Option<Space> {
+        None
     }
 
     /// Writes everything out. Called before unmounting.

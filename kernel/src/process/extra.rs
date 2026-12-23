@@ -54,7 +54,7 @@ impl Process {
     }
 
     /// Tries the calls that are not in the main table. `ENOSYS` if the number is not one of them.
-    pub(super) fn extra_syscall(&mut self, number: u64, a: u64, b: u64, c: u64, d: u64, rsp: u64) -> i64 {
+    pub(super) fn extra_syscall(&mut self, number: u64, [a, b, c, d, _]: [u64; 5], rsp: u64) -> i64 {
         match number {
             131 => self.sigaltstack(a, b, rsp),
             // getrlimit, setrlimit, prlimit64
@@ -149,10 +149,25 @@ impl Process {
                 self.put(a, &pending.to_le_bytes())
             }
             127 => EINVAL,
-            89 => self.readlink(a),
-            267 if a as i32 == -100 => self.readlink(b),
-            // faccessat and faccessat2 relative to the current directory
-            269 | 439 if a as i32 == -100 => self.exists(b),
+            89 => self.readlink(a, b, c),
+            267 if a as i32 == -100 => self.readlink(b, c, d),
+            // faccessat and faccessat2
+            269 | 439 => self.access_at(a, b, c),
+            // time
+            201 => {
+                let now = crate::clock::unix_time();
+                if a != 0 && self.put(a, &now.to_le_bytes()) != 0 { EFAULT } else { now as i64 }
+            }
+            // getresuid, getresgid: everything runs as root
+            118 | 120 => {
+                if [a, b, c].into_iter().all(|at| self.put(at, &0u32.to_le_bytes()) == 0) {
+                    0
+                } else {
+                    EFAULT
+                }
+            }
+            // extended attributes: the volumes here keep none
+            191..=199 => -95,
             18 => self.pwrite(a, b, c, d),
             25 => self.mremap(a, b, c, d),
             _ => ENOSYS,
@@ -259,15 +274,6 @@ impl Process {
             38 if arg == 1 => 0, // PR_SET_NO_NEW_PRIVS
             39 => 1,             // PR_GET_NO_NEW_PRIVS: nothing here ever gains privileges
             _ => EINVAL,
-        }
-    }
-
-    /// readlink: no file here is a symbolic link the program can follow, so an existing path is "not a link".
-    fn readlink(&mut self, path: u64) -> i64 {
-        match self.path(path).map(|p| self.lookup(&p)) {
-            Some(Ok(_)) => EINVAL,
-            Some(Err(e)) => e,
-            None => EFAULT,
         }
     }
 

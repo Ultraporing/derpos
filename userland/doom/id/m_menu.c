@@ -1741,7 +1741,7 @@ void M_Drawer (void)
 {
     static short	x;
     static short	y;
-    short		i;
+    size_t	i;
     short		max;
     char		string[40];
     int			start;

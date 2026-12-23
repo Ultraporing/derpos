@@ -1,6 +1,6 @@
 # Windows programs
 
-DerpOS runs 64-bit Windows programs (PE `.exe`) from a mounted volume. This is its own Win32 layer, written for DerpOS:
+DerpOS runs 64-bit Windows programs (PE `.exe`) and simple 32-bit console programs from a mounted volume. This is its own Win32 layer, written for DerpOS:
 no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far from complete.
 
 ## Starting a program
@@ -22,8 +22,32 @@ renames and deletes only:
 
 Everything else answers with "access denied" (error 5), and the first refusal is printed with its reason. The volume
 must be mounted read-write (`mount <volume> -w`); a dirty or hibernated NTFS volume (Fast Startup) is never mounted
-read-write, so shut that Windows down fully first. There is no overlay that would keep such writes elsewhere. Volumes
-that belong to no installation, Linux programs and DOS programs are not restricted by this rule.
+read-write, so shut that Windows down fully first. Volumes that belong to no installation, Linux programs and DOS
+programs are not restricted by this rule.
+
+### The write overlay
+
+With a DerpFS volume that is mounted read-write and has the folder `winoverlay` in its root, what these rules do not
+let onto the Windows volume is kept there instead, and the Windows volume is not changed:
+
+    mount d1p1 /mnt/store -w
+    mkdir /mnt/store/winoverlay
+
+- Writes the rules allow still go to the Windows volume. On a read-only (also dirty or hibernated) volume they go to
+  the overlay, and every program of that installation sees them.
+- Writes anywhere else are seen only by the program that made them (told apart by where its file lies, so a child
+  process of another program file does not see them), so that no program can plant a file where another one reads it.
+  A program file that itself lies only in the overlay is the exception: it runs with the rights and the layer of the
+  program that starts it.
+- Creating, changing, deleting and renaming files and creating and removing folders work; renaming a folder that is on
+  the volume fails like a move between volumes. The system DLLs of `System32` and WinSxS are always read from the
+  volume.
+- The overlay stays from one start to the next, per installation and volume (by their GUIDs or serial numbers). Without
+  the store mounted, writes are refused as above and programs see the volume as it is. Deleting a folder below
+  `winoverlay` with the shell forgets those changes. Programs cannot open the store.
+- The store holds at most half of its volume and at most 1 GiB, or the number of MiB written in the file
+  `winoverlay/limit`, and 16384 files and folders. File sizes count as the program sees them (sparse parts too). What
+  would go past that fails for the program (the store is full); the volume itself keeps its free space.
 
 ## Where DLLs come from
 
@@ -33,6 +57,11 @@ that belong to no installation, Linux programs and DOS programs are not restrict
 4. C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) that do not lie beside the
    program: read only from `\Windows\System32` of the installed Windows the program belongs to. `ucrtbase.dll` and
    `msvcrt.dll` come from there first.
+A program whose manifest (in its resources, else `<program>.manifest`) names a Visual C++ assembly gets that
+assembly's runtime DLLs before all of the above but DerpOS's own: the newest matching folder of `\Windows\WinSxS` of
+the installed Windows, else the folder of the assembly's name beside the program. Only the runtime DLLs are taken
+from there; other assemblies (common controls, MFC) are ignored.
+
 5. A file in the current folder (not after `SetDllDirectory` with a folder or an empty name).
 6. The folders of the program's `PATH`, except those of Windows itself: its DLLs need the real Windows below them.
 
@@ -44,7 +73,8 @@ DLLs of one name can be loaded from two folders.
 Forwarded exports (`other.function`, `other.#5`) are followed when a program asks for the function. Delay-loaded
 imports work through the helper of the MSVC runtime. `GetModuleFileName` tells the real path of the program and its
 DLLs, so a program finds the files beside it. A DLL that is not there makes `LoadLibrary` fail with error 126, a file
-that is no 64-bit DLL with 193. Not yet: side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
+that is no 64-bit DLL with 193. Not yet: publisher policy files and activation
+contexts, `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
 
 `DllMain` and TLS callbacks are called when a module is loaded, when a thread starts and ends and when the program
 ends with `ExitProcess` (not after `TerminateProcess` or Ctrl+C). A `DllMain` that returns FALSE makes `LoadLibrary`
@@ -57,6 +87,17 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 ## What works
 
+- Process and module lists (`CreateToolhelp32Snapshot` with `Process32...` and `Module32...`, `EnumProcesses`,
+  `EnumProcessModules`, `GetModuleBaseName`, `GetModuleFileNameEx`, `QueryFullProcessImageName`): a program sees
+  itself and the processes it started, and only its own modules (not the system's). No thread lists
+- Job objects: create, assign, terminate, the process list and count, and "kill on job close". Processes a member
+  starts belong to the job. Every other limit is refused with `ERROR_NOT_SUPPORTED`, so that none is believed to hold
+- Tokens and SIDs: the program is one ordinary user, not elevated, medium integrity; `AdjustTokenPrivileges` reports
+  `ERROR_NOT_ALL_ASSIGNED`
+- Fibers (in `derpbase.dll`, up to 64 MiB of stack each). Fiber local storage is the thread's, not the fiber's
+- Registry: reading the hives of the installed Windows, and writing (`RegCreateKeyEx`, `RegSetValueEx`,
+  `RegDeleteValue`, `RegDeleteKey`, `RegDeleteTree`). No hive file is ever changed: writes and deletions are kept in
+  memory (1024 keys, 4 MiB) for the program and the processes it starts, and are gone when the run ends
 - Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance, the
   environment and current folder of a child)
 - Named pipes (#92): `CreateNamedPipeA/W`, `ConnectNamedPipe`, `DisconnectNamedPipe`, `CreateFile` of `\\.\pipe\name`,
@@ -102,7 +143,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Names and volumes: `GetFinalPathNameByHandle`, `GetLongPathName`/`GetShortPathName` (there are no short names),
   `SearchPath`, `GetVolumeInformation` (every drive says NTFS without a label), `GetVolumePathName`, `OpenEvent`,
   `OpenSemaphore`, `OpenMutex`, `GetLocaleInfoEx`, condition variables with critical sections. Links, `DeviceIoControl`,
-  `ReadDirectoryChangesW` and process snapshots are refused with an error
+  `ReadDirectoryChangesW` are refused with an error
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded
@@ -112,9 +153,9 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `SystemFunction036`/`CryptGenRandom`, COM start-up (`CoInitializeEx`, `CoTaskMemAlloc`; no class is registered, so
   `CoCreateInstance` fails with `REGDB_E_CLASSNOTREG`). Console calls (`GetConsoleScreenBufferInfo`,
   `SetConsoleTextAttribute`, ...) fail with "invalid handle", like for a redirected console
-- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa` and
-  `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
-  `gethostbyname` with `WSAHOST_NOT_FOUND`, all other calls with `WSAENOTSOCK`. A program that can live without a
+- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa`,
+  `inet_pton`, `inet_ntop` (IPv4 and IPv6), `__WSAFDIsSet` and `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
+  `gethostbyname` with `WSAHOST_NOT_FOUND`, the service and protocol lookups find nothing, all other calls with `WSAENOTSOCK`. A program that can live without a
   network starts; none can use one yet
 - Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
   and sound input calls say there is no device, `joyGetPosEx` and `PlaySound` fail; sound output see below), `version` (no file has version data),
@@ -165,7 +206,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 ## What does not work yet
 
-- 32-bit and 16-bit programs
+- 32-bit programs beyond simple console programs (see below), most 16-bit ones
 - Many programs with windows of their own (common controls, fonts), and 3D games
 - Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
@@ -234,6 +275,27 @@ beside the program or in the installation, that one is used. `memcpy`, `strlen`,
 
 Not yet: the history table of `RtlLookupFunctionEntry`, dynamic exception specifications (`throw(type)`, removed in
 C++17), an exception in a `__finally` block that leaves a running unwind (a collided unwind), and faults of 32 bit programs.
+
+## 32-bit programs (PE32)
+
+`run` starts a 32-bit console program in compatibility mode, on the page tables of a 32-bit program
+(`kernel/src/process/win32`). The file is checked as hostile input (image up to 64 MiB, 96 sections, 64 DLLs, 1024
+imports); an image whose own address is not free is relocated. Every import goes to a stub that turns the 32-bit
+arguments into a call of the 64-bit layer, so the same rules about writes and the overlay apply.
+
+- Only functions of `kernel32.dll` (`kernel/src/process/win32/table.rs`): files, console, heap, time, environment,
+  code pages and what the start-up of Microsoft's static C runtime asks for, so a console program built with
+  `cl /MT` runs. A call of anything else ends the program and names it.
+- DLLs: those the program imports are loaded with it, from its folder, up to 64 (at most 224 MiB). Of the installed
+  Windows only the C runtimes are taken, from `\Windows\SysWOW64` (`msvcrt` and `ucrtbase` from there first), so a
+  program built with `cl /MD` can run. Exports by name, number and forwarder, `DllMain` at the start (one that fails
+  stops the start; there is no call at the end), TLS callbacks and `__declspec(thread)` data work.
+  `GetModuleHandle`, `LoadLibrary` and `GetProcAddress` know only the DLLs already loaded and `kernel32`: a DLL
+  cannot be loaded later.
+- The program has one thread, so critical sections have nothing to lock. An exception (`RaiseException`, a C++ `throw`, a fault) ends the
+  program.
+- Not yet: loading a DLL while the program runs, threads, exception handlers, child processes, overlapped I/O, windows. FS points to a thread environment block with the
+  usual first fields. Tested with programs made for this repository, one of them (by hand) a `cl /MD` program with a DLL.
 
 ## File mappings
 

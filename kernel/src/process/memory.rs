@@ -170,6 +170,7 @@ impl Process {
         if !self.user_address(address) {
             return None;
         }
+        self.grow_stack(address);
         let entry = unsafe { *self.entry(address, false).ok()?? };
         let needed = PRESENT | USER | if write { WRITABLE } else { 0 };
         (entry & needed == needed).then_some(phys::phys_to_virt((entry & ADDRESS) + address % PAGE))

@@ -42,6 +42,8 @@ data you care about.
 | ![A Windows program's message box with Yes, No and Cancel on the desktop](docs/screenshots/win-messagebox.png) | ![A 16-bit Windows program's window with text and a filled rectangle](docs/screenshots/win-16bit.png) |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
+| **Guest with UEFI firmware** | |
+| ![Linux, started by OVMF in a virtual machine, printing into the firmware's screen in a desktop window](docs/screenshots/guest-firmware.png) | |
 | **Text editor (desktop)** | **`edit` (text mode)** |
 | ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![edit in text mode: nano-like editor with status line, key help and Markdown highlighting](docs/screenshots/edit.png) |
 | **Scroll bar** | **Unlocking a LUKS volume** |
@@ -100,14 +102,14 @@ temporary file (`snapshot=on`).
   exactly the rights asked for, on every CPU,
   nanosleep, getpid, sched_yield, arch_prctl, poll, select, epoll, eventfd, timerfd and signalfd (64-bit). A
   faulting program is stopped
-- Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
+- Linux programs: the programs of an installed Linux run with their own libraries (`linux ls`, `linux bash`, `linux python3`; Alpine and Debian tried in QEMU), and static programs run with `run`; threads (clone, futex), fork, execve, wait4, pipes, socket pairs, dup2 and signals; TCP and UDP sockets (also of 32-bit programs), loopback (127.0.0.1, ::1), named Unix sockets, `ip addr`, `ps`, `df` and background runs. See [docs/linux-programs.md](docs/linux-programs.md)
 - 32-bit programs (Linux): i386 ELF programs, static or dynamically linked (glibc and musl, with the libraries of an
   installed Linux volume), run in compatibility mode, on page tables
   that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork,
   execve, signals (also for CPU faults), epoll, eventfd, signalfd and timerfd. Not yet:
-  32-bit Windows programs, sockets (#33)
+  32-bit Windows programs beyond simple console ones (#235), sockets (#33)
 - 16-bit Windows programs (NE): small ones run, with windows; real Windows 3.x programs likely need more (#95, [docs](docs/windows-programs.md))
-- Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, the thread pool, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
+- Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, the thread pool, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. 32-bit: console programs, also compiler-built ones, with their DLLs and the installed C runtimes; no threads or exception handling yet. Not yet: most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
 - Sound (docs/sound.md): Intel HD Audio driver with a generic codec graph (output and input paths, headphone jacks), a kernel mixer (channels, rate conversion, class and master volumes); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit), `volume`, `record file.wav [s]` (REC on the taskbar); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games
 - Which devices work: [docs/supported-hardware.md](docs/supported-hardware.md)
@@ -231,7 +233,9 @@ temporary file (`snapshot=on`).
 | `gui` | start the desktop (Ctrl+Alt+Q returns to text mode; Esc belongs to the program in the window; the start menu's power button, entry Shell, does too). `gui trace` also reports menus, mounts, messages and the clock on the serial port, for the tests |
 | `cpus`, `threadtest`, `sleeptest`, `schedbench` | CPU cores and stolen threads; run threads on all of them; check sleeps finer than 10 ms; scheduler speed (yields, wake-up round trips per second) |
 | `top [-n frames] [-d seconds] [-s cpu\|time\|state]` | live screen (htop-like): load bar per CPU, memory, uptime, threads with state, level, CPU % of the last interval and CPU time, programs in the background; `q` or Ctrl+C ends, `s` changes the sorting; `top -n 1` prints one frame and ends |
-| `run [--as <user>] <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset; its DLLs are looked for beside it first) program from the mounted volume (`--as`: the Windows user folder it gets, docs/volumes.md) (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B; Linux programs can read key and mouse events from `/dev/input/event0` and `event1`, Windows programs console input records with `ReadConsoleInputW`, see [docs/input.md](docs/input.md)) |
+| `run [--as <user>] [--listen] <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset; its DLLs are looked for beside it first) program from the mounted volume (`--as`: the Windows user folder it gets, docs/volumes.md) (`--listen`: a Linux program may accept connections from the network) (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B; Linux programs can read key and mouse events from `/dev/input/event0` and `event1`, Windows programs console input records with `ReadConsoleInputW`, see [docs/input.md](docs/input.md)) |
+| `guest [-m MiB] [-p processors] [-t seconds] [-c "args"] [-d disk] [-g] [-n] [-o system \| <bzImage> [initrd] \| -f <OVMF>]` | boot the installed Linux, a given 64-bit kernel or UEFI firmware in a virtual machine with a serial console and disks that are never written, Ctrl+] stops it (AMD-V; `docs/guest.md`) |
+| `linux [-s <volume>] [--listen] <program> [args]` | start a program of an installed Linux with its libraries; `linux -l [part]` lists them ([docs/linux-programs.md](docs/linux-programs.md)) |
 | `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com`, `.exe` or batch file `.bat`/`.cmd`, whose programs run by kind) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |
 | `secureboot` | show the firmware's Secure Boot state |

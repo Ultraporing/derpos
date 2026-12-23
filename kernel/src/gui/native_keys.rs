@@ -1,14 +1,21 @@
 //! Keys of program windows beyond typing: modifiers go down, and every key that went down comes up again, which a
 //! game needs to know how long a key is held. Typing itself (`WM_KEYDOWN`, `WM_CHAR`) is `native::key_input`.
 
-use super::native::{self, WM_KEYDOWN, WM_KEYUP};
+use super::native::{self, WM_KEYDOWN, WM_KEYUP, WM_RAW_KEY};
 use super::text;
 use crate::input::{KeyEvent, Source};
 use crate::sync::Lock;
 use alloc::vec::Vec;
 
-/// Keys held down in a program window: where they came from, the physical key, the virtual key code sent.
-static HELD: Lock<Vec<(Source, u16, u32)>> = Lock::new(Vec::new());
+/// A key held down in a program window: the window, the physical key, the virtual key code sent, or for a window
+/// with `raw_keys` the set 1 code.
+struct Held {
+    window: u32,
+    key: (Source, u16),
+    vk: u32,
+    raw: u16,
+}
+static HELD: Lock<Vec<Held>> = Lock::new(Vec::new());
 
 /// The virtual key code of a character as the keyboard layout made it; 0 for none.
 pub fn vk(c: char) -> u32 {
@@ -36,7 +43,7 @@ pub fn vk(c: char) -> u32 {
 
 /// Is the key with this virtual key code held down in a program window now?
 pub fn is_held(code: u32) -> bool {
-    HELD.lock().iter().any(|h| h.2 == code)
+    HELD.lock().iter().any(|h| h.vk == code)
 }
 
 /// Shift, Ctrl and Alt by their place on the keyboard.
@@ -49,10 +56,24 @@ fn modifier(source: Source, code: u16) -> u32 {
     }
 }
 
-/// The keys go elsewhere now (login screen, passphrase box): what is held is forgotten, so that no release of a key typed
-/// there reaches a program.
-pub fn forget() {
-    HELD.lock().clear();
+fn release(h: &Held) {
+    if h.raw != 0 {
+        native::post(h.window, WM_RAW_KEY, h.raw.into(), 0);
+    } else {
+        native::post(h.window, WM_KEYUP, h.vk.into(), 0xC000_0001);
+    }
+}
+
+/// The keys go to program window `id` now (`None`: to no program): what is held in other windows comes up there, so
+/// that no key stays stuck. Keys typed elsewhere (a password) are never tracked, so none of them reaches a program.
+pub fn focus(id: Option<u32>) {
+    HELD.lock().retain(|h| {
+        let stays = Some(h.window) == id;
+        if !stays {
+            release(h);
+        }
+        stays
+    });
 }
 
 /// A key event while program window `id` has the keyboard.
@@ -61,11 +82,23 @@ pub fn track(id: u32, key: &KeyEvent) {
         return; // a serial line has no releases
     }
     let mut held = HELD.lock();
-    let at = held.iter().position(|h| (h.0, h.1) == (key.source, key.code));
+    let at = held.iter().position(|h| h.key == (key.source, key.code));
     if !key.pressed {
         if let Some(at) = at {
-            let code = held.remove(at).2;
-            native::post(id, WM_KEYUP, code as u64, 0xC000_0001);
+            release(&held.remove(at));
+        }
+        return;
+    }
+    if at.is_some() || held.len() >= 16 {
+        return;
+    }
+    let physical = (key.source, key.code);
+    if native::peek(id, |w| w.raw_keys) == Some(true) {
+        // a virtual machine repeats held keys itself
+        let raw = crate::input::codes::set1(key);
+        if raw != 0 && !key.repeat {
+            held.push(Held { window: id, key: physical, vk: 0, raw });
+            native::post(id, WM_RAW_KEY, raw.into(), 1);
         }
         return;
     }
@@ -76,10 +109,10 @@ pub fn track(id: u32, key: &KeyEvent) {
     };
     let alone = modifier(key.source, key.code).max(control);
     let code = if alone != 0 { alone } else { vk(key.key) };
-    if code == 0 || at.is_some() || held.len() >= 16 {
+    if code == 0 {
         return;
     }
-    held.push((key.source, key.code, code));
+    held.push(Held { window: id, key: physical, vk: code, raw: 0 });
     if alone != 0 {
         native::post(id, WM_KEYDOWN, alone as u64, 1);
     }

@@ -89,7 +89,6 @@ pub(super) const API: &[&str] = &[
     "FlsFree",
     "FlsSetValue",
     "FlsGetValue",
-    "IsThreadAFiber",
     "FormatMessageW",
     "InitializeSListHead",
     "GetSystemTimeAsFileTime",

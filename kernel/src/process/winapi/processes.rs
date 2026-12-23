@@ -162,17 +162,15 @@ impl Process {
                 Some(self.check_folder(&name).map_err(|_| 267u32)?)
             }
         };
-        let (path, file) = match &application {
+        let (path, mut file) = match &application {
             Some(path) => self.program_file(path, false),
             None if line.trim_start().starts_with('"') => self.program_file(&arguments[0], true),
             None => self.unquoted_program(line.trim_start()),
         }
         .ok_or(2u32)?;
-        if !file.starts_with(b"MZ") {
-            return Err(193);
-        }
         let handles = self.handle_list(flags, startup)?;
         let mut child = Process::new().map_err(|_| 8u32)?;
+        child.own.image.lock().0 = self.id;
         child.output_terminal = self.output_terminal;
         child.shared = self.shared.clone();
         child.set_program_folder(&path);
@@ -182,7 +180,26 @@ impl Process {
         if folder.is_some() {
             child.winx.cwd = folder;
         }
-        let mut entry = child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).map_err(|_| 193u32)?;
+        // Whose write rights and overlay layer the child gets. A program that lies in the overlay was put there by a
+        // program, so it gets no more than this one has: not the rights of the folder it claims to lie in.
+        let stored = self.ask(Request::InOverlay(path.clone())).is_ok_and(|a| a == [1]);
+        let identity = if stored { self.own_program() } else { child.own_program() };
+        child.winx.identity = Some(identity.clone());
+        // Everything is read as the child sees it: what this program has put into its own layer (a DLL beside
+        // another program) must not run with that program's rights.
+        let before = self.winx.identity.replace(identity);
+        if !stored {
+            match self.ask(Request::Load(path.clone())) {
+                Ok(seen) => file = seen,
+                Err(_) => file.clear(),
+            }
+        }
+        let loaded = match file.starts_with(b"MZ") {
+            true => child.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()).ok(),
+            false => None,
+        };
+        self.winx.identity = before;
+        let mut entry = loaded.ok_or(193u32)?;
         let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let stack = child.windows_stack(&arguments, &line).map_err(|_| 8u32)?;
         if !self.pass_handles(&mut child, inherit & 0xFFFF_FFFF != 0, startup, handles.as_deref()) {
@@ -240,7 +257,7 @@ impl Process {
     }
 
     /// `TerminateProcess` of another process: its threads end at their next step.
-    fn terminate(&mut self, id: u32, code: u32) -> bool {
+    pub(super) fn terminate(&mut self, id: u32, code: u32) -> bool {
         match self.own_of(id) {
             Some(own) if !self.process_ended(id) => {
                 own.exit_code.store(code as i32, Ordering::Release);

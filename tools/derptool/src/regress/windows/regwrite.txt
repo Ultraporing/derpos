@@ -1,0 +1,13 @@
+create: 0 1
+again: 2
+set: 0 0
+read: (0, 42)
+counts: (1, 2)
+child reads: (0, 42)
+delete value: 0 2
+delete a key with subkeys: 5
+existing key: 2 set 0
+replaced: (0, 7)
+hidden: 0 2
+delete tree: 0
+open deleted: 2

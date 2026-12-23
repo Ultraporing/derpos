@@ -79,7 +79,10 @@ const CALLS: &[(u32, u64, u8)] = &[
 
 /// Handles `int 0x80` from a 32 bit program. True if the thread has ended. Interrupts are off.
 pub fn syscall32(frame: &mut Frame) -> bool {
-    // a 16 bit program's calls are its own, whatever code segment it jumped to
+    // a 16 or 32 bit Windows program's calls are its own, whatever code segment it jumped to
+    if let Some(ended) = super::win32::syscall(frame) {
+        return ended;
+    }
     if let Some(ended) = super::win16::syscall(frame) {
         return ended;
     }

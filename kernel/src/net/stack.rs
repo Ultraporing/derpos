@@ -84,12 +84,20 @@ impl Net {
                 }
                 let (source, destination): (Ip, Ip) =
                     (body[12..16].try_into().unwrap(), body[16..20].try_into().unwrap());
+                // loopback addresses never come from a card (RFC 1122): a datagram must not pass as one of this machine
+                if source[0] == 127 || destination[0] == 127 {
+                    return;
+                }
                 if self.ip != [0; 4] && destination != self.ip && destination != [255; 4] {
+                    return;
+                }
+                if super::guest::take(&body[..total]) {
                     return;
                 }
                 let payload = &body[header..total];
                 if body[9] == 6 {
-                    self.tcp_input(source, payload);
+                    let mac = frame[6..12].try_into().unwrap();
+                    self.tcp_input(source, mac, destination == self.ip, payload);
                     return;
                 }
                 if body[9] == 17 && payload.len() >= 8 {
@@ -97,8 +105,10 @@ impl Net {
                         self.udp.remove(0); // flooded: the oldest goes, so answers we wait for still arrive
                     }
                     let length = (u16::from_be_bytes([payload[4], payload[5]]) as usize).clamp(8, payload.len());
+                    let port = u16::from_be_bytes([payload[2], payload[3]]);
+                    super::userland::udp_arrived(port);
                     self.udp.push((
-                        u16::from_be_bytes([payload[2], payload[3]]),
+                        port,
                         source,
                         u16::from_be_bytes([payload[0], payload[1]]),
                         payload[8..length].to_vec(),
@@ -135,12 +145,27 @@ impl Net {
 
     pub(super) fn tcp_segment(&mut self, at: usize, flags: u8, data: &[u8], options: &[u8]) -> bool {
         let Some(c) = self.conns.get(at) else { return false };
-        let (mac, remote) = (c.mac, c.remote);
+        let ports = (c.local_port, c.remote_port);
+        self.segment(c.mac, c.remote, ports, (c.seq, c.ack), flags, data, options)
+    }
+
+    /// One segment: `ports` are ours and the peer's, `numbers` the sequence and acknowledgement numbers.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn segment(
+        &mut self,
+        mac: Mac,
+        remote: Ip,
+        ports: (u16, u16),
+        numbers: (u32, u32),
+        flags: u8,
+        data: &[u8],
+        options: &[u8],
+    ) -> bool {
         let mut p = Vec::with_capacity(20 + options.len() + data.len());
-        p.extend_from_slice(&c.local_port.to_be_bytes());
-        p.extend_from_slice(&c.remote_port.to_be_bytes());
-        p.extend_from_slice(&c.seq.to_be_bytes());
-        p.extend_from_slice(&(if flags & 0x10 != 0 { c.ack } else { 0 }).to_be_bytes());
+        p.extend_from_slice(&ports.0.to_be_bytes());
+        p.extend_from_slice(&ports.1.to_be_bytes());
+        p.extend_from_slice(&numbers.0.to_be_bytes());
+        p.extend_from_slice(&(if flags & 0x10 != 0 { numbers.1 } else { 0 }).to_be_bytes());
         p.push(((20 + options.len()) as u8 / 4) << 4);
         p.push(flags);
         p.extend_from_slice(&(super::reasm::WINDOW as u16).to_be_bytes()); // window
@@ -152,19 +177,14 @@ impl Net {
         self.ipv4(mac, remote, 6, &p)
     }
 
-    pub(super) fn tcp_input(&mut self, source: Ip, segment: &[u8]) {
+    /// `ours` says that the segment was sent to this machine's address (not to everybody).
+    pub(super) fn tcp_input(&mut self, source: Ip, mac: Mac, ours: bool, segment: &[u8]) {
         let local = self.ip;
         if segment.len() < 20 || tcp_checksum(source, local, segment) != 0 {
             return;
         }
         let (sport, dport) =
             (u16::from_be_bytes([segment[0], segment[1]]), u16::from_be_bytes([segment[2], segment[3]]));
-        let Some(at) =
-            self.conns.iter().position(|c| c.remote == source && c.remote_port == sport && c.local_port == dport)
-        else {
-            return;
-        };
-        let c = &mut self.conns[at];
         let (seq, ack) = (
             u32::from_be_bytes(segment[4..8].try_into().unwrap()),
             u32::from_be_bytes(segment[8..12].try_into().unwrap()),
@@ -174,6 +194,20 @@ impl Net {
             return;
         }
         let data = &segment[offset..];
+        let belongs = |c: &Conn| c.remote == source && c.remote_port == sport && c.local_port == dport;
+        let at = match self.conns.iter().position(belongs) {
+            Some(at) => at,
+            None => {
+                let window = u32::from(u16::from_be_bytes([segment[14], segment[15]]));
+                let mss = mss_option(&segment[20..offset]);
+                let head = Segment { sport, dport, seq, ack, flags, window, mss };
+                if !ours || !self.listen_input(source, mac, &head) {
+                    return;
+                }
+                self.conns.len() - 1 // the connection this segment completed
+            }
+        };
+        let c = &mut self.conns[at];
         if flags & 4 != 0 {
             match reset_action(c.state, flags, seq, ack, c.seq, c.ack) {
                 Reset::Close => c.state = 0,
@@ -225,6 +259,17 @@ impl Net {
             _ => {}
         }
     }
+}
+
+/// The fields of a segment's header that a listening port looks at.
+pub(super) struct Segment {
+    pub(super) sport: u16,
+    pub(super) dport: u16,
+    pub(super) seq: u32,
+    pub(super) ack: u32,
+    pub(super) flags: u8,
+    pub(super) window: u32,
+    pub(super) mss: Option<usize>,
 }
 
 #[derive(PartialEq)]

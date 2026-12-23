@@ -1,5 +1,6 @@
 //! Loading the ELF program and the start-up stack.
 
+use super::environ::{STACK_MAX, STRING, STRINGS};
 use super::syscalls::random_bytes;
 use super::*;
 
@@ -117,7 +118,7 @@ impl Process {
         self.aux[1..4].copy_from_slice(&[size, count, entry]);
         let Some(name) = interpreter else { return Ok(entry) };
         // a dynamically linked program: the interpreter (ld.so) relocates it and loads its libraries
-        let base = image + INTERPRETER;
+        let base = IMAGE + INTERPRETER; // also for a program that lies low itself
         let name_only = name.rsplit('/').next().unwrap_or(&name);
         let file = fetch(&name)
             .or_else(|| fetch(name_only))
@@ -200,7 +201,7 @@ impl Process {
     }
 
     /// The stack as the Linux ABI expects it: argc, argv, null, envp null, auxv.
-    pub(super) fn build_stack(&mut self, arguments: &[&str]) -> Result<u64, &'static str> {
+    pub(super) fn build_stack(&mut self, arguments: &[&str], env: &[Vec<u8>]) -> Result<u64, &'static str> {
         if self.compat_root != 0 {
             return self.compat_stack(arguments);
         }
@@ -222,20 +223,35 @@ impl Process {
             }
             return self.command_line(arguments, &line);
         }
+        // the stack may grow further down, up to the usual 8 MiB: nothing else is placed there
+        self.map_limit = STACK_TOP - STACK_MAX - PAGE;
+        let mut command = Vec::new();
         let mut pointers = Vec::new();
-        for argument in arguments.iter().take(32) {
-            let mut text: Vec<u8> = argument.bytes().take(256).collect();
+        for argument in arguments.iter().take(STRINGS) {
+            let mut text: Vec<u8> = argument.bytes().take(STRING).collect();
             text.push(0);
+            command.extend_from_slice(&text);
             top -= text.len() as u64;
             self.copy_in(top, &text, true, false)?;
             pointers.push(top);
+        }
+        self.command = command;
+        let mut variables = Vec::new();
+        for variable in env.iter().take(STRINGS) {
+            let mut text = variable.clone();
+            text.push(0);
+            top -= text.len() as u64;
+            self.copy_in(top, &text, true, false)?;
+            variables.push(top);
         }
         let random = random_bytes::<16>();
         top -= 16;
         self.copy_in(top, &random, true, false)?;
         let mut words = alloc::vec![pointers.len() as u64];
         words.extend_from_slice(&pointers);
-        words.extend_from_slice(&[0, 0, 6, PAGE, 25, top, 23, 0]); // argv, envp, AT_PAGESZ, AT_RANDOM, AT_SECURE
+        words.push(0);
+        words.extend_from_slice(&variables);
+        words.extend_from_slice(&[0, 6, PAGE, 25, top, 23, 0]); // AT_PAGESZ, AT_RANDOM, AT_SECURE
         if self.aux[0] != 0 {
             words.extend_from_slice(&[3, self.aux[0], 4, self.aux[1], 5, self.aux[2], 9, self.aux[3]]); // AT_PHDR, AT_PHENT, AT_PHNUM, AT_ENTRY
             words.extend_from_slice(&[7, self.aux[4]]); // AT_BASE: where the interpreter lies (0 if none)

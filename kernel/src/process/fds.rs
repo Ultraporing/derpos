@@ -67,6 +67,7 @@ pub(super) enum Special {
     Timer(Arc<TimerFd>),
     Epoll(Arc<epoll::Epoll>),
     Signal(Arc<signalfd::SignalFd>),
+    Socket(Arc<sock::Sock>),
 }
 
 impl Special {
@@ -75,6 +76,7 @@ impl Special {
             Special::Event(e) => Some(&e.nonblock),
             Special::Timer(t) => Some(&t.nonblock),
             Special::Signal(s) => Some(&s.nonblock),
+            Special::Socket(s) => Some(s.nonblock()),
             Special::Epoll(_) => None,
         }
     }
@@ -84,6 +86,7 @@ impl Special {
         match self {
             Special::Event(e) => Some(e.written.load(Ordering::Acquire)),
             Special::Timer(t) => Some(t.state.lock().latest(cpu::ticks())),
+            Special::Socket(s) => Some(s.activity()),
             Special::Epoll(_) | Special::Signal(_) => None,
         }
     }
@@ -102,6 +105,7 @@ impl Special {
                     0
                 }
             }
+            Special::Socket(s) => s.ready(events),
             // signalfd needs the process: poll.rs
             Special::Epoll(_) | Special::Signal(_) => 0,
         }
@@ -275,7 +279,7 @@ impl Process {
                 }
                 Special::Timer(t) => t.state.lock().take(cpu::ticks()),
                 Special::Signal(s) => return self.read_signals(s, address, length),
-                Special::Epoll(_) => return EINVAL,
+                Special::Epoll(_) | Special::Socket(_) => return EINVAL,
             };
             if got > 0 {
                 if let Special::Event(e) = special {

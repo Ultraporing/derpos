@@ -8,6 +8,7 @@
 
 mod cmem;
 mod dialog;
+mod fibers;
 mod msgbox;
 mod resources;
 mod seh;

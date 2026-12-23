@@ -15,6 +15,11 @@ impl FileSystem for DerpFs {
         "DerpFS"
     }
 
+    fn space(&mut self) -> Option<Space> {
+        let free = self.total.saturating_sub(self.work.used);
+        Some(Space { block: BS as u64, total: self.total, free })
+    }
+
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         let dir = self.resolve(path)?;
         if dir.kind != KIND_DIR {

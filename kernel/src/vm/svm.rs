@@ -1,11 +1,16 @@
 //! The SVM hardware: the control block (VMCB), entering the guest and reading why it left.
 //! Offsets are those of the AMD64 manual, volume 2, appendix B.
 
+mod long;
+mod world;
+
 use super::Exit;
 use super::memory::Block;
 use crate::cpu;
+use core::arch::asm;
 use core::arch::x86_64::__cpuid;
-use core::arch::{asm, global_asm};
+pub use world::Registers;
+use world::{debug_swap, set_xcr0, svm_enter, vector_swap};
 
 const EFER: u32 = 0xC000_0080;
 const VM_CR: u32 = 0xC001_0114;
@@ -16,6 +21,7 @@ const INTERCEPTS_1: usize = 0x0C;
 const INTERCEPTS_2: usize = 0x10;
 const IO_MAP: usize = 0x40;
 const MSR_MAP: usize = 0x48;
+const INTERCEPT_EXCEPTIONS: usize = 0x08;
 const ASID: usize = 0x58;
 const TLB_CONTROL: usize = 0x5C;
 const VIRTUAL_INTERRUPTS: usize = 0x60;
@@ -38,102 +44,6 @@ const SEGMENTS: usize = 0x400; // ES, CS, SS, DS, FS, GS: selector, attributes, 
 const RAX: usize = 0x5F8;
 const PAT: usize = 0x668;
 
-/// The registers that the VMCB does not hold, in the order `svm_enter` uses.
-#[derive(Default)]
-#[repr(C)]
-pub struct Registers {
-    pub rbx: u64,
-    pub rcx: u64,
-    pub rdx: u64,
-    pub rsi: u64,
-    pub rdi: u64,
-    pub rbp: u64,
-    pub r8_to_r15: [u64; 8],
-}
-
-// rdi: guest VMCB, rsi: page for the host's extra state, rdx: Registers
-global_asm!(
-    ".global svm_enter",
-    "svm_enter:",
-    "push rbx",
-    "push rbp",
-    "push r12",
-    "push r13",
-    "push r14",
-    "push r15",
-    "push rdx",
-    "push rsi",
-    "push rdi",
-    "mov rax, rdx",
-    "mov rbx, [rax]",
-    "mov rcx, [rax + 8]",
-    "mov rdx, [rax + 16]",
-    "mov rsi, [rax + 24]",
-    "mov rdi, [rax + 32]",
-    "mov rbp, [rax + 40]",
-    "mov r8, [rax + 48]",
-    "mov r9, [rax + 56]",
-    "mov r10, [rax + 64]",
-    "mov r11, [rax + 72]",
-    "mov r12, [rax + 80]",
-    "mov r13, [rax + 88]",
-    "mov r14, [rax + 96]",
-    "mov r15, [rax + 104]",
-    "mov rax, [rsp + 8]",
-    "vmsave rax",
-    "mov rax, [rsp]",
-    "vmload rax",
-    "vmrun rax",
-    "vmsave rax",
-    "mov rax, [rsp + 8]",
-    "vmload rax",
-    "mov rax, [rsp + 16]",
-    "mov [rax], rbx",
-    "mov [rax + 8], rcx",
-    "mov [rax + 16], rdx",
-    "mov [rax + 24], rsi",
-    "mov [rax + 32], rdi",
-    "mov [rax + 40], rbp",
-    "mov [rax + 48], r8",
-    "mov [rax + 56], r9",
-    "mov [rax + 64], r10",
-    "mov [rax + 72], r11",
-    "mov [rax + 80], r12",
-    "mov [rax + 88], r13",
-    "mov [rax + 96], r14",
-    "mov [rax + 104], r15",
-    "add rsp, 24",
-    "pop r15",
-    "pop r14",
-    "pop r13",
-    "pop r12",
-    "pop rbp",
-    "pop rbx",
-    "ret",
-);
-
-unsafe extern "sysv64" {
-    fn svm_enter(vmcb: u64, host: u64, registers: *mut Registers);
-}
-
-/// Saves the vector registers into `save` and loads those in `load` (both XSAVE areas of `cpu::xsave_size` bytes,
-/// 64-byte aligned, or FXSAVE areas). Interrupts must be off.
-fn vector_swap(save: u64, load: u64) {
-    let mask = cpu::xsave_mask();
-    // SAFETY: both addresses are page aligned blocks of at least the XSAVE size; the load area was written by the same
-    // instruction (or initialised with an empty header), so XRSTOR cannot fault on reserved bits.
-    unsafe {
-        if mask != 0 {
-            let (lo, hi) = (mask as u32, (mask >> 32) as u32);
-            asm!("xsave64 [{}]", in(reg) save, in("eax") lo, in("edx") hi, options(nostack));
-            asm!("xrstor64 [{}]", in(reg) load, in("eax") lo, in("edx") hi, options(nostack));
-        } else {
-            asm!("fxsave64 [{}]", in(reg) save, options(nostack));
-            asm!("fxrstor64 [{}]", in(reg) load, options(nostack));
-        }
-    }
-}
-
 /// Can this CPU run guests the way `Machine` needs?
 pub fn available() -> Result<(), &'static str> {
     let highest = __cpuid(0x8000_0000).eax;
@@ -149,6 +59,43 @@ pub fn available() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The control block of a processor in real mode, with every way out of the guest intercepted.
+fn reset_block(vmcb: &mut Block, io_map: u64, msr_map: u64, nested_root: u64) {
+    // INTR, NMI, SMI, INIT, CPUID, INVD (it would drop the host's unwritten cache lines), HLT, INVLPGA, I/O, MSR,
+    // shutdown
+    let first = 0xF | 1 << 18 | 1 << 22 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
+    // VMRUN, VMMCALL, VMLOAD, VMSAVE, STGI, CLGI, SKINIT, MONITOR, MWAIT, XSETBV
+    let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
+    // #DB, #AC and #MC: delivering the first two can loop inside the processor without ever taking an interrupt of
+    // the host (CVE-2015-8104, CVE-2015-5307), a machine check is the host's
+    vmcb.write(INTERCEPT_EXCEPTIONS, 1u32 << 1 | 1 << 17 | 1 << 18);
+    vmcb.write(INTERCEPTS_1, first);
+    vmcb.write(INTERCEPTS_2, second);
+    vmcb.write(IO_MAP, io_map);
+    vmcb.write(MSR_MAP, msr_map);
+    vmcb.write(ASID, 1u32);
+    vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24); // the host's interrupt flag rules physical interrupts
+    vmcb.write(NESTED_PAGING, 1u64);
+    vmcb.write(NESTED_ROOT, nested_root);
+    // real mode: segments ES, CS, SS, DS, FS, GS, then GDTR, LDTR, IDTR, TR (selector, attributes, limit)
+    for (index, attributes) in [0x93u16, 0x9B, 0x93, 0x93, 0x93, 0x93, 0, 0x82, 0, 0x8B].into_iter().enumerate() {
+        vmcb.write(0x400 + index * 16 + 2, attributes);
+        vmcb.write(0x400 + index * 16 + 4, 0xFFFFu32);
+    }
+    vmcb.write(GUEST_EFER, 0x1000u64); // SVME must stay set
+    vmcb.write(CR0, 0x10u64);
+    vmcb.write(DR6, 0xFFFF_0FF0u64);
+    vmcb.write(DR7, 0x400u64);
+    vmcb.write(RFLAGS, 2u64);
+    vmcb.write(PAT, 0x0007_0406_0007_0406u64);
+}
+
+/// The vector state of a reset machine; XSTATE_BV (XSAVE header) stays 0, which loads the initial value of the rest.
+fn reset_fpu(fpu: &mut Block) {
+    fpu.write(0, 0x037Fu16);
+    fpu.write(24, 0x1F80u32);
+}
+
 pub struct Control {
     vmcb: Block,
     host_save: Block,  // VM_HSAVE_PA
@@ -157,8 +104,12 @@ pub struct Control {
     // runs it. `enter` saves the host's into `host_fpu` and loads the guest's own from `guest_fpu`, and back.
     host_fpu: Block,
     guest_fpu: Block,
+    // XCR0 is not in the VMCB either: the guest's (XSETBV), loaded while it runs
+    guest_xcr0: u64,
+    // DR0-DR3 are not swapped by VMRUN either (DR6 and DR7 are in the VMCB); `run_raw` keeps the guest's here
+    guest_dr: [u64; 4],
     _io_map: Block,
-    _msr_map: Block,
+    msr_map: Block,
 }
 
 impl Control {
@@ -168,44 +119,32 @@ impl Control {
         io_map.bytes().fill(0xFF); // every port leaves the guest
         msr_map.bytes().fill(0xFF); // and every MSR
         let mut vmcb = Block::new(4096)?;
-        // INTR, NMI, SMI, INIT, CPUID, INVD (it would drop the host's unwritten cache lines), HLT, INVLPGA, I/O, MSR,
-        // shutdown
-        let first = 0xF | 1 << 18 | 1 << 22 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
-        // VMRUN, VMMCALL, VMLOAD, VMSAVE, STGI, CLGI, SKINIT, MONITOR, MWAIT, XSETBV
-        let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
-        vmcb.write(INTERCEPTS_1, first);
-        vmcb.write(INTERCEPTS_2, second);
-        vmcb.write(IO_MAP, io_map.phys());
-        vmcb.write(MSR_MAP, msr_map.phys());
-        vmcb.write(ASID, 1u32);
-        vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24); // the host's interrupt flag rules physical interrupts
-        vmcb.write(NESTED_PAGING, 1u64);
-        vmcb.write(NESTED_ROOT, nested_root);
-        // real mode: segments ES, CS, SS, DS, FS, GS, then GDTR, LDTR, IDTR, TR (selector, attributes, limit)
-        for (index, attributes) in [0x93u16, 0x9B, 0x93, 0x93, 0x93, 0x93, 0, 0x82, 0, 0x8B].into_iter().enumerate() {
-            vmcb.write(0x400 + index * 16 + 2, attributes);
-            vmcb.write(0x400 + index * 16 + 4, 0xFFFFu32);
-        }
-        vmcb.write(GUEST_EFER, 0x1000u64); // SVME must stay set
-        vmcb.write(CR0, 0x10u64);
-        vmcb.write(DR6, 0xFFFF_0FF0u64);
-        vmcb.write(DR7, 0x400u64);
-        vmcb.write(RFLAGS, 2u64);
-        vmcb.write(PAT, 0x0007_0406_0007_0406u64);
         let fpu_bytes = cpu::xsave_size().max(512).next_multiple_of(4096);
         let mut guest_fpu = Block::new(fpu_bytes)?;
-        // the state of a reset machine; XSTATE_BV (XSAVE header) stays 0, which loads the initial value of the rest
-        guest_fpu.write(0, 0x037Fu16);
-        guest_fpu.write(24, 0x1F80u32);
+        reset_block(&mut vmcb, io_map.phys(), msr_map.phys(), nested_root);
+        reset_fpu(&mut guest_fpu);
         Ok(Control {
             vmcb,
             host_save: Block::new(4096)?,
             host_extra: Block::new(4096)?,
             host_fpu: Block::new(fpu_bytes)?,
             guest_fpu,
+            guest_xcr0: 1,
+            guest_dr: [0; 4],
             _io_map: io_map,
-            _msr_map: msr_map,
+            msr_map,
         })
+    }
+
+    /// Back to the state `new` left it in (INIT of a processor), in the same memory.
+    pub fn reset(&mut self) {
+        let nested_root = self.vmcb.read(NESTED_ROOT);
+        self.vmcb.bytes().fill(0);
+        reset_block(&mut self.vmcb, self._io_map.phys(), self.msr_map.phys(), nested_root);
+        self.msr_map.bytes().fill(0xFF);
+        self.guest_fpu.bytes().fill(0);
+        reset_fpu(&mut self.guest_fpu);
+        (self.guest_xcr0, self.guest_dr) = (1, [0; 4]);
     }
 
     pub fn set_instruction(&mut self, rip: u64) {
@@ -378,6 +317,13 @@ impl Control {
 
     /// Runs the guest until it leaves.
     pub fn enter(&mut self, registers: &mut Registers) -> Exit {
+        self.run_raw(registers);
+        self.exit()
+    }
+
+    /// Runs the guest until it leaves; the SVM exit code. #DB and #AC are handed back to the guest and count as an
+    /// interrupt of the host.
+    pub fn run_raw(&mut self, registers: &mut Registers) -> u64 {
         self.vmcb.write(TLB_CONTROL, 1u8); // flush: the thread may come from another CPU
         let enabled = cpu::interrupts_enabled();
         cpu::cli(); // stay on this CPU
@@ -387,20 +333,30 @@ impl Control {
         // interrupts are off until the guest runs (GIF is clear inside), so no thread switch can see the guest's
         // vector registers or lose the host thread's
         vector_swap(self.host_fpu.virt(), self.guest_fpu.virt());
+        debug_swap(&mut self.guest_dr);
+        set_xcr0(self.guest_xcr0);
         unsafe {
             asm!("clgi", "sti", options(nostack));
             svm_enter(self.vmcb.phys(), self.host_extra.phys(), registers);
             asm!("cli", "stgi", options(nostack));
         }
+        set_xcr0(cpu::xsave_mask());
         vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
+        debug_swap(&mut self.guest_dr);
         if enabled {
             cpu::sti();
         }
-        self.exit()
+        match self.vmcb.read::<u64>(EXIT_CODE) {
+            0x41 => self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 1),
+            0x51 => self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 17 | 1 << 11),
+            code => return code,
+        }
+        0x60
     }
 
     fn exit(&mut self) -> Exit {
         match self.vmcb.read::<u64>(EXIT_CODE) {
+            0x41 | 0x51 => Exit::Interrupted,
             0x60 | 0x61 => Exit::Interrupted,
             0x74 => Exit::Iret,
             0x78 => Exit::Halt,

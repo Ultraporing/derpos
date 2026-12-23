@@ -49,10 +49,12 @@ Test with `derptool regress <build dir> <work dir> [image]`.
   from its own partition as a guest (AMD-V/SVM or VT-x, nested paging, IOMMU
   pass-through for GPU and USB) and later shows its programs in DerpOS windows.
   Their kernels and drivers run unmodified.
+  Done: `guest` boots a Linux kernel or an installed Linux from its volume, with serial console and copy-on-write virtio disks (docs/guest.md); screen, keyboard, mouse and network for the guest (`-g`, `-n`); UEFI firmware (`-f`, OVMF, serial console) with an AHCI controller, whole disks given read-only, and a screen for it (`-g`); up to 8 processors (`-p`); next:
+  an installed Windows as the guest (Windows PE reaches the setup screen) and VT-x.
 - **DOS programs:** `dos` runs console `.COM`/`.EXE` programs in an AMD-V real mode guest (docs/dos.md); next: timer and keyboard interrupts, VGA mode 13h, mouse, protected mode for DOS extenders.
 - **Per-program route:** a Linux system call layer that runs programs from an
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
-  MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives read only, and windows on the desktop with
+  MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives (writes kept in memory), snapshots, job objects, fibers, runtimes from WinSxS, and windows on the desktop with
   a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 
@@ -89,7 +91,7 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 | 0.19 | Programs and desktop | released as v0.19.0: Windows programs (#79, #80, #81, #82, #90, #91), installed systems detected (#74), #17, #73; desktop and settings: #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #32, #29, #24, #23, #22 |
 | 0.20 | Real hardware and drivers | released as v0.20.1: #9 interrupts, #10 USB, Linux network drivers through the translation layer (#39), I225/I226 (#78) and USB Ethernet drivers, #67 faster reads and USB UAS, #93 display resolution. Tested in QEMU; hardware tests and what needs them are in the milestone "Hardware tests" (#8, #11, #12, #39, #66, #72, #78, #94, #153), which blocks no release |
 | 0.21 | Programs and 32-bit compatibility | released as v0.21.0: 32-bit Linux programs (#33), Windows programs with sound, menus and installed Windows DLLs (#34, #77, #96), first 16-bit Windows programs (#95), DOS follow-ups (#65), #83 to #89, #92, #14, #16, #18, #43 scripting, #68; #15 kernel in the high half (identity map stays). Tested in QEMU. |
-| 0.22 | Interop with installed systems | #26 hypervisor, #27, #28, #41, #238 (from #77) |
+| 0.22 | Interop with installed systems | released as v0.22.0: #26 guest (Linux and Windows PE), #27, #28 programs of installed systems, #41, #238. Tested in QEMU. |
 | 0.23 | Filesystems | #35, #21, #20, #19, #71 installer migration to DSystem |
-| 0.24 | Desktop and program follow-ups | #69 leftovers of the 0.22 desktop issues, #97; rest of the 0.21 issues: #234, #235, #236, #237, #239, #240 |
+| 0.24 | Desktop and program follow-ups | #69 leftovers of the 0.22 desktop issues, #97; rest of the 0.21 issues: #234, #235, #236, #237, #239, #240; rest of 0.22: #253, #254 |
 | 1.0 | Remote and platforms | #47 headless server and viewers, #13 ARM64 |

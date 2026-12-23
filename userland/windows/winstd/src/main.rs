@@ -10,6 +10,7 @@ mod cxx;
 mod dllmain;
 mod dlls;
 mod epilog;
+mod fibers;
 mod files;
 mod gdi;
 mod gui;
@@ -29,18 +30,22 @@ mod portforged;
 mod procenv;
 mod procs;
 mod race;
+mod regwrite;
 mod seh;
 mod sehfault;
 mod sehmore;
 mod shlwapi;
 mod sizes;
 mod suspended;
+mod sxs;
 mod sync;
 mod sysext;
 mod sysui;
 mod tls;
+mod tools;
 mod wave;
 mod winpos;
+mod writelayer;
 mod writes;
 mod wsock;
 
@@ -58,6 +63,10 @@ fn main() {
             }
         }
         Some("badptr") => badptr::run(),
+        Some("tools") => tools::run(&args[2]),
+        Some("fibers") => fibers::run(),
+        Some("regwrite") => regwrite::run(&args[2]),
+        Some("sxs") => sxs::run(),
         Some("poke") => poke::foreign(&args[2]),
         Some("race") => race::run(),
         Some("seh") => seh::run(),
@@ -94,6 +103,7 @@ fn main() {
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
         Some("writes") => writes::run(),
+        Some("overlay") => writelayer::run(&args[2]),
         Some("dllmain") => dllmain::run(),
         Some("dllrefused") => println!("dllrefused: the program ran"),
         Some("procs") => procs::run(&args[2]),

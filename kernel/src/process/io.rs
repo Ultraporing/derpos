@@ -36,14 +36,25 @@ impl Process {
         if descriptor == 0 && self.stdio[0].is_none() {
             return self.read_input(address, length);
         }
+        if self.file(descriptor).is_some_and(|f| devfs::is_terminal(&f.path)) {
+            return self.read_input(address, length);
+        }
+        if let Some(n) = self.read_pseudo(descriptor, address, length) {
+            return n;
+        }
         if let Some((which, nonblock)) = self.device(descriptor) {
             return self.read_device(which, nonblock, address, length);
+        }
+        if self.sock_of(descriptor).is_some() {
+            return self.receive_from(descriptor, address, length, 0, 0, 0);
         }
         if let Some(special) = self.file(descriptor).and_then(|f| f.special.clone()) {
             return self.read_special(&special, address, length);
         }
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
-            return self.read_pipe(&end, address, length);
+            let n = self.read_pipe(&end, address, length);
+            self.passed = None; // a plain read closes what came with the bytes
+            return n;
         }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return EBADF };
         if let Some(size) = file.size() {
@@ -76,7 +87,7 @@ impl Process {
         length as i64
     }
 
-    fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+    pub(super) fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
         if !end.can_read() {
             return EBADF;
         }
@@ -87,11 +98,14 @@ impl Process {
         if !self.accessible(address, length, true) {
             return EFAULT;
         }
+        let timeout = end.timeout.load(Ordering::Acquire);
+        let start = cpu::ticks();
         loop {
             // the writers are looked at first: bytes written before the last close are still read
             let open = end.pipe.writers.load(Ordering::Acquire) != 0;
-            let (data, more) = end.pipe.take(length as usize, end.message_read.load(Ordering::Relaxed));
+            let (data, more, passed) = end.pipe.take_passed(length as usize, end.message_read.load(Ordering::Relaxed));
             if !data.is_empty() || !open {
+                self.passed = passed;
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 if !data.is_empty() {
                     task::wake(key(&*end.pipe)); // room for a waiting writer
@@ -99,7 +113,7 @@ impl Process {
                 self.winx.more_data = more; // ReadFile says ERROR_MORE_DATA
                 return data.len() as i64;
             }
-            if end.nonblock.load(Ordering::Acquire) {
+            if end.nonblock.load(Ordering::Acquire) || timeout != 0 && cpu::ticks() >= start + timeout {
                 return EAGAIN;
             }
             if self.interrupted() {
@@ -109,8 +123,8 @@ impl Process {
         }
     }
 
-    fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
-        let Some(target) = end.target().cloned() else { return EBADF };
+    pub(super) fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64, signal: bool) -> i64 {
+        let Some(target) = end.target().cloned() else { return if end.shut { EPIPE } else { EBADF } };
         let length = length.min(1 << 20);
         if length == 0 {
             return 0; // no buffer is needed for nothing
@@ -119,11 +133,11 @@ impl Process {
             return EFAULT;
         }
         let data = unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec();
-        self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire))
+        self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire), signal)
     }
 
     /// Bytes into a pipe: all of them (waiting for room), or as many as fit with O_NONBLOCK.
-    pub(super) fn put_pipe(&mut self, target: &Arc<Pipe>, data: Vec<u8>, nonblock: bool) -> i64 {
+    pub(super) fn put_pipe(&mut self, target: &Arc<Pipe>, data: Vec<u8>, nonblock: bool, signal: bool) -> i64 {
         let length = data.len();
         let message = target.is_message();
         if message && data.len() > PIPE_SIZE {
@@ -133,6 +147,9 @@ impl Process {
         // a message goes in whole or not at all; an empty one is nothing
         while done < data.len() {
             if target.readers.load(Ordering::Acquire) == 0 {
+                if signal && !self.windows && done == 0 {
+                    self.send_signal(0, 13); // SIGPIPE: what ends the writer of `yes | head` quietly
+                }
                 return if done > 0 { done as i64 } else { EPIPE };
             }
             if message {
@@ -176,6 +193,7 @@ impl Process {
         match self.new_pipe() {
             Ok((read, write)) => {
                 for end in [read, write] {
+                    self.close_on_exec(end as i64, flags & O_CLOEXEC != 0);
                     if let Some(file) = self.file(end) {
                         file.set_nonblock(flags & 0o4000 != 0);
                     }
@@ -190,6 +208,11 @@ impl Process {
     /// A pipe's two descriptors, read end first.
     pub(super) fn new_pipe(&mut self) -> Result<(u64, u64), i64> {
         let pipe = Arc::new(Pipe::default());
+        self.add_pipe_ends(PipeEnd::new(&pipe, false), PipeEnd::new(&pipe, true))
+    }
+
+    /// Two new descriptors for two ends.
+    pub(super) fn add_pipe_ends(&mut self, one: PipeEnd, two: PipeEnd) -> Result<(u64, u64), i64> {
         let open = |end: PipeEnd| OpenFile {
             pipe: Some(end),
             device: None,
@@ -206,9 +229,9 @@ impl Process {
         if used + 2 > OPEN_LIMIT {
             return Err(EMFILE);
         }
-        let read = self.add_file(Some(open(PipeEnd::new(&pipe, false))), first);
+        let read = self.add_file(Some(open(one)), first);
         let second = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-        let write = self.add_file(Some(open(PipeEnd::new(&pipe, true))), second);
+        let write = self.add_file(Some(open(two)), second);
         Ok((read as u64, write as u64))
     }
 
@@ -222,9 +245,15 @@ impl Process {
         if new.is_none() && minimum >= 3 + OPEN_LIMIT as u64 {
             return EINVAL;
         }
-        let copy = if old < 3 { self.stdio[old as usize].clone() } else { self.file(old).cloned() };
-        if old >= 3 && copy.is_none() || old < 3 && old > 2 {
-            return EBADF;
+        let mut copy = match self.copy_of(old) {
+            Ok(copy) => Some(copy),
+            // 0, 1 or 2 that is the terminal copied onto 0, 1 or 2 stays the terminal
+            Err(EBADF) if old < 3 && (self.windows || new.is_some_and(|n| n < 3)) => None,
+            Err(e) => return e,
+        };
+        // back onto 0, 1 or 2 a copy of the terminal is the terminal again
+        if new.is_some_and(|n| n < 3) && copy.as_ref().is_some_and(|f| devfs::is_terminal(&f.path)) {
+            copy = None;
         }
         match new {
             Some(n) if n == old => n as i64,
@@ -242,6 +271,7 @@ impl Process {
                     self.files.resize(index + 1, None);
                 }
                 self.files[index] = Some(copy);
+                self.cloexec.remove(&n); // a copy stays open over execve
                 n as i64
             }
             None => {
@@ -260,17 +290,41 @@ impl Process {
         }
     }
 
+    /// A copy of what a descriptor stands for, as `dup` makes it. 0, 1 and 2 give a copy of the terminal (a shell
+    /// saves them so).
+    pub(super) fn copy_of(&mut self, descriptor: u64) -> Result<OpenFile, i64> {
+        if descriptor >= 3 {
+            let error = self.write_through(descriptor);
+            if error != 0 {
+                return Err(error);
+            }
+            return self.file(descriptor).cloned().ok_or(EBADF);
+        }
+        match self.stdio[descriptor as usize].clone() {
+            Some(file) => Ok(file),
+            None if !self.windows => Ok(devfs::terminal(descriptor as usize)),
+            None => Err(EBADF),
+        }
+    }
+
     pub(super) fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        if self.sock_of(descriptor).is_some() {
+            return self.send_to(descriptor, address, length, 0, 0, 0);
+        }
         if let Some(special) = self.file(descriptor).and_then(|f| f.special.clone()) {
             return self.write_special(&special, address, length);
+        }
+        if let Some(n) = self.write_pseudo(descriptor, length) {
+            return n;
         }
         if self.file(descriptor).is_some_and(|f| f.path == NUL_PATH) {
             return length.min(1 << 20) as i64; // NUL takes everything
         }
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
-            return self.write_pipe(&end, address, length);
+            return self.write_pipe(&end, address, length, true);
         }
-        let console = (descriptor == 1 || descriptor == 2) && self.stdio[descriptor as usize].is_none();
+        let console = (descriptor == 1 || descriptor == 2) && self.stdio[descriptor as usize].is_none()
+            || self.file(descriptor).is_some_and(|f| devfs::is_terminal(&f.path));
         let length = length.min(if console { 4096 } else { 1 << 20 });
         if !console && self.file(descriptor).is_none_or(|f| !f.writing) {
             return EBADF;
@@ -285,6 +339,9 @@ impl Process {
 
     /// Bytes to the terminal or a file that is open for writing (sendfile gives it kernel memory).
     pub(super) fn write_data(&mut self, descriptor: u64, data: Vec<u8>, console: bool) -> i64 {
+        if !console && let Some(n) = self.write_pseudo(descriptor, data.len() as u64) {
+            return n;
+        }
         let length = data.len() as u64;
         if console {
             console::print_for(self.output_terminal, &console::text_from_bytes(&data));

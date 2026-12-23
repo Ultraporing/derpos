@@ -93,8 +93,14 @@ impl Process {
 
     /// The running thread ends. The last one decides the exit code; exit_group ends all.
     pub(super) fn thread_exit(&mut self, group: bool, code: i32) {
+        // before this thread is counted out: a last thread that ends meanwhile must not put its own code over it
+        if group {
+            self.own.exit_code.store(code, Ordering::Release);
+            self.own.exiting.store(true, Ordering::Release);
+        }
         let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if last {
+            self.jobs_end(); // "kill on close": the handles close with the program, however it ends
             self.flush_mappings(); // whatever the end of the program was: a return, a fault, a kill
             crate::gui::native::close_all(self.id as u32);
             self.winx.end_sound();
@@ -102,11 +108,8 @@ impl Process {
             self.files.clear();
             self.stdio = [None, None, None];
         }
-        if group || (last && !self.own.exiting.load(Ordering::Acquire)) {
+        if last && !self.own.exiting.load(Ordering::Acquire) {
             self.own.exit_code.store(code, Ordering::Release);
-        }
-        if group {
-            self.own.exiting.store(true, Ordering::Release);
         }
         if last {
             self.own.ended.store(true, Ordering::Release);

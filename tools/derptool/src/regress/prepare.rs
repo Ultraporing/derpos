@@ -74,7 +74,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     fs::write(&linker_file, linker).unwrap_or_else(|e| fatal(&format!("cannot write x86ld.so: {e}")));
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
-    let ne: Vec<String> = [
+    let mut ne: Vec<String> = [
         ("ZNE16.EXE", crate::ne16::program()),
         ("ZNEGP.EXE", crate::ne16::over_limit()),
         ("ZNEKS.EXE", crate::ne16::kernel_selector()),
@@ -84,6 +84,14 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("ZNECRT.EXE", crate::ne16::startup()),
         ("ZNEUAF.EXE", crate::ne16::use_after_free()),
         ("ZNEWIN.EXE", crate::ne16::window()),
+        ("Z32.EXE", crate::pe32::program()),
+        ("Z32UNK.EXE", crate::pe32::unknown_import()),
+        ("Z32FLT.EXE", crate::pe32::fault()),
+        ("Z32BAD.EXE", crate::pe32::broken()),
+        ("Z32LIB.DLL", crate::pe32::library()),
+        ("Z32DLL.EXE", crate::pe32::library_user()),
+        ("Z32NO.DLL", crate::pe32::failing_dll()),
+        ("Z32NO.EXE", crate::pe32::failing_program()),
     ]
     .into_iter()
     .map(|(name, bytes)| {
@@ -92,6 +100,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         format!("{name}={}", file.display())
     })
     .collect();
+    if let Some(built) = crate::c32::build(root, work) {
+        let program = built.unwrap_or_else(|e| fatal(&format!("cl.exe does not build c32.c: {e}")));
+        ne.push(format!("Z32C.EXE={}", program.display()));
+    }
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
     fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));
     fs::write(&bad_interpreter, crate::badelf::interpreter())
@@ -125,6 +137,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("ZBROKEN.DLL={}", broken.display()),
             format!("ZBRPEER.DLL={}", partner.display()),
             format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),
+            format!("ZSXS.MAN={}", root.join("tools").join("fixtures").join("sxs.manifest").display()),
             format!("S.SH={}", work.join("s.sh").display()),
             format!("R.SH={}", work.join("r.sh").display()),
         ])

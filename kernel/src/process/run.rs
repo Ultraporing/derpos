@@ -1,5 +1,6 @@
 //! Running a program on its own thread and serving its requests.
 
+use super::environ;
 use super::jobs::JOBS;
 use super::*;
 use crate::input::{self, Target};
@@ -14,8 +15,9 @@ pub fn run(
     arguments: &[&str],
     serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
+    listen: bool,
 ) -> Result<i32, String> {
-    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys)
+    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys, listen)
 }
 
 pub(super) fn run_with(
@@ -25,20 +27,29 @@ pub(super) fn run_with(
     arguments: &[&str],
     mut serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
+    listen: bool,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
+    process.shared.inet.listen.store(listen, Ordering::Release);
     if let Some(program) = arguments.first() {
         process.set_program_folder(program);
+        process.exe = String::from(*program);
     }
-    // a 16 bit Windows program (NE) starts with segments of its own
-    let (win16, entry, stack) = if win16::is_ne(file) {
+    // 16 bit (NE) and 32 bit (PE32) Windows programs have loaders and first threads of their own
+    let mut win32 = None;
+    let (win16, entry, stack) = if win32::is_pe32(file) {
+        let mut fetch = |path: &str| serve(Request::Load(path.into())).ok();
+        win32 = Some(process.load_win32(file, arguments, &mut fetch)?);
+        (None, 0, 0)
+    } else if win16::is_ne(file) {
         let start = process.load_win16(file, arguments)?;
         (Some(start), 0, 0)
     } else {
         let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
-        (None, entry, process.build_stack(arguments)?)
+        (None, entry, process.build_stack(arguments, &environ::DEFAULT_ENV.map(|e| e.as_bytes().to_vec()))?)
     };
+    process.publish(1);
     let shared = process.shared.clone();
     if let Some(id) = job
         && let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id)
@@ -59,9 +70,13 @@ pub(super) fn run_with(
     shared.events.start(keys, process.windows);
     // locked until the first thread is known as a target, so that its `tkill` cannot come too early
     own.lock();
-    let (handle, tid) = match win16 {
-        Some(s) => task::spawn_user16(s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data),
-        None => match process.compat_root {
+    let (handle, tid) = match (win16, win32) {
+        (Some(s), _) => task::spawn_user16(s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data),
+        (None, Some(s)) => {
+            let frame = Frame::user32(s.entry, s.stack);
+            task::spawn_win32(frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb)
+        }
+        (None, None) => match process.compat_root {
             0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
             own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
         },
@@ -109,5 +124,6 @@ pub(super) fn run_with(
     shared.table.lock().clear();
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);
+    crate::net::reap(); // connections of its sockets
     Ok(own.exit_code.load(Ordering::Acquire))
 }

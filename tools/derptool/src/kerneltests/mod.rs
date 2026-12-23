@@ -5,6 +5,14 @@ mod wildcard;
 
 use wildcard::matches;
 
+mod guest;
+mod guestahci;
+mod guestdisk;
+mod guestfirmware;
+mod guestnet;
+mod guestplatform;
+mod pe32;
+
 #[test]
 fn a_pattern_matches_like_the_windows_find_functions() {
     for (pattern, name, expected) in [

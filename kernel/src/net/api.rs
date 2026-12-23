@@ -56,7 +56,11 @@ pub fn ping(destination: Ip, sequence: u16) -> Result<u64, &'static str> {
     let mut guard = NET.lock();
     let net = guard.as_mut().ok_or("no network card")?;
     let mac = net.resolve(destination).ok_or("no answer to the address request")?;
-    let id = net.next_id;
+    let mut id = net.next_id;
+    // an echo answer with an identifier of a guest's ports would go to the guest
+    while super::guest_port(id) {
+        id = id.wrapping_add(1);
+    }
     net.next_id = net.next_id.wrapping_add(1);
     let mut echo = alloc::vec![8, 0, 0, 0];
     echo.extend_from_slice(&id.to_be_bytes());

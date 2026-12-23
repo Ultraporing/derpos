@@ -480,6 +480,54 @@ over: addresses are checked against the guest's RAM, lengths are bounded, unknow
 read-only stays untouched, one mounted with `-w` can be changed by the program (that is what the user asked for), and
 `derpos.users` and `derpos.conf` are closed to it. `logout` clears the screen, the scrollback and the command history. The stub area the guest can overwrite only changes what its own interrupts do.
 
+## Linux guest
+
+`guest` (`docs/guest.md`) runs a kernel that is assumed to be hostile. Nested paging maps only the guest's own zeroed
+memory; there is no DMA, disk or device behind it. Every port and MSR leaves the guest except the registers that
+VMLOAD/VMSAVE swap; CPUID is an allow list, so no state the host does not swap is announced. An exit that is not
+handled ends the guest, as do a triple fault and memory beyond its RAM. String port access is emulated with every byte
+translated through the guest's own page tables (with their rights) into its RAM or firmware copy, a bounded number per
+exit. A firmware image (`-f`) is as untrusted as a kernel: only its size is looked at, it runs inside the guest, and its
+writes change the guest's copy. #DB and #AC are intercepted
+(they can loop inside the processor, CVE-2015-8104 and CVE-2015-5307). Buffers (serial input, output) are bounded, the
+time can be limited with `-t`, Ctrl+] always works, control sequences are removed from the guest's output (which can
+erase only its own text), and DR0-DR3 are swapped around every entry of this and of the DOS guest. The
+kernel file and RAM disk are untrusted: every header field is bounds checked. With `-g` the guest has a frame buffer
+of its own RAM that the host only reads; with firmware the guest names its place through `fw_cfg` (the only thing it
+may write there), and a picture of another format, outside 320x200 to 1920x1200 or not wholly in the guest's RAM is
+not shown. With `-n` it has a network card whose frames a translator checks: it answers
+ARP and DHCP itself and lets only TCP, UDP and echo out, from the host's address and a port range of its own; only
+answers to those come back, and the host, its link, multicast and broadcast are barred. The local network is reachable
+(that is what `-n` asks for). Not covered: side channels between guest
+and host (no flushing of predictors or caches at exits beyond the processor's own).
+
+## Sockets of Linux programs
+
+Programs of an installed Linux are untrusted and get the network with the rights of the session that started them (there
+is no separate network permission; the login gate covers `run` and `linux`, and `logout` ends what runs in the
+background). Broadcast and group addresses are refused, ports of the network below 1024 cannot be bound (no posing as a
+DHCP or name server), and a run holds at most 16 internet sockets and 4 TCP connections of the network. Named Unix
+sockets, loopback and `/proc` show one run only. Every pointer and length of a socket call is checked and bounded.
+
+No server of a program is reached from the network without the user asking for it (a UDP client socket has a port and
+receives from any host that learns it, as on other systems): `listen` and a `bind` of a UDP port are refused
+unless the program was started with `linux --listen` or `run --listen`. Then
+a TCP port is open only while a program listens on it (`net/listen.rs`). Only a SYN to such a port, sent to this machine's address from a single
+other machine, is answered; other ports stay silent. A flood of SYNs pushes out the oldest of 8 half-open entries (10 s
+each) and costs no connection; a connection is made only for the ACK that matches the random initial number; inbound
+connections never take the last 2 of the stack's 8. A remote machine can still occupy the few waiting places of a port
+(denial of that server, not of the system).
+
+Loopback (127.0.0.0/8 and ::1, `sock/loopback.rs`) never touches the network stack: it is a table of the run, pipes
+for connections and queues of at most 16 datagrams of 16 KiB. A socket bound to it cannot send to or receive from the
+network, and frames with a loopback address that arrive on a card are dropped, so no other machine can pass as this one.
+Route netlink (`sock/netlink.rs`) only reads: it tells the interfaces, their MAC and IP addresses; every request to
+change something is refused, and requests and answers are bounded.
+
+Passed descriptors (`SCM_RIGHTS`, `sock/rights.rs`) cannot form a cycle: Unix sockets that are not connected and `epoll`
+descriptors are not passed, and a message that would let a pipe carry itself is refused. At most 64 are under way, so a
+program cannot pile up kernel memory with them.
+
 ## Lessons from the CVE records
 
 `derptool cvescan <cvelistV5 cves folder> <report.md>` sorts the published CVE records (the daily "all CVEs" release

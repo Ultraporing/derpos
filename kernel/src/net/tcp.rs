@@ -4,7 +4,7 @@ use super::*;
 
 /// One open TCP connection.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Socket(u32);
+pub struct Socket(pub(super) u32);
 
 /// Runs `f` on the connection while holding the network lock only for that moment,
 /// so that other connections (and threads) are served while this one waits.
@@ -17,6 +17,11 @@ fn with_conn<T>(socket: Socket, f: impl FnOnce(&mut Net, usize) -> T) -> Result<
 
 /// Opens a connection. Waits up to three seconds.
 pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
+    tcp_connect_from(destination, port, 0)
+}
+
+/// As `tcp_connect`, from the local port `bound` (0: a random one).
+pub fn tcp_connect_from(destination: Ip, port: u16, bound: u16) -> Result<Socket, &'static str> {
     let id = {
         let mut guard = NET.lock();
         let net = guard.as_mut().ok_or("no network card")?;
@@ -26,7 +31,13 @@ pub fn tcp_connect(destination: Ip, port: u16) -> Result<Socket, &'static str> {
         let mac = net.resolve(destination).ok_or("no answer to the address request")?;
         // a random local port (RFC 6056) that no open connection uses: a counter lets others guess the next one
         let local_port = loop {
-            let port = 40000 + u16::from_le_bytes(crate::rng::bytes::<2>()) % 20000;
+            if bound != 0 {
+                if net.conns.iter().any(|c| c.local_port == bound && c.remote == destination && c.remote_port == port) {
+                    return Err("address in use");
+                }
+                break bound;
+            }
+            let port = super::ephemeral_port();
             if !net.conns.iter().any(|c| c.local_port == port) {
                 break port;
             }

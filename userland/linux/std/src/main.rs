@@ -2,9 +2,12 @@
 //! DerpOS and on Linux. `hello-std ls DIR` lists a directory, `hello-std size FILE`
 //! prints a file's size.
 
+mod distro;
 mod epoll;
 mod faults;
+mod local;
 mod mm;
+mod net;
 mod poll;
 mod sys;
 
@@ -68,6 +71,13 @@ fn main() {
             let done = unsafe { waitpid(second, &mut status, 0) };
             println!("fork: exec child finished {}, status {}", done == second, status >> 8);
         }
+        Some("distro") => distro::run(),
+        Some("sockets") => net::sockets(args[2].parse().unwrap(), args[3].parse().unwrap()),
+        Some("unixsock") => net::unix(),
+        Some("loopback") => local::run(),
+        Some("tmpstat") => local::tmpstat(),
+        Some("serve") => net::serve(args.get(2).and_then(|s| s.parse().ok()).unwrap_or(8080)),
+        Some("procs") => net::procs(),
         Some("sys") => sys::run(),
         Some("faults") => faults::run(),
         Some("poll") => poll::run(),

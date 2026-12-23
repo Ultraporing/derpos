@@ -3,7 +3,11 @@
 //!
 //!     cargo run --release --manifest-path tools/derptool/Cargo.toml -- <tool> [args...]
 
+// kernel files tested on the host use it
+extern crate alloc;
+
 mod badelf;
+mod c32;
 mod check;
 mod cvescan;
 mod debug;
@@ -16,6 +20,7 @@ mod elf32;
 mod fixtures;
 mod fmt;
 mod fuzz;
+mod guestroot;
 #[cfg(test)]
 mod kerneltests;
 mod layout;
@@ -25,6 +30,7 @@ mod mapgen;
 mod mbrwrap;
 mod ne16;
 mod ntpd;
+mod pe32;
 mod pescan;
 mod regress;
 mod serve;
@@ -53,6 +59,7 @@ fn main() {
         Some("mapgen") => mapgen::run(&args[1..]),
         Some("debug") => debug::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
+        Some("guestroot") => guestroot::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
         Some("lxbuild") => lxbuild::run(&args[1..]),
         Some("regress") => regress::run(&args[1..]),

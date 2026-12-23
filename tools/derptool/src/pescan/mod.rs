@@ -4,6 +4,8 @@
 //!
 //! The header checks and the list of implemented functions are the kernel's own files.
 
+#[path = "../../../../kernel/src/process/winapi/apimore.rs"]
+mod apimore;
 #[path = "../../../../kernel/src/process/winapi/apinames.rs"]
 mod apinames;
 mod classify;

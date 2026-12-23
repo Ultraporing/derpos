@@ -109,6 +109,11 @@ impl Process {
         };
         let program = self.winx.folder.clone();
         let mut list = Vec::new();
+        // what the manifest names comes first, as with Windows' side-by-side redirection
+        if runtime {
+            let named = self.assembly_candidates(&stem, &name);
+            list.extend(named.iter().map(|path| self.dos_path(path, !loading)));
+        }
         // the two C runtimes every program trusts (msvcrt is a KnownDLL on Windows) come from the installed Windows
         // first: a copy planted beside a program must not replace the system's; it is only the fallback
         if matches!(stem.as_str(), "msvcrt" | "ucrtbase") {
@@ -208,10 +213,15 @@ impl Process {
 
     /// `GetModuleFileName(module, buffer, size)`: the length, or `size` and error 122 if the name had to be cut.
     fn module_file_name(&mut self, [module, buffer, size, _]: [u64; 4], wide: bool) -> u64 {
-        let Some(mut name) = self.module_file(module) else {
+        let Some(name) = self.module_file(module) else {
             self.set_error(FILE_NOT_FOUND);
             return 0;
         };
+        self.cut_name(name, buffer, size, wide)
+    }
+
+    /// Writes a module's file name, cut and terminated if the buffer is too small (error 122, `size` returned).
+    pub(in crate::process) fn cut_name(&mut self, mut name: String, buffer: u64, size: u64, wide: bool) -> u64 {
         let size = size & 0xFFFF_FFFF;
         let length = |text: &str| if wide { text.encode_utf16().count() } else { text.len() } as u64;
         let cut = length(&name) >= size;

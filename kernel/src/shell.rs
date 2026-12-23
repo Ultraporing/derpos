@@ -12,10 +12,13 @@ mod complete;
 pub mod deskterm;
 mod help;
 mod line;
+mod linux;
+mod linuxjobs;
 mod mux;
 mod netcmd;
 mod program;
 mod selftests;
+mod tmpfs;
 mod vt;
 pub use candidates::{COMMANDS, UNLISTED};
 use help::HELP;
@@ -330,6 +333,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         "sleeptest" => crate::sleepcheck::run(),
         "schedbench" => crate::schedbench::run(),
         "run" => run_program(args, runtime, files),
+        "linux" => linux::run_linux(args, files),
         "int3" => {
             unsafe { core::arch::asm!("int3") }
             println!("returned from breakpoint");

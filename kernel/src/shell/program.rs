@@ -7,15 +7,22 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Answers one file request of a program.
-fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
+pub(super) fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
     files.for_program(|files| answer(files, request))
 }
 
 fn answer(files: &mut Files, request: process::Request) -> process::Response {
     match request {
-        process::Request::Load(path) => match path.strip_prefix("/@windows/") {
-            Some(name) => files.windows_file(name),
-            None => files.read(&path),
+        process::Request::Load(path) | process::Request::Exec(path) => match path.strip_prefix("/@windows/") {
+            Some(name) => files.windows_file("System32", name),
+            None => match path.strip_prefix("/@winsxs/") {
+                Some(spec) => files.winsxs_file(spec),
+                None => match path.strip_prefix("/@syswow64/") {
+                    // the 32 bit DLLs of a 64 bit Windows
+                    Some(name) => files.windows_file("SysWOW64", name),
+                    None => files.read(&path),
+                },
+            },
         },
         process::Request::List(path) => files.list_dir(&path).map(|entries| process::encode_listing(&entries)),
         process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
@@ -37,9 +44,18 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         }
         process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
         process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
+        process::Request::Link(path) => link_target(files, &path),
+        process::Request::Space(path) => files.space(&path).map(|v| process::encode_space(&v)),
+        // only `linux` has a tree of mounts of its own
+        process::Request::Mounts(_) => Err("not found"),
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
         process::Request::MayWrite(_) => Ok(Vec::new()),
+        process::Request::InOverlay(_) => Ok(alloc::vec![0]),
         process::Request::Guarded(program, request) => {
+            // the write overlay of an installed Windows (files/overlay.rs) first
+            if let Some(response) = files.overlaid(&program, &request) {
+                return response;
+            }
             for path in request.changes() {
                 files.program_may_write(&program, path)?;
             }
@@ -48,12 +64,25 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
     }
 }
 
+/// Where the symbolic link at `path` points, as the volume says.
+fn link_target(files: &mut Files, path: &str) -> process::Response {
+    let (parent, name) = path.trim_end_matches('/').rsplit_once('/').unwrap_or((".", path));
+    let entries = files.list_dir(if parent.is_empty() { "/" } else { parent })?;
+    match entries.into_iter().find(|e| e.name == name).map(|e| e.kind) {
+        Some(crate::fs::Kind::Symlink(target)) => Ok(target.into_bytes()),
+        _ => Err("not found"),
+    }
+}
+
 /// Serves the file requests of programs running in the background.
 pub fn serve_background(files: &mut Files) {
     while let Some((id, request)) = process::next_background_request() {
-        files.set_run_as(crate::files::installs::run_as_of(id));
-        let response = serve_request(files, request);
-        files.set_run_as(None);
+        let response = super::linuxjobs::serve(files, id, request).unwrap_or_else(|request| {
+            files.set_run_as(crate::files::installs::run_as_of(id));
+            let response = serve_request(files, request);
+            files.set_run_as(None);
+            response
+        });
         process::answer_background(id, response);
     }
 }
@@ -61,9 +90,9 @@ pub fn serve_background(files: &mut Files) {
 /// The program and its option that the `#!` line at the start of a file names (nothing if it has none). As on Linux the
 /// rest of the line after the program is one argument. The file is untrusted, but it can only name a program that
 /// `run` could start anyway.
-fn interpreter(files: &mut Files, path: &str) -> Result<Vec<String>, String> {
+pub(super) fn interpreter(files: &mut Files, path: &str, on: &dyn Fn(&str) -> String) -> Result<Vec<String>, String> {
     let mut head = [0u8; 256];
-    let read = files.read_at(path, 0, &mut head).unwrap_or(0).min(head.len());
+    let read = files.read_at(&on(path), 0, &mut head).unwrap_or(0).min(head.len());
     let Some(line) = head[..read].strip_prefix(b"#!") else {
         let lower = path.to_ascii_lowercase();
         return if read > 0 && (lower.ends_with(".sh") || lower.ends_with(".ps1")) {
@@ -78,7 +107,7 @@ fn interpreter(files: &mut Files, path: &str) -> Result<Vec<String>, String> {
         return Err(String::from("the #! line of the script does not name a program (/path/program)"));
     };
     let (program, option) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    if files.stat(program).is_err() {
+    if files.stat(&on(program)).is_err() {
         return Err(alloc::format!("{program}: the interpreter of this script is not on the volume"));
     }
     Ok([program, option.trim()].iter().filter(|w| !w.is_empty()).map(|w| String::from(*w)).collect())
@@ -93,9 +122,14 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         Some("--as") if all.len() >= 3 => (Some(all[1].clone()), &all[2..]),
         _ => (None, &all[..]),
     };
+    // `--listen`: a Linux program may be reached from the network
+    let (listen, owned) = match owned.first().map(String::as_str) {
+        Some("--listen") => (true, &owned[1..]),
+        _ => (false, owned),
+    };
     let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let Some(&path) = words.first() else {
-        println!("usage: run [--as <user>] <file> [arguments]");
+        println!("usage: run [--as <user>] [--listen] <file> [arguments]");
         script::fail();
         return;
     };
@@ -129,7 +163,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         shellcmd::Kind::Windows16 | shellcmd::Kind::Other => {}
     }
     // a script of another system: the interpreter its first line names runs, with the script as its argument
-    let interpreted = match interpreter(files, path) {
+    let interpreted = match interpreter(files, path, &|p| String::from(p)) {
         Ok(front) => front,
         Err(e) => {
             println!("error: {e}");
@@ -144,7 +178,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
     if words.last() == Some(&"&") {
         let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
         match files.read(path) {
-            Ok(file) => match process::start_background(path, file, arguments) {
+            Ok(file) => match process::start_background(path, file, arguments, listen) {
                 Ok(id) => println!("[{id}] started {path}"),
                 Err(e) => {
                     println!("error: {e}");
@@ -162,7 +196,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| serve_request(files, request);
         let keys = foreground.then_some(input::console_target());
-        process::run(&file, &words, serve, keys)
+        process::run(&file, &words, serve, keys, listen)
     });
     files.set_run_as(None);
     match result {

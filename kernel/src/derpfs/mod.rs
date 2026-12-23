@@ -9,7 +9,7 @@
 use crate::block::Result;
 use crate::cpu;
 use crate::crc32c::{self, crc32c};
-use crate::fs::{DirEntry, FileSystem, Kind};
+use crate::fs::{DirEntry, FileSystem, Kind, Space};
 use crate::part::Volume;
 use alloc::boxed::Box;
 use alloc::string::String;

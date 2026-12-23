@@ -62,6 +62,11 @@ fn env_or(name: &str, default: String) -> String {
     std::env::var(name).unwrap_or(default)
 }
 
+/// The firmware code image the test machine starts with (also used as the firmware of the guest under test).
+pub fn firmware_code() -> String {
+    qemu_paths().1
+}
+
 fn qemu_paths() -> (String, String, String) {
     if cfg!(windows) {
         let dir = env_or("QEMU_DIR", r"F:\qemu".into());

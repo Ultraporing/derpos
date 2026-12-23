@@ -8,7 +8,7 @@ use alloc::format;
 
 /// What the shell told: the volume the program runs from, and the installation's letters, system volume and user.
 #[derive(Clone, Default)]
-pub(super) struct Install {
+pub(in crate::process) struct Install {
     volume: String,
     folder: String, // the shell's folder on that volume: relative names start there
     system: Option<String>,
@@ -56,10 +56,18 @@ impl Install {
 
     /// The Windows path of a file the file server knows as `path`: `dos_path` leads back to it. A volume without a
     /// letter in this installation gives a path without one.
-    pub(super) fn windows_name(&self, path: &str) -> String {
+    pub(in crate::process) fn windows_name(&self, path: &str) -> String {
         let path = path.replace('\\', "/");
+        if let Some(name) = path.strip_prefix("/@syswow64/") {
+            return format!("{}:\\Windows\\SysWOW64\\{name}", self.system_letter());
+        }
         if let Some(name) = path.strip_prefix("/@windows/") {
             return format!("{}:\\Windows\\System32\\{name}", self.system_letter());
+        }
+        if let Some([name, _, _, file]) =
+            path.strip_prefix("/@winsxs/").map(|p| p.split('/').collect::<Vec<_>>()).as_deref()
+        {
+            return format!("{}:\\Windows\\WinSxS\\{name}\\{file}", self.system_letter());
         }
         if path.get(1..2) == Some(":") {
             return path.replace('/', "\\");
@@ -128,7 +136,7 @@ impl Install {
 
 impl Process {
     /// The installation, asked for the first time it is needed (never while the program's image is still loading).
-    pub(super) fn installation(&mut self) -> &Install {
+    pub(in crate::process) fn installation(&mut self) -> &Install {
         if self.winx.install.is_none() {
             let text = self.ask(Request::Installation).map(|b| String::from_utf8_lossy(&b).into_owned());
             self.winx.install = Some(Install::parse(&text.unwrap_or_default()));

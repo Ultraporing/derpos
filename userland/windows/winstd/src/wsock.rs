@@ -22,6 +22,28 @@ unsafe extern "system" {
     fn send(socket: usize, buffer: *const u8, length: i32, flags: i32) -> i32;
     fn recv(socket: usize, buffer: *mut u8, length: i32, flags: i32) -> i32;
     fn connect(socket: usize, address: *const u8, length: i32) -> i32;
+    fn inet_pton(family: i32, text: *const c_char, address: *mut u8) -> i32;
+    fn inet_ntop(family: i32, address: *const u8, buffer: *mut u8, length: usize) -> *const c_char;
+    fn __WSAFDIsSet(socket: usize, set: *const [usize; 65]) -> i32;
+}
+
+/// Addresses as text, both families, and a set of sockets.
+unsafe fn address_text() {
+    unsafe {
+        for (family, text) in [(2, c"10.1.2.3"), (23, c"2001:db8::7"), (2, c"10.1.2"), (23, c"::g")] {
+            let (mut address, mut back) = ([0u8; 16], [0u8; 64]);
+            let ok = inet_pton(family, text.as_ptr(), address.as_mut_ptr());
+            let shown = inet_ntop(family, address.as_ptr(), back.as_mut_ptr(), 64);
+            println!("pton {family}: {ok} {}", CStr::from_ptr(shown).to_string_lossy());
+        }
+        let (address, mut small) = ([1u8, 2, 3, 4], [0u8; 4]);
+        println!("ntop short: {}", inet_ntop(2, address.as_ptr(), small.as_mut_ptr(), 4).is_null());
+        WSASetLastError(0);
+        println!("pton family: {} {}", inet_pton(77, c"1".as_ptr(), small.as_mut_ptr()), WSAGetLastError());
+        let mut set = [0usize; 65];
+        (set[0], set[1]) = (1, 42);
+        println!("in set: {} {}", __WSAFDIsSet(42, &set) != 0, __WSAFDIsSet(7, &set) != 0);
+    }
 }
 
 pub fn run() {
@@ -62,6 +84,7 @@ pub fn run() {
         println!("recv: {} {}", recv(0x1234, byte.as_mut_ptr(), 4, 0), WSAGetLastError());
         println!("connect: {} {}", connect(0x1234, byte.as_ptr(), 4), WSAGetLastError());
         println!("close: {} {}", closesocket(0x1234), WSAGetLastError());
+        address_text();
         println!("cleanup: {} {} {} {}", WSACleanup(), WSACleanup(), WSACleanup(), WSACleanup());
     }
     println!("wsock: done");

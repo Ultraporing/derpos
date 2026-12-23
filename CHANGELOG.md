@@ -1,6 +1,45 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
+
+- Windows PE runs as a guest under UEFI firmware, up to the Windows 11 setup screen (#26): a firmware guest is told of MCE, MTRR and MCA and of an APIC timer that always runs, sees no hypervisor bit, and CR8 writes are carried out while an interrupt waits.
+- Fixed (review of the guest processors, #26): NMI blocking ends only after IRET, no false "halted for good", no tick of delay for a device request of a further processor, no wait for the disks on unclaimed ports, guest memory is only copied through raw pointers, the I/O APIC has an ID of its own.
+- Fixed: a large guest could fail with "out of memory for the guest" after an earlier one although enough was free: what stayed allocated meanwhile (disk cache, thread stacks) split the free memory. Blocks of 16 MiB and more now come from the top of the heap (#26).
+- `guest -p N` gives the virtual machine up to 8 processors: local APICs with inter-processor interrupts, INIT and start-up messages and NMI, ACPI tables that list them, each processor on a thread of its own (#26).
+- New (#26): under UEFI firmware the guest's disks are SATA disks on an AHCI controller, and `guest -d d1` gives it a whole disk with its partition table, never written and refused while a volume of it is mounted with `-w` (docs/guest.md).
+- New (#26): `guest -f` takes `-g`: the firmware gets a screen of its own (ramfb, OVMF's GOP) that the booted system keeps using, in the desktop window with keyboard and mouse; the ACPI tables name the PS/2 keyboard and mouse (docs/guest.md).
+- Fixed (review of batch 18): 32-bit Windows DLLs may have long C++ names; all DLLs of a program share one limit for exports and names, and running out of memory fails only that run; DLLs already loaded are found at any depth; names with another extension than `.dll` load as they are; `GetModuleHandle` knows the program by stem or path, and `GetModuleFileNameW` cuts a too long name as Windows does.
+- New (#235): 32-bit Windows programs load their own DLLs and the installed C runtimes from SysWOW64 (so `cl /MD` programs can run), with `DllMain`, TLS callbacks, `__declspec(thread)` and `TlsAlloc` (docs/windows-programs.md).
+- New (#26): `guest -f <OVMF>` runs UEFI firmware in the virtual machine: it boots from the guest's disks, with a serial console, ACPI tables and power-off (docs/guest.md). The firmware image is supplied by the user.
+- Fixed (review of batch 17): Linux loopback sockets honour receive timeouts, `MSG_PEEK` and `MSG_WAITALL`, copies made before `connect` are connected too, datagrams name the bound sender and `recvmsg` takes empty vectors; the guest's APIC timer keeps its count over divider and mode writes and the I/O APIC no longer loses refused level interrupts.
+- Linux programs have loopback (127.0.0.1 and ::1, within one run, no `--listen` needed, never reachable from outside), IPv6 sockets (a server on `::` takes IPv4), `ip addr`/`getifaddrs` over netlink and, for 32-bit programs, sockets; `/tmp` is there on a system volume without a `tmp` folder (#28).
+- New (#26): the `guest` machine has a local APIC, an I/O APIC, ACPI tables (with `poweroff`) and XSAVE/AVX with a vector state of its own, on the way to UEFI firmware (docs/guest.md).
+- Fixed: `wait` could report a child that was still ending, with exit code 0 and its files not closed yet; two Linux
+  regress checks no longer depend on how fast the machine is.
+- Fixed (review of batch 16): a Linux program is reached from the network only when started with `linux --listen` or `run --listen`; dead waiting connections free their places; descriptors a `recv` leaves are closed; host sockets stay off a guest's ports; keys held in a window come up when it loses the keys; a stored file that is renamed is not charged again; `connect` uses the bound port; `access` of `/developer` and the like says read-only again.
+- New (#235): first 32-bit Windows programs: simple PE32 console programs that import from `kernel32.dll` run in compatibility mode (docs/windows-programs.md).
+- New (#235): console programs built by Microsoft's compiler with its static C runtime (`cl /MT`) run as 32-bit Windows
+  programs: the runtime's 80 `kernel32` imports (start-up, stdio, heap, files, code pages).
+- New (#238): the store of the write overlay has a size limit (half its volume, at most 1 GiB, or the MiB in `winoverlay/limit`; 16384 files and folders), so a program cannot fill the volume.
+- Linux programs can listen on TCP ports and pass descriptors over Unix sockets (`SCM_RIGHTS`); tried with the tools
+  of Alpine and Debian: Debian's `apt` queries (`access` now says that a volume is read-only) and `python3` and other
+  programs that are not position independent (firmware ACPI memory no longer ends their address range) work. A UDP
+  socket bound to 127.0.0.1 is no longer opened to the network (#28).
+- New (#26): `guest -g` shows the guest's screen in a window of the desktop with a PS/2 keyboard and mouse; `guest -n` gives it a network card on a made-up network of its own that is translated to the host's address (DHCP, DNS, TCP, UDP, ping; nothing comes in unasked). `derptool guestroot` makes an installed Alpine Linux image to try it with, which boots from its own root (docs/guest.md).
+- New (#26): `guest` without a kernel boots an installed Linux from its volume (kernel, initrd and the volumes of its `fstab` are found by themselves). The guest's disks are virtio disks over volumes or image files; what it writes stays in memory, nothing is written to a disk (docs/guest.md). The x87 instruction and data addresses no longer carry over between host and guest on AMD processors.
+- Linux programs have sockets: TCP and UDP clients over the kernel's network (a program asks `/etc/resolv.conf` and
+  gets the name server in use), named Unix sockets within one run, `ps` (`/proc` of the run's processes), `df`
+  (`statfs`, `/proc/mounts`) and `linux <program> &` in the background (#28).
+- Fixed (review of #26, #28, #238): `linux` starts no Windows or DOS program (at start or by `execve`), so nothing writes outside the Linux root; a `guest` can erase only its own text on the console and no longer shares DR0-DR3 with the host; "kill on close" job objects hold however the owner ends; a file whose storing fails keeps its data; `newfstatat` of an empty path, `MSG_NOSIGNAL` and ANSI registry names behave as they should.
+- Fixed (review of batch 15): a Windows program started out of the write overlay has only the rights and layer of the program that wrote it there (no DLL planting); a UNIX socket stays one after `shutdown`; a closed TCP socket sends its FIN at once; 16-bit programs read what they wrote into the overlay; edge triggered `epoll` reports every UDP datagram; a UDP port belongs to one socket; a guest's disk requests count by the data they name.
+- New (#26): `guest` boots a 64-bit Linux kernel and its initial RAM disk in an AMD-V virtual machine with a serial console (docs/guest.md); no disks or devices yet. The DOS machine now also hands #DB and #AC back to its guest and stops on a machine check, so they cannot hang the host.
+- Added (#28, first slice): `linux <program>` runs a program of an installed Linux (found by itself) with that system as its root and with its own libraries; `linux -l` lists the programs. The volume stays read-only unless mounted otherwise, `/tmp` of a run is in memory. Linux programs also get an environment, a stack that grows to 8 MiB, `socketpair`, `/dev/null`, `zero`, `random`, `stderr` and friends, `/proc/self`, `readlink` of symbolic links, `#!` in `execve`, `SIGPIPE`, and redirections of shells now reach the file.
+- Windows programs: process and module snapshots, job objects, tokens, fibers, registry writes (kept in memory for
+  the run, hive files are never changed) and Visual C++ runtimes from WinSxS as the program's manifest names them
+  (#238, #27).
+- Added (#238): a write overlay for programs of an installed Windows (a `winoverlay` folder on a DerpFS volume takes what
+  may not be written to the Windows volume; docs/windows-programs.md), thread snapshots, and `inet_pton`, `inet_ntop`
+  and more `ws2_32` calls without a network. Files opened for appending (`FILE_APPEND_DATA`) can now be written.
 
 ## 0.21.0
 

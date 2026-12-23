@@ -131,6 +131,7 @@ fn use_cards(slot: &mut Option<Net>, mut cards: Vec<Card>) {
         dhcp: false,
         udp: Vec::new(),
         conns: Vec::new(),
+        listeners: Vec::new(),
         next_socket: 1,
     });
     net.dhcp();

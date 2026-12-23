@@ -39,6 +39,17 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run zneint.exe",
         "run x86dyn.elf",
         "run xlibc.elf events",
+        "mount d0p1 -w",
+        "run z32.exe alpha beta",
+        "run z32unk.exe",
+        "run z32flt.exe",
+        "run z32bad.exe",
+        "run z32.exe",
+        "run z32c.exe alpha",
+        "mount d0p1",
+        "run xlibc.elf sockets",
+        "run z32dll.exe",
+        "run z32no.exe",
     ]
 }
 
@@ -150,4 +161,50 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check("32 bit program with an interpreter: auxv, mmap2 of a file", dynamic.iter().all(|w| o[32].contains(w)));
     let events = ["libc: epoll eventfd ok", "libc: signalfd ok", "libc: timerfd ok", "exit code 7"];
     r.check("32 bit program: epoll, eventfd, signalfd and timerfd", events.iter().all(|w| o[33].contains(w)));
+    let pe32 = [
+        "hello from 32 bit Windows",
+        "environment block ok",
+        "file ok",
+        "bad pointer refused",
+        "z32.exe alpha beta",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program: imports, relocations, files, command line, exit",
+        pe32.iter().all(|w| o[35].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program: a missing function, a fault and a broken file end it, the system goes on",
+        o[36].contains("MessageBoxA is not implemented")
+            && o[37].contains("CPU exception 14")
+            && o[38].contains("damaged PE file")
+            && o[39].contains("file ok"),
+    );
+    // only a PC with Microsoft's compiler can build this one
+    let built = [
+        "c32: hello 42 2.500 1234567890123 alpha",
+        "c32: heap 7 sorted 13579",
+        "c32: file 10 line 123",
+        "c32: gone 1",
+        "c32: atexit ran",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program of Microsoft's compiler: static C runtime, stdio, heap, files, atexit",
+        !crate::c32::available() || built.iter().all(|w| o[40].contains(w)),
+    );
+    let sockets = ["libc: tcp ok", "libc: udp ok", "libc: direct ok", "exit code 7"];
+    r.check(
+        "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg",
+        sockets.iter().all(|w| o[42].contains(w)),
+    );
+    let dlls = ["DllMain and TLS ok", "ordinal and forwarder ok", "GetProcAddress ok", "TLS slots ok", "exit code 7"];
+    r.check(
+        "32 bit Windows program with a DLL: exports, DllMain, thread local storage, GetProcAddress",
+        dlls.iter().all(|w| o[43].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program whose DllMain fails does not start",
+        !o[44].contains("NOT STOPPED") && o[44].contains("exit code -1073741502"),
+    );
 }

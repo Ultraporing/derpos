@@ -11,7 +11,9 @@
 //! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
 //! program's private page tables map its pages there in place of the identity map.
 
+mod devfs;
 mod elf32;
+mod environ;
 mod epoll;
 mod evdev;
 mod events;
@@ -23,6 +25,7 @@ mod files;
 mod i386;
 mod i386_calls;
 mod i386_proc;
+mod i386_sock;
 mod io;
 mod jobs;
 mod loader;
@@ -30,6 +33,8 @@ mod memory;
 mod named;
 mod pipe;
 mod poll;
+mod procdir;
+mod request;
 mod run;
 mod sendfile;
 mod sigfault;
@@ -37,7 +42,11 @@ mod sigframe;
 mod signalfd;
 mod signals;
 mod signals32;
+mod sock;
+mod socketpair;
 mod space;
+mod statfs;
+mod statinfo;
 mod stats;
 mod syscalls;
 mod thread_signals;
@@ -45,6 +54,7 @@ mod threads;
 mod tty;
 mod wait;
 mod win16;
+mod win32;
 mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
@@ -55,13 +65,15 @@ pub fn winapi_selftest() -> bool {
 pub use i386::syscall32;
 pub use jobs::{
     answer_background, background_events, background_key, end_all_jobs, end_console_jobs, end_screen_jobs, job_count,
-    job_info, job_list, kill_job, next_background_request, start_background, start_interactive, take_finished,
-    wake_background,
+    job_info, job_list, job_running, kill_job, next_background_request, start_background, start_interactive,
+    take_finished, wake_background,
 };
+pub use request::{NOT_OF_SYSTEM, Request, Response, encode_listing};
 pub use run::run;
 use sigfault::exit_code_of;
 use signals::killed_for;
 pub use space::write_to_restricted;
+pub use statfs::encode_space;
 pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
@@ -101,73 +113,6 @@ const PIPE_SIZE: usize = 64 * 1024;
 /// The marker of the handle of `\\??\\PIPE\\`, the root that anonymous pipes are made in.
 const PIPE_SYSTEM_PATH: &str = "\\Device\\NamedPipe\\";
 const NUL_PATH: &str = "\\\\.\\NUL";
-
-/// What the program asks of the thread that owns the volume.
-pub enum Request {
-    Load(String),
-    Store(String, Vec<u8>),
-    /// A directory: the answer is made by `encode_listing`.
-    List(String),
-    /// Removes a file or an empty folder.
-    Remove(String),
-    Mkdir(String),
-    Rename(String, String),
-    /// The size of a file, 8 bytes little endian.
-    Stat(String),
-    /// `length` bytes at an offset (fewer at the end of the file).
-    ReadAt(String, u64, usize),
-    /// Writes into the file at an offset, which grows if needed.
-    WriteAt(String, u64, Vec<u8>),
-    /// Cuts the file or extends it with zeros.
-    SetLen(String, u64),
-    /// Whether two paths name the same place (1 byte, `Files::same_place`).
-    Same(String, String),
-    /// Copies a file to a name that is not taken.
-    Copy(String, String),
-    /// May the program change the file at this path? Asked when it opens one for writing (`files/winscope.rs`).
-    MayWrite(String),
-    /// A request of a Windows program that changes something, with the program's file: refused outside its folders.
-    Guarded(String, Box<Request>),
-    /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
-    Installation,
-}
-
-impl Request {
-    /// The paths this request would change (none for one that only reads).
-    pub fn changes(&self) -> Vec<&str> {
-        match self {
-            Request::Store(path, _)
-            | Request::Remove(path)
-            | Request::Mkdir(path)
-            | Request::WriteAt(path, ..)
-            | Request::SetLen(path, _)
-            | Request::MayWrite(path)
-            | Request::Copy(_, path) => alloc::vec![path.as_str()],
-            Request::Rename(from, to) => alloc::vec![from.as_str(), to.as_str()],
-            _ => Vec::new(),
-        }
-    }
-}
-
-/// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
-pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for e in entries.iter().take(100_000) {
-        out.push(match e.kind {
-            crate::fs::Kind::Directory => b'd',
-            crate::fs::Kind::Symlink(_) => b'l',
-            crate::fs::Kind::File => b'f',
-        });
-        out.extend_from_slice(&e.size.to_le_bytes());
-        let name = &e.name.as_bytes()[..e.name.len().min(255)];
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(name);
-    }
-    out
-}
-
-/// The loaded data (empty after storing) or an error.
-pub type Response = Result<Vec<u8>, &'static str>;
 
 #[derive(Clone)]
 struct OpenFile {
@@ -224,6 +169,7 @@ pub struct Process {
     low: bool,                   // the first GiB of its page tables is private (see mem::LOW_START)
     compat_root: u64,            // a 32 or 16 bit program: its own view of its memory (elf32.rs), else 0
     win16: Option<win16::Win16>, // a 16 bit Windows program: its segments
+    win32: Option<win32::Win32>, // a 32 bit Windows program: its imports
     pages: BTreeSet<u64>,        // everything allocated for it
     space: space::Space,
     next_mapping: u64,
@@ -246,6 +192,10 @@ pub struct Process {
     signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
     cwd: String,                      // chdir: an absolute path, empty until the program changes directory
     name: [u8; 16],                   // prctl PR_SET_NAME
+    command: Vec<u8>,                 // /proc/self/cmdline: the arguments, each ended by NUL
+    exe: String,                      // /proc/self/exe
+    cloexec: BTreeSet<u64>,           // the descriptors that execve closes
+    passed: Option<sock::Passed>,     // the descriptors the last read of a socket brought, until `recvmsg` takes them
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -263,8 +213,12 @@ struct Shared {
     asking: AtomicBool,                // one request at a time, from any process
     family: Lock<Vec<Child>>,          // everything started with fork
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
+    registry: Lock<winapi::Overlay>,   // what Windows programs wrote into the registry (winapi/regoverlay.rs)
     events: Arc<events::Events>,       // press and release events for event devices and console records
     named: Lock<named::Registry>,      // the named pipes of this run (named.rs)
+    unix: sock::Registry,              // the named Unix sockets of this run (sock/unix.rs)
+    loopback: sock::Table,             // the ports of this run's loopback (sock/loopback.rs)
+    inet: Arc<sock::Count>,            // how many internet sockets this run holds
     console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll
 }
 
@@ -283,8 +237,10 @@ struct Own {
     threads: Lock<Vec<task::Handle>>, // all but the first
     parent: Weak<Own>,    // who gets SIGCHLD when this process ends (fork)
     child_gone: AtomicU64, // the last child that ended: its id << 32 | exit code
+    image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,   // pages of memory it holds (its `pages`), for the task manager
     address: AtomicUsize, // where its `Process` lies: the `process` of its threads in `task::threads`
+    about: Lock<procdir::About>, // for /proc (procdir.rs)
 }
 
 /// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
@@ -297,6 +253,7 @@ struct SigAction {
 }
 
 const SA_NODEFER: u64 = 0x4000_0000;
+const O_CLOEXEC: u64 = 0o2000000;
 const SA_RESETHAND: u64 = 0x8000_0000;
 /// Signals that cannot be caught, blocked or ignored: SIGKILL and SIGSTOP.
 const UNCATCHABLE: u64 = 1 << 8 | 1 << 18;
@@ -328,6 +285,7 @@ impl Own {
     }
 }
 
+const EROFS: i64 = -30;
 const EAGAIN: i64 = -11;
 const ECHILD: i64 = -10;
 const EPIPE: i64 = -32;
@@ -345,6 +303,7 @@ impl Process {
             low: false,
             compat_root: 0,
             win16: None,
+            win32: None,
             pages: BTreeSet::new(),
             space: space::Space::default(),
             next_mapping: MAPPINGS,
@@ -367,6 +326,10 @@ impl Process {
             signal_stack: None,
             cwd: String::new(),
             name: extra::DEFAULT_NAME,
+            command: Vec::new(),
+            exe: String::new(),
+            cloexec: BTreeSet::new(),
+            passed: None,
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
@@ -419,9 +382,21 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
         }
         cpu::sti();
         p.own.lock();
-        let delivered = if p.windows { p.deliver_fault(frame, address) } else { p.fault_signal(frame, address) };
+        // a page fault below the stack of a Linux program is the stack growing
+        let grown = !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
+        let delivered = grown
+            || if p.win32.is_some() {
+                false // no exception handlers in 32 bit programs yet
+            } else if p.windows {
+                p.deliver_fault(frame, address)
+            } else {
+                p.fault_signal(frame, address)
+            };
         p.own.unlock();
         cpu::cli();
+        if grown {
+            frame.error = 0; // the way back takes this slot for a flag to clear
+        }
         if delivered {
             return false;
         }

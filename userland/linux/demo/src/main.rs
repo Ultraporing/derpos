@@ -425,7 +425,9 @@ extern "C" fn start(stack: *const u64, base: u64, dynamic: *const [u64; 2]) -> !
                 "getrandom",
                 syscall(GETRANDOM, random.as_mut_ptr() as u64, 32, 0, 0, 0, 0) == 32 && random != [0; 32],
             );
-            check("ioctl on a pipe or terminal", syscall(IOCTL, 1, 0x5401, 0, 0, 0, 0) != 0 - 14);
+            let mut termios = [0u8; 64];
+            let answer = syscall(IOCTL, 1, 0x5401, termios.as_mut_ptr() as u64, 0, 0, 0);
+            check("ioctl on a pipe or terminal", answer == 0 || answer == 0 - 25);
             check("mprotect", syscall(MPROTECT, first, 4096, 3, 0, 0, 0) == 0);
             let mut poll = [1u64 << 32 | 1, 0]; // descriptor 1, POLLOUT is 4: events in the upper half below
             poll[0] = 1 | 4 << 32;
