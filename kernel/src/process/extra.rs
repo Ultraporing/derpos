@@ -54,7 +54,7 @@ impl Process {
     }
 
     /// Tries the calls that are not in the main table. `ENOSYS` if the number is not one of them.
-    pub(super) fn extra_syscall(&mut self, number: u64, [a, b, c, d, e]: [u64; 5], rsp: u64) -> i64 {
+    pub(super) fn extra_syscall(&mut self, number: u64, [a, b, c, d, _]: [u64; 5], rsp: u64) -> i64 {
         match number {
             131 => self.sigaltstack(a, b, rsp),
             // getrlimit, setrlimit, prlimit64
@@ -166,14 +166,6 @@ impl Process {
                     EFAULT
                 }
             }
-            53 => self.socketpair(a, b, c, d),
-            44 | 45 => self.transfer(number == 44, a, b, c, d),
-            // getsockname, getpeername: there are no named sockets
-            51 | 52 => self.socket_name(a, b, c),
-            // getsockopt, setsockopt
-            55 => self.socket_option(a, b, c, d, e),
-            54 if self.is_socket(a) => 0, // setsockopt: nothing to set
-            54 => -88,
             // extended attributes: the volumes here keep none
             191..=199 => -95,
             18 => self.pwrite(a, b, c, d),

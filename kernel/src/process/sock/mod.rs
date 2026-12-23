@@ -1,0 +1,273 @@
+//! Sockets of Linux programs: TCP and UDP clients over the kernel's stack (inet.rs), named Unix stream sockets of one
+//! run (unix.rs) and the calls on all of them. Connected Unix sockets are pipe ends (socketpair.rs). Every pointer and
+//! length comes from the program and is checked; the network is used with the rights of the session that started the
+//! program, like `http` and `fetch`. No socket listens on the network.
+
+mod inet;
+mod msg;
+mod unix;
+
+use super::*;
+use pipe::PipeEnd;
+
+pub(super) use inet::Count;
+pub(super) use unix::Registry;
+
+pub(super) const AF_UNIX: u64 = 1;
+pub(super) const AF_INET: u64 = 2;
+pub(super) const SOCK_STREAM: u64 = 1;
+pub(super) const SOCK_DGRAM: u64 = 2;
+pub(super) const SOCK_SEQPACKET: u64 = 5;
+pub(super) const SOCK_NONBLOCK: u64 = 0o4000;
+pub(super) const SOCK_CLOEXEC: u64 = 0o2000000;
+pub(super) const MSG_PEEK: u64 = 2;
+pub(super) const MSG_TRUNC: u64 = 0x20;
+pub(super) const MSG_DONTWAIT: u64 = 0x40;
+pub(super) const MSG_WAITALL: u64 = 0x100;
+pub(super) const MSG_NOSIGNAL: u64 = 0x4000;
+pub(super) const ENOTSOCK: i64 = -88;
+pub(super) const EDESTADDRREQ: i64 = -89;
+pub(super) const EMSGSIZE: i64 = -90;
+pub(super) const ENOPROTOOPT: i64 = -92;
+pub(super) const EPROTONOSUPPORT: i64 = -93;
+pub(super) const EOPNOTSUPP: i64 = -95;
+pub(super) const EAFNOSUPPORT: i64 = -97;
+pub(super) const EADDRINUSE: i64 = -98;
+pub(super) const ENETUNREACH: i64 = -101;
+pub(super) const ECONNRESET: i64 = -104;
+pub(super) const EISCONN: i64 = -106;
+pub(super) const ENOTCONN: i64 = -107;
+pub(super) const ECONNREFUSED: i64 = -111;
+pub(super) const EACCES: i64 = -13;
+/// The most bytes one send or receive moves.
+pub(super) const CHUNK: u64 = 64 << 10;
+
+/// A socket that is not a pipe: an internet socket, or a Unix socket that is not connected.
+pub(super) enum Sock {
+    Inet(inet::Inet),
+    Unix(unix::Unix),
+}
+
+impl Sock {
+    pub(super) fn nonblock(&self) -> &AtomicBool {
+        match self {
+            Sock::Inet(s) => &s.nonblock,
+            Sock::Unix(s) => &s.nonblock,
+        }
+    }
+
+    pub(super) fn ready(&self, events: i16) -> i16 {
+        match self {
+            Sock::Inet(s) => s.ready(events),
+            Sock::Unix(s) => s.ready(events),
+        }
+    }
+
+    pub(super) fn activity(&self) -> u64 {
+        match self {
+            Sock::Inet(s) => s.activity(),
+            Sock::Unix(s) => s.activity(),
+        }
+    }
+}
+
+impl Process {
+    pub(super) fn sock_of(&mut self, descriptor: u64) -> Option<Arc<Sock>> {
+        match self.special_of(descriptor) {
+            Some(fds::Special::Socket(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The system calls 41 to 55, 288, 299 and 307.
+    pub(super) fn socket_call(&mut self, number: u64, [a, b, c, d, e, f]: [u64; 6]) -> i64 {
+        match number {
+            41 => return self.socket(a, b, c),
+            53 => return self.socketpair(a, b, c, d),
+            _ => {}
+        }
+        if !self.is_socket(a) {
+            return if self.file(a).is_some() || a < 3 { ENOTSOCK } else { EBADF };
+        }
+        match number {
+            42 => self.connect(a, b, c),
+            43 => self.accept(a, b, c, 0),
+            288 => self.accept(a, b, c, d),
+            44 => self.send_to(a, b, c, d, e, f),
+            45 => self.receive_from(a, b, c, d, e, f),
+            46 => self.send_message(a, b, c),
+            47 => self.receive_message(a, b, c),
+            307 => self.send_messages(a, b, c, d),
+            299 => self.receive_messages(a, b, c, d),
+            48 => self.shutdown(a, b),
+            49 => self.bind(a, b, c),
+            50 => self.listen(a, b),
+            51 | 52 => self.socket_name(a, b, c, number == 52),
+            54 => self.set_option(a, b, c, d, e),
+            55 => self.socket_option(a, b, c, d, e),
+            _ => ENOSYS,
+        }
+    }
+
+    fn socket(&mut self, domain: u64, kind: u64, protocol: u64) -> i64 {
+        let what = kind & !(SOCK_NONBLOCK | SOCK_CLOEXEC);
+        let nonblock = kind & SOCK_NONBLOCK != 0;
+        let sock = match domain {
+            AF_UNIX if protocol <= 1 && matches!(what, SOCK_STREAM | SOCK_SEQPACKET) => {
+                Sock::Unix(unix::Unix::new(what == SOCK_SEQPACKET, nonblock))
+            }
+            // a datagram socket to a system logger that is not there
+            AF_UNIX => return EPROTONOSUPPORT,
+            AF_INET => match (what, protocol) {
+                (SOCK_STREAM, 0 | 6) | (SOCK_DGRAM, 0 | 17) => {
+                    match inet::Inet::new(what == SOCK_DGRAM, nonblock, &self.shared.inet) {
+                        Ok(s) => Sock::Inet(s),
+                        Err(e) => return e,
+                    }
+                }
+                _ => return EPROTONOSUPPORT, // raw sockets (ping) and others
+            },
+            _ => return EAFNOSUPPORT,
+        };
+        let descriptor = self.add_special(fds::Special::Socket(Arc::new(sock)));
+        self.close_on_exec(descriptor, kind & SOCK_CLOEXEC != 0)
+    }
+
+    /// A `struct sockaddr` of the program, at most `sockaddr_un`.
+    pub(super) fn sockaddr(&mut self, address: u64, length: u64) -> Result<Vec<u8>, i64> {
+        if !(2..=110).contains(&length) {
+            return Err(EINVAL);
+        }
+        if !self.accessible(address, length, false) {
+            return Err(EFAULT);
+        }
+        // SAFETY: checked above to be readable
+        Ok(unsafe { core::slice::from_raw_parts(address as *const u8, length as usize) }.to_vec())
+    }
+
+    /// Writes an address and its length, as far as the program's room goes (`length` holds it).
+    pub(super) fn put_sockaddr(&mut self, address: u64, length: u64, value: &[u8]) -> i64 {
+        if address == 0 {
+            return 0;
+        }
+        let Some(room) = self.take::<4>(length).map(u32::from_le_bytes) else { return EFAULT };
+        if self.put(address, &value[..value.len().min(room as usize)]) != 0 {
+            return EFAULT;
+        }
+        self.put(length, &(value.len() as u32).to_le_bytes())
+    }
+
+    fn connect(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        let raw = match self.sockaddr(address, length) {
+            Ok(raw) => raw,
+            Err(e) => return e,
+        };
+        match self.sock_of(descriptor).as_deref() {
+            Some(Sock::Inet(s)) => self.inet_connect(s, &raw),
+            Some(Sock::Unix(s)) => self.unix_connect(descriptor, s, &raw),
+            None => EISCONN,
+        }
+    }
+
+    fn bind(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        let raw = match self.sockaddr(address, length) {
+            Ok(raw) => raw,
+            Err(e) => return e,
+        };
+        match self.sock_of(descriptor) {
+            Some(sock) => match &*sock {
+                Sock::Inet(s) => s.bind(&raw),
+                Sock::Unix(_) => self.unix_bind(&sock, &raw),
+            },
+            None => EINVAL,
+        }
+    }
+
+    fn listen(&mut self, descriptor: u64, backlog: u64) -> i64 {
+        match self.sock_of(descriptor).as_deref() {
+            Some(Sock::Unix(s)) => s.listen(backlog),
+            // no server sockets on the network
+            Some(Sock::Inet(_)) => EOPNOTSUPP,
+            None => EINVAL,
+        }
+    }
+
+    fn accept(&mut self, descriptor: u64, address: u64, length: u64, flags: u64) -> i64 {
+        if flags & !(SOCK_NONBLOCK | SOCK_CLOEXEC) != 0 {
+            return EINVAL;
+        }
+        match self.sock_of(descriptor).as_deref() {
+            Some(Sock::Unix(s)) => self.unix_accept(s, address, length, flags),
+            Some(Sock::Inet(_)) => EOPNOTSUPP,
+            None => EINVAL,
+        }
+    }
+
+    fn shutdown(&mut self, descriptor: u64, how: u64) -> i64 {
+        if how > 2 {
+            return EINVAL;
+        }
+        if let Some(sock) = self.sock_of(descriptor) {
+            return match &*sock {
+                Sock::Inet(s) => s.shutdown(how),
+                Sock::Unix(_) => ENOTCONN,
+            };
+        }
+        // a connected pair: this descriptor stops writing, the peer sees the end once no copy writes
+        if how > 0
+            && let Some(file) = self.file(descriptor)
+            && let Some(end) = file.pipe.as_ref()
+        {
+            let read = PipeEnd::new(&end.pipe, false);
+            read.nonblock.store(end.nonblock.load(Ordering::Acquire), Ordering::Release);
+            file.pipe = Some(read);
+        }
+        0
+    }
+
+    /// The ioctls of sockets: FIONREAD and FIONBIO. None for everything else.
+    pub(super) fn socket_ioctl(&mut self, descriptor: u64, request: u64, argument: u64) -> Option<i64> {
+        const FIONREAD: u64 = 0x541B;
+        const FIONBIO: u64 = 0x5421;
+        if !matches!(request, FIONREAD | FIONBIO) || !self.is_socket(descriptor) {
+            return None;
+        }
+        if request == FIONBIO {
+            let Some(on) = self.take::<4>(argument) else { return Some(EFAULT) };
+            self.file(descriptor)?.set_nonblock(on != [0; 4]);
+            return Some(0);
+        }
+        let waiting = match self.sock_of(descriptor) {
+            Some(sock) => match &*sock {
+                Sock::Inet(s) => s.waiting(),
+                Sock::Unix(_) => 0,
+            },
+            None => self.file(descriptor)?.pipe.as_ref()?.pipe.bytes.lock().len(),
+        };
+        Some(self.put(argument, &(waiting as u32).to_le_bytes()))
+    }
+}
+
+/// The address getsockname (or, with `peer`, getpeername) gives; None for a peer that is not there.
+pub(super) fn sock_name(sock: &Sock, peer: bool) -> Option<Vec<u8>> {
+    match sock {
+        Sock::Inet(s) if peer => s.peer().map(|(ip, port)| inet::address_of(ip, port).to_vec()),
+        Sock::Inet(s) => Some(inet::address_of([0; 4], s.port()).to_vec()),
+        Sock::Unix(_) if peer => None,
+        Sock::Unix(s) => Some(unix::address_of(s.name().as_deref())),
+    }
+}
+
+/// (SO_TYPE, SO_DOMAIN).
+pub(super) fn sock_kind(sock: &Sock) -> (u64, u64) {
+    match sock {
+        Sock::Inet(s) => (if s.is_datagram() { SOCK_DGRAM } else { SOCK_STREAM }, AF_INET),
+        Sock::Unix(s) => (if s.is_message() { SOCK_SEQPACKET } else { SOCK_STREAM }, AF_UNIX),
+    }
+}
+
+pub(super) fn set_timeout(sock: Option<&Sock>, ticks: u64) {
+    if let Some(Sock::Inet(s)) = sock {
+        s.set_timeout(ticks);
+    }
+}

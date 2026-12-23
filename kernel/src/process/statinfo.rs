@@ -39,6 +39,8 @@ impl Process {
             (
                 if kind == b'd' {
                     0o040755
+                } else if kind == b's' {
+                    0o140777
                 } else if kind == b'l' {
                     0o120777
                 } else {

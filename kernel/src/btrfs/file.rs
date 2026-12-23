@@ -1,6 +1,7 @@
 //! Inodes, folders and file content, and the read side of `FileSystem`.
 
 use super::*;
+use crate::fs::Space;
 use crate::fs::Walk;
 
 impl Btrfs {
@@ -71,6 +72,14 @@ impl FileSystem for Btrfs {
 
     fn name(&self) -> &'static str {
         "btrfs"
+    }
+
+    fn space(&mut self) -> Option<Space> {
+        let mut sb = [0u8; 512];
+        self.volume.read(128, &mut sb).ok()?; // the superblock at 64 KiB
+        let le = |at: usize| u64::from_le_bytes(sb[at..at + 8].try_into().unwrap());
+        let total = le(0x70) / 4096;
+        Some(Space { block: 4096, total, free: total.saturating_sub(le(0x78) / 4096) })
     }
 
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {

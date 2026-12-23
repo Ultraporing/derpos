@@ -41,6 +41,7 @@ pub(super) fn run_with(
         let entry = process.load(file, &mut |p| serve(Request::Load(p.into())).ok())?;
         (None, entry, process.build_stack(arguments, &environ::DEFAULT_ENV.map(|e| e.as_bytes().to_vec()))?)
     };
+    process.publish(1);
     let shared = process.shared.clone();
     if let Some(id) = job
         && let Some(j) = JOBS.lock().iter_mut().find(|j| j.id == id)
@@ -111,5 +112,6 @@ pub(super) fn run_with(
     shared.table.lock().clear();
     drop(core::mem::take(&mut *shared.family.lock())); // the children's memory
     drop(process);
+    crate::net::reap(); // connections of its sockets
     Ok(own.exit_code.load(Ordering::Acquire))
 }

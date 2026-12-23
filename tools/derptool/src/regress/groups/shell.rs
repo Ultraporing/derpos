@@ -196,6 +196,7 @@ pub const STICK: Group = Group {
         "Windows program: a runtime DLL named by the manifest comes from WinSxS",
         "Windows program: DllMain and TLS callbacks at thread and process ends, FreeLibrary, a refusing DllMain",
         "Windows program: names of handles, SearchPath, volumes, opened objects and the older thread pool",
+        "named Unix sockets: bind, listen, connect, accept, across fork",
         "lsblk names BitLocker and APFS",
         "mount explains an unsupported volume",
     ],

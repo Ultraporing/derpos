@@ -492,6 +492,14 @@ erase only its own text), and DR0-DR3 are swapped around every entry of this and
 kernel file and RAM disk are untrusted: every header field is bounds checked. Not covered: side channels between guest
 and host (no flushing of predictors or caches at exits beyond the processor's own).
 
+## Sockets of Linux programs
+
+Programs of an installed Linux are untrusted and get the network with the rights of the session that started them (there
+is no separate network permission; the login gate covers `run` and `linux`, and `logout` ends what runs in the
+background). No socket listens on the network, loopback, broadcast and group addresses are refused, UDP ports below 1024
+cannot be bound (no posing as a DHCP or name server), and a run holds at most 16 sockets and 4 TCP connections. Named
+Unix sockets and `/proc` show one run only. Every pointer and length of a socket call is checked and bounded.
+
 ## Lessons from the CVE records
 
 `derptool cvescan <cvelistV5 cves folder> <report.md>` sorts the published CVE records (the daily "all CVEs" release

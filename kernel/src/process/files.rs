@@ -63,7 +63,7 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
-            let listing = procfs::list(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
+            let listing = self.proc_folder(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
             let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
@@ -88,6 +88,22 @@ impl Process {
                 special: None,
             });
             return self.add_file(file, free);
+        }
+        if flags & 3 == 0
+            && let Some(data) = self.mounts_file(&path)
+        {
+            let file = OpenFile {
+                pipe: None,
+                device: None,
+                path,
+                data,
+                at: Arc::default(),
+                writing: false,
+                dir: false,
+                ranged: None,
+                special: None,
+            };
+            return self.add_file(Some(file), free);
         }
         if let Some(result) = self.open_pseudo(&path, free) {
             return result;
@@ -228,11 +244,14 @@ impl Process {
 
     /// What `path` is, by looking in its directory: (kind, size).
     pub(super) fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
-        if path.trim_end_matches('/') == "/proc" {
+        if self.proc_folder(path).is_some() {
             return Ok((b'd', 0));
         }
         if let Some(data) = self.proc_file(path) {
             return Ok((b'f', data.len() as u64));
+        }
+        if self.shared.unix.has(path) {
+            return Ok((b's', 0));
         }
         let trimmed = path.trim_end_matches('/');
         let (parent, name) = match trimmed.rsplit_once('/') {

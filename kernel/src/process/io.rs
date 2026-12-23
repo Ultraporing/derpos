@@ -45,6 +45,9 @@ impl Process {
         if let Some((which, nonblock)) = self.device(descriptor) {
             return self.read_device(which, nonblock, address, length);
         }
+        if self.sock_of(descriptor).is_some() {
+            return self.receive_from(descriptor, address, length, 0, 0, 0);
+        }
         if let Some(special) = self.file(descriptor).and_then(|f| f.special.clone()) {
             return self.read_special(&special, address, length);
         }
@@ -290,6 +293,9 @@ impl Process {
     }
 
     pub(super) fn write(&mut self, descriptor: u64, address: u64, length: u64) -> i64 {
+        if self.sock_of(descriptor).is_some() {
+            return self.send_to(descriptor, address, length, 0, 0, 0);
+        }
         if let Some(special) = self.file(descriptor).and_then(|f| f.special.clone()) {
             return self.write_special(&special, address, length);
         }

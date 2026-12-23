@@ -20,6 +20,10 @@ pub enum Request {
     Stat(String),
     /// Where a symbolic link points.
     Link(String),
+    /// The size of the volume of a path, for statfs (process/statfs.rs).
+    Space(String),
+    /// The mounted volumes as /proc/mounts (false) or /proc/self/mountinfo (true) lists them.
+    Mounts(bool),
     /// `length` bytes at an offset (fewer at the end of the file).
     ReadAt(String, u64, usize),
     /// Writes into the file at an offset, which grows if needed.
@@ -65,13 +69,14 @@ impl Request {
             | Request::Mkdir(path)
             | Request::Stat(path)
             | Request::Link(path)
+            | Request::Space(path)
             | Request::ReadAt(path, ..)
             | Request::WriteAt(path, ..)
             | Request::SetLen(path, _)
             | Request::MayWrite(path) => alloc::vec![path],
             Request::Rename(a, b) | Request::Same(a, b) | Request::Copy(a, b) => alloc::vec![a, b],
             Request::Guarded(_, request) => request.paths_mut(),
-            Request::Installation => Vec::new(),
+            Request::Installation | Request::Mounts(_) => Vec::new(),
         }
     }
 }

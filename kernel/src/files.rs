@@ -22,6 +22,7 @@ mod range;
 pub mod route;
 mod scrubcmd;
 mod shared;
+pub mod space;
 pub use shared::Shared;
 mod tree;
 mod unlock;

@@ -69,6 +69,7 @@ mod rtl8139;
 mod stack;
 mod tcp;
 mod udp;
+mod userland;
 
 pub use api::*;
 #[cfg(feature = "linux-drivers")]
@@ -79,6 +80,7 @@ use e1000::*;
 use stack::*;
 pub use tcp::*;
 pub use udp::udp_exchange;
+pub use userland::*;
 
 pub type Ip = [u8; 4];
 type Mac = [u8; 6];

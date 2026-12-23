@@ -4,7 +4,7 @@ use super::*;
 
 /// One open TCP connection.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Socket(u32);
+pub struct Socket(pub(super) u32);
 
 /// Runs `f` on the connection while holding the network lock only for that moment,
 /// so that other connections (and threads) are served while this one waits.

@@ -2,7 +2,7 @@
 
 use super::{BAD, Inode, MAX_FILE, TYPE_DIR, TYPE_FILE, TYPE_LINK, TYPE_MASK, Xfs};
 use crate::block::Result;
-use crate::fs::{DirEntry, FileSystem, Kind};
+use crate::fs::{DirEntry, FileSystem, Kind, Space};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -24,6 +24,14 @@ impl FileSystem for Xfs {
 
     fn name(&self) -> &'static str {
         "XFS"
+    }
+
+    fn space(&mut self) -> Option<Space> {
+        let mut sb = [0u8; 512];
+        self.volume.read(0, &mut sb).ok()?;
+        let be = |at: usize| u64::from_be_bytes(sb[at..at + 8].try_into().unwrap());
+        let total = be(0x08);
+        Some(Space { block: self.block_size, total, free: be(0x90).min(total) })
     }
 
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {

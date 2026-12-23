@@ -118,6 +118,12 @@ impl Tmp {
                 target.copy_from_slice(&data);
                 Ok(Vec::new())
             }
+            Request::Space(_) => {
+                let total = (BYTES / 4096) as u64;
+                let free = total - self.used.div_ceil(4096) as u64;
+                let space = Some(crate::fs::Space { block: 4096, total, free });
+                Ok(process::encode_space(&crate::files::space::VolumeSpace { kind: "tmpfs", writable: true, space }))
+            }
             Request::List(p) => {
                 if !self.folder(&p) {
                     return Err(MISSING);
@@ -177,7 +183,7 @@ impl Tmp {
                 Ok(Vec::new())
             }
             Request::MayWrite(_) => Ok(Vec::new()),
-            Request::Link(_) | Request::Installation | Request::Guarded(..) => Err(MISSING),
+            Request::Link(_) | Request::Installation | Request::Mounts(_) | Request::Guarded(..) => Err(MISSING),
         }
     }
 }
