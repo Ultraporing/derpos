@@ -71,6 +71,8 @@ pub const GUEST: Group = Group {
         "guest: firmware (OVMF) starts at the reset vector, finds the disk and runs its shell script",
         "guest: Linux boots under the firmware and finds the ACPI tables of its table loader",
         "guest: something that is no firmware image and -f with a kernel are refused",
+        "guest: the firmware keeps boot entries in memory",
+        "guest: -f with -g has a picture that Linux takes over, with PS/2 keyboard and mouse in the ACPI tables",
     ],
     run: crate::regress::guest::g_guest,
 };

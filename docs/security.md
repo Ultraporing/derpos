@@ -493,7 +493,9 @@ writes change the guest's copy. #DB and #AC are intercepted
 time can be limited with `-t`, Ctrl+] always works, control sequences are removed from the guest's output (which can
 erase only its own text), and DR0-DR3 are swapped around every entry of this and of the DOS guest. The
 kernel file and RAM disk are untrusted: every header field is bounds checked. With `-g` the guest has a frame buffer
-of its own RAM that the host only reads. With `-n` it has a network card whose frames a translator checks: it answers
+of its own RAM that the host only reads; with firmware the guest names its place through `fw_cfg` (the only thing it
+may write there), and a picture of another format, outside 320x200 to 1920x1200 or not wholly in the guest's RAM is
+not shown. With `-n` it has a network card whose frames a translator checks: it answers
 ARP and DHCP itself and lets only TCP, UDP and echo out, from the host's address and a port range of its own; only
 answers to those come back, and the host, its link, multicast and broadcast are barred. The local network is reachable
 (that is what `-n` asks for). Not covered: side channels between guest
