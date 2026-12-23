@@ -66,9 +66,9 @@ impl Files {
         result
     }
 
-    /// Refuses a program one of DerpOS's own files.
+    /// Refuses a program one of DerpOS's own files, the write overlay (overlay.rs) among them.
     pub(super) fn keep_private(&self, spot: &Spot) -> Result<()> {
-        if self.program && private(&spot.path) { Err(PRIVATE) } else { Ok(()) }
+        if self.program && (private(&spot.path) || self.in_store(spot)) { Err(PRIVATE) } else { Ok(()) }
     }
 
     /// Refuses a change of a boot file unless `-f` or a confirmation opened the guard.

@@ -8,6 +8,9 @@
 - Windows programs: process and module snapshots, job objects, tokens, fibers, registry writes (kept in memory for
   the run, hive files are never changed) and Visual C++ runtimes from WinSxS as the program's manifest names them
   (#238, #27).
+- Added (#238): a write overlay for programs of an installed Windows (a `winoverlay` folder on a DerpFS volume takes what
+  may not be written to the Windows volume; docs/windows-programs.md), thread snapshots, and `inet_pton`, `inet_ntop`
+  and more `ws2_32` calls without a network. Files opened for appending (`FILE_APPEND_DATA`) can now be written.
 
 ## 0.21.0
 

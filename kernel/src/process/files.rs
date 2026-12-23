@@ -10,11 +10,17 @@ impl Process {
 
     /// Hands a request to the thread in `run` and waits for the answer.
     pub(super) fn ask(&mut self, request: Request) -> Response {
-        // a Windows program is held to its folders (files/winscope.rs)
+        // a Windows program is held to its folders (files/winscope.rs), and reads through the write overlay of its
+        // installation (files/overlay.rs): both need to know which program asks
         let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.confined());
-        let request = match &changed {
-            Some(_) => Request::Guarded(self.own_program(), Box::new(request)),
-            None => request,
+        let reads = self.windows
+            && matches!(
+                request,
+                Request::Load(_) | Request::Exec(_) | Request::List(_) | Request::Stat(_) | Request::ReadAt(..)
+            );
+        let request = match changed.is_some() || reads {
+            true => Request::Guarded(self.own_program(), Box::new(request)),
+            false => request,
         };
         while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
             task::wait(key(&self.shared.asking), 1);

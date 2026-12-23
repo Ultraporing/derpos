@@ -13,5 +13,12 @@ send: -1 10038
 recv: -1 10038
 connect: -1 10038
 close: -1 10038
+pton 2: 1 10.1.2.3
+pton 23: 1 2001:db8::7
+pton 2: 0 0.0.0.0
+pton 23: 0 ::
+ntop short: true
+pton family: -1 10047
+in set: true false
 cleanup: 0 0 0 -1
 wsock: done

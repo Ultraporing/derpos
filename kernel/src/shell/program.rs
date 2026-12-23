@@ -44,6 +44,10 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
         process::Request::MayWrite(_) => Ok(Vec::new()),
         process::Request::Guarded(program, request) => {
+            // the write overlay of an installed Windows (files/overlay.rs) first
+            if let Some(response) = files.overlaid(&program, &request) {
+                return response;
+            }
             for path in request.changes() {
                 files.program_may_write(&program, path)?;
             }

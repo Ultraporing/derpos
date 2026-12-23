@@ -13,6 +13,8 @@ mod label;
 pub mod mounttab;
 pub mod names;
 mod osdetect;
+mod overlay;
+mod overlayserve;
 mod places;
 pub use osdetect::{Family, System};
 pub use places::Place;
@@ -315,5 +317,6 @@ pub fn selftest() -> bool {
         && fstab::selftest()
         && installs::selftest()
         && winscope::selftest()
+        && overlay::selftest()
         && winsxs::selftest()
 }

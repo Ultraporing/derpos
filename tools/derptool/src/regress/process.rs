@@ -1,6 +1,7 @@
 //! process
 
 mod bits32;
+mod overlay;
 mod winapps;
 mod windows;
 mod writes;
@@ -8,6 +9,7 @@ mod writes;
 use super::*;
 
 use bits32::{bits32_checks, bits32_steps};
+use overlay::{overlay_checks, overlay_steps};
 use winapps::{apps_checks, apps_steps};
 use windows::{win_checks, win_steps};
 use writes::{writes_checks, writes_steps};
@@ -30,6 +32,8 @@ pub fn g_stick(r: &mut R) {
     // last: it lets the volume look like an installed Windows
     let writes = p.add(writes_steps());
     let apps = p.add(apps_steps());
+    // after `apps`: the second partition is DerpFS then, the store of the write overlay
+    let overlay = p.add(overlay_steps());
     let mut extra = r.u();
     extra.extend(r.ide_n(&det, "d1", 2, false));
     let all = r.boot(extra, p.steps);
@@ -40,6 +44,7 @@ pub fn g_stick(r: &mut R) {
     win_checks(r, &all.seg(win));
     writes_checks(r, &all.seg(writes));
     apps_checks(r, &all.seg(apps));
+    overlay_checks(r, &all.seg(overlay));
     input_checks(r, &all.seg(keys));
     let od = all.seg(detect);
     r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
