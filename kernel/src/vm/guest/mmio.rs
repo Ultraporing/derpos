@@ -2,50 +2,37 @@
 //! instruction is read from the guest's memory through its page tables and carried out here.
 
 use super::insn::{self, Operation, Source};
+use super::space::Paging;
 use super::{Guest, apic, ioapic};
 use alloc::format;
 use alloc::string::String;
 
-const PRESENT: u64 = 1;
-const LARGE: u64 = 1 << 7;
-const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
-
-/// A little endian number in the guest's memory.
-fn qword(ram: &[u8], at: u64) -> Option<u64> {
-    let at = usize::try_from(at).ok()?;
-    Some(u64::from_le_bytes(ram.get(at..at.checked_add(8)?)?.try_into().ok()?))
-}
-
-/// Where the linear address `at` lies in guest memory, by the 4 level tables at `cr3`.
-fn walk(ram: &[u8], cr3: u64, at: u64) -> Option<u64> {
-    let mut table = cr3 & ADDRESS;
-    for shift in [39, 30, 21, 12] {
-        let entry = qword(ram, table + (at >> shift & 511) * 8)?;
-        if entry & PRESENT == 0 {
-            return None;
-        }
-        if shift == 12 || entry & LARGE != 0 && shift < 39 {
-            let inside = (1u64 << shift) - 1;
-            return Some(entry & ADDRESS & !inside | at & inside);
-        }
-        table = entry & ADDRESS;
-    }
-    None
-}
+/// Where the devices of a PC lie below 4 GiB.
+const DEVICES: core::ops::Range<u64> = 0xC000_0000..1 << 32;
 
 impl Guest {
+    pub(super) fn paging(&self) -> Paging {
+        let c = &self.control;
+        Paging { cr0: c.cr0(), cr3: c.cr3(), cr4: c.cr4(), efer: c.efer() }
+    }
+
+    /// Does the guest run 64 bit code, and else is its code segment a 32 bit one?
+    pub(super) fn code_size(&self) -> (bool, bool) {
+        let attributes = self.control.descriptor(1).1;
+        let long = self.control.efer() & 1 << 10 != 0 && attributes & 1 << 9 != 0;
+        (long, attributes & 1 << 10 != 0)
+    }
+
     /// The bytes of the instruction the guest stands on (as many as are readable, at most 15).
-    fn code(&mut self, long: bool) -> ([u8; 15], usize) {
-        let paging = self.control.cr0() >> 31 & 1 != 0;
-        let cr3 = self.control.cr3();
-        let base = if long { 0 } else { self.control.descriptor(1).3 };
+    pub(super) fn code(&mut self) -> ([u8; 15], usize) {
+        let base = if self.code_size().0 { 0 } else { self.control.descriptor(1).3 };
         let rip = base.wrapping_add(self.control.rip_full());
-        let ram = self.ram.bytes();
+        let paging = self.paging();
+        let mut space = self.ram.space();
         let mut code = [0; 15];
         for (i, byte) in code.iter_mut().enumerate() {
-            let linear = rip.wrapping_add(i as u64);
-            let at = if paging { walk(ram, cr3, linear) } else { Some(linear & 0xFFFF_FFFF) };
-            let Some(&b) = at.and_then(|at| ram.get(usize::try_from(at).ok()?)) else { return (code, i) };
+            let at = paging.translate(&mut space, rip.wrapping_add(i as u64), false, false).ok();
+            let Some(&mut [b]) = at.and_then(|at| space.at(at, 1)) else { return (code, i) };
             *byte = b;
         }
         (code, 15)
@@ -88,14 +75,16 @@ impl Guest {
         let lost = || format!("the guest used memory it has not ({address:#x}, error {error:#x}, at {rip:#x})");
         let page = address & !0xFFF;
         // not an instruction fetch (bit 4), and the access itself, not a walk of the guest's tables (bit 33)
-        if page != apic::BASE && page != ioapic::BASE || error & 1 << 4 != 0 || error & 1 << 33 != 0 {
+        let apics = page == apic::BASE || page == ioapic::BASE;
+        // firmware looks for devices a PC may have (a TPM, an HPET): there is nothing there
+        let empty = self.firmware.is_some() && DEVICES.contains(&address);
+        if !apics && !empty || error & 1 << 4 != 0 || error & 1 << 33 != 0 {
             return Err(lost());
         }
         // 16 bit code does not reach these addresses
-        let code_segment = self.control.descriptor(1).1;
-        let long = self.control.efer() & 1 << 10 != 0 && code_segment & 1 << 9 != 0;
-        let (code, length) = self.code(long);
-        let instruction = (long || code_segment & 1 << 10 != 0)
+        let (long, big) = self.code_size();
+        let (code, length) = self.code();
+        let instruction = (long || big)
             .then(|| insn::decode(&code[..length], long))
             .flatten()
             .ok_or_else(|| format!("unsupported access to a device register at {address:#x} (at {rip:#x})"))?;
@@ -103,8 +92,12 @@ impl Guest {
         match instruction.operation {
             Operation::Load { index, high, width, signed } => {
                 // the registers are 32 bits wide; narrower reads take their part
-                let value = self.device_read(page, offset & !3) >> (8 * u32::from(offset & 3));
-                let value = insn::loaded(self.register(index), value.into(), size, width, high, signed);
+                let value = if apics {
+                    u64::from(self.device_read(page, offset & !3) >> (8 * u32::from(offset & 3)))
+                } else {
+                    u64::MAX
+                };
+                let value = insn::loaded(self.register(index), value, size, width, high, signed);
                 self.set_register(index, value);
             }
             Operation::Store(source) => {
@@ -112,7 +105,7 @@ impl Guest {
                     Source::Immediate(value) => value,
                     Source::Register { index, high } => self.register(index) >> if high { 8 } else { 0 },
                 };
-                if offset & 3 == 0 && size >= 4 {
+                if apics && offset & 3 == 0 && size >= 4 {
                     self.device_write(page, offset, value as u32);
                 }
             }

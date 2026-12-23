@@ -5,7 +5,6 @@
 #[path = "../../../../kernel/src/vm/guest/find.rs"]
 mod find;
 #[allow(dead_code)]
-#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/nat.rs"]
 pub mod nat;
 #[allow(dead_code)]
@@ -14,8 +13,12 @@ mod netdev;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/overlay.rs"]
 mod overlay;
+#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/pci.rs"]
 mod pci;
+#[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/piix.rs"]
+mod piix;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/queue.rs"]
 mod queue;

@@ -4,6 +4,7 @@
 
 use super::netdev::{Link, Nic};
 use super::overlay::{Backing, Overlay};
+use super::piix::Piix;
 use super::virtio::Block;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -51,6 +52,8 @@ struct Slot {
 pub struct Bus {
     address: u32,
     slots: Vec<Slot>,
+    /// Device 1 of a machine with firmware; the others follow it.
+    south: Option<Piix>,
 }
 
 impl Bus {
@@ -73,26 +76,49 @@ impl Bus {
             let device = Device::Net(Box::default());
             slots.push(Slot { device, command: 1, ports, line: NET_LINE, raised: false });
         }
-        Bus { address: 0, slots }
+        Bus { address: 0, slots, south: None }
+    }
+
+    /// The same devices behind the chipset functions firmware looks for.
+    pub fn with_south_bridge(sectors: &[u64], limit: usize, network: bool) -> Bus {
+        Bus { south: Some(Piix::default()), ..Bus::new(sectors, limit, network) }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.slots.is_empty()
+        self.slots.is_empty() && self.south.is_none()
+    }
+
+    /// The power management port behind `port`, which the firmware may have moved.
+    pub fn power_port(&self, port: u16) -> u16 {
+        self.south.as_ref().map_or(port, |s| s.power_port(port))
+    }
+
+    /// The device number of the first disk.
+    fn first(&self) -> usize {
+        1 + usize::from(self.south.is_some())
     }
 
     /// The device number and the interrupt line of each device.
     pub fn interrupts(&self) -> Vec<(u8, u8)> {
-        self.slots.iter().enumerate().map(|(i, s)| (i as u8 + 1, s.line)).collect()
+        self.slots.iter().enumerate().map(|(i, s)| ((i + self.first()) as u8, s.line)).collect()
     }
 
     /// A register (32 bits) of the configuration space the address register points at.
     fn config(&self) -> u32 {
         let a = self.address;
-        // bus 0, function 0 only
-        if a >> 31 == 0 || a & 0x00FF_0700 != 0 {
+        // bus 0 only, and function 0 except for the south bridge
+        if a >> 31 == 0 || a & 0x00FF_0000 != 0 {
             return u32::MAX;
         }
-        let (device, register) = ((a >> 11 & 31) as usize, a as u8 & 0xFC);
+        let (device, function, register) = ((a >> 11 & 31) as usize, a >> 8 & 7, a as u8 & 0xFC);
+        if let Some(south) = &self.south
+            && device == 1
+        {
+            return south.read(function, register);
+        }
+        if function != 0 {
+            return u32::MAX;
+        }
         if device == 0 {
             return match register {
                 0 => 0x1237_8086, // a host bridge
@@ -100,7 +126,7 @@ impl Bus {
                 _ => 0,
             };
         }
-        let Some(slot) = self.slots.get(device - 1) else { return u32::MAX };
+        let Some(slot) = device.checked_sub(self.first()).and_then(|i| self.slots.get(i)) else { return u32::MAX };
         match register {
             // virtio block and network card, transitional
             0x00 if matches!(slot.device, Device::Net(_)) => 0x1000_1AF4,
@@ -121,10 +147,20 @@ impl Bus {
     fn configure(&mut self, value: u32) {
         let a = self.address;
         let device = (a >> 11 & 31) as usize;
-        if a >> 31 == 0 || a & 0x00FF_0700 != 0 || device == 0 {
+        if a >> 31 == 0 || a & 0x00FF_0000 != 0 || device == 0 {
             return;
         }
-        let Some(slot) = self.slots.get_mut(device - 1) else { return };
+        if let Some(south) = &mut self.south
+            && device == 1
+        {
+            south.write(a >> 8 & 7, a as u8 & 0xFC, value);
+            return;
+        }
+        let first = self.first();
+        if a & 0x700 != 0 {
+            return;
+        }
+        let Some(slot) = device.checked_sub(first).and_then(|i| self.slots.get_mut(i)) else { return };
         match a as u8 & 0xFC {
             0x04 => slot.command = value as u16 & 0x0407,
             0x10 => slot.ports = value as u16 & !(SPAN - 1),

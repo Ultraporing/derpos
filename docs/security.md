@@ -485,7 +485,10 @@ read-only stays untouched, one mounted with `-w` can be changed by the program (
 `guest` (`docs/guest.md`) runs a kernel that is assumed to be hostile. Nested paging maps only the guest's own zeroed
 memory; there is no DMA, disk or device behind it. Every port and MSR leaves the guest except the registers that
 VMLOAD/VMSAVE swap; CPUID is an allow list, so no state the host does not swap is announced. An exit that is not
-handled ends the guest, as do a triple fault, memory beyond its RAM and string port access. #DB and #AC are intercepted
+handled ends the guest, as do a triple fault and memory beyond its RAM. String port access is emulated with every byte
+translated through the guest's own page tables (with their rights) into its RAM or firmware copy, a bounded number per
+exit. A firmware image (`-f`) is as untrusted as a kernel: only its size is looked at, it runs inside the guest, and its
+writes change the guest's copy. #DB and #AC are intercepted
 (they can loop inside the processor, CVE-2015-8104 and CVE-2015-5307). Buffers (serial input, output) are bounded, the
 time can be limited with `-t`, Ctrl+] always works, control sequences are removed from the guest's output (which can
 erase only its own text), and DR0-DR3 are swapped around every entry of this and of the DOS guest. The
