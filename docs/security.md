@@ -504,7 +504,8 @@ background). Loopback, broadcast and group addresses are refused, ports below 10
 or name server), and a run holds at most 16 sockets and 4 TCP connections. Named Unix sockets and `/proc` show one run
 only. Every pointer and length of a socket call is checked and bounded.
 
-Nothing is reached from the network without the user asking for it: `listen` and a `bind` of a UDP port are refused
+No server of a program is reached from the network without the user asking for it (a UDP client socket has a port and
+receives from any host that learns it, as on other systems): `listen` and a `bind` of a UDP port are refused
 unless the program was started with `linux --listen` or `run --listen`. Then
 a TCP port is open only while a program listens on it (`net/listen.rs`). There is no loopback, so a bind to 127.0.0.1 is
 refused instead of being opened to the network. Only a SYN to such a port, sent to this machine's address from a single

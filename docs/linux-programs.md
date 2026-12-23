@@ -30,8 +30,9 @@ login, and `logout` ends the programs in the background.
 - TCP and UDP. Loopback (127.0.0.0/8), broadcast and multicast addresses are refused; ports below 1024 cannot be
   bound; a datagram is at most 1472 bytes.
 - A run holds at most 16 internet sockets, 4 of them open TCP connections (the kernel has 8 in all).
-- Nobody on the network reaches a program unless it was started with `--listen` (`linux --listen`, `run --listen` for a
+- Nobody on the network reaches a server of a program unless it was started with `--listen` (`linux --listen`, `run --listen` for a
   Linux program of a volume): without it `listen` and a `bind` of a UDP port fail with EACCES, and that is said once.
+  A UDP client socket still has a port, and datagrams from any host that learns it are received, as on other systems.
 - With `--listen` a program can listen on a TCP port (`linux --listen python3 -m http.server -b 0.0.0.0`; without `-b`
   it asks for IPv6, which is not there): **the port is then open to the network**, until the program closes the socket
   or ends. A socket is bound to all addresses or this machine's own one; a server meant for
