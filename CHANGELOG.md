@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
 
 - Windows PE runs as a guest under UEFI firmware, up to the Windows 11 setup screen (#26): a firmware guest is told of MCE, MTRR and MCA and of an APIC timer that always runs, sees no hypervisor bit, and CR8 writes are carried out while an interrupt waits.
 - Fixed (review of the guest processors, #26): NMI blocking ends only after IRET, no false "halted for good", no tick of delay for a device request of a further processor, no wait for the disks on unclaimed ports, guest memory is only copied through raw pointers, the I/O APIC has an ID of its own.
