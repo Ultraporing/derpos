@@ -178,7 +178,8 @@ temporary file (`snapshot=on`).
 - ext4 read and write (`mount <v> -w`; clean ext4 only, results checked with Linux
   `e2fsck`). Metadata goes through the volume's journal (jbd2, ordered mode): after a crash,
   Linux, `e2fsck` or the next `mount -w` in DerpOS replays it (DerpOS also replays a journal Linux left behind; a
-  damaged one is refused). Without a journal a crash needs `e2fsck`.
+  damaged one is refused, and nothing is replayed at the start or while a Linux
+  is hibernated). Without a journal a crash needs `e2fsck`.
   New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
 - NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created

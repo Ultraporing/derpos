@@ -123,6 +123,9 @@ the disk moves to another port.
 
 ## Several volumes at once (#38)
 
+A `-w` entry never replays an unfinished ext4 journal at the start (mount it by hand with `-w`), and no ext4 volume
+is written while a swap partition, or a swap file at a usual path, holds a hibernation image.
+
 `Storage.Mount` takes a list of up to 8 volumes separated by commas, each with its own `-w`:
 `settings set Storage.Mount "Games -w, Music, d2p1"`. At the start (with a login: after logging in) every volume
 of the list is mounted; the first becomes the **current** volume (paths, `ls`, `cd` and the explorer mean it), the

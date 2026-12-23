@@ -4,6 +4,27 @@
 use super::*;
 use alloc::collections::BTreeMap;
 
+/// More revoked blocks than any real log names; a crafted journal could list a thousand million.
+const MAX_REVOKED: usize = 1 << 20;
+
+/// Adds a block to the revoke list of a transaction. The list is made a set again whenever it is full, so it stays
+/// near the number of different blocks (at most `MAX_REVOKED`), and running out of memory is an error, not a panic.
+fn revoke(set: &mut Vec<u64>, target: u64, blocks: u64) -> Result<()> {
+    if target >= blocks {
+        return Err(DAMAGED);
+    }
+    if set.len() == set.capacity() {
+        set.sort_unstable();
+        set.dedup();
+        if set.len() >= MAX_REVOKED {
+            return Err(DAMAGED);
+        }
+        set.try_reserve_exact(set.len().max(64)).map_err(|_| "out of memory for the ext4 journal")?;
+    }
+    set.push(target);
+    Ok(())
+}
+
 /// Where the newest committed copy of a block lies, and whether its first bytes were escaped.
 type Copies = BTreeMap<u64, (u32, bool)>;
 
@@ -77,19 +98,19 @@ impl Journal {
         Ok((at, ok))
     }
 
-    /// The block numbers of a revoke block.
-    fn revoked(&self, block: &[u8], out: &mut Vec<u64>) -> bool {
+    /// The block numbers of a revoke block, of a volume of `blocks` blocks. False: a wrong checksum.
+    fn revoked(&self, block: &[u8], blocks: u64, out: &mut Vec<u64>) -> Result<bool> {
         let limit = block.len() - if self.checksums() { 4 } else { 0 };
         let count = be32(block, 12) as usize;
         if !(16..=limit).contains(&count) {
-            return false;
+            return Ok(false);
         }
         let size = if self.incompat & BIT64 != 0 { 8 } else { 4 };
         for e in block[16..count].chunks_exact(size) {
             let low = be32(e, size - 4) as u64;
-            out.push(if size == 8 { (be32(e, 0) as u64) << 32 | low } else { low });
+            revoke(out, if size == 8 { (be32(e, 0) as u64) << 32 | low } else { low }, blocks)?;
         }
-        self.tail_ok(block)
+        Ok(self.tail_ok(block))
     }
 
     /// Collects what the committed transactions wrote. A transaction without a commit block is the end of the log;
@@ -114,7 +135,7 @@ impl Journal {
                     let (last, ok) = self.descriptor(ext, &block, at, scan.next, &mut pending, &mut budget)?;
                     (at, bad) = (last, bad | !ok);
                 }
-                REVOKE => bad |= !self.revoked(&block, &mut revoked),
+                REVOKE => bad |= !self.revoked(&block, ext.blocks, &mut revoked)?,
                 COMMIT => {
                     if bad || !self.commit_ok(&block) {
                         return Err("ext4 journal checksum mismatch: run e2fsck");

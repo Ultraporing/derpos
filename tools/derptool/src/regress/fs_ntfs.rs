@@ -156,15 +156,21 @@ impl Ntfs {
         None
     }
 
-    /// The content of a file in the root directory (MFT record 5), found by a scan of the MFT.
+    /// The content of a file in the root directory.
     pub fn root_file(&mut self, name: &str) -> Option<Vec<u8>> {
+        let (_, record) = self.root_record(name)?;
+        self.data_of(&record)
+    }
+
+    /// Number and record of a file in the root directory (MFT record 5), found by a scan of the MFT.
+    pub fn root_record(&mut self, name: &str) -> Option<(u64, Vec<u8>)> {
         let all = {
             let runs: Vec<(u64, u64, Option<u64>)> = self.mft.iter().map(|&(c, l)| (0, c, l)).collect();
             let size = self.mft_size;
             self.read_runs(&runs, size)?
         };
         let want: Vec<u16> = name.encode_utf16().collect();
-        for rec_bytes in all.chunks(self.record as usize) {
+        for (number, rec_bytes) in all.chunks(self.record as usize).enumerate() {
             if rec_bytes.len() < self.record as usize {
                 break;
             }
@@ -187,7 +193,7 @@ impl Ntfs {
                 }
                 let n: Vec<u16> = (0..nlen).map(|i| u16_at(v, 0x42 + 2 * i)).collect();
                 if n == want {
-                    return self.data_of(&rec);
+                    return Some((number as u64, rec));
                 }
             }
         }

@@ -1,7 +1,8 @@
 //! Renaming and moving: the file keeps its record and clusters; its $FILE_NAME and the directory entries change.
 //!
 //! The new entry is written first, then the record, then the old entries are removed. An interrupted rename leaves
-//! two entries for one file (chkdsk drops the stale one), never none.
+//! two entries for one file (chkdsk drops the stale one), never none. The volume is marked dirty meanwhile, so that
+//! nothing writes to it before chkdsk after such a break.
 
 use super::*;
 use core::cmp::Ordering;
@@ -16,9 +17,9 @@ struct Name {
 }
 
 impl Ntfs {
-    /// What cannot be done is an error, never a case for copy and remove: the removal would fail the same way and
-    /// leave two files.
-    pub(super) fn rename_file(&mut self, from: &str, to: &str) -> Result<()> {
+    /// Ok(false): the record has no room for the new name, but the old name can be
+    /// removed, so the caller copies. What cannot be removed is an error: copy and remove would leave two files.
+    pub(super) fn rename_file(&mut self, from: &str, to: &str) -> Result<bool> {
         if !self.writable {
             return Err("read-only filesystem");
         }
@@ -70,7 +71,7 @@ impl Ntfs {
                 if wide != long {
                     self.respell(number, &record, source_number, drecord, &long, &wide)?;
                 }
-                return Ok(());
+                return Ok(true);
             }
             Ok(_) => return Err("that name is taken"),
             Err("not found") => {}
@@ -102,15 +103,52 @@ impl Ntfs {
         let inserts = self.index_insert(target_number, &trecord, &wide, &upcase, entry, &[])?;
         // in the same directory a split could move the old entry out of its leaf, where it can be removed
         if same && !entries::stay_leaves(&inserts, number, &all)? {
+            // copy and remove would split the same way and then fail to remove the old entry: two files
             return Err("NTFS: this file cannot be renamed yet (its directory index would split)");
         }
-        let renamed = self.renamed_record(&record, &key)?;
+        let Some(renamed) = self.renamed_record(&record, &key)? else {
+            // copy and remove, if the old name can be removed (a folder: once it is empty)
+            return match self.removal(from, true) {
+                Ok(_) => Ok(false),
+                Err(_) => Err("NTFS: no room in the file record for the new name"),
+            };
+        };
 
-        self.apply(inserts)?;
-        self.apply(alloc::vec![self.record_update(number, renamed)])?;
-        let drecord = self.entry_record(parent)?;
-        let removal = self.change_entries(source_number, drecord, number, &all, Change::Remove)?;
-        self.apply(removal.updates)
+        self.marked_dirty(|fs| {
+            fs.apply(inserts)?;
+            fs.apply(alloc::vec![fs.record_update(number, renamed)])?;
+            let drecord = fs.entry_record(parent)?;
+            let removal = fs.change_entries(source_number, drecord, number, &all, Change::Remove)?;
+            fs.apply(removal.updates)
+        })?;
+        Ok(true)
+    }
+
+    /// Runs `writes` with the dirty flag of the volume set. If they break off, the flag stays and this mount writes
+    /// nothing more.
+    fn marked_dirty(&mut self, writes: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let done = self.set_dirty(true).and_then(|()| writes(self)).and_then(|()| self.set_dirty(false));
+        if done.is_err() {
+            self.writable = false;
+        }
+        done
+    }
+
+    /// The dirty bit of $Volume (record 3), also in its copy in $MFTMirr.
+    fn set_dirty(&mut self, dirty: bool) -> Result<()> {
+        let mut record = self.record(3)?;
+        let a = find_in_record(&record, AT_VOLUME_INFO, "", None).filter(|a| a[8] == 0).ok_or(DAMAGED)?;
+        let at = a.as_ptr() as usize - record.as_ptr() as usize + le(a, 0x14, 2)? as usize + 10;
+        let flags = record.get_mut(at).ok_or(DAMAGED)?;
+        *flags = *flags & !1 | dirty as u8;
+        protect(&mut record)?;
+        let offset = 3 * self.record_size as u64;
+        let mirror = self.attr(1, AT_DATA, "")?.filter(|a| !a.resident && a.size >= offset + self.record_size as u64);
+        let mut updates = alloc::vec![self.record_update(3, record.clone())];
+        if let Some(mirror) = mirror {
+            updates.push(Update { runs: mirror.runs, offset, data: record, protect: false });
+        }
+        self.apply(updates)
     }
 
     /// Only the case changes: the name is overwritten where it is.
@@ -183,8 +221,8 @@ impl Ntfs {
         Ok((parent.ok_or(DAMAGED)?, names))
     }
 
-    /// The record with the one name `key` in place of its names.
-    fn renamed_record(&self, record: &[u8], key: &[u8]) -> Result<Vec<u8>> {
+    /// The record with the one name `key` in place of its names; None: it does not fit.
+    fn renamed_record(&self, record: &[u8], key: &[u8]) -> Result<Option<Vec<u8>>> {
         let first = le(record, 0x14, 2)? as usize;
         let mut out = get(record, 0, first)?.to_vec();
         let (mut at, mut placed) = (first, false);
@@ -200,12 +238,12 @@ impl Ntfs {
         out.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0]);
         let used = out.len();
         if used > le(record, 0x1C, 4)? as usize || used > self.record_size {
-            return Err("NTFS: no room in the file record for the new name");
+            return Ok(None);
         }
         out.resize(self.record_size, 0);
         out[0x12..0x14].copy_from_slice(&1u16.to_le_bytes());
         out[0x18..0x1C].copy_from_slice(&(used as u32).to_le_bytes());
         protect(&mut out)?;
-        Ok(out)
+        Ok(Some(out))
     }
 }

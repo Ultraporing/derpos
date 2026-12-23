@@ -8,6 +8,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+const REPLAY: &str = "ext4 journal needs recovery: not replayed at start, mount it with -w by hand";
+
 impl Files {
     /// Mounts the volumes of the setting `Storage.Mount`, if it names any and nothing is mounted: the first becomes
     /// the current one, the others stay mounted in the background (`held`). With a login this happens when
@@ -25,6 +27,10 @@ impl Files {
             entries.partition(|e| super::mounttab::split_entry(e).1.is_some());
         for entry in volumes.into_iter().rev() {
             let (name, _, writable) = super::mounttab::split_entry(entry);
+            if writable && self.replay_pending(name) {
+                println!("mount at start ({entry}): {REPLAY}");
+                continue;
+            }
             let held = self.hold_current().and_then(|_| self.mount_named(name, writable));
             if let Err(e) = held {
                 println!("mount at start ({entry}): {e}");
@@ -33,12 +39,20 @@ impl Files {
         }
         // then what is attached to a path of the tree; without a volume of the first kind the first of these is current
         for entry in points {
-            if let (name, Some(path), writable) = super::mounttab::split_entry(entry)
-                && let Err(e) = self.mount_at(name, path, writable)
-            {
-                println!("mount at start ({entry}): {e}");
+            if let (name, Some(path), writable) = super::mounttab::split_entry(entry) {
+                if writable && self.replay_pending(name) {
+                    println!("mount at start ({entry}): {REPLAY}");
+                } else if let Err(e) = self.mount_at(name, path, writable) {
+                    println!("mount at start ({entry}): {e}");
+                }
             }
         }
+    }
+
+    /// An unfinished ext4 journal is only replayed when somebody asks for it: at the start nobody can tell whether
+    /// the Linux that left it is hibernated somewhere DerpOS cannot look (encrypted swap).
+    fn replay_pending(&mut self, name: &str) -> bool {
+        self.find_volume(name).is_ok_and(|at| crate::ext4::needs_recovery(&self.volumes[at]))
     }
 
     pub(super) fn mount(&mut self, args: &str) -> Result<()> {

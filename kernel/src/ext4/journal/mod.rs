@@ -139,6 +139,10 @@ impl Journal {
             let (physical, run) = locate(at)?;
             let n = run.min((length - at) as u64) as u32;
             let full = runs.len() >= 512; // mke2fs makes one or a few
+            // a journal that uses a block twice would replay over itself
+            if runs.iter().any(|r| physical < r.1 + r.2 as u64 && r.1 < physical + n as u64) {
+                return Err(DAMAGED);
+            }
             match runs.last_mut() {
                 Some(last) if last.1 + last.2 as u64 == physical => last.2 += n,
                 _ if full => return Err(DAMAGED),

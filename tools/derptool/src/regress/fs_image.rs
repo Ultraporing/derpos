@@ -25,6 +25,7 @@ pub fn g_fs_images(r: &mut R) {
     ext4_checks(r, &all.seg(e3), &all.seg(rt), &all.seg(ms));
     mount_checks(r, "NTFS", (1486, 2923, 3613), &all.seg(n1), &all.seg(n2));
     ntfs_range_checks(r, &nt, &all.seg(range));
+    ntfs_rename_checks(r, &image, nt.ntfs_start);
 }
 
 fn mount_steps(part: &str) -> Vec<Step> {
