@@ -121,6 +121,10 @@ pub fn g_net(r: &mut R) {
         said(&["loop tcp4 ok", "loop tcp6 ok", "loop refused ok"]),
     );
     r.check("loopback: UDP over 127.0.0.1 and ::1, a bounded queue", said(&["loop udp4 ok", "loop udp6 ok"]));
+    r.check(
+        "loopback: receive timeouts, peek and wait-all, copied descriptors, the sender's address",
+        said(&["loop sized ok", "loop copies ok", "loop sender ok"]),
+    );
     r.check("loopback: a listener there gets nothing from the network", said(&["loop outside ok"]));
     r.check("netlink: getifaddrs names lo and eth0 with their addresses", said(&["loop netlink ok"]));
     r.check("loopback and netlink: bad addresses and requests are refused", said(&["loop hostile ok"]));

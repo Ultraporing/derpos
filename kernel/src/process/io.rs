@@ -98,6 +98,8 @@ impl Process {
         if !self.accessible(address, length, true) {
             return EFAULT;
         }
+        let timeout = end.timeout.load(Ordering::Acquire);
+        let start = cpu::ticks();
         loop {
             // the writers are looked at first: bytes written before the last close are still read
             let open = end.pipe.writers.load(Ordering::Acquire) != 0;
@@ -111,7 +113,7 @@ impl Process {
                 self.winx.more_data = more; // ReadFile says ERROR_MORE_DATA
                 return data.len() as i64;
             }
-            if end.nonblock.load(Ordering::Acquire) {
+            if end.nonblock.load(Ordering::Acquire) || timeout != 0 && cpu::ticks() >= start + timeout {
                 return EAGAIN;
             }
             if self.interrupted() {

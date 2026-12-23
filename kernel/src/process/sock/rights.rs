@@ -15,7 +15,7 @@ const HEADER: usize = 16;
 const CONTROL: u64 = 256;
 const SOL_SOCKET: u32 = 1;
 const SCM_RIGHTS: u32 = 1;
-const MSG_CTRUNC: u32 = 8;
+pub(super) const MSG_CTRUNC: u32 = 8;
 const ETOOMANYREFS: i64 = -109;
 
 static FLYING: AtomicUsize = AtomicUsize::new(0);

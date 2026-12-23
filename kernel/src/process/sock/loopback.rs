@@ -151,8 +151,12 @@ impl Process {
             if let Some(near) = made {
                 server.arrived.fetch_add(1, Ordering::AcqRel);
                 task::wake(key(&*self.shared.events));
-                let Some(file) = self.file(descriptor) else { return EBADF };
-                (file.special, file.pipe) = (None, Some(near));
+                let Some(sock) = self.sock_of(descriptor) else { return EBADF };
+                let Sock::Inet(inet) = &*sock else { return EBADF };
+                near.timeout.store(inet.state.lock().timeout, Ordering::Release);
+                // every copy of the descriptor turns into the connection when it is next looked up
+                inet.join(near);
+                self.file(descriptor);
                 return 0;
             }
             if nonblock {

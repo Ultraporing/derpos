@@ -47,6 +47,8 @@ pub struct Apic {
     start: u64,
     /// Periods of the timer already reported.
     reported: u64,
+    /// A one shot timer that had run out when the divider or the mode changed: it stays stopped.
+    expired: bool,
 }
 
 impl Default for Apic {
@@ -69,6 +71,7 @@ impl Default for Apic {
             divide: 0,
             start: 0,
             reported: 0,
+            expired: false,
         }
     }
 }
@@ -92,12 +95,14 @@ impl Apic {
         if self.format >> 28 == 0xF { destination & id != 0 } else { destination == 0xFF || destination == id }
     }
 
-    /// An interrupt arrives.
-    pub fn deliver(&mut self, vector: u8, level: bool) {
-        if self.on() && vector >= 16 {
+    /// An interrupt arrives; false: it is not accepted.
+    pub fn deliver(&mut self, vector: u8, level: bool) -> bool {
+        let accepted = self.on() && vector >= 16;
+        if accepted {
             self.request.set(vector, true);
             self.level.set(vector, level);
         }
+        accepted
     }
 
     fn processor_priority(&self) -> u8 {
@@ -138,11 +143,12 @@ impl Apic {
 
     /// Timer counts since the start.
     fn counted(&self, now: u64) -> u64 {
-        now.saturating_sub(self.start) / self.divider()
+        // `start` may lie before the machine's time began (`rebase`)
+        now.wrapping_sub(self.start) / self.divider()
     }
 
     fn current(&self, now: u64) -> u32 {
-        if self.initial == 0 {
+        if self.initial == 0 || self.expired {
             return 0;
         }
         let (counted, initial) = (self.counted(now), u64::from(self.initial));
@@ -151,7 +157,7 @@ impl Apic {
 
     /// Raises the timer interrupt if the timer has run out; missed periods count once.
     pub fn tick(&mut self, now: u64) {
-        if self.initial == 0 {
+        if self.initial == 0 || self.expired {
             return;
         }
         let periods = self.counted(now) / u64::from(self.initial);
@@ -166,11 +172,25 @@ impl Apic {
 
     /// Ticks until the timer interrupts again; `None`: it never will.
     pub fn until_next(&self, now: u64) -> Option<u64> {
-        if self.initial == 0 || self.local[TIMER] & MASKED != 0 || !self.periodic() && self.reported > 0 {
+        if self.initial == 0 || self.expired || self.local[TIMER] & MASKED != 0 || !self.periodic() && self.reported > 0
+        {
             return None;
         }
         let end = (self.reported + 1).saturating_mul(u64::from(self.initial)).saturating_mul(self.divider());
-        Some(self.start.saturating_add(end).saturating_sub(now))
+        Some(end.saturating_sub(now.wrapping_sub(self.start)))
+    }
+
+    /// Changes how the timer counts (divider or mode) and keeps the count it has reached.
+    fn rebase(&mut self, now: u64, change: impl FnOnce(&mut Apic)) {
+        self.tick(now);
+        let left = self.current(now);
+        change(self);
+        if self.initial != 0 {
+            self.expired |= left == 0;
+            let done = u64::from(self.initial - left);
+            self.start = now.wrapping_sub(done * self.divider());
+            self.reported = 0;
+        }
     }
 
     /// A 32 bit register at `offset` of the page.
@@ -227,12 +247,17 @@ impl Apic {
                 }
             }
             0x310 => self.command[1] = value,
-            0x380 => (self.initial, self.start, self.reported) = (value, now, 0),
-            0x3E0 => self.divide = value & 0xB,
+            0x380 => (self.initial, self.start, self.reported, self.expired) = (value, now, 0, false),
+            0x3E0 => self.rebase(now, |a| a.divide = value & 0xB),
             _ => {
                 if let Some(i) = LVT.iter().position(|&o| o == offset) {
                     let forced = if self.on() { 0 } else { MASKED };
-                    self.local[i] = value & 0x0007_A7FF | forced;
+                    let value = value & 0x0007_A7FF | forced;
+                    if i == TIMER {
+                        self.rebase(now, |a| a.local[TIMER] = value);
+                    } else {
+                        self.local[i] = value;
+                    }
                 }
             }
         }

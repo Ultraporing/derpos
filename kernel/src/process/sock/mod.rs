@@ -10,6 +10,7 @@ mod loopback;
 mod msg;
 mod netlink;
 mod rights;
+mod stream;
 mod unix;
 
 use super::*;
@@ -52,6 +53,18 @@ pub(super) const ECONNREFUSED: i64 = -111;
 pub(super) const EACCES: i64 = -13;
 /// The most bytes one send or receive moves.
 pub(super) const CHUNK: u64 = 64 << 10;
+
+impl OpenFile {
+    /// A copy of a socket that connected over loopback since becomes the connection.
+    pub(super) fn join_stream(&mut self) {
+        if let Some(fds::Special::Socket(sock)) = &self.special
+            && let Sock::Inet(inet) = &**sock
+            && let Some(end) = inet.stream()
+        {
+            (self.special, self.pipe) = (None, Some(end));
+        }
+    }
+}
 
 /// A socket that is not a pipe: an internet socket, or a Unix socket that is not connected.
 pub(super) enum Sock {
@@ -231,6 +244,8 @@ impl Process {
                     }
                     inet_io::Accepted::Local(end) => {
                         end.nonblock.store(flags & SOCK_NONBLOCK != 0, Ordering::Release);
+                        // the listener's SO_RCVTIMEO is its connections'
+                        end.timeout.store(s.state.lock().timeout, Ordering::Release);
                         let Some(names) = end.names else { return EINVAL };
                         (self.add_pipe(end), names.peer.raw(names.v6))
                     }
@@ -266,6 +281,7 @@ impl Process {
             read.shut = true;
             read.message_read = end.message_read.clone();
             read.names = end.names;
+            read.timeout = end.timeout.clone();
             read.nonblock.store(end.nonblock.load(Ordering::Acquire), Ordering::Release);
             file.pipe = Some(read);
         }

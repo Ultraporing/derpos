@@ -117,10 +117,15 @@ impl Process {
         } else {
             return 0;
         };
-        set_timeout(
-            self.sock_of(descriptor).as_deref(),
-            seconds.min(3600) * cpu::TIMER_HZ + micro.min(999_999) * cpu::TIMER_HZ / 1_000_000,
-        );
+        let ticks = seconds.min(3600) * cpu::TIMER_HZ + micro.min(999_999) * cpu::TIMER_HZ / 1_000_000;
+        match self.sock_of(descriptor) {
+            Some(sock) => set_timeout(Some(&*sock), ticks),
+            None => {
+                if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.as_ref()) {
+                    end.timeout.store(ticks, Ordering::Release);
+                }
+            }
+        }
         0
     }
 

@@ -188,6 +188,7 @@ pub const NET: Group = Group {
         "sockets of a Linux program: low ports and foreign addresses are not bound, bad arguments refused",
         "loopback: TCP over 127.0.0.1 and ::1 without --listen, ports freed, nothing beyond reached",
         "loopback: UDP over 127.0.0.1 and ::1, a bounded queue",
+        "loopback: receive timeouts, peek and wait-all, copied descriptors, the sender's address",
         "loopback: a listener there gets nothing from the network",
         "netlink: getifaddrs names lo and eth0 with their addresses",
         "loopback and netlink: bad addresses and requests are refused",

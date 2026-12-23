@@ -31,13 +31,13 @@ impl IoApic {
             return;
         }
         let level = entry & LEVEL != 0;
-        if level {
-            if entry & REMOTE != 0 {
-                return; // until the guest ends the one it has
-            }
+        if level && entry & REMOTE != 0 {
+            return; // until the guest ends the one it has
+        }
+        // only an accepted interrupt is ever ended
+        if apic.deliver(entry as u8, level) && level {
             self.entries[pin] |= REMOTE;
         }
-        apic.deliver(entry as u8, level);
     }
 
     /// The line of a device changes.
