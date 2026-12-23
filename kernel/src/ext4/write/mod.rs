@@ -32,6 +32,7 @@ mod mount;
 mod node;
 mod ops;
 mod positional;
+mod rename;
 
 use super::{Ext4, TYPE_DIR, TYPE_FILE, TYPE_LINK, TYPE_MASK, rd16, rd32};
 use crate::block::Result;

@@ -2,7 +2,34 @@
 
 use super::*;
 
+pub(super) const BAD_NAME: &str = "NTFS: this file name cannot be created";
+
+/// The UTF-16 of a name that Windows accepts.
+pub(super) fn valid_name(name: &str) -> Result<Vec<u16>> {
+    let wide = units(name);
+    if name.is_empty()
+        || wide.len() > 255
+        || name.starts_with('$')
+        || name.ends_with(['.', ' '])
+        || name.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c))
+    {
+        return Err(BAD_NAME);
+    }
+    Ok(wide)
+}
+
 impl Ntfs {
+    /// The volume's case table.
+    pub(super) fn upcase(&self) -> Result<Vec<u16>> {
+        let table = self.attr(REC_UPCASE, AT_DATA, "")?.ok_or(DAMAGED)?;
+        if table.resident || table.size != 131072 {
+            return Err(DAMAGED);
+        }
+        let mut bytes = alloc::vec![0; 131072];
+        self.read_attr(&table, 0, &mut bytes)?;
+        Ok(bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+    }
+
     /// The new record for a file: header and attributes.
     pub(super) fn new_record(&self, number: u64, sequence: u16, attrs: &[Vec<u8>]) -> Result<Vec<u8>> {
         let count = self.record_size / 512 + 1;
@@ -31,17 +58,8 @@ impl Ntfs {
 
     /// Creates a file. Everything is prepared before the first write.
     pub(super) fn create(&mut self, path: &str, data: &[u8], directory: bool) -> Result<()> {
-        const NAME: &str = "NTFS: this file name cannot be created";
-        let (parent, name) = path.rsplit_once('/').ok_or(NAME)?;
-        let wide = units(name);
-        if name.is_empty()
-            || wide.len() > 255
-            || name.starts_with('$')
-            || name.ends_with(['.', ' '])
-            || name.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c))
-        {
-            return Err(NAME);
-        }
+        let (parent, name) = path.rsplit_once('/').ok_or(BAD_NAME)?;
+        let wide = valid_name(name)?;
         let (parent_number, drecord) = self.lookup(parent)?;
         if le(&drecord, 0x16, 2)? & REC_IS_DIR == 0 {
             return Err("not a directory");
@@ -51,13 +69,7 @@ impl Ntfs {
             return Err("NTFS: files cannot be created in this directory yet");
         }
         // the case table decides how names are ordered
-        let table = self.attr(REC_UPCASE, AT_DATA, "")?.ok_or(DAMAGED)?;
-        if table.resident || table.size != 131072 {
-            return Err(DAMAGED);
-        }
-        let mut bytes = alloc::vec![0; 131072];
-        self.read_attr(&table, 0, &mut bytes)?;
-        let upcase: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let upcase = self.upcase()?;
 
         // a free file record
         let mft_bits = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;

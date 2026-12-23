@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Renaming and moving within a volume only changes the directory on exFAT, DerpFS, ext4 and NTFS too, as on FAT32 (#35): no copy of the data, an interrupted rename leaves a name. On NTFS a name that cannot be taken out of its directory index (an inner node of a large folder, hard links) is refused and nothing changes. `derptool linuxvm` also installs packages from Alpine's community repository (`exfatprogs`).
 - Windows PE runs as a guest under UEFI firmware, up to the Windows 11 setup screen (#26): a firmware guest is told of MCE, MTRR and MCA and of an APIC timer that always runs, sees no hypervisor bit, and CR8 writes are carried out while an interrupt waits.
 - Fixed (review of the guest processors, #26): NMI blocking ends only after IRET, no false "halted for good", no tick of delay for a device request of a further processor, no wait for the disks on unclaimed ports, guest memory is only copied through raw pointers, the I/O APIC has an ID of its own.
 - Fixed: a large guest could fail with "out of memory for the guest" after an earlier one although enough was free: what stayed allocated meanwhile (disk cache, thread stacks) split the free memory. Blocks of 16 MiB and more now come from the top of the heap (#26).

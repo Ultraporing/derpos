@@ -112,6 +112,14 @@ impl FileSystem for DerpFs {
         self.transaction(|fs| fs.do_remove(path))
     }
 
+    fn rename(&mut self, from: &str, to: &str) -> Result<bool> {
+        self.transaction(|fs| fs.do_rename(from, to)).map(|()| true)
+    }
+
+    fn renames(&self) -> bool {
+        self.writable
+    }
+
     fn scrub_free(&mut self, from: u64, max: u64) -> Result<(u64, u64)> {
         DerpFs::scrub_free(self, from, max)
     }

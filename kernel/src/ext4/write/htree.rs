@@ -177,11 +177,11 @@ fn follows(previous: u32, next: u32) -> bool {
 }
 
 impl Writer {
-    fn index_limit(&self, offset: usize) -> usize {
+    pub(super) fn index_limit(&self, offset: usize) -> usize {
         (self.bs() - offset) / 8 - self.metadata_csum() as usize
     }
 
-    fn index_checksum(&self, dir: &Node, data: &[u8], offset: usize, count: usize) -> u32 {
+    pub(super) fn index_checksum(&self, dir: &Node, data: &[u8], offset: usize, count: usize) -> u32 {
         let tail = offset + self.index_limit(offset) * 8;
         let c = crc32c::update(self.inode_seed(dir), &data[..offset + count * 8]);
         let c = crc32c::update(c, &data[tail..tail + 4]);
