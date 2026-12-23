@@ -3,6 +3,7 @@
 //! Uses nothing of the kernel, so `derptool` tests it.
 
 use super::ahci::{self, Ahci};
+use super::guestmem::Mem;
 use super::netdev::{Link, Nic};
 use super::overlay::{Backing, Overlay};
 use super::piix::Piix;
@@ -18,6 +19,9 @@ const NET_LINE: u8 = 3;
 const SPAN: u16 = 64;
 /// Where the ports of the first device are until the guest moves them.
 const PORTS: u16 = 0xC000;
+/// Entries of `Bus::windows`: one more than there can be devices.
+pub const WINDOWS: usize = 8;
+const NONE: u32 = u32::MAX;
 
 enum Device {
     Disk(Block),
@@ -105,9 +109,16 @@ impl Bus {
         self.slots.is_empty() && self.south.is_none()
     }
 
-    /// The power management port behind `port`, which the firmware may have moved.
-    pub fn power_port(&self, port: u16) -> u16 {
-        self.south.as_ref().map_or(port, |s| s.power_port(port))
+    /// The ports that lead here besides the configuration ports, for a look without the lock of the bus: where the
+    /// power management ports were moved to (0: nowhere), then the first port of each device (`NONE`: none).
+    pub fn windows(&self) -> [u32; WINDOWS] {
+        let mut windows = [NONE; WINDOWS];
+        windows[0] = self.south.as_ref().map_or(0, |s| s.power_base().into());
+        let decoding = self.slots.iter().filter(|s| !matches!(s.device, Device::Sata(_)) && s.command & 1 != 0);
+        for (window, slot) in windows[1..].iter_mut().zip(decoding) {
+            *window = slot.ports.into();
+        }
+        windows
     }
 
     /// The device number of the first disk.
@@ -229,7 +240,7 @@ impl Bus {
         self.controller(address).map_or(u32::MAX, |(sata, at)| sata.read(at))
     }
 
-    pub fn memory_write(&mut self, address: u64, value: u32, ram: &mut [u8]) {
+    pub fn memory_write(&mut self, address: u64, value: u32, ram: Mem) {
         if let Some((sata, at)) = self.controller(address) {
             sata.write(at, value, ram);
         }
@@ -261,30 +272,27 @@ impl Bus {
     }
 
     /// Serves the devices; calls `change(line, level)` for every interrupt line that changed.
-    pub fn serve(
-        &mut self,
-        ram: &mut [u8],
-        backing: &mut dyn Backing,
-        link: &mut dyn Link,
-        mut change: impl FnMut(u8, bool),
-    ) {
+    pub fn serve(&mut self, ram: Mem, backing: &mut dyn Backing, link: &mut dyn Link, change: impl FnMut(u8, bool)) {
+        for slot in &mut self.slots {
+            match &mut slot.device {
+                Device::Disk(disk) => disk.serve(ram, backing),
+                Device::Net(nic) => nic.serve(ram, link),
+                // without bus mastering it reads and writes no memory
+                Device::Sata(sata) if slot.command & 4 != 0 => sata.serve(ram, backing),
+                Device::Sata(_) => {}
+            }
+        }
+        self.lines(change);
+    }
+
+    /// Calls `change(line, level)` for every interrupt line that changed. A register access can lower one, which the
+    /// controller has to see before the guest ends its interrupt.
+    pub fn lines(&mut self, mut change: impl FnMut(u8, bool)) {
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            let (line, level) = match &mut slot.device {
-                Device::Disk(disk) => {
-                    disk.serve(ram, backing);
-                    (LINES[i], disk.line())
-                }
-                Device::Net(nic) => {
-                    nic.serve(ram, link);
-                    (NET_LINE, nic.line())
-                }
-                Device::Sata(sata) => {
-                    // without bus mastering it reads and writes no memory
-                    if slot.command & 4 != 0 {
-                        sata.serve(ram, backing);
-                    }
-                    (LINES[0], sata.line() && slot.command & 0x400 == 0)
-                }
+            let (line, level) = match &slot.device {
+                Device::Disk(disk) => (LINES[i], disk.line()),
+                Device::Net(nic) => (NET_LINE, nic.line()),
+                Device::Sata(sata) => (LINES[0], sata.line() && slot.command & 0x400 == 0),
             };
             if level != slot.raised {
                 slot.raised = level;
@@ -292,4 +300,10 @@ impl Bus {
             }
         }
     }
+}
+
+/// Is `port` one of the bus, going by its `windows`?
+pub fn decoded(windows: [u32; WINDOWS], port: u16) -> bool {
+    let inside = |&first: &u32| u32::from(port).checked_sub(first).is_some_and(|o| o < u32::from(SPAN));
+    matches!(port, 0xCF8..=0xCFF) || windows[1..].iter().any(inside)
 }

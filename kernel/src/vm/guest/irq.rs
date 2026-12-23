@@ -1,12 +1,11 @@
 //! The interrupt lines of the devices, wired to the two 8259A and to the I/O APIC at once; the guest uses one of them.
 
-use super::apic::Apic;
 use super::ioapic::IoApic;
+use super::lapics::Lapics;
 use super::pic::Pic;
 
 pub struct Irqs {
     pub pic: Pic,
-    pub apic: Apic,
     pub ioapic: IoApic,
     /// The lines as they are.
     levels: u16,
@@ -19,10 +18,10 @@ fn pin(line: u8) -> u8 {
 
 impl Irqs {
     pub fn new() -> Irqs {
-        Irqs { pic: Pic::new(), apic: Apic::default(), ioapic: IoApic::default(), levels: 0 }
+        Irqs { pic: Pic::new(), ioapic: IoApic::default(), levels: 0 }
     }
 
-    pub fn set(&mut self, line: u8, level: bool) {
+    pub fn set(&mut self, line: u8, level: bool, bus: &Lapics) {
         let bit = 1u16 << (line & 15);
         if (self.levels & bit != 0) == level {
             return;
@@ -33,23 +32,13 @@ impl Irqs {
         } else {
             self.pic.lower(line);
         }
-        self.ioapic.set(pin(line), level, &mut self.apic);
+        self.ioapic.set(pin(line), level, bus);
     }
 
     /// An edge of a line that stays low otherwise (the timer).
-    pub fn pulse(&mut self, line: u8) {
+    pub fn pulse(&mut self, line: u8, bus: &Lapics) {
         self.pic.raise(line);
-        self.ioapic.set(pin(line), true, &mut self.apic);
-        self.ioapic.set(pin(line), false, &mut self.apic);
-    }
-
-    /// Is there an interrupt the processor may take now?
-    pub fn pending(&self) -> bool {
-        self.apic.external() && self.pic.pending() || self.apic.pending().is_some()
-    }
-
-    /// The processor takes it: its vector.
-    pub fn take(&mut self) -> Option<u8> {
-        if self.apic.external() && self.pic.pending() { self.pic.take() } else { self.apic.accept() }
+        self.ioapic.set(pin(line), true, bus);
+        self.ioapic.set(pin(line), false, bus);
     }
 }

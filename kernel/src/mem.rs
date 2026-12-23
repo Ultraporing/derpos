@@ -1,4 +1,4 @@
-//! Kernel heap: first-fit free list over all usable RAM, reached through the physical map (phys.rs): its
+//! Kernel heap: free list over all usable RAM (first fit; large blocks from the top), reached through phys.rs: its
 //! pointers are in the upper half, a device needs `phys::of` of them.
 
 use crate::efi::{CONVENTIONAL_MEMORY, MemoryDescriptor};
@@ -9,6 +9,12 @@ use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
 
 const ALIGN: usize = 16;
+/// Allocations from here up (guest memory, large files) are taken from the top of the heap and everything else from
+/// the bottom: what stays allocated after a large block was made never ends up behind it, where it would split the
+/// free memory and keep the next one of that size from fitting.
+const LARGE: usize = 16 << 20;
+/// Large blocks stay below this physical address while they fit there (controllers with 32 bit addresses only).
+const DMA32: u64 = 1 << 32;
 
 struct Block {
     size: usize, // whole block, including this header
@@ -30,11 +36,71 @@ struct Allocator;
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
 
+/// Carves an allocation of `layout` from the end of the highest free block below `DMA32` that has room; null if
+/// none has (the caller then takes the lowest one that does). The result is laid out as that of `alloc`.
+unsafe fn alloc_top(heap: &mut Heap, layout: Layout) -> *mut u8 {
+    let align = layout.align().max(ALIGN);
+    let mut found: Option<(*mut *mut Block, usize)> = None;
+    let mut link: *mut *mut Block = &mut heap.free;
+    // SAFETY: the links and blocks of the free list, under the heap lock
+    unsafe {
+        while !(*link).is_null() {
+            let block = *link;
+            let start = block as usize;
+            // only the part below 4 GiB of a block that reaches over it
+            let over = (phys::of(start as *const u8) + (*block).size as u64).saturating_sub(DMA32) as usize;
+            if let Some(top) = (start + (*block).size).checked_sub(over).and_then(|end| end.checked_sub(layout.size()))
+            {
+                let data = top & !(align - 1);
+                if data >= start + size_of::<Block>() {
+                    found = Some((link, data));
+                }
+            }
+            link = &mut (*block).next;
+        }
+        let Some((link, data)) = found else { return null_mut() };
+        let block = *link;
+        let (start, limit) = (block as usize, block as usize + (*block).size);
+        // what alignment leaves over behind the data stays free
+        let mut end = (data + layout.size() + ALIGN - 1) & !(ALIGN - 1);
+        let behind = (limit.saturating_sub(end) >= 64).then_some(end as *mut Block);
+        end = if behind.is_some() { end } else { limit };
+        let mut own = data - size_of::<Block>();
+        if own - start >= 64 {
+            (*block).size = own - start;
+            if let Some(tail) = behind {
+                tail.write(Block { size: limit - end, next: (*block).next });
+                (*block).next = tail;
+            }
+        } else {
+            own = start;
+            match behind {
+                Some(tail) => {
+                    tail.write(Block { size: limit - end, next: (*block).next });
+                    *link = tail;
+                }
+                None => *link = (*block).next,
+            }
+        }
+        (*(own as *mut Block)).size = end - own;
+        heap.available -= end - own;
+        ((data - size_of::<usize>()) as *mut usize).write(own);
+        data as *mut u8
+    }
+}
+
 // Layout of an allocation: [Block header ... padding][usize back pointer][data]
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let align = layout.align().max(ALIGN);
         let mut heap = HEAP.lock();
+        if layout.size() >= LARGE {
+            // SAFETY: the heap is locked
+            let top = unsafe { alloc_top(&mut heap, layout) };
+            if !top.is_null() {
+                return top;
+            }
+        }
         let mut link: *mut *mut Block = &mut heap.free;
         unsafe {
             while !(*link).is_null() {

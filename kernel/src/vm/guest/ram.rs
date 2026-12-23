@@ -1,6 +1,7 @@
 //! A large guest's memory: one zeroed block of host memory at guest address 0, shown to the guest through nested page
 //! tables of 2 MiB pages. Nothing else is mapped, so the guest cannot reach host memory.
 
+use super::guestmem::Mem;
 use super::space::Space;
 use crate::vm::memory::Block;
 use alloc::vec::Vec;
@@ -9,6 +10,11 @@ pub const HUGE: usize = 2 << 20;
 /// Present, writable, user: nested page walks count as user accesses.
 const ENTRY: u64 = 7;
 const LARGE: u64 = 1 << 7;
+
+// Every processor of the guest and the thread that serves its devices reach the RAM at once, as hardware would: the
+// blocks live as long as the `Ram`, and the tables are never written after it is built.
+unsafe impl Send for Ram {}
+unsafe impl Sync for Ram {}
 
 pub struct Ram {
     block: Block,
@@ -64,16 +70,28 @@ impl Ram {
     }
 
     /// The guest's physical memory: RAM and firmware.
-    pub fn space(&mut self) -> Space<'_> {
-        let rom = self.rom.as_mut().map_or(Default::default(), |r| r.bytes());
-        Space { ram: self.block.bytes(), rom }
+    pub fn space(&self) -> Space<'_> {
+        let rom = self.rom.as_ref().map_or(Mem::EMPTY, mapped);
+        Space { ram: self.mem(), rom }
     }
 
     pub fn root(&self) -> u64 {
         self.tables[0].phys()
     }
 
+    /// The RAM while the guest and the other threads run.
+    pub fn mem(&self) -> Mem<'_> {
+        mapped(&self.block)
+    }
+
+    /// The RAM as long as nothing else has it: to load it before the machine starts.
     pub fn bytes(&mut self) -> &mut [u8] {
         self.block.bytes()
     }
+}
+
+fn mapped(block: &Block) -> Mem<'_> {
+    let (start, length) = block.raw();
+    // SAFETY: the block lives as long as the borrow, and nothing makes a reference to it while the machine is shared
+    unsafe { Mem::raw(start, length) }
 }

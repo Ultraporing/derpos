@@ -15,6 +15,9 @@ pub struct Block {
     layout: Layout,
 }
 
+// A block owns its memory, which no thread has a claim on.
+unsafe impl Send for Block {}
+
 impl Block {
     pub fn new(bytes: usize) -> Result<Block, &'static str> {
         Block::aligned(bytes, PAGE)
@@ -41,6 +44,12 @@ impl Block {
 
     pub fn bytes(&mut self) -> &mut [u8] {
         unsafe { core::slice::from_raw_parts_mut(self.start, self.layout.size()) }
+    }
+
+    /// Where it lies and how long it is, for memory a guest runs on: the guest writes it while the host does, so the
+    /// host makes no reference to it and takes what it reads as hostile.
+    pub fn raw(&self) -> (*mut u8, usize) {
+        (self.start, self.layout.size())
     }
 
     pub fn write<T: Copy>(&mut self, offset: usize, value: T) {

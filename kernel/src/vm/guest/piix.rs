@@ -29,12 +29,9 @@ impl Piix {
         }
     }
 
-    /// `port` as one of the ports at 0x600: firmware moves them (OVMF: to 0xB000), the ACPI tables name 0x600.
-    pub fn power_port(&self, port: u16) -> u16 {
-        match port.checked_sub(self.base as u16) {
-            Some(offset @ 0..0x10) if self.enable != 0 && self.base != 0 => 0x600 + offset,
-            _ => port,
-        }
+    /// Where the guest moved the power management ports to (firmware does; OVMF: to 0xB000); 0: nowhere.
+    pub fn power_base(&self) -> u16 {
+        if self.enable != 0 { self.base as u16 } else { 0 }
     }
 
     pub fn write(&mut self, function: u32, register: u8, value: u32) {
@@ -44,5 +41,13 @@ impl Piix {
             (3, 0x80) => self.enable = value & 1,
             _ => {}
         }
+    }
+}
+
+/// `port` as one of the ports at 0x600, which the ACPI tables name, if the power management ports were moved to `base`.
+pub fn power_port(base: u16, port: u16) -> u16 {
+    match port.checked_sub(base) {
+        Some(offset @ 0..0x10) if base != 0 => 0x600 + offset,
+        _ => port,
     }
 }

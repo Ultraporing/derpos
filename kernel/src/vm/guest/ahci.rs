@@ -4,6 +4,7 @@
 //! `derptool` tests it.
 
 use super::ata::{self, Command};
+use super::guestmem::Mem;
 use super::overlay::{Backing, Overlay, SECTOR};
 use super::queue::{get, put};
 use alloc::vec::Vec;
@@ -60,14 +61,14 @@ impl Port {
     }
 
     /// Writes a register FIS from the device into the received FIS area.
-    fn answer(&mut self, ram: &mut [u8], error: u8) {
+    fn answer(&mut self, ram: Mem, error: u8) {
         let mut fis = [0u8; 20];
         (fis[0], fis[1], fis[2], fis[3]) = (0x34, 0x40, self.tfd as u8, error);
         (fis[4], fis[12]) = (1, 1); // the signature of a disk, which also serves after a command
         self.post(ram, 0x40, &fis);
     }
 
-    fn post(&self, ram: &mut [u8], offset: u64, fis: &[u8]) {
+    fn post(&self, ram: Mem, offset: u64, fis: &[u8]) {
         if self.cmd & FRE != 0
             && let Some(at) = self.fb.checked_add(offset).and_then(|a| usize::try_from(a).ok())
         {
@@ -75,7 +76,7 @@ impl Port {
         }
     }
 
-    fn fail(&mut self, ram: &mut [u8], error: u8, status: u32) {
+    fn fail(&mut self, ram: Mem, error: u8, status: u32) {
         self.tfd = FAILED | u32::from(error) << 8;
         self.answer(ram, error);
         self.is |= status | DHRS;
@@ -103,7 +104,7 @@ struct Buffers {
 impl Buffers {
     /// The next piece of guest memory of at most `most` bytes; `None` if the table has no more or names memory that
     /// is not there.
-    fn piece(&mut self, ram: &[u8], most: usize) -> Option<(usize, usize)> {
+    fn piece(&mut self, ram: Mem, most: usize) -> Option<(usize, usize)> {
         while self.left == 0 {
             if self.index >= self.entries {
                 return None;
@@ -119,22 +120,22 @@ impl Buffers {
     }
 
     /// Copies `data` into the buffers.
-    fn fill(&mut self, ram: &mut [u8], data: &[u8]) -> bool {
+    fn fill(&mut self, ram: Mem, data: &[u8]) -> bool {
         let mut done = 0;
         while done < data.len() {
             let Some((at, length)) = self.piece(ram, data.len() - done) else { return false };
-            ram[at..at + length].copy_from_slice(&data[done..done + length]);
+            ram.write(at, &data[done..done + length]);
             done += length;
         }
         true
     }
 
     /// Fills `data` from the buffers.
-    fn drain(&mut self, ram: &[u8], data: &mut [u8]) -> bool {
+    fn drain(&mut self, ram: Mem, data: &mut [u8]) -> bool {
         let mut done = 0;
         while done < data.len() {
             let Some((at, length)) = self.piece(ram, data.len() - done) else { return false };
-            data[done..done + length].copy_from_slice(&ram[at..at + length]);
+            ram.read(at, &mut data[done..done + length]);
             done += length;
         }
         true
@@ -142,7 +143,7 @@ impl Buffers {
 }
 
 /// `length` bytes of guest memory at `address`, if they are all there: where they start in `ram`.
-fn region(ram: &[u8], address: u64, length: usize) -> Option<usize> {
+fn region(ram: Mem, address: u64, length: usize) -> Option<usize> {
     let at = usize::try_from(address).ok()?;
     (at.checked_add(length)? <= ram.len()).then_some(at)
 }
@@ -200,7 +201,7 @@ impl Ahci {
         }
     }
 
-    pub fn write(&mut self, offset: u16, value: u32, ram: &mut [u8]) {
+    pub fn write(&mut self, offset: u16, value: u32, ram: Mem) {
         match offset {
             0x04 if value & HOST_RESET != 0 => {
                 self.ghc = AE;
@@ -246,7 +247,7 @@ impl Ahci {
     }
 
     /// Carries out waiting commands.
-    pub fn serve(&mut self, ram: &mut [u8], backing: &mut dyn Backing) {
+    pub fn serve(&mut self, ram: Mem, backing: &mut dyn Backing) {
         let count = self.disks.len();
         let mut moved = 0;
         for i in 0..count {
@@ -265,7 +266,7 @@ impl Ahci {
     }
 
     /// The command of `slot`; the bytes it moved or asked to move.
-    fn command(&mut self, at: usize, slot: u32, ram: &mut [u8], backing: &mut dyn Backing) -> usize {
+    fn command(&mut self, at: usize, slot: u32, ram: Mem, backing: &mut dyn Backing) -> usize {
         let Ahci { disks, bounce, .. } = self;
         let (port, overlay) = &mut disks[at];
         let header = port.clb.checked_add(u64::from(slot) * 32).and_then(|a| region(ram, a, 32));
@@ -337,7 +338,7 @@ impl Ahci {
 fn transfer(
     overlay: &mut Overlay,
     backing: &mut dyn Backing,
-    ram: &mut [u8],
+    ram: Mem,
     buffers: &mut Buffers,
     bounce: &mut Vec<u8>,
     (mut sector, count): (u64, u32),

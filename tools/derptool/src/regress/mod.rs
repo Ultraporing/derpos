@@ -43,6 +43,7 @@ mod groups;
 mod guest;
 mod guest_distro;
 mod guest_firmware;
+mod guest_smp;
 mod gui;
 mod gui_context;
 mod gui_scroll;

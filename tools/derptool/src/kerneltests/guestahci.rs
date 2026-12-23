@@ -2,6 +2,7 @@
 
 use super::guestdisk::ahci::Ahci;
 use super::guestdisk::ata::{self, Command};
+use super::guestdisk::guestmem::Mem;
 use super::guestdisk::overlay::Overlay;
 use super::guestdisk::pci::{self, Bus};
 use super::guestdisk::{NoLink, Numbered};
@@ -32,7 +33,7 @@ impl Machine {
     }
 
     fn set(&mut self, offset: u16, value: u32) {
-        self.ahci.write(offset, value, &mut self.ram);
+        self.ahci.write(offset, value, Mem::new(&mut self.ram));
     }
 
     /// Issues `command` in slot 0 with one buffer of `length` bytes at `buffer`; the task file afterwards.
@@ -49,7 +50,7 @@ impl Machine {
         self.ram[TABLE + 0x80..TABLE + 0x88].copy_from_slice(&buffer.to_le_bytes());
         self.ram[TABLE + 0x8C..TABLE + 0x90].copy_from_slice(&length.wrapping_sub(1).to_le_bytes());
         self.set(PORT + 0x38, 1);
-        self.ahci.serve(&mut self.ram, &mut Numbered);
+        self.ahci.serve(Mem::new(&mut self.ram), &mut Numbered);
         self.ahci.read(PORT + 0x20)
     }
 
@@ -102,7 +103,7 @@ fn hostile_commands_fail_without_a_panic() {
         m.set(PORT + register, u32::MAX);
     }
     m.set(PORT + 0x38, u32::MAX);
-    m.ahci.serve(&mut m.ram, &mut Numbered);
+    m.ahci.serve(Mem::new(&mut m.ram), &mut Numbered);
     assert_eq!(m.ahci.read(PORT + 0x20) & 1, 1);
     m.set(0xFFC, 1);
     m.set(0x180, 1);
@@ -141,5 +142,5 @@ fn the_controller_is_a_pci_device_with_registers_in_memory() {
     assert!(bus.decodes(0x8000_0FFC) && !bus.decodes(0x8000_1000) && !bus.decodes(0x7FFF_FFFC));
     assert_eq!(bus.memory_read(0x8000_000C), 3);
     let mut ram = vec![0; 0x1000];
-    bus.serve(&mut ram, &mut Numbered, &mut NoLink, |_, _| {});
+    bus.serve(Mem::new(&mut ram), &mut Numbered, &mut NoLink, |_, _| {});
 }

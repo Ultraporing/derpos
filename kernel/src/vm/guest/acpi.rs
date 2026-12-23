@@ -1,4 +1,4 @@
-//! The ACPI tables of the guest: one processor with its APIC, the I/O APIC, the power management ports and a PCI bus
+//! The ACPI tables of the guest: its processors with their APICs, the I/O APIC, the power management ports and a PCI bus
 //! with the routing of its interrupts. Uses nothing of the kernel, so `derptool` tests it.
 
 use alloc::vec::Vec;
@@ -76,7 +76,7 @@ fn ps2(id: &[u8; 4], hid: u32, ports: &[u8], line: u8) -> Vec<u8> {
 
 /// The differentiated system description: the PCI bus with the interrupt of each device, the keyboard controller's
 /// keyboard and mouse, and how to switch off.
-fn dsdt(interrupts: &[(u8, u8)], devices: u32) -> Vec<u8> {
+fn dsdt(interrupts: &[(u8, u8)], devices: u32, cpus: u8) -> Vec<u8> {
     let mut resources = window(0x88, 2, 0, 0, 0xFF, 2);
     resources.extend_from_slice(&[0x47, 1, 0xF8, 0x0C, 0xF8, 0x0C, 1, 8]); // the configuration ports
     resources.extend(window(0x88, 1, 3, 0, 0x0CF7, 2));
@@ -104,16 +104,25 @@ fn dsdt(interrupts: &[(u8, u8)], devices: u32) -> Vec<u8> {
     let ports = [0x47, 1, 0x60, 0, 0x60, 0, 1, 1, 0x47, 1, 0x64, 0, 0x64, 0, 1, 1];
     devices.extend(ps2(b"KBD_", 0x0303_D041, &ports, 1)); // PNP0303
     devices.extend(ps2(b"MOU_", 0x130F_D041, &[], 12)); // PNP0F13
+    // the processors, under the numbers the MADT gives them
+    for cpu in 0..cpus {
+        let mut body = [b'C', b'0', b'0', b'0' + cpu].to_vec();
+        body.extend(name(b"_HID", b"\x0DACPI0007\0"));
+        body.extend(name(b"_UID", &[0x0A, cpu]));
+        devices.extend(package(&[0x5B, 0x82], &body));
+    }
     let mut body = package(&[0x10], &[&b"\\_SB_"[..], &devices].concat());
     // \_S5: the sleep type that means "off"
     body.extend([&[0x08u8][..], b"\\_S5_", &package(&[0x12], &[4, 0x0A, 5, 0x0A, 5, 0, 0])].concat());
     table(b"DSDT", 2, &body)
 }
 
-fn madt() -> Vec<u8> {
+fn madt(cpus: u8) -> Vec<u8> {
     let mut body = [&0xFEE0_0000u32.to_le_bytes()[..], &1u32.to_le_bytes()].concat(); // there are 8259A too
-    body.extend_from_slice(&[0, 8, 0, 0, 1, 0, 0, 0]); // the processor, enabled
-    body.extend_from_slice(&[1, 12, 1, 0]); // the I/O APIC
+    for cpu in 0..cpus {
+        body.extend_from_slice(&[0, 8, cpu, cpu, 1, 0, 0, 0]); // a processor and its APIC, enabled
+    }
+    body.extend_from_slice(&[1, 12, cpus, 0]); // the I/O APIC, with an ID above the processors
     body.extend_from_slice(&0xFEC0_0000u32.to_le_bytes());
     body.extend_from_slice(&0u32.to_le_bytes());
     body.extend_from_slice(&[2, 10, 0, 0, 2, 0, 0, 0, 0, 0]); // the timer is on pin 2
@@ -150,7 +159,9 @@ struct Set {
     pointers: Vec<(u32, u8)>,
 }
 
-fn set(base: u32, interrupts: &[(u8, u8)], devices: u32) -> Set {
+fn set(base: u32, interrupts: &[(u8, u8)], devices: u32, cpus: u8) -> Set {
+    // at least the boot processor, at most one digit of a name
+    let cpus = cpus.clamp(1, 8);
     let mut bytes = Vec::new();
     let mut tables = Vec::new();
     let mut place = |table: &[u8], checked: bool| -> u32 {
@@ -167,9 +178,9 @@ fn set(base: u32, interrupts: &[(u8, u8)], devices: u32) -> Set {
     facs[4] = 64;
     facs[32] = 2; // version
     let facs = place(&facs, false);
-    let dsdt = place(&dsdt(interrupts, devices), true);
+    let dsdt = place(&dsdt(interrupts, devices, cpus), true);
     let fadt = place(&fadt(facs, dsdt), true);
-    let madt = place(&madt(), true);
+    let madt = place(&madt(cpus), true);
     let list = [u64::from(fadt).to_le_bytes(), u64::from(madt).to_le_bytes()].concat();
     let xsdt = place(&table(b"XSDT", 1, &list), true);
 
@@ -187,9 +198,9 @@ fn set(base: u32, interrupts: &[(u8, u8)], devices: u32) -> Set {
 }
 
 /// Writes the tables into `ram`; `interrupts` names the line of each PCI device (by its device number).
-pub fn write(ram: &mut [u8], interrupts: &[(u8, u8)]) -> Result<(), &'static str> {
+pub fn write(ram: &mut [u8], interrupts: &[(u8, u8)], cpus: u8) -> Result<(), &'static str> {
     let first = BASE + 64; // the root pointer comes first
-    let set = set(first as u32, interrupts, DEVICES);
+    let set = set(first as u32, interrupts, DEVICES, cpus);
     let end = first + set.bytes.len();
     ram.get_mut(first..end).filter(|_| end <= END).ok_or("no room for the ACPI tables")?.copy_from_slice(&set.bytes);
     ram.get_mut(BASE..BASE + 36).ok_or("no room for the ACPI tables")?.copy_from_slice(&set.root);
@@ -225,8 +236,8 @@ fn file(name: &[u8]) -> [u8; 56] {
 }
 
 /// `devices` is where the addresses of PCI devices begin (the firmware chooses them).
-pub fn linked(interrupts: &[(u8, u8)], devices: u32) -> Linked {
-    let mut set = set(0, interrupts, devices);
+pub fn linked(interrupts: &[(u8, u8)], devices: u32, cpus: u8) -> Linked {
+    let mut set = set(0, interrupts, devices, cpus);
     let (tables, root) = (file(TABLES_FILE), file(ROOT_FILE));
     let mut loader = command(ALLOCATE, &[&tables, &64u32.to_le_bytes(), &[1]]); // anywhere below 4 GiB
     loader.extend(command(ALLOCATE, &[&root, &16u32.to_le_bytes(), &[2]]));

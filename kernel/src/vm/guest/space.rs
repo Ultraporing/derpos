@@ -1,6 +1,8 @@
 //! The guest's physical memory as the host reaches it (its RAM from 0, a firmware image that ends at 4 GiB) and the
 //! walk through the guest's page tables. All of it is hostile. Uses nothing of the kernel, so `derptool` tests it.
 
+use super::guestmem::Mem;
+
 const TOP: u64 = 1 << 32;
 const PRESENT: u64 = 1;
 const WRITABLE: u64 = 1 << 1;
@@ -9,24 +11,32 @@ const LARGE: u64 = 1 << 7;
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Space<'a> {
-    pub ram: &'a mut [u8],
+    pub ram: Mem<'a>,
     /// The firmware region; empty without firmware.
-    pub rom: &'a mut [u8],
+    pub rom: Mem<'a>,
 }
 
-impl Space<'_> {
-    /// `length` bytes at the guest physical address `at`, if all of them are RAM or all of them firmware.
-    pub fn at(&mut self, at: u64, length: usize) -> Option<&mut [u8]> {
+impl<'a> Space<'a> {
+    /// Which of the two has the guest physical address `at`, and where in it.
+    fn region(&self, at: u64) -> Option<(Mem<'a>, usize)> {
         let rom = TOP - self.rom.len() as u64;
-        let (memory, at) = if at >= rom { (&mut *self.rom, at - rom) } else { (&mut *self.ram, at) };
-        let at = usize::try_from(at).ok()?;
-        memory.get_mut(at..at.checked_add(length)?)
+        let (memory, at) = if at >= rom { (self.rom, at - rom) } else { (self.ram, at) };
+        Some((memory, usize::try_from(at).ok()?))
     }
 
-    fn entry(&mut self, at: u64, bytes: usize) -> Option<u64> {
+    /// Fills `out` from `at`, if all of it is RAM or all of it firmware; else false.
+    pub fn read(&self, at: u64, out: &mut [u8]) -> bool {
+        self.region(at).is_some_and(|(memory, at)| memory.read(at, out))
+    }
+
+    /// Puts `bytes` at `at` under the same condition.
+    pub fn write(&self, at: u64, bytes: &[u8]) -> bool {
+        self.region(at).is_some_and(|(memory, at)| memory.write(at, bytes))
+    }
+
+    fn entry(&self, at: u64, bytes: usize) -> Option<u64> {
         let mut value = [0; 8];
-        value[..bytes].copy_from_slice(self.at(at, bytes)?);
-        Some(u64::from_le_bytes(value))
+        self.read(at, &mut value[..bytes]).then(|| u64::from_le_bytes(value))
     }
 }
 
@@ -42,7 +52,7 @@ pub struct Paging {
 impl Paging {
     /// Where the linear address `at` lies in guest physical memory; `Err` is the error code of the page fault the
     /// processor would raise. `user`: the access is made at privilege level 3.
-    pub fn translate(&self, space: &mut Space, at: u64, write: bool, user: bool) -> Result<u64, u32> {
+    pub fn translate(&self, space: &Space, at: u64, write: bool, user: bool) -> Result<u64, u32> {
         if self.cr0 >> 31 & 1 == 0 {
             return Ok(at & 0xFFFF_FFFF);
         }

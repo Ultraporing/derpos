@@ -1,5 +1,6 @@
-//! The local APIC of the one processor, in its memory mapped form (xAPIC): interrupt priorities, the timer and
-//! interrupts to itself. Time comes in as ticks of `HZ`. Uses nothing of the kernel, so `derptool` tests it.
+//! The local APIC of one processor, in its memory mapped form (xAPIC): interrupt priorities, the timer and the
+//! interrupt command register. What others send it arrives through `lapics`. Time comes in as ticks of `HZ`. Uses
+//! nothing of the kernel, so `derptool` tests it.
 
 /// The rate the timer counts at (before its divider).
 pub const HZ: u64 = 100_000_000;
@@ -29,7 +30,17 @@ impl Vectors {
     }
 }
 
+/// What a register write asks of the rest of the machine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Written {
+    /// The end of a level triggered interrupt.
+    Ended(u8),
+    /// An interrupt command: the low word of the ICR and the destination.
+    Send(u32, u8),
+}
+
 pub struct Apic {
+    id: u8,
     /// The enable bit of the APIC base register.
     pub enabled: bool,
     /// The task priority.
@@ -52,11 +63,22 @@ pub struct Apic {
 }
 
 impl Default for Apic {
-    /// The state after reset, with LINT0 wired to the old interrupt controllers as firmware leaves it.
+    /// The APIC of the boot processor.
     fn default() -> Apic {
+        Apic::new(0)
+    }
+}
+
+impl Apic {
+    /// The state after reset; the boot processor's LINT0 is wired to the old interrupt controllers as firmware leaves
+    /// it.
+    pub fn new(id: u8) -> Apic {
         let mut local = [MASKED; 6];
-        local[LINT0] = 0x700; // ExtINT
+        if id == 0 {
+            local[LINT0] = 0x700; // ExtINT
+        }
         Apic {
+            id,
             enabled: true,
             tpr: 0,
             spurious: 0xFF,
@@ -74,10 +96,9 @@ impl Default for Apic {
             expired: false,
         }
     }
-}
 
-impl Apic {
-    fn on(&self) -> bool {
+    /// Does it accept interrupts?
+    pub fn on(&self) -> bool {
         self.enabled && self.spurious & 0x100 != 0
     }
 
@@ -86,13 +107,9 @@ impl Apic {
         !self.on() || self.local[LINT0] & (MASKED | 0x700) == 0x700
     }
 
-    /// Does a message to `destination` (physical or logical) reach this processor?
-    pub fn addressed(&self, destination: u8, logical: bool) -> bool {
-        if !logical {
-            return destination == 0 || destination == 0xFF;
-        }
-        let id = (self.logical >> 24) as u8;
-        if self.format >> 28 == 0xF { destination & id != 0 } else { destination == 0xFF || destination == id }
+    /// The logical destination and destination format registers.
+    pub fn address(&self) -> (u32, u32) {
+        (self.logical, self.format)
     }
 
     /// An interrupt arrives; false: it is not accepted.
@@ -197,6 +214,7 @@ impl Apic {
     pub fn read(&mut self, offset: u16, now: u64) -> u32 {
         let bank = |v: &Vectors| v.0[usize::from(offset >> 4 & 7)];
         match offset {
+            0x20 => u32::from(self.id) << 24,
             0x30 => 0x0005_0014, // version, six local vector entries
             0x80 => self.tpr.into(),
             0xA0 => self.processor_priority().into(),
@@ -216,14 +234,14 @@ impl Apic {
         }
     }
 
-    /// Writes a register; returns the vector of a level triggered interrupt whose end the guest signalled.
-    pub fn write(&mut self, offset: u16, value: u32, now: u64) -> Option<u8> {
+    /// Writes a register.
+    pub fn write(&mut self, offset: u16, value: u32, now: u64) -> Option<Written> {
         match offset {
             0x80 => self.tpr = value as u8,
             0xB0 => {
                 let vector = self.service.highest()?;
                 self.service.set(vector, false);
-                return self.level.get(vector).then_some(vector);
+                return self.level.get(vector).then_some(Written::Ended(vector));
             }
             0xD0 => self.logical = value & 0xFF00_0000,
             0xE0 => self.format = value | 0x0FFF_FFFF,
@@ -235,16 +253,7 @@ impl Apic {
             }
             0x300 => {
                 self.command[0] = value & !0x1000; // delivery status: sent
-                let logical = value & 1 << 11 != 0;
-                let me = match value >> 18 & 3 {
-                    0 => self.addressed((self.command[1] >> 24) as u8, logical),
-                    1 | 2 => true,
-                    _ => false,
-                };
-                // fixed and lowest priority; there is no other processor to start or reset
-                if me && value >> 8 & 7 <= 1 {
-                    self.deliver(value as u8, false);
-                }
+                return Some(Written::Send(self.command[0], (self.command[1] >> 24) as u8));
             }
             0x310 => self.command[1] = value,
             0x380 => (self.initial, self.start, self.reported, self.expired) = (value, now, 0, false),

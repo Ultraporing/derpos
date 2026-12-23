@@ -24,7 +24,7 @@ pub use user::{
     blocked_signals, clear_tid, current_process, current_tid, fs_base, gs_base, segments32, set_blocked_signals,
     set_clear_tid, set_fs_base, set_gs_base, set_root, set_selectors, set_tls, set_views32,
 };
-pub use wait::{cancel_wait, prepare_wait, sleep, sleep_us, wait, wait_us, wake};
+pub use wait::{cancel_wait, prepare_wait, prepare_wait_us, sleep, sleep_us, wait, wait_us, wake};
 
 use crate::cpu;
 use alloc::boxed::Box;

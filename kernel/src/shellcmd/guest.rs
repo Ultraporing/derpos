@@ -1,6 +1,7 @@
-//! `guest [-m MiB] [-t seconds] [-c "arguments"] [-d disk] [-o system | <kernel> [initrd] | -f <firmware>]`: boots a 64-bit Linux
-//! kernel, or the installed Linux from its volume, in a virtual machine (docs/guest.md). The guest gets memory, a
-//! serial console and copy-on-write disks; the disks, volumes and files are only read.
+//! `guest [-m MiB] [-p processors] [-t seconds] [-c "arguments"] [-d disk] [-o system | <kernel> [initrd] |
+//! -f <firmware>]`: boots a 64-bit Linux kernel, or the installed Linux from its volume, in a virtual machine
+//! (docs/guest.md). The guest gets memory, a serial console and copy-on-write disks; the disks, volumes and files are
+//! only read.
 
 mod disks;
 mod network;
@@ -8,8 +9,8 @@ mod window;
 
 use crate::files::Files;
 use crate::input::{self, Event, Mods};
-use crate::vm::guest::{Console, Frame, Guest, HUGE, LINES, Report, Screen};
-use crate::{console, cpu, mem, println, script, task};
+use crate::vm::guest::{Console, Frame, Guest, HUGE, LINES, PROCESSORS_MAX, Report, Screen};
+use crate::{console, cpu, mem, println, script};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -17,7 +18,7 @@ use disks::{Disks, Source};
 use network::Network;
 use window::Window;
 
-const USAGE: &str = "usage: guest [-m MiB] [-t seconds] [-c \"kernel arguments\"] [-d disk|volume|image]... \
+const USAGE: &str = "usage: guest [-m MiB] [-p 1-8] [-t seconds] [-c \"kernel arguments\"] [-d disk|volume|image]... \
                      [-g | -G WxH] [-n] [-o system | <bzImage> [initrd] | -f <firmware>]";
 /// Typed bytes that wait for the guest.
 const TYPED_ROOM: usize = 4096;
@@ -129,11 +130,6 @@ impl Console for Terminal {
         self.stopped || script::interrupted() || self.deadline.as_ref().is_some_and(|d| d.expired())
     }
 
-    fn idle(&mut self, microseconds: u64) {
-        // short enough that a key is seen soon
-        task::sleep_us(microseconds.clamp(50, 10_000));
-    }
-
     fn report(&mut self) -> Option<Report> {
         self.window.as_mut()?.report()
     }
@@ -164,6 +160,7 @@ pub fn guest(args: &str, files: &mut Files) {
 #[derive(Default)]
 struct Options {
     mib: Option<usize>,
+    processors: Option<usize>,
     seconds: Option<u64>,
     extra: String,
     /// Disks besides those of the installed system.
@@ -182,6 +179,10 @@ fn parse(args: &str) -> Option<Options> {
     while let Some(word) = words.next() {
         match word.as_str() {
             "-m" => o.mib = Some(words.next().and_then(|n| n.parse().ok()).filter(|&n| n <= 3072)?),
+            "-p" => {
+                o.processors =
+                    Some(words.next().and_then(|n| n.parse().ok()).filter(|n| (1..=PROCESSORS_MAX).contains(n))?)
+            }
             "-t" => o.seconds = Some(words.next().and_then(|n| n.parse().ok()).filter(|&n| n <= 1 << 20)?),
             "-c" => o.extra = words.next()?,
             "-d" => o.disks.push(words.next()?),
@@ -283,10 +284,12 @@ fn run(args: &str, files: &mut Files) -> bool {
         o.extra
     );
     let sizes: Vec<u64> = boot.disks.iter().map(Source::sectors).collect();
+    let cpus = o.processors.unwrap_or(1);
     let started = if o.firmware.is_some() {
-        Guest::firmware(bytes, &boot.kernel, &sizes, overlay, o.network, o.screen.is_some())
+        Guest::firmware(bytes, &boot.kernel, &sizes, overlay, o.network, o.screen.is_some(), cpus)
     } else {
-        Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline.trim_end(), &sizes, overlay, o.screen, o.network)
+        let cmdline = cmdline.trim_end();
+        Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline, &sizes, overlay, o.screen, o.network, cpus)
     };
     let mut machine = match started {
         Ok(machine) => machine,
@@ -315,7 +318,7 @@ fn run(args: &str, files: &mut Files) -> bool {
         let n = sizes.len();
         println!("guest: {n} disk(s), never written: changes stay in memory (at most {} MiB)", overlay >> 20);
     }
-    println!("guest: starting with {} MiB; Ctrl+] stops it", machine.memory() >> 20);
+    println!("guest: starting with {} MiB and {cpus} processor(s); Ctrl+] stops it", machine.memory() >> 20);
     let mut terminal = Terminal {
         filter: Filter::default(),
         typed: VecDeque::new(),

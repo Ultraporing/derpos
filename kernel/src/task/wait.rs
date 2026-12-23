@@ -38,6 +38,11 @@ pub fn wait_us(key: usize, microseconds: u64) {
     }
 }
 
+/// Like `prepare_wait` with a limit in microseconds: a `wake` from now on counts. False before the scheduler runs.
+pub fn prepare_wait_us(key: usize, microseconds: u64) -> bool {
+    park(State::Sleeping(u64::MAX), key, cpu::tsc_after_us(microseconds).max(1))
+}
+
 /// Marks the calling thread as waiting for `key` without giving up the CPU yet: a `wake` from now on counts.
 pub fn prepare_wait(key: usize, ticks: u64) {
     park(State::Sleeping(cpu::ticks() + ticks), key, 0);

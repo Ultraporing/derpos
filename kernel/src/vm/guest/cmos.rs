@@ -1,6 +1,6 @@
 //! The CMOS clock of a PC (ports 0x70/0x71): the host's time in UTC, BCD, 24 hours.
 
-use super::Guest;
+use super::Machine;
 
 fn bcd(n: i64) -> u8 {
     (n / 10 * 16 + n % 10) as u8
@@ -32,12 +32,13 @@ fn memory_register(index: u8, bytes: u64) -> u8 {
     (value >> if high { 8 } else { 0 }) as u8
 }
 
-impl Guest {
-    pub(super) fn cmos(&mut self) -> u8 {
+impl Machine {
+    /// The CMOS register `index` of a machine with `memory` bytes of RAM.
+    pub(super) fn cmos(index: u8, memory: usize) -> u8 {
         let time = crate::clock::unix_time() as i64;
         let (year, month, day) = date(time.div_euclid(86400));
         let second = time.rem_euclid(86400);
-        match self.cmos_index {
+        match index {
             0x00 => bcd(second % 60),
             0x02 => bcd(second / 60 % 60),
             0x04 => bcd(second / 3600),
@@ -48,7 +49,7 @@ impl Guest {
             0x0A => 0x26, // no update in progress
             0x0B => 0x02, // 24 hours, BCD
             0x0D => 0x80, // the battery is good
-            index => memory_register(index, self.memory() as u64),
+            index => memory_register(index, memory as u64),
         }
     }
 }

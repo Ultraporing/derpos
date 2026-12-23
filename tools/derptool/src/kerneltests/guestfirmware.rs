@@ -7,6 +7,9 @@ mod acpi;
 #[path = "../../../../kernel/src/vm/guest/fwcfg.rs"]
 mod fwcfg;
 #[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/guestmem.rs"]
+pub mod guestmem;
+#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/insn.rs"]
 mod insn;
 #[path = "../../../../kernel/src/vm/guest/piix.rs"]
@@ -14,9 +17,11 @@ mod piix;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/screen.rs"]
 mod screen;
+#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/space.rs"]
 mod space;
 
+use guestmem::Mem;
 use space::{Paging, Space};
 
 fn put(memory: &mut [u8], at: usize, value: u64) {
@@ -32,7 +37,7 @@ fn guest_addresses_are_walked_with_their_rights() {
     put(&mut ram, 0x3000, 0x4007);
     put(&mut ram, 0x4000, 0x5001);
     put(&mut ram, 0x4008, 0x6007);
-    let mut space = Space { ram: &mut ram, rom: &mut rom };
+    let mut space = Space { ram: Mem::new(&mut ram), rom: Mem::new(&mut rom) };
     let long = Paging { cr0: 1 << 31, cr3: 0x1000, cr4: 1 << 5, efer: 1 << 10 };
     assert_eq!(long.translate(&mut space, 0x123, false, false), Ok(0x5123));
     assert_eq!(long.translate(&mut space, 0x123, true, false), Ok(0x5123), "CR0.WP is clear");
@@ -47,8 +52,9 @@ fn guest_addresses_are_walked_with_their_rights() {
     let off = Paging { cr0: 0, ..long };
     assert_eq!(off.translate(&mut space, 0x1_2345_6789, false, false), Ok(0x2345_6789));
     // the firmware ends at 4 GiB; nothing reaches across its ends
-    assert!(space.at(0xFFFF_F000, 0x1000).is_some());
-    assert!(space.at(0xFFFF_FFFF, 2).is_none() && space.at(0x7FFF, 2).is_none() && space.at(u64::MAX, 1).is_none());
+    assert!(space.read(0xFFFF_F000, &mut [0; 0x1000]));
+    let lost = |at, length: usize| !space.read(at, &mut vec![0; length]);
+    assert!(lost(0xFFFF_FFFF, 2) && lost(0x7FFF, 2) && lost(u64::MAX, 1));
 }
 
 #[test]
@@ -68,10 +74,17 @@ fn string_port_instructions_are_decoded() {
 fn the_south_bridge_moves_the_power_ports() {
     let mut south = piix::Piix::default();
     assert_eq!((south.read(0, 0), south.read(3, 0), south.read(1, 0)), (0x7000_8086, 0x7113_8086, u32::MAX));
-    assert_eq!(south.power_port(0xB008), 0xB008);
+    assert_eq!(piix::power_port(south.power_base(), 0xB008), 0xB008);
     south.write(3, 0x40, 0xB000);
     south.write(3, 0x80, 1);
-    assert_eq!((south.power_port(0xB008), south.power_port(0xB010), south.power_port(0x3F8)), (0x608, 0xB010, 0x3F8));
+    assert_eq!(
+        (
+            piix::power_port(south.power_base(), 0xB008),
+            piix::power_port(south.power_base(), 0xB010),
+            piix::power_port(south.power_base(), 0x3F8)
+        ),
+        (0x608, 0xB010, 0x3F8)
+    );
 }
 
 fn item(device: &mut fwcfg::FwCfg, key: u16, length: usize) -> Vec<u8> {
@@ -85,7 +98,7 @@ fn word(data: &[u8], at: usize) -> usize {
 
 #[test]
 fn the_firmware_reads_memory_and_tables_and_the_loader_links_them() {
-    let mut device = fwcfg::FwCfg::new(256 << 20, &[(2, 5)], false);
+    let mut device = fwcfg::FwCfg::new(256 << 20, &[(2, 5)], false, 4);
     assert_eq!(item(&mut device, 0, 5), b"QEMU\0");
     let directory = item(&mut device, 0x19, 4 + 64 * 4);
     assert_eq!(directory[..4], [0, 0, 0, 4]);
@@ -175,8 +188,8 @@ fn the_firmware_sets_up_a_picture_only_inside_the_memory() {
 
 #[test]
 fn only_the_picture_can_be_written() {
-    let mut without = fwcfg::FwCfg::new(256 << 20, &[], false);
-    let mut with = fwcfg::FwCfg::new(256 << 20, &[], true);
+    let mut without = fwcfg::FwCfg::new(256 << 20, &[], false, 1);
+    let mut with = fwcfg::FwCfg::new(256 << 20, &[], true, 1);
     let directory = item(&mut with, 0x19, 4 + 64 * 5);
     assert_eq!(directory[..4], [0, 0, 0, 5]);
     let key = u16::from_be_bytes([directory[4 + 64 * 4 + 4], directory[4 + 64 * 4 + 5]]);
@@ -196,7 +209,7 @@ fn only_the_picture_can_be_written() {
 
 #[test]
 fn the_tables_name_the_keyboard_and_the_mouse() {
-    let tables = acpi::linked(&[(2, 5)]).tables;
+    let tables = acpi::linked(&[(2, 5)], 0x8000_0000, 1).tables;
     for id in [0x0303_D041u32, 0x130F_D041] {
         assert!(tables.windows(4).any(|w| w == id.to_le_bytes()), "{id:#x}");
     }
