@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows programs (#77, part): more of what common programs import: condition variables with critical sections, `InitializeSRWLock`, `GetFinalPathNameByHandle`, `GetLongPathName`, `SearchPath`, `GetVolumeInformation`, `GetVolumePathName`, `OpenEvent`/`OpenSemaphore`/`OpenMutex`, `GetLocaleInfoEx`, timer queue timers and `RegisterWaitForSingleObject`. Links, `DeviceIoControl`, folder notifications and process snapshots now fail with an error instead of ending the program.
 - Fixed (#14, #33, #65, #95): a 16-bit program's own `int 80h` ends it instead of panicking the kernel; an
   interrupted pipe write returns what it wrote; closed descriptors leave no epoll entries behind; Sound Blaster DSP
   91h/99h use the block size; a 16-bit program's DOS write of 0 bytes sets the file length.

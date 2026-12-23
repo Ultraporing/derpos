@@ -97,7 +97,12 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Events, semaphores, mutexes, waitable timers, `WaitForSingleObject`/`WaitForMultipleObjects`
 - One-time initialization (`InitOnce...`)
 - The thread pool (work, timer and wait objects, cleanup groups, `QueueUserWorkItem`) and `SignalObjectAndWait`: all pools
-  share up to 16 worker threads; `RegisterWaitForSingleObject` is missing
+  share up to 16 worker threads. Timer queue timers and `RegisterWaitForSingleObject` run on the same workers (a wait
+  that repeats is armed again when its callback has ended, not at once as on Windows)
+- Names and volumes: `GetFinalPathNameByHandle`, `GetLongPathName`/`GetShortPathName` (there are no short names),
+  `SearchPath`, `GetVolumeInformation` (every drive says NTFS without a label), `GetVolumePathName`, `OpenEvent`,
+  `OpenSemaphore`, `OpenMutex`, `GetLocaleInfoEx`, condition variables with critical sections. Links, `DeviceIoControl`,
+  `ReadDirectoryChangesW` and process snapshots are refused with an error
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded

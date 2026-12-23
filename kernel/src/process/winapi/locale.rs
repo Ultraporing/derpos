@@ -277,6 +277,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let (to, capacity) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1));
             p.map_string(a[1], (a[2], a[3]), to, capacity)
         }
+        // GetLocaleInfoEx(locale name, type, data, size): every name is the one language there is
+        "GetLocaleInfoEx" => p.locale_info(0x409, a[1] as u32, a[2], a[3], true),
         "GetLocaleInfoW" | "GetLocaleInfoA" => p.locale_info(a[0], a[1] as u32, a[2], a[3], name.ends_with('W')),
         // GetStringTypeW(type, text, count, types): only the first type says something here
         "GetStringTypeW" => match p.units(a[1], a[2]) {

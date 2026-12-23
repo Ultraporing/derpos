@@ -108,6 +108,7 @@ pub(super) fn win_steps() -> Vec<Step> {
         "run winstd.exe chainforged 0",
         "run winstd.exe chainforged 1",
         "echo alive",
+        "run winstd.exe names",
     ]
 }
 
@@ -273,6 +274,11 @@ pub(super) fn win_checks(r: &mut R, owin: &Outs) {
             95,
             include_str!("../windows/sehepilog.txt"),
             "Windows program: unwinding from every instruction of an epilog gives what Windows gives",
+        ),
+        (
+            102,
+            include_str!("../windows/names.txt"),
+            "Windows program: names of handles, SearchPath, volumes, opened objects and the older thread pool",
         ),
     ];
     for (step, expected, check) in as_on_windows {

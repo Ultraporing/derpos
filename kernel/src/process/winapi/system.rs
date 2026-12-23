@@ -44,6 +44,25 @@ const MAJOR: u32 = 10;
 const BUILD: u32 = 19045;
 
 impl Process {
+    /// `SleepConditionVariableCS`: the section is left while the thread sleeps and entered again after.
+    pub(super) fn sleep_on_section(&mut self, condition: u64, section: u64, milliseconds: u64) -> bool {
+        if !self.accessible(condition, 4, true) || !self.accessible(section, SECTION, true) {
+            self.set_error(87);
+            return false;
+        }
+        let seen = self.peek32(condition) as u64;
+        leave(self, section);
+        let result = self.futex_wait_until(condition, seen, deadline_in(milliseconds));
+        while !try_enter(self, section) && !self.interrupted() {
+            task::yield_now();
+        }
+        if result == ETIMEDOUT {
+            self.set_error(1460);
+            return false;
+        }
+        true
+    }
+
     /// `GetVersionEx`: an OSVERSIONINFO (without its service pack text, or the EX form behind it).
     pub(super) fn windows_version(&mut self, info: u64, wide: bool) -> bool {
         let size = self.peek32(info) as u64;
