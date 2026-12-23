@@ -141,7 +141,7 @@ global_asm!(
     "mov rsp, rax",
     "movabs rax, offset isr_compat_leave",
     "push rbx",
-    "movabs rbx, 0xFFFFFF8000000000",
+    "movabs rbx, 0x8000000000", // from the image window to the alias (paging::alias - higher::WINDOW)
     "add rax, rbx",
     "pop rbx",
     "jmp rax",

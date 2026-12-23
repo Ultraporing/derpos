@@ -41,12 +41,16 @@ lines, `frame select N` shows the source of a frame, `thread list` shows the CPU
 ## Debugging the boot
 
 UEFI picks the base address, which is usually the same for the same QEMU setup. Take it from a run of the tool
-and start paused (`-S`):
+and start paused (`-S`). The kernel is entered at its load address and then moves itself into the upper half
+(`higher.rs`): the `Image base:` line shows `0xffffff0000000000` plus the load address, and `--base` takes the load
+address alone:
 
     derptool debug --base 0x1d1ab000
 
 Then `breakpoint set --name efi_main` and `continue` stop at the kernel's entry. The address changes when the size of
-the kernel does; if the breakpoints are never reached, look at the `Image base:` line in the output again.
+the kernel does; if the breakpoints are never reached, look at the `Image base:` line in the output again. For
+breakpoints behind the move, load the slide anew once the line is out: `target modules load --file derpos.efi --slide
+<Image base minus 0x140000000>`.
 
 Options: `--work`, `--gdb`, `--efi`, `--disk`, `--smp`, `--minutes`.
 

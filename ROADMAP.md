@@ -38,8 +38,8 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | DerpScript | done: `.ds` files, variables, arrays, functions, conditions, loops, traps, here-documents, background programs, exit codes, step limit (`docs/derpscript.md`); open: structured (object) pipeline |
 
 ## Next
-1. More system calls (files, memory), kernel moved to the high half (#15; the upper physical map and the
-   physical address boundary are in; image, heap and stacks still run in the identity map) so that ordinary
+1. More system calls (files, memory), kernel moved to the high half (#15; image, heap and stacks are there; open:
+   drop the identity map, which firmware calls and Linux driver modules still use) so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser with places sidebar and mounting, text editor, start menu, power menu, clock);
    open: .ds scripts in the explorer, built-in commands still one at a time for all terminals (programs run per terminal, side by side)

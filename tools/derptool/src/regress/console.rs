@@ -55,6 +55,10 @@ pub fn g_shell(r: &mut R) {
         "the physical memory map is there and supervisor only",
         o[0].contains("physical memory map: at 0xffff800000000000"),
     );
+    r.check(
+        "the kernel image, heap and stacks are in the upper half",
+        o[0].contains("kernel image, heap and stacks: in the upper half"),
+    );
 
     let o = all.seg(hist);
     r.check("Up recalls the last command", o[2].matches("second").count() == 2);

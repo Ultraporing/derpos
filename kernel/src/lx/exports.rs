@@ -7,6 +7,9 @@ use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+// The drivers take a pointer for the physical address (lx/derp.h), and their code runs in the identity map: what they
+// are given is the identity pointer of the heap memory, not the one in the physical map.
+
 /// In front of each allocation: its size and alignment, so that `dk_free` needs only the pointer.
 const HEADER: usize = 16;
 
@@ -30,7 +33,7 @@ extern "sysv64" fn dk_alloc(size: usize, align: usize) -> *mut u8 {
     unsafe {
         let memory = start.add(align);
         memory.sub(HEADER).cast::<[usize; 2]>().write([size, align]);
-        memory
+        crate::phys::of(memory) as *mut u8
     }
 }
 
@@ -38,6 +41,7 @@ extern "sysv64" fn dk_free(memory: *mut u8) {
     if memory.is_null() {
         return;
     }
+    let memory = crate::phys::ptr::<u8>(memory as u64);
     // SAFETY: `memory` came from `dk_alloc`, so the header is in front of it
     unsafe {
         let [size, align] = memory.sub(HEADER).cast::<[usize; 2]>().read();

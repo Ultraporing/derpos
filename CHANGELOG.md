@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed (#15): the kernel image, heap and stacks run in the upper half of the address space; `security` says so.
 - Fixed (#14, #33, #65, #95): a 16-bit program's own `int 80h` ends it instead of panicking the kernel; an
   interrupted pipe write returns what it wrote; closed descriptors leave no epoll entries behind; Sound Blaster DSP
   91h/99h use the block size; a 16-bit program's DOS write of 0 bytes sets the file length.

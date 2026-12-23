@@ -108,8 +108,12 @@ Out of scope for now: physical attacks, side channels between processes on one C
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
 - **Physical memory map**: all RAM and device memory is also mapped from `0xffff800000000000` on, for supervisor mode
   only and without execution. Page tables, device registers, DMA addresses and program frames go through one boundary
-  (`phys.rs`). The kernel image, heap and stacks still run in the identity map (writable and executable), and programs
-  share it without the user bit.
+  (`phys.rs`).
+- **Higher half**: the kernel image runs at `0xffffff0000000000` plus its physical address (relocated at boot,
+  `higher.rs`), heap and stacks are in the physical memory map (not executable). The identity map is still there,
+  writable and executable, for the firmware's runtime services and the Linux driver modules; programs share it without
+  the user bit. The image window is not yet split into read-only and writable sections, which would be of no use while
+  the identity map shows the same pages writable.
 - **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start
   (`rng.rs`). Seeds from timing jitter are flagged as not secure.
 - **DerpOS login (step 1, first slice)**: optional and off while no account exists, so tests and the first start
