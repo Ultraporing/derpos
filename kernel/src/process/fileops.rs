@@ -116,7 +116,7 @@ impl Process {
     }
 
     /// (mode, size) of the file at `path` as `statx` and `fstatat64` look it up (AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW).
-    pub(super) fn info_at(&mut self, dirfd: u64, path: u64, flags: u64) -> Result<(u32, u64), i64> {
+    pub(super) fn info_at(&mut self, dirfd: u64, path: u64, flags: u64) -> Result<(u32, u64, u64), i64> {
         let Some(text) = self.path_text(path) else { return Err(EFAULT) };
         if !text.is_empty() {
             let resolved = self.path_at(dirfd, path)?;
@@ -134,7 +134,7 @@ impl Process {
             return EINVAL;
         }
         let info = self.info_at(dirfd, path, flags);
-        let (mode, size) = match info {
+        let (mode, size, inode) = match info {
             Ok(v) => v,
             Err(e) => return e,
         };
@@ -143,8 +143,15 @@ impl Process {
         out[4..8].copy_from_slice(&4096u32.to_le_bytes());
         out[16..20].copy_from_slice(&1u32.to_le_bytes());
         out[28..30].copy_from_slice(&(mode as u16).to_le_bytes());
+        out[32..40].copy_from_slice(&inode.to_le_bytes());
         out[40..48].copy_from_slice(&size.to_le_bytes());
         out[48..56].copy_from_slice(&size.div_ceil(512).to_le_bytes());
         self.put(buffer, &out)
     }
+}
+
+/// The inode number of a file, made from its path (FNV-1a, never 0): a dynamic linker takes two files with the same
+/// number for the same library.
+pub(super) fn inode_of(path: &str) -> u64 {
+    path.bytes().fold(0xCBF2_9CE4_8422_2325, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01B3)) | 1
 }

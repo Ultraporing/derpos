@@ -92,6 +92,8 @@ pub const STICK: Group = Group {
         "16 bit program: a looping relocation chain and an unknown import are refused",
         "16 bit program: start-up code, command line, DOS files, global and local memory, imports by name",
         "16 bit program: a freed selector kept in ES faults the program, not the kernel",
+        "32 bit program with an interpreter: auxv, mmap2 of a file",
+        "32 bit program: epoll, eventfd, signalfd and timerfd",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

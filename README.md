@@ -101,9 +101,11 @@ temporary file (`snapshot=on`).
   nanosleep, getpid, sched_yield, arch_prctl, poll, select, epoll, eventfd, timerfd and signalfd (64-bit). A
   faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
-- 32-bit programs (Linux): static i386 ELF programs with a C library (musl) run in compatibility mode, on page tables
-  that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork, execve and signals (also for CPU faults). Not yet:
-  dynamically linked programs, 32-bit Windows programs (#33)
+- 32-bit programs (Linux): i386 ELF programs, static or dynamically linked (glibc and musl, with the libraries of an
+  installed Linux volume), run in compatibility mode, on page tables
+  that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork,
+  execve, signals (also for CPU faults), epoll, eventfd, signalfd and timerfd. Not yet:
+  32-bit Windows programs, sockets (#33)
 - 16-bit Windows programs (NE): small ones run, with windows; real Windows 3.x programs likely need more (#95, [docs](docs/windows-programs.md))
 - Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, the thread pool, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
