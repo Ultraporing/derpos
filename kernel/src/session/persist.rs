@@ -146,7 +146,7 @@ pub fn scrub_free_space() -> bool {
     false
 }
 
-fn scrub_in(fs: &mut dyn FileSystem, name: &str) -> bool {
+pub(crate) fn scrub_in(fs: &mut dyn FileSystem, name: &str) -> bool {
     let path = format!("/{name}");
     let Ok(entry) = fs.stat(&path) else { return true };
     if let Ok(size) = usize::try_from(entry.size) {

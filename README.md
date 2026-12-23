@@ -225,6 +225,7 @@ temporary file (`snapshot=on`).
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it; refused for the boot partition and DSystem) |
+| `install --migrate [<volume>] [--yes]` | move an install that is all on the boot partition to the system volume DSystem; without `--yes` only the plan ([docs/install.md](docs/install.md#moving-an-older-install)) |
 | `fsck <volume>` | check a whole DerpFS volume read-only (every tree node, key order, extents, bitmap); it must not be mounted |
 | `scrub <volume>` | erase the free space of a DerpFS volume with zeros: old copies of rewritten or removed files (copy-on-write) are gone, the files stay; it must not be mounted ([docs/derpfs.md](docs/derpfs.md#secure-delete)) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read; `ls`, `cat` and `grep` color their output on the screen (never in pipes or files), see [docs/highlight.md](docs/highlight.md) |

@@ -70,39 +70,45 @@ fn fit(s: &str, w: usize) -> String {
     format!("{t:<w$}")
 }
 
-pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
-    let mut img = vec![0u8; DISK_SECTORS * SECTOR];
-
-    let mut mbr = [0u8; SECTOR];
-    protective_mbr(&mut mbr, (DISK_SECTORS - 1) as u32);
-    put(&mut img, 0, &mbr);
-
+/// The protective MBR and both GPT copies of a disk of `total` sectors: what goes to sector 0 and what goes to the
+/// last 33 sectors. `parts`: (type, first sector, sectors, name).
+pub fn gpt(total: usize, parts: &[(Uuid, usize, usize, &str)]) -> (Vec<u8>, Vec<u8>) {
     let mut entries = vec![0u8; 128 * 128];
-    let kinds =
-        [(Uuid::parse(GPT_BASIC), FAT_START_LBA, FAT_SECTORS_TOTAL), (Uuid::parse(GPT_LINUX), LINUX_START, 16 * 2048)];
-    for (i, (kind, first, count)) in kinds.iter().enumerate() {
-        let e = &mut entries[i * 128..i * 128 + 56];
+    for (i, (kind, first, count, name)) in parts.iter().enumerate() {
+        let e = &mut entries[i * 128..(i + 1) * 128];
         e[..16].copy_from_slice(&kind.bytes_le());
         e[16..32].copy_from_slice(&uuid4().bytes_le());
         p64(e, 32, *first as u64);
         p64(e, 40, (*first + *count - 1) as u64);
+        for (n, unit) in name.encode_utf16().take(36).enumerate() {
+            p16(e, 56 + n * 2, unit);
+        }
     }
     let disk_id = uuid4().bytes_le();
-    let ecrc = crc32(&entries);
-    for (current, backup, table) in [(1usize, DISK_SECTORS - 1, 2usize), (DISK_SECTORS - 1, 1, DISK_SECTORS - 33)] {
-        let h = GptHeader {
+    let header = |current: usize, backup: usize, table: usize| {
+        GptHeader {
             current: current as u64,
             backup: backup as u64,
             first_usable: 34,
-            last_usable: (DISK_SECTORS - 34) as u64,
+            last_usable: (total - 34) as u64,
             disk_guid: disk_id,
             table_lba: table as u64,
-            entries_crc: ecrc,
-        };
-        put(&mut img, current * SECTOR, &h.bytes());
-        put(&mut img, table * SECTOR, &entries);
-    }
+            entries_crc: crc32(&entries),
+        }
+        .bytes()
+    };
+    let mut head = vec![0u8; 34 * SECTOR];
+    protective_mbr(&mut head[..SECTOR], (total - 1) as u32);
+    put(&mut head, SECTOR, &header(1, total - 1, 2));
+    put(&mut head, 2 * SECTOR, &entries);
+    let mut tail = vec![0u8; 33 * SECTOR];
+    put(&mut tail, 0, &entries);
+    put(&mut tail, 32 * SECTOR, &header(total - 1, 1, total - 33));
+    (head, tail)
+}
 
+/// The boot sector, its copy and the FS information sector of the FAT32 volume at `FAT_START_LBA`.
+pub fn fat32_boot_sectors(img: &mut [u8]) {
     let base = FAT_START_LBA;
     let mut boot = [0u8; SECTOR];
     boot[0..11].copy_from_slice(b"\xeb\x58\x90DERPOS  ");
@@ -132,8 +138,8 @@ pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
     boot[82..90].copy_from_slice(b"FAT32   ");
     boot[510] = 0x55;
     boot[511] = 0xAA;
-    put(&mut img, base * SECTOR, &boot);
-    put(&mut img, (base + 6) * SECTOR, &boot);
+    put(img, base * SECTOR, &boot);
+    put(img, (base + 6) * SECTOR, &boot);
     let mut info = [0u8; SECTOR];
     p32(&mut info, 0, 0x41615252);
     p32(&mut info, 484, 0x61417272);
@@ -141,7 +147,22 @@ pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
     p32(&mut info, 492, 0xFFFF_FFFF);
     info[510] = 0x55;
     info[511] = 0xAA;
-    put(&mut img, (base + 1) * SECTOR, &info);
+    put(img, (base + 1) * SECTOR, &info);
+}
+
+pub fn create(path: &str, extra: &[(String, Vec<u8>)]) -> R<()> {
+    let mut img = vec![0u8; DISK_SECTORS * SECTOR];
+    let (head, tail) = gpt(
+        DISK_SECTORS,
+        &[
+            (Uuid::parse(GPT_BASIC), FAT_START_LBA, FAT_SECTORS_TOTAL, ""),
+            (Uuid::parse(GPT_LINUX), LINUX_START, 16 * 2048, ""),
+        ],
+    );
+    put(&mut img, 0, &head);
+    put(&mut img, (DISK_SECTORS - 33) * SECTOR, &tail);
+    fat32_boot_sectors(&mut img);
+    let base = FAT_START_LBA;
 
     let big: Vec<u8> = (0..300).flat_map(|i| format!("line {i:04}\n").into_bytes()).collect();
     let mut files: Vec<&[u8]> = vec![b"Hello from FAT32!\n", &big];

@@ -16,6 +16,9 @@ pub fn claim(name: &str, writable: bool) -> Result<(), &'static str> {
     if writable && given_to_guest(&claims, name) {
         return Err("a guest reads this disk");
     }
+    if disk_held(&claims, name) {
+        return Err("the partition table of this disk is being changed");
+    }
     if claims.iter().any(|(n, owner, w)| n == name && *owner != vt && (writable || *w)) {
         return Err(if writable {
             "mounted on another console (tty shows them): unmount it there, or mount it here without -w"
@@ -57,11 +60,27 @@ const NOBODY: u8 = u8::MAX;
 /// Claims `name` for a raw operation, or says that it is mounted somewhere.
 pub fn exclusive(name: &str) -> Result<Exclusive, &'static str> {
     let mut claims = CLAIMS.lock();
-    if claims.iter().any(|(n, ..)| n == name) || given_to_guest(&claims, name) {
+    if claims.iter().any(|(n, ..)| n == name) || given_to_guest(&claims, name) || disk_held(&claims, name) {
         return Err("mounted or in use: unmount it first (on every console)");
     }
     claims.push((String::from(name), NOBODY, true));
     Ok(Exclusive(String::from(name)))
+}
+
+/// Claims every volume of disk `disk` at once, for a change of its partition table.
+pub fn exclusive_disk(disk: usize) -> Result<Exclusive, &'static str> {
+    let name = alloc::format!("d{disk}");
+    let mut claims = CLAIMS.lock();
+    if claims.iter().any(|(n, ..)| disk_of(n) == name) {
+        return Err("a volume of this disk is mounted or in use: unmount it first (on every console)");
+    }
+    claims.push((name.clone(), NOBODY, true));
+    Ok(Exclusive(name))
+}
+
+/// Whether the whole disk of `name` is held for a change of its partition table.
+fn disk_held(claims: &[(String, u8, bool)], name: &str) -> bool {
+    claims.iter().any(|(n, owner, writable)| *owner == NOBODY && *writable && n == disk_of(name))
 }
 
 /// Keeps `name` from being mounted read-write anywhere while this lives; read-only mounts may stay. For a guest

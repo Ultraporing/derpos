@@ -1,6 +1,7 @@
 @echo off
 rem Builds the Rust kernel and boots it in QEMU like an installed system: build-rs\system.img is an internal disk
-rem with a DerpOS system partition that keeps its files (derpos.conf) between runs; only the kernel is replaced.
+rem with a loader-only ESP and the system volume DSystem that keeps its files (derpos.conf) between runs; only the
+rem kernel is replaced. An image of the old layout stays: "install --migrate d0p2 --yes" in DerpOS moves it.
 rem "run.bat --live" boots like from an install stick instead: a fresh USB stick (build-rs\live.img), with the
 rem system disk attached beside it if there is one. Delete system.img to start over. Other options go to QEMU.
 rem The standard configuration is below; change it there, or set a variable of the same name before the call.
@@ -32,7 +33,7 @@ if defined LIVE (
   "%TOOL%" bootstick build-rs\live.img "%KERNEL%" || exit /b 1
   set DISKS=-drive format=raw,file=build-rs\live.img,if=none,id=live -device usb-storage,bus=usb.0,drive=live,bootindex=0
 ) else (
-  "%TOOL%" bootstick build-rs\system.img "%KERNEL%" || exit /b 1
+  "%TOOL%" bootstick build-rs\system.img "%KERNEL%" size=446 || exit /b 1
   set DISKS=-drive format=raw,file=build-rs\system.img,if=none,id=system -device ide-hd,drive=system,bus=ide.0,bootindex=0
 )
 if defined LIVE if exist build-rs\system.img set DISKS=%DISKS% -drive format=raw,file=build-rs\system.img,if=none,id=system -device ide-hd,drive=system,bus=ide.0
