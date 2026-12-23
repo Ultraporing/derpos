@@ -71,4 +71,33 @@ pub fn g_automount(r: &mut R) {
         "automount: a list of up to 8 is accepted, another separator is not",
         o[9].contains("a, b -w, d0p2") && o[11].contains("a, b -w, d0p2"),
     );
+
+    // mount points (#16) are set up at the start too; the volume without a path is the current one
+    r.boot_stick("auto.img", "[Storage]\\nMount = d1p1 /mnt/boot, d0p1 -w\\n");
+    let mut disks = r.u();
+    disks.extend(r.ide_n("auto.img", "d1", 2, false));
+    if let Some(device) = disks.last_mut() {
+        *device += ",bootindex=0";
+    }
+    let o = r.boot(
+        disks,
+        steps![
+            "mount",
+            "ls /mnt/boot",
+            "ls",
+            "settings set Storage.Mount \"d0p1, d1p1 /mnt/../\"",
+            "settings get Storage.Mount",
+            "settings set Storage.Mount \"d0p1, d1p1 /mnt/b -w\"",
+            "settings get Storage.Mount"
+        ],
+    );
+    r.check(
+        "automount: an entry with a path becomes a mount point at the start, a bad path is refused",
+        o[0].contains("d1p1 at /mnt/boot")
+            && o[0].lines().any(|l| l.contains("d0p1") && l.contains("[current]"))
+            && o[1].contains("derpos.conf")
+            && hello(&o[2])
+            && o[4].contains("d1p1 /mnt/boot")
+            && o[6].contains("d0p1, d1p1 /mnt/b -w"),
+    );
 }

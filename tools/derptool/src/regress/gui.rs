@@ -1,6 +1,7 @@
 //! gui
 
 mod files;
+mod menus;
 
 use super::*;
 
@@ -134,6 +135,82 @@ pub fn g_gui_launch(r: &mut R) {
 
 pub fn g_gui_win(r: &mut R) {
     let udisk = r.udisk.clone();
+    // off-screen GDI first: what the same program printed on Windows
+    let gdi: Vec<String> = include_str!("windows/gdi.txt").lines().map(|l| format!("expect:{l}")).collect();
+    let mut steps = vec!["cmd:mount d0p1", "type:gui", "wait:2", "type:run winstd.exe gdi", "wait:3"];
+    steps.extend(gdi.iter().map(String::as_str));
+    // positions, messages, DIB sections and bitmaps: also as on Windows
+    let winpos: Vec<String> = include_str!("windows/winpos.txt").lines().map(|l| format!("expect:{l}")).collect();
+    steps.extend(["type:run winstd.exe winpos", "wait:3"]);
+    steps.extend(winpos.iter().map(String::as_str));
+    // a window the user maximises, restores, resizes by its corner, drags and turns the wheel over
+    steps.extend([
+        "type:run winstd.exe sizes",
+        "expect:sizes: size 400x200 kind 0",
+        "expect:sizes: move 108,131",
+        "wait:1",
+        "move:477,120",
+        "click",
+        "expect:sizes: size 1276x744 kind 2",
+        "expect:sizes: move 2,24",
+        "wait:1",
+        "move:1247,13",
+        "click",
+        "expect:sizes: move 108,131",
+        "wait:1",
+        "move:501,326",
+        "down",
+        "move:601,376",
+        "up",
+        "expect:sizes: size 499x251 kind 0",
+        "wait:1",
+        "move:200,118",
+        "down",
+        "move:250,148",
+        "up",
+        "expect:sizes: move 158,161",
+        "wait:1",
+        "move:300,300",
+        "wheel:1",
+        "expect:sizes: wheel 120 at 300,300",
+        "type:q",
+        "expect:sizes: end [150, 130, 665, 420] erased true",
+    ]);
+    steps.extend([
+        "type:run winstd.exe gui",
+        "wait:3",
+        "expect:foreign window refused",
+        "move:186,241",
+        "click",
+        "wait:1",
+        "move:136,293",
+        "click",
+        "wait:1",
+        "type:hi",
+        "wait:1",
+        "move:146,317",
+        "click",
+        "wait:1",
+        "move:386,177",
+        "click",
+        "wait:1",
+        "button:2",
+        "button:0",
+        "button:2",
+        "button:0",
+        "button:4",
+        "button:0",
+        "move:1200,600",
+        "wait:1",
+        "key:shift",
+        "wait:1",
+        "type:q",
+        "expect:buttons 1 edit \"hi\" checked 1 blit 2 keyup 16 right 2 middle 1 raw true",
+        "expect:huge windows survived, some made true, refused some true",
+    ]);
+    let (ok, _) = r.gui("gui", Some(&udisk), &steps);
+    r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);
+    // message boxes: Enter takes the default button, Escape cancels, a click chooses
     let (ok, _) = r.gui(
         "gui",
         Some(&udisk),
@@ -141,39 +218,48 @@ pub fn g_gui_win(r: &mut R) {
             "cmd:mount d0p1",
             "type:gui",
             "wait:2",
-            "type:run winstd.exe gui",
+            "type:run winstd.exe msgbox",
             "wait:3",
-            "expect:foreign window refused",
-            "move:200,194",
+            "shot:win-messagebox",
+            "key:ret",
+            "expect:msgbox: 1 answered 7",
+            "wait:2",
+            "key:esc",
+            "expect:msgbox: 2 answered 2",
+            "wait:2",
+            "key:esc",
+            "wait:1",
+            "move:193,147",
             "click",
-            "wait:1",
-            "move:150,246",
-            "click",
-            "wait:1",
-            "type:hi",
-            "wait:1",
-            "move:160,270",
-            "click",
-            "wait:1",
-            "move:400,130",
-            "click",
-            "wait:1",
-            "button:2",
-            "button:0",
-            "button:2",
-            "button:0",
-            "button:4",
-            "button:0",
-            "move:1200,600",
-            "wait:1",
-            "key:shift",
-            "wait:1",
-            "type:q",
-            "expect:buttons 1 edit \"hi\" checked 1 blit 2 keyup 16 right 2 middle 1 raw true",
-            "expect:huge windows survived, some made true, refused some true",
+            "expect:msgbox: 3 answered 6",
         ],
     );
-    r.check("desktop: a Windows program opens a window, gets clicks and keys", ok);
+    r.check("desktop: MessageBox of a Windows program waits for a button", ok);
+    // a 16 bit program: its message loop, painting, a click and keys, and the end through WM_DESTROY
+    let (ok, _) = r.gui(
+        "gui",
+        Some(&udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "type:run znewin.exe",
+            "expect:win16: created",
+            "expect:win16: painted",
+            "wait:1",
+            "shot:win16-window",
+            "move:250,200",
+            "click",
+            "expect:win16: click",
+            "type:x",
+            "expect:win16: key",
+            "type:q",
+            "expect:win16: destroyed",
+            "expect:exit code 7",
+        ],
+    );
+    r.check("desktop: a 16 bit Windows program opens a window and runs its message loop", ok);
+    menus::check(r, &udisk);
 }
 
 pub fn g_gui_bgout(r: &mut R) {

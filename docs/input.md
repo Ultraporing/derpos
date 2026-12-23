@@ -99,7 +99,9 @@ the keys of another program, the shell or a login; every queue is bounded (512 r
   serial terminal's character by the US layout, with a press and a release), and from that the Linux code and the
   Windows virtual key.
 - The pointer: while a program reads it (an open `event1`, `ENABLE_MOUSE_INPUT`) and has the focus, pointer reports
-  go to its target (`input::want_pointer`) instead of being thrown away; the desktop keeps them while it runs.
+  go to its target (`input::want_pointer`) instead of being thrown away; the desktop keeps them while it runs. It
+  is the only reader of its queue: a DOS program in text mode in the terminal window on top gets a copy of each report
+  in its own queue (`input::send_mouse`) once it has used INT 33h.
 
 ## Ctrl+C, Esc, Ctrl+D
 

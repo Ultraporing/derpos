@@ -3,6 +3,10 @@
 //! The desktop opens a window for every entry and sends it mouse and key events; the program's thread
 //! (see `winapi.rs`) reads the events and draws.
 
+pub use super::native_children::*;
+use super::native_place::Place;
+/// Slots of extra bytes of a window: DWLP_MSGRESULT, DWLP_DLGPROC, DWLP_USER, then derpbase.dll's end flag and result.
+pub const DIALOG_SLOTS: usize = 5;
 use crate::sync::Lock;
 use crate::text;
 use alloc::collections::VecDeque;
@@ -22,16 +26,6 @@ pub const WM_TIMER: u32 = 0x0113;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
-
-/// A control inside a window (class BUTTON or STATIC): the desktop draws it, a click on a button sends WM_COMMAND.
-pub struct Child {
-    pub handle: u64,
-    pub control: u64, // the id the program gave it (the menu argument of CreateWindowEx)
-    pub kind: u8,     // 0 static text, 1 button, 2 edit, 3 check box
-    pub checked: bool,
-    pub rect: (i32, i32, i32, i32), // x, y, width, height
-    pub text: String,
-}
 
 pub const WM_COMMAND: u32 = 0x0111;
 
@@ -60,9 +54,10 @@ pub struct Native {
     pub height: i32,
     pub pixels: Vec<u32>,
     pub events: VecDeque<Event>,
-    pub paint: bool,     // needs a WM_PAINT
-    pub raw_mouse: bool, // asked for WM_INPUT (RegisterRawInputDevices)
-    pub clip: bool,      // holds the pointer inside while it is the top window (ClipCursor)
+    pub paint: bool,        // needs a WM_PAINT
+    pub raw_mouse: bool,    // asked for WM_INPUT (RegisterRawInputDevices)
+    pub cursor: (i32, i32), // where the pointer was last seen in the window (GetCursorPos)
+    pub clip: bool,         // holds the pointer inside while it is the top window (ClipCursor)
     pub closed: bool,
     pub wndproc: u64,
     pub userdata: u64,
@@ -70,13 +65,25 @@ pub struct Native {
     pub context: Context,
     pub timers: Vec<(u64, u64, u64, u64)>, // id, interval in ticks, next tick, timer function
     pub children: Vec<Child>,
-    pub pressed: Option<usize>, // the button held down by the mouse
-    pub focus: Option<usize>,   // the edit that gets the keys
+    pub pressed: Option<usize>,   // the button held down by the mouse
+    pub focus: Option<usize>,     // the edit that gets the keys
+    pub hidden: bool,             // a memory device context (CreateCompatibleDC): never shown, no messages
+    pub bitmap: u64,              // the bitmap selected into a memory device context
+    pub dib: Option<(u64, bool)>, // a DIB section is selected: its memory and whether the first row is the top one
+    pub erase: bool,              // the next paint sends WM_ERASEBKGND
+    pub shown: bool,              // shown once: the first showing sends WM_SIZE and WM_MOVE
+    pub system: bool,             // a box of the kernel's for the program: its events are not the program's messages
+    pub place: Place,             // style and position (native_place.rs)
+    pub menu: u64,                // the menu of the bar (native_menu.rs), 0 for none
+    pub thread: u32,              // the thread that made the window: only it gets the messages
+    pub dialog: [u64; DIALOG_SLOTS],
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
 /// What one program may have open at once.
 const WINDOWS_PER_PROGRAM: usize = 64;
+/// Memory device contexts one program may have at once.
+const MEMORY_PER_PROGRAM: usize = 256;
 const PIXELS_PER_PROGRAM: usize = 24 * 1024 * 1024;
 /// Counts every change of a window, so that the desktop redraws.
 static VERSION: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -87,14 +94,36 @@ pub fn near(v: i32) -> i32 {
     v.clamp(-32768, 32767)
 }
 
+/// Is this a memory device context (never a window)?
+pub fn is_hidden(id: u32) -> bool {
+    TABLE.lock().iter().any(|w| w.id == id && !w.closed && w.hidden)
+}
+
 /// The program that made the window.
 pub fn owner(id: u32) -> Option<u32> {
     TABLE.lock().iter().find(|w| w.id == id && !w.closed).map(|w| w.owner)
 }
 
 pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, background: Option<u32>) -> u32 {
-    let (width, height) = (width.clamp(16, 4096), height.clamp(16, 4096));
-    let Some(pixels) = surface(owner, (width * height) as usize, background.unwrap_or(0xFFFFFF)) else { return 0 };
+    make(owner, title, (width.clamp(16, 4096), height.clamp(16, 4096)), wndproc, background, false)
+}
+
+/// A memory device context of a program: a surface like a window's that the desktop never shows.
+pub fn create_memory(owner: u32, width: i32, height: i32) -> u32 {
+    make(owner, String::new(), (width.clamp(1, 4096), height.clamp(1, 4096)), 0, None, true)
+}
+
+fn make(
+    owner: u32,
+    title: String,
+    (width, height): (i32, i32),
+    wndproc: u64,
+    background: Option<u32>,
+    hidden: bool,
+) -> u32 {
+    let Some(pixels) = surface(owner, (width * height) as usize, background.unwrap_or(0xFFFFFF), hidden) else {
+        return 0;
+    };
     let id = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let context =
         Context { text: 0, background: 0xFFFFFF, transparent: false, brush: Some(0xFFFFFF), pen: Some(0), at: (0, 0) };
@@ -106,7 +135,7 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         height,
         pixels,
         events: VecDeque::new(),
-        paint: true,
+        paint: !hidden,
         closed: false,
         wndproc,
         userdata: 0,
@@ -116,11 +145,32 @@ pub fn create(owner: u32, title: String, width: i32, height: i32, wndproc: u64, 
         children: Vec::new(),
         pressed: None,
         focus: None,
+        hidden,
+        bitmap: 0,
+        dib: None,
+        erase: !hidden,
+        shown: false,
+        system: false,
+        place: Place::default(),
         raw_mouse: false,
         clip: false,
+        cursor: (0, 0),
+        menu: 0,
+        dialog: [0; DIALOG_SLOTS],
+        thread: crate::task::current_tid(),
     };
-    TABLE.lock().push(window);
+    let mut table = TABLE.lock();
+    // until the program says otherwise, windows are placed in a cascade
+    let n = table.iter().filter(|w| !w.hidden && !w.closed).count() as i32;
+    let mut window = window;
+    (window.place.x, window.place.y) = (122 + 30 * n, 84 + 30 * n);
+    table.push(window);
     id
+}
+
+/// Something of a window changed that lies outside its entry here (a menu): the desktop draws again.
+pub fn touch() {
+    VERSION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn version() -> u64 {
@@ -128,13 +178,16 @@ pub fn version() -> u64 {
 }
 
 /// Room for the pixels of a new window of the program; `None` if it has had its share or memory is short.
-fn surface(owner: u32, size: usize, color: u32) -> Option<Vec<u32>> {
-    let (count, used) = TABLE
-        .lock()
-        .iter()
-        .filter(|w| w.owner == owner && !w.closed)
-        .fold((0, 0), |(count, used), w| (count + 1, used + w.pixels.len()));
-    if count >= WINDOWS_PER_PROGRAM || used + size > PIXELS_PER_PROGRAM || crate::mem::spare() / 4 < size {
+fn surface(owner: u32, size: usize, color: u32, hidden: bool) -> Option<Vec<u32>> {
+    let (count, memory, used) =
+        TABLE.lock().iter().filter(|w| w.owner == owner && !w.closed).fold((0, 0, 0), |(count, memory, used), w| {
+            (count + !w.hidden as usize, memory + w.hidden as usize, used + w.pixels.len())
+        });
+    if (!hidden && count >= WINDOWS_PER_PROGRAM)
+        || (hidden && memory >= MEMORY_PER_PROGRAM)
+        || used + size > PIXELS_PER_PROGRAM
+        || crate::mem::spare() / 4 < size
+    {
         return None;
     }
     let mut pixels = Vec::new();
@@ -143,11 +196,42 @@ fn surface(owner: u32, size: usize, color: u32) -> Option<Vec<u32>> {
     Some(pixels)
 }
 
+/// A new surface of `size` pixels in place of one of `old` pixels, if the program's share allows it.
+pub fn replacement(owner: u32, old: usize, size: usize, color: u32) -> Option<Vec<u32>> {
+    let used: usize = TABLE.lock().iter().filter(|w| w.owner == owner && !w.closed).map(|w| w.pixels.len()).sum();
+    if used.saturating_sub(old) + size > PIXELS_PER_PROGRAM || crate::mem::spare() / 4 < size {
+        return None;
+    }
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(size).ok()?;
+    pixels.resize(size, color);
+    Some(pixels)
+}
+
+/// Looks at the window without counting it as a change (nothing to redraw).
+pub fn peek<R>(id: u32, act: impl FnOnce(&Native) -> R) -> Option<R> {
+    TABLE.lock().iter().find(|w| w.id == id && !w.closed).map(act)
+}
+
+/// Posts a message of which only the newest one matters (position and size).
+pub fn post_latest(id: u32, message: u32, wparam: u64, lparam: u64) {
+    with(id, |w| {
+        w.events.retain(|e| e.message != message);
+        if w.events.len() < 256 {
+            w.events.push_back(Event { message, wparam, lparam });
+            crate::task::wake(crate::task::message_key(w.owner));
+        }
+    });
+}
+
 /// Runs `act` on the window if it exists and is not closed.
 pub fn with<R>(id: u32, act: impl FnOnce(&mut Native) -> R) -> Option<R> {
     let mut table = TABLE.lock();
     let window = table.iter_mut().find(|w| w.id == id && !w.closed)?;
-    VERSION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    // a memory context is never shown: drawing into it does not make the desktop paint again
+    if !window.hidden {
+        VERSION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     Some(act(window))
 }
 
@@ -174,125 +258,24 @@ pub fn last_movement(events: &VecDeque<Event>, message: u32) -> Option<usize> {
     newest.into_iter().find(|(_, e)| e.message == message).map(|(at, _)| at)
 }
 
-/// Handles of controls: this plus the window id times 256 plus the index.
-pub const CHILD_BASE: u64 = 0x4000_0000;
-
-pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), text: String) -> u64 {
-    with(id, |w| {
-        if w.children.len() >= 255 {
-            return 0;
-        }
-        let handle = CHILD_BASE + id as u64 * 256 + w.children.len() as u64;
-        let rect = (near(rect.0), near(rect.1), near(rect.2), near(rect.3));
-        w.children.push(Child { handle, control, kind, checked: false, rect, text });
-        handle
-    })
-    .unwrap_or(0)
-}
-
-pub fn set_child_text(handle: u64, text: String) -> bool {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| w.children.get_mut(index).map(|c| c.text = text).is_some()).unwrap_or(false)
-}
-
-pub fn child_text(handle: u64) -> Option<String> {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| w.children.get(index).map(|c| c.text.clone())).flatten()
-}
-
-/// A key for the window: an edit that has the focus takes it (text, backspace) and tells the parent with EN_CHANGE.
-pub fn key(id: u32, c: char) -> bool {
-    with(id, |w| {
-        let Some(index) = w.focus else { return false };
-        let Some(child) = w.children.get_mut(index).filter(|c| c.kind == 2) else { return false };
-        match c {
-            '\x08' => {
-                child.text.pop();
-            }
-            c if !c.is_control() && child.text.len() < 1024 => child.text.push(c),
-            _ => return matches!(c, '\r' | '\n' | '\t' | '\x08'),
-        }
-        let note = 0x300u64 << 16 | child.control & 0xFFFF;
-        let handle = child.handle;
-        if w.events.len() < 256 {
-            w.events.push_back(Event { message: WM_COMMAND, wparam: note, lparam: handle });
-        }
-        true
-    })
-    .unwrap_or(false)
-}
-
-/// BM_GETCHECK (0xF0) and BM_SETCHECK (0xF1) of a check box; other messages are not understood.
-pub fn child_message(handle: u64, message: u32, wparam: u64) -> u64 {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| {
-        let Some(child) = w.children.get_mut(index) else { return 0 };
-        match message {
-            0xF0 => child.checked as u64,
-            0xF1 => {
-                child.checked = wparam != 0;
-                0
-            }
-            _ => 0,
-        }
-    })
-    .unwrap_or(0)
-}
-
-pub fn child_by_control(id: u32, control: u64) -> u64 {
-    with(id, |w| w.children.iter().find(|c| c.control == control).map_or(0, |c| c.handle)).unwrap_or(0)
-}
-
-/// Controls to draw: rectangle, text, kind, pressed or focused
-pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, u8, bool, bool)> {
-    let table = TABLE.lock();
-    table
-        .iter()
-        .find(|w| w.id == id)
-        .map(|w| {
-            w.children
-                .iter()
-                .enumerate()
-                .map(|(i, c)| (c.rect, c.text.clone(), c.kind, w.pressed == Some(i) || w.focus == Some(i), c.checked))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// The mouse in the window at (x, y): a button takes the press and answers the release with WM_COMMAND; everything else
 /// goes to the window procedure as the mouse message `message`.
 pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
     let point = ((y as u64 & 0xFFFF) << 16) | (x as u64 & 0xFFFF);
     let hit = with(id, |w| {
-        let over = w.children.iter().position(|c| {
-            c.kind != 0 && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3
-        });
-        match message {
-            WM_LBUTTONDOWN if over.is_some() => {
-                if w.children[over.unwrap()].kind == 2 {
-                    w.focus = over;
-                } else {
-                    w.pressed = over;
-                }
+        w.cursor = (x, y);
+        let over = child_at(w, x, y);
+        match (message, over) {
+            (WM_LBUTTONDOWN, Some(index)) => {
+                press_child(w, index, y);
                 true
             }
-            WM_LBUTTONDOWN => {
+            (WM_LBUTTONDOWN, None) => {
                 w.focus = None;
                 false
             }
-            WM_LBUTTONUP if w.pressed.is_some() => {
-                let pressed = w.pressed.take();
-                if pressed == over {
-                    let child = &mut w.children[pressed.unwrap()];
-                    if child.kind == 3 {
-                        child.checked = !child.checked;
-                    }
-                    let (control, handle) = (child.control, child.handle);
-                    if w.events.len() < 256 {
-                        w.events.push_back(Event { message: WM_COMMAND, wparam: control & 0xFFFF, lparam: handle });
-                        crate::task::wake(crate::task::message_key(w.owner));
-                    }
-                }
+            (WM_LBUTTONUP, _) if w.pressed.is_some() => {
+                release_child(w, over);
                 true
             }
             _ => false,
@@ -307,7 +290,7 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
 pub fn list() -> Vec<(u32, String, i32, i32)> {
     let mut table = TABLE.lock();
     table.retain(|w| !w.closed);
-    table.iter().map(|w| (w.id, w.title.clone(), w.width, w.height)).collect()
+    table.iter().filter(|w| !w.hidden).map(|w| (w.id, w.title.clone(), w.width, w.height)).collect()
 }
 
 /// Copies the window's pixels (row by row, `copy` gets the row number and the pixels).
@@ -333,7 +316,17 @@ pub fn of_process(owner: u32, mut act: impl FnMut(&mut Native)) {
     TABLE.lock().iter_mut().filter(|w| w.owner == owner && !w.closed).for_each(&mut act);
 }
 
+/// A thread ended: its windows go with it, nothing would read their messages. Memory contexts stay.
+pub fn close_thread(owner: u32, thread: u32) {
+    for w in TABLE.lock().iter_mut().filter(|w| w.owner == owner && w.thread == thread && !w.hidden && !w.closed) {
+        w.closed = true;
+        w.pixels = Vec::new();
+    }
+    touch();
+}
+
 pub fn close_all(owner: u32) {
+    super::native_menu::close_all(owner);
     for w in TABLE.lock().iter_mut().filter(|w| w.owner == owner) {
         w.closed = true;
         w.pixels = Vec::new();
@@ -341,10 +334,13 @@ pub fn close_all(owner: u32) {
 }
 
 /// The next message for a program: an event of one of its windows, a timer that is due, or a paint request.
-/// Returns the window and the message.
+/// Returns the window and the message. As on Windows, a thread gets the messages of the windows it made.
 pub fn next_message(owner: u32, filter: Option<u32>, now: u64) -> Option<(u32, Event)> {
+    let thread = crate::task::current_tid();
     let mut table = TABLE.lock();
-    let mine = |w: &Native| w.owner == owner && !w.closed && filter.is_none_or(|f| f == w.id);
+    let mine = |w: &Native| {
+        w.owner == owner && w.thread == thread && !w.closed && !w.system && filter.is_none_or(|f| f == w.id)
+    };
     for w in table.iter_mut().filter(|w| mine(w)) {
         if let Some(event) = w.events.pop_front() {
             return Some((w.id, event));
@@ -390,11 +386,12 @@ impl Native {
         let (dx, dy) = ((to.0 - x).abs(), -(to.1 - y).abs());
         let (sx, sy) = (if x < to.0 { 1 } else { -1 }, if y < to.1 { 1 } else { -1 });
         let mut error = dx + dy;
+        // as on Windows, the end point is not drawn
         for _ in 0..8192 {
-            self.pixel(x, y, color);
             if (x, y) == to {
                 break;
             }
+            self.pixel(x, y, color);
             let doubled = 2 * error;
             if doubled >= dy {
                 error += dy;
@@ -446,10 +443,16 @@ pub fn key_input(id: u32, c: char) {
         return;
     }
     let vk = super::native_keys::vk(c);
-    if vk != 0 {
-        post(id, WM_KEYDOWN, vk as u64, 1);
-    }
-    if !c.is_control() || matches!(c, '\r' | '\x08' | '\t') {
-        post(id, WM_CHAR, if c == '\n' { 13 } else { c as u64 }, 1);
-    }
+    let typed = !c.is_control() || matches!(c, '\r' | '\x08' | '\t');
+    // both at once: a DOS program takes the character together with the key, and would miss it if it came later
+    with(id, |w| {
+        let down = (vk != 0).then_some((WM_KEYDOWN, vk as u64));
+        let char = typed.then_some((WM_CHAR, c as u64));
+        for (message, wparam) in down.into_iter().chain(char) {
+            if w.events.len() < 256 {
+                w.events.push_back(Event { message, wparam, lparam: 1 });
+            }
+        }
+        crate::task::wake(crate::task::message_key(w.owner));
+    });
 }

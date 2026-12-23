@@ -44,12 +44,31 @@ const MAJOR: u32 = 10;
 const BUILD: u32 = 19045;
 
 impl Process {
+    /// `SleepConditionVariableCS`: the section is left while the thread sleeps and entered again after.
+    pub(super) fn sleep_on_section(&mut self, condition: u64, section: u64, milliseconds: u64) -> bool {
+        if !self.accessible(condition, 4, true) || !self.accessible(section, SECTION, true) {
+            self.set_error(87);
+            return false;
+        }
+        let seen = self.peek32(condition) as u64;
+        leave(self, section);
+        let result = self.futex_wait_until(condition, seen, deadline_in(milliseconds));
+        while !try_enter(self, section) && !self.interrupted() {
+            task::yield_now();
+        }
+        if result == ETIMEDOUT {
+            self.set_error(1460);
+            return false;
+        }
+        true
+    }
+
     /// `GetVersionEx`: an OSVERSIONINFO (without its service pack text, or the EX form behind it).
-    fn windows_version(&mut self, info: u64, wide: bool) -> bool {
+    pub(super) fn windows_version(&mut self, info: u64, wide: bool) -> bool {
         let size = self.peek32(info) as u64;
         let short = if wide { 276 } else { 148 };
         if (size != short && size != short + 8) || !self.accessible(info, size, true) {
-            self.win_error = 122;
+            self.set_error(122);
             return false;
         }
         // SAFETY: just checked
@@ -101,16 +120,11 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             p.store_dword(a[1].wrapping_add(4), u32::from(b'?'));
             Done::Return(1)
         }
-        // an empty environment: two NULs
-        "GetEnvironmentStringsW" => {
-            let block = p.heap_alloc(4);
-            p.store_dword(block, 0);
-            Done::Return(block)
-        }
-        "FreeEnvironmentStringsW" | "SetEnvironmentVariableW" | "SetStdHandle" | "HeapValidate" => Done::Return(1),
+        "GetEnvironmentStringsW" => Done::Return(p.environment_strings()),
+        "FreeEnvironmentStringsW" | "SetStdHandle" | "HeapValidate" => Done::Return(1),
         "GetVersionExA" | "GetVersionExW" => Done::Return(p.windows_version(a[0], name.ends_with('W')) as u64),
         "GetVersion" => Done::Return(u64::from(BUILD) << 16 | u64::from(MAJOR)),
-        "SetErrorMode" | "OutputDebugStringW" | "HeapCompact" | "InterlockedFlushSList" => Done::Return(0),
+        "SetErrorMode" | "OutputDebugStringW" | "HeapCompact" => Done::Return(0),
         "HeapSize" => Done::Return(p.peek64(a[2].wrapping_sub(16))),
         "GetUserDefaultLCID" => Done::Return(0x7F),
         "IsValidLocale" => Done::Return(u64::from(a[0] == 0x7F || a[0] == 0x409)),

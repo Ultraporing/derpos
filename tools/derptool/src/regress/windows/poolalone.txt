@@ -1,0 +1,3 @@
+timer alone: true
+wait alone: true result 0
+pool alone done

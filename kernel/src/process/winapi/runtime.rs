@@ -4,15 +4,15 @@ use super::*;
 
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let ok = |condition: bool, p: &mut Process| {
-        p.win_error = if condition { 0 } else { 5 };
+        p.set_error(if condition { 0 } else { 5 });
         Done::Return(condition as u64)
     };
     let none = Done::Return(0);
     match name {
-        "ExitProcess" | "exit" | "_exit" | "terminate" => Done::Exit(a[0] as i32),
+        "ExitProcess" | "exit" | "_exit" => p.end_process(rsp, a[0]),
         // a few features the C runtime asks about: SSE2 and the ones every x86-64 CPU has; no fast fail
         "IsProcessorFeaturePresent" => Done::Return(matches!(a[0], 6 | 10 | 12 | 13 | 14) as u64),
-        "GetStartupInfoW" => {
+        "GetStartupInfoW" | "GetStartupInfoA" => {
             if p.accessible(a[0], 104, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 104) }
                 p.store_dword(a[0], 104);
@@ -20,20 +20,40 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "EncodePointer" | "DecodePointer" => Done::Return(a[0]),
-        "UnhandledExceptionFilter" | "RtlUnwindEx" | "RaiseException" => none,
         "GetEnvironmentVariableW" => Done::Return(p.environment_variable(a[0], a[1], a[2])),
+        "SetEnvironmentVariableA" | "SetEnvironmentVariableW" | "SetCurrentDirectoryA" | "SetCurrentDirectoryW" => {
+            let wide = name.ends_with('W');
+            let text = p.text_of(a[0], -1, wide);
+            let result = match (name.starts_with("SetEnv"), text) {
+                (_, None) => Err(87),
+                (true, Some(n)) => match a[1] {
+                    0 => p.set_variable(&n, None),
+                    value => match p.text_of(value, -1, wide) {
+                        Some(v) => p.set_variable(&n, Some(&v)),
+                        None => Err(87),
+                    },
+                },
+                (false, Some(n)) => p.set_current_folder(&n),
+            };
+            p.set_error(result.err().unwrap_or(0));
+            Done::Return(u64::from(result.is_ok()))
+        }
         "ExpandEnvironmentStringsW" => Done::Return(p.expand_environment(a[0], a[1], a[2])),
         "GetCommandLineA" => Done::Return(p.cmdline),
         "GetCommandLineW" => Done::Return(SCRATCH + 0x800),
-        "GetLastError" => Done::Return(p.win_error as u64),
+        "GetLastError" => Done::Return(p.last_error() as u64),
         "SetLastError" => {
-            p.win_error = a[0] as u32;
+            p.set_error(a[0] as u32);
             none
         }
         // VirtualAlloc(address, size, type, protection)
         "HeapFree" | "free" => Done::Return(1),
         "GetProcessHeap" => Done::Return(0x1000),
         "HeapAlloc" => Done::Return(p.heap_alloc(a[2])),
+        "malloc" => Done::Return(p.heap_alloc(a[0])),
+        // the heap gives every page out once, so that new memory is always zero
+        "calloc" => Done::Return(a[0].checked_mul(a[1]).map_or(0, |size| p.heap_alloc(size))),
+        "abort" => Done::Exit(0xC000_0409_u32 as i32),
         // HeapReAlloc(heap, flags, memory, size)
         "HeapReAlloc" => {
             let old = if a[2] >= 16 && p.accessible(a[2] - 16, 8, false) {
@@ -61,13 +81,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }
         "GetSystemTimeAsFileTime" | "GetSystemTimePreciseAsFileTime" => {
             p.store_qword(a[0], crate::clock::unix_time() * 10_000_000 + 116_444_736_000_000_000);
-            none
-        }
-        "Sleep" | "SleepEx" => {
-            let until = cpu::ticks() + (a[0] & 0xFFFF_FFFF).min(3_600_000) * cpu::TIMER_HZ / 1000;
-            while cpu::ticks() < until && !p.interrupted() {
-                task::sleep(1);
-            }
             none
         }
         "SwitchToThread" => {
@@ -123,7 +136,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return Done::Return(bytes.len() as u64);
             }
             if bytes.len() > capacity as usize || !p.accessible(narrow, bytes.len() as u64, true) {
-                p.win_error = 122;
+                p.set_error(122);
                 return none;
             }
             unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), narrow as *mut u8, bytes.len()) }
@@ -152,7 +165,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return Done::Return(units.len() as u64);
             }
             if units.len() > capacity as usize || !p.accessible(wide, units.len() as u64 * 2, true) {
-                p.win_error = 122;
+                p.set_error(122);
                 return none;
             }
             for (i, u) in units.iter().enumerate() {
@@ -164,15 +177,16 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetConsoleMode" => ok(false, p),
         "GetConsoleOutputCP" | "GetACP" => Done::Return(65001),
         "SetFileTime" => Done::Return(1),
-        "IsThreadAFiber"
-        | "IsDebuggerPresent"
-        | "SetUnhandledExceptionFilter"
-        | "RtlCaptureContext"
-        | "RtlLookupFunctionEntry"
-        | "RtlVirtualUnwind"
-        | "FormatMessageW"
-        | "GetProcessAffinityMask" => none,
-        "AddVectoredExceptionHandler" | "SetThreadStackGuarantee" => Done::Return(1),
+        // derpbase.dll found no handler for a CPU fault: the details are the four words the kernel wrote after the record
+        "DerpFaultStopped" => {
+            let word = |p: &mut Process, i: u64| p.read_qword(a[0].wrapping_add(i * 8)).unwrap_or(0);
+            let (vector, error, rip, address) = (word(p, 0), word(p, 1), word(p, 2), word(p, 3));
+            super::super::report_stop(vector, error, rip, address);
+            Done::Exit(139)
+        }
+        "IsThreadAFiber" | "IsDebuggerPresent" => none,
+        "SetThreadStackGuarantee" => Done::Return(1),
+        "_resetstkoflw" => Done::Return(p.rearm_stack(rsp) as u64),
         "InitializeSListHead" => {
             if p.accessible(a[0], 16, true) {
                 unsafe { core::ptr::write_bytes(a[0] as *mut u8, 0, 16) }
@@ -180,7 +194,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         "RtlNtStatusToDosError" => Done::Return(5),
-        "GetSystemInfo" => {
+        "GetSystemInfo" | "GetNativeSystemInfo" => {
             if p.accessible(a[0], 48, true) {
                 let cpus = task::cpus().len();
                 let mut info = [0u8; 48];
@@ -196,11 +210,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             none
         }
         // the C runtime start-up and shut-down
-        "__current_exception" | "__current_exception_context" | "__p__commode" => Done::Return(SCRATCH + 0x20),
+        "__p__commode" => Done::Return(SCRATCH + 0x20),
         "__p___argc" => Done::Return(SCRATCH),
         "__p___argv" => Done::Return(SCRATCH + 8),
         "_get_initial_narrow_environment" => Done::Return(SCRATCH + 0x10),
-        "__C_specific_handler" | "__CxxFrameHandler3" => Done::Return(1),
         "_set_app_type"
         | "_seh_filter_exe"
         | "_configure_narrow_argv"

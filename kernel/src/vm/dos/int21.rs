@@ -109,6 +109,18 @@ impl<H: Host> Dos<H> {
             0x0E => self.put(Reg::Ax, 0x0300 | 3), // select drive: 3 logical drives
             0x19 => self.set_al(2), // the current drive is C:
             0x1A => self.dta = (self.reg(Reg::Ds), self.reg(Reg::Dx)),
+            // the vectors of a protected mode program are its own ones, not the real mode table
+            0x25 if self.in_protected() => {
+                let (vector, segment, offset) = (self.al(), self.reg(Reg::Ds), self.machine.edx());
+                if !self.set_pm_vector(vector, segment, offset) {
+                    self.fail(ACCESS_DENIED);
+                }
+            }
+            0x35 if self.in_protected() => {
+                let (segment, offset) = self.pm_vector(self.al());
+                self.machine.set_ebx(offset);
+                self.load_selector(0, segment);
+            }
             0x25 => {
                 let (vector, segment, offset) = (self.al() as usize, self.reg(Reg::Ds), self.reg(Reg::Dx));
                 if let Some(slot) = self.guest(0, vector as u16 * 4, 4) {

@@ -29,12 +29,26 @@ pub use vt::switch_console;
 
 pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
     let expanded;
+    if let Some(result) = vars::arithmetic_line(line) {
+        // `$(( X = 5 ))` alone: nothing is run
+        crate::script::set_status(result.is_err() as i32);
+        if let Err(error) = result {
+            println!("{error}");
+        }
+        return;
+    }
     let line = if line.contains('$') {
-        match vars::expand_checked(line) {
+        let done = match vars::has_command(line) {
+            true => script::expand_typed(line, runtime, files),
+            false => vars::expand_checked(line),
+        };
+        match done {
             Ok(text) => expanded = text,
             Err(error) => {
-                // a bad $(( )) : the line does not run, `$?` says it failed
-                println!("{error}");
+                // a bad $(( )) or $( ): the line does not run, `$?` says it failed (no text: it was told already)
+                if !error.is_empty() {
+                    println!("{error}");
+                }
                 crate::script::set_status(1);
                 return;
             }
@@ -51,6 +65,16 @@ pub fn execute(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
 /// The dispatcher for a line whose `$` variables are already replaced (scripts expand a line themselves).
 /// Every command, typed or from a script, goes through here.
 pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    run_line(line, None, runtime, files);
+}
+
+/// Like `execute_expanded`, with `input` as what the first command of the line reads (a here-document or here-string
+/// of a script): that command must be a filter (`cat`, `grep`, `sort`, ...), as after a pipe.
+pub fn execute_with_input(line: &str, input: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
+    run_line(line, Some(input), runtime, files);
+}
+
+fn run_line(line: &str, given: Option<&str>, runtime: &efi::RuntimeServices, files: &mut Files) {
     // a duress wipe that is not finished yet comes first, and the line (of a script) does not run
     if crate::session::duress::finish(files) {
         return;
@@ -61,10 +85,14 @@ pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut 
     }
     let last_has_redirect = crate::pipe::split_redirect(segments[segments.len() - 1]).1.is_some();
     let first = segments[0].trim_start().split(' ').next().unwrap_or("");
-    if segments.len() == 1 && !last_has_redirect && !matches!(first, "grep" | "sort" | "uniq" | "rev") {
+    if given.is_none()
+        && segments.len() == 1
+        && !last_has_redirect
+        && !matches!(first, "grep" | "sort" | "uniq" | "rev")
+    {
         return execute_one(line, runtime, files);
     }
-    let mut input = String::new();
+    let mut input = String::from(given.unwrap_or_default());
     for (n, segment) in segments.iter().enumerate() {
         let (command_line, redirect) =
             if n + 1 == segments.len() { crate::pipe::split_redirect(segment) } else { (*segment, None) };
@@ -72,8 +100,11 @@ pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut 
         let (command, args) = command_line.split_once(' ').unwrap_or((command_line, ""));
         let (collect, mut tee) = (n + 1 < segments.len() || redirect.is_some() || command == "tee", None);
         // `less` and `more` at the end of a pipeline show what came in (a screen of their own: no redirect after them)
-        let pager = n > 0 && n + 1 == segments.len() && redirect.is_none() && matches!(command, "less" | "more");
-        if n > 0 && !pager && !crate::pipe::is_filter(command) {
+        let pager = (n > 0 || given.is_some())
+            && n + 1 == segments.len()
+            && redirect.is_none()
+            && matches!(command, "less" | "more");
+        if (n > 0 || given.is_some()) && !pager && !crate::pipe::is_filter(command) {
             println!(
                 "{command}: cannot read from a pipe (use grep, sort, uniq, wc, head, tail, cat, rev, tee, less, more)"
             );
@@ -95,7 +126,7 @@ pub fn execute_expanded(line: &str, runtime: &efi::RuntimeServices, files: &mut 
             console::redirect_start();
         }
         let mut output = String::new();
-        if n == 0 && !matches!(command, "grep" | "sort" | "uniq" | "rev") {
+        if n == 0 && given.is_none() && !matches!(command, "grep" | "sort" | "uniq" | "rev") {
             execute_one(command_line, runtime, files);
         } else {
             let mut read = |name: &str| files.read(name).map(|d| console::text_from_bytes(&d));
@@ -168,7 +199,7 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
         },
         "unset" => {
             let name = args.trim();
-            vars::variable_unset(name);
+            vars::unset(name);
         }
         "lsusb" => usb::list(),
         "input" => input::report(),
@@ -202,6 +233,14 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             println!("kernel write protect (CR0.WP): {}", word(wp));
             println!("no-execute pages (EFER.NXE):   {}", word(nx));
             println!("SMEP (no kernel code from user pages): {}", if smep { "on" } else { "not offered by this CPU" });
+            if crate::phys::check() {
+                let base = crate::phys::BASE;
+                println!("physical memory map: at {base:#x}, supervisor only, not executable");
+            } else {
+                println!("physical memory map: MISSING");
+            }
+            let place = if crate::phys::kernel_is_high() { "in the upper half" } else { "NOT in the upper half" };
+            println!("kernel image, heap and stacks: {place}");
             println!(
                 "UMIP: {}",
                 if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" }

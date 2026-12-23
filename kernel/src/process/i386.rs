@@ -2,6 +2,8 @@
 //! where the kernel sees it, and handled by `syscall`. Only calls whose structures look the same on both are passed
 //! on; what is not listed answers ENOSYS, which a C library takes as "use the older call".
 
+use super::sigfault::restartable32;
+use super::signals::{After, killed_for};
 use super::*;
 use crate::cpu::UserDesc;
 
@@ -28,7 +30,16 @@ const CALLS: &[(u32, u64, u8)] = &[
     (125, 10, 1),  // mprotect
     (145, 19, 2),  // readv (32 bit vectors, see `vectored`)
     (146, 20, 2),  // writev
+    (118, 74, 0),  // fsync
+    (133, 81, 0),  // fchdir
+    (12, 80, 1),   // chdir
+    (37, 62, 0),   // kill
+    (64, 110, 0),  // getppid
     (158, 24, 0),  // sched_yield
+    (168, 7, 1),   // poll
+    (220, 217, 2), // getdents64
+    (221, 72, 0),  // fcntl64
+    (295, 257, 2), // openat
     (183, 79, 1),  // getcwd
     (192, 9, 1),   // mmap2
     (199, 102, 0), // getuid32
@@ -41,18 +52,54 @@ const CALLS: &[(u32, u64, u8)] = &[
     (258, 218, 1), // set_tid_address
     (355, 318, 1), // getrandom
     (403, 228, 2), // clock_gettime64
+    // what a dynamic linker and a newer C library use
+    (85, 89, 0b11),      // readlink
+    (163, 25, 0b10001),  // mremap (the new address with MREMAP_FIXED)
+    (305, 267, 0b110),   // readlinkat
+    (307, 269, 2),       // faccessat
+    (330, 292, 0),       // dup3
+    (331, 293, 1),       // pipe2
+    (340, 302, 0b1100),  // prlimit64
+    (383, 332, 0b10010), // statx: the same layout on both
+    (439, 439, 2),       // faccessat2
+    // epoll_event is packed to 12 bytes on both; signal sets and signalfd records are the same too
+    (254, 213, 0),       // epoll_create
+    (255, 233, 0b1000),  // epoll_ctl
+    (256, 232, 2),       // epoll_wait
+    (319, 281, 0b10010), // epoll_pwait
+    (329, 291, 0),       // epoll_create1
+    (321, 282, 2),       // signalfd
+    (327, 289, 2),       // signalfd4
+    (323, 284, 0),       // eventfd
+    (328, 290, 0),       // eventfd2
+    (322, 283, 0),       // timerfd_create
+    (410, 287, 2),       // timerfd_gettime64
+    (411, 286, 0b1100),  // timerfd_settime64
 ];
 
 /// Handles `int 0x80` from a 32 bit program. True if the thread has ended. Interrupts are off.
 pub fn syscall32(frame: &mut Frame) -> bool {
+    // a 16 bit program's calls are its own, whatever code segment it jumped to
+    if let Some(ended) = super::win16::syscall(frame) {
+        return ended;
+    }
     let saved = frame.saved;
     // eax; arguments ebx, ecx, edx, esi, edi, ebp. The upper halves of the registers mean nothing.
     let number = saved[14] as u32;
+    let raw = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
+    if let Some(ended) =
+        super::i386_proc::handle(frame, number, raw).or_else(|| super::signals32::handle(frame, number, raw))
+    {
+        return ended;
+    }
+    if let Some(result) = super::i386_calls::translated(number, raw) {
+        frame.saved[14] = result as u32 as u64;
+        return killed(frame);
+    }
     let mut a = [13, 12, 11, 10, 9, 8].map(|i: usize| saved[i] as u32 as u64);
     let answer = match number {
         243 => Some(set_thread_area(a[0])),
-        // accepted: no signals are delivered to 32 bit programs yet (rt_sigaction, rt_sigprocmask, set_robust_list)
-        174 | 175 | 311 => Some(0),
+        311 => Some(0), // set_robust_list: accepted
         _ => None,
     };
     let call = CALLS.iter().find(|c| c.0 == number);
@@ -65,6 +112,19 @@ pub fn syscall32(frame: &mut Frame) -> bool {
             *value += BASE; // null stays null
         }
     }
+    // arguments that are signed ints: a negative one must stay negative in 64 bits
+    let signed: &[usize] = match number {
+        37 => &[0, 1],                       // kill(pid, signal)
+        168 => &[2],                         // poll timeout
+        256 | 319 => &[3],                   // epoll_wait timeout
+        295 | 305 | 307 | 383 | 439 => &[0], // directory (AT_FDCWD is -100)
+        321 | 327 => &[0],                   // signalfd descriptor (-1: a new one)
+        192 => &[4],                         // mmap2 descriptor (-1 for anonymous memory)
+        _ => &[],
+    };
+    for &i in signed {
+        a[i] = a[i] as u32 as i32 as i64 as u64;
+    }
     if number == 192 {
         a[5] *= PAGE; // mmap2 counts the offset in pages
     }
@@ -74,13 +134,18 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     }
     frame.saved[14] = native;
     let ended = syscall(frame);
+    let mut after = After::default();
     if !ended {
         // the low half is right for addresses too (BASE is a multiple of 4 GiB) and for -errno
         let result = frame.saved[14] as u32 as u64;
         frame.saved = saved;
         frame.saved[14] = result;
+        if result as u32 as i32 as i64 == EINTR && restartable32(number, saved[10] as u32 as u64) {
+            after.restart = Some(number as u64);
+        }
     }
-    ended
+    // signals only now: `syscall` leaves them to this, a handler must not see the translated registers
+    ended || killed_for(current(), frame, after)
 }
 
 /// set_thread_area: the program's thread local storage, a data segment that it then loads into GS.

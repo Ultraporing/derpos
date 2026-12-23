@@ -90,6 +90,8 @@ pub(super) struct Slot {
     /// The device's byte count after the channel's last frame was written to it (for `drain`).
     pub done_at: AtomicU64,
     pub queue: Lock<Option<Queue>>,
+    /// The mixer leaves what is queued where it is.
+    pub paused: AtomicBool,
 }
 
 pub(super) static SLOTS: [Slot; CHANNELS] = [const {
@@ -99,6 +101,7 @@ pub(super) static SLOTS: [Slot; CHANNELS] = [const {
         volume: AtomicU16::new(32767),
         done_at: AtomicU64::new(0),
         queue: Lock::new(None),
+        paused: AtomicBool::new(false),
     }
 }; CHANNELS];
 
@@ -130,6 +133,7 @@ impl Stream {
         slot.class.store(class as u8, Ordering::Relaxed);
         slot.volume.store(32767, Ordering::Relaxed);
         slot.done_at.store(0, Ordering::Relaxed);
+        slot.paused.store(false, Ordering::Relaxed);
         *slot.queue.lock() = Some(queue);
         let stream = Stream(index); // closes the slot again if the mixer cannot start
         mixer::ensure_running()?;
@@ -166,6 +170,25 @@ impl Stream {
             mixer::kick();
         }
         taken
+    }
+
+    /// How many pushed frames the mixer has not taken yet.
+    pub fn queued(&self) -> u64 {
+        self.slot().queue.lock().as_ref().map_or(0, Queue::queued)
+    }
+
+    /// Drops what is queued and not yet mixed.
+    pub fn flush(&self) {
+        if let Some(q) = self.slot().queue.lock().as_mut() {
+            (q.read, q.frac) = (q.write, 0);
+        }
+    }
+
+    pub fn set_paused(&self, on: bool) {
+        self.slot().paused.store(on, Ordering::Release);
+        if !on {
+            mixer::kick();
+        }
     }
 
     /// Waits until the mixer has taken something (about one device buffer, 21 ms), at most `ticks` timer ticks.

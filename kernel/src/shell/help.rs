@@ -23,7 +23,7 @@ locale    language, region, formats: locale list|set <region>|format <category> 
 kbd       keyboard layouts: kbd list|set <name>|next|enable|disable|shortcut
 settings  all settings; settings set <key> <value>, save [file], load [file]
 ntp       ntp sync [server]: set the clock over the network (SNTP); ntp on|off
-ds <file.ds> [args]  run a DerpScript (also ./name.ds); test, true, false, sleep, exit, if/repeat blocks: docs/derpscript.md
+ds <file.ds> [args]  run a DerpScript (also ./name.ds); test, [[ ]], trap, shift, true, false, sleep, exit, blocks, here-documents: docs/derpscript.md
 int3      test the breakpoint handler
 crash     trigger an invalid opcode (halts)
 reboot    restart the machine
@@ -45,7 +45,7 @@ chvt <1-6>  switch to another text console (also Alt+F1..F6; Shift+PgUp scrolls 
 mux [attach|ls]  terminal multiplexer: panes and windows; Ctrl+B then % or \" split, arrows, x, z, c, n, p, d detach (docs/mux.md)
 lsblk     disks and partitions
 lsos      installed operating systems (Windows, Linux) and the volume each is on
-mount <v> [-w]  mount a volume (read-only unless -w; v: id, alias or name from lsblk), umount
+mount <v> [<path>] [-w]  mount a volume, also at a path (read-only unless -w; v: id, alias or name from lsblk), umount [<v> or <path>]
 alias [<v> <name> | -d <name>]  names of your choice for volumes, kept by `settings save` (docs/volumes.md)
 eject <d>  unmount and eject the medium of a CD/DVD or floppy drive (d1 from lsblk)
 unlock <v> [-w]  open a LUKS1, LUKS2 or BitLocker volume (password or 48-digit recovery password; -w: mount it read-write), lock [<v>] forgets the keys
@@ -67,7 +67,7 @@ volume [0-100|mute|unmute|system|dos|programs 0-100]  the mixer's volumes; recor
 dns <name>  look up an address
 dhcp      ask for an address again
 run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
-ps, kill <number>  programs in the background (their files are served at the prompt)
+ps, kill <number>, wait [%number]  programs in the background (their files are served at the prompt); wait until they end
 edit <file>  text editor (Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G help, Ctrl+X exit); less <file>, more <file>  page through a text (also after a pipe)
 ls cd pwd cat sum mkdir touch wc head tail [-n] <file>
 write [-a] [-x] [-o <offset> [-i]] <file> <data>  no newline is added; -a appends, -x data is hex digits, -o overwrites from a byte offset, -o -i inserts there; text escapes \\n \\r \\t \\\\ \\xHH

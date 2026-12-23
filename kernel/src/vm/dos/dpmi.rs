@@ -6,6 +6,7 @@
 //! `vmmcall; iretd`, so software interrupts and exceptions end up in the host (`pm_call`). The program's own selectors
 //! are LDT entries the host hands out (INT 31h) and checks again on every access (`client`).
 
+use super::dpmi_frames::{FRAMES, Frame};
 use super::{BIOS, Dos, Host};
 use crate::vm::Reg;
 use alloc::vec::Vec;
@@ -14,16 +15,18 @@ use alloc::vec::Vec;
 pub(super) const HOST: usize = 0xF_8000;
 const GDT: usize = HOST;
 const IDT: usize = HOST + 0x100;
-const STUBS: usize = 0x1000; // offset in the host code segment
+pub(super) const STUBS: usize = 0x1000; // offset in the host code segment
 const LDT: usize = HOST + 0x2000;
 pub(super) const LDT_ENTRIES: usize = 1024;
 /// The real mode address of the switch entry (a `vmmcall`).
 pub(super) const SWITCH: u16 = 0x900;
-/// The real mode addresses given out as callbacks (16 stubs of one `iret`, four bytes apart).
+/// The real mode addresses given out as callbacks (16 stubs `vmmcall; iret`).
 pub(super) const CALLBACKS: u16 = 0xA00;
 /// Where the hardware interrupts 8-15 are while the program is in protected mode (they are exceptions otherwise).
 pub(super) const IRQ_BASE: u8 = 0x50;
-const HOST_CODE: u16 = 0x08;
+/// Real mode code that the host started returns to this address (a `vmmcall`).
+pub(super) const REAL_RET: u16 = 0x910;
+pub(super) const HOST_CODE: u16 = 0x08;
 const LDT_SELECTOR: u16 = 0x10;
 
 pub struct Dpmi {
@@ -35,7 +38,7 @@ pub struct Dpmi {
     pub ldt: Vec<u64>,
     /// The program's own interrupt handlers (selector, offset) by vector, to give back to it.
     pub hooks: Vec<(u16, u32)>,
-    /// The exception handlers the program set (kept, not run yet).
+    /// The exception handlers the program set.
     pub exceptions: [(u16, u32); 32],
     pub memory: Vec<Block>,
     /// Real mode callbacks: (handler selector, offset, call structure selector, offset).
@@ -43,6 +46,15 @@ pub struct Dpmi {
     pub next: u32,
     /// The real mode environment segment of the PSP (word 2Ch), replaced by a selector while the program runs.
     pub env: u16,
+    /// What was interrupted by the host's own switches between the modes, the latest last (dpmi_frames.rs).
+    pub frames: Vec<Frame>,
+    /// The first of the LDT entries the host keeps for itself: the stack of the handlers, then the real mode stack
+    /// of the caller for each level of callbacks.
+    pub reserved: usize,
+    /// How many programs were waiting for a child when this one switched to protected mode.
+    pub depth: usize,
+    /// First vector of the interrupt controller while real mode code runs.
+    pub real_base: u8,
 }
 
 pub struct Block {
@@ -65,6 +77,10 @@ impl Default for Dpmi {
             callbacks: [None; 16],
             next: 0x1000,
             env: 0,
+            frames: Vec::new(),
+            reserved: 0,
+            depth: 0,
+            real_base: 8,
         }
     }
 }
@@ -80,7 +96,7 @@ pub fn descriptor(base: u32, limit: u32, access: u8, flags: u8) -> u64 {
 }
 
 /// The parts of a descriptor as the VMCB holds them: attributes, limit (in bytes) and base.
-fn cached(d: u64) -> (u16, u32, u64) {
+pub(super) fn cached(d: u64) -> (u16, u32, u64) {
     let attributes = (d >> 40 & 0xFF) as u16 | ((d >> 52 & 0xF) as u16) << 8;
     let mut limit = (d & 0xFFFF) as u32 | ((d >> 48 & 0xF) as u32) << 16;
     if d >> 55 & 1 != 0 {
@@ -89,8 +105,10 @@ fn cached(d: u64) -> (u16, u32, u64) {
     (attributes, limit, (d >> 16 & 0xFF_FFFF) | (d >> 56) << 24)
 }
 
-fn gate(offset: u32) -> u64 {
-    (offset & 0xFFFF) as u64 | (HOST_CODE as u64) << 16 | 0x8E00u64 << 32 | ((offset >> 16) as u64) << 48
+/// An interrupt gate: it pushes words for a 16 bit program and dwords for a 32 bit one, as its handlers expect.
+pub(super) fn gate(selector: u16, offset: u32, bit32: bool) -> u64 {
+    let (kind, high) = if bit32 { (0x8E00u64, (offset >> 16) as u64) } else { (0x8600, 0) };
+    (offset & 0xFFFF) as u64 | (selector as u64) << 16 | kind << 32 | high << 48
 }
 
 /// The LDT selector of entry `index` (privilege level 0).
@@ -99,29 +117,60 @@ pub fn selector(index: usize) -> u16 {
 }
 
 impl<H: Host> Dos<H> {
-    /// Writes the stubs, the GDT and the IDT into the guest's memory (once, when the host is switched on).
+    /// Writes the stubs into the guest's memory (once, when the host is switched on).
     pub(super) fn dpmi_install(&mut self) {
         self.dpmi.allowed = true;
         let ram = self.machine.memory.ram();
+        const STUB: [u8; 4] = [0x0F, 0x01, 0xD9, 0xCF]; // vmmcall; iret (iretd in a 32 bit segment)
+        // one per vector, and three that the program's handlers return to (exception, callback, interrupt)
+        for n in 0..259usize {
+            let at = HOST + STUBS + n * 4;
+            ram[at..at + 4].copy_from_slice(&STUB);
+        }
+        let bios = (BIOS as usize) << 4;
+        for n in 0..16 {
+            let at = bios + CALLBACKS as usize + n * 4;
+            ram[at..at + 4].copy_from_slice(&STUB);
+        }
+        ram[bios + REAL_RET as usize..bios + REAL_RET as usize + 4].copy_from_slice(&STUB);
+        let at = bios + SWITCH as usize;
+        ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCB]);
+        self.dpmi_raw_install();
+    }
+
+    /// The GDT and the IDT for a program of the kind that switches now.
+    fn dpmi_tables(&mut self) {
+        let bit32 = self.dpmi.bit32;
+        let ram = self.machine.memory.ram();
         for v in 0..256usize {
-            let at = HOST + STUBS + v * 4;
-            ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCF]); // vmmcall; iretd
-            let g = gate((STUBS + v * 4) as u32);
+            let g = gate(HOST_CODE, (STUBS + v * 4) as u32, bit32);
             ram[IDT + v * 8..IDT + v * 8 + 8].copy_from_slice(&g.to_le_bytes());
         }
-        let gdt = [
-            0,
-            descriptor(HOST as u32, 0xFFFF, 0x9A, 4),
-            descriptor(LDT as u32, (LDT_ENTRIES * 8 - 1) as u32, 0x82, 0),
-        ];
+        let gdt = [0, Self::host_code(bit32), descriptor(LDT as u32, (LDT_ENTRIES * 8 - 1) as u32, 0x82, 0)];
         for (i, d) in gdt.iter().enumerate() {
             ram[GDT + i * 8..GDT + i * 8 + 8].copy_from_slice(&d.to_le_bytes());
         }
-        for n in 0..16 {
-            ram[((BIOS as usize) << 4) + CALLBACKS as usize + n * 4] = 0xCF; // iret
-        }
-        let at = (BIOS as usize) << 4 | SWITCH as usize;
-        ram[at..at + 4].copy_from_slice(&[0x0F, 0x01, 0xD9, 0xCB]);
+    }
+
+    /// The segment of the stubs. Its size decides whether their `iret` takes words or dwords.
+    pub(super) fn host_code(bit32: bool) -> u64 {
+        descriptor(HOST as u32, 0xFFFF, 0x9A, if bit32 { 4 } else { 0 })
+    }
+
+    /// Points the gate of `slot` at a handler.
+    pub(super) fn set_gate(&mut self, slot: usize, selector: u16, offset: u32) {
+        let g = gate(selector, offset, self.dpmi.bit32);
+        let at = IDT + (slot & 0xFF) * 8;
+        self.machine.memory.ram()[at..at + 8].copy_from_slice(&g.to_le_bytes());
+    }
+
+    /// Protected mode with the host's tables (the segment registers are the caller's to set).
+    pub(super) fn protected_tables(&mut self) {
+        let m = &mut self.machine;
+        m.set_protected(true);
+        m.set_descriptor(6, 0, 0, 0x17, GDT as u64);
+        m.set_descriptor(7, LDT_SELECTOR, 0x82, (LDT_ENTRIES * 8 - 1) as u32, LDT as u64);
+        m.set_descriptor(8, 0, 0, 0x7FF, IDT as u64);
     }
 
     /// INT 2Fh AX=1687h: is there a DPMI host, and where is its switch entry.
@@ -191,13 +240,17 @@ impl<H: Host> Dos<H> {
                 b.copy_from_slice(&selector(index).to_le_bytes());
             }
         }
+        // the host's own entries (set when they are used), at the end of the table
+        self.dpmi.reserved = LDT_ENTRIES - 1 - FRAMES;
+        for index in self.dpmi.reserved..LDT_ENTRIES {
+            self.ldt_set(index, descriptor(0, 0, 0x92, 0));
+        }
         self.dpmi.env = env;
         self.dpmi.active = true;
+        self.dpmi.depth = self.parents.len();
+        self.dpmi_tables();
+        self.to_protected();
         let m = &mut self.machine;
-        m.set_protected(true);
-        m.set_descriptor(6, 0, 0, 0x17, GDT as u64);
-        m.set_descriptor(7, LDT_SELECTOR, 0x82, (LDT_ENTRIES * 8 - 1) as u32, LDT as u64);
-        m.set_descriptor(8, 0, 0, 0x7FF, IDT as u64);
         for (reg, sel, d) in
             [(1usize, chosen[0], list[0]), (2, chosen[1], list[1]), (3, chosen[2], list[2]), (0, chosen[3], list[3])]
         {
@@ -210,10 +263,9 @@ impl<H: Host> Dos<H> {
         m.set_esp(sp.wrapping_add(4) as u32);
         let flags = m.eflags() & !1;
         m.set_eflags(flags);
-        self.timer.base = IRQ_BASE;
     }
 
-    /// Back to real mode: the program ended.
+    /// Back to real mode: the program ended (another one started it and goes on).
     pub(super) fn dpmi_leave(&mut self) {
         if !self.dpmi.active {
             return;
@@ -225,14 +277,8 @@ impl<H: Host> Dos<H> {
                 b.copy_from_slice(&env.to_le_bytes());
             }
         }
-        let m = &mut self.machine;
-        m.set_protected(false);
-        for (i, access) in [0x93u16, 0x9B, 0x93, 0x93, 0x93, 0x93].into_iter().enumerate() {
-            m.set_descriptor(i, 0, access, 0xFFFF, 0);
-        }
-        m.set_descriptor(6, 0, 0, 0xFFFF, 0);
-        m.set_descriptor(8, 0, 0, 0x3FF, 0);
-        self.timer.base = 8;
+        self.to_real();
+        self.dpmi.frames.clear();
         for block in core::mem::take(&mut self.dpmi.memory) {
             self.xms.release(block.xms);
         }
@@ -244,7 +290,7 @@ impl<H: Host> Dos<H> {
         self.dpmi.exceptions = [(0, 0); 32];
     }
 
-    fn fail_exit(&mut self, message: &str) {
+    pub(super) fn fail_exit(&mut self, message: &str) {
         self.out(message.as_bytes());
         self.exit = Some(0xFF);
     }
@@ -254,21 +300,24 @@ impl<H: Host> Dos<H> {
         let vector = (ip as usize).wrapping_sub(STUBS) / 4;
         match vector {
             0x31 => self.int31(),
-            0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x16 | 0x1A | 0x20 | 0x21 | 0x29 | 0x2F | 0x33 => {
-                self.service(vector as u8)
-            }
-            v if v as u8 >= IRQ_BASE && (v as u8) < IRQ_BASE + 8 => self.pic_eoi(),
+            0x10..=0x17 | 0x1A | 0x20 | 0x21 | 0x29 | 0x2F | 0x33 => self.service(vector as u8),
+            // not exceptions but BIOS vectors that programs hook and chain to (INT 1Bh, 1Ch), or call
+            0x18..=0x1F => self.reflect_software(vector),
+            256 => self.exception_return(),
+            257 => self.callback_return(),
+            258 => self.interrupt_return(),
+            super::dpmi_raw::RAW_VECTOR => self.raw_to_real(),
+            v if (IRQ_BASE as usize..IRQ_BASE as usize + 8).contains(&v) => self.irq_unhooked(v as u8 - IRQ_BASE),
             v if v < 0x20 => {
                 // the stub's gate pushed (error code for 8 and 10-14, 17), EIP, CS, EFLAGS of the faulting instruction
                 let with_error = matches!(v, 8 | 10..=14 | 17);
-                let (ss, esp) = (self.machine.descriptor(2).3 as usize, self.machine.esp() as usize);
-                let dword = |s: &mut Self, n: usize| {
-                    let at = ss.wrapping_add(esp).wrapping_add(n * 4);
-                    s.machine.memory.ram().get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                };
+                let pushed = |s: &mut Self, n: usize| s.pushed(n).unwrap_or(0);
+                if self.exception_deliver(v, with_error) {
+                    return;
+                }
                 let first = with_error as usize;
                 let (error, eip, cs) =
-                    (if with_error { dword(self, 0) } else { 0 }, dword(self, first), dword(self, first + 1));
+                    (if with_error { pushed(self, 0) } else { 0 }, pushed(self, first), pushed(self, first + 1));
                 let text = alloc::format!("\nDPMI: exception {v:02X} (error {error:X}) at {cs:04X}:{eip:08X}\n");
                 let code = self
                     .ldt_get(cs as u16)
@@ -289,6 +338,7 @@ impl<H: Host> Dos<H> {
                 );
                 self.fail_exit(&text);
             }
+            v if v < 256 => self.reflect_software(v),
             _ => {}
         }
     }
@@ -299,12 +349,17 @@ impl<H: Host> Dos<H> {
         if !self.machine.protected() || self.rm_call {
             return self.guest(segment, u16::try_from(offset).ok()?, length);
         }
+        self.selected(segment, offset, length)
+    }
+
+    /// The memory at `selector:offset` by the program's descriptors, whatever mode the CPU is in.
+    pub(super) fn selected(&mut self, segment: u16, offset: u32, length: usize) -> Option<&mut [u8]> {
         let (_, limit, base) = cached(self.ldt_get(segment)?);
         let end = (offset as usize).checked_add(length)?;
         if length > 0 && end - 1 > limit as usize {
             return None;
         }
         let start = (base as usize).checked_add(offset as usize)?;
-        self.machine.memory.ram().get_mut(start..start.checked_add(length)?)
+        self.linear(start, length)
     }
 }

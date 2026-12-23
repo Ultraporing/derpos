@@ -1,0 +1,50 @@
+nothing queued: 0 []
+queue: true
+queue: true
+queue: true
+a plain sleep: 0 []
+alertable: 192 ["apc 1", "apc 2", "apc 3"]
+queue: true
+nested: 192 ["nested 7 begins", "apc 8", "nested 7 ends, slept 192"]
+one object: 0xc0 ["apc 4"]
+again: 0x102 []
+two objects: 0xc0 ["apc 5"]
+signal and wait: 0xc0 ["apc 6"]
+a port: 0 192 ["apc 8"]
+queue for no thread: 0
+another thread: true (192, ["apc 9"]) []
+connect: 0 997
+connect done early: false
+client: true
+connect event: 0
+connect result: (1, 0, 0) done true
+read: 1
+read: 1
+nothing yet: 0 []
+write: 1
+not before a wait: []
+done: 0 ["#1: error 0, 5 bytes", "#3: error 0, 5 bytes"] "hello"
+write: 1
+done: 0 ["#1: error 0, 5 bytes", "#2: error 0, 5 bytes", "#3: error 0, 5 bytes", "#3: error 0, 5 bytes"] "world"
+read: 1
+cancel: 1
+cancelled: 192 ["#1: error 995, 0 bytes"]
+read: 1
+broken: 192 ["#1: error 109, 0 bytes"]
+a failed start: 0 109
+has no routine: 0 []
+bogus handle: 0 6
+connect: 0 997
+connect done early: false
+client: true
+connect event: 0
+connect result: (1, 0, 0) done true
+with a port: 0 87
+write: 1
+written: 192 ["#4: error 0, 10 bytes"]
+read: 1
+read: 192 ["#5: error 0, 3 bytes"] "789"
+said "one", heard "<one>"
+said "two", heard "<two>"
+rest: "end of input", status Some(4)
+alertable: done

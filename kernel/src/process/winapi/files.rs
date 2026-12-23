@@ -1,6 +1,7 @@
 //! Files, handles and directories.
 
 use super::*;
+use crate::process::named;
 
 impl Process {
     /// Creates a handle for a Windows `CreateFile`.
@@ -19,7 +20,7 @@ impl Process {
             5 => 0x200,
             _ => 0,
         };
-        let path = self.dos_path(&path, true);
+        let path = self.user_path(&path, true);
         let new = disposition == 4 && self.lookup(&path).is_err();
         let result = self.open_named(path, flags);
         // a file that was created or emptied is so on the volume at once, as other calls expect
@@ -32,17 +33,17 @@ impl Process {
                 file.writing = false; // nothing is stored at close
             }
             self.close(result as u64);
-            self.win_error = error;
+            self.set_error(error);
             return INVALID_HANDLE as u64;
         }
         if result < 0 {
-            self.win_error = if result == ENOENT {
+            self.set_error(if result == ENOENT {
                 2
             } else if result == EEXIST {
                 80
             } else {
-                5
-            };
+                fileops::windows_error(result)
+            });
             INVALID_HANDLE as u64
         } else {
             result as u64 + HANDLE_BASE
@@ -53,7 +54,7 @@ impl Process {
 pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
     let fd = |handle: u64| handle.wrapping_sub(HANDLE_BASE);
     let ok = |condition: bool, p: &mut Process| {
-        p.win_error = if condition { 0 } else { 5 };
+        p.set_error(if condition { 0 } else { 5 });
         Done::Return(condition as u64)
     };
     let none = Done::Return(0);
@@ -67,9 +68,18 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         }),
         // WriteFile and WriteConsoleA(handle, buffer, count, &written, reserved)
         "WriteFile" | "WriteConsoleA" => {
+            let ov = if name == "WriteFile" { p.stack_argument(rsp, 0) } else { 0 };
+            if p.wants_overlapped(a[0], ov) {
+                return p.overlapped_io(true, [a[0], a[1], a[2], a[3], ov, 0]);
+            }
             let n = p.write(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
+            }
+            // a full pipe that never waits: nothing went in, and that is no error
+            if n == EAGAIN && p.never_waits(a[0]) {
+                p.store_dword(a[3], 0);
+                return Done::Return(1);
             }
             if n == EPIPE && p.pipe_failed(a[0], 232) {
                 p.store_dword(a[3], 0);
@@ -90,7 +100,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(a[1] as *const u16, units as usize) });
             let bytes = text.into_bytes();
             let buffer = p.heap_alloc(bytes.len() as u64);
-            if buffer == 0 || p.copy_in(buffer, &bytes, true, false).is_err() {
+            if buffer == 0 || p.copy_out(buffer, &bytes).is_err() {
                 return ok(false, p);
             }
             let written = p.write(fd(a[0]), buffer, bytes.len() as u64);
@@ -115,9 +125,25 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "ReadFile" => {
-            let n = p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF);
+            let ov = p.stack_argument(rsp, 0);
+            if p.wants_overlapped(a[0], ov) {
+                return p.overlapped_io(false, [a[0], a[1], a[2], a[3], ov, 0]);
+            }
+            p.winx.more_data = false;
+            // an empty pipe that never waits says so, even to a read of nothing
+            let empty = p.has_nothing_yet(a[0]);
+            let n = if empty { EAGAIN } else { p.read(fd(a[0]), a[1], a[2] & 0xFFFF_FFFF) };
+            if n == EAGAIN && p.pipe_failed(a[0], 232) {
+                p.store_dword(a[3], 0);
+                return none;
+            }
             if n >= 0 {
                 p.store_dword(a[3], n as u32);
+            }
+            // a message of a pipe that did not fit
+            if n >= 0 && core::mem::take(&mut p.winx.more_data) {
+                p.set_error(234);
+                return none;
             }
             // the end of a pipe is an error on Windows, not a read of nothing
             if n == 0 && a[2] & 0xFFFF_FFFF != 0 && p.pipe_failed(a[0], 109) {
@@ -153,7 +179,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     f.set_at(at);
                 }
             }
-            let status: u64 = if n < 0 {
+            let status: u64 = if n == EAGAIN && p.never_waits(a[0]) {
+                if name == "NtReadFile" { ioops::PIPE_EMPTY as u64 } else { 0 }
+            } else if n < 0 {
                 0xC000_0001
             } else if n == 0 && name == "NtReadFile" && length > 0 {
                 0xC000_0011
@@ -169,12 +197,24 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let disposition = p.stack_argument(rsp, 0) as u32;
             let path = if name == "CreateFileA" { p.path(a[0]) } else { p.wide(a[0], 1024) };
             let Some(path) = path else {
-                p.win_error = 87;
+                p.set_error(87);
                 return Done::Return(INVALID_HANDLE as u64);
             };
+            let overlapped = p.stack_argument(rsp, 1) & FLAG_OVERLAPPED != 0;
+            if path.eq_ignore_ascii_case("NUL") || path.eq_ignore_ascii_case(NUL_PATH) {
+                let inherit = p.asks_inherit(a[3]);
+                return Done::Return(p.open_nul(inherit));
+            }
+            if path.get(..named::PREFIX.len()).is_some_and(|head| head.eq_ignore_ascii_case(named::PREFIX)) {
+                let inherit = p.asks_inherit(a[3]);
+                return Done::Return(p.open_pipe_client(&path, a[1], (inherit, overlapped)));
+            }
             let handle = p.create_file(path, a[1], disposition);
-            if handle != INVALID_HANDLE as u64 && p.asks_inherit(a[3]) {
-                p.set_inherit(handle - HANDLE_BASE, true);
+            if handle != INVALID_HANDLE as u64 {
+                p.set_overlapped(handle - HANDLE_BASE, overlapped);
+                if p.asks_inherit(a[3]) {
+                    p.set_inherit(handle - HANDLE_BASE, true);
+                }
             }
             Done::Return(handle)
         }
@@ -183,6 +223,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Return(1)
         }
         "CloseHandle" => {
+            p.overlapped_closed(fd(a[0]));
             let result = p.close(fd(a[0]));
             ok(result >= 0, p)
         }
@@ -257,32 +298,55 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     8
                 }
                 _ => {
-                    p.win_error = 87;
+                    p.set_error(87);
                     return Done::Return(0);
                 }
             };
             if a[3] < length as u64 || !p.accessible(a[2], length as u64, true) {
-                p.win_error = 24;
+                p.set_error(24);
                 return Done::Return(0);
             }
             unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), a[2] as *mut u8, length) }
             ok(true, p)
         }
-        "GetCurrentDirectoryW" => Done::Return(p.put_wide(a[1], a[0], "C:\\")),
+        "GetCurrentDirectoryW" => {
+            let folder = p.current_folder();
+            Done::Return(p.put_wide(a[1], a[0], &folder))
+        }
         "GetCurrentDirectoryA" => {
-            if a[0] >= 4 && p.accessible(a[1], 4, true) {
-                unsafe { core::ptr::copy_nonoverlapping(b"C:\\\0".as_ptr(), a[1] as *mut u8, 4) }
-                Done::Return(3)
+            let mut folder = p.current_folder().into_bytes();
+            let needed = folder.len() as u64 + 1;
+            folder.push(0);
+            if a[0] >= needed && p.accessible(a[1], needed, true) {
+                unsafe { core::ptr::copy_nonoverlapping(folder.as_ptr(), a[1] as *mut u8, needed as usize) }
+                Done::Return(needed - 1)
             } else {
-                Done::Return(4)
+                Done::Return(needed)
             }
         }
-        // GetFullPathNameW(name, size, buffer, &file part): the name as it is
+        // GetFullPathNameW(name, size, buffer, &file part): the name from the current folder
         "GetFullPathNameW" => {
-            let Some(path) = p.wide(a[0], 1024) else { return none };
+            let Some(name) = p.wide(a[0], 32768).filter(|n| !n.is_empty()) else { return none };
+            let (path, file) = p.full_path(&name);
             let n = p.put_wide(a[2], a[1], &path);
-            p.store_qword(a[3], 0);
+            if n < a[1] {
+                let part = file.map_or(0, |i| a[2] + path[..i].encode_utf16().count() as u64 * 2);
+                p.store_qword(a[3], part);
+            }
             Done::Return(n)
+        }
+        "GetFullPathNameA" => {
+            let Some(name) = p.path(a[0]).filter(|n| !n.is_empty()) else { return none };
+            let (path, file) = p.full_path(&name);
+            let needed = path.len() as u64 + 1;
+            if a[1] < needed || !p.accessible(a[2], needed, true) {
+                return Done::Return(needed);
+            }
+            let mut bytes = path.clone().into_bytes();
+            bytes.push(0);
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), a[2] as *mut u8, bytes.len()) }
+            p.store_qword(a[3], file.map_or(0, |i| a[2] + i as u64));
+            Done::Return(needed - 1)
         }
         _ => Done::Next,
     }

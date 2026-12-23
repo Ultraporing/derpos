@@ -34,6 +34,8 @@ pub const DOS: Group = Group {
         "DOS: EXEC starts a program and returns its exit code to the parent",
         "DOS: a batch file sets variables, takes parameters, runs a program, tests ERRORLEVEL, loops and calls",
         "DOS: run starts a batch file through the DOS machine",
+        "DOS: run starts a .COM and an MZ .EXE of DOS in the DOS machine",
+        "DOS: run refuses a damaged 16-bit Windows program (NE) and says so",
         "DOS: the rarer INT 21h functions answer (free disk space)",
         "DOS: expanded memory pages are mapped into the window and keep their contents",
         "DOS: text written straight to the screen memory is shown and kept as text",
@@ -76,6 +78,31 @@ pub const USB: Group = Group {
     run: g_usb,
 };
 
+pub const DOS_DPMI: Group = Group {
+    name: "dos-dpmi",
+    needs: 0,
+    heavy: false,
+    weight: 3,
+    checks: &[
+        "DOS: a DPMI exception (division by zero) reaches the program's handler, which skips the instruction",
+        "DOS: DPMI runs real mode procedures, interrupt handlers and EXEC (0300-0302)",
+        "DOS: DPMI real mode calls work for a 32 bit program",
+        "DOS: a DPMI real mode callback reaches its protected mode handler (0303, 0304)",
+        "DOS: DPMI real mode callbacks work for a 32 bit program",
+        "DOS: DPMI timer interrupts reach the handler of the other mode",
+        "DOS: DPMI timer interrupts reach the handler of the other mode in a 32 bit program",
+        "DOS: a VESA mode is set and its linear frame buffer mapped and drawn from protected mode",
+        "DOS: a DPMI program started by EXEC ends in either mode and its parent goes on",
+        "DOS: the VESA frame buffer works for a 32 bit program",
+        "DOS: a file read into the window of a VESA mode lands in the bank it shows, edges too",
+        "DOS: DPMI raw mode switches and state save procedures (0305, 0306)",
+        "DOS: DPMI raw mode switches work for a 32 bit program",
+        "DOS: VESA scan line length, display start, palette and protected mode interface",
+        "DOS: VESA modes larger than the screen of the text console are not offered and refused",
+    ],
+    run: g_dos_dpmi,
+};
+
 pub const DOS_SOUND: Group = Group {
     name: "dos-sound",
     needs: 0,
@@ -86,6 +113,10 @@ pub const DOS_SOUND: Group = Group {
         "DOS: an AdLib channel plays a 1000 Hz tone through the audio stream (N Hz, N s)",
         "DOS: the AdLib rhythm section plays a 1000 Hz tom-tom (N Hz, N s)",
         "DOS: a Sound Blaster DMA block is played through the audio stream",
+        "DOS: Sound Blaster ADPCM of 4, 2.6 and 2 bits plays a 1000 Hz square wave (N Hz, N s)",
+        "DOS: the mixer's FM volume silences the AdLib",
+        "DOS: the Sound Blaster records from the microphone with `dos -m`",
+        "DOS: without `dos -m` the Sound Blaster records silence and opens no microphone",
     ],
     run: g_dos_sound,
 };
@@ -106,6 +137,8 @@ pub const SOUND: Group = Group {
         "sound: duplex codec lists an input",
         "record: 1 s from the microphone into a WAV file",
         "bad record arguments are reported",
+        "winmm: buffers are done by event and callback, pause and reset",
+        "winmm: a Windows program's 1000 Hz sound reaches the card (N Hz, N s)",
     ],
     run: g_sound,
 };

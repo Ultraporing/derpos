@@ -15,11 +15,13 @@ fn toggle(quote: Option<char>, c: char) -> Option<char> {
     }
 }
 
-/// Splits a line at `|` outside quotes.
+/// Splits a line at `|` outside quotes; the `||` of a `[[ ... ]]` at the start of the line is no pipe.
 pub fn split_pipeline(line: &str) -> Vec<&str> {
     let (mut parts, mut start, mut quote) = (Vec::new(), 0, None);
+    let test = double_test_end(line);
     for (i, c) in line.char_indices() {
         match c {
+            '|' if i < test => {}
             '"' | '\'' => quote = toggle(quote, c),
             '|' if quote.is_none() => {
                 parts.push(&line[start..i]);
@@ -30,6 +32,23 @@ pub fn split_pipeline(line: &str) -> Vec<&str> {
     }
     parts.push(&line[start..]);
     parts
+}
+
+/// Where the `]]` of a line that starts with `[[ ` ends (0 if the line is something else).
+fn double_test_end(line: &str) -> usize {
+    if !line.trim_start().starts_with("[[ ") {
+        return 0;
+    }
+    let mut quote = None;
+    for (i, c) in line.char_indices() {
+        let ends = |rest: &str| rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == '|');
+        match c {
+            '"' | '\'' => quote = toggle(quote, c),
+            ' ' if quote.is_none() && line[i..].starts_with(" ]]") && ends(&line[i + 3..]) => return i + 3,
+            _ => {}
+        }
+    }
+    0
 }
 
 /// A trailing `> file` or `>> file` (outside quotes): the command, append, the file.

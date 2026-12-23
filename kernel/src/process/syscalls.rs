@@ -1,5 +1,7 @@
 //! The Linux system call dispatcher.
 
+use super::sigfault::restartable;
+use super::signals::After;
 use super::*;
 
 /// Random bytes for the auxiliary vector and `getrandom`.
@@ -46,19 +48,26 @@ pub fn syscall(frame: &mut Frame) -> bool {
         task::exit_user();
         return true;
     }
+    let mut after = After::default();
     let result: i64 = match number {
         0 => process.read(a, b, c),
         1 => process.write(a, b, c),
         2 => process.open(a, b),
         // openat, relative to the current directory only (AT_FDCWD)
         257 if a as i32 == -100 => process.open(b, c),
+        257 => process.open_at(a, b, c),
+        80 => process.chdir(a),
+        81 => process.fchdir(a),
+        332 => process.statx(a, b, c, e),
         3 => process.close(a),
-        22 | 293 => process.pipe(a),
+        22 => process.pipe(a, 0),
+        293 => process.pipe(a, b),
         32 => process.duplicate(a, None),
         33 | 292 if a != b || number == 33 => process.duplicate(a, Some(b)),
+        292 => EINVAL, // dup3 with the same descriptor twice
         // fcntl: duplicate, and flags that mean nothing here
         72 => match b {
-            0 | 1030 => process.duplicate(a, None),
+            0 | 1030 => process.duplicate_from(a, None, c),
             1 => 0,
             3 => process.status_flags(a),
             2 => 0,
@@ -79,24 +88,50 @@ pub fn syscall(frame: &mut Frame) -> bool {
             Some(Err(e)) => e,
             None => EFAULT,
         },
-        89 => ENOENT,
         217 => process.getdents(a, b, c),
+        // epoll, eventfd, timerfd, signalfd and sendfile (epoll.rs, fds.rs, signalfd.rs, sendfile.rs)
+        213 | 291 => process.epoll_create(a, number == 291),
+        233 => process.epoll_ctl(a, b, c, d),
+        282 => process.signalfd(a, b, c, 0),
+        289 => process.signalfd(a, b, c, d),
+        232 => process.epoll_wait(a, b, c, d, 0, 8),
+        281 => process.epoll_wait(a, b, c, d, e, f),
+        284 => process.eventfd(a, 0),
+        290 => process.eventfd(a, b),
+        283 => process.timerfd_create(a, b),
+        286 => process.timerfd_settime(a, b, c, d),
+        287 => process.timerfd_gettime(a, b),
+        40 => process.sendfile(a, b, c, d),
         19 => process.vectored(false, a, b, c),
         20 => process.vectored(true, a, b, c),
-        // poll: event devices are ready when an event waits; terminals, pipes and files always are (evdev.rs)
-        7 if b <= 16 => process.poll(a, b, c as i32),
+        // poll, ppoll, select, pselect6 (poll.rs); pselect6 has its mask in a pointer pair, so no mask is passed
+        7 => process.poll(a, b, c, false, 0, 8),
+        271 => process.poll(a, b, c, true, d, e),
+        23 => process.select(a, [b, c, d], e, true, 0),
+        270 if f == 0 || process.accessible(f, 16, false) => {
+            let mask = if f == 0 { 0 } else { unsafe { (f as *const u64).read_unaligned() } };
+            process.select(a, [b, c, d], e, false, mask)
+        }
+        270 => EFAULT,
         12 => process.set_brk(a),
-        // mprotect and munmap are accepted and ignored: pages stay as they are
         10 => process.protect(a, b, c),
-        11 => 0,
-        // signals are never delivered, so setting them up always works
-        131 => 0,
+        11 => process.munmap(a, b),
         13 => process.sigaction(a, b, c),
         14 => process.sigprocmask(a, b, c),
         15 => process.sigreturn(frame),
         62 => process.send_signal(a as i64, b),
-        200 => process.send_signal(process.id as i64, b),
-        234 => process.send_signal(a as i64, c),
+        // rt_sigsuspend
+        130 if b != 8 => EINVAL,
+        130 => match process.take::<8>(a) {
+            Some(mask) => {
+                let (result, old) = process.suspend(u64::from_le_bytes(mask));
+                after.restore = Some(old);
+                result
+            }
+            None => EFAULT,
+        },
+        200 => process.send_thread_signal(None, a as i32 as i64, b),
+        234 => process.send_thread_signal(Some(a as i32 as i64), b as i32 as i64, c),
         // pause: until a signal comes
         34 => {
             while !process.interrupted() {
@@ -127,10 +162,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             0
         }
         // getcwd: files are all found from the shell's directory, shown as "/"
-        79 if b >= 2 && process.accessible(a, 2, true) => {
-            unsafe { core::ptr::copy_nonoverlapping(b"/\0".as_ptr(), a as *mut u8, 2) }
-            2
-        }
+        79 => process.getcwd(a, b),
         // gettimeofday and clock_gettime
         96 if process.accessible(a, 16, true) => {
             unsafe { (a as *mut [u64; 2]).write_unaligned([crate::clock::unix_time(), 0]) }
@@ -212,6 +244,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         57 | 58 => process.fork(frame, 0),
         59 => process.exec(frame, a, b),
         61 => process.wait(a, b, c),
+        247 => process.waitid(a as i32 as i64, b as i32 as i64, c, d, e, false),
         // futex: wait, wake and their bit set forms
         202 => match a_op(b) {
             0 | 9 => process.futex_wait(a, d_val(c), e_timeout(d), b & 127 == 9, b & 256 != 0),
@@ -230,12 +263,16 @@ pub fn syscall(frame: &mut Frame) -> bool {
             task::set_fs_base(b);
             0
         }
-        _ => ENOSYS,
+        _ => process.extra_syscall(number, a, b, c, d, frame.rsp),
     };
     if !free {
         own.unlock();
     }
     cpu::cli();
     frame.saved[14] = result as u64;
-    killed_for(Some(process), frame)
+    if result == EINTR && restartable(number, d) {
+        after.restart = Some(number);
+    }
+    // a 32 bit program's call: `syscall32` delivers once its registers are back
+    frame.cs != cpu::USER32_CODE && killed_for(Some(process), frame, after)
 }

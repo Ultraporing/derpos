@@ -19,7 +19,7 @@ fn every_rejection_names_its_reason() {
         parse(&pe.build()).err().unwrap()
     };
     assert!(reason(&|pe| pe.machine = 0x14C).contains("32-bit"));
-    assert!(reason(&|pe| pe.size_of_image = 0x500_0000).contains("64 MiB"));
+    assert!(reason(&|pe| pe.size_of_image = 0x1100_0000).contains("256 MiB"));
     assert!(reason(&|pe| pe.virtual_size = 0x20000).contains("outside the image"));
     assert!(reason(&|pe| pe.raw_size = Some(0x1000)).contains("cut off"));
     assert!(parse(b"MZ\0\0 a dos program").err().unwrap().contains("damaged"));
@@ -64,8 +64,8 @@ fn an_import_is_sorted_by_who_would_have_to_provide_it() {
     assert_eq!(kind("KERNEL32.dll", "ExitProcess"), Kind::Present);
     assert_eq!(kind("KERNEL32.dll", "NoSuchFunctionW"), Kind::Core);
     assert_eq!(kind("api-ms-win-core-file-l1-1-0.dll", "NoSuchFunctionW"), Kind::Core);
-    assert_eq!(kind("api-ms-win-crt-heap-l1-1-0.dll", "malloc"), Kind::Runtime);
-    assert_eq!(kind("VCRUNTIME140.dll", "_CxxThrowException"), Kind::Runtime);
+    assert_eq!(kind("api-ms-win-crt-utility-l1-1-0.dll", "qsort"), Kind::Runtime);
+    assert_eq!(kind("VCRUNTIME140.dll", "__RTDynamicCast"), Kind::Runtime);
     assert_eq!(kind("helper.dll", "help"), Kind::Present);
     assert_eq!(kind("helper.dll", "#3"), Kind::Ordinal);
     assert_eq!(kind("d3d11.dll", "D3D11CreateDevice"), Kind::System);

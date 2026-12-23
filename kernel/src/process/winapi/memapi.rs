@@ -1,8 +1,7 @@
 //! `VirtualAlloc` and its family, `GlobalAlloc`/`LocalAlloc` and the memory status.
 //!
-//! Page rights are only ever widened (the kernel writes into program memory after looking at the page tables, so
-//! another thread must not take a right away meanwhile). What a program asked for is kept aside, so that
-//! `VirtualProtect` and `VirtualQuery` answer as on Windows.
+//! `VirtualFree` gives the memory back, `VirtualProtect` sets the rights. The `PAGE_*` value a program asked for is
+//! kept aside, so that `VirtualQuery` answers as on Windows.
 
 use super::*;
 use crate::process::{END, PAGE_LIMIT};
@@ -13,6 +12,7 @@ const MEM_RESERVE: u64 = 0x2000;
 const MEM_DECOMMIT: u64 = 0x4000;
 const MEM_RELEASE: u64 = 0x8000;
 const MEM_FREE: u32 = 0x10000;
+const MEM_RESERVED: u32 = 0x2000;
 const MEM_PRIVATE: u32 = 0x2_0000;
 const MEM_IMAGE: u32 = 0x100_0000;
 /// The most allocations and single pages with rights of their own that are remembered.
@@ -25,9 +25,7 @@ const SCAN: u64 = 1 << 16;
 /// One `VirtualAlloc`.
 struct Region {
     allocation: u32, // the protection it was made with
-    pages: Vec<u32>, // the protection asked for, page by page
-    span: usize,     // the pages that are mapped from its start
-    released: bool,
+    pages: Vec<u32>, // the protection asked for, page by page; 0: decommitted
 }
 
 #[derive(Default)]
@@ -46,7 +44,7 @@ impl Regions {
 }
 
 /// The `mmap` rights of a `PAGE_*` value.
-fn rights(protect: u64) -> Option<u64> {
+pub(super) fn rights(protect: u64) -> Option<u64> {
     Some(match protect & 0xFF {
         0x01 => 0,
         0x02 => 1,
@@ -60,7 +58,7 @@ fn rights(protect: u64) -> Option<u64> {
 
 impl Process {
     fn fail_with(&mut self, error: u32) -> Done {
-        self.win_error = error;
+        self.set_error(error);
         Done::Return(0)
     }
 
@@ -68,38 +66,10 @@ impl Process {
     fn protection_of(&mut self, page: u64) -> Option<u32> {
         if let Some((base, i)) = self.winx.memory.find(page) {
             let region = &self.winx.memory.regions[&base];
-            return (!region.released).then(|| region.pages[i]);
+            return Some(region.pages[i]).filter(|&p| p != 0);
         }
         let mapped = self.page_protection(page)?;
         Some(self.winx.memory.others.get(&page).copied().unwrap_or(mapped))
-    }
-
-    /// Gives a released allocation that is big enough again, zeroed: a program that takes and frees a buffer all
-    /// the time must not run out. What is left over stays released, at the next 64 KiB.
-    fn reuse(&mut self, count: usize, bits: u64, protect: u32) -> Option<u64> {
-        let fits = self.winx.memory.regions.iter().filter(|(_, r)| r.released && r.span >= count);
-        let base = fits.min_by_key(|(_, r)| r.span).map(|(&base, _)| base)?;
-        for page in 0..count as u64 {
-            let physical = self.translate(base + page * PAGE, false)?;
-            // SAFETY: a mapped page of this process
-            unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
-        }
-        if self.protect(base, count as u64 * PAGE, bits) != 0 {
-            return None;
-        }
-        let region = self.winx.memory.regions.get_mut(&base)?;
-        let used = count.next_multiple_of(GRANULE);
-        let rest = region.span.saturating_sub(used);
-        if rest > 0 {
-            region.span = used;
-        }
-        (region.allocation, region.released) = (protect, false);
-        region.pages = alloc::vec![protect; count];
-        if rest > 0 && self.winx.memory.regions.len() < KEPT {
-            let left = Region { allocation: protect, pages: alloc::vec![protect; rest], span: rest, released: true };
-            self.winx.memory.regions.insert(base + used as u64 * PAGE, left);
-        }
-        Some(base)
     }
 
     fn virtual_alloc(&mut self, address: u64, size: u64, kind: u64, protect: u64) -> Done {
@@ -110,30 +80,22 @@ impl Process {
         let protect = protect as u32 & 0xFF;
         if address == 0 {
             let count = size.div_ceil(PAGE) as usize;
-            if let Some(base) = self.reuse(count, bits, protect) {
-                return Done::Return(base);
-            }
-            self.next_mapping = self.next_mapping.next_multiple_of(GRANULE as u64 * PAGE);
-            let start = self.mmap(0, size, bits, 0x22, u64::MAX, 0);
-            if start < 0 {
-                return self.fail_with(8);
-            }
+            let Some(start) = self.allocate(count as u64, GRANULE as u64, bits) else { return self.fail_with(8) };
             if self.winx.memory.regions.len() < KEPT {
                 let pages = alloc::vec![protect; count];
-                let region = Region { allocation: protect, pages, span: count, released: false };
-                self.winx.memory.regions.insert(start as u64, region);
+                self.winx.memory.regions.insert(start, Region { allocation: protect, pages });
             }
-            return Done::Return(start as u64);
+            return Done::Return(start);
         }
         // committing inside what was reserved before: the pages are there already
         let first = address & !(PAGE - 1);
         let count = (address - first).saturating_add(size).div_ceil(PAGE) as usize;
         let inside = self.winx.memory.find(first).filter(|(base, i)| {
             let region = &self.winx.memory.regions[base];
-            !region.released && i + count <= region.pages.len()
+            i + count <= region.pages.len()
         });
         let Some((base, i)) = inside else { return self.fail_with(487) };
-        if self.protect(first, count as u64 * PAGE, bits) != 0 {
+        if !self.commit(first, count as u64, bits) {
             return self.fail_with(8);
         }
         if let Some(region) = self.winx.memory.regions.get_mut(&base) {
@@ -145,26 +107,26 @@ impl Process {
     fn virtual_free(&mut self, address: u64, size: u64, kind: u64) -> Done {
         let found = self.winx.memory.find(address & !(PAGE - 1));
         if kind == MEM_RELEASE {
-            match found.filter(|&(base, _)| base == address && size == 0) {
-                Some((base, _)) => {
-                    if let Some(region) = self.winx.memory.regions.get_mut(&base) {
-                        region.released = true;
-                    }
-                    Done::Return(1)
-                }
-                None => self.fail_with(487),
+            let Some((base, _)) = found.filter(|&(base, _)| base == address && size == 0) else {
+                return self.fail_with(487);
+            };
+            let pages = self.winx.memory.regions[&base].pages.len();
+            if !self.unmap(base, pages as u64) {
+                return self.fail_with(8);
             }
+            self.winx.memory.regions.remove(&base);
+            Done::Return(1)
         } else if kind == MEM_DECOMMIT {
-            // what is committed again afterwards starts as zeros
+            // the memory goes back, the addresses stay reserved; what is committed again starts as zeros
             let Some((base, i)) = found else { return self.fail_with(487) };
             let pages = self.winx.memory.regions[&base].pages.len();
             let asked = (address % PAGE).saturating_add(size).div_ceil(PAGE) as usize;
             let count = if size == 0 { pages - i } else { asked.min(pages - i) };
-            for page in 0..count as u64 {
-                if let Some(physical) = self.translate((address & !(PAGE - 1)) + page * PAGE, false) {
-                    // SAFETY: a mapped page of this process
-                    unsafe { core::ptr::write_bytes(physical as *mut u8, 0, PAGE as usize) }
-                }
+            if !self.release(base + i as u64 * PAGE, count as u64) {
+                return self.fail_with(8);
+            }
+            if let Some(region) = self.winx.memory.regions.get_mut(&base) {
+                region.pages[i..i + count].fill(0);
             }
             Done::Return(1)
         } else {
@@ -186,6 +148,8 @@ impl Process {
             return self.fail_with(487);
         }
         let before = self.protection_of(first).unwrap_or(1);
+        // before the rights change: `old` may lie in the range
+        self.store_dword(old, before);
         if self.protect(first, count * PAGE, bits) != 0 {
             return self.fail_with(487);
         }
@@ -204,7 +168,6 @@ impl Process {
                 None => {}
             }
         }
-        self.store_dword(old, before);
         Done::Return(1)
     }
 
@@ -225,13 +188,8 @@ impl Process {
             Some((base, i)) => {
                 let region = &self.winx.memory.regions[&base];
                 let same = region.pages[i..].iter().take_while(|&&p| p == region.pages[i]).count();
-                if region.released {
-                    let rest = (region.pages.len() - i) as u64 * PAGE;
-                    (0, 0, rest, MEM_FREE, 1, 0)
-                } else {
-                    let size = same as u64 * PAGE;
-                    (base, region.allocation, size, MEM_COMMIT as u32, region.pages[i], MEM_PRIVATE)
-                }
+                let state = if region.pages[i] == 0 { MEM_RESERVED } else { MEM_COMMIT as u32 };
+                (base, region.allocation, same as u64 * PAGE, state, region.pages[i], MEM_PRIVATE)
             }
             None => {
                 let protect = self.protection_of(page);

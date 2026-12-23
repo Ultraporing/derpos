@@ -1,0 +1,63 @@
+# flow.ds: elif, case, lists, ${} forms, local, assignments in $(( )) and $(command). Run: ds flow.ds
+@trace off
+function kind
+  if test $1 -lt 0
+    echo negative
+  elif test $1 -eq 0
+    echo zero
+  else if test $1 -lt 10
+    echo small
+  else
+    echo big
+  end
+end
+for n in -5 0 7 99
+  echo $n is $(kind $n)
+end
+
+for f in notes.txt photo.png song.mp3 README
+  case $f in
+    *.txt|*.md)
+      echo $f: text
+      ;;
+    *.png|*.jpg)
+      echo $f: picture
+      ;;
+    [A-Z]*)
+      echo $f: capitalised
+      ;;
+    *)
+      echo $f: other
+      ;;
+  end
+end
+
+set NAME=derpscript.ds
+echo ${NAME} has ${#NAME} characters, base ${NAME:0:10}, ${NAME/script/OS}
+echo ${MISSING:-fallback} ${NAME:+set}
+
+set X=7
+function bump
+  local X=100
+  set X=$(( X + 1 ))
+  echo inside X=$X
+end
+bump
+echo outside X=$X
+
+set I=0
+while test $(( I++ )) -lt 3
+  echo tick $I
+end
+echo $(( X += 5 )) $(( X *= 2 )) $(( --X ))
+
+function each
+  for item in $@
+    echo "<$item>"
+  end
+end
+set LIST=(one "two words" three)
+each ${LIST[@]} last
+if [[ $NAME == *.ds && ( ${#LIST[@]} -eq 3 || $X -lt 0 ) ]]
+  echo list and pattern fit
+end

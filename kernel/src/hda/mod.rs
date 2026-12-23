@@ -18,7 +18,7 @@ mod setup;
 mod stream;
 mod wav;
 
-pub use capture::{MAX_SECONDS, RECORDING, record, source as record_source};
+pub use capture::{MAX_SECONDS, RECORDING, Recorder, record, source as record_source};
 pub use channel::{CLASS_NAMES, Class, Stream, list as channels};
 pub use wav::{parse_wav, tone, wav_file};
 
@@ -178,6 +178,7 @@ pub fn init() {
             continue;
         }
         f.write(4, f.read(4) & 0xFFFF | 6); // memory space and bus master
+        let base = crate::phys::phys_to_virt(base as u64) as usize;
         match Hda::start(base) {
             Some(hda) => {
                 let index = (hda.output_stream - 0x80) / 0x20;
@@ -198,6 +199,11 @@ pub fn status() -> Option<String> {
 /// Checks of the mixer and the codec graph search, for `selftest`.
 pub fn selftest() -> bool {
     mixer::selftest() && paths::selftest() && wav::selftest()
+}
+
+/// Waits until the mixer has taken something or a sound was queued, at most `ticks` timer ticks.
+pub fn wait(ticks: u64) {
+    mixer::wait(ticks);
 }
 
 /// Is there a sound card with an output?

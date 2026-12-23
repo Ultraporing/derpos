@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/Ultraporing/derpos/actions/workflows/ci.yml)
 [![release](https://github.com/Ultraporing/derpos/actions/workflows/release.yml/badge.svg)](https://github.com/Ultraporing/derpos/actions/workflows/release.yml)
-[![nightly](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml/badge.svg?branch=development)](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml)
+[![nightly](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml/badge.svg)](https://github.com/Ultraporing/derpos/actions/workflows/nightly.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Ultraporing/derpos/badge)](https://scorecard.dev/viewer/?uri=github.com/Ultraporing/derpos)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18186/badge)](https://www.bestpractices.dev/projects/18186)
 
@@ -38,6 +38,8 @@ data you care about.
 | ![Settings: display with rotation, zoom and resolution](docs/screenshots/settings-display.png) | ![Settings: auto localisation](docs/screenshots/settings-location.png) |
 | **Sound settings** | |
 | ![Settings: sound card, outputs and volumes](docs/screenshots/settings-sound.png) | |
+| **Windows message box** | |
+| ![A Windows program's message box with Yes, No and Cancel on the desktop](docs/screenshots/win-messagebox.png) | ![A 16-bit Windows program's window with text and a filled rectangle](docs/screenshots/win-16bit.png) |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
 | **Text editor (desktop)** | **`edit` (text mode)** |
@@ -65,16 +67,16 @@ More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 An earlier C version of the kernel is kept under the tag `c-reference`.
 
 ## Build and run
-    kernel\run.bat
+    tools\run\run.bat
 
 To attach a test disk (FAT32 and an empty Linux partition):
 
     tools/derptool/target/release/derptool mkdisk disk.img
-    kernel\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
+    tools\run\run.bat -drive format=raw,file=disk.img,if=none,id=data -device ide-hd,drive=data,bus=ide.1
 
 Then in the DerpOS shell: `lsblk`, `mount d1p1 -w`, `ls` (d0 is the system disk).
 
-To see the real disks of the PC (partitions and installed systems), start `kernel\run-hardware.bat` with "Run as
+To see the real disks of the PC (partitions and installed systems), start `tools\run\run-hardware.bat` with "Run as
 administrator"; `run-hardware.bat 0 2` attaches only those disks. Nothing is written to them: QEMU keeps writes in a
 temporary file (`snapshot=on`).
 
@@ -94,13 +96,18 @@ temporary file (`snapshot=on`).
 - User mode: `run` starts a static 64-bit ELF program (position independent, or linked at a fixed address
   between 0x200000 and the end of the range that `memmap` reports, normally 8 MiB) in its own
   address space. First system calls of the Linux ABI: open, read, write, lseek, close (files are held in memory),
-  exit, mmap (anonymous),
-  nanosleep, getpid, sched_yield, arch_prctl. A faulting program is stopped
+  exit, mmap (anonymous and private copies of files), munmap, mprotect and mremap, which give memory back and set
+  exactly the rights asked for, on every CPU,
+  nanosleep, getpid, sched_yield, arch_prctl, poll, select, epoll, eventfd, timerfd and signalfd (64-bit). A
+  faulting program is stopped
 - Linux programs: Alpine's static busybox runs (echo, ls, cat, sort, sha256sum, sh, ...; no /proc yet); threads (clone, futex), fork, execve, wait4, pipes, dup2 and signals
-- 32-bit programs (Linux): static i386 ELF programs with a C library (musl) run in compatibility mode, on page tables
-  that hold nothing but their own memory: `int 0x80`, thread local storage, heap and mappings. Not yet: 32-bit threads
-  and signals, dynamically linked programs, 32-bit Windows programs (#33)
-- Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
+- 32-bit programs (Linux): i386 ELF programs, static or dynamically linked (glibc and musl, with the libraries of an
+  installed Linux volume), run in compatibility mode, on page tables
+  that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork,
+  execve, signals (also for CPU faults), epoll, eventfd, signalfd and timerfd. Not yet:
+  32-bit Windows programs, sockets (#33)
+- 16-bit Windows programs (NE): small ones run, with windows; real Windows 3.x programs likely need more (#95, [docs](docs/windows-programs.md))
+- Windows programs (64-bit; tests compare them with the same program on Windows): files and folders, memory, threads and thread local storage, events, semaphores, mutexes, waitable timers, one-time initialization, the thread pool, child processes and pipes, DLLs beside the program. The C runtimes are taken read-only from the installed Windows the program belongs to (no Microsoft file ships with DerpOS); `shlwapi.dll` is DerpOS's own. Not yet: 32-bit programs, most programs with windows of their own, 3D games. See [docs/windows-programs.md](docs/windows-programs.md)
 - CPU vector units: XSAVE, AVX and AVX-512 state are saved per thread (tested with AVX in QEMU)
 - Sound (docs/sound.md): Intel HD Audio driver with a generic codec graph (output and input paths, headphone jacks), a kernel mixer (channels, rate conversion, class and master volumes); `sound`, `beep [hz] [ms]`, `play file.wav` (PCM, 8/16 bit), `volume`, `record file.wav [s]` (REC on the taskbar); a continuous non-blocking stream (`hda::stream_*`, ring buffer, `streamtone` tests it) for games
 - Which devices work: [docs/supported-hardware.md](docs/supported-hardware.md)
@@ -109,7 +116,7 @@ temporary file (`snapshot=on`).
   In QEMU's user network this reaches the internet. https is TLS 1.3 with a checked certificate chain (112 built-in Mozilla roots, MPL 2.0) and needs RDRAND (QEMU: `-cpu max`)
 - Disks with 4096-byte sectors: partitions and filesystems work through a 512-byte view
 - User programs: more Linux system calls (brk, writev, fstat, uname, clock_gettime, getrandom,
-  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`user-std/`) runs, lists directories and asks for file sizes
+  poll, ...), so that the start-up of a C library has what it asks for; a static Rust program with std and musl (`userland/linux/std/`) runs, lists directories and asks for file sizes
 - ISO 9660 with Joliet long names (read only): CD and DVD images
 - FAT12 and FAT16 (read only, short names): floppy images and old DOS disks, also without a partition table
 - FAT32 and exFAT: files get the time of the battery clock (UTC)
@@ -208,7 +215,7 @@ temporary file (`snapshot=on`).
 | `input` | the input layer: where keys go, queues, dropped events, hooks (see [docs/input.md](docs/input.md)) |
 | `chvt <1-6>`, `tty`, `who` | virtual consoles: switch (also Alt+F1 to Alt+F6), list them with their logins and programs, who is logged in where (see [docs/consoles.md](docs/consoles.md)) |
 | `mux`, `mux attach`, `mux ls` | terminal multiplexer: panes and windows on a console; Ctrl+B then `%` or `"` split, arrows focus, `x` close, `z` zoom, `c` new window, `n`/`p` change, `d` detach (see [docs/mux.md](docs/mux.md)) |
-| `mount <volume> [-w]`, `mount`, `umount [<volume>]` | mount (read-only unless `-w`; the volume by id `d1p2`, alias or label, the boot partition also as `DBoot`, the system volume as `DSystem`); `settings set Storage.Mount "<volume> -w, <other>"` mounts a list at every start, the first current and the others in the background (`settings save` keeps it; [docs/volumes.md](docs/volumes.md)); `mount` lists what is mounted, `mount <held volume>` switches to it, `umount <volume>` unmounts one |
+| `mount <volume> [-w]`, `mount <volume> <path> [-w]`, `mount`, `umount [<volume>\|<path>]` | mount (read-only unless `-w`; the volume by id `d1p2`, alias or label, the boot partition also as `DBoot`, the system volume as `DSystem`); `settings set Storage.Mount "<volume> -w, <other>"` mounts a list at every start, the first current and the others in the background (`settings save` keeps it; [docs/volumes.md](docs/volumes.md)); `mount` lists what is mounted, `mount <held volume>` switches to it, `umount <volume>` unmounts one |
 | `lsos` | list the installed operating systems (Windows, Linux) found on the volumes, with the volume each was found on |
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
@@ -236,7 +243,7 @@ temporary file (`snapshot=on`).
 ## Doom
 
 id Software's released Doom runs on DerpOS as a program you build yourself; bring your own game data. See
-[user-doom/README.md](user-doom/README.md).
+[userland/doom/README.md](userland/doom/README.md).
 
 **Trying it on a real PC:** build with `cargo build --release --features readonly` (in `kernel`). That build does not set the hardware clock and writes to no disk, except into a `log.bin` (256 KiB, made beforehand) on the FAT32 stick it starts from, next to `kernel/stick/autorun.txt`.
 

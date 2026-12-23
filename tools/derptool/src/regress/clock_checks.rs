@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// One boot with a stick that holds the test scripts and the examples of the repository's scripts folder.
+/// One boot with a stick that holds the test scripts and the examples of the repository's examples folder.
 pub fn g_time_script(r: &mut R) {
     let mut p = Plan::default();
     let clock = p.add(clock_steps());
@@ -205,6 +205,136 @@ fn script_checks(r: &mut R, o: &Outs) {
             && o[32].contains("arithmetic: division by zero")
             && !o[32].lines().any(|l| l.trim() == "never")
             && o[33].contains("st=1"),
+    );
+    r.check(
+        "DerpScript loops: for, while, break and continue",
+        has_all(
+            &o[34],
+            &["fruit: apple", "fruit: red pear", "fruit: plum", "n=1", "n=2", "n=4", "n=5", "stopped at 6"],
+        ) && !o[34].contains("n=3")
+            && !o[34].contains("n=6")
+            && o[35].contains("break outside of a loop")
+            && !o[35].contains("x-should")
+            && has_all(&o[36], &["a1", "b1", "c1", "done 0"])
+            && !o[36].contains("a2")
+            && !o[36].contains("never"),
+    );
+    r.check(
+        "DerpScript flow.ds: elif, case, ${} forms, local, assignments, $(command)",
+        has_all(
+            &o[37],
+            &["-5 is negative", "0 is zero", "7 is small", "99 is big", "notes.txt: text", "photo.png: picture"],
+        ) && has_all(
+            &o[37],
+            &[
+                "song.mp3: other",
+                "README: capitalised",
+                "derpscript.ds has 13 characters, base derpscript",
+                "derpOS.ds",
+                "<two words>",
+                "list and pattern fit",
+            ],
+        ) && has_all(&o[37], &["fallback set", "inside X=101", "outside X=7", "tick 1", "tick 3", "12 24 23"])
+            && !o[37].contains("tick 4"),
+    );
+    r.check(
+        "DerpScript strings: ${} substring, default, replace; $(command); arithmetic assignment; local",
+        has_all(&o[38], &["6 cde abcdef dflt set-now set-now abXYdef ef ef", "[hello world] nested", "$(echo no)"])
+            && has_all(&o[38], &["42 42 42 43 41 1", "f-sees changed", "after abcdef"]),
+    );
+    r.check(
+        "DerpScript case and elif; a pipe inside $( ) works",
+        has_all(&o[39], &["matched", "none 0", "elif-ok", "a b cx"]) && !o[39].contains("wrong"),
+    );
+    r.check(
+        "DerpScript bad input: bad substitution, output with a redirect, local outside a function",
+        has_all(&o[40], &["bad substitution", "command substitution", "local: only inside a function", "st=1", "L=[]"])
+            && !o[40].contains("never"),
+    );
+    r.check(
+        "DerpScript ${V#pat} ${V%pat}, here-documents and here-strings, arrays",
+        has_all(&o[41], &["b/file.tar.gz file.tar.gz a/b/file.tar a/b/file a/b/file.tar.gz /b/file.tar.gz"])
+            && has_all(
+                &o[41],
+                &["hello Derp don't", "  indented", "raw $NAME", "apple", "pear", "lit $NAME", "is Derp"],
+            )
+            && has_all(&o[41], &["3 two words one two words three", "5 [] five 9", "three x", "[] 0"]),
+    );
+    r.check(
+        "DerpScript trap EXIT and ERR, set +e, [[ ]] patterns, set -u",
+        has_all(&o[42], &["continued 1", "m2 1", "m1 0", "unbound variable", "after-unset 1", "[]", "err-seen"])
+            && has_all(&o[42], &["bye 1", "line 17 failed"])
+            && !o[42].contains("never"),
+    );
+    r.check(
+        "DerpScript: an unfinished here-document or one in a condition is found before anything runs",
+        o[43].contains("has no end line")
+            && o[45].contains("goes on a plain command line")
+            && !o[43].contains("x-should")
+            && !o[45].contains("x-should"),
+    );
+    r.check(
+        "DerpScript: bad array index, here-string to a non-filter, bad trap, cuts that do not match",
+        has_all(&o[44], &["not 0..64", "cannot read from a pipe", "usage: trap", "abc-abc-ab", "ok-end"]),
+    );
+    r.check(
+        "DerpScript: ERR trap (not for an ignored failure), exit in it, empty word in [[ ]], quoted pattern",
+        has_all(&o[46], &["e1 1", "e2 0", "q1 1", "q2 0", "q3 1", "q4 0", "q5 1"])
+            && o[46].contains("line 17 failed") == false
+            && o[46]
+                .split_once("after-ignored")
+                .is_some_and(|(a, b)| !a.contains("err-trap") && b.contains("err-trap"))
+            && !o[46].contains("never")
+            && o[46].matches("once-told").count() == 1,
+    );
+    r.check(
+        "DerpScript: a here-string in a condition is refused before anything runs",
+        o[47].contains("goes on a plain command line") && !o[47].contains("x-should"),
+    );
+    list_checks(r, o);
+}
+
+fn list_checks(r: &mut R, o: &Outs) {
+    r.check(
+        "DerpScript $@ and ${A[@]}: elements with spaces stay whole, shift, more than nine arguments",
+        has_all(&o[48], &["n=3 1=[a b] 2=[c]", "n=4 1=[a b] 2=[c]", "n=4 1=[prea b] 2=[c]"])
+            && has_all(&o[48], &["item [a b]", "item [c]", "item []", "item [d|e]"])
+            && has_all(&o[48], &["el [one]", "el [two words]", "el [it's]", "5 two words", "len 18"])
+            && has_all(&o[48], &["n=0 1=[] 2=[]", "twelfth zz of 12", "after [] it's a b", "doc one two words it's"])
+            && has_all(&o[48], &["left 3 c", "left 1 d|e", "st=1"]),
+    );
+    r.check(
+        "DerpScript [[ ]]: && and ||, ! and parentheses, quoted characters inside a [...] class",
+        has_all(&o[49], &["r1=0", "r2=1", "r3=0", "r4=1", "r5=1", "r6=0", "r7=1", "r8=0", "r9=0", "r10=2"]),
+    );
+    r.check(
+        "DerpScript $(( )) as a statement and as a condition",
+        has_all(&o[50], &["X=5", "big", "N=5 X=-1", "division by zero", "failed (status 1)"])
+            && !o[50].contains("never"),
+    );
+    r.check(
+        "$(command) at the prompt; output with a pipe character is refused",
+        o[51].contains("[hi there] 2 $(echo raw)")
+            && o[52].contains("command substitution")
+            && !o[52].lines().any(|l| l.trim().starts_with("never"))
+            && o[53].contains("st=1"),
+    );
+    r.check(
+        "wait: all background programs, one with its exit code, an unknown number",
+        o[56].contains("done (0)")
+            && !o[56].contains("running")
+            && o[59].contains("w=0")
+            && o[60].contains("no such program"),
+    );
+    r.check(
+        "run: a script with a #! line starts its interpreter, a missing one is explained",
+        has_all(&o[61], &["I.SH is", "bytes"])
+            && o[62].contains("/nothing/sh: the interpreter")
+            && o[63].contains("without a #! line"),
+    );
+    r.check(
+        "$( ) at the prompt: set -u ends with the line, its EXIT trap runs",
+        has_all(&o[64], &["left", "ab c"]) && o[65].contains("u=[]"),
     );
 }
 

@@ -161,7 +161,7 @@ impl Process {
             return Done::Return(units.len() as u64);
         }
         if units.len() > capacity || !self.accessible(address, units.len() as u64 * 2, true) {
-            self.win_error = 122;
+            self.set_error(122);
             return Done::Return(0);
         }
         for (i, u) in units.iter().enumerate() {
@@ -172,7 +172,7 @@ impl Process {
 
     fn compare(&mut self, (a, na): (u64, u64), (b, nb): (u64, u64), ignore_case: bool, ordinal: bool) -> Done {
         let (Some(mut x), Some(mut y)) = (self.units(a, na), self.units(b, nb)) else {
-            self.win_error = 87;
+            self.set_error(87);
             return Done::Return(0);
         };
         // the NUL counted for a negative length is not part of the text
@@ -191,7 +191,7 @@ impl Process {
     /// `LCMapString`: upper or lower case, or a sort key (bytes).
     fn map_string(&mut self, flags: u64, (from, count): (u64, u64), to: u64, capacity: u64) -> Done {
         let Some(units) = self.units(from, count) else {
-            self.win_error = 87;
+            self.set_error(87);
             return Done::Return(0);
         };
         if flags & 0x400 != 0 {
@@ -204,7 +204,7 @@ impl Process {
             key.push(0);
             let capacity = capacity as u32 as usize;
             if capacity != 0 && (key.len() > capacity || !self.accessible(to, key.len() as u64, true)) {
-                self.win_error = 122;
+                self.set_error(122);
                 return Done::Return(0);
             }
             if capacity != 0 {
@@ -224,14 +224,14 @@ impl Process {
     fn locale_info(&mut self, locale: u64, kind: u32, data: u64, capacity: u64, wide: bool) -> Done {
         let number = kind & 0x2000_0000 != 0;
         let Some(text) = information(locale & 0xFFFF_FFFF, kind & 0xFFFF) else {
-            self.win_error = 1004;
+            self.set_error(1004);
             return Done::Return(0);
         };
         if number {
             let value: u32 = text.parse().unwrap_or(0);
             if capacity as u32 != 0 {
                 if !self.accessible(data, 4, true) {
-                    self.win_error = 122;
+                    self.set_error(122);
                     return Done::Return(0);
                 }
                 self.store_dword(data, value);
@@ -247,7 +247,7 @@ impl Process {
             return Done::Return(needed);
         }
         if (capacity as u32 as u64) < needed || !self.accessible(data, needed, true) {
-            self.win_error = 122;
+            self.set_error(122);
             return Done::Return(0);
         }
         unsafe {
@@ -277,6 +277,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let (to, capacity) = (p.stack_argument(rsp, 0), p.stack_argument(rsp, 1));
             p.map_string(a[1], (a[2], a[3]), to, capacity)
         }
+        // GetLocaleInfoEx(locale name, type, data, size): every name is the one language there is
+        "GetLocaleInfoEx" => p.locale_info(0x409, a[1] as u32, a[2], a[3], true),
         "GetLocaleInfoW" | "GetLocaleInfoA" => p.locale_info(a[0], a[1] as u32, a[2], a[3], name.ends_with('W')),
         // GetStringTypeW(type, text, count, types): only the first type says something here
         "GetStringTypeW" => match p.units(a[1], a[2]) {
@@ -288,7 +290,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 Done::Return(1)
             }
             _ => {
-                p.win_error = 87;
+                p.set_error(87);
                 Done::Return(0)
             }
         },

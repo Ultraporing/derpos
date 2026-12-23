@@ -16,3 +16,12 @@ repos:
   hooks:
   - id: end-of-file-fixer
   - id: trailing-whitespace
+
+- repo: local
+  hooks:
+  - id: layout
+    name: top-level layout (derptool layout)
+    entry: cargo run --quiet --release --manifest-path tools/derptool/Cargo.toml -- layout
+    language: system
+    pass_filenames: false
+    always_run: true

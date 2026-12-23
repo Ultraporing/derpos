@@ -7,7 +7,7 @@
 //! the thread's kernel stack; the way back is the reverse. The 32 bit code descriptor is present only while a 32 bit
 //! thread runs, the 64 bit one and `syscall` are off then: there is no other way into the kernel from such a program.
 
-use super::{rdmsr, tls, wrmsr};
+use super::{ldt, rdmsr, tls, wrmsr};
 use crate::paging::{self, alias};
 use crate::task::MAX_CPUS;
 use alloc::boxed::Box;
@@ -39,8 +39,12 @@ global_asm!(
     ".set vector, vector + 1",
     ".endr",
     "isr_common:",
-    "cmp qword ptr [rsp + 24], 0x3B", // from a 32 bit program: on its page tables and the entry stack
+    // from a 32 bit program (CS 0x3B) or a 16 bit one (a selector of the LDT): on its page tables and the entry stack
+    "test byte ptr [rsp + 24], 4",
+    "jnz 7f",
+    "cmp qword ptr [rsp + 24], 0x3B",
     "jne 1f",
+    "7:",
     "push rax",
     "mov rax, [rsp + 64]", // the kernel's view of this process
     "mov cr3, rax",
@@ -81,6 +85,8 @@ global_asm!(
     "jz 3f",
     "mov byte ptr [rax], 0",
     "3:",
+    "test byte ptr [rsp + 144], 4",
+    "jnz 6f",
     "cmp qword ptr [rsp + 144], 0x3B",
     "je 6f",
     // A frame made by `syscall` goes back with sysret, which is faster than iretq.
@@ -108,9 +114,12 @@ global_asm!(
     "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
     "add rsp, 16",
     "push rax",
+    "test byte ptr [rsp + 16], 4", // a 16 bit program keeps its own DS and ES (ldt.rs)
+    "jnz 8f",
     "mov eax, 0x2B", // iretq cleared the kernel's data segments for the program, which needs them in 32 bit mode
     "mov ds, ax",
     "mov es, ax",
+    "8:",
     "push rbx",
     "swapgs",
     "mov rax, gs:[16]", // this CPU's entry stack
@@ -132,7 +141,7 @@ global_asm!(
     "mov rsp, rax",
     "movabs rax, offset isr_compat_leave",
     "push rbx",
-    "movabs rbx, 0xFFFFFF8000000000",
+    "movabs rbx, 0x8000000000", // from the image window to the alias (paging::alias - higher::WINDOW)
     "add rax, rbx",
     "pop rbx",
     "jmp rax",
@@ -214,7 +223,7 @@ struct IdtEntry {
 const PRESENT: u64 = 1 << 47; // of a segment descriptor
 // null, kernel code and data, TSS (two slots), user data, 64 bit user code, 32 bit user code (absent), the slot of a
 // 32 bit thread's storage (tls.rs)
-type Gdt = [u64; 9];
+type Gdt = [u64; 11];
 const GDT_INITIAL: Gdt = [
     0,
     0x00AF9A000000FFFF,
@@ -224,6 +233,8 @@ const GDT_INITIAL: Gdt = [
     0x00CFF2000000FFFF,
     0x00AFFA000000FFFF,
     0x00CFFA000000FFFF & !PRESENT,
+    0,
+    0, // the descriptor of the LDT of 16 bit programs (ldt.rs), two slots
     0,
 ];
 
@@ -305,8 +316,8 @@ unsafe fn fill_idt(at: fn(u64) -> u64) {
                 offset_low: handler as u16,
                 selector: 0x08,
                 ist: (n == 8) as u8,
-                // programs may raise `int 0x80`, nothing else
-                flags: if n == INT80_VECTOR as usize { 0xEE } else { 0x8E },
+                // programs may raise `int 0x80`, `int3` and `into`, nothing else
+                flags: if [3, 4, INT80_VECTOR as usize].contains(&n) { 0xEE } else { 0x8E },
                 offset_mid: (handler >> 16) as u16,
                 offset_high: (handler >> 32) as u32,
                 zero: 0,
@@ -349,6 +360,15 @@ unsafe fn move_tables(cpu: usize, gdt: *mut Gdt, tss: *mut Tss, fault_stack: u64
     show(gdt as u64, size_of::<Gdt>(), false);
     show(tss as u64, size_of::<Tss>(), false);
     show(fault_stack, 8192, false);
+    let table = Box::leak(Box::new(ldt::Table([0; 512])));
+    let table_at = table as *mut ldt::Table as u64;
+    show(table_at, size_of::<ldt::Table>(), false);
+    let descriptor = ldt::register(cpu, table, alias(table_at));
+    // SAFETY: this CPU's table, whose slot no register refers to yet
+    unsafe {
+        (*gdt)[ldt::GDT_SLOT] = descriptor[0];
+        (*gdt)[ldt::GDT_SLOT + 1] = descriptor[1];
+    }
     SLOTS_OF[cpu].store(entry.slots.as_mut_ptr(), Ordering::Relaxed);
     ENTRIES[cpu].entry_top.store(alias(entry.slots.as_ptr() as u64), Ordering::Relaxed);
     TSS_OF[cpu].store(tss, Ordering::Relaxed);

@@ -20,7 +20,25 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run demo.elf badstack",
         "echo alive",
         "run demo.elf eatmem",
-        "echo alive"
+        "echo alive",
+        "run xlibc.elf proc",
+        "run xlibc.elf threads",
+        "run xlibc.elf signals",
+        "run zne16.exe",
+        "run znegp.exe",
+        "run zneks.exe",
+        "run znebad.exe",
+        "run zneimp.exe",
+        "run zne16.exe",
+        "echo alive",
+        "mount d0p1 -w",
+        "run znecrt.exe alpha beta",
+        "run zneuaf.exe",
+        "mount d0p1",
+        "run xlibc.elf faults",
+        "run zneint.exe",
+        "run x86dyn.elf",
+        "run xlibc.elf events",
     ]
 }
 
@@ -46,6 +64,8 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check("64 bit program using int 80h is stopped", stopped(&o[5], "CPU exception 128"));
     let libc = ["libc: hello 32 2.500", "libc: heap 1000 3145728", "libc: open -1 errno 2", "exit code 7"];
     r.check("32 bit program with a C library: printf, malloc, errno", libc.iter().all(|w| o[6].contains(w)));
+    let files = ["libc: files ok size>0 1", "libc: time ok sleep ok", "libc: dir ok"];
+    r.check("32 bit program: stat64, lseek, time, nanosleep and directories", files.iter().all(|w| o[6].contains(w)));
     let taken_back = o[7].contains("stack segment taken back") && o[7].contains("exit code 3");
     r.check("32 bit program: an emptied stack segment and event records", taken_back);
     r.check("32 bit programs run again afterwards", works(&o[8]) && o[10].contains("alive"));
@@ -62,4 +82,72 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "a signal without room on the stack ends the program only",
         o[12].contains("signal without a stack") && o[12].contains("exit code 139") && o[13].contains("alive"),
     );
+    let proc = ["libc: fork ok", "libc: execd 2", "libc: exec ok", "exit code 7"];
+    r.check("32 bit program: fork, vfork, waitpid, wait4 and execve", proc.iter().all(|w| o[16].contains(w)));
+    let threads = ["libc: threads ok total 8000", "libc: clone ok", "exit code 7"];
+    r.check(
+        "32 bit program: pthreads with clone, thread local storage and futex",
+        threads.iter().all(|w| o[17].contains(w)),
+    );
+    let signals = [
+        "libc: frames ok",
+        "libc: sigreturn sanitised ok",
+        "libc: sigmask ok",
+        "libc: sigaltstack ok",
+        "libc: signal arguments ok",
+        "libc: forged frames ok",
+        "libc: pthread_kill ok",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit program: signal frames, masks and tgkill, forged frames",
+        signals.iter().all(|w| o[18].contains(w)),
+    );
+    let waits = ["libc: waitid ok", "libc: thread fork ok", "libc: execd 2", "libc: thread exec ok"];
+    r.check("32 bit program: waitid, fork and execve from threads", waits.iter().all(|w| o[18].contains(w)));
+    let faults = [
+        "libc: faults 1 1 1 1",
+        "libc: fatal faults 21 11 8",
+        "libc: restart ok interrupt ok",
+        "libc: sigsuspend ok sigchld ok",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit program: CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD",
+        faults.iter().all(|w| o[30].contains(w)),
+    );
+    let win16 = ["hello from 16 bit", "segments kept", "[NE16] a box from 16 bit", "exit code 7"];
+    let works = |out: &str| win16.iter().all(|w| out.contains(w));
+    r.check("16 bit program: segments, relocations, KERNEL and USER by ordinal, preemption", works(&o[19]));
+    // a real CPU reports the limit as exception 13, QEMU does not check limits and faults on the page (14)
+    let stopped = |out: &str, exception: &str| {
+        out.contains("about to try") && out.contains(exception) && !out.contains("NOT STOPPED")
+    };
+    r.check(
+        "16 bit program cannot reach beyond its segments or load a kernel selector",
+        (stopped(&o[20], "CPU exception 13") || stopped(&o[20], "CPU exception 14"))
+            && stopped(&o[21], "CPU exception 13")
+            && stopped(&o[31], "int 80h outside the thunks"),
+    );
+    r.check(
+        "16 bit program: a looping relocation chain and an unknown import are refused",
+        o[22].contains("damaged NE file")
+            && o[23].contains("does not provide")
+            && !o[22].contains("NOT STOPPED")
+            && works(&o[24])
+            && o[25].contains("alive"),
+    );
+    let crt = ["alpha beta|", "sixteen bits read back", "memory works", "exit code 5"];
+    r.check(
+        "16 bit program: start-up code, command line, DOS files, global and local memory, imports by name",
+        crt.iter().all(|w| o[27].contains(w)),
+    );
+    r.check(
+        "16 bit program: a freed selector kept in ES faults the program, not the kernel",
+        stopped(&o[28], "CPU exception 13") || stopped(&o[28], "CPU exception 14"),
+    );
+    let dynamic = ["x86ld: auxiliary vector and file mapping work", "x86dyn: the program runs", "exit code 7"];
+    r.check("32 bit program with an interpreter: auxv, mmap2 of a file", dynamic.iter().all(|w| o[32].contains(w)));
+    let events = ["libc: epoll eventfd ok", "libc: signalfd ok", "libc: timerfd ok", "exit code 7"];
+    r.check("32 bit program: epoll, eventfd, signalfd and timerfd", events.iter().all(|w| o[33].contains(w)));
 }

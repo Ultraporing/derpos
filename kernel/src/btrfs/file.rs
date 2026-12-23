@@ -65,6 +65,10 @@ impl Btrfs {
 }
 
 impl FileSystem for Btrfs {
+    fn case_sensitive(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "btrfs"
     }

@@ -48,15 +48,7 @@ impl Process {
                 return EFAULT;
             }
             let [seconds, nanoseconds] = unsafe { (timeout as *const [u64; 2]).read_unaligned() };
-            let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ)
-                + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
-            deadline = Some(if !absolute {
-                cpu::ticks() + ticks
-            } else if realtime {
-                cpu::ticks() + ticks.saturating_sub(crate::clock::unix_time().saturating_mul(cpu::TIMER_HZ))
-            } else {
-                ticks
-            });
+            deadline = Some(futex_deadline(seconds, nanoseconds, absolute, realtime));
         }
         self.futex_wait_until(address, expected, deadline)
     }
@@ -103,7 +95,9 @@ impl Process {
     pub(super) fn thread_exit(&mut self, group: bool, code: i32) {
         let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if last {
+            self.flush_mappings(); // whatever the end of the program was: a return, a fault, a kill
             crate::gui::native::close_all(self.id as u32);
+            self.winx.end_sound();
             // the other end of a pipe must see the close
             self.files.clear();
             self.stdio = [None, None, None];
@@ -116,6 +110,7 @@ impl Process {
         }
         if last {
             self.own.ended.store(true, Ordering::Release);
+            self.tell_parent();
             task::wake(key(&self.shared.family)); // wait4
         }
         // a thread that waits for this one (pthread_join) listens here
@@ -155,6 +150,7 @@ impl Process {
         // counted before the thread can run: one that ends at once must not take the count below its start
         self.own.live.fetch_add(1, Ordering::AcqRel);
         let (handle, tid) = task::spawn_thread(frame.thread_copy(stack), self.root, pointer, tls, clear);
+        self.own.targets.add(tid, handle.clone());
         self.own.threads.lock().push(handle);
         for (flag, address) in [(0x100000, parent_tid), (0x1000000, child_tid)] {
             if flags & flag != 0 && address % 4 == 0 && self.accessible(address, 4, true) {
@@ -162,6 +158,19 @@ impl Process {
             }
         }
         tid as i64
+    }
+}
+
+/// The time in ticks at which a futex wait with this timeout ends; `absolute` and `realtime` say what it means.
+pub(super) fn futex_deadline(seconds: u64, nanoseconds: u64, absolute: bool, realtime: bool) -> u64 {
+    let ticks = seconds.min(1 << 30).saturating_mul(cpu::TIMER_HZ)
+        + nanoseconds.min(999_999_999) / (1_000_000_000 / cpu::TIMER_HZ);
+    if !absolute {
+        cpu::ticks() + ticks
+    } else if realtime {
+        cpu::ticks() + ticks.saturating_sub(crate::clock::unix_time().saturating_mul(cpu::TIMER_HZ))
+    } else {
+        ticks
     }
 }
 

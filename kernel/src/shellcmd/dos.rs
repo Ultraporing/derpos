@@ -1,13 +1,15 @@
 //! `dos <program.com|.exe> [arguments]`: runs a DOS program in a real mode guest (docs: vm/dos).
 
-use super::dosgfx::Gfx;
+use super::dosgfx::{self, Gfx};
 use crate::efi;
 use crate::files::Files;
 use crate::fs::{FileSystem, Kind};
 use crate::input::{KeyEvent, Mods, Source};
+use crate::session::{Right, policy};
 use crate::vm::dos::{self, GuestKey, Host, fileio::Found};
 use crate::{console, input, println, script, task};
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -23,6 +25,8 @@ struct Shell<'a> {
     dpmi: bool,
     gfx: Gfx,
     title: String,
+    /// The program uses the mouse driver: pointer reports come to the queue of its console.
+    pointing: bool,
     /// The mouse of the text console since the last look, and the buttons held.
     mouse: (i32, i32),
     buttons: u8,
@@ -30,6 +34,9 @@ struct Shell<'a> {
     tablet: Option<(u16, u16)>,
     /// The machine's channel of the kernel mixer while it makes sound.
     audio: Option<crate::hda::Stream>,
+    /// The user allowed the program to record from the microphone (`-m`).
+    microphone: bool,
+    recorder: Option<crate::hda::Recorder>,
 }
 
 impl Shell<'_> {
@@ -73,10 +80,6 @@ impl Host for Shell<'_> {
         if self.gfx.has_window() {
             return self.gfx.poll();
         }
-        // the pointer of the text console goes to the desktop's queue
-        while let Some(input::Event::Mouse(report)) = input::next_event(input::Target::DESKTOP) {
-            self.pointer(report);
-        }
         loop {
             let event = input::script::next()
                 .map(|c| input::Event::Key(typed_key(c)))
@@ -109,6 +112,13 @@ impl Host for Shell<'_> {
         })
     }
 
+    fn use_mouse(&mut self) {
+        if !core::mem::replace(&mut self.pointing, true) {
+            input::want_pointer(input::console_target(), true);
+            crate::gui::report("gui: a DOS program reads the mouse"); // tests move it after this line
+        }
+    }
+
     fn idle(&mut self) {
         task::wait(crate::process::background_key(), 1);
     }
@@ -133,6 +143,37 @@ impl Host for Shell<'_> {
     fn audio_stop(&mut self) {
         if let Some(s) = self.audio.take() {
             s.drain();
+        }
+    }
+
+    fn record_start(&mut self) -> bool {
+        if !self.microphone || self.recorder.is_some() {
+            return self.recorder.is_some();
+        }
+        match crate::hda::Recorder::start() {
+            Ok(recorder) => {
+                println!("dos: RECORDING from the microphone");
+                self.recorder = Some(recorder);
+                true
+            }
+            Err(e) => {
+                println!("dos: no recording: {e}");
+                false
+            }
+        }
+    }
+
+    fn record_take(&mut self, samples: &mut VecDeque<i16>) {
+        let mut stereo = Vec::new();
+        if let Some(recorder) = self.recorder.as_mut() {
+            recorder.take(&mut stereo, 8192);
+        }
+        samples.extend(stereo.chunks_exact(2).map(|f| ((f[0] as i32 + f[1] as i32) / 2) as i16));
+    }
+
+    fn record_stop(&mut self) {
+        if self.recorder.take().is_some() {
+            println!("dos: recording stopped");
         }
     }
 
@@ -184,7 +225,7 @@ impl Host for Shell<'_> {
         } else {
             match path.strip_prefix("A:") {
                 Some(rest) => self.floppy.as_mut()?.list(rest).ok()?,
-                None => self.files.list(path).ok()?,
+                None => self.files.list_dir(path).ok()?,
             }
         };
         Some(
@@ -213,6 +254,10 @@ impl Host for Shell<'_> {
         }
     }
 
+    fn graphics_limit(&mut self) -> (usize, usize) {
+        dosgfx::limit()
+    }
+
     fn show(&mut self, width: usize, height: usize, rgb: &[u32]) {
         self.gfx.show(width, height, rgb);
     }
@@ -230,12 +275,13 @@ impl Host for Shell<'_> {
     }
 }
 
-/// The place of a batch file among the words of `dos`: the first word that is not an option (`-p`, `-a x`, `-d x`).
+/// The place of a batch file among the words of `dos`: the first word that is not an option (`-p`, `-m`, `-a x`,
+/// `-d x`).
 fn batch_at(words: &[String]) -> Option<usize> {
     let mut at = 0;
     while at < words.len() {
         match words[at].as_str() {
-            "-p" => at += 1,
+            "-p" | "-m" => at += 1,
             "-a" | "-d" => at += 2,
             word => return super::batchrun::is_batch(word).then_some(at),
         }
@@ -260,9 +306,16 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     let mut raw = None;
     let mut cd = None;
     let mut dpmi = false;
-    if words.first().is_some_and(|w| w == "-p") {
-        dpmi = true;
+    let mut microphone = false;
+    while let Some(option) = words.first().filter(|w| *w == "-p" || *w == "-m") {
+        match option.as_str() {
+            "-p" => dpmi = true,
+            _ => microphone = true,
+        }
         words.remove(0);
+    }
+    if microphone && !policy::refuse_unless(Right::Audio) {
+        return;
     }
     // `-d <volume>`: a CD or its image is drive D:
     while words.len() >= 3 && (words[0] == "-a" || words[0] == "-d") {
@@ -281,7 +334,7 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
         words.drain(..2);
     }
     let Some(program) = words.first() else {
-        println!("usage: dos [-p] [-a <floppy>] [-d <cd>] <program.com|program.exe|file.bat> [arguments]");
+        println!("usage: dos [-p] [-m] [-a <floppy>] [-d <cd>] <program.com|program.exe|file.bat> [arguments]");
         script::fail();
         return;
     };
@@ -300,11 +353,10 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
     };
     let rest: String = words[1..].join(" ");
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    // the pointer of the text console is kept for the program while it runs
+    // the PS/2 mouse reports only while somebody wants it: in the text console that is the program
     let console_mouse = !crate::gui::active();
     if console_mouse {
         crate::gui::mouse::enable();
-        input::wanted_mouse(true);
     }
     let result = dos::run(
         Shell {
@@ -315,19 +367,22 @@ fn dos_session(args: &str, files: &mut Files, runtime: &efi::RuntimeServices) {
             stopped: false,
             dpmi,
             gfx: Gfx::default(),
+            pointing: false,
             mouse: (0, 0),
             buttons: 0,
             shown: 0,
             tablet: None,
             audio: None,
+            microphone,
+            recorder: None,
             title: alloc::format!("DOS: {name}"),
         },
         &data,
         name,
         &rest,
     );
+    input::want_pointer(input::console_target(), false);
     if console_mouse {
-        input::wanted_mouse(false);
         crate::gui::mouse::disable();
     }
     match result {

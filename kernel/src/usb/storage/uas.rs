@@ -273,7 +273,7 @@ impl Uas {
         let stream = if self.streams > 0 { tag } else { 0 };
         let task = iu::task_reset(tag);
         self.io.bytes()[TASK_AT..TASK_AT + task.len()].copy_from_slice(&task);
-        let address = self.io.addr();
+        let address = self.io.phys();
         let end = Deadline::after_ms(10_000);
         // answers to the commands that were given up may still come first
         for n in 0..=2 * DEPTH {
@@ -312,7 +312,7 @@ impl Uas {
     fn queue_status(&mut self, c: &mut Controller, device: usize, slot: usize, stream: u16) -> Result<()> {
         let at = STATUS_AT + slot * STATUS_LEN;
         self.io.bytes()[at..at + 64].fill(0);
-        let list = [(self.io.addr() + at as u64, STATUS_LEN as u32)];
+        let list = [(self.io.phys() + at as u64, STATUS_LEN as u32)];
         c.queue_list(device, self.status, stream, &list).map_err(|_| "cannot queue the status pipe")
     }
 

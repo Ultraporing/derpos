@@ -35,6 +35,7 @@ mod fs;
 mod gui;
 mod hda;
 mod hfsplus;
+mod higher;
 mod highlight;
 mod hw;
 mod i18n;
@@ -54,6 +55,7 @@ mod nvme;
 mod paging;
 mod part;
 mod pci;
+mod phys;
 mod pipe;
 mod process;
 mod procfs;
@@ -118,6 +120,7 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
     let (fb_base, fb_size) = if linear { (mode.fb_base, mode.fb_size as u64) } else { (0, 0) };
 
     efi::find_boot_partition(boot, image);
+    let image_base = efi::image_base(boot, image).unwrap_or(0);
 
     // TSC frequency, while the firmware can still time for us.
     let start = cpu::rdtsc();
@@ -149,31 +152,72 @@ extern "efiapi" fn main(image: efi::Handle, system: &'static efi::SystemTable) -
 
     // From here on the machine is ours.
     cpu::cli();
-    serial::init();
-    let shown = |n: u32| if linear { n as usize } else { 0 };
-    console::init(
-        fb_base as *mut u32,
-        shown(info.width),
-        shown(info.height),
-        shown(info.stride),
-        info.pixel_format != 0,
-    );
-    cpu::init(tsc_per_second);
-    println!("Vector units: {}", cpu::vector_text());
-    let memory = unsafe { core::slice::from_raw_parts(map, size) };
-    mem::init(memory, descriptor_size);
-    paging::init(memory, descriptor_size, fb_base, fb_size);
-    cpu::move_to_alias();
-    // Copies what it needs before boot services memory is reclaimed.
-    acpi::init(rsdp, memory, descriptor_size);
-
-    // Move to an own stack; the firmware's lies in memory that gets reclaimed.
-    let boot_info = Boot {
+    let handover = Handover {
         runtime: unsafe { &*system.runtime },
-        map: memory,
+        map_size: size,
         descriptor_size,
         width: info.width,
         height: info.height,
+        stride: info.stride,
+        rgb: info.pixel_format != 0,
+        linear,
+        fb_base,
+        fb_size,
+        image_base,
+        tsc_per_second,
+        rsdp,
+    };
+    // SAFETY: interrupts are off, only this CPU runs, and the image lies where the firmware says
+    unsafe { higher::enter(image_base, machine, &raw const handover as u64) }
+}
+
+/// What the higher half needs from the code that left the firmware; lies on the firmware's stack.
+struct Handover {
+    runtime: &'static efi::RuntimeServices,
+    map_size: usize,
+    descriptor_size: usize,
+    width: u32,
+    height: u32,
+    stride: u32,
+    rgb: bool,
+    linear: bool,
+    fb_base: u64,
+    fb_size: u64,
+    image_base: u64,
+    tsc_per_second: u64,
+    rsdp: [u64; 2],
+}
+
+/// The first code of the kernel at its address in the upper half: processor, memory, then an own stack.
+extern "win64" fn machine(handover: u64) -> ! {
+    // SAFETY: `efi_main` passed its `Handover`, on a stack that is still mapped
+    let h = unsafe { &*(handover as *const Handover) };
+    let (linear, fb_base, fb_size, descriptor_size) = (h.linear, h.fb_base, h.fb_size, h.descriptor_size);
+    serial::init();
+    let shown = |n: u32| if linear { n as usize } else { 0 };
+    console::init(fb_base as *mut u32, shown(h.width), shown(h.height), shown(h.stride), h.rgb);
+    // where the code is, for `derptool debug` (the debugger's slide)
+    println!("Image base: {:#x}", higher::WINDOW + h.image_base);
+    cpu::init(h.tsc_per_second);
+    println!("Vector units: {}", cpu::vector_text());
+    let memory = unsafe { core::slice::from_raw_parts(&raw const MEMORY_MAP as *const u8, h.map_size) };
+    mem::init(memory, descriptor_size);
+    paging::init(memory, descriptor_size, fb_base, fb_size);
+    mem::rebase();
+    if linear {
+        console::firmware_moved(phys::ptr(fb_base));
+    }
+    cpu::move_to_alias();
+    // Copies what it needs before boot services memory is reclaimed.
+    acpi::init(h.rsdp, memory, descriptor_size);
+
+    // Move to an own stack; the firmware's lies in memory that gets reclaimed.
+    let boot_info = Boot {
+        runtime: h.runtime,
+        map: memory,
+        descriptor_size,
+        width: h.width,
+        height: h.height,
         low_page: smp::find_low_page(memory, descriptor_size),
     };
     let stack = alloc::vec![0u128; STACK_SIZE / 16].leak();
@@ -210,7 +254,7 @@ extern "win64" fn run(boot: &'static Boot) -> ! {
 
     splash::done(boot_screen);
     console::set_color(console::WHITE, console::BLUE);
-    println!(" DerpOS 0.20 (x86-64, UEFI, Rust) ");
+    println!(" DerpOS 0.21 (x86-64, UEFI, Rust) ");
     console::set_color(console::LIGHT_GREY, console::BLACK);
     println!(
         "Framebuffer {}x{}, {} MiB heap, {} CPU(s). Type 'help'.",

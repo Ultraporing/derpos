@@ -57,6 +57,12 @@ pub fn use_framebuffer(fb: *mut u32, width: usize, height: usize, stride: usize,
     CONSOLE.lock().switch(fb, width, height, stride, bgr);
 }
 
+/// The firmware's framebuffer is reached at `fb` from now on (the kernel's tables replaced the firmware's).
+pub fn firmware_moved(fb: *mut u32) {
+    let mut c = CONSOLE.lock();
+    (c.fb, c.firmware.0) = (fb, fb);
+}
+
 /// Back to the firmware's framebuffer (after a display device failed).
 pub fn use_firmware_framebuffer() {
     let mut c = CONSOLE.lock();
@@ -82,11 +88,22 @@ pub fn framebuffer() -> Option<(*mut u32, usize, usize, usize, bool)> {
 
 /// From now on output is collected as text instead of shown, until `redirect_end`.
 pub fn redirect_start() {
-    mine(|c| c.redirect = Some(String::new()));
+    mine(|c| {
+        if let Some(outer) = c.redirect.take() {
+            if c.redirect_outer.len() < 8 {
+                c.redirect_outer.push(outer);
+            }
+        }
+        c.redirect = Some(String::new());
+    });
 }
 
 pub fn redirect_end() -> String {
-    mine(|c| c.redirect.take().unwrap_or_default())
+    mine(|c| {
+        let text = c.redirect.take().unwrap_or_default();
+        c.redirect = c.redirect_outer.pop(); // the collection this one ran inside of goes on
+        text
+    })
 }
 
 pub fn capturing() -> bool {

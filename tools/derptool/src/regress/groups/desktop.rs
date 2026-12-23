@@ -55,7 +55,12 @@ pub const GUI_WIN: Group = Group {
     needs: PROGS,
     heavy: false,
     weight: 30,
-    checks: &["desktop: a Windows program opens a window, gets clicks and keys"],
+    checks: &[
+        "desktop: a Windows program opens a window, gets clicks and keys",
+        "desktop: MessageBox of a Windows program waits for a button",
+        "desktop: a 16 bit Windows program opens a window and runs its message loop",
+        "desktop: menus, controls, dialogs and minimising of a Windows program",
+    ],
     run: g_gui_win,
 };
 

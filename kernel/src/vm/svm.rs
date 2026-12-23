@@ -175,8 +175,8 @@ impl Control {
         let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
         vmcb.write(INTERCEPTS_1, first);
         vmcb.write(INTERCEPTS_2, second);
-        vmcb.write(IO_MAP, io_map.address());
-        vmcb.write(MSR_MAP, msr_map.address());
+        vmcb.write(IO_MAP, io_map.phys());
+        vmcb.write(MSR_MAP, msr_map.phys());
         vmcb.write(ASID, 1u32);
         vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24); // the host's interrupt flag rules physical interrupts
         vmcb.write(NESTED_PAGING, 1u64);
@@ -229,11 +229,16 @@ impl Control {
 
     /// Puts the external interrupt `vector` into the guest at its next entry, if it can take one now.
     pub fn inject(&mut self, vector: u8) -> bool {
-        if !self.interrupts_enabled() || self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 != 0 {
+        if !self.ready() {
             return false;
         }
         self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | vector as u64);
         true
+    }
+
+    /// Can the guest take an interrupt now, and does none wait for its next entry already?
+    pub fn ready(&self) -> bool {
+        self.interrupts_enabled() && self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 == 0
     }
 
     /// Leave the guest after its next IRET (to deliver the next waiting timer interrupt at once).
@@ -377,17 +382,17 @@ impl Control {
         let enabled = cpu::interrupts_enabled();
         cpu::cli(); // stay on this CPU
         cpu::wrmsr(EFER, cpu::rdmsr(EFER) | 1 << 12);
-        cpu::wrmsr(VM_HSAVE_PA, self.host_save.address());
+        cpu::wrmsr(VM_HSAVE_PA, self.host_save.phys());
         // With GIF clear and IF set, a host interrupt ends the guest and is taken after STGI.
         // interrupts are off until the guest runs (GIF is clear inside), so no thread switch can see the guest's
         // vector registers or lose the host thread's
-        vector_swap(self.host_fpu.address(), self.guest_fpu.address());
+        vector_swap(self.host_fpu.virt(), self.guest_fpu.virt());
         unsafe {
             asm!("clgi", "sti", options(nostack));
-            svm_enter(self.vmcb.address(), self.host_extra.address(), registers);
+            svm_enter(self.vmcb.phys(), self.host_extra.phys(), registers);
             asm!("cli", "stgi", options(nostack));
         }
-        vector_swap(self.guest_fpu.address(), self.host_fpu.address());
+        vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
         if enabled {
             cpu::sti();
         }

@@ -7,11 +7,17 @@ mod draw;
 mod explorer;
 mod focus;
 mod login;
+mod menubar;
 pub mod mouse;
 mod msgbox;
 pub mod native;
-mod native_keys;
+pub mod native_children;
+mod native_draw;
+pub mod native_keys;
+pub mod native_menu;
 pub mod native_mouse;
+pub mod native_place;
+mod native_widgets;
 mod pointer;
 mod present;
 mod rat;
@@ -89,6 +95,7 @@ struct Desktop<'a> {
     start: Start,
     tray: Tray,
     notice: Option<MessageBox>,        // a modal message box
+    menu_click: bool,                  // the button that is down went to a menu: no window gets it
     login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
     wallpaper: rat::Wallpaper,
     quit: bool,
@@ -106,6 +113,9 @@ impl Desktop<'_> {
         self.drag = None;
         if let Some(i) = self.hidden.iter().position(|w| w.app == app) {
             let window = self.hidden.remove(i);
+            if let App::Native(id) = window.app {
+                native_place::set_minimised(id, false, window.restore.is_some());
+            }
             self.windows.push(window);
             return;
         }
@@ -122,9 +132,10 @@ impl Desktop<'_> {
             App::Settings => (160, 40, 760, 540),
             App::TaskManager => (180, 60, 780, 520),
             App::Native(id) => {
-                let n = self.windows.iter().filter(|w| matches!(w.app, App::Native(_))).count() as i32;
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
-                (120 + 30 * n, 60 + 30 * n, w + 4, h + 4 + TITLE)
+                let (x, y) = native_place::origin(id);
+                let top = TITLE + Window::menu_height(app);
+                (x - 2, y - 2 - top, w + 4, h + 4 + top)
             }
         };
         let (w, h) = (w.min(width), h.min(height));
@@ -169,7 +180,7 @@ impl Desktop<'_> {
         if self.scroll_key(c) && !self.start.open {
             return;
         }
-        if self.menu_key(c) {
+        if self.menu_key(c) || self.open_menu_key(c) {
             return;
         }
         let Some(window) = self.windows.last() else { return };
@@ -197,6 +208,14 @@ impl Desktop<'_> {
     fn sync_native(&mut self) {
         self.natives = native::list();
         let natives = &self.natives;
+        for w in self.windows.iter().chain(&self.hidden) {
+            if let App::Native(id) = w.app
+                && !natives.iter().any(|n| n.0 == id)
+            {
+                // gone before the next key is read: what is typed after this line goes to the window below
+                trace::line(&alloc::format!("gui: program window {id} closed"));
+            }
+        }
         self.hidden.retain(|w| match w.app {
             App::Native(id) => natives.iter().any(|n| n.0 == id),
             _ => true,
@@ -215,6 +234,24 @@ impl Desktop<'_> {
             self.open(App::Native(id));
             // on top now, so it gets the keys (tests wait for this line instead of a fixed time)
             trace::line(&alloc::format!("gui: program window {id} opened"));
+        }
+    }
+
+    /// Keeps the frames of program windows and the places programs know in step, in both directions.
+    fn place_native(&mut self) {
+        let (width, height) = (self.canvas.width, self.canvas.height - TASKBAR);
+        for window in &mut self.windows {
+            let App::Native(id) = window.app else { continue };
+            let content = window.content();
+            let Some((x, y, w, h)) = native_place::sync(id, (content.x, content.y)) else { continue };
+            // the program's own move: part of the title bar stays within reach
+            let top = TITLE + Window::menu_height(window.app);
+            let (w, h) = ((w + 4).min(width), (h + 4 + top).min(height));
+            let x = (x - 2).clamp(40 - w, (width - 40).max(40 - w));
+            let y = (y - 2 - top).clamp(0, (height - TITLE).max(0));
+            (window.frame, window.restore) = (Rect::new(x, y, w, h), None);
+            let content = window.content();
+            native_place::followed(id, (content.x, content.y));
         }
     }
 
@@ -297,6 +334,9 @@ impl Desktop<'_> {
                 self.sync_login();
             }
             self.sync_native();
+            self.follow_requests();
+            self.drop_stale_menu();
+            self.place_native();
             let native_changed = core::mem::replace(&mut self.native_version, native::version()) != native::version();
             input |= self.read_input();
             self.poll_terminals();
@@ -350,6 +390,11 @@ pub fn set_trace(on: bool) {
     trace::set(on);
 }
 
+/// A status line for the regression tests from a part of the kernel that works for the desktop.
+pub fn report(text: &str) {
+    trace::line(text);
+}
+
 /// Is the desktop running? Only then can a program open windows.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
@@ -391,6 +436,7 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 settings: None,
                 taskmgr: None,
                 natives: Vec::new(),
+                menu_click: false,
                 native_version: 0,
                 x: width as i32 / 2,
                 y: height as i32 / 2,

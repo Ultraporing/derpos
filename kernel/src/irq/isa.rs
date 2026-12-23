@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Register `index` of an IOAPIC: selected at offset 0, read and written at offset 16.
 fn register(base: u64, index: u32) -> *mut u32 {
-    // SAFETY: the MADT's IOAPIC lies below 4 GiB, which is identity mapped uncached; the caller checked the address
+    // SAFETY: the MADT's IOAPIC lies below 4 GiB, which is mapped uncached; the caller checked the address
     unsafe {
         (base as *mut u32).write_volatile(index);
         (base + 0x10) as *mut u32

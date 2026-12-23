@@ -20,10 +20,13 @@
 mod util;
 mod automount;
 mod autostart;
+mod bigimage;
 mod bitlocker;
 mod bitlocker_bek;
+mod brokendll;
 mod clock;
 mod clock_checks;
+mod clock_scripts;
 mod console;
 mod consoles;
 mod context;

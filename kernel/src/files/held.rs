@@ -30,6 +30,15 @@ impl Held {
         &self.id
     }
 
+    /// The file system, unless the medium is not the mounted one any more.
+    pub(super) fn handle(&self) -> Option<&Handle> {
+        (!self.stale()).then_some(&self.fs)
+    }
+
+    pub(super) fn move_cwd(&mut self, to: impl Fn(&str) -> String) {
+        self.cwd = to(&self.cwd);
+    }
+
     pub(super) fn is_stale(&self) -> bool {
         self.stale()
     }
@@ -41,6 +50,18 @@ impl Held {
             || self.medium.is_some_and(|(disk, medium)| {
                 crate::block::devices().get(disk).and_then(|d| d.medium()) != Some(medium)
             })
+    }
+
+    /// The same volume for a terminal window, which does not own it (shared.rs).
+    pub(super) fn borrow(&self) -> Held {
+        Held {
+            fs: self.fs.borrow(),
+            id: self.id.clone(),
+            writable: self.writable,
+            boot: self.boot,
+            medium: self.medium,
+            cwd: String::from("/"),
+        }
     }
 
     /// Writes back and lets go of the volume (its claim only after writing back, and only if this console owns it).
@@ -71,6 +92,14 @@ impl Files {
     /// Is the boot volume mounted anywhere on this console (current or in the background)?
     pub fn boot_mounted_anywhere(&self) -> bool {
         self.mounted_boot || self.held.iter().any(|h| h.boot)
+    }
+
+    /// Is `id` the mounted boot volume?
+    pub(super) fn is_boot_volume(&self, id: &str) -> bool {
+        match &self.mounted_volume {
+            Some((current, _)) if current == id => self.mounted_boot,
+            _ => self.held.iter().any(|h| h.id == id && h.boot),
+        }
     }
 
     pub(super) fn take_current(&mut self) -> Option<Held> {
@@ -105,6 +134,7 @@ impl Files {
                 self.put_current(h);
             }
         }
+        self.prune_points();
     }
 
     /// The current volume goes to the background, so that the next mount does not replace it.
@@ -124,7 +154,9 @@ impl Files {
         let at = self.held.iter().position(|h| h.id == id)?;
         let h = self.held.remove(at);
         if h.writable != writable || h.stale() {
-            return h.close().err().map(Err);
+            let closed = h.close();
+            self.prune_points();
+            return closed.err().map(Err);
         }
         let name = h.fs.name();
         if let Some(current) = self.take_current() {
@@ -136,15 +168,18 @@ impl Files {
 
     /// Writes back and unmounts the current volume only; nothing is promoted (a mount follows).
     pub(super) fn unmount_current_only(&mut self) -> Result<()> {
-        match self.take_current() {
+        let result = match self.take_current() {
             Some(h) => h.close(),
             None => Ok(()),
-        }
+        };
+        self.prune_points();
+        result
     }
 
     /// Unmounts one volume (current or in the background); when it was current, the next mounted one takes over.
     pub fn unmount_volume(&mut self, name: &str) -> Result<()> {
         let id = self.volume_id(name)?;
+        self.drop_points_of(Some(&id));
         if self.mounted_volume.as_ref().is_some_and(|(m, _)| *m == id) {
             let result = self.unmount_current_only();
             self.promote();
@@ -163,6 +198,7 @@ impl Files {
                 result = done;
             }
         }
+        self.prune_points();
         result
     }
 
@@ -178,5 +214,6 @@ impl Files {
             let rw = if writable { "read-write" } else { "read-only" };
             println!("{id}{named}  {rw}{}", if current { "  [current]" } else { "" });
         }
+        self.list_points();
     }
 }

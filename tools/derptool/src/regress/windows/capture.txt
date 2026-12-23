@@ -1,0 +1,5 @@
+status: Some(3)
+stdout: "to stdout\n"
+stderr: "to stderr\n"
+big: Some(0) 200000 100000
+capture: done

@@ -1,7 +1,8 @@
-//! Kernel heap: first-fit free list over all usable RAM. Memory is identity
-//! mapped (paging.rs), so physical == virtual.
+//! Kernel heap: first-fit free list over all usable RAM, reached through the physical map (phys.rs): its
+//! pointers are in the upper half, a device needs `phys::of` of them.
 
 use crate::efi::{CONVENTIONAL_MEMORY, MemoryDescriptor};
+use crate::phys;
 use crate::sync::Lock;
 use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
@@ -66,10 +67,36 @@ unsafe impl GlobalAlloc for Allocator {
 
     unsafe fn dealloc(&self, ptr: *mut u8, _layout: Layout) {
         unsafe {
-            let block = *(ptr as *const usize).sub(1) as *mut Block;
+            // memory handed out before `rebase` remembers its block in the identity map
+            let block = high(*(ptr as *const usize).sub(1) as *mut Block);
             let mut heap = HEAP.lock();
             heap.available += (*block).size;
             insert(&mut heap, block);
+        }
+    }
+}
+
+/// The same block where the heap is used now; before the physical map exists, unchanged.
+fn high(block: *mut Block) -> *mut Block {
+    if block.is_null() { block } else { phys::ptr(phys::of(block)) }
+}
+
+/// Moves the heap set up in the identity map to the physical map. Once, after `paging::init`, before other CPUs run.
+pub fn rebase() {
+    use core::sync::atomic::Ordering::Relaxed;
+    let mut heap = HEAP.lock();
+    heap.free = high(heap.free);
+    let mut at = heap.free;
+    while !at.is_null() {
+        // SAFETY: the blocks of the free list, which the physical map shows too
+        unsafe {
+            (*at).next = high((*at).next);
+            at = (*at).next;
+        }
+    }
+    for region in &REGIONS[..REGION_COUNT.load(Relaxed)] {
+        for end in region {
+            end.store(phys::phys_to_virt(phys::virt_to_phys(end.load(Relaxed))), Relaxed);
         }
     }
 }
@@ -191,9 +218,9 @@ fn record_region(start: usize, end: usize) {
     }
 }
 
-/// Does `[address, address + len)` lie wholly in heap memory? Such memory is identity mapped in every address space
-/// (programs get the LOW range and the user window, both outside of the heap), so its virtual address is the one a
-/// device needs for DMA. A buffer that is not in the heap (a program's memory) gives false.
+/// Does `[address, address + len)` lie wholly in heap memory? Such memory is physically contiguous and in every
+/// address space, so `phys::virt_to_phys` of it is what a device needs for DMA. A buffer that is not in the heap (a
+/// program's memory) gives false.
 pub fn is_heap(address: u64, len: usize) -> bool {
     use core::sync::atomic::Ordering::{Acquire, Relaxed};
     let Some(end) = address.checked_add(len as u64) else { return false };
@@ -229,7 +256,8 @@ fn add_regions(map: &[u8], descriptor_size: usize, kinds: &[u32]) {
         for (start, end) in pieces {
             if end > start {
                 let len = end - start;
-                record_region(start, end);
+                let start = phys::phys_to_virt(start as u64) as usize;
+                record_region(start, start + len);
                 let block = start as *mut Block;
                 unsafe {
                     block.write(Block { size: len, next: null_mut() });
@@ -258,6 +286,24 @@ pub fn reclaim_boot_services(map: &[u8], descriptor_size: usize) {
     }
     *MAP.lock() = regions;
     add_regions(map, descriptor_size, &[BOOT_SERVICES_CODE, BOOT_SERVICES_DATA]);
+}
+
+const FRAME: Layout = match Layout::from_size_align(4096, 4096) {
+    Ok(layout) => layout,
+    Err(_) => panic!("frame layout"),
+};
+
+/// A zeroed 4 KiB frame for page tables and programs, as its physical address (`phys::ptr` to reach it).
+pub fn alloc_frame() -> Option<u64> {
+    // SAFETY: the layout is not empty
+    let at = unsafe { alloc::alloc::alloc_zeroed(FRAME) };
+    (!at.is_null()).then(|| phys::of(at))
+}
+
+/// # Safety
+/// `frame` came from `alloc_frame`, is not freed yet and no CPU has a translation that reaches it for a program.
+pub unsafe fn free_frame(frame: u64) {
+    unsafe { alloc::alloc::dealloc(phys::ptr(frame), FRAME) }
 }
 
 /// The biggest file a driver reads whole: a quarter of the memory, between 32 and 512 MiB (a Windows registry hive

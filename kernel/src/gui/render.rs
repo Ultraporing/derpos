@@ -6,17 +6,18 @@ use super::widgets::Ui;
 use super::{App, Desktop, TASKBAR, native, trace, window};
 use crate::cpu;
 use alloc::format;
-use alloc::string::String;
 
 impl Desktop<'_> {
     pub(super) fn render(&mut self) {
         self.take_notice();
         self.settings_service();
         self.task_manager_service();
-        if !self.running && self.viewer.is_some() {
+        if !self.running
+            && let Some(viewer) = &mut self.viewer
+        {
             // the editor needs to know whether the volume takes writes (its Save and Remount buttons)
-            let writable = unsafe { &*self.files }.mounted_volume().is_some_and(|v| v.1);
-            self.viewer.as_mut().map(|v| v.set_writable(writable));
+            let writable = unsafe { &*self.files }.volume_at(&viewer.place()).is_some_and(|v| v.1);
+            viewer.set_writable(writable);
         }
         if self.tray.update(cpu::ticks() / cpu::TIMER_HZ) {
             trace::line(&format!("gui: clock {} {}", self.tray.time(), self.tray.date()));
@@ -30,7 +31,7 @@ impl Desktop<'_> {
         }
         let theme = super::theme::palette();
         super::theme::paint_desktop(&mut self.canvas, &mut self.wallpaper);
-        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.20", 11, theme.desktop_text);
+        self.canvas.label(width - 12 * 8, 10, "DerpOS 0.21", 11, theme.desktop_text);
         for (n, window) in self.windows.iter().enumerate() {
             let focused = n + 1 == self.windows.len();
             let title = self.title(window.app);
@@ -83,33 +84,8 @@ impl Desktop<'_> {
                         canvas.fill(content, 0x000000);
                         scaled(canvas, id, shown, size);
                     }
-                    for ((x, y, w, h), text, kind, pressed, checked) in native::children(id) {
-                        let r = Rect::new(content.x + x, content.y + y, w, h);
-                        if kind == 2 {
-                            canvas.fill(r, 0xFFFFFF);
-                            canvas.frame(r, if pressed { 0x2060C0 } else { 0x808080 });
-                            let shown = (w - 8) / 8;
-                            let skip = (text.chars().count() as i32 + pressed as i32 - shown).max(0) as usize;
-                            let visible: String = text.chars().skip(skip).collect();
-                            canvas.label(r.x + 4, r.y + (h - 16).max(0) / 2, &visible, w - 8, 0x000000);
-                            if pressed {
-                                let caret = r.x + 4 + visible.chars().count() as i32 * 8;
-                                canvas.fill(Rect::new(caret, r.y + 3, 1, (h - 6).max(1)), 0x000000);
-                            }
-                        } else if kind == 3 {
-                            let b = Rect::new(r.x, r.y + (h - 13).max(0) / 2, 13, 13);
-                            canvas.fill(b, if pressed { 0xD0D0D0 } else { 0xFFFFFF });
-                            canvas.frame(b, 0x606060);
-                            if checked {
-                                canvas.fill(Rect::new(b.x + 3, b.y + 3, 7, 7), 0x000000);
-                            }
-                            canvas.label(r.x + 20, r.y + (h - 16).max(0) / 2, &text, (w - 20).max(0), 0x000000);
-                        } else if kind == 1 {
-                            canvas.button(r, &text, if pressed { 0xA0A0A0 } else { 0xE0E0E0 });
-                        } else {
-                            canvas.label(r.x, r.y + (h - 16).max(0) / 2, &text, w, 0x000000);
-                        }
-                    }
+                    super::native_widgets::draw(canvas, content, id);
+                    super::menubar::draw_bar(canvas, window, (self.x, self.y));
                 }
             }
         }
@@ -134,6 +110,7 @@ impl Desktop<'_> {
             let cols = crate::text::columns(busy) as i32;
             self.canvas.label(width - tray::WIDTH - 8 - cols * 8, bar.y + 7, busy, cols, BLACK);
         }
+        super::menubar::draw_popups(&mut self.canvas, pointer);
         self.start.draw(&mut self.canvas, bar.y, pointer, self.buttons & 1 != 0);
         if let Some(notice) = &self.notice {
             notice.draw(&mut self.canvas, pointer, self.buttons & 1 != 0);

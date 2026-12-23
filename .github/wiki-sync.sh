@@ -15,7 +15,7 @@ convert() {
     -e 's#\]\(([a-z0-9-]+)\.md(\#[a-z0-9-]*)?\)#](Doc-\1\2)#g' \
     -e 's#\]\(ROADMAP\.md\)#](Roadmap)#g; s#\]\(CHANGELOG\.md\)#](Changelog)#g' \
     -e 's#\]\(CONTRIBUTING\.md\)#](Contributing)#g; s#\]\(SECURITY\.md\)#](Security-policy)#g' \
-    -e "s#\]\((user-doom/README\.md|NOTICE|LICENSE)\)#](${blob}/\1)#g"
+    -e "s#\]\((userland/doom/README\.md|NOTICE|LICENSE)\)#](${blob}/\1)#g"
 }
 
 page() { # <file> <page>

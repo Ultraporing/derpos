@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The test scripts (name on the stick, text); `scripts/hello.ds` and friends are added from the repository.
+/// The test scripts (name on the stick, text); `examples/hello.ds` and friends are added from the repository.
 pub const SCRIPTS: &[(&str, &str)] = &[
     (
         "T.DS",
@@ -17,19 +17,42 @@ pub const SCRIPTS: &[(&str, &str)] = &[
     ("E.DS", "echo x-should-not-print\nif true\n  echo y\n"),
     ("H.DS", "echo shown\n@echo hidden\n"),
     ("N.DS", "@trace off\nset A=outer\nsource M.DS inner\necho $A $1\n"),
+    ("B1.DS", "echo x-should-not-print\nbreak\n"),
+    (
+        "B2.DS",
+        "@trace off\nfor i in a b c\n  for j in 1 2\n    if test $j = 2\n      continue\n    end\n    echo $i$j\n  end\nend\nwhile false\n  echo never\nend\nfor e in\n  echo never\nend\necho done $?\n",
+    ),
+    (
+        "C1.DS",
+        "@trace off\nset V=abcdef\necho ${#V} ${V:2:3} ${V:-x} ${U:-dflt} ${U:=set-now} $U ${V//c/XY} ${V:4} ${V: -2}\n\
+         set A=$(echo hello  world)\necho [$A] $(echo $(echo nested))\necho '$(echo no)'\n\
+         set P=1\nset Q=$(( P = 40 + 2 ))\necho $P $Q $(( P++ )) $P $(( P -= 2 )) $(( 5 == 5 ))\n\
+         function f\n  local V=in\n  g\n  echo f-sees $V\nend\nfunction g\n  set V=changed\nend\nf\necho after $V\n",
+    ),
+    (
+        "C2.DS",
+        "@trace off\ncase abc in\n  x*)\n    echo wrong\n    ;;\n  a?c|zzz)\n    echo matched\n    ;;\n  *)\n    echo wrong2\n    ;;\nend\n\
+         case nothing in\n  a)\n    echo wrong\n    ;;\nend\necho none $?\n\
+         if false\n  echo no\nelif false\n  echo no\nelse if true\n  echo elif-ok\nelse\n  echo no\nend\n\
+         echo $(echo c b a | rev)x\n",
+    ),
+    (
+        "C3.DS",
+        "@trace off\n-echo ${V:}\n-echo ${V:x:y} never\n-set L=$(echo \"a>b\")\n-echo L=[$L]\n-local Z=1\necho st=$?\n",
+    ),
     ("M.DS", "set A=$1\necho in-source $1\n"),
 ];
 
-/// A small stick (scripts.img) with the test scripts and the examples of the repository's scripts folder.
-pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path) {
-    let mut args: Vec<String> = vec![s_(&work.join("scripts.img"))];
-    for (name, text) in SCRIPTS {
+/// A small stick (scripts.img) with the test scripts and the examples of the repository's examples folder.
+pub fn make_script_disk(root: &Path, tmp: &Path, work: &Path, musl: &Path) {
+    let mut args: Vec<String> = vec![s_(&work.join("scripts.img")), format!("MUSL.ELF={}", musl.display())];
+    for (name, text) in SCRIPTS.iter().chain(super::clock_scripts::MORE_SCRIPTS) {
         let path = work.join(name.to_ascii_lowercase());
         let _ = fs::write(&path, text);
         args.push(format!("{name}={}", path.display()));
     }
-    for example in ["hello", "count", "sysinfo", "checks", "math"] {
-        let path = root.join("scripts").join(format!("{example}.ds"));
+    for example in ["hello", "count", "sysinfo", "checks", "math", "loops", "flow"] {
+        let path = root.join("examples").join(format!("{example}.ds"));
         args.push(format!("{}.DS={}", example.to_ascii_uppercase(), path.display()));
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| fatal("cannot find derptool itself"));
@@ -182,6 +205,42 @@ pub fn script_steps() -> Vec<Step> {
         "echo exit=$?",
         "echo $(( 2 + 3 * 4 )) $(( (7 - 9) * 0x10 ))",
         "echo $(( 1 / 0 )) never",
-        "echo st=$?"
+        "echo st=$?",
+        "ds loops.ds",
+        "ds B1.DS",
+        "ds B2.DS",
+        "ds -q flow.ds",
+        "ds C1.DS",
+        "ds C2.DS",
+        "ds C3.DS",
+        "ds C4.DS",
+        "ds C5.DS",
+        "ds C6.DS",
+        "ds C7.DS",
+        "ds C8.DS",
+        "ds C9.DS",
+        "ds C10.DS",
+        // 48: lists, conditions, statements
+        "ds D1.DS \"a b\" c '' \"d|e\"",
+        "ds D2.DS",
+        "ds D3.DS",
+        // 51: $( ) at the prompt
+        "echo [$(echo hi there)] $(( 1 + 1 )) '$(echo raw)'",
+        "echo never $(ls /nosuchfolder | grep x) $(echo \"a|b\")",
+        "echo st=$?",
+        // 54: programs in the background, scripts of other systems
+        "run musl.elf sleep 2 &",
+        "wait",
+        "ps",
+        "run musl.elf size nothing &",
+        "wait %2",
+        "echo w=$?",
+        "wait %9",
+        "run I.SH",
+        "run J.SH",
+        "run K.SH",
+        // 64: what `set -u` and a trap inside $( ) do ends with the line
+        "echo a$(set -u)b $(trap 'echo left' EXIT)c",
+        "echo u=[$nosuchvar]",
     ]
 }

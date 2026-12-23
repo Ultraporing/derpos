@@ -2,11 +2,13 @@
 
 mod bits32;
 mod windows;
+mod writes;
 
 use super::*;
 
 use bits32::{bits32_checks, bits32_steps};
 use windows::{win_checks, win_steps};
+use writes::{writes_checks, writes_steps};
 
 /// One boot with the demo stick (user.img, the group's own copy) and the default CPU for everything that runs
 /// programs from it. Every part starts with its own `mount`, which also sets read-only or writable again.
@@ -23,6 +25,8 @@ pub fn g_stick(r: &mut R) {
     let win = p.add(win_steps());
     let keys = p.add(input_steps());
     let detect = p.add(steps!["lsblk", "mount d1p1", "mount d1p2"]);
+    // last: it lets the volume look like an installed Windows
+    let writes = p.add(writes_steps());
     let mut extra = r.u();
     extra.extend(r.ide_n(&det, "d1", 2, false));
     let all = r.boot(extra, p.steps);
@@ -31,6 +35,7 @@ pub fn g_stick(r: &mut R) {
     bits32_checks(r, &all.seg(bits32));
     process_bg_checks(r, &all.seg(bg));
     win_checks(r, &all.seg(win));
+    writes_checks(r, &all.seg(writes));
     input_checks(r, &all.seg(keys));
     let od = all.seg(detect);
     r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
@@ -87,7 +92,12 @@ fn process_steps() -> Vec<Step> {
         "run musl.elf signal",
         "mount d0p1 -w",
         "run demo.elf bigseek big.bin",
-        "stat big.bin"
+        "stat big.bin",
+        "run musl.elf sys",
+        "run musl.elf poll",
+        "run musl.elf epoll",
+        "run musl.elf mm",
+        "run musl.elf faults"
     ]
 }
 
@@ -218,6 +228,35 @@ pub fn avx_check(r: &mut R, ov: &Outs) {
 }
 
 fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
+    let faults = [
+        "faults: segv true fpe true ill true trap true",
+        "faults: fatal 21 11 11",
+        "faults: restart true",
+        "faults: interrupt true",
+        "faults: sigsuspend true sigchld true",
+    ];
+    r.check("CPU faults as signals, SA_RESTART, rt_sigsuspend and SIGCHLD", has_all(&o[36], &faults));
+    r.check(
+        "mprotect, munmap, mremap: rights restrict, memory goes back, late writes are harmless",
+        has_all(
+            &o[35],
+            &[
+                "mm: read only true true true, no rights true true, back true",
+                "mm: data does not run true",
+                "mm: munmap true true true, mprotect over the hole -1 errno 12",
+                "mm: 1500 MiB taken and given back, zeroed true",
+                "mm: mremap kept true, old gone true, shrunk true",
+                "mm: file \"Hello\", zero behind true",
+                "mm: file mapping is read only true",
+                "mm: a writing thread is stopped true",
+                "mm: late writes 4 4",
+                "mm: done",
+            ],
+        ),
+    );
+    if !o[35].contains("mm: done") {
+        r.say(format!("mm output: {:?}", o[35]));
+    }
     r.check("without AVX the program notices", ov[1].contains("avx: not available"));
     if !on[1].contains("sum 55") {
         let t = format!("nopie output: {:?}", &on.0[..8]);
@@ -270,6 +309,160 @@ fn process_checks(r: &mut R, o: &Outs, ov: &Outs, on: &Outs) {
     r.check(
         "signals: handler, default action, handler in a child",
         has_all(&o[28], &["signal: handler ran 2 times", "child ended by signal 15", "handler in the child, status 5"]),
+    );
+    r.check(
+        "more Linux system calls: signal stack, limits, prctl, readlink, pwrite, mremap",
+        has_all(
+            &o[32],
+            &[
+                "sys: small signal stack refused -1 errno 12",
+                "sys: sigaltstack kept true",
+                "sys: handler on the signal stack true",
+                "sys: handler without SA_ONSTACK stays on the stack true",
+                "sys: stack limit 0 8388608 bad resource -1",
+                "sys: prlimit nofile 0 true",
+                "sys: prlimit of another process -1",
+                "sys: prctl name \"derp-prog\"",
+                "sys: prctl unknown option -1",
+                "sys: process group is own true session is own true",
+                "sys: getrusage 0 first word 0",
+                "sys: times counts true",
+                "sys: clock_getres 0 10000000 bad clock -1",
+                "sys: readlink of a file -1 errno 22, of a missing file -1 errno 2",
+                "sys: faccessat2 0 then -1 errno 2",
+                "sys: mremap grew and kept the contents true",
+                "sys: mremap with a bad address -1 errno 22",
+                "sys: pwrite wrote 2, file is \"aaZZb\"",
+                "sys: pwrite on the terminal -1 errno 29",
+                "sys: done",
+            ],
+        ),
+    );
+    r.check(
+        "poll, ppoll, select, pselect6 on pipes with size caps and bad pointers",
+        has_all(
+            &o[33],
+            &[
+                "poll: empty pipe 0 revents 0",
+                "poll: write end 1 revents 4",
+                "poll: pipe with data 1 revents 1",
+                "poll: bad descriptor 1 revents 32",
+                "poll: bad pointer -1 errno 14",
+                "poll: too many entries -1 errno 22",
+                "ppoll: 1 revents 1",
+                "ppoll: bad mask size -1 errno 22",
+                "select: readable 1 bit 1",
+                "select: writable 1 bit 1",
+                "select: too many descriptors -1 errno 22",
+                "select: bad descriptor -1 errno 9",
+                "select: drained pipe 0",
+                "pselect6: writable 1",
+                "poll: writer closed hangup true",
+            ],
+        ),
+    );
+    r.check(
+        "chdir, getcwd, openat with a directory, statx, pread beyond 1 MiB",
+        has_all(
+            &o[33],
+            &[
+                "cwd: start /",
+                "cwd: chdir 0 now /subd",
+                "cwd: open through .. true",
+                "cwd: back 0 now /",
+                "cwd: missing -1 errno 2",
+                "cwd: a file -1 errno 20",
+                "cwd: tiny buffer null true errno 34",
+                "openat: directory true",
+                "openat: read 18 through the directory",
+                "openat: bad directory -1 errno 9",
+                "fchdir: 0 now /subd",
+                "statx: 0 size 18 regular true",
+                "statx: by descriptor 0 size 18",
+                "statx: missing -1 errno 2",
+                "statx: bad flags -1 errno 22",
+                "pread: 8 bytes at 1.5 MiB right true",
+                "pread: past the end 0",
+                "poll: done",
+            ],
+        ),
+    );
+    r.check(
+        "signalfd, inherited epoll, epoll on the terminal, edge triggering",
+        has_all(
+            &o[34],
+            &[
+                "epoll: add stdin 0 ready 0",
+                "epoll: stdout ready 1 data 11",
+                "epoll: signalfd empty -1 errno 11",
+                "epoll: signalfd in epoll 0 1 data 12",
+                "epoll: signalfd read 128 signal 10 then 0",
+                "epoll: signalfd short read -1 errno 22",
+                "epoll: signalfd bad mask -1 errno 14",
+                "epoll: edge 1 0 1",
+                "epoll: child waits 1 data 14",
+                "epoll: child changes 0",
+                "epoll: parent after child 1 data 15",
+                "epoll: through a copy 1",
+                "epoll: all closed 0",
+                "epoll: watched and closed 300",
+            ],
+        ),
+    );
+    r.check(
+        "epoll, eventfd, timerfd, sendfile, nonblocking pipes, F_DUPFD",
+        has_all(
+            &o[34],
+            &[
+                "epoll: eventfd empty -1 errno 11",
+                "epoll: eventfd read 8 value 7",
+                "epoll: eventfd semaphore 8 8 -1",
+                "epoll: eventfd short read -1 errno 22",
+                "epoll: eventfd bad flags -1 errno 22",
+                "epoll: add pipe 0",
+                "epoll: add twice -1 errno 17",
+                "epoll: empty pipe 0",
+                "epoll: pipe with data 1 events 1 data 77",
+                "epoll: FIONREAD 0 bytes 3",
+                "epoll: nonblocking pipe empty -1 errno 11",
+                "epoll: O_NONBLOCK in F_GETFL true",
+                "epoll: eventfd ready 1",
+                "epoll: oneshot is off now 0",
+                "epoll: after mod 1 data 6",
+                "epoll: del again -1 errno 2",
+                "epoll: mod missing -1 errno 2",
+                "epoll: writer closed 1 hangup true",
+                "epoll: regular file -1 errno 1",
+                "epoll: bad descriptor -1 errno 9",
+                "epoll: not an epoll -1 errno 22",
+                "epoll: itself -1 errno 22",
+                "epoll: bad pointer -1 errno 14",
+                "epoll: no events asked -1 errno 22",
+                "epoll: too many events -1 errno 22",
+                "epoll: bad buffer -1 errno 14",
+                "epoll: bad flags -1 errno 22",
+                "epoll: timer not yet -1 errno 11",
+                "epoll: timer ready true",
+                "epoll: timer read 8 expirations 1",
+                "epoll: gettime of a spent timer 0 0 0",
+                "epoll: interval timer read 8 counted several true",
+                "epoll: interval kept 0 20000000",
+                "epoll: disarmed -1",
+                "epoll: bad time -1 errno 22",
+                "epoll: bad clock -1 errno 22",
+                "epoll: full pipe took 65536 then errno 11",
+                "epoll: bad pipe flags -1 errno 22",
+                "epoll: sendfile with offset sent 12 offset now 18",
+                "epoll: sendfile from the position 5",
+                "epoll: sendfile bad offset -1 errno 14",
+                "epoll: sendfile from a pipe -1 errno 22",
+                "epoll: sendfile bad descriptor -1 errno 9",
+                "epoll: F_DUPFD from 20 gives true",
+                "epoll: dup3 same descriptor -1 errno 22",
+                "epoll: dup3 to 30 30",
+                "epoll: done",
+            ],
+        ),
     );
     let bench = o[27].lines().filter(|l| l.starts_with("bench:")).collect::<Vec<_>>().join("\n");
     r.say(bench);

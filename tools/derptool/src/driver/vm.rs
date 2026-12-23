@@ -2,30 +2,35 @@
 
 use super::*;
 
-fn free_port_pair() -> u16 {
-    for _ in 0..200 {
-        if let Ok(a) = TcpListener::bind("127.0.0.1:0") {
-            if let Ok(addr) = a.local_addr() {
-                let p = addr.port();
-                if p < 65535 && TcpListener::bind(("127.0.0.1", p + 1)).is_ok() {
-                    return p;
-                }
-            }
-        }
-    }
-    45900
+/// A port of this machine for QEMU to connect to (0: any free one). The listener is kept until QEMU has connected: a
+/// port that is only looked up and let go again for QEMU to listen on can be taken in between, and then this program
+/// would talk to the machine of somebody else.
+pub fn listen(port: u16) -> Res<(TcpListener, u16)> {
+    let fail = |e: std::io::Error| format!("cannot listen on port {port}: {e}");
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(fail)?;
+    listener.set_nonblocking(true).map_err(fail)?;
+    let port = listener.local_addr().map_err(fail)?.port();
+    Ok((listener, port))
 }
 
-fn connect(port: u16) -> Res<TcpStream> {
-    for _ in 0..60 {
-        sleep(Duration::from_millis(250));
-        if let Ok(s) = TcpStream::connect(("127.0.0.1", port)) {
+/// The connection of the QEMU just started; an error when it ends or does not connect in time.
+pub fn accept(listener: &TcpListener, child: &mut Child, seconds: f64) -> Res<TcpStream> {
+    let end = Instant::now() + secs(seconds);
+    loop {
+        if let Ok((s, _)) = listener.accept() {
+            s.set_nonblocking(false).map_err(|e| format!("connection of QEMU: {e}"))?;
             let _ = s.set_read_timeout(Some(Duration::from_millis(100)));
             let _ = s.set_nodelay(true);
             return Ok(s);
         }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!("QEMU ended at the start ({status})"));
+        }
+        if Instant::now() >= end {
+            return Err("QEMU did not connect".into());
+        }
+        sleep(Duration::from_millis(20));
     }
-    Err("cannot connect to QEMU".into())
 }
 
 /// One read attempt (100 ms timeout); empty when nothing arrived.
@@ -100,7 +105,8 @@ impl Vm {
         }
         let tmp = abs(&root().join(".scratch").join("tmp"));
         let _ = fs::create_dir_all(&tmp);
-        let port = if cfg.port == 0 { free_port_pair() } else { cfg.port };
+        let (serial_line, serial_port) = listen(cfg.port)?;
+        let (monitor_line, monitor_port) = listen(if cfg.port == 0 { 0 } else { cfg.port.saturating_add(1) })?;
 
         let mut a: Vec<String> = vec![
             "-machine".into(),
@@ -173,9 +179,9 @@ impl Vm {
         }
         a.extend([
             "-serial".into(),
-            format!("tcp:127.0.0.1:{port},server=on,wait=off"),
+            format!("tcp:127.0.0.1:{serial_port}"),
             "-monitor".into(),
-            format!("tcp:127.0.0.1:{},server=on,wait=off", port + 1),
+            format!("tcp:127.0.0.1:{monitor_port}"),
             "-drive".into(),
             format!("if=pflash,format=raw,readonly=on,file={code}"),
             "-drive".into(),
@@ -202,10 +208,10 @@ impl Vm {
             .env("TMP", &tmp)
             .spawn()
             .map_err(|e| format!("cannot start {qemu}: {e}"))?;
-        let serial = connect(port);
-        let mon = if serial.is_ok() { connect(port + 1) } else { Err(String::new()) };
-        match (serial, mon) {
-            (Ok(serial), Ok(mon)) => {
+        let lines = accept(&serial_line, &mut child, 40.0)
+            .and_then(|serial| Ok((serial, accept(&monitor_line, &mut child, 40.0)?)));
+        match lines {
+            Ok((serial, mon)) => {
                 let mut vm = Vm { child: Some(child), serial, mon, log: Vec::new(), work, shots, pointer: None };
                 if !cfg.before.is_empty() {
                     for command in &cfg.before {
@@ -218,10 +224,10 @@ impl Vm {
                 }
                 Ok(vm)
             }
-            _ => {
+            Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                Err("cannot connect to QEMU".into())
+                Err(e)
             }
         }
     }
@@ -290,7 +296,8 @@ impl Vm {
         String::from_utf8_lossy(&out).into_owned()
     }
 
-    fn send(&mut self, line: &str) {
+    /// Types a line without waiting for anything.
+    pub fn send(&mut self, line: &str) {
         let mut bytes = line.as_bytes().to_vec();
         bytes.push(b'\r');
         for b in bytes {
@@ -312,6 +319,11 @@ impl Vm {
     pub fn type_line(&mut self, line: &str) {
         self.send(line);
         sleep(Duration::from_millis(1500));
+    }
+
+    /// The serial output after position `from` of the log.
+    pub fn log_from(&self, from: usize) -> String {
+        String::from_utf8_lossy(self.log.get(from..).unwrap_or_default()).replace('\r', "")
     }
 
     pub fn log_text(&self) -> String {
@@ -396,6 +408,11 @@ impl Vm {
         self.pointer = Some((px, py));
         sleep(Duration::from_millis(300));
         Ok(())
+    }
+
+    /// Whether the QEMU process is still alive.
+    pub fn running(&mut self) -> bool {
+        self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
     }
 
     /// Kills the QEMU process we started (by handle) and reaps it.

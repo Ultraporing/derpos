@@ -16,6 +16,10 @@ impl Desktop<'_> {
             }
             return;
         }
+        if self.menu_press() {
+            self.menu_click = true;
+            return;
+        }
         if self.browser.menu_open() {
             // the right-click menu takes the click, a click beside it only closes it
             if self.running {
@@ -223,7 +227,10 @@ impl Desktop<'_> {
             self.right_press();
         }
         self.program_mouse(moved, held, &event);
-        if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+        self.terminal_mouse(moved, &event);
+        let menu = self.menu_click || native_menu::shown().is_some();
+        self.menu_click &= left;
+        if !menu && let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
             let point = self.native_point(self.windows.last().unwrap());
             if let Some(point) = point {
                 let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);
@@ -236,6 +243,12 @@ impl Desktop<'_> {
             }
         }
         if !left {
+            // a program window is resized when the button comes up: not for every step of the drag
+            if self.sizing
+                && let Some(window) = self.windows.last()
+            {
+                window.resized();
+            }
             self.drag = None;
             self.sizing = false;
             if core::mem::take(&mut self.scrolling) {

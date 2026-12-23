@@ -16,7 +16,7 @@ impl Process {
             return self.load_pe(file, &mut Some(fetch));
         }
         if file.starts_with(b"\x7fELF\x01") {
-            return self.load_elf32(file);
+            return self.load_elf32(file, fetch);
         }
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;
@@ -103,8 +103,8 @@ impl Process {
                     8 => {
                         let target = IMAGE.checked_add(self.read_word(at)?).ok_or(BAD)?;
                         let value = IMAGE.wrapping_add(self.read_word(at + 16)?);
-                        let physical = self.translate(target, false).filter(|_| target % 8 == 0).ok_or(BAD)?;
-                        unsafe { *(physical as *mut u64) = value }
+                        let byte_at = self.translate(target, false).filter(|_| target % 8 == 0).ok_or(BAD)?;
+                        unsafe { *(byte_at as *mut u64) = value }
                     }
                     _ => return Err("unsupported relocation"),
                 }
@@ -178,6 +178,9 @@ impl Process {
         while at < STACK_TOP {
             self.map(at, true, false)?;
             at += PAGE;
+        }
+        if self.windows {
+            self.guard_stack();
         }
         Ok(())
     }

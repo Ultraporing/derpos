@@ -1,14 +1,89 @@
-//! Signals: actions, masks, sending, delivery and sigreturn.
+//! Signals: actions, masks, sending, delivery and the 64 bit sigreturn. The mask belongs to the thread
+//! (`task::blocked_signals`), the actions to the process.
 
+use super::sigfault::SIGCHLD;
 use super::*;
 
+/// The flags of a program that it owns: CF, PF, AF, ZF, SF, DF, OF. Never IF, IOPL, TF, NT, AC or VM.
+pub(super) const USER_FLAGS: u64 = 0xCD5;
+/// Cleared when a handler starts: direction, single step and resume flags.
+pub(super) const HANDLER_CLEARS: u64 = 0x400 | 0x100 | 0x1_0000;
+
+const SI_TKILL: i32 = -6;
+pub(super) const SI_KERNEL: i32 = 128;
+const SA_RESTART: u64 = 0x1000_0000;
+
+/// What a signal tells its handler: `siginfo_t` and the trap fields of the saved context.
+#[derive(Default)]
+pub(super) struct Info {
+    pub signal: u64,
+    pub code: i32,
+    pub pid: u32,
+    pub status: u32,
+    pub address: u64,
+    pub fault: bool,    // `address` is in the siginfo, not the sender
+    pub trap: [u64; 3], // vector, error code, CR2
+}
+
+impl Info {
+    /// `siginfo_t`: signal, errno, code, then the union, which starts at 16 for 64 bit programs and at 12 for
+    /// 32 bit ones.
+    pub fn bytes(&self, wide: bool) -> [u8; 128] {
+        let mut bytes = [0u8; 128];
+        bytes[..4].copy_from_slice(&(self.signal as u32).to_le_bytes());
+        bytes[8..12].copy_from_slice(&self.code.to_le_bytes());
+        let union = if wide { 16 } else { 12 };
+        if self.fault {
+            let width = if wide { 8 } else { 4 };
+            bytes[union..union + width].copy_from_slice(&self.address.to_le_bytes()[..width]);
+        } else {
+            bytes[union..union + 4].copy_from_slice(&self.pid.to_le_bytes());
+            bytes[union + 8..union + 12].copy_from_slice(&self.status.to_le_bytes());
+        }
+        bytes
+    }
+}
+
+/// What a system call leaves for the delivery behind it.
+#[derive(Default, Clone, Copy)]
+pub(super) struct After {
+    pub restart: Option<u64>, // the call gave up for a signal and may start again: its number
+    pub restore: Option<u64>, // the mask that `rt_sigsuspend` replaced
+}
+
 impl Process {
-    /// Standard input: waits for a line typed in the terminal.
-    /// Must a waiting system call give up: the program is being killed or ended, or a signal is waiting.
+    /// The signals that wait for this thread and are not blocked. Cheap as long as none was sent.
+    pub(super) fn ready_signals(&self) -> u64 {
+        let shared = self.own.pending.load(Ordering::Acquire);
+        let directed = self.own.targets.any();
+        if shared == 0 && !directed {
+            return 0;
+        }
+        let own = if directed { self.own.targets.of(task::current_tid()) } else { 0 };
+        (shared | own) & !task::blocked_signals()
+    }
+
+    /// Takes a waiting signal: `Some(true)` if it was sent to this thread, `None` if another thread took it first.
+    pub(super) fn take_signal(&self, bit: u64) -> Option<bool> {
+        if self.own.targets.any() && self.own.targets.take(task::current_tid(), bit) {
+            return Some(true);
+        }
+        (self.own.pending.fetch_and(!bit, Ordering::AcqRel) & bit != 0).then_some(false)
+    }
+
+    /// Must a waiting system call give up: the program is being killed or ended, another thread is replacing it, or a
+    /// signal is waiting.
     pub(super) fn interrupted(&self) -> bool {
         self.shared.kill.load(Ordering::Acquire)
             || self.own.exiting.load(Ordering::Acquire)
-            || self.own.pending.load(Ordering::Acquire) & !self.own.blocked.load(Ordering::Acquire) != 0
+            || self.replaced()
+            || self.waking_signals() != 0
+    }
+
+    /// Is another thread in `execve`, so that this one has to end?
+    fn replaced(&self) -> bool {
+        let execing = self.own.execing.load(Ordering::Acquire);
+        execing != 0 && execing != task::current_tid()
     }
 
     /// rt_sigaction.
@@ -34,7 +109,7 @@ impl Process {
 
     /// rt_sigprocmask: how 0 blocks, 1 unblocks, 2 sets.
     pub(super) fn sigprocmask(&mut self, how: u64, set: u64, old: u64) -> i64 {
-        let blocked = self.own.blocked.load(Ordering::Acquire);
+        let blocked = task::blocked_signals();
         if old != 0 {
             if !self.accessible(old, 8, true) {
                 return EFAULT;
@@ -45,29 +120,32 @@ impl Process {
             if !self.accessible(set, 8, false) {
                 return EFAULT;
             }
-            let set = unsafe { (set as *const u64).read_unaligned() } & !UNCATCHABLE;
+            let set = unsafe { (set as *const u64).read_unaligned() };
             let new = match how {
                 0 => blocked | set,
                 1 => blocked & !set,
                 2 => set,
                 _ => return EINVAL,
             };
-            self.own.blocked.store(new, Ordering::Release);
+            task::set_blocked_signals(new & !UNCATCHABLE);
         }
         0
     }
 
-    /// kill, tkill and tgkill: the signal is queued for the process.
+    /// The process with this id, among those of the running program.
+    fn process_of(&self, pid: i64) -> Option<Arc<Own>> {
+        if pid == self.id as i64 {
+            return Some(self.own.clone());
+        }
+        self.shared.table.lock().iter().find(|(id, _)| *id as i64 == pid).map(|(_, own)| own.clone())
+    }
+
+    /// kill: the signal is queued for the process.
     pub(super) fn send_signal(&self, pid: i64, signal: u64) -> i64 {
         if signal > 64 {
             return EINVAL;
         }
-        let target = if pid <= 0 || pid as u32 == self.id {
-            Some(self.own.clone())
-        } else {
-            self.shared.table.lock().iter().find(|(id, _)| *id == pid as u32).map(|(_, own)| own.clone())
-        };
-        match target {
+        match self.process_of(if pid <= 0 { self.id as i64 } else { pid }) {
             Some(own) if own.live.load(Ordering::Acquire) != 0 => {
                 if signal != 0 {
                     own.pending.fetch_or(1 << (signal - 1), Ordering::AcqRel);
@@ -78,96 +156,114 @@ impl Process {
         }
     }
 
-    /// rt_sigreturn: back to what the signal interrupted. Returns the old rax.
-    pub(super) fn sigreturn(&mut self, frame: &mut Frame) -> i64 {
-        let at = frame.rsp;
-        if !self.accessible(at, CONTEXT_WORDS * 8, false) {
-            end(139);
-            return 0;
+    /// tkill (no `tgid`) and tgkill: the signal is queued for one thread.
+    pub(super) fn send_thread_signal(&self, tgid: Option<i64>, tid: i64, signal: u64) -> i64 {
+        if signal > 64 || tid <= 0 || tgid.is_some_and(|g| g <= 0) {
+            return EINVAL;
         }
-        let words: [u64; CONTEXT_WORDS as usize] =
-            unsafe { (at as *const [u64; CONTEXT_WORDS as usize]).read_unaligned() };
-        frame.saved.copy_from_slice(&words[..15]);
-        frame.rip = words[15];
-        frame.rsp = words[16];
-        frame.rflags = words[17] & 0xCD5 | 0x202; // only the flags a program owns
-        self.own.blocked.store(words[18] & !UNCATCHABLE, Ordering::Release);
-        words[0..15][14] as i64
+        let Ok(tid) = u32::try_from(tid) else { return ESRCH };
+        let found = match tgid {
+            Some(pid) => self.process_of(pid).is_some_and(|own| own.targets.send(tid, signal)),
+            None => {
+                self.own.targets.send(tid, signal)
+                    || self.shared.table.lock().iter().any(|(_, own)| own.targets.send(tid, signal))
+            }
+        };
+        if found { 0 } else { ESRCH }
+    }
+
+    /// What a handler is told about the signal it is about to get.
+    fn info_of(&self, signal: u64, directed: bool) -> Info {
+        let mut info = Info { signal, ..Info::default() };
+        if signal == SIGCHLD {
+            let child = self.own.child_gone.load(Ordering::Acquire);
+            let code = child as u32 as i32;
+            info.pid = (child >> 32) as u32;
+            (info.code, info.status) = match super::wait::ended_by(code) {
+                Some(signal) => (2, signal),     // CLD_KILLED
+                None => (1, code as u32 & 0xFF), // CLD_EXITED
+            };
+        } else if directed {
+            (info.code, info.pid) = (SI_TKILL, self.id);
+        }
+        info
+    }
+
+    /// Sends the thread into the handler of `info.signal`; `mask` is what `sigreturn` brings back. False if its
+    /// stack has no room.
+    pub(super) fn raise(&mut self, frame: &mut Frame, info: &Info, action: SigAction, mask: u64) -> bool {
+        let entered = if self.compat_root != 0 {
+            self.enter_handler32(frame, info, action, mask)
+        } else {
+            self.enter_handler(frame, info, action, mask)
+        };
+        if !entered {
+            return false;
+        }
+        let mut blocked = task::blocked_signals() | action.mask;
+        if action.flags & SA_NODEFER == 0 {
+            blocked |= 1 << (info.signal - 1);
+        }
+        task::set_blocked_signals(blocked & !UNCATCHABLE);
+        if action.flags & SA_RESETHAND != 0 {
+            self.handlers[info.signal as usize] = SigAction::default();
+        }
+        true
     }
 }
 
 /// The same for a caller that already has its process: the scheduler is not
 /// asked again, which on every system call would be a lock shared by all CPUs.
-pub(super) fn killed_for(process: Option<&mut Process>, frame: &mut Frame) -> bool {
+pub(super) fn killed_for(process: Option<&mut Process>, frame: &mut Frame, after: After) -> bool {
     let Some(p) = process else { return false };
     if p.shared.kill.load(Ordering::Acquire) {
         end(130);
         return true;
     }
-    if p.own.exiting.load(Ordering::Acquire) {
-        p.thread_exit(false, 0); // another thread ended the program
+    // another thread ended the program, or replaces it with another one
+    if p.own.exiting.load(Ordering::Acquire) || p.replaced() {
+        p.thread_exit(false, 0);
         task::exit_user();
         return true;
     }
-    deliver(p, frame)
+    deliver(p, frame, after)
 }
 
-/// Runs the first waiting signal: ignores it, ends the program, or sends the
-/// thread into its handler (the context is kept on the user stack for sigreturn).
-fn deliver(p: &mut Process, frame: &mut Frame) -> bool {
+/// Runs the first waiting signal: ignores it, ends the program, or sends the thread into its handler.
+fn deliver(p: &mut Process, frame: &mut Frame, after: After) -> bool {
     loop {
-        let ready = p.own.pending.load(Ordering::Acquire) & !p.own.blocked.load(Ordering::Acquire);
+        let ready = p.ready_signals();
         if ready == 0 {
-            return false;
+            break;
         }
         let signal = ready.trailing_zeros() as u64 + 1;
-        p.own.pending.fetch_and(!(1 << (signal - 1)), Ordering::AcqRel);
+        let Some(directed) = p.take_signal(1 << (signal - 1)) else { continue };
         let action = p.handlers[signal as usize];
         match action.handler {
             1 => continue,
-            // SIGCHLD, SIGCONT, SIGURG, SIGWINCH are ignored by default
-            0 if matches!(signal, 17 | 18 | 23 | 28) => continue,
+            0 if super::sigfault::ignored_by_default(signal) => continue,
             0 => {
                 end(128 + signal as i32);
                 return true;
             }
-            handler => {
-                // siginfo below the red zone, the context below that, then the return address: the restorer. The stack
-                // pointer is the program's and may leave no room
-                let room = frame.rsp.checked_sub(128 + 128).map(|a| a & !15).and_then(|info| {
-                    let context = info.checked_sub(CONTEXT_WORDS * 8)? & !15;
-                    Some((info, context, context.checked_sub(8)?))
-                });
-                let Some((info, context, start)) =
-                    room.filter(|&(info, _, start)| p.accessible(start, info + 128 - start, true))
-                else {
+            _ => {
+                let info = p.info_of(signal, directed);
+                // the handler returns to the system call instruction, with the call's number back in rax
+                if let Some(number) = after.restart.filter(|_| action.flags & SA_RESTART != 0) {
+                    frame.saved[14] = number;
+                    frame.rip = frame.rip.wrapping_sub(2); // `syscall` and `int 0x80`
+                }
+                let mask = after.restore.unwrap_or_else(task::blocked_signals);
+                if !p.raise(frame, &info, action, mask) {
                     end(139);
                     return true;
-                };
-                let mut words = [0u64; CONTEXT_WORDS as usize];
-                words[..15].copy_from_slice(&frame.saved);
-                (words[15], words[16], words[17]) = (frame.rip, frame.rsp, frame.rflags);
-                words[18] = p.own.blocked.load(Ordering::Acquire);
-                let mut siginfo = [0u64; 16];
-                siginfo[0] = signal; // si_signo
-                unsafe {
-                    (start as *mut u64).write_unaligned(action.restorer);
-                    (context as *mut [u64; CONTEXT_WORDS as usize]).write_unaligned(words);
-                    (info as *mut [u64; 16]).write_unaligned(siginfo);
                 }
-                let mut blocked = p.own.blocked.load(Ordering::Acquire) | action.mask;
-                if action.flags & SA_NODEFER == 0 {
-                    blocked |= 1 << (signal - 1);
-                }
-                p.own.blocked.store(blocked & !UNCATCHABLE, Ordering::Release);
-                if action.flags & SA_RESETHAND != 0 {
-                    p.handlers[signal as usize] = SigAction::default();
-                }
-                frame.rip = handler;
-                frame.rsp = start;
-                (frame.saved[9], frame.saved[10], frame.saved[11]) = (signal, info, context); // rdi, rsi, rdx
                 return false;
             }
         }
     }
+    if let Some(mask) = after.restore {
+        task::set_blocked_signals(mask);
+    }
+    false
 }

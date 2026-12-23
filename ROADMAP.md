@@ -22,7 +22,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | Sound (Intel HDA, WAV playback) | QEMU's codec only; no recording, no mixing, no real codecs tested |
 | Network (e1000, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, http) | 8 connections, stop and wait; https (TLS 1.3 only, no resumption); e1000 and virtio-net (QEMU only, no real cards yet) |
 | Linux drivers (optional feature, [docs/linux-drivers.md](docs/linux-drivers.md)) | 33 wired network drivers of Linux 6.18 built in, nine of them for USB adapters; eight PCI ones pass DHCP and ping in QEMU, most of the rest have no emulated card and are untested; next: hot plug for USB adapters, WLAN, building drivers on the machine |
-| User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 40 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals (no sigaltstack, no job control); static i386 programs, also with a C library (musl), run in compatibility mode (#33; no 32-bit threads or signals yet) |
+| User mode, system calls, ELF loader | static PIE and fixed address (non-PIE, if the firmware leaves 2 to 8 MiB free) programs, about 70 Linux system calls; a Rust std + musl program and Alpine's static busybox run with threads (clone, futex) lists directories; fork, execve, wait4; pipes, dup2, signals also for CPU faults, with SA_RESTART, rt_sigsuspend and SIGCHLD (sigaltstack per process, no job control); static i386 programs, also with a C library (musl), run in compatibility mode (#33; files, time, directory calls, threads, fork, execve and signals work); 16-bit Windows (NE) programs: segments in an LDT, start-up code, DOS file calls, memory API, windows with a message loop (#95, no controls, menus or resources yet) |
 | All CPU cores, kernel threads | done (up to 64 CPUs, tested with 16) |
 | IOAPIC / MSI device interrupts | done: MSI/MSI-X for NVMe, AHCI, xHCI, HDA, virtio-net; IOAPIC (MADT overrides) for PS/2 and COM1; e1000 still polled (no MSI, INTx needs _PRT) |
 | Device interrupts | done for all built-in devices except the e1000 (tick polled) and the virtio-gpu control queue (answers within microseconds); `irq` counts per source; a slow look stays as fallback |
@@ -35,10 +35,11 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | APFS, ReFS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files, btrfs for small inline files; new files, big files and snapshots on btrfs are next) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4, AES-XTS, BLAKE2b, Argon2; AES-CCM; LUKS1, LUKS2 and BitLocker (XTS, CBC, Elephant; password, recovery password, startup key file, clear key) read and write, unlock from the shell or the explorer |
 | Clock, time zones, settings | done in the kernel and shell: RTC read/write (UTC or local), 80 zones with daylight saving rules (compact table, not the full tz database), SNTP client (manual `ntp sync`), locale and format settings, 19 keyboard layouts; Settings app in the desktop done (API in `docs/settings-api.md`); open: automatic time at boot, a time server list and background sync in the settings API, localized day and month names |
-| DerpScript | done: `.ds` files, variables, if/else, repeat, exit codes, step limit (`docs/derpscript.md`); open: arithmetic, functions |
+| DerpScript | done: `.ds` files, variables, arrays, functions, conditions, loops, traps, here-documents, background programs, exit codes, step limit (`docs/derpscript.md`); open: structured (object) pipeline |
 
 ## Next
-1. More system calls (files, memory), kernel moved to the high half so that ordinary
+1. More system calls (files, memory), kernel moved to the high half (#15; image, heap and stacks are there; open:
+   drop the identity map, which firmware calls and Linux driver modules still use) so that ordinary
    Linux binaries fit, VFS with several mounts, dynamic loading
 2. GUI: first version done (mouse, windows, terminal, file browser with places sidebar and mounting, text editor, start menu, power menu, clock);
    open: .ds scripts in the explorer, built-in commands still one at a time for all terminals (programs run per terminal, side by side)
@@ -87,8 +88,8 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 | 0.18 | Security and encryption | released as v0.18.0: #5 ciphers and volumes, #7 Secure Boot on a real PC, #44 duress password, #70 scrub freed DerpFS blocks for the duress wipe |
 | 0.19 | Programs and desktop | released as v0.19.0: Windows programs (#79, #80, #81, #82, #90, #91), installed systems detected (#74), #17, #73; desktop and settings: #42 display, #58 context menu, #59 editor save, #60 text mode editor, #52 task manager, #53 autostart scripts, #54 virtual consoles, #55 tmux, #61 boot partition, #62 system on DerpFS, #64 named volumes, #63 scrollbars, #56 syntax highlighting, #57 tab completion, #38, #32, #29, #24, #23, #22 |
 | 0.20 | Real hardware and drivers | released as v0.20.1: #9 interrupts, #10 USB, Linux network drivers through the translation layer (#39), I225/I226 (#78) and USB Ethernet drivers, #67 faster reads and USB UAS, #93 display resolution. Tested in QEMU; hardware tests and what needs them are in the milestone "Hardware tests" (#8, #11, #12, #39, #66, #72, #78, #94, #153), which blocks no release |
-| 0.21 | Programs and 32-bit compatibility | #33 32-bit (first steps done), #77, #34, #65 DOS follow-ups, #83 to #89, #92, #95, #96, #14, #15, #16, #18, #43 scripting, #68 gui-dos flaky regress |
-| 0.22 | Interop with installed systems | #26 hypervisor, #27, #28, #41 |
+| 0.21 | Programs and 32-bit compatibility | released as v0.21.0: 32-bit Linux programs (#33), Windows programs with sound, menus and installed Windows DLLs (#34, #77, #96), first 16-bit Windows programs (#95), DOS follow-ups (#65), #83 to #89, #92, #14, #16, #18, #43 scripting, #68; #15 kernel in the high half (identity map stays). Tested in QEMU. |
+| 0.22 | Interop with installed systems | #26 hypervisor, #27, #28, #41, #238 (from #77) |
 | 0.23 | Filesystems | #35, #21, #20, #19, #71 installer migration to DSystem |
-| 0.24 | Desktop follow-ups | #69 leftovers of the 0.22 desktop issues |
+| 0.24 | Desktop and program follow-ups | #69 leftovers of the 0.22 desktop issues, #97; rest of the 0.21 issues: #234, #235, #236, #237, #239, #240 |
 | 1.0 | Remote and platforms | #47 headless server and viewers, #13 ARM64 |

@@ -15,48 +15,36 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
     match request {
         process::Request::Load(path) => match path.strip_prefix("/@windows/") {
             Some(name) => files.windows_file(name),
-            None => routed(files, &path, |f, p| f.read(p)),
+            None => files.read(&path),
         },
-        process::Request::List(path) => {
-            routed(files, &path, |f, p| f.list(p).map(|entries| process::encode_listing(&entries)))
-        }
-        process::Request::Store(path, data) => routed(files, &path, |f, p| f.write(p, &data).map(|()| Vec::new())),
-        process::Request::Remove(path) => routed(files, &path, |f, p| f.remove_entry(p).map(|()| Vec::new())),
-        process::Request::Mkdir(path) => routed(files, &path, |f, p| f.make_dir(p).map(|()| Vec::new())),
-        process::Request::Rename(from, to) => {
-            match (crate::files::route::split_volume(&from), crate::files::route::split_volume(&to)) {
-                (None, None) => files.move_any(&from, &to).map(|()| Vec::new()),
-                (Some((a, from)), Some((b, to))) if a == b => files
-                    .on_volume(a, |f| f.move_any(&from, &to).map(|()| Vec::new()))
-                    .unwrap_or(Err("that volume is not mounted")),
-                _ => Err("cannot move between volumes"),
-            }
-        }
+        process::Request::List(path) => files.list_dir(&path).map(|entries| process::encode_listing(&entries)),
+        process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),
+        process::Request::Remove(path) => files.remove_entry(&path).map(|()| Vec::new()),
+        process::Request::Mkdir(path) => files.make_dir(&path).map(|()| Vec::new()),
+        process::Request::Rename(from, to) => match files.same_volume(&from, &to)? {
+            true => files.move_any(&from, &to).map(|()| Vec::new()),
+            false => Err("cannot move between volumes"), // the program copies then, as on its own system
+        },
         process::Request::Same(a, b) => Ok(alloc::vec![files.same_place(&a, &b)]),
-        process::Request::Copy(from, to) => files.copy_routed(&from, &to).map(|()| Vec::new()),
-        process::Request::Stat(path) => routed(files, &path, |f, p| f.stat(p).map(|e| e.size.to_le_bytes().to_vec())),
-        process::Request::ReadAt(path, offset, length) => routed(files, &path, |f, p| {
+        process::Request::Copy(from, to) => files.copy_file_new(&from, &to).map(|()| Vec::new()),
+        process::Request::Stat(path) => files.stat(&path).map(|e| e.size.to_le_bytes().to_vec()),
+        process::Request::ReadAt(path, offset, length) => {
             let mut buffer = alloc::vec![0u8; length];
-            f.read_at(p, offset, &mut buffer).map(|n| {
+            files.read_at(&path, offset, &mut buffer).map(|n| {
                 buffer.truncate(n);
                 buffer
             })
-        }),
-        process::Request::SetLen(path, length) => {
-            routed(files, &path, |f, p| f.set_len(p, length).map(|()| Vec::new()))
         }
-        process::Request::WriteAt(path, offset, data) => {
-            routed(files, &path, |f, p| f.write_at(p, offset, &data).map(|()| Vec::new()))
-        }
+        process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
+        process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
-    }
-}
-
-/// Runs a request on the volume a path names (`/@d0p2/...`, see `files/route.rs`), else on the current one.
-fn routed(files: &mut Files, path: &str, f: impl FnOnce(&mut Files, &str) -> process::Response) -> process::Response {
-    match crate::files::route::split_volume(path) {
-        None => f(files, path),
-        Some((id, rest)) => files.on_volume(id, |files| f(files, &rest)).unwrap_or(Err("that volume is not mounted")),
+        process::Request::MayWrite(_) => Ok(Vec::new()),
+        process::Request::Guarded(program, request) => {
+            for path in request.changes() {
+                files.program_may_write(&program, path)?;
+            }
+            answer(files, *request)
+        }
     }
 }
 
@@ -68,6 +56,32 @@ pub fn serve_background(files: &mut Files) {
         files.set_run_as(None);
         process::answer_background(id, response);
     }
+}
+
+/// The program and its option that the `#!` line at the start of a file names (nothing if it has none). As on Linux the
+/// rest of the line after the program is one argument. The file is untrusted, but it can only name a program that
+/// `run` could start anyway.
+fn interpreter(files: &mut Files, path: &str) -> Result<Vec<String>, String> {
+    let mut head = [0u8; 256];
+    let read = files.read_at(path, 0, &mut head).unwrap_or(0).min(head.len());
+    let Some(line) = head[..read].strip_prefix(b"#!") else {
+        let lower = path.to_ascii_lowercase();
+        return if read > 0 && (lower.ends_with(".sh") || lower.ends_with(".ps1")) {
+            Err(String::from("a script without a #! line; run its interpreter: run <program> <script>"))
+        } else {
+            Ok(Vec::new())
+        };
+    };
+    let end = line.iter().position(|&b| b == b'\n').or((read < head.len()).then_some(line.len()));
+    let line = end.and_then(|end| core::str::from_utf8(&line[..end]).ok()).map(str::trim);
+    let Some(line) = line.filter(|l| l.starts_with('/') && !l.contains(char::is_control)) else {
+        return Err(String::from("the #! line of the script does not name a program (/path/program)"));
+    };
+    let (program, option) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    if files.stat(program).is_err() {
+        return Err(alloc::format!("{program}: the interpreter of this script is not on the volume"));
+    }
+    Ok([program, option.trim()].iter().filter(|w| !w.is_empty()).map(|w| String::from(*w)).collect())
 }
 
 /// `run <file> [arguments]`: a program in user mode, with the keyboard as its
@@ -100,6 +114,31 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         shellcmd::run_script_command(path, &owned[1..], runtime, files);
         return;
     }
+    // a DOS program (.COM, MZ without PE) runs in the DOS machine; PE, ELF and 16 bit Windows (NE) programs run natively
+    match shellcmd::classify_program(files, path) {
+        shellcmd::Kind::Dos if words.last() == Some(&"&") => {
+            println!("run: a DOS program runs in the foreground");
+            script::fail();
+            return;
+        }
+        shellcmd::Kind::Dos => {
+            let quoted: Vec<String> = owned.iter().map(|w| alloc::format!("\"{w}\"")).collect();
+            shellcmd::run("dos", &quoted.join(" "), runtime, files);
+            return;
+        }
+        shellcmd::Kind::Windows16 | shellcmd::Kind::Other => {}
+    }
+    // a script of another system: the interpreter its first line names runs, with the script as its argument
+    let interpreted = match interpreter(files, path) {
+        Ok(front) => front,
+        Err(e) => {
+            println!("error: {e}");
+            script::fail();
+            return;
+        }
+    };
+    let words: Vec<&str> = interpreted.iter().map(String::as_str).chain(words).collect();
+    let path = words[0];
     // a desktop terminal collects its output too, but its keys reach the program (its own slot)
     let foreground = !console::capturing() || console::in_terminal();
     if words.last() == Some(&"&") {

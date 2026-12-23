@@ -92,7 +92,7 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         function.write(0xD0, function.read(0xD4));
     }
 
-    let cap = base as usize;
+    let cap = crate::phys::phys_to_virt(base) as usize;
     let (hcs1, hcs2, hcc1) = (read32(cap + 4), read32(cap + 8), read32(cap + 0x10));
     let op = cap + (read32(cap) & 0xFF) as usize;
     let max_slots = hcs1 & 0xFF;
@@ -118,7 +118,7 @@ pub fn start(function: pci::Function) -> Option<Controller> {
     let mut dcbaa = Dma::new(4096)?;
     // Controllers without 64-bit addressing: the heap hands out low memory
     // first, so a page above 4 GiB here means DMA would not work.
-    if hcc1 & 1 == 0 && dcbaa.addr() >> 32 != 0 {
+    if hcc1 & 1 == 0 && dcbaa.phys() >> 32 != 0 {
         println!("xhci: controller cannot address this memory");
         return None;
     }
@@ -130,17 +130,17 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         let mut array = Dma::new((scratch * 8).next_multiple_of(4096))?;
         for i in 0..scratch {
             let page = Dma::new(4096)?;
-            array.write32(i * 8, page.addr() as u32);
-            array.write32(i * 8 + 4, (page.addr() >> 32) as u32);
+            array.write32(i * 8, page.phys() as u32);
+            array.write32(i * 8 + 4, (page.phys() >> 32) as u32);
             tables.push(page);
         }
-        dcbaa.write32(0, array.addr() as u32);
-        dcbaa.write32(4, (array.addr() >> 32) as u32);
+        dcbaa.write32(0, array.phys() as u32);
+        dcbaa.write32(4, (array.phys() >> 32) as u32);
         tables.push(array);
     }
     let runtime = cap + (read32(cap + 0x18) & !0x1F) as usize;
     write32(op + CONFIG, read32(op + CONFIG) & !0xFF | max_slots);
-    write64(op + DCBAAP, dcbaa.addr());
+    write64(op + DCBAAP, dcbaa.phys());
     write64(op + CRCR, command_ring.head());
     // Two messages (and two rings) where the controller and its MSI-X table have them, else one; without MSI or
     // MSI-X everything stays polled.
@@ -156,13 +156,13 @@ pub fn start(function: pci::Function) -> Option<Controller> {
         let page = Dma::new(4096)?;
         // the segment table: one segment, kept in the second half of the same table page
         let entry = 2048 + n * 64;
-        table.write32(entry, page.addr() as u32);
-        table.write32(entry + 4, (page.addr() >> 32) as u32);
+        table.write32(entry, page.phys() as u32);
+        table.write32(entry + 4, (page.phys() >> 32) as u32);
         table.write32(entry + 8, RING_TRBS as u32);
         let registers = runtime + 0x20 + n * 32;
         write32(registers + 8, 1); // segment table size
-        write64(registers + 0x18, page.addr());
-        write64(registers + 0x10, table.addr() + entry as u64);
+        write64(registers + 0x18, page.phys());
+        write64(registers + 0x10, table.phys() + entry as u64);
         if interrupt {
             write32(registers + 4, MODERATION[n]);
             write32(registers, 3); // clear pending, enable

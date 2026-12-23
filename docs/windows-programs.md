@@ -10,35 +10,240 @@ no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far f
 In the file explorer, double-click it, or right-click and pick "Run as <name>". `--as` gives the program that Windows
 user's folder ([volumes.md](volumes.md)). Ctrl+C stops the program, Ctrl+Alt+Del stops it for sure.
 
+## What a program may write
+
+On the volumes of an installed Windows (its system volume and the drives it has letters for) a Windows program writes,
+renames and deletes only:
+
+- below its own folder (not when that is a whole volume, `\Windows`, `\Users`, `\Program Files` or `\ProgramData`),
+- below the profile of its user (`\Users\<name>`), except the registry hives (`NTUSER.DAT`, `UsrClass.dat`) and
+  `Startup` folders, which would act on the next start of that Windows,
+- below `\Windows\Temp`.
+
+Everything else answers with "access denied" (error 5), and the first refusal is printed with its reason. The volume
+must be mounted read-write (`mount <volume> -w`); a dirty or hibernated NTFS volume (Fast Startup) is never mounted
+read-write, so shut that Windows down fully first. There is no overlay that would keep such writes elsewhere. Volumes
+that belong to no installation, Linux programs and DOS programs are not restricted by this rule.
+
 ## Where DLLs come from
 
 1. DerpOS's own: the system functions (kernel32 and friends) and `shlwapi.dll`. These are never read from a file.
 2. A file beside the program.
-3. C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) that do not lie beside the
-   program: read only from `\Windows\System32` of the installed Windows the program belongs to.
-4. A file in the current folder.
+3. The folder the program named with `SetDllDirectory`.
+4. C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) that do not lie beside the
+   program: read only from `\Windows\System32` of the installed Windows the program belongs to. `ucrtbase.dll` and
+   `msvcrt.dll` come from there first.
+5. A file in the current folder (not after `SetDllDirectory` with a folder or an empty name).
+6. The folders of the program's `PATH`, except those of Windows itself: its DLLs need the real Windows below them.
+
+`LoadLibraryEx` changes the order as on Windows: with `LOAD_WITH_ALTERED_SEARCH_PATH` the DLL's own folder takes the
+place of the program's, and the `LOAD_LIBRARY_SEARCH_...` flags (or `SetDefaultDllDirectories`) name the places, also
+the folders of `AddDllDirectory`. A DLL that is loaded already is found by its name; a path means the file there, so two
+DLLs of one name can be loaded from two folders.
+
+Forwarded exports (`other.function`, `other.#5`) are followed when a program asks for the function. Delay-loaded
+imports work through the helper of the MSVC runtime. `GetModuleFileName` tells the real path of the program and its
+DLLs, so a program finds the files beside it. A DLL that is not there makes `LoadLibrary` fail with error 126, a file
+that is no 64-bit DLL with 193. Not yet: side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
+
+`DllMain` and TLS callbacks are called when a module is loaded, when a thread starts and ends and when the program
+ends with `ExitProcess` (not after `TerminateProcess` or Ctrl+C). A `DllMain` that returns FALSE makes `LoadLibrary`
+fail with 1114, or ends the program at its start with `0xC0000142`. `FreeLibrary` drops a reference; the last one
+detaches the DLL and what only it needed. Their memory is not used again, and a DLL with thread local storage can be
+loaded at most about 128 times in one run. Different from Windows: the threads of the thread pool get no calls, and
+other threads keep running while the program ends.
 
 A DLL is a foreign program like the `.exe`: it runs in the program's own memory with the program's rights.
 
 ## What works
 
-- Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance)
-- Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`
+- Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance, the
+  environment and current folder of a child)
+- Named pipes (#92): `CreateNamedPipeA/W`, `ConnectNamedPipe`, `DisconnectNamedPipe`, `CreateFile` of `\\.\pipe\name`,
+  `WaitNamedPipeA/W`, `CallNamedPipeA/W`, `TransactNamedPipe`, `PeekNamedPipe`, `SetNamedPipeHandleState`,
+  `GetNamedPipeInfo` and `GetNamedPipeHandleStateA/W`, in byte and message mode, inbound, outbound or duplex. The
+  names belong to one run: the program and the programs it starts see each other's pipes, nothing else does. Limits:
+  32 names, 128 instances, 200 characters per name, 64 KiB per direction (a message at most that long). Calls wait,
+  except on handles opened with `FILE_FLAG_OVERLAPPED` and in the mode `PIPE_NOWAIT` (a transaction waits even then, as
+  on Windows). There is no client impersonation, and the security attributes only decide whether a child inherits the
+  handle
+- Overlapped I/O (#92): `ReadFile`, `WriteFile`, `ConnectNamedPipe` and `TransactNamedPipe` with an `OVERLAPPED` on a
+  handle opened with `FILE_FLAG_OVERLAPPED` (`CreateNamedPipe`, `CreateFile`), `GetOverlappedResult(Ex)`, `CancelIo`,
+  `CancelIoEx`, the event of the `OVERLAPPED` and `HasOverlappedIoCompleted`. What cannot finish at once returns
+  `ERROR_IO_PENDING` and is queued with the process (64 operations, 4 MiB of data waiting to be written); it finishes
+  while the program runs: in the wait functions, in `GetOverlappedResult` and at most once per tick in any other call, so a result can come up
+  to 10 ms late. The `OVERLAPPED` and the buffer are checked again at that moment. A written buffer is copied at the
+  call. Closing the handle cancels what waits. Files finish at once, from the offset in the `OVERLAPPED`. `CancelIo`
+  ends the operations the calling thread started, `CancelIoEx` those of any thread. Rust's
+  `std::process::Command` with captured output works (it makes its pipes with `NtOpenFile`, `NtCreateNamedPipeFile`
+  and reads them overlapped); `NUL` opens as an empty device
+- Completion ports (#92): `CreateIoCompletionPort`, `GetQueuedCompletionStatus(Ex)`, `PostQueuedCompletionStatus` and
+  `SetFileCompletionNotificationModes` (`FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`), for named pipes and files and with any
+  number of threads. Limits: 64 ports, 16384 packets per port; when a port is full, posting to it and starting an
+  operation on its files fail with error 1450, so no result is lost. The number of threads that may run at once is
+  ignored. No `BindIoCompletionCallback`, no thread pool I/O objects and no sockets
+- Completion routines (#92): `ReadFileEx`, `WriteFileEx` and `QueueUserAPC` (at most 1024 waiting). They run in their
+  thread while it waits alertably: `SleepEx`, `WaitForSingleObjectEx`, `WaitForMultipleObjectsEx`,
+  `SignalObjectAndWait`, `GetOverlappedResultEx` and `GetQueuedCompletionStatusEx`. Unlike on Windows a routine queued
+  for a thread that has not begun yet runs at its first alertable wait, not before its function
+- `STARTUPINFOEX` with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`: the child inherits just the listed handles (they must be
+  inheritable). Other attributes are refused
+- Environment variables and the current folder of the program (`SetEnvironmentVariable`, `SetCurrentDirectory`);
+  a relative name starts in the current folder once one is set, a folder is checked to exist
+- Memory: `VirtualAlloc` and relatives, heaps, `GlobalAlloc`/`LocalAlloc`, file mappings (`CreateFileMapping`,
+  `MapViewOfFile`, ...; see below)
 - Threads with thread local storage, also in DLLs; TLS callbacks
+- Imports by ordinal: from a DLL file via its export table; the well-known numbers of ws2_32 and oleaut32 by name
 - Events, semaphores, mutexes, waitable timers, `WaitForSingleObject`/`WaitForMultipleObjects`
 - One-time initialization (`InitOnce...`)
+- The thread pool (work, timer and wait objects, cleanup groups, `QueueUserWorkItem`) and `SignalObjectAndWait`: all pools
+  share up to 16 worker threads. Timer queue timers and `RegisterWaitForSingleObject` run on the same workers (a wait
+  that repeats is armed again when its callback has ended, not at once as on Windows)
+- Names and volumes: `GetFinalPathNameByHandle`, `GetLongPathName`/`GetShortPathName` (there are no short names),
+  `SearchPath`, `GetVolumeInformation` (every drive says NTFS without a label), `GetVolumePathName`, `OpenEvent`,
+  `OpenSemaphore`, `OpenMutex`, `GetLocaleInfoEx`, condition variables with critical sections. Links, `DeviceIoControl`,
+  `ReadDirectoryChangesW` and process snapshots are refused with an error
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded
+- Start-up questions of larger programs (#34): folders of Windows, machine and user name, drive letters, processors
+  (counts, masks, current number), priority classes (kept, not used), power status, disk space, `MulDiv`,
+  `VerifyVersionInfoW` and `RtlGetVersion` (Windows 10 22H2), interlocked lists, `ProcessPrng`/`BCryptGenRandom`/
+  `SystemFunction036`/`CryptGenRandom`, COM start-up (`CoInitializeEx`, `CoTaskMemAlloc`; no class is registered, so
+  `CoCreateInstance` fails with `REGDB_E_CLASSNOTREG`). Console calls (`GetConsoleScreenBufferInfo`,
+  `SetConsoleTextAttribute`, ...) fail with "invalid handle", like for a redirected console
+- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa` and
+  `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
+  `gethostbyname` with `WSAHOST_NOT_FOUND`, all other calls with `WSAENOTSOCK`. A program that can live without a
+  network starts; none can use one yet
+- Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
+  and sound input calls say there is no device, `joyGetPosEx` and `PlaySound` fail; sound output see below), `version` (no file has version data),
+  `imm32` (no input context), `setupapi` and `hid` (no device set, `HidD_GetHidGuid` is real), and user32/gdi32:
+  `GetCursorPos` (the pointer last seen in the program's window), `GetKeyState`/`GetAsyncKeyState`/`GetKeyboardState`
+  (the keys held), `MapVirtualKey`, `ShowCursor`, `GetSystemMetrics` and `GetDeviceCaps` with more values,
+  `EnumDisplaySettings`, `EnumDisplayDevices`, `ChangeDisplaySettings` (one mode, 1280 by 800, cannot be changed),
+  `MonitorFrom...`, `GetMonitorInfo`, `EnumDisplayMonitors` (one monitor), DPI calls (always 96), `AdjustWindowRect`
+  (the frame of the desktop's windows), cursor and icon handles. Missing: joysticks
+- Sound output (#34): `waveOutOpen`, `PrepareHeader`, `Write`, `Reset`, `Pause`, `Restart`, `GetPosition`, `Close`,
+  volume and device caps play through the mixer of the sound card (without a card there is no device). PCM of 8, 16, 24
+  or 32 bits and float, mono or stereo, 4 to 192 kHz. A buffer is done when the mixer has taken it: event, window
+  message or callback function (`CALLBACK_THREAD` is refused). Four devices per program; no loops of buffers
+- Window positions and sizes (#96): windows have real places on the screen (`GetWindowRect`, `GetClientRect`,
+  `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
+  resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,
+  maximises or resizes a window with a sizing frame, `WM_ERASEBKGND` when a paint begins, and `WM_MOUSEWHEEL` with
+  screen coordinates. Windows without a sizing frame keep their size. Not yet: minimise messages, `WM_GETMINMAXINFO`,
+  `WM_WINDOWPOSCHANGED`, hiding windows, the order of windows
+- Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
+  `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and
+  `SetUnhandledExceptionFilter`; see below
+- Off-screen drawing (#96): `CreateCompatibleDC`, `CreateCompatibleBitmap`, `CreateDIBSection` (32 bit, the program writes
+  the pixels itself), `SelectObject` of bitmaps, `BitBlt`, `StretchBlt` (positive sizes, nearest pixel), `PatBlt`,
+  `GetPixel`, `Ellipse`, `DeleteDC`, with the usual raster operations (copy, invert, and, or, xor, black, white,
+  brush). A memory context is a hidden surface of the desktop table, so `FillRect`, `TextOut`, `Rectangle` and the rest
+  draw on it like on a window. Sizes are at most 4096 per side, a program holds at most 24 Mi pixels of bitmaps,
+  256 memory contexts and 128 MiB of DIB sections; handles are table indexes checked per program, and nothing is
+  drawn outside the surface. The drawing functions work on DIB sections too. `GetDIBits` and `SetDIBits` (24 and 32 bit,
+  uncompressed), `CreateBitmap` (32 bit and monochrome), `GetObject` of a bitmap and `GetDC(0)` (for making compatible
+  bitmaps). There is one font of 8 by 16 (`GetTextMetrics`). Not yet: mirrored blits, other fonts and sizes, clipping
+  regions
+- `MessageBox` (A, W, Ex): on the desktop a window with the buttons and the icon of its type; the calling thread waits,
+  Enter takes the default button, Escape and the close button cancel. The wait is a message loop (`derpbase.dll`), so
+  the thread's other windows are painted and their timers run. Without the desktop the text goes to the terminal and the
+  answer is No or Cancel where there is one
+- Menus (#96): `CreateMenu`, `CreatePopupMenu`, `AppendMenu`, `InsertMenu`, `DeleteMenu`, `CheckMenuItem`,
+  `EnableMenuItem`, `SetMenu`, `TrackPopupMenu(Ex)`, `LoadMenu` (standard templates, not `MENUEX`). The desktop draws
+  the bar above the client area and the popups, and sends `WM_COMMAND`; Escape closes. At most 128 menus of 64 items a
+  program, 8 popups deep. No keyboard navigation, no accelerators, and a window class's menu name is ignored
+- Controls: `BUTTON` (push, check box, radio, group box), `STATIC`, `EDIT` (one line), `LISTBOX` (one column, 256
+  rows, wheel and arrow keys). No combo boxes, scroll bars or common controls
+- Dialogs: `DialogBoxParam`, `DialogBoxIndirectParam`, `CreateDialog(Indirect)Param`, `EndDialog`, `IsDialogMessage`,
+  the `DlgItem` helpers, standard and extended templates. A dialog unit is 2 pixels; Enter presses OK, Escape Cancel.
+  No Tab between controls, no `MapDialogRect`, the owner is not disabled
+- Minimising: `WM_SIZE` with `SIZE_MINIMIZED` and back, `ShowWindow`, `CloseWindow`, `IsIconic`. A thread gets the
+  messages of the windows it made
 
 ## What does not work yet
 
 - 32-bit and 16-bit programs
-- Most programs with windows of their own, and 3D games
-- Thread pools, `SignalObjectAndWait`, completion routines of timers, named pipes, file mappings
+- Many programs with windows of their own (common controls, fonts), and 3D games
+- Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 
 A program that calls a missing function stops and names it: `the Windows function <name> is not implemented`.
+
+## 16-bit programs (Windows 3.x, NE)
+
+![A 16-bit Windows program's window](screenshots/win-16bit.png)
+
+`run` starts an NE program; the CPU runs its code natively in compatibility mode, on the page tables of a 32-bit
+program, with one descriptor per segment in a local descriptor table (`kernel/src/process/win16`, `cpu/ldt.rs`). Data
+and stack segments are marked 32-bit, so returning from the kernel restores the whole stack pointer. The file is checked
+as hostile input: at most 128 segments of at most 64 KiB, 16 modules, 4096 entry points, 65536 patched places; the
+program may use 255 segments in all. A window procedure is not called by the kernel: the call that sends the message
+goes on at the procedure on the program's own stack, which returns into the call's thunk.
+
+- Loaded: code and data segments, the automatic data segment with stack and local heap, the entry table with movable
+  segments, imports by ordinal and by name. Floating point fixups are left out (the CPU has an FPU).
+- Start-up: `InitTask`, `WaitEvent`, `InitApp`; a PSP with the command line and an environment segment.
+- `KERNEL`: strings, `GlobalAlloc` and friends (at most 64 KiB a block), a local heap (the handle is the offset),
+  `MakeProcInstance`, `GetModuleFileName`, `DOS3Call`, `OutputDebugString`, `FatalExit`.
+- `INT 21h`: output (02h, 09h), files (3Ch to 42h, under the same rules about where a Windows program may write),
+  date and time, version, PSP, end (4Ch).
+- `USER` and `GDI`: top level windows on the desktop, a message loop, window procedures, painting with `TextOut`,
+  rectangles, lines and solid brushes, timers, `MessageBox`.
+- Not there yet: controls and child windows, menus, dialogs, resources, `wsprintf`, fonts and bitmaps, mouse capture,
+  searching folders, segments larger than 64 KiB, NE libraries. A program that needs one of these is refused or
+  stopped. Only test programs of this repository have been run, in QEMU without KVM, which ignores segment limits:
+  real Windows 3.x programs are likely to need more.
+
+## Exceptions and unwinding
+
+The x64 exception functions run in the program (`derpbase.dll`, `userland/windows/winbase/src/seh`), the way ntdll runs
+them on Windows; the kernel only says which module an address lies in (`RtlPcToFileHeader`). A frame is unwound with
+the unwind codes of the `.pdata` table of its module, and the handler of each frame is called in two passes: the first
+asks the filters (`__except`) or language handlers, the second runs the termination handlers (`__finally`, destructors)
+on the way to the frame that handles it. Language handlers of the C++ runtime (its DLLs, or a copy linked into the program) use
+the same functions; `STATUS_UNWIND_CONSOLIDATE`, their way to run a `catch` block below the frames that are given up, works.
+A frame is also unwound from the middle of an epilog, whose instructions are read as Windows does. An exception nobody handles ends the program with the exception code as its exit code (the filter
+of `SetUnhandledExceptionFilter` decides first). The tables are checked against the size of their image, chains and
+walks have limits, and a stack pointer that does not rise ends the walk.
+
+Processor faults are exceptions too (#85). The kernel writes an `EXCEPTION_RECORD` and a `CONTEXT` on the stack of the
+thread that faulted and continues it at `KiUserExceptionDispatcher` of `derpbase.dll`, which runs the vectored
+handlers, the frame handlers and the filter like `RaiseException` does. The codes are Windows': access violation
+(`0xC0000005`, parameter 0 is 0 read, 1 write, 8 execute, parameter 1 the address; a general protection fault is one
+with address -1), divide by zero, breakpoint (`int3`), single step, illegal instruction, privileged instruction,
+floating point and alignment faults. The status of the x87 and SSE units says which floating point
+fault it was. A stack overflow into the last 28 KiB of a thread's stack is `STATUS_STACK_OVERFLOW` and has 24 of them to
+run its handler on. They are closed again as soon as the stack is unwound, so the next overflow is an exception too;
+`_resetstkoflw` does the same (on Windows a program has to call it). A handler that continues execution gets the registers it left in the context, including the floating point
+registers. The kernel trusts nothing the program controls: the frame is built only after the whole range on the stack is
+checked to be the program's writable memory, it starts zeroed, and when the frame does not fit, no `derpbase.dll` is
+loaded, or the search for a handler itself faults (a damaged stack), the program ends as before (`program stopped: CPU exception`, exit
+code 139). A fault nobody handles ends the same way, after the filter of `SetUnhandledExceptionFilter` had its say.
+`AddVectoredExceptionHandler`, `AddVectoredContinueHandler` and their `Remove` functions work (64 handlers of each kind,
+kept in lock free tables). As on Windows, a vectored handler may go on after a noncontinuable
+exception, but a frame handler that tries gets `STATUS_NONCONTINUABLE_EXCEPTION`.
+
+C++ exceptions work without a runtime DLL, too (`seh/cxx`): `_CxxThrowException` and the handlers `__CxxFrameHandler3` and
+`__CxxFrameHandler4` read the tables Microsoft's compiler (and Rust, for panics) writes: destructors, `catch` by type,
+reference, base class and `...`, `throw;`, exceptions that leave a `catch` block, and `noexcept`. If a runtime DLL lies
+beside the program or in the installation, that one is used. `memcpy`, `strlen`, `_initterm` and their like also run in
+`derpbase.dll`, with unwind information, so that a fault in them can be caught.
+
+Not yet: the history table of `RtlLookupFunctionEntry`, dynamic exception specifications (`throw(type)`, removed in
+C++17), an exception in a `__finally` block that leaves a running unwind (a collided unwind), and faults of 32 bit programs.
+
+## File mappings
+
+A mapping over a file or over the page file (handle -1) works inside one program: its threads share the memory, also
+by name. Views of one mapping are the same memory. A view of a file is written back when it is unmapped, flushed
+(`FlushViewOfFile`) or the program ends, not at every write, and the program's own open handles of the file see it
+then. A mapping over a writable file may be longer than the file, which then grows. Copy-on-write views get their own
+copy. The memory of a mapping and its views is given back when they are gone, as are the stack and environment block of
+a thread that ends. Not supported: mappings shared between programs, `SEC_IMAGE`, views at an address of the
+program's choice.
 
 ## Finding out why a program does not run
 
@@ -47,5 +252,5 @@ what would keep them from running (missing functions, DLLs, 32-bit). The report 
 
 ## How it is tested
 
-Each feature has a mode in the test program `user-winstd` (`hello-winstd <mode>`). Its output on real Windows is stored
+Each feature has a mode in the test program `userland/windows/winstd` (`hello-winstd <mode>`). Its output on real Windows is stored
 in `tools/derptool/src/regress/windows/`, and `derptool regress` compares the output under DerpOS with it.

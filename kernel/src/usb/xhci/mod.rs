@@ -15,7 +15,6 @@ mod hub;
 mod lx;
 mod start;
 mod streams;
-#[cfg(feature = "linux-drivers")]
 mod stuck;
 mod transfer;
 
@@ -122,7 +121,7 @@ impl Ring {
     fn new() -> Option<Ring> {
         let mut page = Dma::new(4096)?;
         let link = (RING_TRBS - 1) * 16;
-        let base = page.addr();
+        let base = page.phys();
         page.write32(link, base as u32);
         page.write32(link + 4, (base >> 32) as u32);
         page.write32(link + 12, LINK << 10 | 2);
@@ -131,13 +130,13 @@ impl Ring {
 
     /// Dequeue pointer value for the next TRB, including the cycle state.
     fn head(&self) -> u64 {
-        (self.page.addr() + self.index as u64 * 16) | self.cycle as u64
+        (self.page.phys() + self.index as u64 * 16) | self.cycle as u64
     }
 
     /// Writes one TRB and returns its address. The cycle bit is written last.
     fn push(&mut self, parameter: u64, status: u32, control: u32) -> u64 {
         let at = self.index * 16;
-        let address = self.page.addr() + at as u64;
+        let address = self.page.phys() + at as u64;
         self.page.write32(at, parameter as u32);
         self.page.write32(at + 4, (parameter >> 32) as u32);
         self.page.write32(at + 8, status);
@@ -189,6 +188,10 @@ pub struct Device {
     pub generation: u32,
     /// Unplugged: no longer listed.
     pub gone: bool,
+    /// The tick of the first OUT transfer to this device since a bulk IN transfer of it ended (0: none),
+    /// and how far the watchdog went for it: 0 nothing, 1 doorbell rung again, 2 restarted (`stuck.rs`, #209).
+    last_out: u64,
+    out_step: u8,
     input: Dma,
     output: Dma,
     buffer: Dma,

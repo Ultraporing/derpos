@@ -34,6 +34,8 @@ jobs:
         run: |
           rustup component add rustfmt
           "$DT" fmt --check
+      - name: Check that no new top-level entry appeared
+        run: '"$DT" layout'
       - name: Build the Linux driver modules with Linux's own build system
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld llvm flex bison bc libelf-dev libssl-dev
@@ -57,7 +59,7 @@ jobs:
           for m in e1000 e1000e igb igc r8169; do cp "$RUNNER_TEMP/lxmodules/$m.ko" "$RUNNER_TEMP/lxsigned/"; done
           "$DT" drivers sign "$RUNNER_TEMP/dkey/driver.key" "$RUNNER_TEMP/lxsigned" "$GITHUB_WORKSPACE/stage-drivers" 1
       - name: The test program also runs on Linux
-        working-directory: user
+        working-directory: userland/linux/demo
         run: |
           rustup target add x86_64-unknown-none
           cargo build --release
@@ -72,7 +74,7 @@ jobs:
           $demo libc | grep "libc OK"
           printf 'typed\n' | $demo echo | grep "got: typed"
       - name: A program with Rust's standard library and musl runs on Linux
-        working-directory: user-std
+        working-directory: userland/linux/std
         run: |
           rustup target add x86_64-unknown-linux-musl
           cargo build --release
@@ -80,7 +82,7 @@ jobs:
           ./target/x86_64-unknown-linux-musl/release/hello-std ls . | grep "Cargo.toml"
           ./target/x86_64-unknown-linux-musl/release/hello-std size Cargo.toml | grep "bytes"
       - name: Build the Windows test program for the boot test
-        working-directory: user-win
+        working-directory: userland/windows/win
         run: |
           rustup target add x86_64-pc-windows-msvc
           cargo build --release
@@ -91,8 +93,8 @@ jobs:
             kernel/target/readonly/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/lx/x86_64-unknown-uefi/release/derpos.efi \
             kernel/target/lxusb/x86_64-unknown-uefi/release/derpos.efi \
-            user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std \
-            user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi stage/
+            userland/linux/demo/target/x86_64-unknown-none/release/demo userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std \
+            userland/windows/win/target/x86_64-pc-windows-msvc/release/hello-win.exe kernel/target/lxdisk/x86_64-unknown-uefi/release/derpos.efi stage/
           cp -r stage-drivers stage/
           find stage -type f
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -120,7 +122,7 @@ jobs:
           name: build
           path: ${{ github.workspace }}
       - name: Make the downloaded programs executable (artifacts lose the mode)
-        run: chmod +x "$DT" user/target/x86_64-unknown-none/release/demo user-std/target/x86_64-unknown-linux-musl/release/hello-std
+        run: chmod +x "$DT" userland/linux/demo/target/x86_64-unknown-none/release/demo userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std
       - name: Let QEMU use KVM (hardware acceleration on the runner; derptool uses it when /dev/kvm is writable)
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -169,12 +171,18 @@ jobs:
               'mon:device_add usb-net,netdev=n0,bus=usbnet.0,id=nic0' "new: register 'cdc_ether'" wait:5 \
               'cmd:ping 10.0.2.2' 'cmd:ping 10.0.2.2' 'new:reply from 10.0.2.2: seq=4')
           done
+          steps+=('cmd:irq')
           DRIVE_FULL_LOG=1 "$DT" drive --efi "$GITHUB_WORKSPACE/kernel/target/lxusb/x86_64-unknown-uefi/release/derpos.efi" \
             --work "$RUNNER_TEMP/lx-plug" --net --nic usb-net "${steps[@]}" 2>&1 | tee "$RUNNER_TEMP/lx-plug.log"
           status=${PIPESTATUS[0]}
           # a transfer that stuck (#209) and went on after the doorbell was rung again leaves a warning; an adapter that
           # stays dead fails the pings
-          grep -E 'has not sent|not sending:' "$RUNNER_TEMP/lx-plug.log" | sed 's/^/::warning::#209 /' || true
+          grep -E 'has not sent|has received nothing|still silent|failed with completion|not sending:' "$RUNNER_TEMP/lx-plug.log" | sed 's/^/::warning::#209 /' || true
+          # the cause of #209: events nobody read raised 100,000 interrupts per second; a whole clean run has a few hundred
+          if [ "$status" = 0 ]; then
+            awk '/xhci input: [0-9]+ interrupts/ { if ($5 > n) n = $5 + 0 } END { print "xhci input interrupts: " n; exit !(n != "" && n < 100000) }' \
+              "$RUNNER_TEMP/lx-plug.log" || { echo '::error::#209 interrupt storm of the USB controller'; status=1; }
+          fi
           exit $status
       - name: Signed driver modules come from the boot volume, unsigned ones are not loaded
         run: |
@@ -228,7 +236,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/www" && echo 'DerpOS TCP test OK' > "$RUNNER_TEMP/www/index.html"
           "$DT" serve "$RUNNER_TEMP/www" 8099 > /dev/null 2>&1 &
-          "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=user/target/x86_64-unknown-none/release/demo MUSL.ELF=user-std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=user-win/target/x86_64-pc-windows-msvc/release/hello-win.exe
+          "$DT" mkdisk "$RUNNER_TEMP/user.img" DEMO.ELF=userland/linux/demo/target/x86_64-unknown-none/release/demo MUSL.ELF=userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std WIN.EXE=userland/windows/win/target/x86_64-pc-windows-msvc/release/hello-win.exe
           "$DT" drive --work "$RUNNER_TEMP/boot-test" --disk "$RUNNER_TEMP/user.img" --net --sound "$RUNNER_TEMP/out.wav" \
             'cmd:cpus' 'expect:CPU 3: APIC id 3' 'cmd:selftest' 'expect:94 of 94 passed' \
             'cmd:threadtest' 'expect:threadtest: OK' 'cmd:mount d0p1' 'cmd:cat hello.txt' \
@@ -264,7 +272,7 @@ jobs:
             'cmd:run winstd.exe copy HELLO.TXT COPY.TXT' 'expect:copied 18 bytes' 'cmd:cat COPY.TXT' 'expect:Hello from FAT32!' \
             'cmd:run winstd.exe threads 12' 'expect:threads 12: shared 71994000, joined 71994000, received 71994000' \
             'cmd:run winstd.exe dll' 'expect:dll: add 42, counter 101 102, greeting "hello from a DLL", missing null true' 'cmd:run winstd.exe dllimport' 'expect:dllimport: add 42' 'cmd:run winstd.exe dllrt' 'expect:dllrt: counter 101 102' 'cmd:reg NTUSER.HIV' 'expect:Answer = REG_DWORD    42 (0x2a)' 'cmd:run winstd.exe reg "Sub One" ""' 'expect:reg: status 0 kind 0 Greeting="Hello Registry" missing 2 blob 0 kind 3 [1, 2, 3, 4, 5]' 'expect:reg: subkeys ["Sub One", "Sub Two"]' \
-            'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:200,194' 'click' 'wait:1' 'move:150,246' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:160,270' 'click' 'wait:1' 'move:400,130' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi" checked 1'
+            'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:186,241' 'click' 'wait:1' 'move:136,293' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:146,317' 'click' 'wait:1' 'move:386,177' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi" checked 1'
 
   # DerpOS writes to NTFS (the ntfs-3g tools check the result, Windows checks it later in the ntfs-chkdsk job) and
   # reads and overwrites files on XFS made by mkfs.xfs: small and fragmented files, big directories.
@@ -757,14 +765,14 @@ jobs:
       - name: Build the test programs
         shell: pwsh
         run: |
-          cd user-win; cargo build --release; cd ..
-          cd user-winstd; cargo build --release; cd ..
-          cd user-windll; cargo build --release; cd ..
+          cd userland/windows/win; cargo build --release; cd ../../..
+          cd userland/windows/winstd; cargo build --release; cd ../../..
+          cd userland/windows/windll; cargo build --release; cd ../../..
           mkdir out
-          copy user-win\target\x86_64-pc-windows-msvc\release\hello-win.exe out\WIN.EXE
-          copy user-winstd\target\release\hello-winstd.exe out\WINSTD.EXE
-          copy user-windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\TESTDLL.DLL
-          copy user-windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\OTHER.DLL
+          copy userland\windows\win\target\x86_64-pc-windows-msvc\release\hello-win.exe out\WIN.EXE
+          copy userland\windows\winstd\target\release\hello-winstd.exe out\WINSTD.EXE
+          copy userland\windows\windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\TESTDLL.DLL
+          copy userland\windows\windll\target\x86_64-pc-windows-msvc\release\testdll.dll out\OTHER.DLL
       - name: Windows runs them (the reference)
         shell: pwsh
         run: |

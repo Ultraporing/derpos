@@ -47,7 +47,7 @@ impl Controller {
             let log = if kind == 2 && speed >= 4 { info.use_streams.min(self.max_psa) } else { 0 };
             let (head, state) = if log >= 2 {
                 let s = streams::Streams::new(log).ok_or(Error::Failed)?;
-                let head = s.array.addr();
+                let head = s.array.phys();
                 streams.push((index, Some(s)));
                 (head, (log as u32 - 1) << 10 | 1 << 15) // MaxPStreams, linear stream array
             } else {
@@ -99,7 +99,7 @@ impl Controller {
             }
             self.set(device, 1, word, value);
         }
-        let (input, slot) = (self.devices[device].input.addr(), self.devices[device].slot);
+        let (input, slot) = (self.devices[device].input.phys(), self.devices[device].slot);
         self.command(input, CONFIGURE_ENDPOINT << 10 | (slot as u32) << 24)?;
         for (index, s) in streams {
             self.devices[device].endpoints[index].streams = s;
@@ -129,8 +129,8 @@ impl Controller {
         let mut endpoints: [Endpoint; 32] = Default::default();
         let head = ring.head();
         endpoints[1].ring = Some(ring);
-        self.dcbaa.write32(slot as usize * 8, output.addr() as u32);
-        self.dcbaa.write32(slot as usize * 8 + 4, (output.addr() >> 32) as u32);
+        self.dcbaa.write32(slot as usize * 8, output.phys() as u32);
+        self.dcbaa.write32(slot as usize * 8 + 4, (output.phys() >> 32) as u32);
         let device = Device {
             slot,
             port,
@@ -143,6 +143,8 @@ impl Controller {
             dead: false,
             generation: self.devices.get(entry).map_or(1, |d| d.generation.wrapping_add(1)),
             gone: false,
+            last_out: 0,
+            out_step: 0,
             input,
             output,
             buffer,
@@ -194,7 +196,7 @@ impl Controller {
         self.set(device, 2, 2, head as u32);
         self.set(device, 2, 3, (head >> 32) as u32);
         self.set(device, 2, 4, 8);
-        let input = self.devices[device].input.addr();
+        let input = self.devices[device].input.phys();
         self.command(input, ADDRESS_DEVICE << 10 | slot << 24)?;
         delay_ms(2);
 

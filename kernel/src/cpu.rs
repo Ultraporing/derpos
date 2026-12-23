@@ -4,8 +4,11 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 mod entry;
+pub mod ldt;
+pub mod tlb;
 mod tls;
-use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE, USER_DATA, USER32_CODE};
+use entry::{INT80_VECTOR, SYSCALL_MARK, USER_CODE};
+pub use entry::{USER_DATA, USER32_CODE};
 pub use entry::{load_segments, move_to_alias, set_tls_slot, set_user_mode};
 pub use tls::{TLS_ENTRY, UserDesc, segments};
 
@@ -86,6 +89,15 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn ss(&self) -> u64 {
+        self.ss
+    }
+
+    /// A 16 bit program starts with segments of its own LDT (`process/win16`).
+    pub fn set_segments(&mut self, code: u64, stack: u64) {
+        (self.cs, self.ss) = (code, stack);
+    }
+
     /// A thread that has not run yet: kernel segments, interrupts on, and
     /// `argument` in rcx.
     pub fn new(entry: u64, stack: u64, argument: u64) -> Frame {
@@ -164,7 +176,12 @@ impl Deadline {
         rdtsc() > self.0
     }
 }
-static APIC_BASE: AtomicU64 = AtomicU64::new(0); // 0 = x2APIC (MSR access)
+static APIC_BASE: AtomicU64 = AtomicU64::new(0); // the registers' physical address; 0 = x2APIC (MSR access)
+
+/// Is this the code segment of a program in compatibility mode (32 bit: 0x3B, 16 bit: a selector of the LDT)?
+fn compat_code(cs: u64) -> bool {
+    cs == USER32_CODE || cs & 7 == 7
+}
 
 extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     let next = handle(pointer);
@@ -172,9 +189,17 @@ extern "win64" fn interrupt(pointer: *mut Frame) -> *mut Frame {
     // fault in the kernel: such a program faults in its own mode instead.
     // SAFETY: the frame that is about to be resumed
     unsafe {
-        if (*next).cs == USER32_CODE {
+        // a late write (below) lifted the write protection for the rest of its system call only
+        if (*next).cs & 3 == 3 {
+            tlb::restore_write_protect();
+        }
+        if compat_code((*next).cs) {
             (*next).rip &= 0xFFFF_FFFF;
-            (*next).ss = USER_DATA; // else its own segment could be emptied under `iretq`
+            // A 32 bit program's own segment could be emptied under `iretq`. A 16 bit one's table changes inside its
+            // calls, but its code segments are never freed and `global_free` refuses the current SS.
+            if (*next).cs == USER32_CODE {
+                (*next).ss = USER_DATA;
+            }
         } else if (*next).cs & 3 == 3 && (*next).rip >> 47 != 0 {
             (*next).rip = 0;
         }
@@ -187,7 +212,7 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     let vector = frame.vector as u32;
     let from_user = frame.cs & 3 == 3;
     let int80 = vector == INT80_VECTOR && from_user;
-    if int80 && frame.cs == USER32_CODE {
+    if int80 && compat_code(frame.cs) {
         let ended = crate::process::syscall32(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
     }
@@ -195,12 +220,25 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
         let ended = crate::process::syscall(unsafe { &mut *pointer });
         return if ended { crate::task::switch(pointer) } else { pointer };
     }
+    // the kernel wrote to a page a program had made read only after the pointer was checked (another thread did it)
+    if vector == 14 && !from_user && frame.error & 7 == 3 {
+        let address: u64;
+        unsafe { asm!("mov {}, cr2", out(reg) address) }
+        if crate::process::write_to_restricted(address) {
+            tlb::lift_write_protect();
+            // SAFETY: the frame of this exception. The stub takes a nonzero error slot for the flag of a thread to
+            // release, so the error code must not stay in it.
+            unsafe { (*pointer).error = 0 };
+            return pointer;
+        }
+    }
     // `int 0x80` from a 64 bit program is a fault like any other
     if int80 || vector < 32 && from_user && vector != 2 && vector != 8 {
         let address: u64;
         unsafe { asm!("mov {}, cr2", out(reg) address) }
-        crate::process::fault(frame, address);
-        return crate::task::switch(pointer);
+        // SAFETY: the frame of this exception; `frame` is not used again
+        let ended = crate::process::fault(unsafe { &mut *pointer }, address);
+        return if ended { crate::task::switch(pointer) } else { pointer };
     }
     if vector == 2 && HALTING.load(Ordering::SeqCst) {
         halt_forever(); // another CPU failed
@@ -232,6 +270,10 @@ fn handle(pointer: *mut Frame) -> *mut Frame {
     }
     if vector == YIELD_VECTOR {
         return crate::task::switch(pointer); // software interrupt: no EOI
+    }
+    if vector == tlb::VECTOR {
+        tlb::answer();
+        return pointer;
     }
     if vector != SPURIOUS_VECTOR {
         apic_write(0xB0, 0); // end of interrupt
@@ -289,14 +331,14 @@ pub fn timer_arm_before(deadline: u64) {
 fn apic_write(reg: u32, value: u32) {
     match APIC_BASE.load(Ordering::Relaxed) {
         0 => wrmsr(0x800 + (reg >> 4), value as u64),
-        base => unsafe { ((base + reg as u64) as *mut u32).write_volatile(value) },
+        base => unsafe { (crate::phys::ptr::<u32>(base + reg as u64)).write_volatile(value) },
     }
 }
 
 fn apic_read(reg: u32) -> u32 {
     match APIC_BASE.load(Ordering::Relaxed) {
         0 => rdmsr(0x800 + (reg >> 4)) as u32,
-        base => unsafe { ((base + reg as u64) as *const u32).read_volatile() },
+        base => unsafe { (crate::phys::ptr::<u32>(base + reg as u64)).read_volatile() },
     }
 }
 
@@ -379,7 +421,7 @@ fn timer_init(tsc_per_second: u64) {
     }
     let current = match APIC_BASE.load(Ordering::Relaxed) {
         0 => rdmsr(0x839) as u32,
-        base => unsafe { ((base + 0x390) as *const u32).read_volatile() },
+        base => unsafe { (crate::phys::ptr::<u32>(base + 0x390)).read_volatile() },
     };
     TIMER_COUNT.store((u32::MAX - current).max(1), Ordering::Relaxed);
     TSC_BASE.store(rdtsc(), Ordering::Relaxed);
@@ -439,14 +481,15 @@ fn harden() {
     use core::arch::x86_64::{__cpuid, __cpuid_count};
     let extended = if __cpuid(0).eax >= 7 { __cpuid_count(7, 0) } else { __cpuid(0) };
     let has = |bit: u32, reg: u32| __cpuid(0).eax >= 7 && reg >> bit & 1 != 0;
-    let mut cr4_bits = 0u64;
+    // faults of the x87 and SSE units arrive as exceptions 16 and 19 (CR0.NE, CR4.OSFXSR and OSXMMEXCPT)
+    let mut cr4_bits = 3u64 << 9;
     if has(7, extended.ebx) {
         cr4_bits |= 1 << 20; // SMEP
     }
     unsafe {
         let (cr0, cr4): (u64, u64);
         asm!("mov {}, cr0", out(reg) cr0);
-        asm!("mov cr0, {}", in(reg) cr0 | 1 << 16);
+        asm!("mov cr0, {}", in(reg) cr0 | 1 << 16 | 1 << 5);
         asm!("mov {}, cr4", out(reg) cr4);
         asm!("mov cr4, {}", in(reg) cr4 | cr4_bits);
     }

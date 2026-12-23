@@ -12,26 +12,44 @@
 //! program's private page tables map its pages there in place of the identity map.
 
 mod elf32;
+mod epoll;
 mod evdev;
 mod events;
+mod extra;
 mod family;
+mod fds;
+mod fileops;
 mod files;
 mod i386;
+mod i386_calls;
+mod i386_proc;
 mod io;
 mod jobs;
 mod loader;
 mod memory;
+mod named;
+mod pipe;
+mod poll;
 mod run;
+mod sendfile;
+mod sigfault;
+mod sigframe;
+mod signalfd;
 mod signals;
+mod signals32;
+mod space;
 mod stats;
 mod syscalls;
+mod thread_signals;
 mod threads;
 mod tty;
+mod wait;
+mod win16;
 mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
 pub fn winapi_selftest() -> bool {
-    winapi::selftest()
+    winapi::selftest() && win16::selftest()
 }
 
 pub use i386::syscall32;
@@ -41,7 +59,9 @@ pub use jobs::{
     wake_background,
 };
 pub use run::run;
+use sigfault::exit_code_of;
 use signals::killed_for;
+pub use space::write_to_restricted;
 pub use stats::job_stats;
 pub use syscalls::syscall;
 pub use tty::{has_foreground, interrupt, kill};
@@ -49,13 +69,14 @@ pub use tty::{has_foreground, interrupt, kill};
 use crate::cpu::Frame;
 use crate::mem::LOW_START;
 use crate::sync::Lock;
-use crate::{console, cpu, mem, println, procfs, task, text};
-use alloc::alloc::{Layout, alloc_zeroed, dealloc};
+use crate::{console, cpu, mem, phys, println, procfs, task, text};
 use alloc::boxed::Box;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use pipe::{Pipe, PipeEnd};
 
 const PAGE: u64 = 4096;
 /// The user window: 1 GiB in PML4 slot 255.
@@ -76,6 +97,10 @@ const PAGE_LIMIT: usize = 512 * 1024 * 1024 / 4096;
 const FILE_LIMIT: usize = 1 << 20;
 const OPEN_LIMIT: usize = 64;
 const PIPE_SIZE: usize = 64 * 1024;
+/// The path of the NUL device a Windows program opened: reads end at once, writes go nowhere.
+/// The marker of the handle of `\\??\\PIPE\\`, the root that anonymous pipes are made in.
+const PIPE_SYSTEM_PATH: &str = "\\Device\\NamedPipe\\";
+const NUL_PATH: &str = "\\\\.\\NUL";
 
 /// What the program asks of the thread that owns the volume.
 pub enum Request {
@@ -99,8 +124,29 @@ pub enum Request {
     Same(String, String),
     /// Copies a file to a name that is not taken.
     Copy(String, String),
+    /// May the program change the file at this path? Asked when it opens one for writing (`files/winscope.rs`).
+    MayWrite(String),
+    /// A request of a Windows program that changes something, with the program's file: refused outside its folders.
+    Guarded(String, Box<Request>),
     /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
     Installation,
+}
+
+impl Request {
+    /// The paths this request would change (none for one that only reads).
+    pub fn changes(&self) -> Vec<&str> {
+        match self {
+            Request::Store(path, _)
+            | Request::Remove(path)
+            | Request::Mkdir(path)
+            | Request::WriteAt(path, ..)
+            | Request::SetLen(path, _)
+            | Request::MayWrite(path)
+            | Request::Copy(_, path) => alloc::vec![path.as_str()],
+            Request::Rename(from, to) => alloc::vec![from.as_str(), to.as_str()],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// Entries as kind ('d', 'f' or 'l'), size (8 bytes), name length (2) and name, one after the other.
@@ -123,42 +169,6 @@ pub fn encode_listing(entries: &[crate::fs::DirEntry]) -> Vec<u8> {
 /// The loaded data (empty after storing) or an error.
 pub type Response = Result<Vec<u8>, &'static str>;
 
-/// A pipe: bytes written at one end are read at the other.
-#[derive(Default)]
-struct Pipe {
-    bytes: Lock<alloc::collections::VecDeque<u8>>,
-    readers: AtomicU32,
-    writers: AtomicU32,
-}
-
-/// One end of a pipe. Copies (dup, fork) count, so the other end sees the last close.
-struct PipeEnd {
-    pipe: Arc<Pipe>,
-    write: bool,
-}
-
-impl PipeEnd {
-    fn new(pipe: &Arc<Pipe>, write: bool) -> PipeEnd {
-        let count = if write { &pipe.writers } else { &pipe.readers };
-        count.fetch_add(1, Ordering::AcqRel);
-        PipeEnd { pipe: pipe.clone(), write }
-    }
-}
-
-impl Clone for PipeEnd {
-    fn clone(&self) -> PipeEnd {
-        PipeEnd::new(&self.pipe, self.write)
-    }
-}
-
-impl Drop for PipeEnd {
-    fn drop(&mut self) {
-        let count = if self.write { &self.pipe.writers } else { &self.pipe.readers };
-        count.fetch_sub(1, Ordering::AcqRel);
-        task::wake(key(&*self.pipe)); // the other end sees the close
-    }
-}
-
 #[derive(Clone)]
 struct OpenFile {
     pipe: Option<PipeEnd>,
@@ -169,6 +179,7 @@ struct OpenFile {
     writing: bool,
     dir: bool,                      // `data` is a listing, read with getdents
     ranged: Option<Arc<AtomicU64>>, // a file not held in memory: its size; reads and writes go to the volume
+    special: Option<fds::Special>,  // an eventfd, timerfd, signalfd or epoll descriptor (fds.rs)
 }
 
 impl OpenFile {
@@ -201,20 +212,26 @@ const WRITABLE: u64 = 2;
 const USER: u64 = 4;
 const NO_EXECUTE: u64 = 1 << 63;
 const HUGE: u64 = 0x80;
+// bits of a page table entry that the CPU leaves to software
+const ALIAS: u64 = 1 << 9; // the frame belongs to another mapping
+const NONE: u64 = 1 << 10; // no rights: present for the kernel only
+const RETIRED: u64 = 1 << 11; // released: shows the sink page
+const EXACT: u64 = 1 << 52; // the rights were set on purpose and are not widened
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 
 pub struct Process {
     root: u64,
-    low: bool,        // the first GiB of its page tables is private (see mem::LOW_START)
-    compat_root: u64, // a 32 bit program: its own view of its memory (elf32.rs), else 0
-    pages: Vec<u64>,  // everything allocated for it
+    low: bool,                   // the first GiB of its page tables is private (see mem::LOW_START)
+    compat_root: u64,            // a 32 or 16 bit program: its own view of its memory (elf32.rs), else 0
+    win16: Option<win16::Win16>, // a 16 bit Windows program: its segments
+    pages: BTreeSet<u64>,        // everything allocated for it
+    space: space::Space,
     next_mapping: u64,
     brk: u64,
     brk_limit: u64,         // where the heap has to end
     map_limit: u64,         // and the mappings the kernel places: below the stack
     gs_base: u64,           // a Windows program's TEB
     windows: bool,          // a Windows program: its system calls are Win32 stubs (winapi.rs)
-    win_error: u32,         // GetLastError
     cmdline: u64,           // GetCommandLineA
     win_names: Vec<String>, // imports that are not implemented
     winx: winapi::State,
@@ -225,7 +242,10 @@ pub struct Process {
     stdio: [Option<OpenFile>; 3], // 0, 1, 2 when redirected (dup2); else the terminal
     shared: Arc<Shared>,
     own: Arc<Own>,
-    handlers: [SigAction; 65], // by signal number
+    handlers: [SigAction; 65],        // by signal number
+    signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
+    cwd: String,                      // chdir: an absolute path, empty until the program changes directory
+    name: [u8; 16],                   // prctl PR_SET_NAME
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -244,21 +264,27 @@ struct Shared {
     family: Lock<Vec<Child>>,          // everything started with fork
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
     events: Arc<events::Events>,       // press and release events for event devices and console records
+    named: Lock<named::Registry>,      // the named pipes of this run (named.rs)
+    console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll
 }
 
 /// What belongs to one process (the first and the ones made by fork).
 #[derive(Default)]
 struct Own {
     exit_code: AtomicI32,
-    busy: AtomicBool,    // the process is inside a system call: one thread at a time
-    exiting: AtomicBool, // the whole process is ending
-    ended: AtomicBool,   // the last thread is gone and the exit code is in place
-    live: AtomicU32,     // threads that have not ended
-    pending: AtomicU64,  // signals sent, not yet delivered (bit n-1 is signal n)
-    blocked: AtomicU64,
+    busy: AtomicBool,                 // the process is inside a system call: one thread at a time
+    exiting: AtomicBool,              // the whole process is ending
+    ended: AtomicBool,                // the last thread is gone and the exit code is in place
+    live: AtomicU32,                  // threads that have not ended
+    suspended: AtomicU32, // a Windows child started with CREATE_SUSPENDED: how often it must be resumed (processes.rs)
+    pending: AtomicU64,   // signals sent, not yet delivered (bit n-1 is signal n)
+    targets: thread_signals::Targets, // every thread, and the signals sent to one of them
+    execing: AtomicU32,   // the thread in `execve`, whose others have to end; 0: none
     threads: Lock<Vec<task::Handle>>, // all but the first
-    pages: AtomicUsize,               // pages of memory it holds (its `pages`), for the task manager
-    address: AtomicUsize,             // where its `Process` lies: the `process` of its threads in `task::threads`
+    parent: Weak<Own>,    // who gets SIGCHLD when this process ends (fork)
+    child_gone: AtomicU64, // the last child that ended: its id << 32 | exit code
+    pages: AtomicUsize,   // pages of memory it holds (its `pages`), for the task manager
+    address: AtomicUsize, // where its `Process` lies: the `process` of its threads in `task::threads`
 }
 
 /// What `rt_sigaction` sets: the layout of the kernel's struct sigaction.
@@ -274,9 +300,6 @@ const SA_NODEFER: u64 = 0x4000_0000;
 const SA_RESETHAND: u64 = 0x8000_0000;
 /// Signals that cannot be caught, blocked or ignored: SIGKILL and SIGSTOP.
 const UNCATCHABLE: u64 = 1 << 8 | 1 << 18;
-/// Words of a saved context on the user stack: 15 registers, rip, rsp, rflags, old mask.
-const CONTEXT_WORDS: u64 = 19;
-
 /// The address of something, as the key threads wait and wake each other by.
 fn key<T>(x: &T) -> usize {
     x as *const T as usize
@@ -314,10 +337,6 @@ const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
 const THREAD_LIMIT: u32 = 64;
 
-fn page_layout() -> Layout {
-    Layout::from_size_align(PAGE as usize, PAGE as usize).unwrap()
-}
-
 impl Process {
     fn new() -> Result<Box<Process>, &'static str> {
         static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -325,14 +344,15 @@ impl Process {
             root: 0,
             low: false,
             compat_root: 0,
-            pages: Vec::new(),
+            win16: None,
+            pages: BTreeSet::new(),
+            space: space::Space::default(),
             next_mapping: MAPPINGS,
             brk: BRK_BASE,
             brk_limit: BRK_BASE + BRK_LIMIT,
             map_limit: STACK_TOP - STACK_SIZE - PAGE,
             gs_base: 0,
             windows: false,
-            win_error: 0,
             cmdline: 0,
             win_names: Vec::new(),
             winx: winapi::State::default(),
@@ -344,12 +364,15 @@ impl Process {
             shared: Arc::default(),
             own: Arc::default(),
             handlers: [SigAction::default(); 65],
+            signal_stack: None,
+            cwd: String::new(),
+            name: extra::DEFAULT_NAME,
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
         unsafe {
-            core::ptr::copy_nonoverlapping(task::kernel_root() as *const u64, p.root as *mut u64, 512);
-            if *(p.root as *const u64).add((BASE >> 39) as usize) != 0 {
+            core::ptr::copy_nonoverlapping(phys::ptr::<u64>(task::kernel_root()), phys::ptr(p.root), 512);
+            if *phys::ptr::<u64>(p.root).add((BASE >> 39) as usize) != 0 {
                 return Err("the user window is in use by the kernel");
             }
         }
@@ -363,7 +386,7 @@ impl Drop for Process {
         self.own.pages.store(0, Ordering::Relaxed);
         self.own.address.store(0, Ordering::Relaxed);
         for &page in &self.pages {
-            unsafe { dealloc(page as *mut u8, page_layout()) }
+            unsafe { mem::free_frame(page) }
         }
     }
 }
@@ -382,21 +405,43 @@ fn end(code: i32) {
     task::exit_user();
 }
 
-/// A CPU exception in user mode ends the program, not the system.
-pub fn fault(frame: &Frame, address: u64) {
-    println!(
-        "program stopped: CPU exception {}, error {:x}, RIP {:x}, address {address:x}",
-        frame.vector, frame.error, frame.rip
-    );
-    if let Some(place) = current().and_then(|p| p.dll_at(frame.rip)) {
+/// A CPU exception in user mode: a Windows program gets it as a structured exception, a Linux program with a handler
+/// as a signal (false: the thread goes on there); else it ends the program, not the system (true: the thread has
+/// ended).
+pub fn fault(frame: &mut Frame, address: u64) -> bool {
+    if let Some(ended) = win16::dos_call(frame) {
+        return ended;
+    }
+    let mut code = 139;
+    if let Some(p) = current() {
+        if !p.windows && p.win16.is_none() {
+            code = exit_code_of(frame.vector, frame.error);
+        }
+        cpu::sti();
+        p.own.lock();
+        let delivered = if p.windows { p.deliver_fault(frame, address) } else { p.fault_signal(frame, address) };
+        p.own.unlock();
+        cpu::cli();
+        if delivered {
+            return false;
+        }
+    }
+    report_stop(frame.vector, frame.error, frame.rip, address);
+    end(code);
+    true
+}
+
+/// What a program that a CPU exception ended says.
+fn report_stop(vector: u64, error: u64, rip: u64, address: u64) {
+    println!("program stopped: CPU exception {vector}, error {error:x}, RIP {rip:x}, address {address:x}");
+    if let Some(place) = current().and_then(|p| p.dll_at(rip)) {
         println!("in {place}");
     }
-    end(139);
 }
 
 /// Called before returning to user mode: true if the thread was ended instead.
 pub fn killed(frame: &mut Frame) -> bool {
-    killed_for(current(), frame)
+    killed_for(current(), frame, Default::default())
 }
 
 const ENOENT: i64 = -2;

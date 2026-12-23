@@ -10,7 +10,7 @@ pub fn g_net(r: &mut R) {
     let tls = tls_setup(r);
     let tdisk = r.work.join("net.img");
     let _ = fs::remove_file(&tdisk);
-    let musl = project_root().join("user-std/target/x86_64-unknown-linux-musl/release/hello-std");
+    let musl = project_root().join("userland/linux/std/target/x86_64-unknown-linux-musl/release/hello-std");
     let mut files = vec![s_(&tdisk), format!("MUSL.ELF={}", musl.display())];
     if let Some(t) = &tls {
         files.push(format!("CA.DER={}", t.ca.display()));

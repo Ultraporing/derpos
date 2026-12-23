@@ -1,4 +1,4 @@
-//! Shell commands that exist for scripts but work at the prompt too: `test`, `true`, `false`, `sleep`.
+//! Shell commands that exist for scripts but work at the prompt too: `test`, `[[ ]]`, `true`, `false`, `sleep`.
 
 use super::{fail, interrupt, set_status};
 use crate::files::Files;
@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Evaluates the words of `test`; `Err` is a message about misuse.
-fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
+pub(super) fn evaluate(words: &[&str], files: &mut Files) -> Result<bool, &'static str> {
     match words {
         [] => Ok(false),
         ["!", rest @ ..] => evaluate(rest, files).map(|v| !v),
@@ -52,9 +52,35 @@ fn sleep(args: &str) {
         return;
     };
     let end = cpu::Deadline::after_ms(milliseconds);
-    while !end.expired() && !interrupt::interrupted() {
-        task::sleep(1);
+    super::interruptible(|| {
+        while !end.expired() && !interrupt::interrupted() {
+            task::sleep(1);
+        }
+    });
+}
+
+/// `wait`: until every program in the background of this console has ended. `wait %2`: until program 2 has, and its
+/// exit code is the status. Ctrl+C stops waiting (status 130); the programs go on.
+fn wait(which: &str, files: &mut Files) {
+    let id = which.strip_prefix('%').map(|n| n.parse::<u32>().ok());
+    let known = |id: u32| crate::process::job_info().into_iter().find(|job| job.0 == id);
+    if id.is_some_and(|id| id.and_then(known).is_none()) {
+        println!("wait: no such program (numbers: ps)");
+        return fail();
     }
+    let id = id.flatten();
+    super::interruptible(|| {
+        while crate::process::job_info().iter().any(|job| job.2.is_none() && id.is_none_or(|id| id == job.0)) {
+            if interrupt::interrupted() {
+                return set_status(130);
+            }
+            crate::shell::serve_background(files); // they may need a file to go on
+            task::sleep(1);
+        }
+        if let Some((_, _, Some(code))) = id.and_then(known) {
+            set_status(code);
+        }
+    });
 }
 
 /// Runs the command if it is one of these; false if it is not.
@@ -77,6 +103,15 @@ pub fn run(command: &str, args: &str, files: &mut Files) -> bool {
                 }
             }
         }
+        "[[" => match super::condition::run(args, files) {
+            Ok(true) => {}
+            Ok(false) => set_status(1),
+            Err(message) => {
+                println!("[[: {message}");
+                set_status(2);
+            }
+        },
+        "wait" if args.trim().is_empty() || args.trim().starts_with('%') => wait(args.trim(), files),
         "sleep" | "wait" => sleep(args),
         _ => return false,
     }

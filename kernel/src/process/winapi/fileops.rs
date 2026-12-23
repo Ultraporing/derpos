@@ -4,7 +4,7 @@ use super::*;
 use find::{attributes_of, put_attributes};
 
 /// The Windows error code of a system call error number.
-fn windows_error(errno: i64) -> u32 {
+pub(super) fn windows_error(errno: i64) -> u32 {
     match errno {
         ENOENT => 2,
         EEXIST => 183,
@@ -31,14 +31,14 @@ impl Process {
     }
 
     fn failed(&mut self, error: u32) -> Done {
-        self.win_error = error;
+        self.set_error(error);
         Done::Return(0)
     }
 
     /// The path argument at `address` as DerpOS knows it.
     fn named(&mut self, address: u64, wide: bool) -> Result<String, u32> {
         let path = self.text_of(address, -1, wide).filter(|p| !p.is_empty()).ok_or(2u32)?;
-        Ok(self.dos_path(&path, true))
+        Ok(self.user_path(&path, true))
     }
 
     fn request(&mut self, request: Request) -> Result<Vec<u8>, u32> {
@@ -208,7 +208,11 @@ impl Process {
     /// The text of `GetTempPath`: the installation's folder for temporary files, else the root of the volume.
     fn temp_path(&mut self) -> String {
         let temp = self.variable("temp").map(|t| alloc::format!("{t}\\"));
-        temp.unwrap_or_else(|| String::from("C:\\"))
+        // without a user the installation's own temp folder: its root is closed to programs
+        temp.unwrap_or_else(|| match self.variable("systemroot") {
+            Some(root) => alloc::format!("{root}\\Temp\\"),
+            None => String::from("C:\\"),
+        })
     }
 
     /// `GetTempPath(size, buffer)`: the length written without NUL, or with it the length needed.
@@ -217,7 +221,7 @@ impl Process {
         if wide {
             let needed = path.encode_utf16().count() as u64 + 1;
             if size >= needed && !self.accessible(buffer, needed * 2, true) {
-                self.win_error = 87;
+                self.set_error(87);
                 return 0;
             }
             return self.put_wide(buffer, size, &path);
@@ -227,7 +231,7 @@ impl Process {
             return needed;
         }
         if !self.accessible(buffer, needed, true) {
-            self.win_error = 87;
+            self.set_error(87);
             return 0;
         }
         unsafe {
@@ -275,7 +279,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "GetFileAttributesA" | "GetFileAttributesW" => match p.attributes(a[0], wide) {
             Ok((attributes, _)) => Done::Return(attributes as u64),
             Err(error) => {
-                p.win_error = error;
+                p.set_error(error);
                 Done::Return(0xFFFF_FFFF)
             }
         },

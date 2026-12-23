@@ -6,6 +6,7 @@
 mod badelf;
 mod check;
 mod cvescan;
+mod debug;
 mod deflate;
 mod disk;
 mod doom;
@@ -17,10 +18,12 @@ mod fmt;
 mod fuzz;
 #[cfg(test)]
 mod kerneltests;
+mod layout;
 mod linuxvm;
 mod lxbuild;
 mod mapgen;
 mod mbrwrap;
+mod ne16;
 mod ntpd;
 mod pescan;
 mod regress;
@@ -36,7 +39,7 @@ fn main() {
         | Some("make-roots") | Some("mkunifont") => disk::run(&args[0], &args[1..]),
         Some("ntfs-check") | Some("sign-efi") | Some("sbtest") | Some("varstore") => check::run(&args[0], &args[1..]),
         Some("doom") => {
-            let out = args.get(1).map_or("user-doom/target/DOOM.EXE", String::as_str);
+            let out = args.get(1).map_or("userland/doom/target/DOOM.EXE", String::as_str);
             doom::build(std::path::Path::new("."), std::path::Path::new(out)).map_or_else(
                 |e| {
                     eprintln!("{e}");
@@ -46,7 +49,9 @@ fn main() {
             )
         }
         Some("fmt") => fmt::run(&args[1..]),
+        Some("layout") => layout::run(&args[1..]),
         Some("mapgen") => mapgen::run(&args[1..]),
+        Some("debug") => debug::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
         Some("lxbuild") => lxbuild::run(&args[1..]),
@@ -61,7 +66,7 @@ fn main() {
         Some("pescan") => pescan::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: derptool <drive|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers|pescan> [args]"
+                "usage: derptool <drive|mkdisk|bootstick|sysdisk|mkext4|mkderpfs|mk4k|make-roots|mkunifont|ntfs-check|sign-efi|sbtest|varstore|fmt|layout|fuzz|linuxvm|lxbuild|regress|mbrwrap|mapgen|fixture|verify|serve|ntpd|cvescan|sparse|unsparse|drivers|pescan|debug> [args]"
             );
             2
         }

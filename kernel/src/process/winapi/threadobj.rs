@@ -2,7 +2,8 @@
 
 use super::*;
 use sync::{
-    ABANDONED, COUNT, CURRENT_THREAD, EXIT_CODE, FUNCTION, MUTEX, PRIORITY, REFERENCES, STATE, STILL_ACTIVE, THREAD,
+    ABANDONED, COUNT, CURRENT_THREAD, EXIT_CODE, FUNCTION, MUTEX, PRIORITY, PROCESS, REFERENCES, STATE, STILL_ACTIVE,
+    THREAD,
 };
 
 impl Process {
@@ -38,6 +39,7 @@ impl Process {
     /// The calling thread ends with `code`: it is remembered for `GetExitCodeThread`, and the mutexes it still holds
     /// are abandoned. The state word itself is cleared (and waiters woken) by `thread_exit`.
     pub(super) fn thread_ends(&mut self, code: u32) {
+        self.drop_apcs();
         // its thread local storage array gets no more modules
         let array = self.peek64(task::gs_base() + 0x58);
         self.winx.tls_arrays.retain(|a| *a != array);
@@ -74,7 +76,7 @@ impl Process {
             return true;
         }
         if self.flush(descriptor).is_err() {
-            self.win_error = 5;
+            self.set_error(5);
             return false;
         }
         if let Some(file) = self.file(descriptor) {
@@ -109,10 +111,14 @@ impl Process {
                 }
                 let new = self.duplicate(descriptor, None);
                 if new < 0 {
-                    self.win_error = 6;
+                    self.set_error(6);
                     return false;
                 }
+                let overlapped = self.is_overlapped(descriptor);
+                self.set_overlapped(new as u64, overlapped);
+                self.share_port(descriptor, new as u64);
                 if close_source {
+                    self.overlapped_moved(descriptor, new as u64);
                     self.close(descriptor);
                 }
                 self.set_inherit(new as u64, inherit);
@@ -149,8 +155,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             Done::Enter(function, rsp, [a[0], 0, 0, 0])
         }
         "ResumeThread" | "SuspendThread" => {
+            if p.object_kind(a[0]) == Some(PROCESS) {
+                return Done::Return(p.child_thread_count(a[0], name == "ResumeThread"));
+            }
             let Some(handle) = p.thread_handle(a[0]) else {
-                p.win_error = 6;
+                p.set_error(6);
                 return Done::Return(0xFFFF_FFFF);
             };
             let count = p.word(handle, COUNT);
@@ -164,14 +173,14 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 count.store(suspended + 1, Ordering::Release);
             } else {
                 // a running thread cannot be stopped: saying it was would be worse than refusing
-                p.win_error = 5;
+                p.set_error(5);
                 return Done::Return(0xFFFF_FFFF);
             }
             Done::Return(suspended as u64)
         }
         "GetExitCodeThread" => {
             let Some(handle) = p.thread_handle(a[0]) else {
-                p.win_error = 6;
+                p.set_error(6);
                 return boolean(false);
             };
             let running = p.word(handle, STATE).load(Ordering::Acquire) != 0;
@@ -182,7 +191,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // priorities are kept for the program, the scheduler does not use them
         "SetThreadPriority" | "GetThreadPriority" => {
             let Some(handle) = p.thread_handle(a[0]) else {
-                p.win_error = 6;
+                p.set_error(6);
                 return Done::Return(if name == "SetThreadPriority" { 0 } else { 0x7FFF_FFFF });
             };
             if name == "SetThreadPriority" {

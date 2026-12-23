@@ -1,10 +1,22 @@
 //! Opening, stat, seek and close, and the file server requests.
 
+use super::fileops::inode_of;
 use super::*;
 
 impl Process {
+    /// Whether the program is held to its own folders where it writes (a Windows program of any kind).
+    fn confined(&self) -> bool {
+        self.windows || self.win16.is_some()
+    }
+
     /// Hands a request to the thread in `run` and waits for the answer.
     pub(super) fn ask(&mut self, request: Request) -> Response {
+        // a Windows program is held to its folders (files/winscope.rs)
+        let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.confined());
+        let request = match &changed {
+            Some(_) => Request::Guarded(self.own_program(), Box::new(request)),
+            None => request,
+        };
         while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
             task::wait(key(&self.shared.asking), 1);
         }
@@ -18,6 +30,9 @@ impl Process {
         };
         self.shared.asking.store(false, Ordering::Release);
         task::wake(key(&self.shared.asking));
+        if let (Some(path), Err(error)) = (changed, &response) {
+            self.write_refused(&path, error);
+        }
         response
     }
 
@@ -25,9 +40,9 @@ impl Process {
     pub(super) fn path(&mut self, address: u64) -> Option<String> {
         let mut bytes = Vec::new();
         for i in 0..1024 {
-            let physical = self.translate(address.checked_add(i)?, false)?;
-            match unsafe { *(physical as *const u8) } {
-                0 => return String::from_utf8(bytes).ok(),
+            let byte_at = self.translate(address.checked_add(i)?, false)?;
+            match unsafe { *(byte_at as *const u8) } {
+                0 => return String::from_utf8(bytes).ok().map(|p| self.in_cwd(p)),
                 b => bytes.push(b),
             }
         }
@@ -71,6 +86,7 @@ impl Process {
                 writing: false,
                 dir: true,
                 ranged: None,
+                special: None,
             });
             return self.add_file(file, free);
         }
@@ -83,6 +99,13 @@ impl Process {
             1 | 2 => true,
             _ => return EINVAL,
         };
+        // a write that would only fail when the file is stored is refused now
+        if writing && self.confined() {
+            match self.ask(Request::MayWrite(path.clone())) {
+                Ok(_) => {}
+                Err(error) => return Self::errno(error),
+            }
+        }
         // a file bigger than FILE_LIMIT that is not cut to zero stays on the volume
         if flags & 0x200 == 0 && procfs::file(&path).is_none() {
             if let Ok(size) =
@@ -103,6 +126,7 @@ impl Process {
                             writing,
                             dir: false,
                             ranged: Some(Arc::new(AtomicU64::new(size))),
+                            special: None,
                         }),
                         free,
                     );
@@ -149,6 +173,7 @@ impl Process {
                 writing,
                 dir: false,
                 ranged: None,
+                special: None,
             }),
             free,
         )
@@ -252,9 +277,16 @@ impl Process {
     /// stat, lstat and newfstatat with a path.
     /// `follow`: stat, not lstat: a symbolic link shows what it points to.
     pub(super) fn stat_path(&mut self, path: u64, address: u64, follow: bool) -> i64 {
-        let Some(path) = self.path(path) else { return EFAULT };
+        match self.path(path).ok_or(EFAULT).and_then(|p| self.path_info_of(p, follow)) {
+            Ok(info) => self.fill_stat(address, info),
+            Err(e) => e,
+        }
+    }
+
+    /// (mode, size, inode) of the file at an already read path.
+    pub(super) fn path_info_of(&mut self, path: String, follow: bool) -> Result<(u32, u64, u64), i64> {
         if evdev::is_device(&path) {
-            return self.fill_stat(address, 0o020640, 0); // an event device
+            return Ok((0o020640, 0, inode_of(&path))); // an event device
         }
         let mut found = self.lookup(&path);
         if follow && matches!(found, Ok((b'l', _))) {
@@ -269,9 +301,9 @@ impl Process {
                 }
             };
         }
-        match found {
-            Ok((kind, size)) => self.fill_stat(
-                address,
+        let inode = inode_of(&path);
+        found.map(|(kind, size)| {
+            (
                 if kind == b'd' {
                     0o040755
                 } else if kind == b'l' {
@@ -280,9 +312,9 @@ impl Process {
                     0o100755
                 },
                 size,
-            ),
-            Err(e) => e,
-        }
+                inode,
+            )
+        })
     }
 
     pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
@@ -296,8 +328,10 @@ impl Process {
     pub(super) fn errno(error: &str) -> i64 {
         match error {
             "not found" => ENOENT,
-            "file exists" => EEXIST,
+            "file exists" | "already exists" => EEXIST,
+            "cannot move between volumes" => -18, // EXDEV: `mv` programs copy then
             "read-only filesystem" => -30,
+            crate::files::winscope::REFUSED_SCOPE => -13, // EACCES
             e if e.contains("not empty") => -39,
             _ => EIO,
         }
@@ -385,6 +419,28 @@ impl Process {
         let Some(file) = self.file(descriptor).filter(|f| !f.dir && f.pipe.is_none() && !f.writing) else {
             return EBADF;
         };
+        if offset > i64::MAX as u64 {
+            return EINVAL;
+        }
+        if file.ranged.is_some() {
+            // a file on the volume: read from there, never more than one read of the usual size
+            let (path, size) = (file.path.clone(), file.len());
+            let n = length.min(size.saturating_sub(offset)).min(FILE_LIMIT as u64) as usize;
+            if n == 0 {
+                return 0;
+            }
+            if !self.accessible(address, n as u64, true) {
+                return EFAULT;
+            }
+            return match self.ask(Request::ReadAt(path, offset, n)) {
+                Ok(bytes) if bytes.len() <= n => {
+                    // SAFETY: the range was checked to be mapped and writable; `bytes` is at most `n` long.
+                    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) }
+                    bytes.len() as i64
+                }
+                _ => EIO,
+            };
+        }
         let from = (offset as usize).min(file.data.len());
         let n = (length as usize).min(file.data.len() - from);
         if !self.accessible(address, n as u64, true) {
@@ -417,25 +473,34 @@ impl Process {
 
     /// `struct stat` for a descriptor: type, size and block size.
     pub(super) fn fstat(&mut self, descriptor: u64, address: u64) -> i64 {
-        let (mode, size) = if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
-            (0o020620u32, 0u64) // a terminal
-        } else if self.device(descriptor).is_some() {
-            (0o020640, 0) // an event device
-        } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
-            (0o010600, 0) // a pipe
-        } else if let Some(file) = self.file(descriptor) {
-            if file.dir { (0o040755, 0) } else { (0o100755, file.data.len() as u64) }
-        } else {
-            return EBADF;
-        };
-        self.fill_stat(address, mode, size)
+        match self.fd_info(descriptor) {
+            Ok(info) => self.fill_stat(address, info),
+            Err(e) => e,
+        }
     }
 
-    fn fill_stat(&mut self, address: u64, mode: u32, size: u64) -> i64 {
+    /// (mode, size, inode) of an open descriptor.
+    pub(super) fn fd_info(&mut self, descriptor: u64) -> Result<(u32, u64, u64), i64> {
+        let inode = self.file(descriptor).map_or(descriptor + 1, |f| inode_of(&f.path));
+        Ok(if descriptor <= 2 && self.stdio[descriptor as usize].is_none() {
+            (0o020620u32, 0u64, inode) // a terminal
+        } else if self.device(descriptor).is_some() {
+            (0o020640, 0, inode) // an event device
+        } else if self.file(descriptor).is_some_and(|f| f.pipe.is_some()) {
+            (0o010600, 0, inode) // a pipe
+        } else if let Some(file) = self.file(descriptor) {
+            if file.dir { (0o040755, 0, inode) } else { (0o100755, file.len(), inode) }
+        } else {
+            return Err(EBADF);
+        })
+    }
+
+    fn fill_stat(&mut self, address: u64, (mode, size, inode): (u32, u64, u64)) -> i64 {
         if !self.accessible(address, 144, true) {
             return EFAULT;
         }
         let mut stat = [0u8; 144];
+        stat[8..16].copy_from_slice(&inode.to_le_bytes());
         stat[16..24].copy_from_slice(&1u64.to_le_bytes()); // one link
         stat[24..28].copy_from_slice(&mode.to_le_bytes());
         stat[48..56].copy_from_slice(&size.to_le_bytes());

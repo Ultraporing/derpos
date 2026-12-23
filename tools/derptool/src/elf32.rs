@@ -2,6 +2,8 @@
 //! toolchain is needed. Without arguments it checks system calls (`int 0x80`) and ends with exit code 7; `jump`,
 //! `syscall` and `fault` try things a program must not be able to do and must end it.
 
+pub mod dynamic;
+
 /// Where the file is loaded, as ld links i386 programs.
 const BASE: u32 = 0x0804_8000;
 const HEADERS: u32 = 52 + 32; // the ELF header and one program header
@@ -144,14 +146,15 @@ impl Asm {
         self.put(&value.to_le_bytes());
     }
 
-    fn finish(mut self) -> Vec<u8> {
+    /// The code with its jumps and addresses filled in, to be loaded at `origin`.
+    fn finish(mut self, origin: u32) -> Vec<u8> {
         let find = |labels: &[(&str, usize)], name: &str| labels.iter().find(|l| l.0 == name).expect("label").1;
         for (at, name) in &self.jumps {
             let distance = find(&self.labels, name) as i64 - (*at as i64 + 4);
             self.code[*at..*at + 4].copy_from_slice(&(distance as i32).to_le_bytes());
         }
         for (at, name) in &self.addresses {
-            let address = BASE + HEADERS + find(&self.labels, name) as u32;
+            let address = origin + find(&self.labels, name) as u32;
             self.code[*at..*at + 4].copy_from_slice(&address.to_le_bytes());
         }
         self.code
@@ -285,7 +288,7 @@ fn code() -> Vec<u8> {
         a.label(label);
         a.put(text.as_bytes());
     }
-    a.finish()
+    a.finish(BASE + HEADERS)
 }
 
 /// The whole file.

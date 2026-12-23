@@ -1,0 +1,44 @@
+set: (1, 0)
+get: Ok("one") Ok("one")
+name with =: 0
+remove missing: (1, 0)
+child env: ["DERP_A=one"]
+child env: Err(NotPresent) true
+inherited: waited 0, code 0, thread 0, 0
+empty: Ok("")
+child env: ["DERP_A=two"]
+child env: Err(NotPresent) true
+changed: waited 0, code 0, thread 0, 0
+remove: (1, 0)
+removed: true
+child env: []
+child env: Err(NotPresent) true
+removed: waited 0, code 0, thread 0, 0
+child env: ["DERP_B=own", "derp_c=lower"]
+child env: Ok("own") true
+own block: waited 0, code 0, thread 0, 0
+child env: ["DERP_B=from bytes", "DERP_C=ansi"]
+child env: Ok("from bytes") true
+ansi block: waited 0, code 0, thread 0, 0
+ansi set: 1
+ansi get: Ok("four")
+child env: []
+child env: Err(NotPresent) true
+empty block: waited 0, code 0, thread 0, 0
+missing folder: Err(Some(2))
+file as folder: Err(Some(267))
+set: true
+now: "cwdsub" Ok("marker")
+child cwd: "cwdsub" true
+inherited folder: waited 0, code 0, thread 0, 0
+child cwd: "another folder" false
+given folder: waited 0, code 0, thread 0, 0
+up: true
+marker below: Ok("marker")
+marker here: true
+child cwd: "cwdsub" true
+sub folder: waited 0, code 0, thread 0, 0
+bad folder: Some(267)
+file as child folder: Some(267)
+back: true
+procenv: done

@@ -28,6 +28,36 @@ impl Process {
         attributes != 0 && self.peek32(attributes.wrapping_add(16)) != 0
     }
 
+    /// CreateFile of NUL: an empty file that takes writes and drops them.
+    pub(super) fn open_nul(&mut self, inherit: bool) -> u64 {
+        self.open_marker(NUL_PATH, inherit)
+    }
+
+    /// A file that is no file: the path says what it stands for (NUL, the pipe file system).
+    pub(super) fn open_marker(&mut self, path: &str, inherit: bool) -> u64 {
+        let used = self.files.iter().filter(|f| f.is_some()).count();
+        if used + 1 > OPEN_LIMIT {
+            self.set_error(4);
+            return INVALID_HANDLE as u64;
+        }
+        let first = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        let file = OpenFile {
+            pipe: None,
+            device: None,
+            path: path.into(),
+            data: Vec::new(),
+            at: Arc::default(),
+            writing: false,
+            dir: false,
+            ranged: None,
+            special: None,
+        };
+        let descriptor = self.add_file(Some(file), first) as u64;
+        self.set_inherit(descriptor, inherit);
+        self.set_overlapped(descriptor, false);
+        descriptor + HANDLE_BASE
+    }
+
     fn pipe_end(&mut self, handle: u64) -> Option<PipeEnd> {
         let descriptor = self.descriptor_of(handle)?;
         self.file(descriptor).and_then(|f| f.pipe.clone())
@@ -35,7 +65,7 @@ impl Process {
 
     /// The answer to a call with a handle that is none.
     pub(super) fn no_such_handle(&mut self) -> Done {
-        self.win_error = 6;
+        self.set_error(6);
         Done::Return(0)
     }
 
@@ -52,21 +82,22 @@ impl Process {
 
     /// The error of a `ReadFile` that got nothing or a `WriteFile` that failed, if the handle is a pipe.
     pub(super) fn pipe_failed(&mut self, handle: u64, error: u32) -> bool {
-        let pipe = self.pipe_end(handle).is_some();
-        if pipe {
-            self.win_error = error;
-        }
-        pipe
+        let Some(end) = self.pipe_end(handle) else { return false };
+        // the server end of an instance without a client has its own errors
+        self.set_error(end.instance.as_ref().and_then(|i| i.state_error()).unwrap_or(error));
+        true
     }
 
     fn create_pipe(&mut self, read: u64, write: u64, attributes: u64) -> bool {
         let Ok((r, w)) = self.new_pipe() else {
-            self.win_error = 4; // too many open files
+            self.set_error(4); // too many open files
             return false;
         };
         let inherit = self.asks_inherit(attributes);
         self.set_inherit(r, inherit);
         self.set_inherit(w, inherit);
+        self.set_overlapped(r, false);
+        self.set_overlapped(w, false);
         self.store_qword(read, r + HANDLE_BASE);
         self.store_qword(write, w + HANDLE_BASE);
         true
@@ -75,7 +106,7 @@ impl Process {
     /// `PeekNamedPipe`: what can be read, without taking it or waiting for it.
     fn peek_pipe(&mut self, rsp: u64, [handle, buffer, size, read]: [u64; 4]) -> bool {
         let Some(end) = self.pipe_end(handle).filter(|e| !e.write) else {
-            self.win_error = 6;
+            self.set_error(6);
             return false;
         };
         let (available_at, left_at) = (self.stack_argument(rsp, 0), self.stack_argument(rsp, 1));
@@ -87,12 +118,12 @@ impl Process {
             (bytes.len(), bytes.iter().take(wanted as usize).copied().collect::<Vec<u8>>())
         };
         if available == 0 && !open {
-            self.win_error = BROKEN_PIPE;
+            self.set_error(BROKEN_PIPE);
             return false;
         }
         if !data.is_empty() {
             if !self.accessible(buffer, data.len() as u64, true) {
-                self.win_error = 87;
+                self.set_error(87);
                 return false;
             }
             // SAFETY: just checked
@@ -128,7 +159,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 Some(descriptor) => p.inherits(descriptor) as u32,
                 None if p.object_kind(a[0]).is_some() => 0,
                 None => {
-                    p.win_error = 6;
+                    p.set_error(6);
                     return boolean(false);
                 }
             };

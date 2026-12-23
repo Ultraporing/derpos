@@ -7,6 +7,7 @@ mod actions;
 
 use super::{Browser, type_name};
 use crate::files::Files;
+use crate::files::route::Spot;
 use crate::fs::{DirEntry, Kind};
 use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
 use crate::gui::trace;
@@ -53,7 +54,7 @@ enum Act {
 pub(super) enum Pending {
     Remove(String),
     Move(String, String),
-    Copy(String, String),
+    Copy(Spot, String),
 }
 
 struct Item {

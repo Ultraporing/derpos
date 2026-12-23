@@ -12,6 +12,7 @@
 use super::keys::{self, CATEGORY_NAMES, Key};
 use super::volumes;
 use super::{CATEGORIES, Settings, find_language, find_region};
+use crate::files::mounttab;
 use crate::{clock, keymap};
 use alloc::format;
 use alloc::string::String;
@@ -134,7 +135,8 @@ fn servers(value: &str) -> Option<Vec<String>> {
     fine.then(|| list.iter().map(|s| String::from(*s)).collect())
 }
 
-/// `none`, or up to 8 volumes separated by commas: each a volume id `dXpY` or an alias, then optionally ` -w`,
+/// `none`, or up to 8 volumes separated by commas: each a volume id `dXpY` or an alias, then optionally the path of a
+/// mount point (`Games /mnt/games`), then optionally ` -w`,
 /// nothing else (an alias cannot hold a comma). Each is handed to `mount`; the first becomes the current volume.
 /// An alias is the stable choice: `dXpY` changes with the port a disk is on.
 fn mount_target(value: &str) -> Option<String> {
@@ -143,8 +145,9 @@ fn mount_target(value: &str) -> Option<String> {
     }
     let entries: Vec<&str> = value.split(',').map(str::trim).collect();
     let fine = |entry: &&str| {
-        let name = entry.strip_suffix(" -w").unwrap_or(entry);
-        volumes::is_id(name) || volumes::check_name(name).is_ok()
+        let (name, point, _) = mounttab::split_entry(entry);
+        let point_fine = point.is_none_or(|path| path.len() <= 255 && mounttab::point_path(path).is_ok());
+        point_fine && (volumes::is_id(name) || volumes::check_name(name).is_ok())
     };
     (entries.len() <= 8 && entries.iter().all(|e| fine(e))).then(|| entries.join(", "))
 }

@@ -128,6 +128,11 @@ struct LoadedImage {
     parent: Handle,
     system_table: *const core::ffi::c_void,
     device: Handle,
+    file_path: *const core::ffi::c_void,
+    reserved: *const core::ffi::c_void,
+    load_options_size: u32,
+    load_options: *const core::ffi::c_void,
+    image_base: *const u8,
 }
 
 /// The partition the firmware loaded the kernel from (the hard drive node of its device path).
@@ -144,6 +149,15 @@ pub struct BootPart {
 
 /// Where the kernel was loaded from; known after `find_boot_partition`.
 pub static BOOT_PART: crate::sync::Lock<Option<BootPart>> = crate::sync::Lock::new(None);
+
+/// Where the firmware loaded the kernel image (it varies with firmware and memory layout): for the debugger's slide.
+pub fn image_base(boot: &BootServices, image: Handle) -> Option<u64> {
+    let mut loaded: *mut core::ffi::c_void = core::ptr::null_mut();
+    if is_error((boot.handle_protocol)(image, &LOADED_IMAGE_GUID, &mut loaded)) || loaded.is_null() {
+        return None;
+    }
+    Some(unsafe { (*(loaded as *const LoadedImage)).image_base } as u64)
+}
 
 /// The device `image` was loaded from.
 pub fn boot_device(boot: &BootServices, image: Handle) -> Option<Handle> {

@@ -25,7 +25,9 @@ const PLANE: usize = 0x1_0000;
 pub struct Vga {
     /// 3 text, 0x13 graphics.
     pub mode: u8,
-    palette: [[u8; 3]; 256],
+    /// The VESA mode, if one is set (vbe.rs).
+    pub vbe: Option<super::vbe::Active>,
+    pub(super) palette: [[u8; 3]; 256],
     write_index: u8,
     read_index: u8,
     write_phase: u8,
@@ -50,6 +52,7 @@ impl Vga {
     pub fn new() -> Vga {
         Vga {
             mode: 3,
+            vbe: None,
             palette: default_palette(),
             write_index: 0,
             read_index: 0,
@@ -67,6 +70,22 @@ impl Vga {
             window: None,
             pending: None,
         }
+    }
+
+    pub fn reset_palette(&mut self) {
+        self.palette = default_palette();
+        self.last_shown = 0;
+    }
+
+    /// The palette as 0xRRGGBB, with the pixel mask applied.
+    pub fn colours(&self) -> alloc::vec::Vec<u32> {
+        let wide = |v: u8| ((v as u32) << 2 | (v as u32) >> 4) & 0xFF;
+        (0..256usize)
+            .map(|i| {
+                let [r, g, b] = self.palette[i & self.mask as usize];
+                wide(r) << 16 | wide(g) << 8 | wide(b)
+            })
+            .collect()
     }
 }
 
@@ -123,7 +142,11 @@ impl<H: Host> Dos<H> {
 
     /// Mode 13h: the host shows the picture (a window of the desktop, or the screen of the text console).
     pub(super) fn enter_graphics(&mut self) -> Result<(), &'static str> {
-        self.host.graphics(true, 320, 200)?;
+        // the same mode again keeps its window
+        if self.vga.mode != 0x13 {
+            self.leave_graphics();
+            self.host.graphics(true, 320, 200)?;
+        }
         if let Some(ram) = self.guest(0xA000, 0, SIZE) {
             ram.fill(0);
         }
@@ -145,6 +168,7 @@ impl<H: Host> Dos<H> {
     pub(super) fn leave_graphics(&mut self) {
         if self.vga.mode != 3 {
             self.vga.mode = 3;
+            self.vbe_leave();
             self.remap_window();
             self.vga.planes = None;
             self.host.graphics(false, 0, 0).ok();
@@ -156,26 +180,19 @@ impl<H: Host> Dos<H> {
         if self.vga.mode == 3 {
             return self.present_text();
         }
-        if self.vga.mode != 0x13 {
-            return;
-        }
         let now = microseconds();
         if now.saturating_sub(self.vga.last_shown) < PRESENT_US {
             return;
         }
         self.vga.last_shown = now;
-        let (palette, mask) = (self.vga.palette, self.vga.mask);
+        if let Some((width, height, rgb)) = self.vbe_picture() {
+            return self.host.show(width, height, &rgb);
+        }
         self.flush_planes();
         let unchained = self.vga.seq[4] & 8 == 0;
         let picture = if unchained { self.planar_picture() } else { self.guest(0xA000, 0, SIZE).map(|p| p.to_vec()) };
         let Some(picture) = picture else { return };
-        let wide = |v: u8| ((v as u32) << 2 | (v as u32) >> 4) & 0xFF;
-        let table: alloc::vec::Vec<u32> = (0..256usize)
-            .map(|i| {
-                let [r, g, b] = palette[i & mask as usize];
-                wide(r) << 16 | wide(g) << 8 | wide(b)
-            })
-            .collect();
+        let table = self.vga.colours();
         let rgb: alloc::vec::Vec<u32> = picture.iter().map(|&p| table[p as usize]).collect();
         self.host.show(320, 200, &rgb);
     }
@@ -220,7 +237,7 @@ impl<H: Host> Dos<H> {
         self.vga.window = want;
         for page in 0..PLANE / 4096 {
             let host = match (want, self.vga.planes.as_ref()) {
-                (Some(plane), Some(planes)) => Some(planes[plane].address() + (page * 4096) as u64),
+                (Some(plane), Some(planes)) => Some(planes[plane].phys() + (page * 4096) as u64),
                 _ => None,
             };
             self.machine.memory.remap(WINDOW + (page * 4096) as u64, host);

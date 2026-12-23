@@ -133,6 +133,7 @@ console cannot be mounted on another). A volume that is missing or refused is re
 - `mount <volume>` with a volume held in the background switches to it without reading the disk again (its folder
   is kept); with another `-w` than it has, it is written back and mounted again. Any other volume replaces the
   current one as before; the others stay.
+- `mount <volume> <path> [-w]` attaches a volume at a path of the tree, see "Mount points" below.
 - `umount <volume>` writes back and unmounts one volume; if it was the current one, the next mounted volume becomes
   current (`now on d1p1`). `umount` without a name unmounts all of them, and so do power off, `lock`, the duress
   wipe and closing a mux pane.
@@ -144,8 +145,35 @@ console cannot be mounted on another). A volume that is missing or refused is re
   themselves (`settings save`, `user`, `drivers update`, saving an alias) still see "a volume is mounted" and refuse,
   so the boot partition never has two writers.
 
-Still open: the list is one for the whole system (settings are not per account yet), and only the current volume
-is reachable by path (no `/mnt/<name>` tree that shows all of them at once).
+Still open: the list is one for the whole system (settings are not per account yet).
+
+## Mount points (#16)
+
+`mount <volume> <path> [-w]` attaches a volume at a path (`mount Games /mnt/games`; at most 8 per console, the current
+volume stays the current one, the volume is read-only without `-w`). `umount <path>` detaches it, the volume stays
+mounted; `umount <volume>` unmounts it and its mount points go with it. The path need not exist on the current volume.
+
+- Everything follows mount points: the shell's file commands, `>` and `>>`, scripts, Tab completion, `edit`, the
+  explorer and programs. One function decides which volume a path is on (`Files::spot`, `kernel/src/files/route.rs`).
+- A listing shows a mount point as a folder, also the folders on the way to it (`/mnt`) if the volume has none.
+- `.` and `..` are taken out of a path before the lookup, and a symbolic link is followed only inside its own volume:
+  neither leads out of a mounted volume. Boot files and DerpOS's own files are guarded by their place on their volume.
+- `cp` and `mv` work from one volume to another. Such a move copies, compares the copy with the original and only then
+  removes the original; if anything fails, the original stays. A folder with symbolic links in it is not moved
+  that way, and nothing is moved from a read-only volume.
+- `rm` and `mv` refuse a mount point and a folder above one. `cp -r` does not copy the volumes mounted below the folder
+  (it says so); `find` and `du` do look into them.
+- A volume can be the current one and at a mount point at the same time; nothing is copied or moved onto itself.
+- A copy that fails (no room, read error) leaves no half file, and a file it was to replace stays: large files are
+  written under a spare name (`DERPC000.TMP`) first on FAT32, elsewhere the driver finds the room before it replaces.
+- `mount <volume> -w` on a volume that is mounted read-only keeps its mount points; `umount <volume>` drops them.
+- Copying and removing stop at 32 nested folders, before anything is changed (a made disk can hold a loop).
+- When a mount point goes, a shell whose folder is in it is put back to `/`.
+- `Storage.Mount` keeps mount points for the next start: `settings set Storage.Mount "Games -w, Music /mnt/music, d2p1
+  /mnt/stick -w"`. The first volume without a path is the current one. A path in it has no comma.
+- A terminal window of the desktop starts with the desktop's mount points; what is attached later is only there where
+  `mount` was typed. In the explorer, "Remount read-write" works for the current volume only.
+- For a program a move between volumes fails as on Linux (`EXDEV`), so that it copies itself.
 
 In the explorer, right-click a place: **Set alias...** opens a box for the alias (empty removes it), **Properties**
 shows name, alias, label, id, GUID, file system, size and partition type.

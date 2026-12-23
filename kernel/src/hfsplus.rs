@@ -300,6 +300,10 @@ impl Hfs {
 }
 
 impl FileSystem for Hfs {
+    fn case_sensitive(&self) -> bool {
+        self.case_sensitive
+    }
+
     fn name(&self) -> &'static str {
         "HFS+"
     }

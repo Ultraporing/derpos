@@ -32,15 +32,26 @@ pub struct Parent {
     psp: u16,
     dta: (u16, u16),
     blocks: Vec<(u16, u16)>,
+    /// The host's mode switches that were under way (dpmi_frames.rs).
+    frames: usize,
 }
 
 impl<H: Host> Dos<H> {
     /// The end of the running program: back to its parent, or the end of the whole run.
     pub(super) fn end_program(&mut self, code: u8) {
+        // a protected mode program that another one started: the parent goes on in real mode
+        if self.dpmi.active && !self.parents.is_empty() && self.parents.len() == self.dpmi.depth {
+            self.dpmi_leave();
+        }
         let Some(parent) = self.parents.pop() else {
             self.exit = Some(code);
             return;
         };
+        // a child of a protected mode program ended: back to the mode and level it was started in
+        self.dpmi.frames.truncate(parent.frames);
+        if self.machine.protected() {
+            self.to_real();
+        }
         for (register, value) in REGISTERS.into_iter().zip(parent.registers) {
             self.put(register, value);
         }
@@ -53,7 +64,8 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn exec(&mut self) {
-        if self.al() != 0 {
+        // a protected mode program starts others through a real mode call (INT 31h 0300)
+        if self.al() != 0 || self.in_protected() {
             return self.fail(1); // invalid function
         }
         let (es, bx) = (self.reg(Reg::Es), self.reg(Reg::Bx));
@@ -81,6 +93,7 @@ impl<H: Host> Dos<H> {
             psp: self.psp,
             dta: self.dta,
             blocks: self.blocks.clone(),
+            frames: self.dpmi.frames.len(),
         };
         let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_ascii_uppercase();
         match self.load_at(start, length, &program, &name, args.trim_start()) {

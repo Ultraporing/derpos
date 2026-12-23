@@ -102,9 +102,18 @@ Out of scope for now: physical attacks, side channels between processes on one C
 
 - **Programs run in ring 3** with their own page tables; a system call argument that points outside the program's
   window is refused (`accessible`, checked arithmetic on address and length), also across page boundaries.
-- **No-execute pages**: every mapping has its own write and execute permission (`map(write, execute)`); data pages are not executable. Whether a program may ask for both at once (`mmap` with RWX) is not restricted yet.
+- **No-execute pages**: every mapping has its own write and execute permission; data pages are not executable. `mprotect` and `VirtualProtect` set exactly the rights asked for (they take rights away too), so a page is writable and executable only if a program asks for both at once (`mmap` with RWX), which is not restricted yet.
+- **Released memory** (`munmap`, `mremap`, `VirtualFree`, deleted DIB sections): every CPU drops its translations (shootdown) before a frame is used again. A released or forbidden page stays mapped for supervisor mode only, so a kernel pointer that another thread checked earlier never faults and never reaches freed memory; a late kernel write to a page that became read only is let through (CR0.WP is off until the CPU switches threads).
 - **Kernel write protect (CR0.WP) and SMEP** are switched on where the CPU has them (`security` shell
   command shows what is active). UMIP stays off: guest programs may read the descriptor tables.
+- **Physical memory map**: all RAM and device memory is also mapped from `0xffff800000000000` on, for supervisor mode
+  only and without execution. Page tables, device registers, DMA addresses and program frames go through one boundary
+  (`phys.rs`).
+- **Higher half**: the kernel image runs at `0xffffff0000000000` plus its physical address (relocated at boot,
+  `higher.rs`), heap and stacks are in the physical memory map (not executable). The identity map is still there,
+  writable and executable, for the firmware's runtime services and the Linux driver modules; programs share it without
+  the user bit. The image window is not yet split into read-only and writable sections, which would be of no use while
+  the identity map shows the same pages writable.
 - **Random numbers** come from a ChaCha20 generator seeded by RDSEED/RDRAND; without them TLS refuses to start
   (`rng.rs`). Seeds from timing jitter are flagged as not secure.
 - **DerpOS login (step 1, first slice)**: optional and off while no account exists, so tests and the first start

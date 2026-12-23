@@ -96,17 +96,22 @@ impl Files {
         let systems = self.systems_cached();
         let first = || systems.iter().find(|s| s.family == Family::Windows);
         match system_for(&systems, &current).or_else(first).and_then(|s| s.drives.first()) {
-            Some(id) => self.on_volume(id, |files| files.read(&path)).unwrap_or(Err("that volume is not mounted")),
+            Some(id) => self.for_program(|files| files.read(&super::route::volume_path(id, &path))),
             None => self.read(&path),
         }
     }
 
     /// What a Windows program asks for once (`Request::Installation`): `key=value` lines. `volume` is where the
-    /// program runs; the others only if its volume belongs to a detected Windows: `name`, `system` (the volume of
+    /// program runs, `folder` the current folder there; the others only if its volume belongs to a detected Windows: `name`, `system` (the volume of
     /// `\Windows`), `letter=C d0p2` per drive letter, `profile` (the user folder name).
     pub fn installation_text(&mut self) -> String {
         let Some(current) = self.mounted_volume.as_ref().map(|(id, _)| id.clone()) else { return String::new() };
         let mut text = format!("volume={current}\n");
+        // where relative names start; a name with a line break in it would be read as more lines
+        let folder = self.absolute("");
+        if !folder.contains(char::is_control) {
+            text += &format!("folder={folder}\n");
+        }
         let systems = self.systems_cached();
         let Some(system) = system_for(&systems, &current) else { return text };
         text += &format!("name={}\nsystem={}\n", system.name, system.drives[0]);

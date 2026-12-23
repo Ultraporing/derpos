@@ -2,10 +2,13 @@
 
 use super::*;
 
+/// LastErrorValue in the thread environment block.
+const LAST_ERROR: u64 = 0x68;
+
 impl Process {
     pub(super) fn read_byte(&mut self, address: u64) -> Result<u8, &'static str> {
-        let physical = self.translate(address, false).ok_or("damaged PE file")?;
-        Ok(unsafe { *(physical as *const u8) })
+        let seen = self.translate(address, false).ok_or("damaged PE file")?;
+        Ok(unsafe { *(seen as *const u8) })
     }
 
     pub(super) fn read_word16(&mut self, address: u64) -> Result<u16, &'static str> {
@@ -18,6 +21,15 @@ impl Process {
 
     pub(super) fn read_qword(&mut self, address: u64) -> Result<u64, &'static str> {
         Ok(self.read_dword(address)? as u64 | (self.read_dword(address + 4)? as u64) << 32)
+    }
+
+    /// A write while the program runs: only into memory it has. `copy_in` maps what is missing, which is for the
+    /// loader: here it would take a page of a range that counts as free.
+    pub(super) fn copy_out(&mut self, address: u64, data: &[u8]) -> Result<(), &'static str> {
+        if !self.accessible(address, data.len() as u64, true) {
+            return Err("no such memory");
+        }
+        self.copy_in(address, data, true, false)
     }
 
     pub(super) fn write_qword(&mut self, address: u64, value: u64) -> Result<(), &'static str> {
@@ -55,7 +67,7 @@ impl Process {
 
     pub(super) fn windows_path(&mut self, address: u64) -> Option<String> {
         let path = self.path(address)?;
-        Some(self.dos_path(&path, true))
+        Some(self.user_path(&path, true))
     }
 
     pub(super) fn store_dword(&mut self, address: u64, value: u32) {
@@ -111,6 +123,16 @@ impl Process {
         } else {
             0
         }
+    }
+
+    /// The error code of the calling thread (GetLastError): it lies in the thread environment block, as on Windows, so
+    /// that threads do not see each other's errors.
+    pub(super) fn last_error(&mut self) -> u32 {
+        self.peek32(task::gs_base().wrapping_add(LAST_ERROR))
+    }
+
+    pub(super) fn set_error(&mut self, code: u32) {
+        self.store_dword(task::gs_base().wrapping_add(LAST_ERROR), code);
     }
 
     /// Wide or narrow text of the given length (in units; -1: up to the NUL).

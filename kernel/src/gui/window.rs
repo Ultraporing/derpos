@@ -2,7 +2,7 @@
 //! Minimised windows are kept aside (`Desktop::hidden`): they are not drawn, hit or given keys.
 
 use super::draw::Rect;
-use super::{App, Desktop, TASKBAR, TITLE, native};
+use super::{App, Desktop, TASKBAR, TITLE, native, native_menu, native_place, trace};
 
 pub(super) struct Window {
     pub app: App,
@@ -20,11 +20,27 @@ impl Window {
         Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
     }
 
-    /// Settings has a fixed layout; a program window with controls keeps the size its program gave it.
+    /// Tells a program window that the user gave it a new size.
+    pub fn resized(&self) {
+        if let App::Native(id) = self.app {
+            // the window of a DOS program (owned by no process) is scaled: its surface is the program's screen
+            if native::peek(id, |w| w.owner == 0) != Some(false) {
+                return;
+            }
+            let content = self.content();
+            native_place::user_size(id, content.w, content.h, self.restore.is_some());
+        }
+    }
+
+    /// Settings has a fixed layout; a program window with controls or without a sizing frame keeps the size its
+    /// program gave it (the windows of DOS programs, owned by no process, are scaled).
     fn sizable(&self) -> bool {
         match self.app {
             App::Settings => false,
-            App::Native(id) => native::children(id).is_empty(),
+            App::Native(id) => {
+                let frame = native::peek(id, |w| w.owner == 0 || w.place.style & native_place::THICK_FRAME != 0);
+                frame == Some(true) && native::children(id).is_empty()
+            }
             _ => true,
         }
     }
@@ -46,8 +62,22 @@ impl Window {
             .then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
     }
 
+    /// Height of the menu bar of a program's window, between the title and the content.
+    pub fn menu_height(app: App) -> i32 {
+        match app {
+            App::Native(id) if native::peek(id, |w| w.menu != 0) == Some(true) => native_menu::BAR,
+            _ => 0,
+        }
+    }
+
+    pub fn menu_bar(&self) -> Option<Rect> {
+        let height = Window::menu_height(self.app);
+        (height != 0).then(|| Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, height))
+    }
+
     pub fn content(&self) -> Rect {
-        Rect::new(self.frame.x + 2, self.frame.y + 2 + TITLE, self.frame.w - 4, self.frame.h - 4 - TITLE)
+        let top = TITLE + Window::menu_height(self.app);
+        Rect::new(self.frame.x + 2, self.frame.y + 2 + top, self.frame.w - 4, self.frame.h - 4 - top)
     }
 }
 
@@ -71,14 +101,39 @@ impl Desktop<'_> {
                 window.frame = screen;
             }
         }
+        window.resized();
         self.drag = None;
     }
 
     /// Puts the top window away; its taskbar button brings it back.
     pub(super) fn minimise(&mut self) {
         if let Some(window) = self.windows.pop() {
+            if let App::Native(id) = window.app {
+                native_place::set_minimised(id, true, false);
+            }
             self.hidden.push(window);
         }
         self.drag = None;
+    }
+
+    /// Follows the programs that minimised or restored a window themselves (`ShowWindow`, `CloseWindow`).
+    pub(super) fn follow_requests(&mut self) {
+        for n in 0..self.natives.len() {
+            let id = self.natives[n].0;
+            if native::peek(id, |w| w.place.request.is_some()) != Some(true) {
+                continue;
+            }
+            match native::with(id, |w| w.place.request.take()).flatten() {
+                Some(true) => {
+                    if let Some(at) = self.windows.iter().position(|w| w.app == App::Native(id)) {
+                        native_place::set_minimised(id, true, false);
+                        self.hidden.push(self.windows.remove(at));
+                        trace::line(&alloc::format!("gui: program window {id} minimised"));
+                    }
+                }
+                Some(false) => self.open(App::Native(id)),
+                None => {}
+            }
+        }
     }
 }

@@ -31,18 +31,27 @@ impl Process {
 
     /// `SetWaitableTimer`: `due` in units of 100 ns, negative from now on, else a point in time (`FILETIME`).
     fn set_timer(&mut self, handle: u64, due: i64, period_ms: u64) {
-        let units_per_tick = 10_000_000 / cpu::TIMER_HZ;
-        let wait = match u64::try_from(due) {
-            Err(_) => due.unsigned_abs(),
-            Ok(at) => at.saturating_sub(crate::clock::unix_time() * 10_000_000 + FILETIME_UNIX),
-        };
-        let period = (period_ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000);
-        let at = cpu::ticks().saturating_add(wait.div_ceil(units_per_tick)).max(1);
+        let at = due_ticks(due);
         self.word(handle, STATE).store(0, Ordering::Release);
-        self.word(handle, COUNT).store(period as u32, Ordering::Relaxed);
+        self.word(handle, COUNT).store(period_ticks(period_ms) as u32, Ordering::Relaxed);
         due_word(handle).store(at, Ordering::Release);
         self.futex_wake(handle, u64::MAX);
     }
+}
+
+/// The tick at which a time given as in `SetWaitableTimer` comes (never 0, which means "not set").
+pub(super) fn due_ticks(due: i64) -> u64 {
+    let units_per_tick = 10_000_000 / cpu::TIMER_HZ;
+    let wait = match u64::try_from(due) {
+        Err(_) => due.unsigned_abs(),
+        Ok(at) => at.saturating_sub(crate::clock::unix_time() * 10_000_000 + FILETIME_UNIX),
+    };
+    cpu::ticks().saturating_add(wait.div_ceil(units_per_tick)).max(1)
+}
+
+/// A period in milliseconds as ticks (rounded up).
+pub(super) fn period_ticks(period_ms: u64) -> u64 {
+    (period_ms.min(1 << 30) * cpu::TIMER_HZ).div_ceil(1000)
 }
 
 /// Callers have checked that `handle` is a timer.
@@ -65,7 +74,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         // SetWaitableTimer(handle, &due, period, routine, argument, resume); SetWaitableTimerEx alike
         "SetWaitableTimer" | "SetWaitableTimerEx" | "CancelWaitableTimer" => {
             if !matches!(p.object_kind(a[0]), Some(TIMER_MANUAL | TIMER_AUTO)) {
-                p.win_error = 6;
+                p.set_error(6);
                 return Done::Return(0);
             }
             if name == "CancelWaitableTimer" {
@@ -74,16 +83,16 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             }
             let period = a[2] as i32;
             if period < 0 || !p.accessible(a[1], 8, false) {
-                p.win_error = 87;
+                p.set_error(87);
                 return Done::Return(0);
             }
             if a[3] != 0 {
-                p.win_error = 50;
+                p.set_error(50);
                 return Done::Return(0);
             }
             let due = p.peek64(a[1]) as i64;
             p.set_timer(a[0], due, period as u64);
-            p.win_error = 0;
+            p.set_error(0);
             Done::Return(1)
         }
         _ => Done::Next,

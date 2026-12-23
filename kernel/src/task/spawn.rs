@@ -2,7 +2,8 @@
 //! next `spawn`. A new thread goes to an idle CPU if there is one, else into the queue of the spawning CPU.
 
 use super::rq::{HINTS, IDLE, RQ, count, this_cpu, with_local};
-use super::thread::{Link, State, Thread, User, VectorState, first_frame, new_stack};
+use super::thread::{Link, State, Thread, User, first_frame, new_stack};
+use super::vector::VectorState;
 use super::{Job, kernel_root, load_root, yield_now};
 use crate::cpu::{self, Frame};
 use crate::sync::Lock;
@@ -10,7 +11,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// A pointer to a thread, which lives forever.
 pub(super) struct Ptr(pub *mut Thread);
@@ -90,6 +91,7 @@ fn start_thread(t: *mut Thread, fill: impl FnOnce(&mut Thread)) {
     }
 }
 
+#[derive(Clone)]
 pub struct Handle(pub(super) Arc<AtomicBool>);
 
 impl Handle {
@@ -122,13 +124,25 @@ pub fn spawn(job: impl FnOnce() + Send + 'static) -> Handle {
 }
 
 /// A thread that starts in user mode with the page tables `root`.
-pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> Handle {
-    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base).0
+pub fn spawn_user(entry: u64, user_stack: u64, root: u64, process: usize, gs_base: u64) -> (Handle, u32) {
+    spawn_frame(Frame::user(entry, user_stack), root, process, 0, 0, gs_base)
 }
 
 /// The first thread of a 32 bit program: `root` is the kernel's view of its memory, `compat_root` its own.
-pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> Handle {
-    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0).0
+pub fn spawn_user32(entry: u64, user_stack: u64, root: u64, compat_root: u64, process: usize) -> (Handle, u32) {
+    start_user(Frame::user32(entry, user_stack), root, compat_root, process, 0, 0, 0, (0, [0; 2]), None)
+}
+
+/// The thread of a 16 bit Windows program: `ldt` holds its segments, `data` what DS and ES start with.
+pub fn spawn_user16(
+    frame: Frame,
+    root: u64,
+    compat_root: u64,
+    process: usize,
+    ldt: Arc<[AtomicU64]>,
+    data: [u16; 2],
+) -> (Handle, u32) {
+    start_user(frame, root, compat_root, process, 0, 0, 0, (0, [0; 2]), Some((ldt, data)))
 }
 
 /// Another thread of a process, starting with `frame`. Returns its handle and thread id.
@@ -144,7 +158,20 @@ pub fn spawn_frame(
     clear_tid: u64,
     gs_base: u64,
 ) -> (Handle, u32) {
-    start_user(first, root, 0, process, fs_base, clear_tid, gs_base)
+    start_user(first, root, 0, process, fs_base, clear_tid, gs_base, (0, [0; 2]), None)
+}
+
+/// Another thread of a 32 bit program (fork, clone). `segments` is its thread storage descriptor and the FS and GS
+/// selectors it starts with.
+pub fn spawn_thread32(
+    frame: Frame,
+    root: u64,
+    compat_root: u64,
+    process: usize,
+    clear_tid: u64,
+    segments: (u64, [u16; 2]),
+) -> (Handle, u32) {
+    start_user(frame, root, compat_root, process, 0, clear_tid, 0, segments, None)
 }
 
 fn start_user(
@@ -155,6 +182,8 @@ fn start_user(
     fs_base: u64,
     clear_tid: u64,
     gs_base: u64,
+    segments: (u64, [u16; 2]),
+    ldt: Option<(Arc<[AtomicU64]>, [u16; 2])>,
 ) -> (Handle, u32) {
     static TID: AtomicU32 = AtomicU32::new(1);
     let done = Arc::new(AtomicBool::new(false));
@@ -166,12 +195,14 @@ fn start_user(
         compat_root,
         fs_base,
         gs_base,
-        tls: 0,
-        selectors: [0; 2],
+        tls: segments.0,
+        selectors: segments.1,
+        ldt,
         process,
         done: done.clone(),
         tid,
         clear_tid,
+        blocked: super::blocked_signals(), // a new thread (clone, fork) has the mask of the one that makes it
     });
     let t = slot();
     start_thread(t, |th| {

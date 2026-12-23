@@ -3,6 +3,10 @@
 use super::*;
 
 impl FileSystem for DerpFs {
+    fn case_sensitive(&self) -> bool {
+        true
+    }
+
     fn links(&self) -> bool {
         false
     }

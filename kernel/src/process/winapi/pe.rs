@@ -5,16 +5,16 @@ use super::*;
 impl Process {
     /// Loads the program's PE32+ image; returns the entry point.
     pub(in crate::process) fn load_pe(&mut self, file: &[u8], fetch: &mut Fetch<'_>) -> Result<u64, &'static str> {
-        self.map_image(file, IMAGE, true, 0, fetch).map(|(entry, _)| entry)
+        self.map_image(file, IMAGE, None, 0, fetch).map(|(entry, _)| entry)
     }
 
-    /// Maps a PE32+ image at `image` (the program, or a DLL), relocates it and fills its imports.
+    /// Maps a PE32+ image at `image` (the program, or the DLL `module`), relocates it and fills its imports.
     /// Returns the entry point and the size.
     pub(super) fn map_image(
         &mut self,
         file: &[u8],
         image: u64,
-        main: bool,
+        module: Option<Dll>,
         depth: u32,
         fetch: &mut Fetch<'_>,
     ) -> Result<(u64, u64), &'static str> {
@@ -62,6 +62,13 @@ impl Process {
             }
             at += block;
         }
+        // a DLL is known before its imports are filled: two DLLs may import from each other
+        let main = module.is_none();
+        if let Some(mut module) = module {
+            (module.exports, module.directory) = self.exports(image);
+            module.names = module.exports.iter().map(|(name, _)| name.len()).sum();
+            self.winx.dlls.push(module);
+        }
         // imports: every function gets a stub
         const IMPORTS: &str = "damaged PE file: the import table is broken";
         // a bound against hostile tables: descriptors may all point at one long list
@@ -90,19 +97,15 @@ impl Process {
                 if total > IMPORT_LIMIT {
                     return Err("too many imports");
                 }
-                let function = if value >> 63 != 0 {
-                    alloc::format!("ordinal {}", value & 0xFFFF)
+                let stem = Self::module_stem(&dll);
+                let ordinal = (value >> 63 != 0).then_some(value & 0xFFFF);
+                let function = if let Some(n) = ordinal {
+                    // a well-known number of a system DLL is that function, any other keeps its DLL
+                    ordinals::known(&stem, n).map_or_else(|| ordinals::stub_name(&stem, n), String::from)
                 } else {
-                    let mut text = Vec::new();
-                    for k in 0..256 {
-                        match self.read_byte(image + (value & 0x7FFF_FFFF) + 2 + k).map_err(|_| IMPORTS)? {
-                            0 => break,
-                            b => text.push(b),
-                        }
-                    }
-                    String::from_utf8_lossy(&text).into_owned()
+                    self.c_string(image + (value & 0x7FFF_FFFF) + 2).map_err(|_| IMPORTS)?
                 };
-                let found = self.resolve_import(&dll, &function, depth, fetch);
+                let found = self.resolve_import(&dll, &function, ordinal, depth, fetch);
                 let stub = match found {
                     Some(address) => address,
                     None => self.stub_for(&function)?,
@@ -131,7 +134,7 @@ impl Process {
             }
         }
         if !main {
-            return Ok((image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?, size));
+            return Ok((image.checked_add(entry).filter(|&e| e < WIN_MAPPINGS).ok_or(BAD)?, size));
         }
         // the thread environment block (GS points to it), the process block and thread local storage
         for page in 0..4 {
@@ -149,28 +152,26 @@ impl Process {
         self.write_qword(WIN_AREA + 0x1000 + 0x20, WIN_AREA + 0x1800)?;
         self.tls_thread(TLS_ARRAY)?;
         self.windows = true;
+        self.guard_stack();
+        self.next_mapping = self.next_mapping.max(WIN_MAPPINGS);
         self.gs_base = WIN_AREA;
-        let entry = image.checked_add(entry).filter(|&e| e < MAPPINGS).ok_or(BAD)?;
-        // DLLs that came with the program run their DllMain first: a stub calls them, then jumps to the real entry
-        let init = core::mem::take(&mut self.winx.init);
-        if init.is_empty() {
+        let entry = image.checked_add(entry).filter(|&e| e < WIN_MAPPINGS).ok_or(BAD)?;
+        // DLLs that came with the program run their DllMain first: a stub has that done, then jumps to the real entry
+        self.winx.dlls.iter_mut().for_each(|d| d.pinned = true);
+        if self.winx.init.is_empty() {
             return Ok((entry, size));
         }
-        self.write_qword(DLL_TABLE - 8, entry)?;
-        if init.len() > DLL_CALLS {
+        if self.winx.init.len() > DLL_CALLS {
             return Err("too many DLLs to start");
         }
-        for (i, (main, module)) in init.iter().enumerate() {
-            self.write_qword(DLL_TABLE + i as u64 * 16, *main)?;
-            self.write_qword(DLL_TABLE + i as u64 * 16 + 8, *module)?;
-        }
-        Ok((self.stub_for("$dll_init")?, size))
+        Ok((self.start_stub(entry)?, size))
     }
 
-    /// A NUL terminated string of the program's memory.
+    /// A NUL terminated string of the program's memory, cut at the length `GetProcAddress` takes: the names of
+    /// imports and exports are cut at the same place, so that long ones (C++) still match.
     pub(super) fn c_string(&mut self, address: u64) -> Result<String, &'static str> {
         let mut text = Vec::new();
-        for k in 0..260 {
+        for k in 0..1024 {
             match self.read_byte(address + k)? {
                 0 => break,
                 b => text.push(b),
@@ -186,13 +187,18 @@ impl Process {
     }
 
     /// Where an import of `function` from the module `dll` points if the module is a file, else None.
-    fn resolve_import(&mut self, dll: &str, function: &str, depth: u32, fetch: &mut Fetch<'_>) -> Option<u64> {
-        if function.starts_with("ordinal ") {
-            return None;
-        }
+    /// An import by ordinal is looked up in the export table by its number.
+    fn resolve_import(
+        &mut self,
+        dll: &str,
+        function: &str,
+        ordinal: Option<u64>,
+        depth: u32,
+        fetch: &mut Fetch<'_>,
+    ) -> Option<u64> {
         let base = self.load_library(dll, depth, fetch)?;
-        let module = self.winx.dlls.iter().find(|d| d.base == base)?;
-        module.exports.iter().find(|(n, _)| n == function).map(|(_, a)| *a)
+        let wanted = ordinal.map_or_else(|| String::from(function), |n| alloc::format!("#{n}"));
+        self.export_address(base, &wanted, depth, fetch)
     }
 
     /// The C runtime's view of the command line: argc, argv and the wide command line, in the scratch page.
@@ -218,69 +224,61 @@ impl Process {
         self.copy_in(SCRATCH + 0x800, &wide, true, false)
     }
 
+    /// A stub of more than a system call, made on first use.
+    pub(super) fn native_stub(&mut self, name: &str, code: &[u8]) -> Result<u64, &'static str> {
+        if let Some(address) = self.winx.stubs.get(name) {
+            return Ok(*address);
+        }
+        let address = IMAGE + NATIVE + self.winx.natives * 128;
+        self.winx.natives += 1;
+        self.copy_in(address, code, false, true)?;
+        self.winx.stubs.insert(String::from(name), address);
+        Ok(address)
+    }
+
     /// The address of the stub for a function, made on first use.
     pub(super) fn stub_for(&mut self, name: &str) -> Result<u64, &'static str> {
         if let Some(address) = self.winx.stubs.get(name) {
             return Ok(*address);
         }
-        if name == "$dll_init" {
-            // push rbx; push rsi; sub rsp, 40; mov rbx, TABLE; loop: call DllMain(module, 1, 0) for each; then jmp [entry]
-            let mut code = Vec::new();
-            code.extend_from_slice(&[0x53, 0x56, 0x48, 0x83, 0xEC, 0x28, 0x48, 0xBB]);
-            code.extend_from_slice(&DLL_TABLE.to_le_bytes());
-            code.extend_from_slice(&[
-                0x48, 0x8B, 0x03, 0x48, 0x85, 0xC0, 0x74, 0x14, 0x48, 0x8B, 0x4B, 0x08, 0xBA, 1, 0, 0, 0,
-            ]);
-            code.extend_from_slice(&[0x45, 0x31, 0xC0, 0xFF, 0xD0, 0x48, 0x83, 0xC3, 0x10, 0xEB, 0xE4]);
-            code.extend_from_slice(&[0x48, 0x83, 0xC4, 0x28, 0x5E, 0x5B, 0x48, 0xB8]);
-            code.extend_from_slice(&(DLL_TABLE - 8).to_le_bytes());
-            code.extend_from_slice(&[0xFF, 0x20]);
-            let address = IMAGE + NATIVE + self.winx.natives * 128;
-            self.winx.natives += 1;
-            self.copy_in(address, &code, false, true)?;
-            self.winx.stubs.insert(String::from(name), address);
-            return Ok(address);
-        }
         if USER_NAMES.contains(&name) {
-            return self.resolve_import("derpbase", name, 0, &mut None).ok_or("derpbase.dll does not load");
+            return self.resolve_import("derpbase", name, None, 0, &mut None).ok_or("derpbase.dll does not load");
         }
-        let address = if NATIVE_NAMES.contains(&name) {
-            let code = native_code(name);
-            let address = IMAGE + NATIVE + self.winx.natives * 128;
-            self.winx.natives += 1;
-            self.copy_in(address, code, false, true)?;
-            address
-        } else {
-            // stubs that run after a function of the program returned: its result is in rax, the call gets it in r10
-            let thread_return = name == "$thread_return" || name == "$chain_next";
-            let named = match name {
-                "$thread_return" => "ExitThread",
-                "$chain_next" => "ChainNext",
-                "$thread_gate" => "ThreadGate",
-                other => other,
-            };
-            let id = match API.iter().position(|k| *k == named && !k.is_empty()) {
-                Some(n) => n as u64,
-                None => {
-                    self.win_names.push(String::from(name));
-                    UNKNOWN + self.win_names.len() as u64 - 1
-                }
-            };
-            if self.winx.slots >= SLOTS {
-                return Err("too many imports");
-            }
-            let address = IMAGE + STUBS + self.winx.slots * 16;
-            self.winx.slots += 1;
-            // mov r10, rcx; mov eax, id; syscall; ret
-            let mut code = [0xCC; 16];
-            // the thread function's result is in rax; ExitThread's argument is in r10
-            code[..3].copy_from_slice(if thread_return { &[0x49, 0x89, 0xC2] } else { &[0x49, 0x89, 0xCA] });
-            code[3] = 0xB8;
-            code[4..8].copy_from_slice(&(id as u32).to_le_bytes());
-            code[8..11].copy_from_slice(&[0x0F, 0x05, 0xC3]);
-            self.copy_in(address, &code, false, true)?;
-            address
+        // stubs that run after a function of the program returned: its result is in rax, the call gets it in r10
+        let thread_return = name == "$thread_return" || name == "$chain_next";
+        let named = match name {
+            "$thread_return" => "ExitThread",
+            "$chain_next" => "ChainNext",
+            "$thread_gate" => "ThreadGate",
+            "$process_gate" => "ProcessGate",
+            "$dll_init" => "DllInit",
+            "$attach_end" => "AttachEnd",
+            "$nothing" => "Nothing",
+            "$thread_attach" => "ThreadAttach",
+            "$thread_finish" => "ThreadFinish",
+            "$process_finish" => "ProcessFinish",
+            other => other,
         };
+        let id = match API.iter().position(|k| *k == named && !k.is_empty()) {
+            Some(n) => n as u64,
+            None => {
+                self.win_names.push(String::from(name));
+                UNKNOWN + self.win_names.len() as u64 - 1
+            }
+        };
+        if self.winx.slots >= SLOTS {
+            return Err("too many imports");
+        }
+        let address = IMAGE + STUBS + self.winx.slots * 16;
+        self.winx.slots += 1;
+        // mov r10, rcx; mov eax, id; syscall; ret
+        let mut code = [0xCC; 16];
+        // the thread function's result is in rax; ExitThread's argument is in r10
+        code[..3].copy_from_slice(if thread_return { &[0x49, 0x89, 0xC2] } else { &[0x49, 0x89, 0xCA] });
+        code[3] = 0xB8;
+        code[4..8].copy_from_slice(&(id as u32).to_le_bytes());
+        code[8..11].copy_from_slice(&[0x0F, 0x05, 0xC3]);
+        self.copy_in(address, &code, false, true)?;
         self.winx.stubs.insert(String::from(name), address);
         Ok(address)
     }

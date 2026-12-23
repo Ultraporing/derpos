@@ -1,13 +1,13 @@
 //! Walking folders (read only) and judging every program with the DLLs beside it.
 
-use super::apinames::SYSTEM_DLLS;
 use super::classify::{Kind, Module, classify, stem};
 use super::image;
+use super::modulenames::SYSTEM_DLLS;
 use super::pecheck::{DLL_ROOM, Header, parse};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Files above this are not read; images are at most 64 MiB, the rest is data appended to them.
+/// Files above this are not read; images are at most 256 MiB, the rest is data appended to them.
 const FILE_LIMIT: u64 = 1 << 29;
 /// Imported and exported names of all DLLs beside one program, so that hostile folders cannot fill the memory.
 const NAMES_LIMIT: usize = 1 << 18;

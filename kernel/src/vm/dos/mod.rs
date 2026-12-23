@@ -5,8 +5,7 @@
 //!
 //! The guest is hostile input. It cannot reach the host's memory; every address it hands to a service is
 //! checked against the guest's own RAM, every count is bounded, and anything the module does not know ends the
-//! guest instead of being guessed. Not there yet: interrupts into the guest (timer, keyboard), mode 13h on the
-//! screen, the mouse, sound, writing to files.
+//! guest instead of being guessed. What is there and what is missing: docs/dos.md.
 
 mod audio;
 mod bios;
@@ -14,6 +13,10 @@ mod disk;
 mod dma;
 mod dpmi;
 mod dpmi31;
+mod dpmi_exc;
+mod dpmi_frames;
+mod dpmi_irq;
+mod dpmi_raw;
 mod dpmi_rm;
 mod ems;
 mod exec;
@@ -26,8 +29,13 @@ mod mouse;
 mod opl;
 mod opl_synth;
 mod sb;
+mod sb_adpcm;
+mod sb_mixer;
+mod sb_record;
 mod textmode;
 mod timer;
+mod vbe;
+mod vbe_display;
 mod vga;
 mod xms;
 
@@ -46,8 +54,13 @@ use xms::Xms;
 
 /// Extended memory above 1 MiB for DOS extenders, in KiB.
 pub const EXTENDED_KB: usize = 32 * 1024;
-/// The guest's RAM: 1 MiB and the extended memory above it.
-pub const RAM: usize = 0x10_0000 + EXTENDED_KB * 1024;
+/// The guest's RAM: 1 MiB, the extended memory above it and what the host adds behind that.
+pub const RAM: usize = VIDEO + VIDEO_BYTES;
+/// Behind the extended memory: the stacks of protected mode handlers the DPMI host calls (64 KiB).
+const HOST_STACKS: usize = 0x10_0000 + EXTENDED_KB * 1024;
+/// Behind them: the video memory of the VESA modes.
+const VIDEO: usize = HOST_STACKS + 0x1_0000;
+const VIDEO_BYTES: usize = 2 << 20;
 /// Segment of the interrupt stubs and the BIOS data the guest may read.
 const BIOS: u16 = 0xF000;
 /// First paragraph the program area starts at, and the end of conventional memory (640 KiB).
@@ -68,6 +81,8 @@ pub trait Host {
     fn poll_mouse(&mut self) -> Option<(i32, i32, u8)> {
         None
     }
+    /// The program uses the mouse driver (called at every use): from now on its pointer reports are wanted.
+    fn use_mouse(&mut self) {}
     /// The whole content of a file, if it can be read.
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>>;
     /// Creates or replaces a file; false if that is not possible (read only volume, no space).
@@ -103,6 +118,13 @@ pub trait Host {
     }
     fn audio_push(&mut self, _frames: &[i16]) {}
     fn audio_stop(&mut self) {}
+    /// The microphone for the card's recording, if the user allowed it: start it, take what arrived (48 kHz, one
+    /// sample per frame), stop it.
+    fn record_start(&mut self) -> bool {
+        false
+    }
+    fn record_take(&mut self, _samples: &mut VecDeque<i16>) {}
+    fn record_stop(&mut self) {}
     /// Offer the DPMI host (INT 2Fh AX=1687h) to protected mode programs.
     fn dpmi(&mut self) -> bool {
         false
@@ -113,9 +135,13 @@ pub trait Host {
     }
     /// Did the user ask to stop the program (Ctrl+C)?
     fn stop(&mut self) -> bool;
-    /// Switches the graphics screen (320x200) on or off; the host decides where it is shown.
+    /// Switches the graphics screen (of this size) on or off; the host decides where it is shown.
     fn graphics(&mut self, _on: bool, _width: usize, _height: usize) -> Result<(), &'static str> {
         Err("this host has no graphics screen")
+    }
+    /// The largest graphics screen (width, height) there is room for.
+    fn graphics_limit(&mut self) -> (usize, usize) {
+        (0, 0)
     }
     /// A finished picture of the size asked for, as 0xRRGGBB.
     fn show(&mut self, _width: usize, _height: usize, _rgb: &[u32]) {}
@@ -227,10 +253,22 @@ impl<H: Host> Dos<H> {
         loop {
             self.update_ticks();
             self.deliver_interrupts();
+            self.window_return();
             match self.machine.run() {
                 Exit::Call { cs: BIOS, ip } if ip < 0x400 && ip % 4 == 0 => self.service((ip / 4) as u8),
                 Exit::Call { cs: BIOS, ip } if ip == xms::ENTRY + 5 => self.xms_call(),
                 Exit::Call { cs: BIOS, ip } if ip == dpmi::SWITCH => self.dpmi_switch(),
+                Exit::Call { cs: BIOS, ip } if self.dpmi.active && ip == dpmi::REAL_RET => self.real_return(),
+                Exit::Call { cs: BIOS, ip }
+                    if self.dpmi.active && (dpmi::CALLBACKS..dpmi::CALLBACKS + 64).contains(&ip) =>
+                {
+                    self.callback_enter((ip - dpmi::CALLBACKS) as usize / 4)
+                }
+                Exit::Call { cs: BIOS, ip }
+                    if self.dpmi.active && ip == dpmi_raw::RAW_REAL && !self.machine.protected() =>
+                {
+                    self.raw_to_protected()
+                }
                 Exit::Call { ip, .. } if self.dpmi.active && self.machine.protected() => self.pm_call(ip),
                 Exit::Call { cs: ems::SEGMENT, ip: 0 } => self.ems_service(),
                 Exit::Interrupted => {
@@ -265,9 +303,10 @@ impl<H: Host> Dos<H> {
                     }
                     self.machine.wake();
                     // the exit leaves the instruction pointer at the HLT: go on behind it once the interrupt came
-                    let (cs, ip) = (self.reg(Reg::Cs), self.reg(Reg::Ip));
-                    if self.guest(cs, ip, 1).is_some_and(|b| b[0] == 0xF4) {
-                        self.put(Reg::Ip, ip.wrapping_add(1));
+                    let eip = self.machine.eip();
+                    let at = (self.machine.descriptor(1).3 as usize).wrapping_add(eip as usize);
+                    if self.linear(at, 1).is_some_and(|b| b[0] == 0xF4) {
+                        self.machine.set_eip(eip.wrapping_add(1));
                     }
                 }
                 Exit::Call { cs, ip } => return Err(alloc::format!("VMMCALL at {cs:04x}:{ip:04x}")),
@@ -308,7 +347,7 @@ impl<H: Host> Dos<H> {
     /// The guest's memory at `segment:offset`, if all `length` bytes are inside its RAM.
     fn guest(&mut self, segment: u16, offset: u16, length: usize) -> Option<&mut [u8]> {
         let start = ((segment as usize) << 4) + offset as usize;
-        self.machine.memory.ram().get_mut(start..start.checked_add(length)?)
+        self.linear(start, length)
     }
 
     /// A flag of the interrupt's caller: the `iret` of the stub restores it from the stack.
@@ -318,10 +357,9 @@ impl<H: Host> Dos<H> {
             return;
         }
         if self.dpmi.active && self.machine.protected() {
-            // protected mode: the stub's gate pushed EIP, CS and EFLAGS as dwords
-            let (ss, esp) = (self.machine.descriptor(2).3 as usize, self.machine.esp() as usize);
-            let at = ss.wrapping_add(esp).wrapping_add(8);
-            if let Some(word) = self.machine.memory.ram().get_mut(at..at.wrapping_add(2)) {
+            // protected mode: the stub's gate pushed EIP, CS and EFLAGS
+            let at = self.pushed_at(2);
+            if let Some(word) = self.linear(at, 2) {
                 let flags = u16::from_le_bytes([word[0], word[1]]);
                 let flags = if on { flags | mask } else { flags & !mask };
                 word.copy_from_slice(&flags.to_le_bytes());

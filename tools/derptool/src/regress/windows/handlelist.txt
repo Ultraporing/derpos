@@ -1,0 +1,10 @@
+size needed: 0 122 true
+list set: 1
+child code: Some(1)
+A got a byte: true
+B got a byte: false
+size needed: 0 122 true
+list set: 1
+start failed: 87
+not inheritable: None
+handlelist: done

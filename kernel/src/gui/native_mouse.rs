@@ -97,6 +97,21 @@ impl Desktop<'_> {
         self.y = self.y.clamp(area.y, area.y + area.h.max(1) - 1);
     }
 
+    /// A DOS program in text mode in the terminal window on top gets the pointer too if it asked for it. Not Linux and
+    /// Windows programs: their records hold places in the terminal, which nobody works out here yet (docs/input.md).
+    pub(super) fn terminal_mouse(&self, moved: (i32, i32), event: &mouse::Event) {
+        if self.start.open || self.notice.is_some() {
+            return;
+        }
+        let Some(App::Terminal(n)) = self.windows.last().map(|w| w.app) else { return };
+        let Some(slot) = self.terms.get(n).and_then(|t| t.slot) else { return };
+        let target = input::Target::console(slot);
+        if input::wants_pointer(target) && !process::has_foreground(target) {
+            let (dx, dy) = moved;
+            input::send_mouse(target, mouse::Event { dx, dy, absolute: None, ..*event });
+        }
+    }
+
     pub(super) fn program_mouse(&mut self, moved: (i32, i32), held: u8, event: &mouse::Event) {
         let Some(id) = self.mouse_window() else { return };
         let changed = held ^ event.buttons;
@@ -124,9 +139,11 @@ impl Desktop<'_> {
                 native::mouse(id, if event.buttons & button != 0 { down } else { up }, keys, x, y);
             }
         }
-        if wheel != 0 {
+        if wheel != 0 && !super::native_children::wheel(id, x, y, event.wheel.saturating_neg()) {
             let turn = u64::from(wheel.clamp(i16::MIN.into(), i16::MAX.into()) as u16);
-            native::mouse(id, WM_MOUSEWHEEL, turn << 16 | keys, x, y);
+            // unlike the other mouse messages, the wheel's gives the place on the screen
+            let (left, top) = super::native_place::origin(id);
+            native::post(id, WM_MOUSEWHEEL, turn << 16 | keys, super::native_place::lparam_pair(left + x, top + y));
         }
     }
 }

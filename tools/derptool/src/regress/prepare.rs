@@ -30,14 +30,14 @@ fn tone_wav() -> Vec<u8> {
 fn build_guests(root: &Path, tmp: &Path, nopie_dir: &Path) {
     let flags = "-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie";
     std::thread::scope(|s| {
-        s.spawn(|| cargo_build(root, tmp, "user-std", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/linux/std", &[]));
         s.spawn(|| {
             let env = [("CARGO_TARGET_DIR", s_(nopie_dir)), ("RUSTFLAGS", flags.to_string())];
-            cargo_build(root, tmp, "user-std", &env)
+            cargo_build(root, tmp, "userland/linux/std", &env)
         });
-        s.spawn(|| cargo_build(root, tmp, "user-win", &[]));
-        s.spawn(|| cargo_build(root, tmp, "user-winstd", &[]));
-        s.spawn(|| cargo_build(root, tmp, "user-windll", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/windows/win", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/windows/winstd", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/windows/windll", &[]));
     });
 }
 
@@ -48,14 +48,50 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let linux = |dir: &Path| dir.join("x86_64-unknown-linux-musl").join("release").join("hello-std");
     let windows =
         |dir: &str, exe: &str| root.join(dir).join("target").join("x86_64-pc-windows-msvc").join("release").join(exe);
-    let demo = root.join("user").join("target").join("x86_64-unknown-none").join("release").join("demo");
-    let musl = linux(&root.join("user-std").join("target"));
+    let demo = root.join("userland/linux/demo/target").join("x86_64-unknown-none").join("release").join("demo");
+    let musl = linux(&root.join("userland/linux/std").join("target"));
     let nopie = linux(&nopie_dir);
-    let winexe = windows("user-win", "hello-win.exe");
-    let winstd = root.join("user-winstd").join("target").join("release").join("hello-winstd.exe");
-    let testdll = windows("user-windll", "testdll.dll");
+    let winexe = windows("userland/windows/win", "hello-win.exe");
+    let winstd = root.join("userland/windows/winstd").join("target").join("release").join("hello-winstd.exe");
+    // the same program with a 96 MiB longer image (#84), and one with an image no program may have
+    let grown = |extra: u32, name: &str| {
+        let file = work.join(name);
+        let data = fs::read(&winstd).ok().and_then(|d| super::bigimage::grow(&d, extra));
+        fs::write(&file, data.unwrap_or_else(|| fatal("cannot make a big image")))
+            .unwrap_or_else(|e| fatal(&format!("{name}: {e}")));
+        file
+    };
+    let (big, bigger) = (grown(96 << 20, "big.exe"), grown(300 << 20, "bigger.exe"));
+    let testdll = windows("userland/windows/windll", "testdll.dll");
+    let (broken, partner) = (work.join("zbroken.dll"), work.join("zbrpeer.dll"));
+    let pair = fs::read(&testdll).ok().and_then(|d| super::brokendll::pair(&d));
+    let pair = pair.unwrap_or_else(|| fatal("cannot make the broken DLLs"));
+    fs::write(&broken, pair.0).unwrap_or_else(|e| fatal(&format!("zbroken.dll: {e}")));
+    fs::write(&partner, pair.1).unwrap_or_else(|e| fatal(&format!("zbrpeer.dll: {e}")));
+    let (dynamic, linker) = crate::elf32::dynamic::images();
+    let (dynamic_file, linker_file) = (work.join("x86dyn.elf"), work.join("x86ld.so"));
+    fs::write(&dynamic_file, dynamic).unwrap_or_else(|e| fatal(&format!("cannot write x86dyn.elf: {e}")));
+    fs::write(&linker_file, linker).unwrap_or_else(|e| fatal(&format!("cannot write x86ld.so: {e}")));
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
+    let ne: Vec<String> = [
+        ("ZNE16.EXE", crate::ne16::program()),
+        ("ZNEGP.EXE", crate::ne16::over_limit()),
+        ("ZNEKS.EXE", crate::ne16::kernel_selector()),
+        ("ZNEINT.EXE", crate::ne16::own_interrupt()),
+        ("ZNEBAD.EXE", crate::ne16::chain_loop()),
+        ("ZNEIMP.EXE", crate::ne16::unknown_import()),
+        ("ZNECRT.EXE", crate::ne16::startup()),
+        ("ZNEUAF.EXE", crate::ne16::use_after_free()),
+        ("ZNEWIN.EXE", crate::ne16::window()),
+    ]
+    .into_iter()
+    .map(|(name, bytes)| {
+        let file = work.join(name);
+        fs::write(&file, bytes).unwrap_or_else(|e| fatal(&format!("{name}: {e}")));
+        format!("{name}={}", file.display())
+    })
+    .collect();
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
     fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));
     fs::write(&bad_interpreter, crate::badelf::interpreter())
@@ -74,23 +110,30 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("MUSL.ELF={}", musl.display()),
             format!("NOPIE.ELF={}", nopie.display()),
             format!("X86.ELF={}", i386.display()),
+            format!("X86DYN.ELF={}", dynamic_file.display()),
+            format!("X86LD.SO={}", linker_file.display()),
             format!("XLIBC.ELF={}", root.join("tools").join("fixtures").join("libc32.elf").display()),
             format!("XBAD.ELF={}", bad.display()),
             format!("XBADLD.SO={}", bad_interpreter.display()),
             format!("TONE.WAV={}", tone.display()),
             format!("WIN.EXE={}", winexe.display()),
             format!("WINSTD.EXE={}", winstd.display()),
+            format!("ZBIG.EXE={}", big.display()),
+            format!("ZBIGGER.EXE={}", bigger.display()),
             format!("TESTDLL.DLL={}", testdll.display()),
             format!("OTHER.DLL={}", testdll.display()),
+            format!("ZBROKEN.DLL={}", broken.display()),
+            format!("ZBRPEER.DLL={}", partner.display()),
             format!("NTUSER.HIV={}", root.join("tools").join("fixtures").join("derptest.hiv").display()),
             format!("S.SH={}", work.join("s.sh").display()),
             format!("R.SH={}", work.join("r.sh").display()),
         ])
+        .args(&ne)
         .output()
         .unwrap_or_else(|e| fatal(&format!("cannot run mkdisk: {e}")));
     if !out.status.success() {
         fatal(&format!("mkdisk failed: {}", String::from_utf8_lossy(&out.stderr)));
     }
-    make_script_disk(root, tmp, work);
+    make_script_disk(root, tmp, work, &musl);
     super::hostile::make_hostile_disk(tmp, work);
 }

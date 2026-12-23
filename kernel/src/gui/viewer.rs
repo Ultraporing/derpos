@@ -92,6 +92,11 @@ impl Viewer {
         self.editable = false;
     }
 
+    /// The file shown, or the folder a new text goes to.
+    pub(super) fn place(&self) -> String {
+        if self.path.is_empty() { self.folder.clone() } else { self.path.clone() }
+    }
+
     pub(super) fn set_writable(&mut self, writable: bool) {
         self.writable = writable;
     }
@@ -227,7 +232,7 @@ impl Viewer {
             return;
         }
         self.armed = false;
-        match remount_writable(files) {
+        match remount_writable(files, &self.place()) {
             Ok(name) => {
                 self.writable = true;
                 self.touched = true;

@@ -54,6 +54,10 @@ pub trait FileSystem: Send {
     fn rename(&mut self, _from: &str, _to: &str) -> Result<bool> {
         Ok(false)
     }
+    /// Can `rename` give a file another name in its folder?
+    fn renames(&self) -> bool {
+        false
+    }
     fn mkdir(&mut self, _path: &str) -> Result<()> {
         Err("read-only filesystem")
     }
@@ -87,6 +91,12 @@ pub trait FileSystem: Send {
     /// touch only the blocks involved.) When false they work on the whole file, which is correct but slow, so
     /// callers do not stream through them.
     fn ranges(&self) -> bool {
+        false
+    }
+
+    /// Does this file system tell names apart that differ only in case (ext4, btrfs, XFS, DerpFS)? Windows volumes
+    /// (FAT, exFAT, NTFS) do not; the Windows layer compares names accordingly.
+    fn case_sensitive(&self) -> bool {
         false
     }
 
@@ -167,4 +177,10 @@ pub fn selftest() -> bool {
         && one.0 == b"abc\0x"
         && one.set_len("/f", 2).is_ok()
         && one.0 == b"ab"
+        // names that differ in case: one place on a volume that folds case, two on one that does not
+        && !one.case_sensitive()
+        && crate::files::route::names_match(false, "/a/B.TXT", "/a/b.txt") == 1
+        && crate::files::route::names_match(true, "/a/B.TXT", "/a/b.txt") == 0
+        && crate::files::route::names_match(true, "/a/b", "/a/b") == 2
+        && crate::files::route::names_match(false, "/a/b", "/a/c") == 0
 }

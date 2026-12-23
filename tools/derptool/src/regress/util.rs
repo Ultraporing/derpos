@@ -75,23 +75,17 @@ pub fn base(p: &Path) -> String {
 
 pub static PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
-/// A free port pair (p, p+1); handed out once per run, so concurrent boots never get the same one.
+/// A free port for a server program that has to open it itself; handed out once per run. (QEMU does not need one: it
+/// connects to a listener that is kept open, `driver::listen`.)
 pub fn free_port() -> u16 {
     let mut used = PORTS.lock().unwrap_or_else(|e| e.into_inner());
     for _ in 0..500 {
-        if let Ok(a) = TcpListener::bind("127.0.0.1:0") {
-            if let Ok(addr) = a.local_addr() {
-                let p = addr.port();
-                if p < 65535
-                    && !used.contains(&p)
-                    && !used.contains(&(p + 1))
-                    && TcpListener::bind(("127.0.0.1", p + 1)).is_ok()
-                {
-                    used.push(p);
-                    used.push(p + 1);
-                    return p;
-                }
-            }
+        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port());
+        if let Ok(port) = port
+            && !used.contains(&port)
+        {
+            used.push(port);
+            return port;
         }
     }
     drop(used);

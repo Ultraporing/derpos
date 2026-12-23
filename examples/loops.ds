@@ -1,0 +1,17 @@
+# loops.ds: for, while, break and continue. Run: ds loops.ds
+@trace off
+for fruit in apple "red pear" plum
+  echo fruit: $fruit
+end
+set N=0
+while test $N -lt 10
+  set N=$(( N + 1 ))
+  if test $N -eq 3
+    continue
+  end
+  if test $N -gt 5
+    break
+  end
+  echo n=$N
+end
+echo stopped at $N

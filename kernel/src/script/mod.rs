@@ -3,15 +3,20 @@
 //! commands, and so has whatever gate is put in front of the dispatcher later.
 
 mod builtins;
+mod condition;
 mod exec;
+mod here;
 mod interrupt;
 mod parse;
+mod pattern;
 
 pub use builtins::run as run_builtin;
 #[allow(unused_imports)] // the public interface of the engine, not all of it has a caller yet
-pub use exec::{Options, run_file, run_text, running, running_on};
+pub use exec::{Options, expand_typed, interruptible, run_file, run_text, running, running_on};
 #[allow(unused_imports)] // called by the input layer for Ctrl+C
 pub use interrupt::{clear as clear_interrupt, interrupted, request_interrupt, request_interrupt_on};
+pub use pattern::selftest as pattern_selftest;
+pub use pattern::{trim_prefix, trim_suffix};
 
 use crate::console::SLOTS;
 use core::sync::atomic::{AtomicI32, Ordering};

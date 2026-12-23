@@ -6,7 +6,9 @@
 //! write-combining.
 
 use crate::efi::MemoryDescriptor;
+use crate::higher;
 use crate::pci;
+use crate::phys;
 use crate::sync::Lock;
 use alloc::alloc::{Layout, alloc_zeroed};
 use core::arch::asm;
@@ -17,7 +19,7 @@ const UNCACHED: u64 = 0x18; // PCD | PWT: PAT entry 3
 const PAT_HUGE: u64 = 1 << 12; // selects PAT entry 4 in a 2 MiB page
 const ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 const LARGE: u64 = 2 << 20;
-const LIMIT: u64 = 1 << 47;
+const LIMIT: u64 = phys::SPAN;
 
 /// A zeroed 4 KiB table that is never freed.
 fn table() -> *mut u64 {
@@ -31,9 +33,17 @@ fn table() -> *mut u64 {
 unsafe fn next(entry: *mut u64) -> *mut u64 {
     unsafe {
         if *entry & 1 == 0 {
-            *entry = table() as u64 | PRESENT_WRITE;
+            *entry = phys::of(table()) | PRESENT_WRITE;
         }
-        (*entry & ADDRESS) as *mut u64
+        phys::ptr(*entry & ADDRESS)
+    }
+}
+
+/// Shows what PML4 slot `slot` of the identity map holds in the physical map too (`phys::BASE`): the same tables,
+/// so caching and unmapped pages are the same; nothing is executed there.
+unsafe fn mirror(root: *mut u64, slot: usize) {
+    if (slot as u64) < phys::SPAN >> 39 {
+        unsafe { *root.add(256 + slot) = *root.add(slot) | NO_EXECUTE }
     }
 }
 
@@ -44,6 +54,7 @@ unsafe fn map(root: *mut u64, start: u64, end: u64, flags: u64) {
         let index = |shift: u32| (at >> shift & 511) as usize;
         unsafe {
             let pdpt = next(root.add(index(39)));
+            mirror(root, index(39));
             let directory = next(pdpt.add(index(30)));
             let entry = directory.add(index(21));
             *entry = at | PRESENT_WRITE | HUGE | flags;
@@ -70,7 +81,7 @@ pub fn unmap_page(address: u64) {
         let root: u64;
         asm!("mov {}, cr3", out(reg) root);
         let index = |shift: u32| (address >> shift & 511) as usize;
-        let pdpt = next(((root & ADDRESS) as *mut u64).add(index(39)));
+        let pdpt = next(phys::ptr::<u64>(root & ADDRESS).add(index(39)));
         let directory = next(pdpt.add(index(30)));
         let entry = directory.add(index(21));
         if *entry & HUGE != 0 {
@@ -81,7 +92,7 @@ pub fn unmap_page(address: u64) {
             for i in 0..512 {
                 *pages.add(i) = (base + i as u64 * 4096) | flags;
             }
-            *entry = pages as u64 | PRESENT_WRITE;
+            *entry = phys::of(pages) | PRESENT_WRITE;
         }
         *next(entry).add(index(12)) = 0;
         asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _); // flush the TLB
@@ -96,31 +107,31 @@ pub fn map_write_combining(start: u64, size: u64) {
     unsafe {
         let root: u64;
         asm!("mov {}, cr3", out(reg) root);
-        map((root & ADDRESS) as *mut u64, start, start.saturating_add(size), PAT_HUGE);
+        map(phys::ptr(root & ADDRESS), start, start.saturating_add(size), PAT_HUGE);
         asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _);
     }
 }
 
 /// Where the pages needed to enter the kernel have a second, supervisor only mapping (the last PML4 slot), which the
-/// page tables of 32 bit programs share: `address` of the identity map is found at `alias(address)`.
+/// page tables of 32 bit programs share: a kernel address is found at `alias(address)`.
 const ALIAS: u64 = 0xFFFF_FF80_0000_0000;
 const NO_EXECUTE: u64 = 1 << 63;
 
 pub fn alias(address: u64) -> u64 {
-    ALIAS | address
+    ALIAS | phys::virt_to_phys(address)
 }
 
 /// Maps the page of `address` (below 512 GiB) at its alias too: code read-only, data without execution.
 pub fn alias_page(address: u64, execute: bool) {
     let _tables = TABLES.lock();
-    let page = address & ADDRESS;
+    let page = phys::virt_to_phys(address) & ADDRESS;
     let at = alias(page);
     // SAFETY: the kernel's tables are active and only changed under TABLES
     unsafe {
         let root: u64;
         asm!("mov {}, cr3", out(reg) root);
         let index = |shift: u32| (at >> shift & 511) as usize;
-        let pdpt = next(((root & ADDRESS) as *mut u64).add(index(39)));
+        let pdpt = next(phys::ptr::<u64>(root & ADDRESS).add(index(39)));
         let directory = next(pdpt.add(index(30)));
         let table = next(directory.add(index(21)));
         *table.add(index(12)) = page | if execute { 1 } else { PRESENT_WRITE | NO_EXECUTE };
@@ -167,7 +178,7 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
                     }
                 }
                 let directory = next(next(root).add((at >> 30) as usize));
-                *directory.add((at >> 21 & 511) as usize) = pages as u64 | PRESENT_WRITE;
+                *directory.add((at >> 21 & 511) as usize) = phys::of(pages) | PRESENT_WRITE;
             }
             at += LARGE;
         }
@@ -192,7 +203,9 @@ pub fn init(map_bytes: &[u8], descriptor_size: usize, framebuffer: u64, framebuf
 
         init_cpu();
         map(root, framebuffer, framebuffer.saturating_add(framebuffer_size), PAT_HUGE);
+        *root.add(higher::SLOT) = higher::entry();
 
         asm!("wbinvd", "mov cr3, {}", in(reg) root as u64);
+        phys::enable();
     }
 }

@@ -10,8 +10,8 @@
 use super::*;
 
 /// Where the import stubs lie, from the program's image base.
-pub(super) const STUBS: u64 = 0x900_0000;
-/// Stubs that are machine code (memcpy, _initterm, ...) lie after the 16 byte system call stubs.
+pub(super) const STUBS: u64 = 0x1500_0000;
+/// Stubs that are machine code (the calls of DllMain) lie after the 16 byte system call stubs.
 const NATIVE: u64 = STUBS + SLOTS * 16;
 /// Different imported functions a program and its DLLs may have; only a bound against hostile files.
 const SLOTS: u64 = 16384;
@@ -30,18 +30,33 @@ pub(super) struct State {
     stubs: alloc::collections::BTreeMap<String, u64>, // by name: thousands of imports must not search a list each
     slots: u64,
     natives: u64,
+    stacks: Vec<core::ops::Range<u64>>, // of the threads the program made; the first one's place is fixed (faults.rs)
+    thread_blocks: Vec<(u64, u64)>,     // environment block and stack start of each, released when it ends
     heap_cur: u64,
     heap_end: u64,
     modules: Vec<String>,
     dlls: Vec<Dll>,
     next_dll: u64,
     classes: Vec<(String, u64, Option<u32>)>, // window classes: lower case name, window procedure, background
-    objects: Vec<(u8, Option<u32>)>,          // GDI brushes (1) and pens (2) with their color; None is the null object
-    quit: AtomicU64,                          // PostQuitMessage: 0 not asked, else the code plus 1
-    hives: Vec<(String, Vec<u8>)>,            // registry hive files read so far
+    bitmaps: Vec<Option<memdc::Bitmap>>,      // GDI bitmaps (memdc.rs)
+    bitmap_pixels: usize,
+    dib_bytes: u64,                  // DIB section memory that is mapped
+    objects: Vec<(u8, Option<u32>)>, // GDI brushes (1) and pens (2) with their color; None is the null object
+    quit: AtomicU64,                 // PostQuitMessage: 0 not asked, else the code plus 1
+    hives: Vec<(String, Vec<u8>)>,   // registry hive files read so far
     hives_missing: Vec<String>,
     keys: Vec<(usize, u32)>,          // open registry keys: hive and key cell
-    init: Vec<(u64, u64)>,            // TLS callbacks and DllMain with their module, to call for the DLLs just loaded
+    init: Vec<dllcalls::Notify>,      // TLS callbacks and DllMain of the modules just loaded, not called yet
+    started: Vec<dllcalls::Notify>,   // those that were attached, in that order (dllcalls.rs)
+    quiet: Vec<u64>,                  // modules that want no thread notifications
+    loading: Vec<u64>,                // the DLLs being mapped: what they import, they need
+    starting: bool,                   // the DLLs that came with the program are being attached
+    late_errors: Vec<(u32, u32)>,     // thread and the last error to set when its attach calls are done
+    ending: Vec<u32>,                 // threads whose thread detach calls run
+    exiting: bool,                    // the process detach calls run
+    program: String,                  // the program's file, as the shell named it
+    write_warned: bool,               // a refused write was reported (writeguard.rs)
+    search: dllsearch::Search,        // where DLLs are looked for (dllsearch.rs)
     folder: String,                   // where the program lies, with its separator ("" for the current folder)
     absent: Vec<String>,              // modules that are not files (system DLLs), so that they are asked for once
     tls_modules: Vec<(Vec<u8>, u64)>, // each module's thread local storage: the data and the whole length (tls.rs)
@@ -51,7 +66,27 @@ pub(super) struct State {
     finds: Vec<Option<find::Find>>,  // open FindFirstFile searches
     waitable: sync::Objects,         // events, semaphores, mutexes, threads
     memory: memapi::Regions,
-    pub(super) inherit: u64, // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
+    mappings: mapping::Mappings,
+    pool: pool::Pool,                   // the thread pool: work, timers, waits and the workers
+    entry: u64,                         // where the first thread of a child started suspended goes on (processes.rs)
+    env: Option<Vec<(String, String)>>, // the environment variables, from the installation until the program changes them
+    env_block: u64,                     // the block GetEnvironmentStrings gave, 0 after the variables changed
+    cwd: Option<String>,                // the current folder as a Windows path, None until one is set (environ.rs)
+    pub(super) inherit: u64,            // the open files a child gets, bit 0 is descriptor 3 (pipes.rs)
+    priority_class: u32,                // SetPriorityClass: 0 is the normal class (sysinfo.rs)
+    sockets: u32,                       // WSAStartup calls not yet matched by WSACleanup (winsock.rs)
+    pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
+    cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
+    monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
+    ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
+    waves: waveout::Waves,              // open sound devices (waveout.rs)
+}
+
+impl State {
+    /// The program ends: its sound devices close.
+    pub(in crate::process) fn end_sound(&mut self) {
+        self.waves = Default::default();
+    }
 }
 
 /// How a DLL's file is fetched while the program is being loaded (the file server is not running then); None: ask for it.
@@ -61,31 +96,66 @@ type Fetch<'a> = Option<&'a mut dyn FnMut(&str) -> Option<Vec<u8>>>;
 pub(super) struct Dll {
     stem: String,
     base: u64,
-    size: u64, // of the image
-    exports: Vec<(String, u64)>,
+    path: String,                     // the file, as the file server knows it
+    size: u64,                        // of the image
+    exports: Vec<(String, u64)>,      // sorted by name
+    names: usize,                     // bytes of their names
+    directory: core::ops::Range<u64>, // the export directory: an export in it is a forwarder
+    look: dllsearch::Look,            // how it was looked for: its forwarders load from the same places
+    refs: u32,                        // LoadLibrary calls not yet matched by FreeLibrary
+    pinned: bool,                     // loaded with the program, or DerpOS's own: it never goes
+    needs: Vec<u64>,                  // the DLLs it imports from
 }
 
+mod apc;
 mod apinames;
 mod blit;
 mod cmdline;
+mod completion;
 mod coninput;
+mod controls;
 mod crtsup;
+mod devices;
+mod dib;
 mod dll;
+mod dllcalls;
+mod dllsearch;
+mod environ;
+mod faults;
 mod fileops;
 mod files;
 mod find;
+mod formatmsg;
 mod gdi;
+mod ioops;
+mod legacypool;
 mod locale;
+mod mapping;
 mod memapi;
-mod native;
+mod memdc;
+mod menus;
+mod modulenames;
+mod msgbox;
+mod multimedia;
+mod namedpipes;
+mod ntpipes;
+mod ordinals;
+mod overlapped;
+mod pathinfo;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
+mod pipecalls;
 mod pipes;
+mod pool;
+mod poolapi;
+mod procattr;
 mod processes;
 mod registry;
 mod runtime;
 mod sync;
+mod sysinfo;
+mod sysmisc;
 mod system;
 mod tables;
 mod threadobj;
@@ -93,12 +163,19 @@ mod threads;
 mod timeapi;
 mod timers;
 mod tls;
+mod user32x;
 mod usermem;
+mod wavefmt;
+mod waveout;
 mod wildcard;
 mod window;
+mod winpos;
+mod winsock;
+mod writeguard;
 
 use apinames::*;
-use native::*;
+use modulenames::*;
+use overlapped::FLAG_OVERLAPPED;
 use pecheck::{IMPORT_DLLS, IMPORT_LIMIT};
 use tables::*;
 
@@ -136,7 +213,10 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
                 own.lock();
             }
             if matches!(done, Done::ThreadExit(_)) {
+                // before the handle is signalled: who waited for the thread finds its windows gone
+                crate::gui::native::close_thread(process.id as u32, crate::task::current_tid());
                 process.thread_ends(code as u32);
+                process.release_thread_memory();
             }
             // all 32 bits: GetExitCodeProcess gives them back
             process.thread_exit(matches!(done, Done::Exit(_)), code);
@@ -152,21 +232,21 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
             frame.rsp = rsp;
             frame.vector = 0x81; // not a plain syscall return: sysret would overwrite rcx
             (frame.saved[12], frame.saved[11], frame.saved[7], frame.saved[6]) = (args[0], args[1], args[2], args[3]);
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
         Done::Unwind(value, rsp) => {
             unlock();
             cpu::cli();
             frame.rsp = rsp;
             frame.saved[14] = value;
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
         Done::Next => unreachable!("`call` answers every function"),
         Done::Return(value) => {
             unlock();
             cpu::cli();
             frame.saved[14] = value;
-            killed_for(Some(process), frame)
+            killed_for(Some(process), frame, Default::default())
         }
     }
 }
@@ -190,7 +270,8 @@ fn own(owner: u32, id: u64) -> Option<u32> {
 }
 
 fn window_of(p: &Process, handle: u64) -> Option<u32> {
-    own(p.id, handle.checked_sub(WND_BASE)?)
+    // a memory device context is no window, even when its id is passed as a window handle
+    own(p.id, handle.checked_sub(WND_BASE)?).filter(|&id| !crate::gui::native::is_hidden(id))
 }
 
 fn context_of(p: &Process, handle: u64) -> Option<u32> {
@@ -228,27 +309,54 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 20] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 47] = [
     runtime::call,
     sync::call,
     timers::call,
     processes::call,
     pipes::call,
+    namedpipes::call,
+    pipecalls::call,
+    overlapped::call,
+    completion::call,
+    apc::call,
+    ntpipes::call,
+    procattr::call,
     threadobj::call,
     memapi::call,
+    mapping::call,
+    poolapi::call,
+    legacypool::call,
+    pathinfo::call,
+    formatmsg::call,
     timeapi::call,
     locale::call,
     files::call,
     fileops::call,
     find::call,
     coninput::call,
+    winpos::call,
+    msgbox::call,
+    menus::call,
+    controls::call,
     window::call,
+    dib::call,
+    memdc::call,
     gdi::call,
     threads::call,
     registry::call,
     dll::call,
+    dllcalls::call,
+    dllsearch::call,
     system::call,
     crtsup::call,
+    sysinfo::call,
+    sysmisc::call,
+    winsock::call,
+    waveout::call,
+    multimedia::call,
+    devices::call,
+    user32x::call,
 ];
 
 fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
@@ -258,6 +366,7 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
         return Done::Exit(127);
     }
     let name = API.get(id as usize).copied().unwrap_or("");
+    p.poll_overlapped(false);
     for group in GROUPS {
         let done = group(p, rsp, name, a);
         if !matches!(done, Done::Next) {
@@ -270,5 +379,13 @@ fn call(p: &mut Process, rsp: u64, id: u64, a: [u64; 4]) -> Done {
 
 /// The parts of the Windows layer that can be checked without a program (`selftest`).
 pub(super) fn selftest() -> bool {
-    paths::selftest() && cmdline::selftest()
+    paths::selftest()
+        && cmdline::selftest()
+        && sysinfo::selftest()
+        && winsock::selftest()
+        && dllsearch::selftest()
+        && faults::selftest()
+        && dllcalls::selftest()
+        && wavefmt::selftest()
+        && msgbox::selftest()
 }

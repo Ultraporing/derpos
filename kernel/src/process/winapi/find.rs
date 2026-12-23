@@ -56,14 +56,14 @@ impl Process {
 
     /// Starts a search for `path` (the last part may have wildcards); returns the handle.
     fn find_first(&mut self, path: &str, data: u64, wide: bool) -> u64 {
-        let path = self.dos_path(path, true);
+        let path = self.user_path(path, true);
         let (folder, pattern) = match path.rsplit_once('/') {
             Some(("", pattern)) => ("/", pattern),
             Some(split) => split,
             None => (".", path.as_str()),
         };
         let Ok(mut entries) = self.list(folder) else {
-            self.win_error = 3;
+            self.set_error(3);
             return INVALID_HANDLE as u64;
         };
         entries.retain(|e| e.0 != "." && e.0 != ".." && wildcard::matches(pattern, &e.0));
@@ -75,16 +75,16 @@ impl Process {
             entries.splice(0..0, dots.map(|d| (String::from(d), b'd', 0)));
         }
         let Some(first) = entries.first() else {
-            self.win_error = 2;
+            self.set_error(2);
             return INVALID_HANDLE as u64;
         };
         let free = self.winx.finds.iter().position(Option::is_none).unwrap_or(self.winx.finds.len());
         if free >= FIND_LIMIT {
-            self.win_error = 8;
+            self.set_error(8);
             return INVALID_HANDLE as u64;
         }
         if !self.find_data(data, first, wide) {
-            self.win_error = 87;
+            self.set_error(87);
             return INVALID_HANDLE as u64;
         }
         let find = Some(Find { entries, at: 1 });
@@ -102,16 +102,16 @@ impl Process {
 
     fn find_next(&mut self, handle: u64, data: u64, wide: bool) -> bool {
         let Some(Some(find)) = self.find_slot(handle) else {
-            self.win_error = 6;
+            self.set_error(6);
             return false;
         };
         let Some(entry) = find.entries.get(find.at).cloned() else {
-            self.win_error = 18;
+            self.set_error(18);
             return false;
         };
         // checked before the entry is used up
         if !self.accessible(data, find_data_length(wide) as u64, true) {
-            self.win_error = 87;
+            self.set_error(87);
             return false;
         }
         if let Some(Some(find)) = self.find_slot(handle) {
@@ -130,7 +130,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
             match p.text_of(a[0], -1, wide) {
                 Some(path) => Done::Return(p.find_first(&path, data, wide)),
                 None => {
-                    p.win_error = 87;
+                    p.set_error(87);
                     Done::Return(INVALID_HANDLE as u64)
                 }
             }
@@ -142,7 +142,7 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
                 Done::Return(1)
             }
             None => {
-                p.win_error = 6;
+                p.set_error(6);
                 Done::Return(0)
             }
         },

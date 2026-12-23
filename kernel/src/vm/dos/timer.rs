@@ -64,20 +64,23 @@ impl Timer {
 }
 
 impl<H: Host> Dos<H> {
-    fn vector(&mut self, vector: usize) -> (u16, u16) {
+    pub(super) fn vector(&mut self, vector: usize) -> (u16, u16) {
         self.guest(0, vector as u16 * 4, 4)
             .map_or((0, 0), |v| (u16::from_le_bytes([v[0], v[1]]), u16::from_le_bytes([v[2], v[3]])))
     }
 
-    /// Did the program take the vector? In protected mode its own interrupt table is in charge: always.
+    /// Did the program take the vector? In protected mode its own interrupt table is in charge: always. A DPMI
+    /// program's protected mode handler gets the hardware interrupts of real mode code too.
     pub(super) fn hooked(&mut self, vector: usize, default: u16) -> bool {
-        self.machine.protected() || self.vector(vector) != (default, BIOS)
+        self.machine.protected()
+            || self.vector(vector) != (default, BIOS)
+            || ((8..16).contains(&vector) && self.pm_irq_handler(vector as u8 - 8).is_some())
     }
 
     /// Puts one pending interrupt into the guest, if it can take one now.
     pub(super) fn deliver_interrupts(&mut self) {
         let timer = self.hooked(8, DEFAULT_8) || self.hooked(0x1C, DEFAULT_IRET);
-        if timer && self.timer.mask & 1 == 0 && self.timer.due() > 0 && self.machine.inject(self.timer.base) {
+        if timer && self.timer.mask & 1 == 0 && self.timer.due() > 0 && self.raise(0) {
             self.timer.delivered += 1;
             self.timer.in_service = true;
             // more ticks are waiting (the host looks only 100 times a second): come back after the handler
@@ -93,7 +96,7 @@ impl<H: Host> Dos<H> {
         let keyboard = self.hooked(9, DEFAULT_IRET);
         if keyboard && self.timer.mask & 2 == 0 && !self.keyboard_busy {
             if let Some(&code) = self.scans.front() {
-                if self.machine.inject(self.timer.base + 1) {
+                if self.raise(1) {
                     self.timer.data = code;
                     self.scans.pop_front();
                     self.keyboard_busy = true;
@@ -110,7 +113,9 @@ impl<H: Host> Dos<H> {
     }
 
     pub(super) fn next_tick(&mut self) {
-        if self.timer.due() > 0 && self.machine.inject_forced(self.timer.base) {
+        // a protected mode handler of real mode code's ticks is not entered here, but as soon as interrupts are on
+        let elsewhere = !self.machine.protected() && self.pm_irq_handler(0).is_some();
+        if !elsewhere && self.timer.due() > 0 && self.machine.inject_forced(self.timer.base) {
             self.timer.delivered += 1;
             self.timer.in_service = true;
         } else {

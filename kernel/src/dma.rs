@@ -1,4 +1,4 @@
-//! Zeroed, page-aligned memory for device DMA (identity mapped).
+//! Zeroed, page-aligned memory for device DMA: the device gets `phys`, the kernel uses `ptr`.
 
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 
@@ -20,8 +20,14 @@ impl Dma {
         (!ptr.is_null()).then_some(Dma { ptr, layout })
     }
 
-    pub fn addr(&self) -> u64 {
-        self.ptr as u64
+    /// The address a device is told.
+    pub fn phys(&self) -> u64 {
+        crate::phys::of(self.ptr)
+    }
+
+    /// Where the kernel reads and writes it.
+    pub fn ptr(&self) -> *mut u8 {
+        self.ptr
     }
 
     pub fn bytes(&mut self) -> &mut [u8] {
