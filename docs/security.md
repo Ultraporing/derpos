@@ -489,7 +489,11 @@ handled ends the guest, as do a triple fault, memory beyond its RAM and string p
 (they can loop inside the processor, CVE-2015-8104 and CVE-2015-5307). Buffers (serial input, output) are bounded, the
 time can be limited with `-t`, Ctrl+] always works, control sequences are removed from the guest's output (which can
 erase only its own text), and DR0-DR3 are swapped around every entry of this and of the DOS guest. The
-kernel file and RAM disk are untrusted: every header field is bounds checked. Not covered: side channels between guest
+kernel file and RAM disk are untrusted: every header field is bounds checked. With `-g` the guest has a frame buffer
+of its own RAM that the host only reads. With `-n` it has a network card whose frames a translator checks: it answers
+ARP and DHCP itself and lets only TCP, UDP and echo out, from the host's address and a port range of its own; only
+answers to those come back, and the host, its link, multicast and broadcast are barred. The local network is reachable
+(that is what `-n` asks for). Not covered: side channels between guest
 and host (no flushing of predictors or caches at exits beyond the processor's own).
 
 ## Sockets of Linux programs

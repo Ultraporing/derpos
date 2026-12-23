@@ -108,6 +108,7 @@ fn installed(r: &mut R) {
 }
 
 pub fn g_guest(r: &mut R) {
+    super::guest_distro::run(r);
     let dir = r.work.join("guest");
     let _ = fs::create_dir_all(&dir);
     let images: [(&str, Vec<u8>); 8] = [
@@ -157,7 +158,9 @@ pub fn g_guest(r: &mut R) {
             "guest -m 64 MISSING.BIN",
             "guest -m lots HELLO.BIN",
             "guest -m 64 XMM.BIN",
-            "guest -m 64 XMM.BIN"
+            "guest -m 64 XMM.BIN",
+            "guest -g -m 64 HELLO.BIN",
+            "guest -G 9x9 HELLO.BIN"
         ],
     );
     r.check(
@@ -186,6 +189,10 @@ pub fn g_guest(r: &mut R) {
     );
 
     r.check("guest: each guest starts with clean vector registers", o[14].contains('Z') && o[15].contains('Z'));
+    r.check(
+        "guest: -g without the desktop and a screen of a wrong size are refused",
+        o[16].contains("-g needs the desktop") && o[17].contains("usage: guest"),
+    );
 
     let names = [
         "guest: Linux boots with its RAM disk and a shell answers over the serial port",

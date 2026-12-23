@@ -13,6 +13,8 @@ const CMDLINE_ROOM: usize = 2048;
 const LOW_END: u64 = 0x9FC00;
 const HIGH: u64 = 0x10_0000;
 
+use super::screen::Screen;
+
 /// How the guest starts.
 #[derive(Debug)]
 pub struct Entry {
@@ -45,7 +47,13 @@ fn put64(ram: &mut [u8], at: usize, value: u64) {
 
 /// Puts kernel, initial RAM disk, command line, boot parameters, GDT and identity page tables into `ram`, which
 /// starts at guest address 0 and is zeroed.
-pub fn load(ram: &mut [u8], kernel: &[u8], initrd: &[u8], cmdline: &str) -> Result<Entry, &'static str> {
+pub fn load(
+    ram: &mut [u8],
+    kernel: &[u8],
+    initrd: &[u8],
+    cmdline: &str,
+    screen: Option<Screen>,
+) -> Result<Entry, &'static str> {
     let size = ram.len() as u64;
     if size < 32 << 20 || size > 3 << 30 {
         return Err("unsupported guest memory size");
@@ -68,8 +76,14 @@ pub fn load(ram: &mut [u8], kernel: &[u8], initrd: &[u8], cmdline: &str) -> Resu
     if cmdline.len() > limit || cmdline.contains('\0') {
         return Err("the kernel command line is too long");
     }
-    // the RAM disk goes to the top of the memory the header allows
-    let top = size.min(u64::from(u32_at(kernel, 0x22C)) + 1);
+    // the frame buffer takes the top of the memory, the RAM disk goes below it as far as the header allows
+    let picture = match screen {
+        Some(s) => {
+            s.base(size as usize).map(|at| at as u64).filter(|&at| at >= end).ok_or("the screen does not fit")?
+        }
+        None => size,
+    };
+    let top = picture.min(u64::from(u32_at(kernel, 0x22C)) + 1);
     let disk = top.checked_sub(initrd.len() as u64).map(|at| at & !0xFFF).filter(|&at| at >= end);
     let disk = match (initrd.is_empty(), disk) {
         (true, _) => 0,
@@ -88,10 +102,14 @@ pub fn load(ram: &mut [u8], kernel: &[u8], initrd: &[u8], cmdline: &str) -> Resu
     put32(ram, ZERO_PAGE + 0x218, disk as u32);
     put32(ram, ZERO_PAGE + 0x21C, initrd.len() as u32);
     put32(ram, ZERO_PAGE + 0x228, CMDLINE as u32);
-    // the memory map: usable below the BIOS area and from 1 MiB
-    let map = [(0, LOW_END, 1u32), (LOW_END, HIGH - LOW_END, 2), (HIGH, size - HIGH, 1)];
-    ram[ZERO_PAGE + 0x1E8] = map.len() as u8;
-    for (i, (start, length, kind)) in map.into_iter().enumerate() {
+    if let Some(s) = screen {
+        s.describe(&mut ram[ZERO_PAGE..ZERO_PAGE + 0x1000], picture as u32);
+    }
+    // the memory map: usable below the BIOS area and from 1 MiB, the frame buffer reserved
+    let low = [(0, LOW_END, 1u32), (LOW_END, HIGH - LOW_END, 2), (HIGH, picture - HIGH, 1)];
+    let map = low.into_iter().chain(screen.map(|_| (picture, size - picture, 2)));
+    ram[ZERO_PAGE + 0x1E8] = 3 + u8::from(screen.is_some());
+    for (i, (start, length, kind)) in map.enumerate() {
         let at = ZERO_PAGE + 0x2D0 + i * 20;
         put64(ram, at, start);
         put64(ram, at + 8, length);

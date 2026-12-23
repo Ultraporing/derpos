@@ -61,6 +61,10 @@ pub const GUEST: Group = Group {
         "guest: the installed Linux is found and booted from its volume, which must not be mounted",
         "guest: Linux reads and writes its virtio disks, the changes stay in memory",
         "guest: an image file is a disk of the guest",
+        "guest: a distribution boots from its root and, with -n, gets an address and reaches the world",
+        "guest: -g shows its screen in a window of the desktop and takes keys and the mouse",
+        "guest: without -n the distribution has no network card",
+        "guest: -g without the desktop and a screen of a wrong size are refused",
     ],
     run: crate::regress::guest::g_guest,
 };

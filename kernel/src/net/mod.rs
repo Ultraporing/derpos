@@ -63,6 +63,8 @@ mod api;
 mod choose;
 mod dhcp;
 mod e1000;
+mod guest;
+pub use guest::GuestLink;
 mod reasm;
 pub(crate) use stack::selftest as tcp_selftest;
 mod rtl8139;

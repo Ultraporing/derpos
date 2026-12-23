@@ -3,9 +3,8 @@
 //! and chain is checked, and the work per call is bounded. Uses nothing of the kernel, so `derptool` tests it.
 
 use super::overlay::{Backing, Overlay, SECTOR};
+use super::queue::{Chain, QUEUE, Rings, Segment, get, put};
 
-/// Entries of the one queue.
-pub const QUEUE: u16 = 128;
 /// Bytes of data one request may move.
 const REQUEST_MAX: usize = 16 << 20;
 /// Bytes moved in one call before the guest gets its turn again.
@@ -13,20 +12,10 @@ const BUDGET: usize = 8 << 20;
 
 const F_SEG_MAX: u32 = 1 << 2;
 const F_FLUSH: u32 = 1 << 9;
-const NEXT: u16 = 1;
-const WRITE: u16 = 2;
-const INDIRECT: u16 = 4;
 const NEEDS_RESET: u8 = 0x40;
 const OK: u8 = 0;
 const IOERR: u8 = 1;
 const UNSUPPORTED: u8 = 2;
-
-#[derive(Clone, Copy, Default)]
-struct Segment {
-    at: usize,
-    length: usize,
-    write: bool,
-}
 
 pub struct Block {
     overlay: Overlay,
@@ -39,27 +28,6 @@ pub struct Block {
     /// The next entry of the available ring to take.
     seen: u16,
     notified: bool,
-}
-
-fn get<const N: usize>(ram: &[u8], at: usize) -> [u8; N] {
-    let mut out = [0; N];
-    if let Some(bytes) = at.checked_add(N).and_then(|end| ram.get(at..end)) {
-        out.copy_from_slice(bytes);
-    }
-    out
-}
-
-fn put(ram: &mut [u8], at: usize, bytes: &[u8]) {
-    if let Some(to) = at.checked_add(bytes.len()).and_then(|end| ram.get_mut(at..end)) {
-        to.copy_from_slice(bytes);
-    }
-}
-
-/// Where the parts of the queue are.
-struct Rings {
-    table: usize,
-    available: usize,
-    used: usize,
 }
 
 impl Block {
@@ -113,27 +81,18 @@ impl Block {
         }
     }
 
-    /// The queue, if the guest has set one up that lies wholly in its memory.
-    fn rings(&self, ram: &[u8]) -> Option<Rings> {
-        let size = usize::from(QUEUE);
-        let table = (u64::from(self.page) << 12).try_into().ok().filter(|&t: &usize| t != 0)?;
-        let available = usize::checked_add(table, size * 16)?;
-        let used = available.checked_add(6 + size * 2)?.checked_next_multiple_of(4096)?;
-        (used.checked_add(6 + size * 8)? <= ram.len()).then_some(Rings { table, available, used })
-    }
-
     /// Serves waiting requests, if the guest has rung the bell.
     pub fn serve(&mut self, ram: &mut [u8], backing: &mut dyn Backing) {
         if !self.notified || self.status & NEEDS_RESET != 0 {
             return;
         }
-        let Some(rings) = self.rings(ram) else {
+        let Some(rings) = Rings::at(ram, self.page) else {
             self.notified = false;
             return;
         };
         let mut moved = 0;
         while moved < BUDGET {
-            let waiting = u16::from_le_bytes(get(ram, rings.available + 2)).wrapping_sub(self.seen);
+            let waiting = rings.waiting(ram, self.seen);
             if waiting == 0 {
                 self.notified = false;
                 return;
@@ -142,50 +101,21 @@ impl Block {
                 self.status |= NEEDS_RESET;
                 return;
             }
-            let entry = rings.available + 4 + usize::from(self.seen % QUEUE) * 2;
-            let head = u16::from_le_bytes(get(ram, entry));
+            let head = rings.head(ram, self.seen);
             self.seen = self.seen.wrapping_add(1);
             let (written, asked) = self.request(ram, backing, &rings, head);
             // what the request asks to move counts, also where nothing goes into guest memory (a write, a failure)
             moved += written.max(asked).max(4096);
-            let index = u16::from_le_bytes(get(ram, rings.used + 2));
-            let at = rings.used + 4 + usize::from(index % QUEUE) * 8;
-            put(ram, at, &u32::from(head).to_le_bytes());
-            put(ram, at + 4, &(written as u32).to_le_bytes());
-            put(ram, rings.used + 2, &index.wrapping_add(1).to_le_bytes());
+            rings.done(ram, head, written);
             self.interrupt |= 1;
         }
-    }
-
-    /// The chain of descriptors from `head`: how many, or `None` for one that leaves the table or guest memory, loops
-    /// or is longer than the queue.
-    fn chain(ram: &[u8], rings: &Rings, head: u16, out: &mut [Segment; QUEUE as usize]) -> Option<usize> {
-        let mut index = head;
-        for (count, segment) in out.iter_mut().enumerate() {
-            if index >= QUEUE {
-                return None;
-            }
-            let at = rings.table + usize::from(index) * 16;
-            let address = usize::try_from(u64::from_le_bytes(get(ram, at))).ok()?;
-            let length = u32::from_le_bytes(get(ram, at + 8)) as usize;
-            let flags = u16::from_le_bytes(get(ram, at + 12));
-            if flags & INDIRECT != 0 || address.checked_add(length)? > ram.len() {
-                return None;
-            }
-            *segment = Segment { at: address, length, write: flags & WRITE != 0 };
-            if flags & NEXT == 0 {
-                return Some(count + 1);
-            }
-            index = u16::from_le_bytes(get(ram, at + 14));
-        }
-        None
     }
 
     /// One request: a header, the data, one status byte. Returns the bytes written into guest memory and the length
     /// of the data it names.
     fn request(&mut self, ram: &mut [u8], backing: &mut dyn Backing, rings: &Rings, head: u16) -> (usize, usize) {
-        let mut chain = [Segment::default(); QUEUE as usize];
-        let Some(count) = Self::chain(ram, rings, head, &mut chain) else { return (0, 0) };
+        let mut chain: Chain = [Segment::default(); QUEUE as usize];
+        let Some(count) = rings.chain(ram, head, &mut chain) else { return (0, 0) };
         let [header, data @ .., status] = &chain[..count] else { return (0, 0) };
         if header.write || header.length < 16 || !status.write || status.length == 0 {
             return (0, 0);
