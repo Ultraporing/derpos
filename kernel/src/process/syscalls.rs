@@ -91,14 +91,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
             _ => EINVAL,
         },
         5 => process.fstat(a, b),
-        // newfstatat on an open descriptor (empty path); other paths are not supported
-        262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => {
-            process.fstat(a, c)
-        }
         // stat, lstat, newfstatat with a path, access
         4 => process.stat_path(a, b, true),
         6 => process.stat_path(a, b, false),
-        262 => process.stat_at(a, b, c, d & 0x100 == 0), // AT_SYMLINK_NOFOLLOW
+        262 => process.stat_at(a, b, c, d),
         21 => match process
             .path(a)
             .map(|p| if evdev::is_device(&p) || devfs::is_device(&p) { Ok((b'f', 0)) } else { process.lookup(&p) })
@@ -289,7 +285,6 @@ pub fn syscall(frame: &mut Frame) -> bool {
     }
     cpu::cli();
     frame.saved[14] = result as u64;
-    if result == ENOSYS {}
     if result == EINTR && restartable(number, d) {
         after.restart = Some(number);
     }

@@ -137,6 +137,26 @@ fn vector_swap(save: u64, load: u64) {
     }
 }
 
+/// Exchanges DR0-DR3 with `other`. Interrupts must be off.
+fn debug_swap(other: &mut [u64; 4]) {
+    macro_rules! swap {
+        ($register:literal, $value:expr) => {
+            // SAFETY: a move to or from a debug address register in ring 0; a breakpoint acts only as DR7 enables it,
+            // and the values are the ones the CPU held before.
+            unsafe {
+                let old: u64;
+                asm!(concat!("mov {}, ", $register), out(reg) old, options(nostack, preserves_flags));
+                asm!(concat!("mov ", $register, ", {}"), in(reg) $value, options(nostack, preserves_flags));
+                $value = old;
+            }
+        };
+    }
+    swap!("dr0", other[0]);
+    swap!("dr1", other[1]);
+    swap!("dr2", other[2]);
+    swap!("dr3", other[3]);
+}
+
 /// Can this CPU run guests the way `Machine` needs?
 pub fn available() -> Result<(), &'static str> {
     let highest = __cpuid(0x8000_0000).eax;
@@ -160,6 +180,8 @@ pub struct Control {
     // runs it. `enter` saves the host's into `host_fpu` and loads the guest's own from `guest_fpu`, and back.
     host_fpu: Block,
     guest_fpu: Block,
+    // DR0-DR3 are not swapped by VMRUN either (DR6 and DR7 are in the VMCB); `run_raw` keeps the guest's here
+    guest_dr: [u64; 4],
     _io_map: Block,
     msr_map: Block,
 }
@@ -209,6 +231,7 @@ impl Control {
             host_extra: Block::new(4096)?,
             host_fpu: Block::new(fpu_bytes)?,
             guest_fpu,
+            guest_dr: [0; 4],
             _io_map: io_map,
             msr_map,
         })
@@ -400,12 +423,14 @@ impl Control {
         // interrupts are off until the guest runs (GIF is clear inside), so no thread switch can see the guest's
         // vector registers or lose the host thread's
         vector_swap(self.host_fpu.virt(), self.guest_fpu.virt());
+        debug_swap(&mut self.guest_dr);
         unsafe {
             asm!("clgi", "sti", options(nostack));
             svm_enter(self.vmcb.phys(), self.host_extra.phys(), registers);
             asm!("cli", "stgi", options(nostack));
         }
         vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
+        debug_swap(&mut self.guest_dr);
         if enabled {
             cpu::sti();
         }

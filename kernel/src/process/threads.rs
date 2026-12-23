@@ -95,6 +95,7 @@ impl Process {
     pub(super) fn thread_exit(&mut self, group: bool, code: i32) {
         let last = self.own.live.fetch_sub(1, Ordering::AcqRel) == 1;
         if last {
+            self.jobs_end(); // "kill on close": the handles close with the program, however it ends
             self.flush_mappings(); // whatever the end of the program was: a return, a fault, a kill
             crate::gui::native::close_all(self.id as u32);
             self.winx.end_sound();

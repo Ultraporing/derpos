@@ -13,6 +13,7 @@
 - The program sees that system as its root: its libraries and configuration are the distribution's. The volumes its
   `/etc/fstab` mounts appear at their places.
 - Volumes are mounted read-only; one that is already mounted `-w` stays writable.
+- Windows and DOS programs (MZ, PE, NE) are not started from here, also not by `execve`: use `run`.
 - `/tmp` and `/var/tmp` are held in memory (32 MiB at most) and are gone when the program ends.
 - `/dev` has `null`, `zero`, `full`, `random`, `urandom`, `stdin`, `stdout`, `stderr` and `input`; `/proc` has `cpuinfo`,
   `meminfo`, `mounts`, `uptime`, `version` and the files of the calling process under `self`.

@@ -1,5 +1,6 @@
 //! What programs of a distribution expect, checked from inside (`linux hello distro`): environment, pseudo devices,
-//! /proc/self, a temporary folder, a socket pair, a deep stack and a child that writes where it is told.
+//! /proc/self, a temporary folder, a socket pair, a deep stack, a child that writes where it is told and a Windows
+//! program that must not start.
 
 use std::io::{Read, Seek, Write};
 use std::os::unix::net::UnixStream;
@@ -26,6 +27,8 @@ pub fn run() {
     check("socketpair", socket_pair());
     check("stack", Ok(deep(600) == 600)); // 2.4 MiB
     check("child", child());
+    // `linux` puts a Windows program at /usr/bin/win: execve refuses it
+    check("windows", Ok(std::process::Command::new("/usr/bin/win").status().is_err()));
 }
 
 fn devices() -> std::io::Result<bool> {

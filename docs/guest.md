@@ -12,7 +12,8 @@ RAM. There is no disk, no network and no device of the host in the guest.
 - The files are only read, from any mounted volume. Command line: `console=ttyS0 reboot=k panic=-1 nolapic noapic
   pci=off tsc=reliable tsc_early_khz=<host rate>`, then the `-c` text.
 - `reboot -f` in the guest ends it (keyboard controller reset); so does a triple fault.
-- Control sequences of the guest are removed from its output.
+- Control sequences of the guest are removed from its output; a backspace erases only what the guest printed on the
+  current line.
 
 ## What the guest sees
 

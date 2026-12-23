@@ -122,6 +122,10 @@ impl Process {
         if flags & AT_EMPTY_PATH == 0 {
             return Err(ENOENT);
         }
+        if dirfd as i32 == AT_FDCWD {
+            let here = if self.cwd.is_empty() { String::from("/") } else { self.cwd.clone() };
+            return self.path_info_of(here, true);
+        }
         self.fd_info(dirfd)
     }
 
@@ -155,8 +159,8 @@ pub(super) fn inode_of(path: &str) -> u64 {
 
 impl Process {
     /// newfstatat: the path relative to a directory descriptor.
-    pub(super) fn stat_at(&mut self, dirfd: u64, path: u64, address: u64, follow: bool) -> i64 {
-        match self.path_at(dirfd, path).and_then(|p| self.path_info_of(p, follow)) {
+    pub(super) fn stat_at(&mut self, dirfd: u64, path: u64, address: u64, flags: u64) -> i64 {
+        match self.info_at(dirfd, path, flags) {
             Ok(info) => self.fill_stat(address, info),
             Err(e) => e,
         }
@@ -207,7 +211,8 @@ impl Process {
         if !file.writing || file.ranged.is_some() || file.path.is_empty() {
             return 0;
         }
-        let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
+        // a copy: if storing fails, the descriptor keeps the data, and `close` does not cut the file short
+        let (path, contents) = (file.path.clone(), file.data.clone());
         let size = contents.len() as u64;
         if let Err(e) = self.ask(Request::Store(path, contents)) {
             return Self::errno(e);

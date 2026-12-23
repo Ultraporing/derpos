@@ -487,7 +487,8 @@ memory; there is no DMA, disk or device behind it. Every port and MSR leaves the
 VMLOAD/VMSAVE swap; CPUID is an allow list, so no state the host does not swap is announced. An exit that is not
 handled ends the guest, as do a triple fault, memory beyond its RAM and string port access. #DB and #AC are intercepted
 (they can loop inside the processor, CVE-2015-8104 and CVE-2015-5307). Buffers (serial input, output) are bounded, the
-time can be limited with `-t`, Ctrl+] always works, and control sequences are removed from the guest's output. The
+time can be limited with `-t`, Ctrl+] always works, control sequences are removed from the guest's output (which can
+erase only its own text), and DR0-DR3 are swapped around every entry of this and of the DOS guest. The
 kernel file and RAM disk are untrusted: every header field is bounds checked. Not covered: side channels between guest
 and host (no flushing of predictors or caches at exits beyond the processor's own).
 

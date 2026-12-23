@@ -63,7 +63,7 @@ impl Process {
             let n = data.len() as u64;
             let done = match &pipe {
                 Some(end) => match end.target().cloned() {
-                    Some(target) => self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire)),
+                    Some(target) => self.put_pipe(&target, data, end.nonblock.load(Ordering::Acquire), true),
                     None => EBADF,
                 },
                 None => self.write_data(out, data, console),

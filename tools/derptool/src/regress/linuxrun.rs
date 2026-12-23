@@ -18,6 +18,7 @@ pub fn linux_programs(r: &mut R) {
             "mount d0p1",
             "mount d1p1 /mnt/x -w",
             "cp musl.elf /mnt/x/usr/bin/hello",
+            "cp WIN.EXE /mnt/x/usr/bin/win",
             "umount /mnt/x",
             "lsos",
             "linux -l hel",
@@ -26,23 +27,25 @@ pub fn linux_programs(r: &mut R) {
             "linux nothing",
             "linux /etc/../../usr/bin/hello size /etc/os-release",
             "mount d1p1",
-            "ls"
+            "ls",
+            "linux win"
         ],
     );
     r.check(
         "linux: the programs of an installed Linux are listed",
-        o[10].contains("Test Linux 2") && o[10].contains("hello"),
+        o[11].contains("Test Linux 2") && o[11].contains("hello"),
     );
     r.check(
         "linux: a program is found by name and sees the system as its root, the current volume stays another",
-        o[11].contains("/etc/os-release is ") && o[14].contains("/etc/os-release is "),
+        o[12].contains("/etc/os-release is ") && o[15].contains("/etc/os-release is "),
     );
     r.check(
         "linux: environment, devices, /proc/self, /tmp, socketpair, deep stack and a redirected child",
-        ["env", "devices", "proc", "tmp", "socketpair", "stack", "child"]
+        ["env", "devices", "proc", "tmp", "socketpair", "stack", "child", "windows"]
             .iter()
-            .all(|name| o[12].contains(&format!("{name} ok"))),
+            .all(|name| o[13].contains(&format!("{name} ok"))),
     );
-    r.check("linux: an unknown program is named as such", o[13].contains("not a program of the installed Linux"));
-    r.check("linux: the temporary folders of a run leave no trace on the volume", !o[16].contains("tmp"));
+    r.check("linux: an unknown program is named as such", o[14].contains("not a program of the installed Linux"));
+    r.check("linux: the temporary folders of a run leave no trace on the volume", !o[17].contains("tmp"));
+    r.check("linux: a Windows program is not started under a Linux root", o[18].contains("not one of this system"));
 }

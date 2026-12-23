@@ -52,6 +52,11 @@ impl Process {
         id as i64
     }
 
+    /// The file `execve` is to run.
+    fn exec_image(&mut self, path: &str) -> Result<Vec<u8>, i64> {
+        self.ask(Request::Exec(path.into())).map_err(|e| if e == NOT_OF_SYSTEM { ENOEXEC } else { ENOENT })
+    }
+
     /// execve: the program is replaced by another one in the same process.
     pub(super) fn exec(&mut self, frame: &mut Frame, path: u64, argv: u64, envp: u64) -> i64 {
         let Some(mut path) = self.path(path) else { return EFAULT };
@@ -63,15 +68,20 @@ impl Process {
             Ok(env) => env,
             Err(e) => return e,
         };
-        let Ok(mut file) = self.ask(Request::Load(path.clone())) else { return ENOENT };
+        let mut file = match self.exec_image(&path) {
+            Ok(file) => file,
+            Err(e) => return e,
+        };
         // a script: the program its `#!` line names runs, with the script as its argument (one level)
         if file.starts_with(b"#!") {
             let Some((program, option)) = super::environ::script_line(&file) else { return ENOEXEC };
             let script = core::mem::replace(&mut path, program);
             let front = [Some(path.clone()), option, Some(script)];
             arguments.splice(..arguments.len().min(1), front.into_iter().flatten());
-            let Ok(interpreter) = self.ask(Request::Load(path.clone())) else { return ENOENT };
-            file = interpreter;
+            file = match self.exec_image(&path) {
+                Ok(interpreter) => interpreter,
+                Err(e) => return e,
+            };
         }
         let Ok(mut new) = Process::new() else { return ENOMEM };
         new.exe = path;

@@ -96,11 +96,16 @@ impl Process {
         if flags & !(MSG_DONTWAIT | MSG_NOSIGNAL) != 0 {
             return -95; // EOPNOTSUPP: peeking and out of band data are not there
         }
-        let nonblock = self.file(descriptor).and_then(|f| f.pipe.as_ref()).map(|e| e.nonblock.clone());
-        let Some(nonblock) = nonblock else { return EBADF };
+        let end = self.file(descriptor).and_then(|f| f.pipe.clone());
+        let Some(end) = end else { return EBADF };
+        let nonblock = &end.nonblock;
         let before = nonblock.load(Ordering::Acquire);
         nonblock.store(before || flags & MSG_DONTWAIT != 0, Ordering::Release);
-        let done = if send { self.write(descriptor, address, length) } else { self.read(descriptor, address, length) };
+        let done = if send {
+            self.write_pipe(&end, address, length, flags & MSG_NOSIGNAL == 0)
+        } else {
+            self.read(descriptor, address, length)
+        };
         nonblock.store(before, Ordering::Release);
         done
     }

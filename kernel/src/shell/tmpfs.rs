@@ -112,7 +112,7 @@ impl Tmp {
     pub(super) fn answer(&mut self, request: Request) -> Response {
         let done = |()| Vec::new();
         match request {
-            Request::Load(p) => self.file(&p).cloned(),
+            Request::Load(p) | Request::Exec(p) => self.file(&p).cloned(),
             Request::Store(p, data) => {
                 let target = self.resize(&p, |_| data.len())?;
                 target.copy_from_slice(&data);

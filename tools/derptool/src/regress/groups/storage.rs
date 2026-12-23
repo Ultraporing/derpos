@@ -56,6 +56,7 @@ pub const OSDETECT: Group = Group {
         "linux: environment, devices, /proc/self, /tmp, socketpair, deep stack and a redirected child",
         "linux: an unknown program is named as such",
         "linux: the temporary folders of a run leave no trace on the volume",
+        "linux: a Windows program is not started under a Linux root",
         "lsos: a disk without a system reports none",
         "lsos: Windows is found by its kernel and SYSTEM hive",
         "lsos: Linux is found and named from os-release",
