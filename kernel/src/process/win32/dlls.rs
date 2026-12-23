@@ -106,7 +106,8 @@ impl<'a> Loader<'a> {
             match found.map(|at| &module.exports[at].target) {
                 Some(Target::Rva(rva)) => return Ok(module.base + rva),
                 Some(Target::Forward(to)) if hop < FORWARDS => match to.rsplit_once('.') {
-                    Some((to_dll, to_name)) => (dll, name) = (String::from(to_dll), String::from(to_name)),
+                    // a forwarder names its module without the extension, which may hold dots itself
+                    Some((to_dll, to_name)) => (dll, name) = (format!("{to_dll}.dll"), String::from(to_name)),
                     None => return self.stubs.missing(&stem, &name),
                 },
                 _ => return self.stubs.missing(&stem, &name),
