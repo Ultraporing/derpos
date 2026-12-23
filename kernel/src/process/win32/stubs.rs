@@ -10,6 +10,8 @@ pub(super) const RETURN: u32 = u32::MAX;
 pub(super) const MISSING: u32 = 0x1_0000;
 /// Different functions that are not there, over the program and all its DLLs.
 const MISSING_LIMIT: usize = 8192;
+/// The bytes of their names, all together.
+const MISSING_BYTES: usize = 1 << 20;
 
 /// `mov eax, number; int 0x80; ret n`: the callee removes the arguments (stdcall).
 fn code(number: u32, arguments: u8) -> [u8; STUB] {
@@ -28,6 +30,7 @@ pub(super) struct Stubs {
     /// The names of the missing ones by their number.
     pub names: Vec<String>,
     by_name: BTreeMap<String, u32>,
+    bytes: usize,
 }
 
 impl Stubs {
@@ -38,7 +41,7 @@ impl Stubs {
         for (number, function) in FUNCTIONS.iter().enumerate() {
             bytes.extend_from_slice(&code(number as u32, function.arguments));
         }
-        Stubs { code: bytes, names: Vec::new(), by_name: BTreeMap::new() }
+        Stubs { code: bytes, names: Vec::new(), by_name: BTreeMap::new(), bytes: 0 }
     }
 
     /// The stub of a function of KERNEL32, if it is provided.
@@ -60,11 +63,12 @@ impl Stubs {
         if let Some(&address) = self.by_name.get(&full) {
             return Ok(address);
         }
-        if self.names.len() >= MISSING_LIMIT {
+        if self.names.len() >= MISSING_LIMIT || self.bytes + full.len() > MISSING_BYTES {
             return Err("too many functions that are not implemented");
         }
         let address = STUBS as u32 + self.code.len() as u32;
         self.code.extend_from_slice(&code(MISSING + self.names.len() as u32, 0));
+        self.bytes += full.len();
         self.names.push(full.clone());
         self.by_name.insert(full, address);
         Ok(address)
