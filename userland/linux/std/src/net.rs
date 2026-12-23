@@ -3,7 +3,8 @@
 
 use std::ffi::{c_char, c_void};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
 
@@ -19,6 +20,10 @@ unsafe extern "C" {
     fn pause() -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
     fn _exit(code: i32) -> !;
+    fn epoll_create1(flags: i32) -> i32;
+    fn epoll_ctl(epoll: i32, op: i32, fd: i32, event: *mut u32) -> i32;
+    fn epoll_wait(epoll: i32, events: *mut u32, max: i32, timeout: i32) -> i32;
+    fn close(fd: i32) -> i32;
 }
 
 fn check(name: &str, ok: std::io::Result<bool>) {
@@ -60,7 +65,28 @@ fn udp(port: u16) -> std::io::Result<bool> {
     let (n, from) = socket.recv_from(&mut buffer)?;
     socket.set_nonblocking(true)?;
     let empty = socket.recv(&mut buffer).is_err_and(|e| e.kind() == ErrorKind::WouldBlock);
-    Ok(too_long && &buffer[..n] == b"datagram" && from.port() == port && empty)
+    // the port is this socket's alone until it is closed
+    let taken = socket.local_addr()?.port();
+    let second = UdpSocket::bind(("0.0.0.0", taken)).is_err_and(|e| e.kind() == ErrorKind::AddrInUse);
+    let edge = edge(&socket, port)?;
+    drop(socket);
+    let again = UdpSocket::bind(("0.0.0.0", taken)).is_ok();
+    Ok(too_long && &buffer[..n] == b"datagram" && from.port() == port && empty && second && edge && again)
+}
+
+/// An edge triggered epoll reports every datagram that arrives, also while earlier ones are not read.
+fn edge(socket: &UdpSocket, port: u16) -> std::io::Result<bool> {
+    const IN_EDGE: u32 = 1 | 1 << 31;
+    let epoll = unsafe { epoll_create1(0) };
+    let mut event = [IN_EDGE, 0, 0];
+    let added = unsafe { epoll_ctl(epoll, 1, socket.as_raw_fd(), event.as_mut_ptr()) } == 0;
+    let mut wait = |ms: i32| unsafe { epoll_wait(epoll, event.as_mut_ptr(), 1, ms) };
+    socket.send_to(b"one", (HOST, port))?;
+    let first = wait(5000) == 1 && wait(0) == 0;
+    socket.send_to(b"two", (HOST, port))?;
+    let second = wait(5000) == 1;
+    unsafe { close(epoll) };
+    Ok(added && first && second)
 }
 
 /// Pointers and lengths that are wrong are refused.
@@ -87,6 +113,9 @@ fn named() -> std::io::Result<bool> {
     let (mut server, _) = listener.accept()?;
     let mut got = [0u8; 5];
     server.read_exact(&mut got)?;
+    // a socket stays one with its writing side shut: the other side sees the end, and it still receives
+    client.shutdown(Shutdown::Write)?;
+    let shut = server.read(&mut got.clone())? == 0 && client.write(b"x").is_err();
     server.write_all(b"world")?;
     drop(server);
     let mut answer = String::new();
@@ -95,7 +124,7 @@ fn named() -> std::io::Result<bool> {
     let refused = UnixStream::connect("/tmp/s").is_err();
     std::fs::remove_file("/tmp/s")?;
     let gone = UnixStream::connect("/tmp/s").is_err();
-    Ok(again && refused && gone && &got == b"hello" && answer == "world")
+    Ok(again && shut && refused && gone && &got == b"hello" && answer == "world")
 }
 
 fn across_fork() -> std::io::Result<bool> {

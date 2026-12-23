@@ -37,6 +37,8 @@ let onto the Windows volume is kept there instead, and the Windows volume is not
   the overlay, and every program of that installation sees them.
 - Writes anywhere else are seen only by the program that made them (told apart by where its file lies, so a child
   process of another program file does not see them), so that no program can plant a file where another one reads it.
+  A program file that itself lies only in the overlay is the exception: it runs with the rights and the layer of the
+  program that starts it.
 - Creating, changing, deleting and renaming files and creating and removing folders work; renaming a folder that is on
   the volume fails like a move between volumes. The system DLLs of `System32` and WinSxS are always read from the
   volume.

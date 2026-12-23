@@ -45,6 +45,10 @@ impl Drop for Inet {
             net::tcp_abandon(tcp);
             self.count.connections.fetch_sub(1, Ordering::AcqRel);
         }
+        let port = self.state.lock().port;
+        if port != 0 {
+            net::udp_release(port);
+        }
     }
 }
 
@@ -112,7 +116,7 @@ impl Inet {
     fn local_port(&self) -> u16 {
         let mut state = self.state.lock();
         if state.port == 0 {
-            state.port = net::udp_port();
+            state.port = net::udp_claim_any();
         }
         state.port
     }
@@ -131,7 +135,13 @@ impl Inet {
             return EINVAL;
         }
         if self.udp {
-            state.port = if port == 0 { net::udp_port() } else { port };
+            if port == 0 {
+                state.port = net::udp_claim_any();
+            } else if net::udp_claim(port) {
+                state.port = port;
+            } else {
+                return EADDRINUSE; // another socket's datagrams are not to be taken
+            }
         }
         0
     }
@@ -181,12 +191,23 @@ impl Inet {
         let state = *self.state.lock();
         match state.tcp {
             Some(tcp) => net::tcp_status(tcp).2 as u64,
-            None => self.waiting() as u64,
+            None => {
+                self.waiting(); // takes in what the card has
+                net::udp_arrivals(state.port)
+            }
         }
     }
 }
 
 impl Process {
+    /// Sends the FIN of sockets that were just closed. A socket may be dropped where the network must not be used
+    /// (interrupts off), so this is called where it may.
+    pub(in super::super) fn reap_sockets(&mut self) {
+        if net::reap_pending() {
+            self.unlocked(net::reap);
+        }
+    }
+
     /// Runs `call`, which may wait for the network, without the process lock.
     fn unlocked<T>(&mut self, call: impl FnOnce() -> T) -> T {
         self.own.unlock();

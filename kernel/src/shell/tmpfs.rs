@@ -183,6 +183,7 @@ impl Tmp {
                 Ok(Vec::new())
             }
             Request::MayWrite(_) => Ok(Vec::new()),
+            Request::InOverlay(_) => Ok(alloc::vec![0]),
             Request::Link(_) | Request::Installation | Request::Mounts(_) | Request::Guarded(..) => Err(MISSING),
         }
     }

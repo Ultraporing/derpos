@@ -64,13 +64,22 @@ pub fn syscall(frame: &mut Frame) -> bool {
         80 => process.chdir(a),
         81 => process.fchdir(a),
         332 => process.statx(a, b, c, e),
-        3 => process.close(a),
+        3 => {
+            let closed = process.close(a);
+            process.reap_sockets();
+            closed
+        }
         22 => process.pipe(a, 0),
         293 => process.pipe(a, b),
         32 => process.duplicate(a, None),
-        33 => process.duplicate(a, Some(b)),
+        33 => {
+            let new = process.duplicate(a, Some(b));
+            process.reap_sockets();
+            new
+        }
         292 if a != b => {
             let new = process.duplicate(a, Some(b));
+            process.reap_sockets();
             process.close_on_exec(new, c & O_CLOEXEC != 0)
         }
         292 => EINVAL, // dup3 with the same descriptor twice

@@ -30,6 +30,7 @@ fn look(who: &str) {
     println!("{who} shared: {} {}", read("C:\\APP\\moved.txt"), read("C:\\APP\\orig.txt"));
     println!("{who} own: {} {}", read("C:\\NEW.TXT"), read("C:\\KEEP.TXT"));
     println!("{who} list: {} / {}", names("C:\\"), names("C:\\APP"));
+    println!("{who} evil: {}", read("C:\\APP2\\EVIL.DLL"));
 }
 
 fn first() {
@@ -49,9 +50,20 @@ fn first() {
     println!("list: {} / {}", names("C:\\"), names("C:\\APP"));
 }
 
+/// A program put into another program's folder lands in this program's own layer. Run from there it has this
+/// program's rights only, so what it writes stays out of the other one's sight.
+fn plant() {
+    let copied = std::env::current_exe().and_then(fs::read).and_then(|exe| fs::write("C:\\APP2\\planted.exe", exe));
+    println!("plant: {}", said(copied));
+    let run = std::process::Command::new("C:\\APP2\\planted.exe").args(["overlay", "planted"]).status();
+    println!("planted ran: {}", run.is_ok_and(|s| s.success()));
+}
+
 pub fn run(which: &str) {
     match which {
         "first" => first(),
+        "plant" => plant(),
+        "planted" => println!("planted writes: {}", said(fs::write("C:\\APP2\\EVIL.DLL", "evil"))),
         "none" => println!("none: {}", said(fs::write("C:\\APP\\NONE.TXT", "x"))),
         who => look(who),
     }

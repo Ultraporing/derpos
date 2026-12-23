@@ -199,6 +199,7 @@ pub const STICK: Group = Group {
         "named Unix sockets: bind, listen, connect, accept, across fork",
         "Windows program: the write overlay takes what may not be written to an installed Windows",
         "Windows program: the write overlay persists and keeps a program's own places to itself",
+        "Windows program: a program run from the write overlay gets no rights of another one",
         "Windows program: the Windows volume stays as it was, the overlay store is closed to programs",
         "lsblk names BitLocker and APFS",
         "mount explains an unsupported volume",

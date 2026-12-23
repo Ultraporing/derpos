@@ -218,7 +218,9 @@ impl Process {
             && let Some(file) = self.file(descriptor)
             && let Some(end) = file.pipe.as_ref()
         {
-            let read = PipeEnd::new(&end.pipe, false);
+            let mut read = PipeEnd::new(&end.pipe, false);
+            read.shut = true;
+            read.message_read = end.message_read.clone();
             read.nonblock.store(end.nonblock.load(Ordering::Acquire), Ordering::Release);
             file.pipe = Some(read);
         }

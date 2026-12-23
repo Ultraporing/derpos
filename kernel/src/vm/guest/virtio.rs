@@ -145,8 +145,9 @@ impl Block {
             let entry = rings.available + 4 + usize::from(self.seen % QUEUE) * 2;
             let head = u16::from_le_bytes(get(ram, entry));
             self.seen = self.seen.wrapping_add(1);
-            let written = self.request(ram, backing, &rings, head);
-            moved += written.max(4096);
+            let (written, asked) = self.request(ram, backing, &rings, head);
+            // what the request asks to move counts, also where nothing goes into guest memory (a write, a failure)
+            moved += written.max(asked).max(4096);
             let index = u16::from_le_bytes(get(ram, rings.used + 2));
             let at = rings.used + 4 + usize::from(index % QUEUE) * 8;
             put(ram, at, &u32::from(head).to_le_bytes());
@@ -180,19 +181,21 @@ impl Block {
         None
     }
 
-    /// One request: a header, the data, one status byte. Returns the bytes written into guest memory.
-    fn request(&mut self, ram: &mut [u8], backing: &mut dyn Backing, rings: &Rings, head: u16) -> usize {
+    /// One request: a header, the data, one status byte. Returns the bytes written into guest memory and the length
+    /// of the data it names.
+    fn request(&mut self, ram: &mut [u8], backing: &mut dyn Backing, rings: &Rings, head: u16) -> (usize, usize) {
         let mut chain = [Segment::default(); QUEUE as usize];
-        let Some(count) = Self::chain(ram, rings, head, &mut chain) else { return 0 };
-        let [header, data @ .., status] = &chain[..count] else { return 0 };
+        let Some(count) = Self::chain(ram, rings, head, &mut chain) else { return (0, 0) };
+        let [header, data @ .., status] = &chain[..count] else { return (0, 0) };
         if header.write || header.length < 16 || !status.write || status.length == 0 {
-            return 0;
+            return (0, 0);
         }
+        let asked = data.iter().fold(0usize, |sum, s| sum.saturating_add(s.length));
         let kind = u32::from_le_bytes(get(ram, header.at));
         let sector = u64::from_le_bytes(get(ram, header.at + 8));
         let (result, written) = self.transfer(ram, backing, kind, sector, data);
         ram[status.at] = result;
-        written + 1
+        (written + 1, asked)
     }
 
     fn transfer(

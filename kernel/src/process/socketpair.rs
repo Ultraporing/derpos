@@ -97,7 +97,8 @@ impl Process {
     /// Is the descriptor a socket?
     pub(super) fn is_socket(&mut self, descriptor: u64) -> bool {
         self.file(descriptor).is_some_and(|f| {
-            f.pipe.as_ref().is_some_and(|e| e.out.is_some()) || matches!(f.special, Some(fds::Special::Socket(_)))
+            f.pipe.as_ref().is_some_and(|e| e.out.is_some() || e.shut)
+                || matches!(f.special, Some(fds::Special::Socket(_)))
         })
     }
 }
