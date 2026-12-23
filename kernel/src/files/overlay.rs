@@ -22,7 +22,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const STORE: &str = "winoverlay";
+pub(super) const STORE: &str = "winoverlay";
 /// The name that marks a deleted path; no Windows name can be it.
 const GONE: &str = "*";
 
@@ -204,6 +204,9 @@ impl Files {
         for (i, part) in all.iter().enumerate() {
             let found = self.entry_in(&at, part);
             at = at.child(found.as_ref().map_or(part, |e| &e.name));
+            if found.is_none() {
+                self.overlay_charge(&at.id, 0, 1)?;
+            }
             if found.is_none() && i + 1 < all.len() {
                 self.fs_on(&at)?.mkdir(&at.path)?;
             }
@@ -258,4 +261,7 @@ pub fn selftest() -> bool {
         && in_store_path("/WinOverlay./x")
         && in_store_path("//winoverlay")
         && !in_store_path("/a/winoverlay")
+        && super::overlaylimit::parse_limit(b" 3\n") == Some(3 << 20)
+        && super::overlaylimit::parse_limit(b"-1").is_none()
+        && super::overlaylimit::parse_limit(b"99999999999999999").is_none()
 }

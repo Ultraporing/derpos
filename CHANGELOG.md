@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New (#235): first 32-bit Windows programs: simple PE32 console programs that import from `kernel32.dll` run in compatibility mode (docs/windows-programs.md).
+- New (#238): the store of the write overlay has a size limit (half its volume, at most 1 GiB, or the MiB in `winoverlay/limit`; 16384 files and folders), so a program cannot fill the volume.
 - New (#26): `guest` without a kernel boots an installed Linux from its volume (kernel, initrd and the volumes of its `fstab` are found by themselves). The guest's disks are virtio disks over volumes or image files; what it writes stays in memory, nothing is written to a disk (docs/guest.md). The x87 instruction and data addresses no longer carry over between host and guest on AMD processors.
 - Linux programs have sockets: TCP and UDP clients over the kernel's network (a program asks `/etc/resolv.conf` and
   gets the name server in use), named Unix sockets within one run, `ps` (`/proc` of the run's processes), `df`

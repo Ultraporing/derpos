@@ -39,6 +39,13 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run zneint.exe",
         "run x86dyn.elf",
         "run xlibc.elf events",
+        "mount d0p1 -w",
+        "run z32.exe alpha beta",
+        "run z32unk.exe",
+        "run z32flt.exe",
+        "run z32bad.exe",
+        "run z32.exe",
+        "mount d0p1",
     ]
 }
 
@@ -150,4 +157,23 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check("32 bit program with an interpreter: auxv, mmap2 of a file", dynamic.iter().all(|w| o[32].contains(w)));
     let events = ["libc: epoll eventfd ok", "libc: signalfd ok", "libc: timerfd ok", "exit code 7"];
     r.check("32 bit program: epoll, eventfd, signalfd and timerfd", events.iter().all(|w| o[33].contains(w)));
+    let pe32 = [
+        "hello from 32 bit Windows",
+        "environment block ok",
+        "file ok",
+        "bad pointer refused",
+        "z32.exe alpha beta",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program: imports, relocations, files, command line, exit",
+        pe32.iter().all(|w| o[35].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program: a missing function, a fault and a broken file end it, the system goes on",
+        o[36].contains("MessageBoxA is not implemented")
+            && o[37].contains("CPU exception 14")
+            && o[38].contains("damaged PE file")
+            && o[39].contains("file ok"),
+    );
 }

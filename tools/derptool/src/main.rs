@@ -28,6 +28,7 @@ mod mapgen;
 mod mbrwrap;
 mod ne16;
 mod ntpd;
+mod pe32;
 mod pescan;
 mod regress;
 mod serve;

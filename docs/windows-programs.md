@@ -1,6 +1,6 @@
 # Windows programs
 
-DerpOS runs 64-bit Windows programs (PE `.exe`) from a mounted volume. This is its own Win32 layer, written for DerpOS:
+DerpOS runs 64-bit Windows programs (PE `.exe`) and simple 32-bit console programs from a mounted volume. This is its own Win32 layer, written for DerpOS:
 no Windows runs underneath, and no Microsoft file ships with DerpOS. It is far from complete.
 
 ## Starting a program
@@ -44,8 +44,10 @@ let onto the Windows volume is kept there instead, and the Windows volume is not
   volume.
 - The overlay stays from one start to the next, per installation and volume (by their GUIDs or serial numbers). Without
   the store mounted, writes are refused as above and programs see the volume as it is. Deleting a folder below
-  `winoverlay` with the shell forgets those changes. Programs cannot open the store. There is no size limit of its own:
-  it can fill its volume.
+  `winoverlay` with the shell forgets those changes. Programs cannot open the store.
+- The store holds at most half of its volume and at most 1 GiB, or the number of MiB written in the file
+  `winoverlay/limit`, and 16384 files and folders. File sizes count as the program sees them (sparse parts too). What
+  would go past that fails for the program (the store is full); the volume itself keeps its free space.
 
 ## Where DLLs come from
 
@@ -204,7 +206,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 ## What does not work yet
 
-- 32-bit and 16-bit programs
+- 32-bit programs beyond simple console programs (see below), most 16-bit ones
 - Many programs with windows of their own (common controls, fonts), and 3D games
 - Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
@@ -273,6 +275,22 @@ beside the program or in the installation, that one is used. `memcpy`, `strlen`,
 
 Not yet: the history table of `RtlLookupFunctionEntry`, dynamic exception specifications (`throw(type)`, removed in
 C++17), an exception in a `__finally` block that leaves a running unwind (a collided unwind), and faults of 32 bit programs.
+
+## 32-bit programs (PE32)
+
+`run` starts a 32-bit console program in compatibility mode, on the page tables of a 32-bit program
+(`kernel/src/process/win32`). The file is checked as hostile input (image up to 64 MiB, 96 sections, 64 DLLs, 1024
+imports); an image whose own address is not free is relocated. Every import goes to a stub that turns the 32-bit
+arguments into a call of the 64-bit layer, so the same rules about writes and the overlay apply.
+
+- Only these functions of `kernel32.dll`: `ExitProcess`, `GetStdHandle`, `ReadFile`, `WriteFile`, `WriteConsoleA/W`,
+  `CreateFileA/W`, `CloseHandle`, `GetFileSize`, `SetFilePointer`, `DeleteFileA/W`, `CreateDirectoryA`,
+  `GetCommandLineA/W`, `GetLastError`, `SetLastError`, `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `GetTickCount`,
+  `QueryPerformanceCounter/Frequency`, `GetSystemTimeAsFileTime`, `GetCurrentProcessId/ThreadId`, `Sleep`,
+  `GetModuleHandleA` (of the program itself). A call of anything else ends the program and names it.
+- Not yet: DLL files, the C runtimes (so no program built with them), thread local storage, threads, exception
+  handlers, child processes, overlapped I/O, windows. FS points to a thread environment block with the usual first
+  fields. Only the test programs of this repository have been run.
 
 ## File mappings
 

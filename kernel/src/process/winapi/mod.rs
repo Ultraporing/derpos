@@ -414,3 +414,19 @@ pub(super) fn selftest() -> bool {
         && regoverlay::selftest()
         && tokens::selftest()
 }
+
+/// A function of this layer for a 32 bit program (`win32`), its pointers already those of the kernel and its fifth
+/// and later arguments below `rsp`. Ok is the result, Err the exit code of a program that ends. Only functions that
+/// return at once are offered to such programs.
+pub(super) fn call32(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Result<u64, i32> {
+    for group in GROUPS {
+        match group(p, rsp, name, a) {
+            Done::Next => {}
+            Done::Return(value) => return Ok(value),
+            Done::Exit(code) | Done::ThreadExit(code) => return Err(code),
+            Done::Enter(..) | Done::Unwind(..) => break,
+        }
+    }
+    console::print_for(p.output_terminal, &alloc::format!("\nthe Windows function {name} has no 32-bit code\n"));
+    Err(127)
+}

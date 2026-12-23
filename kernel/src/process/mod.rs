@@ -53,6 +53,7 @@ mod threads;
 mod tty;
 mod wait;
 mod win16;
+mod win32;
 mod winapi;
 
 /// The self test of the Windows layer's paths and environment (`selftest`).
@@ -167,6 +168,7 @@ pub struct Process {
     low: bool,                   // the first GiB of its page tables is private (see mem::LOW_START)
     compat_root: u64,            // a 32 or 16 bit program: its own view of its memory (elf32.rs), else 0
     win16: Option<win16::Win16>, // a 16 bit Windows program: its segments
+    win32: Option<win32::Win32>, // a 32 bit Windows program: its imports
     pages: BTreeSet<u64>,        // everything allocated for it
     space: space::Space,
     next_mapping: u64,
@@ -297,6 +299,7 @@ impl Process {
             low: false,
             compat_root: 0,
             win16: None,
+            win32: None,
             pages: BTreeSet::new(),
             space: space::Space::default(),
             next_mapping: MAPPINGS,
@@ -376,8 +379,14 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
         p.own.lock();
         // a page fault below the stack of a Linux program is the stack growing
         let grown = !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
-        let delivered =
-            grown || if p.windows { p.deliver_fault(frame, address) } else { p.fault_signal(frame, address) };
+        let delivered = grown
+            || if p.win32.is_some() {
+                false // no exception handlers in 32 bit programs yet
+            } else if p.windows {
+                p.deliver_fault(frame, address)
+            } else {
+                p.fault_signal(frame, address)
+            };
         p.own.unlock();
         cpu::cli();
         if grown {

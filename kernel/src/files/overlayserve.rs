@@ -147,14 +147,17 @@ impl Files {
                     return Err("this is a folder");
                 }
                 let at = self.overlay_target(o, change.layer, &o.parts)?;
+                self.charge_growth(&at, data.len() as u64)?;
                 self.fs_on(&at)?.write_file(&at.path, data)
             }
             Request::WriteAt(_, offset, data) => {
                 let at = self.copy_up(o, change.layer)?;
+                self.charge_growth(&at, offset.saturating_add(data.len() as u64))?;
                 self.fs_on(&at)?.write_at(&at.path, *offset, data)
             }
             Request::SetLen(_, length) => {
                 let at = self.copy_up(o, change.layer)?;
+                self.charge_growth(&at, *length)?;
                 self.fs_on(&at)?.set_len(&at.path, *length)
             }
             Request::Mkdir(_) => {
@@ -167,6 +170,12 @@ impl Files {
             Request::Remove(_) => self.overlay_remove(o, change.layer, &o.parts),
             _ => Err("read-only filesystem"),
         }
+    }
+
+    /// Counts what the file at `at` of the store grows by when it gets `length` bytes.
+    fn charge_growth(&mut self, at: &Spot, length: u64) -> Result<()> {
+        let size = self.fs_on(at).ok().and_then(|mut fs| fs.stat(&at.path).ok()).map_or(0, |e| e.size);
+        self.overlay_charge(&at.id, length.saturating_sub(size), 0)
     }
 
     /// The file in `layer`, filled with what the program sees there now.
@@ -189,6 +198,8 @@ impl Files {
             let resolved = self.resolve(from)?;
             self.keep_private(&resolved)?;
         }
+        let size = self.fs_on(from)?.stat(&from.path)?.size;
+        self.overlay_charge(&to.id, size, 0)?;
         let before = core::mem::replace(&mut self.program, false);
         let done = self.copy_file(from, to);
         self.program = before;

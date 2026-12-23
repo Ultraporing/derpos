@@ -15,6 +15,7 @@ pub mod mounttab;
 pub mod names;
 mod osdetect;
 mod overlay;
+mod overlaylimit;
 mod overlayserve;
 mod places;
 pub use guestboot::GuestVolume;
