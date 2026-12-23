@@ -82,8 +82,8 @@ read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks w
 | --- | --- |
 | Memory | one zeroed block, mapped with 2 MiB nested pages at guest address 0; at most 3 GiB |
 | Processors | 1 to 8 (`-p`), 64-bit; the first starts by the 64-bit Linux boot protocol (`vm/guest/boot.rs`) or at the reset vector, the others by INIT and start-up messages (`vm/guest/vcpu.rs`) |
-| CPUID | an allow list: no AMD-V, x2APIC, MTRR, AVX-512, MONITOR, RDTSCP, performance counters, speculation controls |
-| MSRs | those swapped by VMLOAD/VMSAVE pass; EFER, PAT and the APIC base are checked; the rest reads 0, writes are ignored |
+| CPUID | an allow list: no AMD-V, x2APIC, AVX-512, MONITOR, RDTSCP, performance counters, speculation controls; MTRR, MCE and MCA (no banks) only under firmware |
+| MSRs | those swapped by VMLOAD/VMSAVE pass; EFER, PAT, the APIC base and, under firmware, the MTRRs are checked; the rest reads 0, writes are ignored |
 | ACPI | tables at 0xE0000 (RSDP, XSDT, FADT, MADT, a DSDT with the processors, the PCI interrupt routing and S5), PM timer (`vm/guest/acpi.rs`) |
 | Interrupts | two 8259A, a local APIC (xAPIC) per processor with inter-processor interrupts and NMI, and an I/O APIC (`vm/guest/pic.rs`, `apic.rs`, `lapics.rs`, `ioapic.rs`, `irq.rs`) |
 | Device registers in memory | the `MOV` forms that reach them are decoded and carried out (`vm/guest/insn.rs`, `mmio.rs`) |
@@ -116,7 +116,7 @@ nothing to boot, opens the UEFI shell, which runs a `startup.nsh`. Systems witho
   picture, offers it as the graphics output (GOP) and names its place and size. DerpOS shows it only if it is a 32 bit
   picture of 320x200 to 1920x1200 that lies wholly in the guest's memory; the window takes its size. The firmware picks
   the size (`-G` sets only the window's first one). No driver is needed after the boot: the system keeps drawing into
-  the same memory (Linux: `efifb` or `simpledrm`; Windows: the basic display driver, not yet tried).
+  the same memory (Linux: `efifb` or `simpledrm`; Windows: the basic display driver).
 - Keyboard and mouse are PS/2 devices, named in the ACPI tables (PNP0303, PNP0F13), for which Windows has its own
   drivers (`i8042prt`).
 - A Linux that is not told otherwise may panic with "IO-APIC + timer doesn't work" on a slow host: give it
@@ -124,6 +124,14 @@ nothing to boot, opens the UEFI shell, which runs a `startup.nsh`. Systems witho
 - For the firmware the machine also has QEMU's `fw_cfg` (memory map and the ACPI tables through its table loader), the
   CMOS memory size, the PIIX3 ISA bridge and the PIIX4 power management function, and string port access. Reads of
   device addresses where nothing is (a TPM, an HPET) return all ones.
+
+## Windows
+
+Windows PE from a Windows 11 medium starts under `guest -f <OVMF> -g -d <disk>` and shows the setup screen. The disk has
+a FAT32 volume with `efi/`, `boot/`, `bootmgr.efi` and `sources/boot.wim` of the medium. What it needed: MCE, MTRR and
+MCA in CPUID with the MTRR registers; an APIC timer that counts as always running (no hypervisor bit, ARAT), as there
+is no other clock it takes (no HPET, no periodic RTC interrupt); and CR8 writes carried out by the host while an
+interrupt waits (`vm/svm/long.rs`). Not tried: the installation, more than one processor, and real hardware.
 
 ## Not yet
 

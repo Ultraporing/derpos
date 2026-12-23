@@ -74,6 +74,24 @@ impl Vcpu {
         }
     }
 
+    /// A write of CR8 that was intercepted while an interrupt window was wanted.
+    pub(super) fn task_priority_write(&mut self) -> Result<(), String> {
+        let (code, length) = self.code();
+        let (register, size) = insn::decode_cr8_write(&code[..length])
+            .ok_or_else(|| format!("unsupported write of CR8 at {:#x}", self.control.rip_full()))?;
+        let value = self.register(register);
+        if value > 0xF {
+            self.control.inject_exception(13, Some(0));
+            return Ok(());
+        }
+        // the loop asks for the window again if something still waits for it
+        self.control.close_window();
+        self.control.set_task_class(value as u8);
+        self.apic.tpr = (value as u8) << 4;
+        self.control.advance(size.into());
+        Ok(())
+    }
+
     /// Serves a nested page fault; an address that belongs to no device ends the guest.
     pub(super) fn memory_fault(&mut self) -> Result<(), String> {
         let (error, address) = self.control.exit_info();

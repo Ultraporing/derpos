@@ -229,3 +229,15 @@ pub fn loaded(old: u64, value: u64, size: u8, width: u8, high: bool, signed: boo
         _ => value,
     }
 }
+
+/// `MOV CR8, reg` at the start of `code` (64-bit code): the register and the length.
+pub fn decode_cr8_write(code: &[u8]) -> Option<(u8, u8)> {
+    let mut r = Reader { code, at: 0 };
+    // REX.R makes the control register field 8 and up
+    let rex = r.byte()?;
+    if rex & 0xF4 != 0x44 || r.byte()? != 0x0F || r.byte()? != 0x22 {
+        return None;
+    }
+    let modrm = r.byte()?;
+    (modrm >> 3 & 7 == 0).then_some((modrm & 7 | (rex & 1) << 3, r.at as u8))
+}
