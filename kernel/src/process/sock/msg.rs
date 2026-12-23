@@ -148,7 +148,10 @@ impl Process {
         from: u64,
         size: u64,
     ) -> i64 {
-        match self.receive_into(descriptor, &[(at, length)], flags) {
+        let received = self.receive_into(descriptor, &[(at, length)], flags);
+        // only `recvmsg` takes descriptors: those that came with these bytes are closed
+        self.passed = None;
+        match received {
             Ok((n, sender, _)) => match sender {
                 Some(sender) if self.put_sockaddr(from, size, &sender) != 0 => EFAULT,
                 Some(_) => n,

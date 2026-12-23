@@ -182,7 +182,8 @@ impl Process {
     }
 
     fn read_only(&mut self, path: String) -> bool {
-        if ["/proc", "/dev"].iter().any(|p| path.starts_with(p)) {
+        let below = |folder| path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        if ["/proc", "/dev"].into_iter().any(below) {
             return false;
         }
         self.ask(Request::Space(path)).is_ok_and(|raw| raw.get(32) == Some(&1))

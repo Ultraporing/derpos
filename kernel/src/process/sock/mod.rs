@@ -180,6 +180,7 @@ impl Process {
         };
         match self.sock_of(descriptor) {
             Some(sock) => match &*sock {
+                Sock::Inet(s) if s.unasked(&raw) => self.refuse_inbound(),
                 Sock::Inet(s) => s.bind(&raw),
                 Sock::Unix(_) => self.unix_bind(&sock, &raw),
             },

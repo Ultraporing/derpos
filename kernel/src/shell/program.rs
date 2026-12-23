@@ -118,9 +118,14 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         Some("--as") if all.len() >= 3 => (Some(all[1].clone()), &all[2..]),
         _ => (None, &all[..]),
     };
+    // `--listen`: a Linux program may be reached from the network
+    let (listen, owned) = match owned.first().map(String::as_str) {
+        Some("--listen") => (true, &owned[1..]),
+        _ => (false, owned),
+    };
     let words: Vec<&str> = owned.iter().map(String::as_str).collect();
     let Some(&path) = words.first() else {
-        println!("usage: run [--as <user>] <file> [arguments]");
+        println!("usage: run [--as <user>] [--listen] <file> [arguments]");
         script::fail();
         return;
     };
@@ -169,7 +174,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
     if words.last() == Some(&"&") {
         let arguments: Vec<String> = words[..words.len() - 1].iter().map(|w| String::from(*w)).collect();
         match files.read(path) {
-            Ok(file) => match process::start_background(path, file, arguments) {
+            Ok(file) => match process::start_background(path, file, arguments, listen) {
                 Ok(id) => println!("[{id}] started {path}"),
                 Err(e) => {
                     println!("error: {e}");
@@ -187,7 +192,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
     let result = files.read(path).map_err(String::from).and_then(|file| {
         let serve = |request| serve_request(files, request);
         let keys = foreground.then_some(input::console_target());
-        process::run(&file, &words, serve, keys)
+        process::run(&file, &words, serve, keys, listen)
     });
     files.set_run_as(None);
     match result {

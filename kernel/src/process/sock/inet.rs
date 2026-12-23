@@ -17,6 +17,10 @@ const DATAGRAM: usize = 1472;
 pub(in super::super) struct Count {
     sockets: AtomicUsize,
     connections: AtomicUsize,
+    /// The program was started with `--listen`: the network may reach it.
+    pub(in super::super) listen: AtomicBool,
+    /// The refusal without it was said.
+    refused: AtomicBool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -127,6 +131,11 @@ impl Inet {
         state.port
     }
 
+    /// Would this `bind` let datagrams in from anyone, without the run being allowed to?
+    pub(super) fn unasked(&self, raw: &[u8]) -> bool {
+        self.udp && !self.count.listen.load(Ordering::Acquire) && parse(raw).is_ok_and(|(_, port)| port >= 1024)
+    }
+
     pub(super) fn bind(&self, raw: &[u8]) -> i64 {
         let (ip, port) = match parse(raw) {
             Ok(a) => a,
@@ -138,6 +147,9 @@ impl Inet {
         // no program passes itself off as a name or address server
         if port != 0 && port < 1024 {
             return EACCES;
+        }
+        if net::guest_port(port) {
+            return EADDRINUSE; // a guest's translator has these
         }
         let mut state = self.state.lock();
         if state.port != 0 || state.tcp.is_some() {
@@ -261,7 +273,7 @@ impl Process {
         }
         let result = self.unlocked(|| {
             net::reap();
-            net::tcp_connect(to.0, to.1)
+            net::tcp_connect_from(to.0, to.1, state.port)
         });
         let error = match result {
             Ok(tcp) => {
@@ -276,6 +288,7 @@ impl Process {
             Err("connection refused") => ECONNREFUSED,
             Err("no answer from the server") => ETIMEDOUT,
             Err("too many connections") => EAGAIN,
+            Err("address in use") => EADDRINUSE,
             Err(_) => ENETUNREACH,
         };
         sock.count.connections.fetch_sub(1, Ordering::AcqRel);
@@ -327,10 +340,23 @@ impl Process {
         }
     }
 
+    /// Refuses to be reached from the network, and says once how to allow it.
+    pub(super) fn refuse_inbound(&mut self) -> i64 {
+        if !self.shared.inet.refused.swap(true, Ordering::AcqRel) {
+            let text = "refused: this program wants to be reached from the network; to allow that, start it with \
+                        `linux --listen` or `run --listen`\n";
+            console::print_for(self.output_terminal, text);
+        }
+        EACCES
+    }
+
     /// `listen`: the port is open to the network from here on, until the socket's last descriptor is closed.
     pub(super) fn inet_listen(&mut self, sock: &Inet, backlog: u64) -> i64 {
         if sock.udp {
             return EOPNOTSUPP;
+        }
+        if !self.shared.inet.listen.load(Ordering::Acquire) {
+            return self.refuse_inbound();
         }
         if net::own_ip().is_none() {
             return ENETUNREACH;
@@ -343,7 +369,7 @@ impl Process {
             return EINVAL;
         }
         let port = match state.port {
-            0 => 40000 + u16::from_le_bytes(crate::rng::bytes::<2>()) % 20000,
+            0 => net::ephemeral_port(),
             port => port,
         };
         let Some(listener) = net::tcp_listen(port, backlog.min(64) as usize) else { return EADDRINUSE };

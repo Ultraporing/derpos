@@ -102,6 +102,7 @@ fn hostile() -> bool {
 
 /// Waits on `port` for a `ping` from the network and answers it.
 pub fn serve(port: u16) {
+    check("inbound udp", Ok(UdpSocket::bind(("0.0.0.0", port)).is_ok()));
     check("serve", answer(port));
 }
 
@@ -114,13 +115,20 @@ fn answer(port: u16) -> std::io::Result<bool> {
         let (mut stream, peer) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut line = [0u8; 5];
-        if stream.read_exact(&mut line).is_ok() && &line == b"ping\n" {
+        // and one that gave up after it had written has closed by now: its answer would reach nobody
+        if stream.read_exact(&mut line).is_ok() && &line == b"ping\n" && !closed(&stream)? {
             stream.write_all(b"pong\n")?;
             let local = stream.local_addr()?.port();
             println!("serve: asked by {peer}");
             return Ok(taken && local == port && !peer.ip().is_loopback() && peer.port() != 0);
         }
     }
+}
+
+/// Has the peer closed its side? A caller that still waits for the answer has not.
+fn closed(stream: &TcpStream) -> std::io::Result<bool> {
+    stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+    Ok(stream.peek(&mut [0]).is_ok_and(|n| n == 0))
 }
 
 pub fn unix() {

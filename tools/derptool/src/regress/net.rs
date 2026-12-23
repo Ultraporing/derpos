@@ -55,9 +55,10 @@ pub fn g_net(r: &mut R) {
         ])
     });
     let echo = udp_echo();
-    let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run musl.elf sockets {web_port} {echo}")]);
+    let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo}")]);
     let inbound = free_port();
-    let serve = p.add(steps!["mount d0p1", "run musl.elf serve 8080"]);
+    let serve = p.add(steps!["mount d0p1", "run --listen musl.elf serve 8080"]);
+    let closed = p.add(steps!["mount d0p1", "run musl.elf serve 8081"]);
     let asked = ask_server(inbound);
     let mut extra = sv!["-cpu", "max"];
     extra.extend(r.ide("net.img", false));
@@ -113,6 +114,13 @@ pub fn g_net(r: &mut R) {
     let served = &all.seg(serve)[1];
     r.check("sockets of a Linux program: a listening port is reached from the network", answered);
     r.check("sockets of a Linux program: accept names the peer and the port", served.contains("serve ok"));
+    let refused = &all.seg(closed)[1];
+    r.check(
+        "sockets of a Linux program: without --listen nothing is reached from the network, said once",
+        served.contains("inbound udp ok")
+            && ["inbound udp wrong", "serve failed"].iter().all(|w| refused.contains(w))
+            && refused.matches("refused: this program").count() == 1,
+    );
 
     match https {
         None => r.say("SKIP https (no openssl)".to_string()),

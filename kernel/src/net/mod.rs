@@ -65,7 +65,7 @@ mod dhcp;
 mod e1000;
 mod guest;
 mod listen;
-pub use guest::GuestLink;
+pub use guest::{GuestLink, ephemeral_port, guest_port};
 mod reasm;
 pub(crate) use stack::selftest as tcp_selftest;
 mod rtl8139;
