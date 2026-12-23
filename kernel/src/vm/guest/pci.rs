@@ -80,6 +80,11 @@ impl Bus {
         self.slots.is_empty()
     }
 
+    /// The device number and the interrupt line of each device.
+    pub fn interrupts(&self) -> Vec<(u8, u8)> {
+        self.slots.iter().enumerate().map(|(i, s)| (i as u8 + 1, s.line)).collect()
+    }
+
     /// A register (32 bits) of the configuration space the address register points at.
     fn config(&self) -> u32 {
         let a = self.address;

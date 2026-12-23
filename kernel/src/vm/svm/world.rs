@@ -81,6 +81,15 @@ unsafe extern "sysv64" {
     pub(super) fn svm_enter(vmcb: u64, host: u64, registers: *mut Registers);
 }
 
+/// Loads XCR0 with `mask` if the host uses XSAVE. `mask` has x87 and only components of the host's mask.
+pub(super) fn set_xcr0(mask: u64) {
+    if cpu::xsave_mask() != 0 {
+        // SAFETY: CR4.OSXSAVE is on when the host has a mask, and the value is a valid subset of it (checked at
+        // XSETBV), so the instruction cannot fault. No vector instruction runs while the guest's value is loaded.
+        unsafe { asm!("xsetbv", in("ecx") 0, in("eax") mask as u32, in("edx") (mask >> 32) as u32, options(nostack)) }
+    }
+}
+
 /// Saves the vector registers into `save` and loads those in `load` (both XSAVE areas of `cpu::xsave_size` bytes,
 /// 64-byte aligned, or FXSAVE areas). Interrupts must be off.
 pub(super) fn vector_swap(save: u64, load: u64) {

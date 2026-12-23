@@ -260,10 +260,10 @@ fn run(args: &str, files: &mut Files) -> bool {
     }
     // what the guest writes to its disks stays in the other half of what is left
     let overlay = ((mem::spare() - bytes - (32 << 20)) / 2).min(1 << 30);
-    // no APIC: the two interrupt controllers and the timer are all there is, and PCI only for the disks. The timer's
-    // rate is told, as it cannot be measured well from inside.
+    // PCI only if it has devices. The rate of the time stamp counter is told, as it cannot be measured well from inside,
+    // and the timer is not tried out: a busy guest gets its ticks only as often as the host interrupts it.
     let cmdline = alloc::format!(
-        "{}console=ttyS0 reboot=k panic=-1 nolapic noapic pci={} tsc=reliable tsc_early_khz={} {} {}",
+        "{}console=ttyS0 reboot=k panic=-1 pci={} tsc=reliable no_timer_check tsc_early_khz={} {} {}",
         // the screen first: the last console named is the one of /dev/console, which stays the serial one
         if o.screen.is_some() { "console=tty0 " } else { "" },
         if boot.disks.is_empty() && !o.network { "off" } else { "conf1" },

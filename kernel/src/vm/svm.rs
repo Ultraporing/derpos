@@ -10,7 +10,7 @@ use crate::cpu;
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
 pub use world::Registers;
-use world::{debug_swap, svm_enter, vector_swap};
+use world::{debug_swap, set_xcr0, svm_enter, vector_swap};
 
 const EFER: u32 = 0xC000_0080;
 const VM_CR: u32 = 0xC001_0114;
@@ -67,6 +67,8 @@ pub struct Control {
     // runs it. `enter` saves the host's into `host_fpu` and loads the guest's own from `guest_fpu`, and back.
     host_fpu: Block,
     guest_fpu: Block,
+    // XCR0 is not in the VMCB either: the guest's (XSETBV), loaded while it runs
+    guest_xcr0: u64,
     // DR0-DR3 are not swapped by VMRUN either (DR6 and DR7 are in the VMCB); `run_raw` keeps the guest's here
     guest_dr: [u64; 4],
     _io_map: Block,
@@ -118,6 +120,7 @@ impl Control {
             host_extra: Block::new(4096)?,
             host_fpu: Block::new(fpu_bytes)?,
             guest_fpu,
+            guest_xcr0: 1,
             guest_dr: [0; 4],
             _io_map: io_map,
             msr_map,
@@ -311,11 +314,13 @@ impl Control {
         // vector registers or lose the host thread's
         vector_swap(self.host_fpu.virt(), self.guest_fpu.virt());
         debug_swap(&mut self.guest_dr);
+        set_xcr0(self.guest_xcr0);
         unsafe {
             asm!("clgi", "sti", options(nostack));
             svm_enter(self.vmcb.phys(), self.host_extra.phys(), registers);
             asm!("cli", "stgi", options(nostack));
         }
+        set_xcr0(cpu::xsave_mask());
         vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
         debug_swap(&mut self.guest_dr);
         if enabled {
