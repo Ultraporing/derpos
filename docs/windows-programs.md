@@ -22,7 +22,7 @@ renames and deletes only:
 
 Everything else answers with "access denied" (error 5), and the first refusal is printed with its reason. The volume
 must be mounted read-write (`mount <volume> -w`); a dirty or hibernated NTFS volume (Fast Startup) is never mounted
-read-write, so shut that Windows down fully first. There is no overlay that would keep such writes elsewhere. Volumes
+read-write, so shut that Windows down fully first. There is no file overlay that would keep such writes elsewhere. Volumes
 that belong to no installation, Linux programs and DOS programs are not restricted by this rule.
 
 ## Where DLLs come from
@@ -33,6 +33,11 @@ that belong to no installation, Linux programs and DOS programs are not restrict
 4. C runtimes (`ucrtbase.dll`, `msvcrt.dll`, `vcruntime140.dll`, `msvcp140.dll`, ...) that do not lie beside the
    program: read only from `\Windows\System32` of the installed Windows the program belongs to. `ucrtbase.dll` and
    `msvcrt.dll` come from there first.
+A program whose manifest (in its resources, else `<program>.manifest`) names a Visual C++ assembly gets that
+assembly's runtime DLLs before all of the above but DerpOS's own: the newest matching folder of `\Windows\WinSxS` of
+the installed Windows, else the folder of the assembly's name beside the program. Only the runtime DLLs are taken
+from there; other assemblies (common controls, MFC) are ignored.
+
 5. A file in the current folder (not after `SetDllDirectory` with a folder or an empty name).
 6. The folders of the program's `PATH`, except those of Windows itself: its DLLs need the real Windows below them.
 
@@ -44,7 +49,8 @@ DLLs of one name can be loaded from two folders.
 Forwarded exports (`other.function`, `other.#5`) are followed when a program asks for the function. Delay-loaded
 imports work through the helper of the MSVC runtime. `GetModuleFileName` tells the real path of the program and its
 DLLs, so a program finds the files beside it. A DLL that is not there makes `LoadLibrary` fail with error 126, a file
-that is no 64-bit DLL with 193. Not yet: side-by-side assemblies (WinSxS, manifests), `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
+that is no 64-bit DLL with 193. Not yet: publisher policy files and activation
+contexts, `LOAD_LIBRARY_AS_DATAFILE` (the DLL is loaded normally).
 
 `DllMain` and TLS callbacks are called when a module is loaded, when a thread starts and ends and when the program
 ends with `ExitProcess` (not after `TerminateProcess` or Ctrl+C). A `DllMain` that returns FALSE makes `LoadLibrary`
@@ -57,6 +63,17 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 
 ## What works
 
+- Process and module lists (`CreateToolhelp32Snapshot` with `Process32...` and `Module32...`, `EnumProcesses`,
+  `EnumProcessModules`, `GetModuleBaseName`, `GetModuleFileNameEx`, `QueryFullProcessImageName`): a program sees
+  itself and the processes it started, and only its own modules (not the system's). No thread lists
+- Job objects: create, assign, terminate, the process list and count, and "kill on job close". Processes a member
+  starts belong to the job. Every other limit is refused with `ERROR_NOT_SUPPORTED`, so that none is believed to hold
+- Tokens and SIDs: the program is one ordinary user, not elevated, medium integrity; `AdjustTokenPrivileges` reports
+  `ERROR_NOT_ALL_ASSIGNED`
+- Fibers (in `derpbase.dll`, up to 64 MiB of stack each). Fiber local storage is the thread's, not the fiber's
+- Registry: reading the hives of the installed Windows, and writing (`RegCreateKeyEx`, `RegSetValueEx`,
+  `RegDeleteValue`, `RegDeleteKey`, `RegDeleteTree`). No hive file is ever changed: writes and deletions are kept in
+  memory (1024 keys, 4 MiB) for the program and the processes it starts, and are gone when the run ends
 - Files and folders, the console, pipes, child processes (`CreateProcess`, exit codes, handle inheritance, the
   environment and current folder of a child)
 - Named pipes (#92): `CreateNamedPipeA/W`, `ConnectNamedPipe`, `DisconnectNamedPipe`, `CreateFile` of `\\.\pipe\name`,
@@ -102,7 +119,7 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Names and volumes: `GetFinalPathNameByHandle`, `GetLongPathName`/`GetShortPathName` (there are no short names),
   `SearchPath`, `GetVolumeInformation` (every drive says NTFS without a label), `GetVolumePathName`, `OpenEvent`,
   `OpenSemaphore`, `OpenMutex`, `GetLocaleInfoEx`, condition variables with critical sections. Links, `DeviceIoControl`,
-  `ReadDirectoryChangesW` and process snapshots are refused with an error
+  `ReadDirectoryChangesW` are refused with an error
 - Time, time zones, a small set of locale functions (invariant and English)
 - Path and string functions of `shlwapi`
 - Event tracing functions (`EventRegister`, ...): accepted, nothing is recorded

@@ -49,10 +49,12 @@ Test with `derptool regress <build dir> <work dir> [image]`.
   from its own partition as a guest (AMD-V/SVM or VT-x, nested paging, IOMMU
   pass-through for GPU and USB) and later shows its programs in DerpOS windows.
   Their kernels and drivers run unmodified.
+  First step done: `guest` boots a Linux kernel with initrd and serial console (docs/guest.md); next: the installed
+  Linux from its disk.
 - **DOS programs:** `dos` runs console `.COM`/`.EXE` programs in an AMD-V real mode guest (docs/dos.md); next: timer and keyboard interrupts, VGA mode 13h, mouse, protected mode for DOS extenders.
 - **Per-program route:** a Linux system call layer that runs programs from an
   installed distribution. Windows programs: 64-bit PE executables run (Rust std and the
-  MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives read only, and windows on the desktop with
+  MSVC runtime, threads, DLLs from files (beside the program first, as on Windows), file search and file operations, events, semaphores, mutexes and waits, memory, time and locale functions, child processes and pipes (same results as on Windows, checked against it), registry hives (writes kept in memory), snapshots, job objects, fibers, runtimes from WinSxS, and windows on the desktop with
   a small user32/GDI subset); not yet the installed Windows' own system DLLs and drivers.
 - **macOS:** its licence allows it only on Apple hardware; reading APFS is possible.
 

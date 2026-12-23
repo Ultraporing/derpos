@@ -52,10 +52,15 @@ pub fn syscall(frame: &mut Frame) -> bool {
     let result: i64 = match number {
         0 => process.read(a, b, c),
         1 => process.write(a, b, c),
-        2 => process.open(a, b),
+        2 => {
+            let opened = process.open(a, b);
+            process.close_on_exec(opened, b & O_CLOEXEC != 0)
+        }
         // openat, relative to the current directory only (AT_FDCWD)
-        257 if a as i32 == -100 => process.open(b, c),
-        257 => process.open_at(a, b, c),
+        257 => {
+            let opened = if a as i32 == -100 { process.open(b, c) } else { process.open_at(a, b, c) };
+            process.close_on_exec(opened, c & O_CLOEXEC != 0)
+        }
         80 => process.chdir(a),
         81 => process.fchdir(a),
         332 => process.statx(a, b, c, e),
@@ -63,27 +68,37 @@ pub fn syscall(frame: &mut Frame) -> bool {
         22 => process.pipe(a, 0),
         293 => process.pipe(a, b),
         32 => process.duplicate(a, None),
-        33 | 292 if a != b || number == 33 => process.duplicate(a, Some(b)),
+        33 => process.duplicate(a, Some(b)),
+        292 if a != b => {
+            let new = process.duplicate(a, Some(b));
+            process.close_on_exec(new, c & O_CLOEXEC != 0)
+        }
         292 => EINVAL, // dup3 with the same descriptor twice
         // fcntl: duplicate, and flags that mean nothing here
         72 => match b {
-            0 | 1030 => process.duplicate_from(a, None, c),
-            1 => 0,
+            0 => process.duplicate_from(a, None, c),
+            1030 => {
+                let new = process.duplicate_from(a, None, c);
+                process.close_on_exec(new, true)
+            }
+            1 => process.closes_on_exec(a),
             3 => process.status_flags(a),
-            2 => 0,
+            2 => {
+                process.close_on_exec(a as i64, c & 1 != 0);
+                0
+            }
             4 => process.set_status_flags(a, c),
             _ => EINVAL,
         },
         5 => process.fstat(a, b),
-        // newfstatat on an open descriptor (empty path); other paths are not supported
-        262 if c != 0 && process.accessible(b, 1, false) && unsafe { *(b as *const u8) } == 0 && d & 0x1000 != 0 => {
-            process.fstat(a, c)
-        }
         // stat, lstat, newfstatat with a path, access
         4 => process.stat_path(a, b, true),
         6 => process.stat_path(a, b, false),
-        262 => process.stat_path(b, c, d & 0x100 == 0), // AT_SYMLINK_NOFOLLOW
-        21 => match process.path(a).map(|p| if evdev::is_device(&p) { Ok((b'f', 0)) } else { process.lookup(&p) }) {
+        262 => process.stat_at(a, b, c, d),
+        21 => match process
+            .path(a)
+            .map(|p| if evdev::is_device(&p) || devfs::is_device(&p) { Ok((b'f', 0)) } else { process.lookup(&p) })
+        {
             Some(Ok(_)) => 0,
             Some(Err(e)) => e,
             None => EFAULT,
@@ -206,12 +221,11 @@ pub fn syscall(frame: &mut Frame) -> bool {
         280 | 261 | 268 => 0,
         8 => process.seek(a, b, c),
         17 => process.pread(a, b, c, d),
-        87 | 263 if number == 87 || a as i32 == -100 => {
-            process.change(if number == 87 { a } else { b }, Request::Remove)
-        }
+        87 => process.change(a, Request::Remove),
+        263 => process.change_at(a, b, Request::Remove),
         84 => process.change(a, Request::Remove),
         83 => process.change(a, Request::Mkdir),
-        258 if a as i32 == -100 => process.change(b, Request::Mkdir),
+        258 => process.change_at(a, b, Request::Mkdir),
         82 => process.rename(a, b),
         264 | 316 if a as i32 == -100 && c as i32 == -100 => process.rename(b, d),
         77 => process.truncate(a, b),
@@ -239,10 +253,11 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         39 => process.id as i64,
         186 => task::current_tid() as i64,
-        56 if a & 0x100 == 0 => process.fork(frame, b),
+        // CLONE_VM with CLONE_VFORK and not CLONE_THREAD (posix_spawn) is a fork here: the child has a copy
+        56 if a & 0x100 == 0 || a & 0x14000 == 0x4000 => process.fork(frame, b),
         56 => process.spawn_thread(frame, a, b, c, d, e),
         57 | 58 => process.fork(frame, 0),
-        59 => process.exec(frame, a, b),
+        59 => process.exec(frame, a, b, c),
         61 => process.wait(a, b, c),
         247 => process.waitid(a as i32 as i64, b as i32 as i64, c, d, e, false),
         // futex: wait, wake and their bit set forms
@@ -263,7 +278,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
             task::set_fs_base(b);
             0
         }
-        _ => process.extra_syscall(number, a, b, c, d, frame.rsp),
+        _ => process.extra_syscall(number, [a, b, c, d, e], frame.rsp),
     };
     if !free {
         own.unlock();

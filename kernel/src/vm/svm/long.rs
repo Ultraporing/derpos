@@ -1,0 +1,104 @@
+//! What a 64-bit guest needs of the control block beyond the real mode machine.
+
+use super::*;
+
+const INTERCEPTS_1_VINTR: u32 = 1 << 4;
+const INTERCEPTS_1_RDPMC: u32 = 1 << 15;
+/// RDTSCP (it shows the host's TSC_AUX), WBINVD, RDPRU.
+const INTERCEPTS_2_LINUX: u32 = 1 << 7 | 1 << 9 | 1 << 14;
+const EXIT_INT_INFO: usize = 0x88;
+const NEXT_RIP: usize = 0xC8;
+const CR4: usize = 0x548;
+const CR3: usize = 0x550;
+const CPL: usize = 0x4CB;
+
+/// MSRs that VMLOAD and VMSAVE swap: the guest may use them without an exit.
+const PASSED: [u32; 10] =
+    [0x174, 0x175, 0x176, 0xC000_0081, 0xC000_0082, 0xC000_0083, 0xC000_0084, 0xC000_0100, 0xC000_0101, 0xC000_0102];
+
+impl Control {
+    /// Puts the guest into 64-bit mode with the identity tables at `cr3` and the boot GDT at `gdt`.
+    pub fn long_mode(&mut self, cr3: u64, gdt: u64) {
+        let first: u32 = self.vmcb.read(INTERCEPTS_1);
+        let second: u32 = self.vmcb.read(INTERCEPTS_2);
+        self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_RDPMC);
+        self.vmcb.write(INTERCEPTS_2, second | INTERCEPTS_2_LINUX);
+        for msr in PASSED {
+            // two bits per MSR (read, write); the second 2 KiB cover 0xC0000000 on
+            let base = if msr >= 0xC000_0000 { 0x800 } else { 0 };
+            let bit = (msr & 0x1FFF) as usize * 2;
+            self.msr_map.bytes()[base + bit / 8] &= !(3 << (bit % 8));
+        }
+        self.set_descriptor(1, 0x10, 0xA9B, u32::MAX, 0);
+        for data in [0, 2, 3, 4, 5] {
+            self.set_descriptor(data, 0x18, 0xC93, u32::MAX, 0);
+        }
+        self.set_descriptor(6, 0, 0, 0x1F, gdt);
+        self.set_descriptor(8, 0, 0, 0, 0);
+        self.vmcb.write(CR4, 0x20u64); // PAE
+        self.vmcb.write(CR3, cr3);
+        self.vmcb.write(CR0, 0x8000_0031u64); // PG NE ET PE
+        self.vmcb.write(GUEST_EFER, 0x1500u64); // SVME LMA LME
+        self.vmcb.write(CPL, 0u8);
+    }
+
+    pub fn efer(&self) -> u64 {
+        self.vmcb.read(GUEST_EFER)
+    }
+
+    pub fn set_efer(&mut self, value: u64) {
+        self.vmcb.write(GUEST_EFER, value);
+    }
+
+    /// The guest's page attribute table (used with nested paging).
+    pub fn pat(&self) -> u64 {
+        self.vmcb.read(PAT)
+    }
+
+    pub fn set_pat(&mut self, value: u64) {
+        self.vmcb.write(PAT, value);
+    }
+
+    /// The two information words of the last exit.
+    pub fn exit_info(&self) -> (u64, u64) {
+        (self.vmcb.read(EXIT_INFO_1), self.vmcb.read(EXIT_INFO_2))
+    }
+
+    /// Goes behind the instruction that stopped the guest: where the processor says it ends, else `length` bytes on.
+    pub fn advance(&mut self, length: u64) {
+        let rip = self.rip_full();
+        let next: u64 = self.vmcb.read(NEXT_RIP);
+        let known = next.wrapping_sub(rip).wrapping_sub(1) < 15;
+        self.set_instruction(if known { next } else { rip.wrapping_add(length) });
+        self.vmcb.write(INTERRUPT_SHADOW, 0u64);
+    }
+
+    /// Raises an exception in the guest at its next entry (RIP stays on the instruction).
+    pub fn inject_exception(&mut self, vector: u8, error: Option<u32>) {
+        let code = error.map_or(0, |e| 1 << 11 | u64::from(e) << 32);
+        self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | u64::from(vector) | code);
+    }
+
+    /// An event whose delivery the exit cut off is delivered again.
+    pub fn redeliver(&mut self) {
+        let pending: u64 = self.vmcb.read(EXIT_INT_INFO);
+        let queued: u64 = self.vmcb.read(EVENT_INJECTION);
+        if pending >> 31 & 1 != 0 && queued >> 31 & 1 == 0 {
+            self.vmcb.write(EVENT_INJECTION, pending);
+        }
+    }
+
+    /// Leave the guest as soon as it can take an interrupt (a virtual interrupt that is intercepted).
+    pub fn want_window(&mut self) {
+        // V_IRQ, priority 15, V_IGN_TPR; V_INTR_MASKING stays
+        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | 1 << 20 | 0xF << 16 | 1 << 8);
+        let first: u32 = self.vmcb.read(INTERCEPTS_1);
+        self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_VINTR);
+    }
+
+    pub fn close_window(&mut self) {
+        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24);
+        let first: u32 = self.vmcb.read(INTERCEPTS_1);
+        self.vmcb.write(INTERCEPTS_1, first & !INTERCEPTS_1_VINTR);
+    }
+}

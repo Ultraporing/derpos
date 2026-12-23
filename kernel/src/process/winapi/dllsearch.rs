@@ -109,6 +109,11 @@ impl Process {
         };
         let program = self.winx.folder.clone();
         let mut list = Vec::new();
+        // what the manifest names comes first, as with Windows' side-by-side redirection
+        if runtime {
+            let named = self.assembly_candidates(&stem, &name);
+            list.extend(named.iter().map(|path| self.dos_path(path, !loading)));
+        }
         // the two C runtimes every program trusts (msvcrt is a KnownDLL on Windows) come from the installed Windows
         // first: a copy planted beside a program must not replace the system's; it is only the fallback
         if matches!(stem.as_str(), "msvcrt" | "ucrtbase") {

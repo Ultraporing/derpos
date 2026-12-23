@@ -14,6 +14,10 @@ pub(super) const RUNTIME_DLLS: &[&str] = &[
     "msvcp140_atomic_wait",
     "concrt140",
     "msvcp_win",
+    "msvcr80",
+    "msvcr90",
+    "msvcp80",
+    "msvcp90",
     "msvcr100",
     "msvcr110",
     "msvcr120",
@@ -49,6 +53,7 @@ pub(super) const SYSTEM_DLLS: &[&str] = &[
     "combase",
     "cryptbase",
     "cryptsp",
+    "psapi",
 ];
 
 /// Functions that run in the program, from `derpbase.dll` (userland/windows/winbase).
@@ -122,4 +127,13 @@ pub(super) const USER_NAMES: &[&str] = &[
     "LoadMenuIndirectW",
     "_initterm",
     "_initterm_e",
+    // fibers switch stacks in the program itself (fibers.rs)
+    "ConvertThreadToFiber",
+    "ConvertThreadToFiberEx",
+    "ConvertFiberToThread",
+    "CreateFiber",
+    "CreateFiberEx",
+    "SwitchToFiber",
+    "DeleteFiber",
+    "IsThreadAFiber",
 ];

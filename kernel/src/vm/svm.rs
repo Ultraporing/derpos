@@ -1,6 +1,8 @@
 //! The SVM hardware: the control block (VMCB), entering the guest and reading why it left.
 //! Offsets are those of the AMD64 manual, volume 2, appendix B.
 
+mod long;
+
 use super::Exit;
 use super::memory::Block;
 use crate::cpu;
@@ -16,6 +18,7 @@ const INTERCEPTS_1: usize = 0x0C;
 const INTERCEPTS_2: usize = 0x10;
 const IO_MAP: usize = 0x40;
 const MSR_MAP: usize = 0x48;
+const INTERCEPT_EXCEPTIONS: usize = 0x08;
 const ASID: usize = 0x58;
 const TLB_CONTROL: usize = 0x5C;
 const VIRTUAL_INTERRUPTS: usize = 0x60;
@@ -134,6 +137,26 @@ fn vector_swap(save: u64, load: u64) {
     }
 }
 
+/// Exchanges DR0-DR3 with `other`. Interrupts must be off.
+fn debug_swap(other: &mut [u64; 4]) {
+    macro_rules! swap {
+        ($register:literal, $value:expr) => {
+            // SAFETY: a move to or from a debug address register in ring 0; a breakpoint acts only as DR7 enables it,
+            // and the values are the ones the CPU held before.
+            unsafe {
+                let old: u64;
+                asm!(concat!("mov {}, ", $register), out(reg) old, options(nostack, preserves_flags));
+                asm!(concat!("mov ", $register, ", {}"), in(reg) $value, options(nostack, preserves_flags));
+                $value = old;
+            }
+        };
+    }
+    swap!("dr0", other[0]);
+    swap!("dr1", other[1]);
+    swap!("dr2", other[2]);
+    swap!("dr3", other[3]);
+}
+
 /// Can this CPU run guests the way `Machine` needs?
 pub fn available() -> Result<(), &'static str> {
     let highest = __cpuid(0x8000_0000).eax;
@@ -157,8 +180,10 @@ pub struct Control {
     // runs it. `enter` saves the host's into `host_fpu` and loads the guest's own from `guest_fpu`, and back.
     host_fpu: Block,
     guest_fpu: Block,
+    // DR0-DR3 are not swapped by VMRUN either (DR6 and DR7 are in the VMCB); `run_raw` keeps the guest's here
+    guest_dr: [u64; 4],
     _io_map: Block,
-    _msr_map: Block,
+    msr_map: Block,
 }
 
 impl Control {
@@ -173,6 +198,9 @@ impl Control {
         let first = 0xF | 1 << 18 | 1 << 22 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
         // VMRUN, VMMCALL, VMLOAD, VMSAVE, STGI, CLGI, SKINIT, MONITOR, MWAIT, XSETBV
         let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
+        // #DB, #AC and #MC: delivering the first two can loop inside the processor without ever taking an interrupt of
+        // the host (CVE-2015-8104, CVE-2015-5307), a machine check is the host's
+        vmcb.write(INTERCEPT_EXCEPTIONS, 1u32 << 1 | 1 << 17 | 1 << 18);
         vmcb.write(INTERCEPTS_1, first);
         vmcb.write(INTERCEPTS_2, second);
         vmcb.write(IO_MAP, io_map.phys());
@@ -203,8 +231,9 @@ impl Control {
             host_extra: Block::new(4096)?,
             host_fpu: Block::new(fpu_bytes)?,
             guest_fpu,
+            guest_dr: [0; 4],
             _io_map: io_map,
-            _msr_map: msr_map,
+            msr_map,
         })
     }
 
@@ -378,6 +407,13 @@ impl Control {
 
     /// Runs the guest until it leaves.
     pub fn enter(&mut self, registers: &mut Registers) -> Exit {
+        self.run_raw(registers);
+        self.exit()
+    }
+
+    /// Runs the guest until it leaves; the SVM exit code. #DB and #AC are handed back to the guest and count as an
+    /// interrupt of the host.
+    pub fn run_raw(&mut self, registers: &mut Registers) -> u64 {
         self.vmcb.write(TLB_CONTROL, 1u8); // flush: the thread may come from another CPU
         let enabled = cpu::interrupts_enabled();
         cpu::cli(); // stay on this CPU
@@ -387,20 +423,28 @@ impl Control {
         // interrupts are off until the guest runs (GIF is clear inside), so no thread switch can see the guest's
         // vector registers or lose the host thread's
         vector_swap(self.host_fpu.virt(), self.guest_fpu.virt());
+        debug_swap(&mut self.guest_dr);
         unsafe {
             asm!("clgi", "sti", options(nostack));
             svm_enter(self.vmcb.phys(), self.host_extra.phys(), registers);
             asm!("cli", "stgi", options(nostack));
         }
         vector_swap(self.guest_fpu.virt(), self.host_fpu.virt());
+        debug_swap(&mut self.guest_dr);
         if enabled {
             cpu::sti();
         }
-        self.exit()
+        match self.vmcb.read::<u64>(EXIT_CODE) {
+            0x41 => self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 1),
+            0x51 => self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 3 << 8 | 17 | 1 << 11),
+            code => return code,
+        }
+        0x60
     }
 
     fn exit(&mut self) -> Exit {
         match self.vmcb.read::<u64>(EXIT_CODE) {
+            0x41 | 0x51 => Exit::Interrupted,
             0x60 | 0x61 => Exit::Interrupted,
             0x74 => Exit::Iret,
             0x78 => Exit::Halt,

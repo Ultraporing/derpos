@@ -61,6 +61,11 @@ impl Install {
         if let Some(name) = path.strip_prefix("/@windows/") {
             return format!("{}:\\Windows\\System32\\{name}", self.system_letter());
         }
+        if let Some([name, _, _, file]) =
+            path.strip_prefix("/@winsxs/").map(|p| p.split('/').collect::<Vec<_>>()).as_deref()
+        {
+            return format!("{}:\\Windows\\WinSxS\\{name}\\{file}", self.system_letter());
+        }
         if path.get(1..2) == Some(":") {
             return path.replace('/', "\\");
         }

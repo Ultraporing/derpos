@@ -1,6 +1,7 @@
 //! Virtual machines with AMD-V (SVM) and nested paging. A guest is hostile input: it sees only its own memory,
 //! every port, MSR and virtualisation instruction leaves the guest, and what it hands over is checked.
 
+pub mod guest;
 mod memory;
 mod svm;
 mod test;

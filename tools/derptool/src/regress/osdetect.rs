@@ -4,6 +4,7 @@
 use super::*;
 
 pub fn g_osdetect(r: &mut R) {
+    super::linuxrun::linux_programs(r);
     shell_mounts(r);
     explorer_mounts(r);
     full_target(r);

@@ -21,11 +21,16 @@ impl Process {
         (child.brk_limit, child.map_limit) = (self.brk_limit, self.map_limit);
         child.space = self.space.inherited();
         child.output_terminal = self.output_terminal;
+        for descriptor in 3..3 + self.files.len() as u64 {
+            self.write_through(descriptor);
+        }
         child.files = self.files.clone();
         child.stdio = self.stdio.clone();
         child.handlers = self.handlers;
         (child.signal_stack, child.name) = (self.signal_stack, self.name);
         child.cwd = self.cwd.clone();
+        (child.command, child.exe) = (self.command.clone(), self.exe.clone());
+        child.cloexec = self.cloexec.clone();
         child.shared = self.shared.clone();
         if let Some(own) = Arc::get_mut(&mut child.own) {
             own.parent = Arc::downgrade(&self.own);
@@ -47,45 +52,53 @@ impl Process {
         id as i64
     }
 
+    /// The file `execve` is to run.
+    fn exec_image(&mut self, path: &str) -> Result<Vec<u8>, i64> {
+        self.ask(Request::Exec(path.into())).map_err(|e| if e == NOT_OF_SYSTEM { ENOEXEC } else { ENOENT })
+    }
+
     /// execve: the program is replaced by another one in the same process.
-    pub(super) fn exec(&mut self, frame: &mut Frame, path: u64, argv: u64) -> i64 {
-        let Some(path) = self.path(path) else { return EFAULT };
-        let mut arguments = Vec::new();
-        // a 32 bit program's argv holds 32 bit user addresses, which are moved to where the kernel sees them
-        let width = if self.compat_root != 0 { 4 } else { 8 };
-        for i in 0..64 {
-            if argv == 0 || !self.accessible(argv + i * width, width, false) {
-                break;
-            }
-            let pointer = if width == 4 {
-                match unsafe { ((argv + i * 4) as *const u32).read_unaligned() } {
-                    0 => 0,
-                    user => BASE + user as u64,
-                }
-            } else {
-                unsafe { ((argv + i * 8) as *const u64).read_unaligned() }
+    pub(super) fn exec(&mut self, frame: &mut Frame, path: u64, argv: u64, envp: u64) -> i64 {
+        let Some(mut path) = self.path(path) else { return EFAULT };
+        let mut arguments: Vec<String> = match self.strings(argv) {
+            Ok(list) => list.iter().map(|a| String::from_utf8_lossy(a).into_owned()).collect(),
+            Err(e) => return e,
+        };
+        let env = match self.strings(envp) {
+            Ok(env) => env,
+            Err(e) => return e,
+        };
+        let mut file = match self.exec_image(&path) {
+            Ok(file) => file,
+            Err(e) => return e,
+        };
+        // a script: the program its `#!` line names runs, with the script as its argument (one level)
+        if file.starts_with(b"#!") {
+            let Some((program, option)) = super::environ::script_line(&file) else { return ENOEXEC };
+            let script = core::mem::replace(&mut path, program);
+            let front = [Some(path.clone()), option, Some(script)];
+            arguments.splice(..arguments.len().min(1), front.into_iter().flatten());
+            file = match self.exec_image(&path) {
+                Ok(interpreter) => interpreter,
+                Err(e) => return e,
             };
-            if pointer == 0 {
-                break;
-            }
-            match self.path_text(pointer) {
-                Some(a) => arguments.push(a),
-                None => return EFAULT,
-            }
         }
-        let Ok(file) = self.ask(Request::Load(path)) else { return ENOENT };
         let Ok(mut new) = Process::new() else { return ENOMEM };
+        new.exe = path;
         let refs: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let Ok(entry) = new.load(&file, &mut |p| self.ask(Request::Load(p.into())).ok()) else { return ENOEXEC };
         if (new.compat_root != 0) != (self.compat_root != 0) {
             return ENOEXEC; // from 32 bit to 64 bit or back changes the code segment: not supported
         }
-        let Ok(stack) = new.build_stack(&refs) else { return ENOMEM };
+        let Ok(stack) = new.build_stack(&refs, &env) else { return ENOMEM };
         let ended = self.end_other_threads();
         if ended != 0 {
             return ended;
         }
         task::set_clear_tid(0); // the address was in the old program
+        for descriptor in core::mem::take(&mut self.cloexec) {
+            self.close(descriptor);
+        }
         core::mem::swap(&mut self.root, &mut new.root);
         core::mem::swap(&mut self.pages, &mut new.pages);
         core::mem::swap(&mut self.space, &mut new.space);
@@ -97,6 +110,8 @@ impl Process {
         task::set_gs_base(new.gs_base);
         core::mem::swap(&mut self.win_names, &mut new.win_names);
         core::mem::swap(&mut self.winx, &mut new.winx);
+        core::mem::swap(&mut self.exe, &mut new.exe);
+        core::mem::swap(&mut self.command, &mut new.command);
         self.signal_stack = None; // the new program's memory is elsewhere
         self.name = super::extra::DEFAULT_NAME; // the name is the new program's
         for action in self.handlers.iter_mut() {

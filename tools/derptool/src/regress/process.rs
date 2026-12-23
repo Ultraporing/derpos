@@ -1,12 +1,14 @@
 //! process
 
 mod bits32;
+mod winapps;
 mod windows;
 mod writes;
 
 use super::*;
 
 use bits32::{bits32_checks, bits32_steps};
+use winapps::{apps_checks, apps_steps};
 use windows::{win_checks, win_steps};
 use writes::{writes_checks, writes_steps};
 
@@ -27,6 +29,7 @@ pub fn g_stick(r: &mut R) {
     let detect = p.add(steps!["lsblk", "mount d1p1", "mount d1p2"]);
     // last: it lets the volume look like an installed Windows
     let writes = p.add(writes_steps());
+    let apps = p.add(apps_steps());
     let mut extra = r.u();
     extra.extend(r.ide_n(&det, "d1", 2, false));
     let all = r.boot(extra, p.steps);
@@ -36,6 +39,7 @@ pub fn g_stick(r: &mut R) {
     process_bg_checks(r, &all.seg(bg));
     win_checks(r, &all.seg(win));
     writes_checks(r, &all.seg(writes));
+    apps_checks(r, &all.seg(apps));
     input_checks(r, &all.seg(keys));
     let od = all.seg(detect);
     r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));

@@ -480,6 +480,18 @@ over: addresses are checked against the guest's RAM, lengths are bounded, unknow
 read-only stays untouched, one mounted with `-w` can be changed by the program (that is what the user asked for), and
 `derpos.users` and `derpos.conf` are closed to it. `logout` clears the screen, the scrollback and the command history. The stub area the guest can overwrite only changes what its own interrupts do.
 
+## Linux guest
+
+`guest` (`docs/guest.md`) runs a kernel that is assumed to be hostile. Nested paging maps only the guest's own zeroed
+memory; there is no DMA, disk or device behind it. Every port and MSR leaves the guest except the registers that
+VMLOAD/VMSAVE swap; CPUID is an allow list, so no state the host does not swap is announced. An exit that is not
+handled ends the guest, as do a triple fault, memory beyond its RAM and string port access. #DB and #AC are intercepted
+(they can loop inside the processor, CVE-2015-8104 and CVE-2015-5307). Buffers (serial input, output) are bounded, the
+time can be limited with `-t`, Ctrl+] always works, control sequences are removed from the guest's output (which can
+erase only its own text), and DR0-DR3 are swapped around every entry of this and of the DOS guest. The
+kernel file and RAM disk are untrusted: every header field is bounds checked. Not covered: side channels between guest
+and host (no flushing of predictors or caches at exits beyond the processor's own).
+
 ## Lessons from the CVE records
 
 `derptool cvescan <cvelistV5 cves folder> <report.md>` sorts the published CVE records (the daily "all CVEs" release

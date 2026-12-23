@@ -17,7 +17,11 @@ pub struct Block {
 
 impl Block {
     pub fn new(bytes: usize) -> Result<Block, &'static str> {
-        let layout = Layout::from_size_align(bytes.max(1), PAGE).map_err(|_| "bad size")?;
+        Block::aligned(bytes, PAGE)
+    }
+
+    pub fn aligned(bytes: usize, align: usize) -> Result<Block, &'static str> {
+        let layout = Layout::from_size_align(bytes.max(1), align).map_err(|_| "bad size")?;
         let start = unsafe { alloc_zeroed(layout) };
         if start.is_null() {
             return Err("out of memory for the guest");

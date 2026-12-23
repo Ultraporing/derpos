@@ -5,6 +5,7 @@ use super::*;
 impl Process {
     /// Loads the program's PE32+ image; returns the entry point.
     pub(in crate::process) fn load_pe(&mut self, file: &[u8], fetch: &mut Fetch<'_>) -> Result<u64, &'static str> {
+        self.read_manifest(file, fetch);
         self.map_image(file, IMAGE, None, 0, fetch).map(|(entry, _)| entry)
     }
 
@@ -259,7 +260,7 @@ impl Process {
             "$process_finish" => "ProcessFinish",
             other => other,
         };
-        let id = match API.iter().position(|k| *k == named && !k.is_empty()) {
+        let id = match API.iter().chain(MORE_API).position(|k| *k == named && !k.is_empty()) {
             Some(n) => n as u64,
             None => {
                 self.win_names.push(String::from(name));
