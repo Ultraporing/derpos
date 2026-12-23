@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Linux programs can listen on TCP ports and pass descriptors over Unix sockets (`SCM_RIGHTS`); tried with the tools
+  of Alpine and Debian: Debian's `apt` queries (`access` now says that a volume is read-only) and `python3` and other
+  programs that are not position independent (firmware ACPI memory no longer ends their address range) work. A UDP
+  socket bound to 127.0.0.1 is no longer opened to the network (#28).
 - New (#26): `guest` without a kernel boots an installed Linux from its volume (kernel, initrd and the volumes of its `fstab` are found by themselves). The guest's disks are virtio disks over volumes or image files; what it writes stays in memory, nothing is written to a disk (docs/guest.md). The x87 instruction and data addresses no longer carry over between host and guest on AMD processors.
 - Linux programs have sockets: TCP and UDP clients over the kernel's network (a program asks `/etc/resolv.conf` and
   gets the name server in use), named Unix sockets within one run, `ps` (`/proc` of the run's processes), `df`

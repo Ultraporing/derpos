@@ -128,12 +128,15 @@ unsafe fn insert(heap: &mut Heap, block: *mut Block) {
 
 const BOOT_SERVICES_CODE: u32 = 3;
 const BOOT_SERVICES_DATA: u32 = 4;
+const ACPI_RECLAIM: u32 = 9;
+const ACPI_NVS: u32 = 10;
 
 /// Programs that are not position independent (ELF type EXEC) are linked to
 /// addresses from `LOW_START` up. Their pages replace the identity mapping of the same
 /// addresses in their own page tables, so the kernel must never use the RAM that
 /// lies there: it is kept out of the heap. The range ends at the first 2 MiB slot the
-/// firmware uses (at most `LOW_LIMIT`) and must be at least 4 MiB.
+/// firmware uses (at most `LOW_LIMIT`) and must be at least 4 MiB. ACPI memory does
+/// not end it: the kernel reads it through the physical map, not at these addresses.
 pub const LOW_START: u64 = 0x20_0000;
 const LOW_LIMIT: u64 = 0x200_0000;
 static LOW_END: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
@@ -187,7 +190,8 @@ fn low_range_end(map: &[u8], descriptor_size: usize) -> u64 {
             let d = unsafe { (chunk.as_ptr() as *const MemoryDescriptor).read_unaligned() };
             let (start, end) = (d.physical_start.max(from), (d.physical_start + d.pages * 4096).min(to));
             if start < end {
-                if ![CONVENTIONAL_MEMORY, BOOT_SERVICES_CODE, BOOT_SERVICES_DATA].contains(&d.kind) {
+                let usable = [CONVENTIONAL_MEMORY, BOOT_SERVICES_CODE, BOOT_SERVICES_DATA, ACPI_RECLAIM, ACPI_NVS];
+                if !usable.contains(&d.kind) {
                     return false;
                 }
                 covered += end - start;

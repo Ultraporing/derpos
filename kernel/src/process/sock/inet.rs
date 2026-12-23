@@ -1,5 +1,6 @@
-//! TCP and UDP sockets of a program, clients only. The kernel stack has 8 TCP connections in all, so a run holds a
-//! few at most. Addresses that would mean this machine, everybody or a group are refused.
+//! TCP and UDP sockets of a program. The kernel stack has 8 TCP connections in all, so a run holds a few at most.
+//! Addresses that would mean this machine, everybody or a group are refused. A socket is bound to every address of
+//! the machine or not at all: one meant for this machine only (127.0.0.1) is never opened to the network.
 
 use super::*;
 use crate::net::{self, Ip};
@@ -25,6 +26,8 @@ struct State {
     peer: Option<(Ip, u16)>,
     read_off: bool,
     write_off: bool,
+    /// The port of `listen` (net/listen.rs).
+    listener: Option<u32>,
     /// Ticks a blocking receive waits (SO_RCVTIMEO); 0: no limit.
     timeout: u64,
 }
@@ -41,13 +44,16 @@ pub(in super::super) struct Inet {
 impl Drop for Inet {
     fn drop(&mut self) {
         self.count.sockets.fetch_sub(1, Ordering::AcqRel);
-        if let Some(tcp) = self.state.lock().tcp {
+        let state = *self.state.lock();
+        if let Some(tcp) = state.tcp {
             net::tcp_abandon(tcp);
             self.count.connections.fetch_sub(1, Ordering::AcqRel);
         }
-        let port = self.state.lock().port;
-        if port != 0 {
-            net::udp_release(port);
+        if let Some(listener) = state.listener {
+            net::tcp_unlisten(listener);
+        }
+        if self.udp && state.port != 0 {
+            net::udp_release(state.port);
         }
     }
 }
@@ -122,10 +128,13 @@ impl Inet {
     }
 
     pub(super) fn bind(&self, raw: &[u8]) -> i64 {
-        let (_, port) = match parse(raw) {
+        let (ip, port) = match parse(raw) {
             Ok(a) => a,
             Err(e) => return e,
         };
+        if ip != [0; 4] && Some(ip) != net::own_ip() {
+            return EADDRNOTAVAIL; // there is no loopback: such a socket would be open to the network instead
+        }
         // no program passes itself off as a name or address server
         if port != 0 && port < 1024 {
             return EACCES;
@@ -133,6 +142,9 @@ impl Inet {
         let mut state = self.state.lock();
         if state.port != 0 || state.tcp.is_some() {
             return EINVAL;
+        }
+        if !self.udp {
+            state.port = port; // `listen` takes it
         }
         if self.udp {
             if port == 0 {
@@ -181,6 +193,11 @@ impl Inet {
             let arrived = state.port != 0 && net::udp_take(state.port, state.peer, true).is_some();
             return events & (OUT | if arrived { IN } else { 0 });
         }
+        if let Some(listener) = state.listener {
+            // not while the run holds all the connections it may: `accept` could not take one
+            let room = self.count.connections.load(Ordering::Acquire) < TCP_PER_RUN;
+            return events & if room && net::tcp_waiting(listener).0 { IN } else { 0 };
+        }
         let Some(tcp) = state.tcp else { return HANGUP | (events & OUT) };
         let (waiting, over, _) = net::tcp_status(tcp);
         let readable = waiting > 0 || over || state.read_off;
@@ -189,6 +206,9 @@ impl Inet {
 
     pub(super) fn activity(&self) -> u64 {
         let state = *self.state.lock();
+        if let Some(listener) = state.listener {
+            return net::tcp_waiting(listener).1;
+        }
         match state.tcp {
             Some(tcp) => net::tcp_status(tcp).2 as u64,
             None => {
@@ -231,7 +251,8 @@ impl Process {
             sock.state.lock().peer = Some(to);
             return 0;
         }
-        if sock.state.lock().tcp.is_some() {
+        let state = *sock.state.lock();
+        if state.tcp.is_some() || state.listener.is_some() {
             return EISCONN;
         }
         if sock.count.connections.fetch_add(1, Ordering::AcqRel) >= TCP_PER_RUN {
@@ -303,6 +324,65 @@ impl Process {
         match self.unlocked(|| net::udp_send(to.0, port, to.1, data)) {
             Ok(()) => data.len() as i64,
             Err(_) => ENETUNREACH,
+        }
+    }
+
+    /// `listen`: the port is open to the network from here on, until the socket's last descriptor is closed.
+    pub(super) fn inet_listen(&mut self, sock: &Inet, backlog: u64) -> i64 {
+        if sock.udp {
+            return EOPNOTSUPP;
+        }
+        if net::own_ip().is_none() {
+            return ENETUNREACH;
+        }
+        let mut state = sock.state.lock();
+        if state.listener.is_some() {
+            return 0;
+        }
+        if state.tcp.is_some() {
+            return EINVAL;
+        }
+        let port = match state.port {
+            0 => 40000 + u16::from_le_bytes(crate::rng::bytes::<2>()) % 20000,
+            port => port,
+        };
+        let Some(listener) = net::tcp_listen(port, backlog.min(64) as usize) else { return EADDRINUSE };
+        (state.port, state.listener) = (port, Some(listener));
+        0
+    }
+
+    /// The next connection of a listening socket, as a new socket, and who it is from.
+    pub(super) fn inet_accept(&mut self, sock: &Inet, nonblock: bool) -> Result<(Inet, (Ip, u16)), i64> {
+        let start = cpu::ticks();
+        loop {
+            let state = *sock.state.lock();
+            let Some(listener) = state.listener else { return Err(EINVAL) };
+            if sock.count.connections.fetch_add(1, Ordering::AcqRel) < TCP_PER_RUN {
+                if let Some(accepted) = net::tcp_accept(listener) {
+                    let made = Inet::new(false, nonblock, &sock.count);
+                    let new = match made {
+                        Ok(new) => new,
+                        Err(e) => {
+                            net::tcp_abandon(accepted.socket);
+                            sock.count.connections.fetch_sub(1, Ordering::AcqRel);
+                            return Err(e);
+                        }
+                    };
+                    let mut fresh = new.state.lock();
+                    (fresh.tcp, fresh.peer, fresh.port) = (Some(accepted.socket), Some(accepted.peer), state.port);
+                    drop(fresh);
+                    return Ok((new, accepted.peer));
+                }
+            }
+            sock.count.connections.fetch_sub(1, Ordering::AcqRel);
+            let late = state.timeout != 0 && cpu::ticks() >= start + state.timeout;
+            if sock.nonblock.load(Ordering::Acquire) || late {
+                return Err(EAGAIN);
+            }
+            if self.interrupted() {
+                return Err(EINTR);
+            }
+            self.sleep_unlocked(key(&*self.shared.events));
         }
     }
 

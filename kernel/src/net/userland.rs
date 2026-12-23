@@ -58,7 +58,7 @@ pub fn tcp_abandon(socket: Socket) {
 
 /// Is there something for `reap` to do?
 pub fn reap_pending() -> bool {
-    !ABANDONED.lock().is_empty() || !CLOSED.lock().is_empty()
+    !ABANDONED.lock().is_empty() || !CLOSED.lock().is_empty() || super::listen::unlisten_pending()
 }
 
 /// The local ports of programs' datagram sockets, with how many datagrams have arrived for each.
@@ -115,6 +115,7 @@ pub fn udp_arrivals(port: u16) -> u64 {
 /// Closes and forgets the abandoned connections. A FIN that was sent before (shutdown) is sent once more with the next
 /// number, which the peer drops; the connection is gone here either way.
 pub fn reap() {
+    super::listen::close_abandoned();
     let gone = core::mem::take(&mut *ABANDONED.lock());
     let closed = core::mem::take(&mut *CLOSED.lock());
     if gone.is_empty() && closed.is_empty() {
@@ -150,6 +151,14 @@ pub fn udp_take(port: u16, from: Option<(Ip, u16)>, keep: bool) -> Option<(Ip, u
     let at = net.udp.iter().position(|d| d.0 == port && from.is_none_or(|f| f == (d.1, d.2)))?;
     let d = if keep { net.udp[at].clone() } else { net.udp.remove(at) };
     Some((d.1, d.2, d.3))
+}
+
+/// This machine's address, if it has one.
+pub fn own_ip() -> Option<Ip> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut()?;
+    net.reselect();
+    Some(net.ip).filter(|ip| *ip != [0; 4])
 }
 
 /// The name server in use, for a program's resolver.

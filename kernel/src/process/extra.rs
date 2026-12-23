@@ -152,7 +152,7 @@ impl Process {
             89 => self.readlink(a, b, c),
             267 if a as i32 == -100 => self.readlink(b, c, d),
             // faccessat and faccessat2
-            269 | 439 => self.access_at(a, b),
+            269 | 439 => self.access_at(a, b, c),
             // time
             201 => {
                 let now = crate::clock::unix_time();

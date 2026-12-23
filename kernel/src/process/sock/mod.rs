@@ -1,16 +1,18 @@
 //! Sockets of Linux programs: TCP and UDP clients over the kernel's stack (inet.rs), named Unix stream sockets of one
 //! run (unix.rs) and the calls on all of them. Connected Unix sockets are pipe ends (socketpair.rs). Every pointer and
 //! length comes from the program and is checked; the network is used with the rights of the session that started the
-//! program, like `http` and `fetch`. No socket listens on the network.
+//! program, like `http` and `fetch`. A port is open to the network only while a program listens on it.
 
 mod inet;
 mod msg;
+mod rights;
 mod unix;
 
 use super::*;
 use pipe::PipeEnd;
 
 pub(super) use inet::Count;
+pub(super) use rights::Passed;
 pub(super) use unix::Registry;
 
 pub(super) const AF_UNIX: u64 = 1;
@@ -25,6 +27,7 @@ pub(super) const MSG_TRUNC: u64 = 0x20;
 pub(super) const MSG_DONTWAIT: u64 = 0x40;
 pub(super) const MSG_WAITALL: u64 = 0x100;
 pub(super) const MSG_NOSIGNAL: u64 = 0x4000;
+pub(super) const MSG_CMSG_CLOEXEC: u64 = 0x4000_0000;
 pub(super) const ENOTSOCK: i64 = -88;
 pub(super) const EDESTADDRREQ: i64 = -89;
 pub(super) const EMSGSIZE: i64 = -90;
@@ -33,6 +36,7 @@ pub(super) const EPROTONOSUPPORT: i64 = -93;
 pub(super) const EOPNOTSUPP: i64 = -95;
 pub(super) const EAFNOSUPPORT: i64 = -97;
 pub(super) const EADDRINUSE: i64 = -98;
+pub(super) const EADDRNOTAVAIL: i64 = -99;
 pub(super) const ENETUNREACH: i64 = -101;
 pub(super) const ECONNRESET: i64 = -104;
 pub(super) const EISCONN: i64 = -106;
@@ -186,8 +190,7 @@ impl Process {
     fn listen(&mut self, descriptor: u64, backlog: u64) -> i64 {
         match self.sock_of(descriptor).as_deref() {
             Some(Sock::Unix(s)) => s.listen(backlog),
-            // no server sockets on the network
-            Some(Sock::Inet(_)) => EOPNOTSUPP,
+            Some(Sock::Inet(s)) => self.inet_listen(s, backlog),
             None => EINVAL,
         }
     }
@@ -198,7 +201,18 @@ impl Process {
         }
         match self.sock_of(descriptor).as_deref() {
             Some(Sock::Unix(s)) => self.unix_accept(s, address, length, flags),
-            Some(Sock::Inet(_)) => EOPNOTSUPP,
+            Some(Sock::Inet(s)) => {
+                let (new, (ip, port)) = match self.inet_accept(s, flags & SOCK_NONBLOCK != 0) {
+                    Ok(accepted) => accepted,
+                    Err(e) => return e,
+                };
+                let descriptor = self.add_special(fds::Special::Socket(Arc::new(Sock::Inet(new))));
+                if descriptor >= 0 && self.put_sockaddr(address, length, &inet::address_of(ip, port)) != 0 {
+                    self.close(descriptor as u64);
+                    return EFAULT;
+                }
+                self.close_on_exec(descriptor, flags & SOCK_CLOEXEC != 0)
+            }
             None => EINVAL,
         }
     }

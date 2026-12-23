@@ -63,6 +63,7 @@ mod api;
 mod choose;
 mod dhcp;
 mod e1000;
+mod listen;
 mod reasm;
 pub(crate) use stack::selftest as tcp_selftest;
 mod rtl8139;
@@ -77,6 +78,7 @@ pub use choose::usb_changed;
 pub use choose::{attach_usb, init, init_late};
 use dhcp::*;
 use e1000::*;
+pub use listen::{tcp_accept, tcp_listen, tcp_unlisten, tcp_waiting};
 use stack::*;
 pub use tcp::*;
 pub use udp::udp_exchange;
@@ -105,6 +107,8 @@ struct Net {
     dhcp: bool,
     udp: Vec<(u16, Ip, u16, Vec<u8>)>, // received datagrams: local port, sender, its port, data
     conns: Vec<Conn>,
+    /// Ports that programs listen on (`listen`).
+    listeners: Vec<listen::Listener>,
     next_socket: u32,
 }
 

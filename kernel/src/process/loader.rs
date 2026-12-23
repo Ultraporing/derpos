@@ -118,7 +118,7 @@ impl Process {
         self.aux[1..4].copy_from_slice(&[size, count, entry]);
         let Some(name) = interpreter else { return Ok(entry) };
         // a dynamically linked program: the interpreter (ld.so) relocates it and loads its libraries
-        let base = image + INTERPRETER;
+        let base = IMAGE + INTERPRETER; // also for a program that lies low itself
         let name_only = name.rsplit('/').next().unwrap_or(&name);
         let file = fetch(&name)
             .or_else(|| fetch(name_only))
