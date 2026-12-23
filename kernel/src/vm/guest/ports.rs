@@ -2,9 +2,11 @@
 //! short lock (`Legacy`), the PCI bus behind its own, so a processor that waits for a disk holds up no other one that
 //! only talks to the timer or the serial port.
 
+use super::pci::{self, Bus};
 use super::vcpu::Vcpu;
-use super::{Legacy, Machine, OUTPUT_MAX, acpi, pit, screen};
+use super::{Legacy, Machine, OUTPUT_MAX, acpi, piix, pit, screen};
 use alloc::string::String;
+use core::sync::atomic::Ordering::SeqCst;
 
 /// SCI_EN: the guest is in ACPI mode from the start.
 const ACPI_MODE: u16 = 1;
@@ -31,36 +33,59 @@ impl Vcpu {
         if let Some(value) = self.shared.platform_in(port, bytes) {
             return value;
         }
+        let moved = self.shared.moved(port);
+        if moved != port
+            && let Some(value) = self.shared.platform_in(moved, bytes)
+        {
+            return value;
+        }
+        if !self.shared.on_pci(port) {
+            return u32::MAX; // nothing there
+        }
         let mut pci = self.shared.pci.lock();
-        let moved = pci.power_port(port);
-        let value = if moved != port { self.shared.platform_in(moved, bytes) } else { None };
-        let value = value.or_else(|| pci.read(port, bytes)).unwrap_or(u32::MAX); // else nothing there
+        let value = pci.read(port, bytes).unwrap_or(u32::MAX);
         self.shared.pci_lines(&mut pci);
         value
     }
 
     /// `wide` holds the value; only its low `bytes` count.
     pub(super) fn port_out(&mut self, port: u16, bytes: u8, wide: u32) -> Result<(), String> {
-        if let Some(done) = self.shared.platform_out(port, bytes, wide) {
-            return done;
+        let mut done = self.shared.platform_out(port, bytes, wide);
+        let moved = self.shared.moved(port);
+        if done.is_none() && moved != port {
+            done = self.shared.platform_out(moved, bytes, wide);
         }
-        let mut pci = self.shared.pci.lock();
-        let moved = pci.power_port(port);
-        if moved != port
-            && let Some(done) = self.shared.platform_out(moved, bytes, wide)
-        {
-            return done;
+        if done.is_none() {
+            if !self.shared.on_pci(port) {
+                return Ok(());
+            }
+            let mut pci = self.shared.pci.lock();
+            pci.write(port, bytes, wide);
+            self.shared.publish_ports(&pci);
+            self.shared.pci_lines(&mut pci);
         }
-        pci.write(port, bytes, wide);
-        self.shared.pci_lines(&mut pci);
-        drop(pci);
-        // a disk or the network card may have work now, which the boot processor does
+        // what was written may be work for the boot processor: a disk, the network card, output, a key, the timer
         self.call_boot_processor();
-        Ok(())
+        done.unwrap_or(Ok(()))
     }
 }
 
 impl Machine {
+    /// The ports of the PCI bus and its devices, readable without its lock, which is held while disks are read.
+    pub(super) fn publish_ports(&self, bus: &Bus) {
+        for (published, window) in self.windows.iter().zip(bus.windows()) {
+            published.store(window, SeqCst);
+        }
+    }
+
+    fn moved(&self, port: u16) -> u16 {
+        piix::power_port(self.windows[0].load(SeqCst) as u16, port)
+    }
+
+    fn on_pci(&self, port: u16) -> bool {
+        pci::decoded(core::array::from_fn(|i| self.windows[i].load(SeqCst)), port)
+    }
+
     /// `IN` from a device outside the PCI bus; `None` if the port is none of theirs.
     fn platform_in(&self, port: u16, bytes: u8) -> Option<u32> {
         if port == acpi::PM_TIMER && bytes == 4 {

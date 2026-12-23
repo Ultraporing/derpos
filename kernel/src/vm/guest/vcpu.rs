@@ -35,6 +35,10 @@ pub struct Vcpu {
     nmi: bool,
     /// An NMI is being handled: the next one waits for IRET.
     nmi_blocked: bool,
+    /// Where the IRET stands that was let run: once the guest is elsewhere it has completed.
+    iret: Option<u64>,
+    /// The last entry was put off for a device request; never twice in a row, so that others cannot keep it out.
+    put_off: bool,
 }
 
 impl Vcpu {
@@ -42,7 +46,18 @@ impl Vcpu {
         let state = if index == 0 { State::Running } else { State::WaitsForStartUp };
         let apic = Apic::new(index as u8);
         shared.bus.publish(index, &apic);
-        Vcpu { index, control, registers, apic, shared, state, nmi: false, nmi_blocked: false }
+        Vcpu {
+            index,
+            control,
+            registers,
+            apic,
+            shared,
+            state,
+            nmi: false,
+            nmi_blocked: false,
+            iret: None,
+            put_off: false,
+        }
     }
 
     /// Runs the processor until the machine stops; the boot processor has the `outside` and serves the devices.
@@ -70,6 +85,9 @@ impl Vcpu {
             self.interrupt();
             let Some(code) = self.enter() else { continue };
             self.control.redeliver();
+            if self.iret.is_some_and(|at| at != self.control.rip_full()) {
+                (self.iret, self.nmi_blocked) = (None, false);
+            }
             // CR8 writes of the guest change the task priority without an exit
             let class = self.control.task_class();
             if class != self.apic.tpr >> 4 {
@@ -91,7 +109,8 @@ impl Vcpu {
             shared.quiet.fetch_and(!(1 << self.index), SeqCst);
         }
         let Events { nmi, init, startup } = shared.bus.take(self.index, &mut self.apic);
-        self.nmi |= nmi;
+        // a processor that waits for its start-up message takes none
+        self.nmi |= nmi && self.state != State::WaitsForStartUp;
         if init {
             self.reset()?;
         }
@@ -116,7 +135,7 @@ impl Vcpu {
         self.registers = Registers::default();
         self.apic = Apic::new(self.index as u8);
         self.shared.bus.publish(self.index, &self.apic);
-        (self.state, self.nmi, self.nmi_blocked) = (State::WaitsForStartUp, false, false);
+        (self.state, self.nmi, self.nmi_blocked, self.iret) = (State::WaitsForStartUp, false, false, None);
         Ok(())
     }
 
@@ -158,7 +177,11 @@ impl Vcpu {
         let bit = 1 << self.index;
         if !quiet {
             shared.quiet.fetch_and(!bit, SeqCst);
-        } else if shared.quiet.fetch_or(bit, SeqCst) | bit == shared.bus.all() && !shared.bus.any_event() {
+        } else if shared.quiet.fetch_or(bit, SeqCst) | bit == shared.bus.all()
+            && !shared.bus.any_event()
+            // one that took its message between the two looks has withdrawn its bit before that
+            && shared.quiet.load(SeqCst) == shared.bus.all()
+        {
             shared.stop("the guest halted for good".into());
         }
     }
@@ -190,7 +213,9 @@ impl Vcpu {
         // with interrupts off from here on, one sent after the look at the mailbox ends the guest at once
         cpu::cli();
         mailbox.host.store(cpu::apic_id(), SeqCst);
-        let clear = !shared.bus.pending(self.index) && !shared.stopped();
+        let attention = self.index == 0 && shared.attention.load(SeqCst);
+        self.put_off = attention && !self.put_off;
+        let clear = !shared.bus.pending(self.index) && !self.put_off && !shared.stopped();
         let code = clear.then(|| self.control.run_raw(&mut self.registers));
         mailbox.host.store(NOWHERE, SeqCst);
         cpu::sti();
@@ -243,8 +268,8 @@ impl Vcpu {
             0x64 => self.control.close_window(),
             0x72 => self.cpuid(),
             0x74 => {
-                // the NMI handler returns
-                self.nmi_blocked = false;
+                // the NMI handler is about to return: this exit comes before the IRET, which now runs
+                self.iret = Some(self.control.rip_full());
                 self.control.watch_iret(false);
             }
             0x7C => self.msr(),

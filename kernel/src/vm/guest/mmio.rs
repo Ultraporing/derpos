@@ -34,7 +34,11 @@ impl Vcpu {
         let mut code = [0; 15];
         for (i, byte) in code.iter_mut().enumerate() {
             let at = paging.translate(&mut space, rip.wrapping_add(i as u64), false, false).ok();
-            let Some(&mut [b]) = at.and_then(|at| space.at(at, 1)) else { return (code, i) };
+            let mut b = [0];
+            if !at.is_some_and(|at| space.read(at, &mut b)) {
+                return (code, i);
+            }
+            let [b] = b;
             *byte = b;
         }
         (code, 15)
@@ -122,9 +126,9 @@ impl Vcpu {
                 }
                 if register && offset & 3 == 0 && size >= 4 {
                     let mut pci = self.shared.pci.lock();
-                    pci.memory_write(address, value as u32, self.shared.ram.bytes());
+                    pci.memory_write(address, value as u32, self.shared.ram.mem());
                     if size == 8 {
-                        pci.memory_write(address + 4, (value >> 32) as u32, self.shared.ram.bytes());
+                        pci.memory_write(address + 4, (value >> 32) as u32, self.shared.ram.mem());
                     }
                     self.shared.pci_lines(&mut pci);
                     drop(pci);

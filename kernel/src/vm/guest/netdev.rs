@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+use super::guestmem::Mem;
 use super::nat::{GUEST_MAC, Ip, Nat, Out};
 use super::queue::{Chain, QUEUE, Rings, Segment, put};
 use alloc::collections::VecDeque;
@@ -95,7 +96,7 @@ impl Nic {
     }
 
     /// Takes what the guest sends and what came for it, and fills its receive buffers.
-    pub fn serve(&mut self, ram: &mut [u8], link: &mut dyn Link) {
+    pub fn serve(&mut self, ram: Mem, link: &mut dyn Link) {
         if self.send {
             self.send = self.transmit(ram, link);
         }
@@ -109,7 +110,7 @@ impl Nic {
     }
 
     /// Sends frames of the guest; true if some are left.
-    fn transmit(&mut self, ram: &mut [u8], link: &mut dyn Link) -> bool {
+    fn transmit(&mut self, ram: Mem, link: &mut dyn Link) -> bool {
         let Some(rings) = Rings::at(ram, self.pages[1]) else { return false };
         let mut chain: Chain = [Segment::default(); QUEUE as usize];
         for _ in 0..BUDGET {
@@ -123,7 +124,9 @@ impl Nic {
             if let Some(count) = rings.chain(ram, head, &mut chain) {
                 for s in chain[..count].iter().filter(|s| !s.write) {
                     let take = s.length.min((HEADER + FRAME_MAX + 1).saturating_sub(data.len()));
-                    data.extend_from_slice(&ram[s.at..s.at + take]);
+                    let from = data.len();
+                    data.resize(from + take, 0);
+                    ram.read(s.at, &mut data[from..]);
                 }
             }
             if (HEADER..=HEADER + FRAME_MAX).contains(&data.len())
@@ -141,7 +144,7 @@ impl Nic {
         true
     }
 
-    fn deliver(&mut self, ram: &mut [u8]) {
+    fn deliver(&mut self, ram: Mem) {
         let Some(rings) = Rings::at(ram, self.pages[0]) else { return };
         let mut chain: Chain = [Segment::default(); QUEUE as usize];
         for _ in 0..BUDGET {

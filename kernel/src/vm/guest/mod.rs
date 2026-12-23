@@ -13,6 +13,7 @@ mod cpu;
 pub mod find;
 mod firmware;
 mod fwcfg;
+mod guestmem;
 mod i8042;
 mod insn;
 mod ioapic;
@@ -113,6 +114,8 @@ pub(super) struct Machine {
     /// The PCI bus and its devices; held while they read the disks, so waiting for it sleeps.
     pci: Mutex<Bus>,
     has_pci: bool,
+    /// `Bus::windows`, as the last write to the bus left them.
+    windows: [AtomicU32; pci::WINDOWS],
     firmware: bool,
     started: u64,
     /// Processors that only a message of another one can let go.
@@ -126,7 +129,7 @@ pub(super) struct Machine {
 
 impl Machine {
     fn memory(&self) -> usize {
-        self.ram.bytes().len()
+        self.ram.mem().len()
     }
 
     /// Ticks of a clock of `hz` since the start.
@@ -202,11 +205,11 @@ impl Machine {
 
     /// Brings the interrupt lines up to date and hands on what the guest shows; the boot processor's part.
     fn serve(&self, outside: &mut Outside, flush: bool) {
-        let Outside { console, backing, link, shown, output } = outside;
+        let Outside { console, backing, link, shown, output, picture } = outside;
         self.attention.store(false, SeqCst);
         if self.has_pci {
             let mut pci = self.pci.lock();
-            pci.serve(self.ram.bytes(), *backing, *link, |line, level| {
+            pci.serve(self.ram.mem(), *backing, *link, |line, level| {
                 self.legacy.lock().irqs.set(line, level, &self.bus);
             });
         }
@@ -240,8 +243,12 @@ impl Machine {
             && rdtsc().wrapping_sub(*shown) > tsc_per_second() / 30
         {
             *shown = rdtsc();
-            if let Some(bytes) = self.ram.bytes().get(frame.at..frame.at + frame.bytes()) {
-                console.picture(bytes, frame);
+            // a copy, as the guest draws while it is shown
+            if picture.try_reserve(frame.bytes().saturating_sub(picture.len())).is_ok() {
+                picture.resize(frame.bytes(), 0);
+                if self.ram.mem().read(frame.at, picture) {
+                    console.picture(picture, frame);
+                }
             }
         }
     }
@@ -256,6 +263,8 @@ pub(super) struct Outside<'a> {
     shown: u64,
     /// The serial output on its way to the screen.
     output: Vec<u8>,
+    /// The copy of the picture that is shown.
+    picture: Vec<u8>,
 }
 
 pub struct Guest {
@@ -280,7 +289,7 @@ impl Guest {
     ) -> Result<Guest, &'static str> {
         svm::available()?;
         let cpus = cpus.clamp(1, lapics::MAX);
-        let ram = Ram::new(bytes)?;
+        let mut ram = Ram::new(bytes)?;
         let entry = boot::load(ram.bytes(), kernel, initrd, cmdline, screen)?;
         let screen = screen.and_then(|s| s.frame(bytes));
         let pci = Bus::new(disks, overlay, network);
@@ -304,8 +313,10 @@ impl Guest {
         firmware: Option<fwcfg::FwCfg>,
     ) -> Result<Guest, &'static str> {
         let has_firmware = firmware.is_some();
+        let mut irqs = Irqs::new();
+        irqs.ioapic.set_id(cpus as u8);
         let legacy = Legacy {
-            irqs: Irqs::new(),
+            irqs,
             pit: Pit::default(),
             uart: Uart::default(),
             keys: I8042::default(),
@@ -319,6 +330,7 @@ impl Guest {
             ram,
             bus: Lapics::new(cpus),
             has_pci: !pci.is_empty(),
+            windows: core::array::from_fn(|_| AtomicU32::new(0)),
             legacy: Lock::new(legacy),
             pci: Mutex::new(pci),
             firmware: has_firmware,
@@ -328,6 +340,7 @@ impl Guest {
             stopping: AtomicBool::new(false),
             end: Lock::new(None),
         });
+        shared.publish_ports(&shared.pci.lock());
         let mut others = Vec::new();
         for index in 1..shared.bus.count() {
             let control = Control::new(shared.ram.root())?;
@@ -345,7 +358,7 @@ impl Guest {
         // every further processor gets a thread, which the scheduler spreads over the host's cores
         let threads: Vec<task::Handle> =
             self.others.drain(..).map(|mut other| task::spawn(move || other.run(None))).collect();
-        let mut outside = Outside { console, backing, link, shown: 0, output: Vec::new() };
+        let mut outside = Outside { console, backing, link, shown: 0, output: Vec::new(), picture: Vec::new() };
         self.boot.run(Some(&mut outside));
         threads.iter().for_each(task::Handle::join);
         let rest = core::mem::take(&mut self.boot.shared.legacy.lock().output);

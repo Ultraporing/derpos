@@ -34,7 +34,7 @@ impl Overlay {
     }
 
     /// Is `bytes` (whole sectors) from `sector` on inside the disk?
-    fn inside(&self, sector: u64, bytes: usize) -> bool {
+    pub fn inside(&self, sector: u64, bytes: usize) -> bool {
         bytes % SECTOR == 0 && sector.checked_add((bytes / SECTOR) as u64).is_some_and(|end| end <= self.sectors)
     }
 

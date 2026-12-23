@@ -66,6 +66,11 @@ impl IoApic {
         }
     }
 
+    /// The ID the ACPI tables name.
+    pub fn set_id(&mut self, id: u8) {
+        self.id = u32::from(id & 0xF) << 24;
+    }
+
     pub fn read(&self, offset: u16) -> u32 {
         match offset {
             0x00 => self.select.into(),

@@ -46,11 +46,10 @@ impl Block {
         unsafe { core::slice::from_raw_parts_mut(self.start, self.layout.size()) }
     }
 
-    /// Memory a guest runs on: the guest writes it while the host does, so the host takes what it reads as hostile and
-    /// checks only its own copies. No reference is kept across an entry of the block's owner.
-    #[allow(clippy::mut_from_ref)]
-    pub fn shared(&self) -> &mut [u8] {
-        unsafe { core::slice::from_raw_parts_mut(self.start, self.layout.size()) }
+    /// Where it lies and how long it is, for memory a guest runs on: the guest writes it while the host does, so the
+    /// host makes no reference to it and takes what it reads as hostile.
+    pub fn raw(&self) -> (*mut u8, usize) {
+        (self.start, self.layout.size())
     }
 
     pub fn write<T: Copy>(&mut self, offset: usize, value: T) {

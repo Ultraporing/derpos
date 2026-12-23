@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed (review of the guest processors, #26): NMI blocking ends only after IRET, no false "halted for good", no tick of delay for a device request of a further processor, no wait for the disks on unclaimed ports, guest memory is only copied through raw pointers, the I/O APIC has an ID of its own.
 - Fixed: a large guest could fail with "out of memory for the guest" after an earlier one although enough was free: what stayed allocated meanwhile (disk cache, thread stacks) split the free memory. Blocks of 16 MiB and more now come from the top of the heap (#26).
 - `guest -p N` gives the virtual machine up to 8 processors: local APICs with inter-processor interrupts, INIT and start-up messages and NMI, ACPI tables that list them, each processor on a thread of its own (#26).
 - New (#26): under UEFI firmware the guest's disks are SATA disks on an AHCI controller, and `guest -d d1` gives it a whole disk with its partition table, never written and refused while a volume of it is mounted with `-w` (docs/guest.md).
