@@ -32,6 +32,7 @@ pub const SHELL: Group = Group {
         "top shows CPU load, memory, threads and the sorting",
         "checksum, compression and TLS crypto selftest",
         "the physical memory map is there and supervisor only",
+        "the kernel image, heap and stacks are in the upper half",
     ],
     run: g_shell,
 };

@@ -203,6 +203,7 @@ extern "win64" fn machine(handover: u64) -> ! {
     let memory = unsafe { core::slice::from_raw_parts(&raw const MEMORY_MAP as *const u8, h.map_size) };
     mem::init(memory, descriptor_size);
     paging::init(memory, descriptor_size, fb_base, fb_size);
+    mem::rebase();
     if linear {
         console::firmware_moved(phys::ptr(fb_base));
     }

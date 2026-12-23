@@ -239,6 +239,8 @@ fn execute_one(line: &str, runtime: &efi::RuntimeServices, files: &mut Files) {
             } else {
                 println!("physical memory map: MISSING");
             }
+            let place = if crate::phys::kernel_is_high() { "in the upper half" } else { "NOT in the upper half" };
+            println!("kernel image, heap and stacks: {place}");
             println!(
                 "UMIP: {}",
                 if umip { "on" } else { "off (kept off: guest programs may read the descriptor tables)" }

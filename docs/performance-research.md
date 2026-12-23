@@ -155,7 +155,7 @@ at 4 KiB is QEMU's NVMe model (doorbell, a bottom half for the submission queue,
 the completion queue), not the driver's wait.
 
 What changed (`kernel/src/nvme/`): the device reads and writes the caller's buffer itself when it is heap memory
-(identity mapped in every address space, `mem::is_heap`) and dword aligned, so the bounce copy is gone; one command
+(physically contiguous and in every address space, `mem::is_heap`) and dword aligned, so the bounce copy is gone; one command
 moves up to MDTS (QEMU: 512 KiB; at most 1 MiB) instead of 64 KiB; the commands of one request (up to 8) go out behind
 one doorbell and their completions are collected with one head doorbell. Completions are checked (command id and
 submission queue head inside the queue, the id of a command that is out); a timeout or a wrong completion turns the

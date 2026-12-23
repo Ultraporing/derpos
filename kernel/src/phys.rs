@@ -2,8 +2,9 @@
 //! the kernel uses for them. All RAM and device memory is reached through the physical map in the upper half
 //! (paging.rs: the same tables as the identity map, without execution), so no code may take one number for the other.
 //!
-//! The kernel image has a window of its own (`higher.rs`); heap and stacks are still in the identity map, where a
-//! pointer is the physical address, which `virt_to_phys` also accepts.
+//! The heap, and with it every stack, is in the physical map; the kernel image has a window of its own
+//! (`higher.rs`). The identity map stays for the firmware's runtime services and the Linux modules: a pointer into
+//! it is the physical address, which `virt_to_phys` also accepts.
 
 use crate::higher::WINDOW;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -55,4 +56,12 @@ pub fn check() -> bool {
     OFFSET.load(Ordering::Relaxed) == BASE
         // SAFETY: a static of the kernel, seen through the other mapping
         && unsafe { ptr::<u64>(at).read_volatile() } == PROBE.load(Ordering::Relaxed)
+}
+
+/// For the `security` command: the image, the heap and the running stack are in the upper half.
+pub fn kernel_is_high() -> bool {
+    static IN_IMAGE: u8 = 0;
+    let (heap, stack) = (alloc::boxed::Box::new(0u8), 0u8);
+    let high = |at: *const u8| at as u64 >= BASE;
+    high(&IN_IMAGE) && high(&*heap) && high(core::hint::black_box(&stack))
 }

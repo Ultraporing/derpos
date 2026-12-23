@@ -174,7 +174,8 @@ impl Module {
         let mut next_stub = size.next_multiple_of(STUB);
         size = next_stub + symtab.size / 24 * STUB;
         let mut image = alloc::vec![Page([0; 4096]); size.div_ceil(4096).max(1)];
-        let base = image.as_mut_ptr() as u64;
+        // the identity map: below 2 GiB, as the modules need, and executable
+        let base = crate::phys::of(image.as_mut_ptr());
         // the heap hands out the lowest block that fits, so this fails only if nothing below 2 GiB is free
         if base + (image.len() * 4096) as u64 > 1 << 31 {
             return Err("no memory for the module below 2 GiB");
@@ -267,7 +268,7 @@ impl Module {
     /// The module is code that runs with all rights of the kernel; `name` must have this signature.
     pub unsafe fn run(&self, name: &str) -> Result<i32, &'static str> {
         let &(_, address) = self.names.iter().find(|n| n.0 == name).ok_or("module has no such function")?;
-        let start = self.image.as_ptr() as u64;
+        let start = crate::phys::of(self.image.as_ptr());
         if address < start || address >= start + (self.image.len() * 4096) as u64 {
             return Err(BAD);
         }
