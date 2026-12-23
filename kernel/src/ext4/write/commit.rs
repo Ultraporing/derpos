@@ -22,13 +22,25 @@ impl Writer {
         Ok(())
     }
 
-    pub(super) fn write_superblock(&mut self, clean: bool) -> Result<()> {
-        let state = rd16(&self.superblock, 0x3A);
-        wr16(&mut self.superblock, 0x3A, if clean { state | 1 } else { state & !1 });
+    pub(super) fn seal_superblock(&mut self) {
         if self.metadata_csum() {
             let sum = crc32c::update(!0, &self.superblock[..0x3FC]);
             wr32(&mut self.superblock, 0x3FC, sum);
         }
+    }
+
+    pub(super) fn set_counts(&mut self, tx: &Tx) {
+        wr32(&mut self.superblock, 0x0C, tx.free_blocks as u32);
+        if self.ext.incompat & crate::ext4::IS_64BIT != 0 {
+            wr32(&mut self.superblock, 0x158, (tx.free_blocks >> 32) as u32);
+        }
+        wr32(&mut self.superblock, 0x10, tx.free_inodes);
+    }
+
+    fn write_superblock(&mut self, clean: bool) -> Result<()> {
+        let state = rd16(&self.superblock, 0x3A);
+        wr16(&mut self.superblock, 0x3A, if clean { state | 1 } else { state & !1 });
+        self.seal_superblock();
         self.ext.volume.write(2, &self.superblock)?;
         self.ext.volume.flush()
     }
@@ -50,15 +62,17 @@ impl Writer {
             self.write_block_run(*block, tx.blocks.get(block).ok_or(DAMAGED)?)?;
             self.ext.volume.flush()?;
         }
-        wr32(&mut self.superblock, 0x0C, tx.free_blocks as u32);
-        if self.ext.incompat & crate::ext4::IS_64BIT != 0 {
-            wr32(&mut self.superblock, 0x158, (tx.free_blocks >> 32) as u32);
-        }
-        wr32(&mut self.superblock, 0x10, tx.free_inodes);
+        self.set_counts(tx);
         self.write_superblock(true)
     }
 
     pub(super) fn commit(&mut self, tx: Tx) -> Result<()> {
+        // A change too large for the journal is refused before anything is written.
+        if let Some(journal) = &self.journal
+            && !journal.fits(self.bs(), tx.blocks.len() + 1)
+        {
+            return Err("change too large for the ext4 journal");
+        }
         // Content and new blocks go where nothing refers to yet.
         for &(block, data) in &tx.data {
             self.write_block_run(block, data)?;
@@ -74,7 +88,7 @@ impl Writer {
             // Only content changed in place: no metadata to update.
             return Ok(());
         }
-        let result = self.write_metadata(&tx);
+        let result = if self.journal.is_some() { self.write_journaled(&tx) } else { self.write_metadata(&tx) };
         if result.is_err() {
             self.failed = true;
         }
@@ -83,7 +97,7 @@ impl Writer {
 
     pub(super) fn change<'a>(&mut self, plan: impl FnOnce(&Writer, &mut Tx<'a>) -> Result<()>) -> Result<()> {
         if self.failed {
-            return Err("an earlier write failed: run e2fsck before writing again");
+            return Err("an earlier write failed: mount again to replay the journal (without one: run e2fsck)");
         }
         self.ext.last = None;
         let mut tx = self.new_tx();

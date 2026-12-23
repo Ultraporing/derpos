@@ -124,6 +124,12 @@ pub const FS_AHCI: Group = Group {
         "DerpFS: write and re-read",
         "DerpFS: non-ASCII names round-trip",
         "DerpFS: structure",
+        "exFAT: rename and move keep the content, only the new names are left",
+        "exFAT: a folder is not moved into itself",
+        "DerpFS: rename and move keep the content, only the new names are left",
+        "DerpFS: a folder is not moved into itself",
+        "exFAT: structure after renaming",
+        "DerpFS: structure after renaming",
     ],
     run: g_fs_ahci,
 };
@@ -182,6 +188,25 @@ pub const FS_4K: Group = Group {
     run: g_fs_4k,
 };
 
+pub const EXT4_JOURNAL: Group = Group {
+    name: "ext4-journal",
+    needs: 0,
+    heavy: false,
+    weight: 15,
+    checks: &[
+        "ext4 journal: a failed checkpoint stops further writes",
+        "ext4 journal: a volume that needs recovery is not mounted read-only",
+        "ext4 journal: mounting read-write replays the journal",
+        "ext4 journal: a wrong superblock checksum stops the replay",
+        "ext4 journal: overlapping journal runs are refused",
+        "ext4 journal: a revoked block past the volume is refused",
+        "ext4 journal: nothing is replayed while a Linux is hibernated",
+        "ext4 journal: the mount at the start does not replay",
+        "ext4 journal: writes after the replay work and leave the journal empty",
+    ],
+    run: g_ext4_journal,
+};
+
 pub const FS_IMAGES: Group = Group {
     name: "fs-images",
     needs: IMAGE,
@@ -209,6 +234,10 @@ pub const FS_IMAGES: Group = Group {
         "NTFS positional writes: structure, sizes and content checked from outside",
         "NTFS read_at: ranges over clusters, fragments, gaps and the end",
         "NTFS stat sizes",
+        "NTFS: moves in a full folder work or are refused, never leaving two names",
+        "NTFS: a rename leaves the volume clean",
+        "NTFS: an interrupted rename leaves the volume dirty and nothing more is written",
+        "NTFS: the leftover name of an interrupted rename is not deleted",
     ],
     run: g_fs_images,
 };

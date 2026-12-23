@@ -18,6 +18,7 @@ mod format;
 mod fs_impl;
 mod mount;
 mod read;
+mod rename;
 mod write;
 
 use format::*;

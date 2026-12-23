@@ -1,10 +1,21 @@
 //! Deleting files and folders.
 
 use super::*;
+use entries::Change;
 
 impl Ntfs {
     /// Deletes a file: its directory entries, its record and its clusters.
     pub(super) fn delete(&mut self, path: &str) -> Result<()> {
+        // the directory entry goes first: a file nobody can find does no harm
+        for update in self.removal(path, false)? {
+            self.write_runs(&update.runs, update.offset, &update.data)?;
+            self.volume.flush()?;
+        }
+        Ok(())
+    }
+
+    /// What deleting `path` writes; nothing is written here. `emptied`: a folder counts as empty.
+    pub(super) fn removal(&mut self, path: &str, emptied: bool) -> Result<Vec<Update>> {
         const NO: &str = "NTFS: this file cannot be deleted yet";
         if !self.writable {
             return Err("read-only filesystem");
@@ -22,7 +33,7 @@ impl Ntfs {
                 AT_STANDARD_INFO | AT_SECURITY => {}
                 AT_INDEX_ROOT if folder && a[8] == 0 && utf16_is(attr_name(a)?, "$I30") => {
                     let value = get(a, le(a, 0x14, 2)? as usize, le(a, 0x10, 4)? as usize)?;
-                    if le(value, 20, 4)? != 0x20 || le(value, 28, 1)? != 0 {
+                    if !emptied && (le(value, 20, 4)? != 0x20 || le(value, 28, 1)? != 0) {
                         return Err("NTFS: the folder is not empty");
                     }
                 }
@@ -40,96 +51,16 @@ impl Ntfs {
         }
         let parent = parent.ok_or(DAMAGED)?;
         let directory = parent & REF_MASK;
+        self.check_name(path, directory, &record)?;
         let mirrored = (self.cluster / self.record_size as u64).max(4);
-        let mut drecord = self.entry_record(parent)?;
+        let drecord = self.entry_record(parent)?;
         if directory < mirrored || find_in_record(&drecord, AT_ATTRIBUTE_LIST, "", None).is_some() {
             return Err(NO);
         }
-        let mut updates = Vec::new();
-
         // 1. the directory entries (leaf entries only)
-        let mut found = 0;
-        let root = find_in_record(&drecord, AT_INDEX_ROOT, "$I30", None).filter(|a| a[8] == 0).ok_or(DAMAGED)?;
-        let root_at = root.as_ptr() as usize - drecord.as_ptr() as usize;
-        let value_at = root_at + le(root, 0x14, 2)? as usize;
-        let mut entries = Vec::new();
-        Self::matches(drecord.get(value_at + 16..).ok_or(DAMAGED)?, value_at + 16, number, &mut entries)?;
-        if !entries.is_empty() {
-            found += entries.len();
-            entries.sort_unstable_by(|a, b| b.cmp(a));
-            let mut removed = 0;
-            for &entry in &entries {
-                let length = le(&drecord, entry + 8, 2)? as usize;
-                if drecord.get(entry + 12).is_none_or(|f| f & 1 != 0) {
-                    return Err(NO);
-                }
-                drecord.drain(entry..entry + length);
-                removed += length;
-            }
-            drecord.resize(self.record_size, 0);
-            let drop = |d: &mut Vec<u8>, at: usize, width: usize| -> Result<()> {
-                let v = le(d, at, width)?.checked_sub(removed as u64).ok_or(DAMAGED)?;
-                d[at..at + width].copy_from_slice(&v.to_le_bytes()[..width]);
-                Ok(())
-            };
-            for (at, width) in
-                [(root_at + 4, 4), (root_at + 0x10, 4), (value_at + 20, 4), (value_at + 24, 4), (0x18, 4)]
-            {
-                drop(&mut drecord, at, width)?;
-            }
-            protect(&mut drecord)?;
-            updates.push(Update {
-                runs: self.mft.clone(),
-                offset: directory * self.record_size as u64,
-                data: drecord,
-                protect: false,
-            });
-        }
-        if let Some(alloc) = self.attr(directory, AT_INDEX_ALLOC, "$I30")? {
-            let root = self.attr(directory, AT_INDEX_ROOT, "$I30")?.ok_or(DAMAGED)?;
-            let block_size = le(&root.value, 8, 4)?;
-            let used = self.attr(directory, AT_BITMAP, "$I30")?.ok_or(DAMAGED)?;
-            if !(512..=65536).contains(&block_size)
-                || !block_size.is_power_of_two()
-                || alloc.resident
-                || alloc.size > 64 << 20
-                || used.size > 1 << 16
-            {
-                return Err(DAMAGED);
-            }
-            let mut flags = alloc::vec![0; used.size as usize];
-            self.read_attr(&used, 0, &mut flags)?;
-            for i in 0..alloc.size / block_size {
-                if flags.get(i as usize / 8).is_none_or(|b| b >> (i % 8) & 1 == 0) {
-                    continue;
-                }
-                let mut block = alloc::vec![0; block_size as usize];
-                self.read_attr(&alloc, i * block_size, &mut block)?;
-                fixup(&mut block, b"INDX")?;
-                let mut at = Vec::new();
-                Self::matches(&block[0x18..], 0x18, number, &mut at)?;
-                if at.is_empty() {
-                    continue;
-                }
-                found += at.len();
-                at.sort_unstable_by(|a, b| b.cmp(a));
-                let mut removed = 0;
-                for &entry in &at {
-                    let length = le(&block, entry + 8, 2)? as usize;
-                    if block.get(entry + 12).is_none_or(|f| f & 1 != 0) {
-                        return Err(NO);
-                    }
-                    block.drain(entry..entry + length);
-                    removed += length;
-                }
-                block.resize(block_size as usize, 0);
-                let total = le(&block, 0x1C, 4)?.checked_sub(removed as u64).ok_or(DAMAGED)?;
-                block[0x1C..0x20].copy_from_slice(&(total as u32).to_le_bytes());
-                protect(&mut block)?;
-                updates.push(Update { runs: alloc.runs.clone(), offset: i * block_size, data: block, protect: false });
-            }
-        }
-        if found != names {
+        let entries = self.change_entries(directory, drecord, number, &[], Change::Remove)?;
+        let mut updates = entries.updates;
+        if entries.found != names {
             return Err("damaged NTFS directory index");
         }
 
@@ -187,12 +118,30 @@ impl Ntfs {
                 }
             }
         }
+        Ok(updates)
+    }
 
-        // the directory entry goes first: a file nobody can find does no harm
-        for update in updates {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
-            self.volume.flush()?;
+    /// The record must have the name it was found by, in the folder it was found in. An entry that does not (left
+    /// over by an interrupted rename) points to a file that lives under another name: freeing it would lose that one.
+    fn check_name(&mut self, path: &str, directory: u64, record: &[u8]) -> Result<()> {
+        let (folder, name) = path.trim_end_matches('/').rsplit_once('/').ok_or(BAD_NAME)?;
+        let wide: Vec<u16> = name.encode_utf16().collect();
+        let upcase = self.upcase()?;
+        let in_folder = self.lookup(folder)?.0 == directory;
+        let mut at = le(record, 0x14, 2)? as usize;
+        while let Some(a) = attr_at(record, at) {
+            if in_folder && le(a, 0, 4)? as u32 == AT_FILE_NAME && a[8] == 0 {
+                let value = get(a, le(a, 0x14, 2)? as usize, le(a, 0x10, 4)? as usize)?;
+                let units: Vec<u16> = get(value, 0x42, le(value, 0x40, 1)? as usize * 2)?
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                if collate(&units, &wide, &upcase) == core::cmp::Ordering::Equal {
+                    return Ok(());
+                }
+            }
+            at += a.len();
         }
-        Ok(())
+        Err("NTFS: this entry does not match the file's own name (an interrupted rename?): run chkdsk")
     }
 }

@@ -117,6 +117,11 @@ impl FileSystem for Ntfs {
         self.delete(path)
     }
 
+    fn rename(&mut self, from: &str, to: &str) -> Result<bool> {
+        self.last = None;
+        self.rename_file(from, to)
+    }
+
     fn sync(&mut self) -> Result<()> {
         self.volume.flush()
     }

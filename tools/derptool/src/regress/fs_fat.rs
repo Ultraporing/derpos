@@ -86,6 +86,8 @@ pub fn g_fs_ahci(r: &mut R) {
     let cursor = p.add(exfat_cursor_steps("d4p1"));
     let derp = p.add(derpfs_steps(5));
     let names = p.add(steps!["lsblk"]);
+    let renamed = p.add(rename_steps("d4p1"));
+    let renamed2 = p.add(rename_steps("d5p2"));
     let all = r.boot(extra, p.steps);
 
     fat_basic_checks(r, "ahci", &all.seg(basic), &ahci);
@@ -97,6 +99,13 @@ pub fn g_fs_ahci(r: &mut R) {
     r.check("exFAT: structure after the changes between reads", exfat_disk_problem(&exfat).is_none());
     r.check("exFAT: lsblk shows the label of the volume", all.seg(names)[0].contains("Stick One"));
     derpfs_checks(r, &all.seg(derp), &derpfs);
+    rename_checks(r, "exFAT", &all.seg(renamed));
+    rename_checks(r, "DerpFS", &all.seg(renamed2));
+    r.check("exFAT: structure after renaming", exfat_disk_problem(&exfat).is_none());
+    r.check(
+        "DerpFS: structure after renaming",
+        r.tool("mkderpfs", &["check".to_string(), s_(&derpfs), "2".to_string()]).0 == 0,
+    );
 }
 
 /// A disk with 4096-byte sectors (NVMe): partitions, reading and writing through the 512-byte view.
@@ -275,6 +284,35 @@ fn range_checks(
     r.check(&format!("{fs_name}: structure after range I/O"), structure);
 }
 
+/// Renaming and moving in place: a longer name (another entry set, another probe slot), a folder into another folder
+/// and not into itself, a move to another folder, only the case.
+fn rename_steps(mount: &str) -> Vec<Step> {
+    steps![
+        format!("mount {mount} -w"),
+        "mkdir rn",
+        "mkdir rn/dir",
+        "write rn/dir/in.txt inner-text",
+        "write rn/a.txt alpha-text",
+        "mv rn/a.txt rn/renamed_to_a_much_longer_name_than_before.txt",
+        "mkdir rn/t",
+        "mv rn/dir rn/t/moved",
+        "mv rn/t rn/t/moved/self",
+        "mv rn/renamed_to_a_much_longer_name_than_before.txt rn/t/b.txt",
+        "mv rn/t/b.txt rn/t/B.TXT",
+        "cat rn/t/B.TXT",
+        "cat rn/t/moved/in.txt",
+        "ls rn",
+        "ls rn/t",
+    ]
+}
+
+fn rename_checks(r: &mut R, fs: &str, o: &Outs) {
+    let kept = o[11].contains("alpha-text") && o[12].contains("inner-text");
+    let names = !o[13].contains("a.txt") && !o[13].contains("dir") && !o[13].contains("renamed");
+    let moved = o[14].contains("moved") && o[14].contains("B.TXT") && !o[14].contains("b.txt");
+    r.check(&format!("{fs}: rename and move keep the content, only the new names are left"), kept && names && moved);
+    r.check(&format!("{fs}: a folder is not moved into itself"), o[8].contains("itself"));
+}
 fn derpfs_steps(disk: usize) -> Vec<Step> {
     let p = format!("d{disk}p2");
     steps![
