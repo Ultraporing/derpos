@@ -64,6 +64,9 @@ unsafe extern "system" {
     fn CreateMenu() -> isize;
     fn CreatePopupMenu() -> isize;
     fn AppendMenuW(menu: isize, flags: u32, id: usize, text: *const u16) -> i32;
+    fn InsertMenuW(menu: isize, before: u32, flags: u32, id: usize, text: *const u16) -> i32;
+    fn GetMenuItemCount(menu: isize) -> i32;
+    fn IsWindow(window: isize) -> i32;
     fn CheckMenuItem(menu: isize, id: u32, check: u32) -> u32;
     fn GetSubMenu(menu: isize, position: i32) -> isize;
     fn LoadMenuW(instance: isize, name: usize) -> isize;
@@ -226,6 +229,26 @@ unsafe fn menu_bar() -> isize {
     }
 }
 
+/// An item inserted before a command of a submenu goes into the submenu; the window of a thread ends with it.
+unsafe fn checks(class: &[u16]) {
+    unsafe {
+        let (bar, sub) = (CreateMenu(), CreatePopupMenu());
+        AppendMenuW(sub, 0, 900, wide("last").as_ptr());
+        AppendMenuW(bar, 0x10, sub as usize, wide("sub").as_ptr());
+        InsertMenuW(bar, 900, 0, 901, wide("first").as_ptr());
+        println!("menus: inserted {} {}", GetMenuItemCount(bar), GetMenuItemCount(sub));
+        let address = class.as_ptr() as usize;
+        let thread = std::thread::spawn(move || {
+            let class = address as *const u16;
+            let none = std::ptr::null();
+            let window = CreateWindowExW(0, class, none, 0x10CF_0000, 500, 100, 100, 80, 0, 0, 0, std::ptr::null());
+            (window, IsWindow(window))
+        });
+        let (window, before) = thread.join().unwrap_or((0, 0));
+        println!("menus: thread window {before} {}", IsWindow(window));
+    }
+}
+
 unsafe fn controls(window: isize) {
     unsafe {
         let child = |class: &str, text: &str, style: u32, [x, y, w, h]: [i32; 4], id: isize| {
@@ -261,6 +284,7 @@ pub fn run() {
             small: 0,
         };
         RegisterClassExW(&description);
+        checks(&class);
         let bar = menu_bar();
         BAR.store(bar as u32, Ordering::Relaxed);
         let title = wide("Menus and controls");

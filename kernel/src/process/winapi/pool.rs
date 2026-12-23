@@ -233,6 +233,10 @@ impl Pool {
         for &i in slots {
             if let Some(o) = self.slots[i].object.as_mut().filter(|o| matches!(o.kind, Kind::Timer | Kind::Wait)) {
                 (o.due, o.period, o.armed) = (0, 0, false);
+                // nor armed again when a callback that is still running returns
+                if let Some(old) = o.old.as_mut() {
+                    old.again = None;
+                }
             }
         }
     }
