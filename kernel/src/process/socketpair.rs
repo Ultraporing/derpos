@@ -120,6 +120,8 @@ impl Process {
         let ticks = seconds.min(3600) * cpu::TIMER_HZ + micro.min(999_999) * cpu::TIMER_HZ / 1_000_000;
         match self.sock_of(descriptor) {
             Some(sock) => set_timeout(Some(&*sock), ticks),
+            // a plain pipe keeps blocking: the option belongs to sockets
+            None if !self.is_socket(descriptor) => {}
             None => {
                 if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.as_ref()) {
                     end.timeout.store(ticks, Ordering::Release);
