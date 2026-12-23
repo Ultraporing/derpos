@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.21.0
+
+Milestone "Programs and 32-bit compatibility". Tested in QEMU only; tests on real hardware follow. What is left of its
+issues was moved to follow-up issues.
+
 - Fixed: 32-bit `readlink` buffer pointers, the list box wheel direction, `UnregisterWaitEx` re-arming a wait, menu text of `AppendMenuA`, `InsertMenu` into submenus and windows left behind by an ended thread.
 - Changed (#15): the kernel image, heap and stacks run in the upper half of the address space; `security` says so.
 - Added (#33, part): dynamically linked i386 programs run (the interpreter and libraries of the volume the program is on, glibc and musl), also position independent ones; 32-bit programs get `epoll`, `eventfd`, `signalfd`, `timerfd`, `statx`, `prlimit64`, `mremap` and `pipe2`. `stat` reports an inode number per path, which dynamic linkers need to tell libraries apart.
