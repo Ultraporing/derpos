@@ -107,8 +107,8 @@ impl Ntfs {
             return Err("NTFS: this file cannot be renamed yet (its directory index would split)");
         }
         let Some(renamed) = self.renamed_record(&record, &key)? else {
-            // copy and remove, if the old name can be removed (a folder: once it is empty)
-            return match self.removal(from, true) {
+            // copy and remove, if the old name can be removed (not a filled folder: one of its files might refuse)
+            return match self.removal(from, false) {
                 Ok(_) => Ok(false),
                 Err(_) => Err("NTFS: no room in the file record for the new name"),
             };
