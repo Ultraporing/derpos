@@ -12,15 +12,27 @@ const KERNEL: u32 = 0x7FFF_0000;
 const NO_MODULE: u32 = 126;
 const NO_FUNCTION: u32 = 127;
 
+/// Does `name` mean the program: its file name, with or without `.exe`, or its whole path?
+fn is_program(p: &mut Process, exe: &str, name: &str) -> bool {
+    let same = |a: &str, b: &str| a.replace('\\', "/").eq_ignore_ascii_case(&b.replace('\\', "/"));
+    if name.contains(['/', '\\']) {
+        return same(name, exe) || same(name, &p.installation().windows_name(exe));
+    }
+    let file = exe.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+    let name = name.to_ascii_lowercase();
+    !name.is_empty() && (file == name || file.strip_suffix(".exe") == Some(&name))
+}
+
 /// The module of this name, or 0.
-fn named(p: &Process, name: &str) -> u32 {
+fn named(p: &mut Process, name: &str) -> u32 {
+    let exe = p.exe.clone();
+    let program = is_program(p, &exe, name);
     let Some(win32) = p.win32.as_ref() else { return 0 };
     let stem = stem(name);
     if is_kernel(&stem) {
         return KERNEL;
     }
     let loaded = win32.modules.iter().find(|m| m.stem == stem).map(|m| m.base);
-    let program = p.exe.rsplit(['/', '\\']).next().unwrap_or("").eq_ignore_ascii_case(name);
     loaded.unwrap_or(if program { win32.image } else { 0 })
 }
 
@@ -39,21 +51,22 @@ fn text(p: &mut Process, address: u64, wide: bool) -> Option<String> {
 }
 
 /// The function `name` (`#n`: by number) of the module at `base`, or 0.
-fn procedure(p: &Process, mut base: u32, mut name: String) -> u32 {
-    let Some(win32) = p.win32.as_ref() else { return 0 };
+fn procedure(p: &mut Process, mut base: u32, mut name: String) -> u32 {
     // a chain of forwarders ends somewhere
     for _ in 0..8 {
         if base == KERNEL {
             return Stubs::function("kernel32", &name).unwrap_or(0);
         }
+        let Some(win32) = p.win32.as_ref() else { return 0 };
         let Some(module) = win32.modules.iter().find(|m| m.base == base) else { return 0 };
         let Ok(at) = module.exports.binary_search_by(|e| e.name.cmp(&name)) else { return 0 };
         match &module.exports[at].target {
             Target::Rva(rva) => return module.base + rva,
             Target::Forward(to) => {
                 let Some((dll, function)) = to.rsplit_once('.') else { return 0 };
-                base = named(p, dll);
-                name = String::from(function);
+                let (dll, function) = (String::from(dll), String::from(function));
+                base = named(p, &dll);
+                name = function;
             }
         }
     }
@@ -110,9 +123,7 @@ pub(super) fn call(p: &mut Process, name: &str, args: &[u64; 8]) -> Option<u64> 
             let module = p.win32.as_ref()?.modules.iter().find(|m| m.base as u64 == args[0])?;
             let path = module.path.clone();
             let path = p.installation().windows_name(&path);
-            let length = path.encode_utf16().count() as u64;
-            p.put_wide(args[1], args[2] & 0xFFFF_FFFF, &path);
-            length.min(args[2] & 0xFFFF_FFFF)
+            p.cut_name(path, args[1], args[2], true)
         }
         "FreeLibrary" | "DisableThreadLibraryCalls" => 1,
         _ => return None,
