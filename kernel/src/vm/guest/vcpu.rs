@@ -4,6 +4,7 @@
 
 use super::apic::Apic;
 use super::lapics::{Events, NOWHERE};
+use super::mtrr::Mtrr;
 use super::{Machine, Outside, apic};
 use crate::vm::svm::{Control, Registers};
 use crate::{cpu, task};
@@ -30,6 +31,7 @@ pub struct Vcpu {
     pub(super) control: Control,
     pub(super) registers: Registers,
     pub(super) apic: Apic,
+    pub(super) mtrr: Mtrr,
     pub(super) shared: Arc<Machine>,
     state: State,
     nmi: bool,
@@ -51,6 +53,7 @@ impl Vcpu {
             control,
             registers,
             apic,
+            mtrr: Mtrr::default(),
             shared,
             state,
             nmi: false,
@@ -244,8 +247,8 @@ impl Vcpu {
             self.control.watch_iret(true);
         }
         if !self.has_interrupt() {
-            if let Some(class) = self.apic.held_class() {
-                self.control.want_window_above_task(class);
+            if self.apic.held_class().is_some() {
+                self.control.watch_task_priority();
             }
             return;
         }
@@ -265,6 +268,7 @@ impl Vcpu {
         match code {
             // a host interrupt; the window for an interrupt is open
             0x60..=0x62 => {} // INTR, NMI, SMI
+            0x18 => self.task_priority_write()?,
             0x64 => self.control.close_window(),
             0x72 => self.cpuid(),
             0x74 => {

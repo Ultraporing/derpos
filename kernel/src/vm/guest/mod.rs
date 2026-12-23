@@ -20,6 +20,7 @@ mod ioapic;
 mod irq;
 mod lapics;
 mod mmio;
+mod mtrr;
 mod nat;
 mod netdev;
 mod overlay;

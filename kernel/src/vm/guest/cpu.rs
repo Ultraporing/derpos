@@ -10,6 +10,8 @@ use core::arch::x86_64::__cpuid_count;
 const BASIC_EDX: u32 = bits(&[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 15, 16, 17, 19, 23, 24, 25, 26]);
 /// Leaf 1, ecx: SSE3 PCLMUL SSSE3 CX16 SSE4.1 SSE4.2 MOVBE POPCNT AES RDRAND. Not: MONITOR, x2APIC.
 const BASIC_ECX: u32 = bits(&[0, 1, 9, 13, 19, 20, 22, 23, 25, 30]);
+/// Leaf 1 and 0x80000001, edx, for a firmware guest: MCE MTRR MCA (no banks), which Windows insists on.
+const PC_EDX: u32 = bits(&[7, 12, 14]);
 const XSAVE: u32 = 1 << 26;
 const OSXSAVE: u32 = 1 << 27;
 /// FMA, AVX, F16C; in leaf 7 AVX2.
@@ -48,8 +50,11 @@ fn area(xcr0: u64) -> u32 {
     if xcr0 & 4 != 0 { 832 } else { 576 }
 }
 
-/// `xcr0` is the guest's, `enabled` its CR4.OSXSAVE; it is processor `cpu` of `cpus` in one package.
-fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32) -> (u32, u32, u32, u32) {
+/// `xcr0` is the guest's, `enabled` its CR4.OSXSAVE; it is processor `cpu` of `cpus` in one package; `pc`: it started
+/// firmware.
+#[allow(clippy::too_many_arguments)]
+fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32, pc: bool) -> (u32, u32, u32, u32) {
+    let platform = if pc { PC_EDX } else { 0 };
     // bits of the APIC id that number the cores
     let core_bits = cpus.next_power_of_two().trailing_zeros();
     let many = cpus > 1;
@@ -67,12 +72,14 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32) -> 
         0 => (a.min(if xsave != 0 { 0xD } else { 7 }), b, c, d),
         // the APIC id and the count of processors; the CLFLUSH line size stays
         1 => {
-            let mut features = c & BASIC_ECX | HYPERVISOR;
+            let mut features = c & BASIC_ECX | if pc { 0 } else { HYPERVISOR };
             if xsave != 0 {
                 features |= XSAVE | if enabled { OSXSAVE } else { 0 } | if avx { c & AVX_ECX } else { 0 };
             }
-            (a, b & 0xFF00 | cpus << 16 | cpu << 24, features, d & BASIC_EDX | u32::from(many) << 28)
+            (a, b & 0xFF00 | cpus << 16 | cpu << 24, features, d & (BASIC_EDX | platform) | u32::from(many) << 28)
         }
+        // ARAT: the APIC timer runs while the processor halts
+        6 if pc => (1 << 2, 0, 0, 0),
         7 if sub == 0 => (0, b & (EXTENDED_EBX | if avx { AVX2 } else { 0 }), c & EXTENDED_ECX, 0),
         // the state components: what XCR0 may hold and the size of the area; XSAVEOPT only (no XSS register)
         0xD if xsave != 0 => match sub {
@@ -84,7 +91,7 @@ fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool, cpu: u32, cpus: u32) -> 
         0x4000_0000 => (0x4000_0000, word(b"Derp"), word(b"OSVM"), word(b"\0\0\0\0")),
         0x8000_0000 => (a.min(0x8000_0008), b, c, d),
         // CmpLegacy: the logical processors of leaf 1 are cores
-        0x8000_0001 => (a, b, c & AMD_ECX | u32::from(many) << 1, d & AMD_EDX),
+        0x8000_0001 => (a, b, c & AMD_ECX | u32::from(many) << 1, d & (AMD_EDX | platform)),
         0x8000_0002..=0x8000_0006 => (a, b, c, d), // name and caches
         0x8000_0007 => (0, 0, 0, d & 1 << 8),      // the time stamp counter runs at one rate
         // address widths; the number of cores and the bits of the APIC id that hold theirs
@@ -106,7 +113,7 @@ impl Vcpu {
         let (leaf, sub) = (self.control.eax(), self.registers.rcx as u32);
         let enabled = self.control.cr4() & CR4_OSXSAVE != 0;
         let (cpu, cpus) = (self.index as u32, self.shared.bus.count() as u32);
-        let (a, b, c, d) = cpuid(leaf, sub, self.control.xcr0(), enabled, cpu, cpus);
+        let (a, b, c, d) = cpuid(leaf, sub, self.control.xcr0(), enabled, cpu, cpus, self.shared.firmware);
         self.control.set_eax(a);
         (self.registers.rbx, self.registers.rcx, self.registers.rdx) = (b.into(), c.into(), d.into());
         self.control.advance(2);
@@ -132,12 +139,15 @@ impl Vcpu {
     /// RDMSR or WRMSR. Unknown registers read as zero and ignore writes.
     pub(super) fn msr(&mut self) {
         let msr = self.registers.rcx as u32;
+        // only a firmware guest is told of these registers
+        let pc = self.shared.firmware;
         if self.control.exit_info().0 & 1 == 0 {
+            let mtrr = self.mtrr.read(msr).filter(|_| pc);
             let value = match msr {
                 MSR_EFER => self.control.efer() & !EFER_SVME,
                 MSR_PAT => self.control.pat(),
                 MSR_APIC_BASE => 0xFEE0_0000 | u64::from(self.index == 0) << 8 | u64::from(self.apic.enabled) << 11,
-                _ => 0,
+                _ => mtrr.unwrap_or(0),
             };
             self.control.set_eax(value as u32);
             self.registers.rdx = value >> 32;
@@ -148,7 +158,7 @@ impl Vcpu {
                 MSR_PAT => value.to_le_bytes().iter().all(|&b| matches!(b, 0 | 1 | 4..=7)),
                 // the APIC stays where it is and has no x2APIC mode
                 MSR_APIC_BASE => value & !0x900 == 0xFEE0_0000,
-                _ => true,
+                _ => !pc || self.mtrr.write(msr, value) != Some(false),
             };
             if !valid {
                 self.control.inject_exception(13, Some(0));

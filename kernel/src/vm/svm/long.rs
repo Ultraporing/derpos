@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Writes of CR8 (bit 16 + 8 of the CR intercept word at the start of the control block).
+const INTERCEPT_CR8_WRITE: u32 = 1 << 24;
+const INTERCEPTS_CR: usize = 0;
 const INTERCEPTS_1_VINTR: u32 = 1 << 4;
 const INTERCEPTS_1_RDPMC: u32 = 1 << 15;
 /// RDTSCP (it shows the host's TSC_AUX), WBINVD, RDPRU.
@@ -128,9 +131,16 @@ impl Control {
         self.window(1 << 20 | 0xF << 16);
     }
 
-    /// The same, but only once the guest's task priority is below `class`.
-    pub fn want_window_above_task(&mut self, class: u8) {
-        self.window(u64::from(class & 0xF) << 16);
+    /// Only the task priority holds an interrupt back: the host carries out the next CR8 write and looks again. A
+    /// window at the priority of the interrupt would open at once on QEMU 11.1, over and over.
+    pub fn watch_task_priority(&mut self) {
+        self.close_window();
+        self.intercept_cr8_writes(true);
+    }
+
+    fn intercept_cr8_writes(&mut self, on: bool) {
+        let cr: u32 = self.vmcb.read(INTERCEPTS_CR);
+        self.vmcb.write(INTERCEPTS_CR, if on { cr | INTERCEPT_CR8_WRITE } else { cr & !INTERCEPT_CR8_WRITE });
     }
 
     fn window(&mut self, priority: u64) {
@@ -139,6 +149,9 @@ impl Control {
         self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | 1 << 8 | priority | tpr);
         let first: u32 = self.vmcb.read(INTERCEPTS_1);
         self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_VINTR);
+        // while a window is wanted, the host carries out CR8 writes: it looks again itself, and QEMU 11.1 asserts on
+        // one that would open the window (helper_write_crN without the big lock)
+        self.intercept_cr8_writes(true);
     }
 
     /// The guest's CR8.
@@ -189,5 +202,6 @@ impl Control {
         self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | tpr);
         let first: u32 = self.vmcb.read(INTERCEPTS_1);
         self.vmcb.write(INTERCEPTS_1, first & !INTERCEPTS_1_VINTR);
+        self.intercept_cr8_writes(false);
     }
 }

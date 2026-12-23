@@ -12,6 +12,8 @@ pub mod guestmem;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/insn.rs"]
 mod insn;
+#[path = "../../../../kernel/src/vm/guest/mtrr.rs"]
+mod mtrr;
 #[path = "../../../../kernel/src/vm/guest/piix.rs"]
 mod piix;
 #[allow(dead_code)]
@@ -213,4 +215,38 @@ fn the_tables_name_the_keyboard_and_the_mouse() {
     for id in [0x0303_D041u32, 0x130F_D041] {
         assert!(tables.windows(4).any(|w| w == id.to_le_bytes()), "{id:#x}");
     }
+}
+
+#[test]
+fn memory_type_registers_keep_what_is_valid() {
+    let mut m = mtrr::Mtrr::default();
+    assert_eq!(m.read(0xFE), Some(0x508));
+    assert_eq!(m.read(0x2FF), Some(0));
+    assert_eq!(m.write(0xFE, 0), Some(false));
+    assert_eq!(m.write(0x2FF, 0xC06), Some(true));
+    // an unknown type and a reserved bit
+    assert_eq!(m.write(0x2FF, 0x802), Some(false));
+    assert_eq!(m.write(0x2FF, 0x1006), Some(false));
+    assert_eq!(m.read(0x2FF), Some(0xC06));
+    assert_eq!(m.write(0x26F, 0x0606_0606_0505_0404), Some(true));
+    assert_eq!(m.write(0x250, 0x0700), Some(false));
+    assert_eq!(m.read(0x26F), Some(0x0606_0606_0505_0404));
+    assert_eq!(m.write(0x200, 0x8000_0006), Some(true));
+    assert_eq!(m.write(0x200, 0x8000_0003), Some(false));
+    assert_eq!(m.write(0x20F, 0xFFFF_F000_0800), Some(true));
+    assert_eq!(m.write(0x201, 0x801), Some(false));
+    assert_eq!(m.read(0x20F), Some(0xFFFF_F000_0800));
+    // none of these registers
+    assert_eq!((m.read(0x210), m.write(0x1B, 1)), (None, None));
+}
+
+#[test]
+fn writes_of_cr8_name_their_register() {
+    assert_eq!(insn::decode_cr8_write(&[0x44, 0x0F, 0x22, 0xC0, 0x90]), Some((0, 4)));
+    assert_eq!(insn::decode_cr8_write(&[0x45, 0x0F, 0x22, 0xC7]), Some((15, 4)));
+    // CR9, CR0, a load and a cut off instruction
+    assert_eq!(insn::decode_cr8_write(&[0x44, 0x0F, 0x22, 0xC8]), None);
+    assert_eq!(insn::decode_cr8_write(&[0x40, 0x0F, 0x22, 0xC0]), None);
+    assert_eq!(insn::decode_cr8_write(&[0x44, 0x0F, 0x20, 0xC0]), None);
+    assert_eq!(insn::decode_cr8_write(&[0x44, 0x0F, 0x22]), None);
 }
