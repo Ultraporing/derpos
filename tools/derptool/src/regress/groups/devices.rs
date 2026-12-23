@@ -65,6 +65,8 @@ pub const GUEST: Group = Group {
         "guest: -g shows its screen in a window of the desktop and takes keys and the mouse",
         "guest: without -n the distribution has no network card",
         "guest: -g without the desktop and a screen of a wrong size are refused",
+        "guest: the guest has its own AVX state and XCR0, and cannot set what it was not offered",
+        "guest: Linux finds the ACPI tables, uses the local and the I/O APIC and powers the guest off",
     ],
     run: crate::regress::guest::g_guest,
 };

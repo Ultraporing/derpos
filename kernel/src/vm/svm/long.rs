@@ -90,14 +90,69 @@ impl Control {
 
     /// Leave the guest as soon as it can take an interrupt (a virtual interrupt that is intercepted).
     pub fn want_window(&mut self) {
-        // V_IRQ, priority 15, V_IGN_TPR; V_INTR_MASKING stays
-        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | 1 << 20 | 0xF << 16 | 1 << 8);
+        // priority 15, V_IGN_TPR
+        self.window(1 << 20 | 0xF << 16);
+    }
+
+    /// The same, but only once the guest's task priority is below `class`.
+    pub fn want_window_above_task(&mut self, class: u8) {
+        self.window(u64::from(class & 0xF) << 16);
+    }
+
+    fn window(&mut self, priority: u64) {
+        // V_IRQ; V_INTR_MASKING and the guest's task priority (V_TPR) stay
+        let tpr = u64::from(self.task_class());
+        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | 1 << 8 | priority | tpr);
         let first: u32 = self.vmcb.read(INTERCEPTS_1);
         self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_VINTR);
     }
 
+    /// The guest's CR8.
+    pub fn task_class(&self) -> u8 {
+        self.vmcb.read::<u8>(VIRTUAL_INTERRUPTS) & 0xF
+    }
+
+    pub fn set_task_class(&mut self, class: u8) {
+        self.vmcb.write(VIRTUAL_INTERRUPTS, class & 0xF);
+    }
+
+    pub fn cr3(&self) -> u64 {
+        self.vmcb.read(CR3)
+    }
+
+    pub fn cr4(&self) -> u64 {
+        self.vmcb.read(CR4)
+    }
+
+    pub fn cpl(&self) -> u8 {
+        self.vmcb.read(CPL)
+    }
+
+    pub fn rax(&self) -> u64 {
+        self.vmcb.read(RAX)
+    }
+
+    pub fn set_rax(&mut self, value: u64) {
+        self.vmcb.write(RAX, value);
+    }
+
+    /// The instruction was carried out by the host: no interrupt shadow stays.
+    pub fn end_shadow(&mut self) {
+        self.vmcb.write(INTERRUPT_SHADOW, 0u64);
+    }
+
+    pub fn xcr0(&self) -> u64 {
+        self.guest_xcr0
+    }
+
+    /// The caller checks that the host's XCR0 has all of `value`.
+    pub fn set_xcr0(&mut self, value: u64) {
+        self.guest_xcr0 = value;
+    }
+
     pub fn close_window(&mut self) {
-        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24);
+        let tpr = u64::from(self.task_class());
+        self.vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24 | tpr);
         let first: u32 = self.vmcb.read(INTERCEPTS_1);
         self.vmcb.write(INTERCEPTS_1, first & !INTERCEPTS_1_VINTR);
     }

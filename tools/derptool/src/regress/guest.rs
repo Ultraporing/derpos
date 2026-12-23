@@ -51,6 +51,24 @@ fn vectors() -> Vec<u8> {
     code
 }
 
+/// Switches SSE and XSAVE on, sets XCR0 to x87, SSE and AVX, prints Y if the upper half of ymm0 is zero, then leaves
+/// a mark in it. Then XSETBV of a component it was not offered, which faults and ends it.
+fn avx() -> Vec<u8> {
+    // mov rax,cr4; or eax,0x40200; mov cr4,rax
+    let mut code = vec![0x0F, 0x20, 0xE0, 0x0D, 0x00, 0x02, 0x04, 0x00, 0x0F, 0x22, 0xE0];
+    // xor ecx,ecx; xor edx,edx; mov eax,7; xsetbv
+    code.extend([0x31, 0xC9, 0x31, 0xD2, 0xB8, 7, 0, 0, 0, 0x0F, 0x01, 0xD1]);
+    // vextractf128 xmm1,ymm0,1; vmovq rax,xmm1; test rax,rax; jnz +7
+    code.extend([0xC4, 0xE3, 0x7D, 0x19, 0xC1, 0x01, 0xC4, 0xE1, 0xF9, 0x7E, 0xC8, 0x48, 0x85, 0xC0, 0x75, 7]);
+    code.extend(print(b'Y'));
+    // mov eax,0x1234; vmovq xmm1,rax; vinsertf128 ymm0,ymm0,xmm1,1
+    code.extend([0xB8, 0x34, 0x12, 0, 0, 0xC4, 0xE1, 0xF9, 0x6E, 0xC8, 0xC4, 0xE3, 0x7D, 0x18, 0xC1, 0x01]);
+    code.extend(print(b'\n'));
+    // mov eax,0xE7; xor ecx,ecx; xor edx,edx; xsetbv
+    code.extend([0xB8, 0xE7, 0, 0, 0, 0x31, 0xC9, 0x31, 0xD2, 0x0F, 0x01, 0xD1, 0xF4]);
+    code
+}
+
 /// An installed Linux on a disk of two volumes: the root (ext4) with `os-release` and an `fstab` that names the FAT32
 /// volume as `/boot`, where the kernel lies. It boots from there, reads and changes its virtio disks; the volumes
 /// stay as they were.
@@ -111,7 +129,7 @@ pub fn g_guest(r: &mut R) {
     super::guest_distro::run(r);
     let dir = r.work.join("guest");
     let _ = fs::create_dir_all(&dir);
-    let images: [(&str, Vec<u8>); 8] = [
+    let images: [(&str, Vec<u8>); 9] = [
         ("HELLO.BIN", kernel(&hello())),
         // mov eax,0xC0000000; mov eax,[rax]
         ("FAR.BIN", kernel(&[0xB8, 0, 0, 0, 0xC0, 0x8B, 0x00])),
@@ -121,6 +139,7 @@ pub fn g_guest(r: &mut R) {
         ("OUTS.BIN", kernel(&[0x66, 0xBA, 0xF8, 0x03, 0x6E])),
         ("LOOP.BIN", kernel(&[0xEB, 0xFE])),
         ("XMM.BIN", kernel(&vectors())),
+        ("AVX.BIN", kernel(&avx())),
     ];
     for (name, image) in &images {
         let _ = fs::write(dir.join(name), image);
@@ -160,7 +179,9 @@ pub fn g_guest(r: &mut R) {
             "guest -m 64 XMM.BIN",
             "guest -m 64 XMM.BIN",
             "guest -g -m 64 HELLO.BIN",
-            "guest -G 9x9 HELLO.BIN"
+            "guest -G 9x9 HELLO.BIN",
+            "guest -m 64 AVX.BIN",
+            "guest -m 64 AVX.BIN"
         ],
     );
     r.check(
@@ -194,9 +215,15 @@ pub fn g_guest(r: &mut R) {
         o[16].contains("-g needs the desktop") && o[17].contains("usage: guest"),
     );
 
+    r.check(
+        "guest: the guest has its own AVX state and XCR0, and cannot set what it was not offered",
+        [&o[18], &o[19]].iter().all(|t| t.contains("Y\n") && t.contains("reset the processor")),
+    );
+
     let names = [
         "guest: Linux boots with its RAM disk and a shell answers over the serial port",
         "guest: Linux's timer and serial interrupts work and reboot ends the guest",
+        "guest: Linux finds the ACPI tables, uses the local and the I/O APIC and powers the guest off",
     ];
     if !linux {
         r.say(format!("no Alpine kernel in {} (derptool linuxvm): the Linux boot is not tested", cache.display()));
@@ -217,17 +244,25 @@ pub fn g_guest(r: &mut R) {
             Step::A("sum 42", 60.0),
             line("busybox sleep 1; busybox mount -t proc p /proc; busybox cat /proc/interrupts"),
             Step::A("Non-maskable", 60.0),
+            line(
+                "busybox grep -o -m1 ' avx2* ' /proc/cpuinfo; busybox grep -c . /proc/interrupts; echo flags-$((3+3))"
+            ),
+            Step::A("flags-6", 60.0),
             line("busybox modprobe -a virtio_pci virtio_blk; busybox mount -t devtmpfs d /dev"),
             Step::A("~ # ", 90.0),
             line("busybox head -c 4 /dev/vda; echo -end"),
             Step::A("xxxx-end", 60.0),
-            line("busybox reboot -f"),
+            line("busybox poweroff -f"),
             Step::A("derp> ", 60.0),
             "echo back"
         ],
     );
     r.check(names[0], o[1].contains("Run /bin/sh as init process") && o[1].contains("sum 42"));
-    r.check(names[1], o[1].contains("XT-PIC") && o[1].contains("ttyS0") && o[1].contains("guest: the guest rebooted"));
+    r.check(names[1], o[1].contains("IO-APIC") && o[1].contains("ttyS0") && o[1].contains("virtio"));
+    r.check(
+        names[2],
+        o[1].contains("ACPI: ") && o[1].contains(" avx ") && o[1].contains("guest: the guest powered off"),
+    );
     r.check("guest: an image file is a disk of the guest", o[1].contains("xxxx-end\n"));
     installed(r);
 }
