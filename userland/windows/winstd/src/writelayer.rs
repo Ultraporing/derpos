@@ -1,4 +1,4 @@
-//! `hello-winstd overlay <first|again|other>` (DerpOS only): run on a read-only volume that looks like an installed
+//! `hello-winstd overlay <first|again|other|fill>` (DerpOS only): run on a read-only volume that looks like an installed
 //! Windows, with the write overlay (#238) on a second volume. What the program writes is there for it, and the
 //! Windows volume stays as it was.
 
@@ -59,10 +59,26 @@ fn plant() {
     println!("planted ran: {}", run.is_ok_and(|s| s.success()));
 }
 
+/// The store has a limit: of 16 MiB written in pieces only a part is kept, and a sparse file cannot pass it either.
+fn fill() {
+    let piece = vec![7u8; 512 * 1024];
+    let kept = (0..32)
+        .filter(|i| {
+            let path = format!("C:\\APP\\fill{i}.bin");
+            let _ = fs::write(&path, &piece);
+            fs::metadata(&path).is_ok_and(|m| m.len() == piece.len() as u64)
+        })
+        .count();
+    println!("fill: partly {}", kept > 0 && kept < 32);
+    let grown = fs::File::create("C:\\APP\\sparse.bin").and_then(|f| f.set_len(1 << 30));
+    println!("grow refused: {}", grown.is_err());
+}
+
 pub fn run(which: &str) {
     match which {
         "first" => first(),
         "plant" => plant(),
+        "fill" => fill(),
         "planted" => println!("planted writes: {}", said(fs::write("C:\\APP2\\EVIL.DLL", "evil"))),
         "none" => println!("none: {}", said(fs::write("C:\\APP\\NONE.TXT", "x"))),
         who => look(who),

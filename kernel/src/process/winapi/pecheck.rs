@@ -66,7 +66,7 @@ pub fn parse(file: &[u8]) -> Result<Header, &'static str> {
     }
     match number(pe + 4, 2)? {
         0x8664 => {}
-        0x14C => return Err("a 32-bit Windows program, which DerpOS cannot run yet"),
+        0x14C => return Err("a 32-bit Windows image: only simple 32-bit console programs run, started with `run`"),
         _ => return Err("not an x86 Windows program"),
     }
     let (count, optional_size, optional) = (number(pe + 6, 2)?, number(pe + 20, 2)?, pe + 24);

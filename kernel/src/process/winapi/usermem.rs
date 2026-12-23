@@ -70,13 +70,13 @@ impl Process {
         Some(self.user_path(&path, true))
     }
 
-    pub(super) fn store_dword(&mut self, address: u64, value: u32) {
+    pub(in crate::process) fn store_dword(&mut self, address: u64, value: u32) {
         if address != 0 && self.accessible(address, 4, true) {
             unsafe { (address as *mut u32).write_unaligned(value) }
         }
     }
 
-    pub(super) fn store_qword(&mut self, address: u64, value: u64) {
+    pub(in crate::process) fn store_qword(&mut self, address: u64, value: u64) {
         if address != 0 && self.accessible(address, 8, true) {
             unsafe { (address as *mut u64).write_unaligned(value) }
         }
@@ -109,7 +109,7 @@ impl Process {
         at + 16
     }
 
-    pub(super) fn peek32(&mut self, address: u64) -> u32 {
+    pub(in crate::process) fn peek32(&mut self, address: u64) -> u32 {
         if address != 0 && self.accessible(address, 4, false) {
             unsafe { (address as *const u32).read_unaligned() }
         } else {
@@ -131,7 +131,7 @@ impl Process {
         self.peek32(task::gs_base().wrapping_add(LAST_ERROR))
     }
 
-    pub(super) fn set_error(&mut self, code: u32) {
+    pub(in crate::process) fn set_error(&mut self, code: u32) {
         self.store_dword(task::gs_base().wrapping_add(LAST_ERROR), code);
     }
 
