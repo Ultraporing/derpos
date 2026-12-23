@@ -318,16 +318,19 @@ jobs:
           ntfscp fs.img small small.bin
           ntfscp fs.img old gone1.bin
           ntfscp fs.img small gone2.txt
-          # DerpOS cannot grow the MFT yet: Linux grows it with files and frees the records again
-          mkdir mnt
-          sudo mount -t ntfs-3g -o loop fs.img mnt
-          sudo sh -c 'for i in $(seq 1 320); do : > mnt/pad_$i; done; rm mnt/pad_*'
-          sudo umount mnt
+          # the MFT is left as mkntfs made it: DerpOS has to grow it for the files below
           "$DT" mbrwrap fs.img disk.img
           # enough new files to split directory indexes: a folder that had only a root in its file record, and the volume's root
           steps=()
           for i in $(seq 1 200); do steps+=("cmd:cp small.bin newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
           for i in $(seq 1 80); do steps+=("cmd:cp small.bin root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
+          # entries taken out of the grown indexes again (also inner ones), and a grown folder emptied and removed
+          for i in $(seq 3 3 198); do steps+=("cmd:rm newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
+          for i in $(seq 2 2 80); do steps+=("cmd:rm root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
+          steps+=("cmd:mkdir emptied")
+          for i in $(seq 1 60); do steps+=("cmd:cp small.bin emptied/file_with_a_rather_long_name_$i.txt"); done
+          for i in $(seq 1 60); do steps+=("cmd:rm emptied/file_with_a_rather_long_name_$((i * 7 % 61)).txt"); done
+          steps+=("cmd:rm emptied")
           # the driver works on a copy of the disk, which it leaves in its work directory
           "$DT" drive --work "$RUNNER_TEMP/ntfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:mkdir newdir' 'cmd:cp small.bin newdir/inside.txt' 'cmd:mkdir tmpdir' 'cmd:rm tmpdir' "${steps[@]}" 'cmd:umount'
@@ -352,13 +355,15 @@ jobs:
           ntfsls -l after.img | grep -E " 3000 .* shrink.bin"
           ntfsls -l after.img | grep -E " 61000 .* grow.bin"
           # the grown indexes: ntfs-3g finds the files through the B+trees, and a checker walks the trees
-          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 200
-          n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 80
+          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 134
+          n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 40
+          ! grep -x emptied listing
           for i in 1 100 200; do ntfscat after.img "newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt" | cmp - small; done
-          for i in 1 40 80; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
+          for i in 1 41 79; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
           "$DT" ntfs-check after.img 0 newdir inside.txt
           "$DT" ntfs-check after.img 0 "" reused.txt newdir
           ntfsfix --no-action after.img
+          ntfsresize --info --force after.img # also checks the cluster accounting
           qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

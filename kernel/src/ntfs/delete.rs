@@ -2,21 +2,20 @@
 
 use super::*;
 use entries::Change;
+use index::Tree;
+
+const NO: &str = "NTFS: this file cannot be deleted yet";
 
 impl Ntfs {
     /// Deletes a file: its directory entries, its record and its clusters.
     pub(super) fn delete(&mut self, path: &str) -> Result<()> {
         // the directory entry goes first: a file nobody can find does no harm
-        for update in self.removal(path, false)? {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
-            self.volume.flush()?;
-        }
-        Ok(())
+        let updates = self.removal(path, false)?;
+        self.commit(updates)
     }
 
     /// What deleting `path` writes; nothing is written here. `emptied`: a folder counts as empty.
     pub(super) fn removal(&mut self, path: &str, emptied: bool) -> Result<Vec<Update>> {
-        const NO: &str = "NTFS: this file cannot be deleted yet";
         if !self.writable {
             return Err("read-only filesystem");
         }
@@ -27,7 +26,8 @@ impl Ntfs {
         }
         self.check_special(number, &record)?;
         // only what is understood completely may be freed
-        let (mut at, mut parent, mut names, mut data) = (le(&record, 0x14, 2)? as usize, None, 0, None);
+        let (mut at, mut parent, mut names) = (le(&record, 0x14, 2)? as usize, None, Vec::new());
+        let mut streams = Vec::new(); // the attributes whose clusters become free
         while let Some(a) = attr_at(&record, at) {
             match le(a, 0, 4)? as u32 {
                 AT_STANDARD_INFO | AT_SECURITY => {}
@@ -37,14 +37,30 @@ impl Ntfs {
                         return Err("NTFS: the folder is not empty");
                     }
                 }
+                // a folder that once was big keeps its (empty) index blocks
+                kind @ (AT_INDEX_ALLOC | AT_BITMAP) if folder && utf16_is(attr_name(a)?, "$I30") => {
+                    if a[8] != 0 {
+                        streams.push((kind, "$I30"));
+                    }
+                }
                 AT_FILE_NAME => {
-                    let directory = le(a, le(a, 0x14, 2)? as usize, 8)?;
+                    let value = get(a, le(a, 0x14, 2)? as usize, le(a, 0x10, 4)? as usize)?;
+                    let directory = le(value, 0, 8)?;
                     if a[8] != 0 || parent.is_some_and(|p| p != directory) {
                         return Err(NO);
                     }
-                    (parent, names) = (Some(directory), names + 1);
+                    parent = Some(directory);
+                    let units: Vec<u16> = get(value, 0x42, le(value, 0x40, 1)? as usize * 2)?
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect();
+                    names.push(units);
                 }
-                AT_DATA if attr_name(a)?.is_empty() => data = Some(a),
+                AT_DATA if !folder && attr_name(a)?.is_empty() => {
+                    if a[8] != 0 {
+                        streams.push((AT_DATA, ""));
+                    }
+                }
                 _ => return Err(NO), // other streams, security, reparse data...
             }
             at += a.len();
@@ -57,24 +73,23 @@ impl Ntfs {
         if directory < mirrored || find_in_record(&drecord, AT_ATTRIBUTE_LIST, "", None).is_some() {
             return Err(NO);
         }
-        // 1. the directory entries (leaf entries only)
-        let entries = self.change_entries(directory, drecord, number, &[], Change::Remove)?;
-        let mut updates = entries.updates;
-        if entries.found != names {
+        // 1. the directory entries; there must be one per name, or one would be left pointing to a free record
+        if self.change_entries(directory, drecord.clone(), number, &[], Change::Find)?.found != names.len() {
             return Err("damaged NTFS directory index");
         }
+        let upcase = self.upcase()?;
+        let mut tree = Tree::open(self, directory, &drecord, &upcase, &[])?;
+        for name in &names {
+            tree.remove(name, number)?;
+        }
+        let mut updates = tree.emit()?;
 
         // 2. the file record is marked free
         let mut freed = record.clone();
         freed[0x16] &= !1; // not in use
         freed[0x12] = 0; // no links
         protect(&mut freed)?;
-        updates.push(Update {
-            runs: self.mft.clone(),
-            offset: number * self.record_size as u64,
-            data: freed,
-            protect: false,
-        });
+        updates.push(self.record_update(number, freed));
 
         // 3. the record number and the clusters are free again
         let mft_bits = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;
@@ -85,40 +100,48 @@ impl Ntfs {
         self.read_attr(&mft_bits, 0, &mut bits)?;
         bits[number as usize / 8] &= !(1 << (number % 8));
         updates.push(bit_update(&mft_bits, &bits, number as usize / 8, number as usize / 8));
-        if let Some(a) = data {
-            let mut piece = Attr::default();
-            self.add_piece(a, &mut piece, true)?;
-            if !piece.resident {
-                let attribute = self.attr(number, AT_DATA, "")?.ok_or(DAMAGED)?;
-                if attribute.flags & (COMPRESSED_OR_ENCRYPTED | SPARSE_FLAG) != 0 || attribute.compression_unit != 0 {
-                    return Err(COMPRESSED);
+        updates.extend(self.release(number, &streams, tree.taken())?);
+        Ok(updates)
+    }
+
+    /// The write that marks the clusters of these attributes of record `number` as free; `taken` stay marked, the planned
+    /// directory index needs them.
+    fn release(&self, number: u64, streams: &[(u32, &str)], taken: &[(u64, u64)]) -> Result<Option<Update>> {
+        if streams.is_empty() {
+            return Ok(None);
+        }
+        let bitmap = self.attr(REC_BITMAP, AT_DATA, "")?.ok_or(DAMAGED)?;
+        if bitmap.resident || bitmap.size > 16 << 20 || bitmap.size * 8 < self.clusters {
+            return Err("NTFS: cannot use this volume's cluster bitmap");
+        }
+        let mut clusters = alloc::vec![0; bitmap.size as usize];
+        self.read_attr(&bitmap, 0, &mut clusters)?;
+        let (mut low, mut high) = (usize::MAX, 0);
+        for &(kind, name) in streams {
+            let attribute = self.attr(number, kind, name)?.ok_or(DAMAGED)?;
+            if attribute.flags & (COMPRESSED_OR_ENCRYPTED | SPARSE_FLAG) != 0 || attribute.compression_unit != 0 {
+                return Err(COMPRESSED);
+            }
+            for run in &attribute.runs {
+                if run.lcn == SPARSE {
+                    continue;
                 }
-                let bitmap = self.attr(REC_BITMAP, AT_DATA, "")?.ok_or(DAMAGED)?;
-                if bitmap.resident || bitmap.size > 16 << 20 || bitmap.size * 8 < self.clusters {
-                    return Err("NTFS: cannot use this volume's cluster bitmap");
-                }
-                let mut clusters = alloc::vec![0; bitmap.size as usize];
-                self.read_attr(&bitmap, 0, &mut clusters)?;
-                let (mut low, mut high) = (usize::MAX, 0);
-                for run in &attribute.runs {
-                    if run.lcn == SPARSE {
-                        continue;
+                for c in run.lcn..run.lcn + run.len {
+                    let (byte, bit) = (c as usize / 8, c % 8);
+                    if clusters.get(byte).is_none_or(|b| b >> bit & 1 == 0) {
+                        return Err("damaged NTFS: file clusters are not marked as used");
                     }
-                    for c in run.lcn..run.lcn + run.len {
-                        let (byte, bit) = (c as usize / 8, c % 8);
-                        if clusters.get(byte).is_none_or(|b| b >> bit & 1 == 0) {
-                            return Err("damaged NTFS: file clusters are not marked as used");
-                        }
-                        clusters[byte] &= !(1 << bit);
-                        (low, high) = (low.min(byte), high.max(byte));
-                    }
-                }
-                if low != usize::MAX {
-                    updates.push(bit_update(&bitmap, &clusters, low, high));
+                    clusters[byte] &= !(1 << bit);
+                    (low, high) = (low.min(byte), high.max(byte));
                 }
             }
         }
-        Ok(updates)
+        for &(start, len) in taken {
+            for c in start..(start + len).min(self.clusters) {
+                clusters[c as usize / 8] |= 1 << (c % 8);
+            }
+        }
+        Ok((low != usize::MAX).then(|| bit_update(&bitmap, &clusters, low, high)))
     }
 
     /// The record must have the name it was found by, in the folder it was found in. An entry that does not (left

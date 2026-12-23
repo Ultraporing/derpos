@@ -1,6 +1,7 @@
 //! Creating files and folders.
 
 use super::*;
+use index::Tree;
 
 pub(super) const BAD_NAME: &str = "NTFS: this file name cannot be created";
 
@@ -71,16 +72,17 @@ impl Ntfs {
         // the case table decides how names are ordered
         let upcase = self.upcase()?;
 
-        // a free file record
+        // a free file record, the MFT grows if there is none
+        if self.free_record()?.is_none() {
+            self.grow_mft()?;
+        }
+        let number = self.free_record()?.ok_or("NTFS: no free file record")?;
         let mft_bits = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;
         if mft_bits.resident || mft_bits.size > 8 << 20 {
             return Err("NTFS: cannot use the MFT bitmap");
         }
         let mut bits = alloc::vec![0; mft_bits.size as usize];
         self.read_attr(&mft_bits, 0, &mut bits)?;
-        let number = (24..self.mft_records.min(bits.len() as u64 * 8))
-            .find(|&n| bits[n as usize / 8] >> (n % 8) & 1 == 0)
-            .ok_or("NTFS: no free file record (the MFT cannot grow yet)")?;
         bits[number as usize / 8] |= 1 << (number % 8);
         let mut updates = alloc::vec![bit_update(&mft_bits, &bits, number as usize / 8, number as usize / 8)];
         // reusing a record: the sequence number moves on
@@ -203,16 +205,26 @@ impl Ntfs {
         entry[16..16 + key.len()].copy_from_slice(&key);
         // the directory index, which grows if it has no room (its new clusters are not the file's)
         let taken: Vec<(u64, u64)> = runs.iter().map(|r| (r.lcn, r.len)).collect();
-        updates.extend(self.index_insert(parent_number, &drecord, &wide, &upcase, entry, &taken)?);
+        let mut tree = Tree::open(self, parent_number, &drecord, &upcase, &taken)?;
+        tree.insert(&wide, entry)?;
+        updates.extend(tree.emit()?);
 
         // data first, then the bookkeeping that makes it visible
         if let Some(padded) = stored {
             self.write_runs(&runs, 0, &padded)?;
             self.volume.flush()?;
         }
-        for update in updates {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
+        self.commit(updates)
+    }
+
+    /// A file record that the MFT bitmap says is free.
+    fn free_record(&self) -> Result<Option<u64>> {
+        let bitmap = self.attr(0, AT_BITMAP, "")?.ok_or(DAMAGED)?;
+        if bitmap.resident || bitmap.size > 8 << 20 {
+            return Err("NTFS: cannot use the MFT bitmap");
         }
-        self.volume.flush()
+        let mut bits = alloc::vec![0; bitmap.size as usize];
+        self.read_attr(&bitmap, 0, &mut bits)?;
+        Ok((24..self.mft_records.min(bits.len() as u64 * 8)).find(|&n| bits[n as usize / 8] >> (n % 8) & 1 == 0))
     }
 }

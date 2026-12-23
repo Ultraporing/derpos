@@ -67,7 +67,7 @@ pub(super) fn bitmap_attr(bits: &[u8]) -> Vec<u8> {
 
 impl Ntfs {
     /// An INDX block with these entries; `old` is the block as it was, if there is one.
-    pub(super) fn build_block(
+    pub(in super::super) fn build_block(
         &self,
         old: Option<&[u8]>,
         size: usize,
@@ -111,7 +111,7 @@ impl Ntfs {
     }
 
     /// The directory's file record with the new index attributes.
-    pub(super) fn rebuild_record(
+    pub(in super::super) fn rebuild_record(
         &self,
         record: &[u8],
         root: Vec<u8>,

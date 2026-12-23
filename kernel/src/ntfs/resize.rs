@@ -207,7 +207,10 @@ impl Ntfs {
         for update in updates.iter_mut().filter(|u| u.protect) {
             protect(&mut update.data)?;
         }
-        updates.extend(plan.bitmap.take());
+        // clusters are marked before a record names them
+        if let Some(bitmap) = plan.bitmap.take() {
+            updates.insert(0, bitmap);
+        }
         Ok(updates)
     }
 }

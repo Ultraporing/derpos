@@ -94,10 +94,10 @@ impl FileSystem for Ntfs {
         }
         self.write_runs(&plan.runs, 0, &padded)?;
         self.volume.flush()?;
-        for update in updates {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
+        if updates.is_empty() {
+            return Ok(());
         }
-        self.volume.flush()
+        self.commit(updates)
     }
 
     fn mkdir(&mut self, path: &str) -> Result<()> {
