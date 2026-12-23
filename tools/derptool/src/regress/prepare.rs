@@ -74,7 +74,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     fs::write(&linker_file, linker).unwrap_or_else(|e| fatal(&format!("cannot write x86ld.so: {e}")));
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
-    let ne: Vec<String> = [
+    let mut ne: Vec<String> = [
         ("ZNE16.EXE", crate::ne16::program()),
         ("ZNEGP.EXE", crate::ne16::over_limit()),
         ("ZNEKS.EXE", crate::ne16::kernel_selector()),
@@ -96,6 +96,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         format!("{name}={}", file.display())
     })
     .collect();
+    if let Some(built) = crate::c32::build(root, work) {
+        let program = built.unwrap_or_else(|e| fatal(&format!("cl.exe does not build c32.c: {e}")));
+        ne.push(format!("Z32C.EXE={}", program.display()));
+    }
     let (bad, bad_interpreter) = (work.join("xbad.elf"), work.join("xbadld.so"));
     fs::write(&bad, crate::badelf::program()).unwrap_or_else(|e| fatal(&format!("cannot write xbad.elf: {e}")));
     fs::write(&bad_interpreter, crate::badelf::interpreter())

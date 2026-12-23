@@ -45,6 +45,7 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32flt.exe",
         "run z32bad.exe",
         "run z32.exe",
+        "run z32c.exe alpha",
         "mount d0p1",
         "run xlibc.elf sockets",
     ]
@@ -177,9 +178,22 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
             && o[38].contains("damaged PE file")
             && o[39].contains("file ok"),
     );
+    // only a PC with Microsoft's compiler can build this one
+    let built = [
+        "c32: hello 42 2.500 1234567890123 alpha",
+        "c32: heap 7 sorted 13579",
+        "c32: file 10 line 123",
+        "c32: gone 1",
+        "c32: atexit ran",
+        "exit code 7",
+    ];
+    r.check(
+        "32 bit Windows program of Microsoft's compiler: static C runtime, stdio, heap, files, atexit",
+        !crate::c32::available() || built.iter().all(|w| o[40].contains(w)),
+    );
     let sockets = ["libc: tcp ok", "libc: udp ok", "libc: direct ok", "exit code 7"];
     r.check(
         "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg",
-        sockets.iter().all(|w| o[41].contains(w)),
+        sockets.iter().all(|w| o[42].contains(w)),
     );
 }

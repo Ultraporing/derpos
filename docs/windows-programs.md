@@ -283,14 +283,15 @@ C++17), an exception in a `__finally` block that leaves a running unwind (a coll
 imports); an image whose own address is not free is relocated. Every import goes to a stub that turns the 32-bit
 arguments into a call of the 64-bit layer, so the same rules about writes and the overlay apply.
 
-- Only these functions of `kernel32.dll`: `ExitProcess`, `GetStdHandle`, `ReadFile`, `WriteFile`, `WriteConsoleA/W`,
-  `CreateFileA/W`, `CloseHandle`, `GetFileSize`, `SetFilePointer`, `DeleteFileA/W`, `CreateDirectoryA`,
-  `GetCommandLineA/W`, `GetLastError`, `SetLastError`, `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `GetTickCount`,
-  `QueryPerformanceCounter/Frequency`, `GetSystemTimeAsFileTime`, `GetCurrentProcessId/ThreadId`, `Sleep`,
-  `GetModuleHandleA` (of the program itself). A call of anything else ends the program and names it.
-- Not yet: DLL files, the C runtimes (so no program built with them), thread local storage, threads, exception
-  handlers, child processes, overlapped I/O, windows. FS points to a thread environment block with the usual first
-  fields. Only the test programs of this repository have been run.
+- Only functions of `kernel32.dll` (`kernel/src/process/win32/table.rs`): files, console, heap, time, environment,
+  code pages and what the start-up of Microsoft's static C runtime asks for, so a console program built with
+  `cl /MT` runs. A call of anything else ends the program and names it.
+- The program has one thread, so critical sections have nothing to lock. No DLL file is loaded:
+  `LoadLibrary` and `GetProcAddress` fail. An exception (`RaiseException`, a C++ `throw`, a fault) ends the
+  program.
+- Not yet: DLL files (so no program built with `cl /MD`), thread local storage of `__declspec(thread)`, threads,
+  exception handlers, child processes, overlapped I/O, windows. FS points to a thread environment block with the
+  usual first fields. Only the test programs of this repository have been run.
 
 ## File mappings
 
