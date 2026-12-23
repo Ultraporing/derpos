@@ -56,15 +56,74 @@ pub fn tcp_abandon(socket: Socket) {
     ABANDONED.lock().push(socket);
 }
 
+/// Is there something for `reap` to do?
+pub fn reap_pending() -> bool {
+    !ABANDONED.lock().is_empty() || !CLOSED.lock().is_empty()
+}
+
+/// The local ports of programs' datagram sockets, with how many datagrams have arrived for each.
+static PORTS: Lock<Vec<(u16, u64)>> = Lock::new(Vec::new());
+/// Ports of closed sockets whose datagrams are still queued.
+static CLOSED: Lock<Vec<u16>> = Lock::new(Vec::new());
+
+/// Takes `port` for one socket; false if another has it.
+pub fn udp_claim(port: u16) -> bool {
+    {
+        let mut ports = PORTS.lock();
+        if ports.iter().any(|p| p.0 == port) {
+            return false;
+        }
+        ports.push((port, 0));
+    }
+    // what arrived before belongs to whoever had the port then
+    if let Some(net) = NET.lock().as_mut() {
+        net.poll();
+        net.udp.retain(|d| d.0 != port);
+    }
+    true
+}
+
+/// A random source port that no other socket has.
+pub fn udp_claim_any() -> u16 {
+    loop {
+        // the sockets of all runs are far fewer than the 16384 ports to choose from
+        let port = super::udp::source_port();
+        if udp_claim(port) {
+            return port;
+        }
+    }
+}
+
+/// The socket of `port` is gone (may be called with interrupts off).
+pub fn udp_release(port: u16) {
+    PORTS.lock().retain(|p| p.0 != port);
+    CLOSED.lock().push(port);
+}
+
+/// A datagram for `port` has arrived (from the stack).
+pub(super) fn udp_arrived(port: u16) {
+    if let Some(p) = PORTS.lock().iter_mut().find(|p| p.0 == port) {
+        p.1 += 1;
+    }
+}
+
+/// A count that grows with each datagram for `port`, for edge triggered epolls.
+pub fn udp_arrivals(port: u16) -> u64 {
+    PORTS.lock().iter().find(|p| p.0 == port).map_or(0, |p| p.1)
+}
+
 /// Closes and forgets the abandoned connections. A FIN that was sent before (shutdown) is sent once more with the next
 /// number, which the peer drops; the connection is gone here either way.
 pub fn reap() {
     let gone = core::mem::take(&mut *ABANDONED.lock());
-    if gone.is_empty() {
+    let closed = core::mem::take(&mut *CLOSED.lock());
+    if gone.is_empty() && closed.is_empty() {
         return;
     }
     let mut guard = NET.lock();
     let Some(net) = guard.as_mut() else { return };
+    // unless another socket has taken the port by now
+    net.udp.retain(|d| !closed.contains(&d.0) || PORTS.lock().iter().any(|p| p.0 == d.0));
     for socket in gone {
         if let Some(at) = net.conns.iter().position(|c| c.id == socket.0) {
             if net.conns[at].state == 2 {
@@ -91,11 +150,6 @@ pub fn udp_take(port: u16, from: Option<(Ip, u16)>, keep: bool) -> Option<(Ip, u
     let at = net.udp.iter().position(|d| d.0 == port && from.is_none_or(|f| f == (d.1, d.2)))?;
     let d = if keep { net.udp[at].clone() } else { net.udp.remove(at) };
     Some((d.1, d.2, d.3))
-}
-
-/// A random source port for a program's datagrams.
-pub fn udp_port() -> u16 {
-    super::udp::source_port()
 }
 
 /// The name server in use, for a program's resolver.

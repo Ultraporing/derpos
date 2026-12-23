@@ -58,6 +58,7 @@ pub(super) struct State {
     ending: Vec<u32>,                      // threads whose thread detach calls run
     exiting: bool,                         // the process detach calls run
     program: String,                       // the program's file, as the shell named it
+    identity: Option<String>,              // of a child: the program whose write rights and layer it has
     write_warned: bool,                    // a refused write was reported (writeguard.rs)
     search: dllsearch::Search,             // where DLLs are looked for (dllsearch.rs)
     folder: String,                        // where the program lies, with its separator ("" for the current folder)

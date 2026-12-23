@@ -36,6 +36,8 @@ pub enum Request {
     Copy(String, String),
     /// May the program change the file at this path? Asked when it opens one for writing (`files/winscope.rs`).
     MayWrite(String),
+    /// Is what the program sees at this path kept in the write overlay (`files/overlay.rs`)? 1 byte.
+    InOverlay(String),
     /// A request of a Windows program that changes something, with the program's file: refused outside its folders.
     Guarded(String, Box<Request>),
     /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
@@ -73,7 +75,8 @@ impl Request {
             | Request::ReadAt(path, ..)
             | Request::WriteAt(path, ..)
             | Request::SetLen(path, _)
-            | Request::MayWrite(path) => alloc::vec![path],
+            | Request::MayWrite(path)
+            | Request::InOverlay(path) => alloc::vec![path],
             Request::Rename(a, b) | Request::Same(a, b) | Request::Copy(a, b) => alloc::vec![a, b],
             Request::Guarded(_, request) => request.paths_mut(),
             Request::Installation | Request::Mounts(_) => Vec::new(),

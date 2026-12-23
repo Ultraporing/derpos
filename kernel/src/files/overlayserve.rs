@@ -37,6 +37,10 @@ impl Files {
                     View::Gone => Some(Err("not found")),
                 }
             }
+            Request::InOverlay(path) => {
+                let o = self.overlay_for(program, path)?;
+                Some(Ok(alloc::vec![matches!(self.overlay_view(&o, &o.parts), View::Stored(..)) as u8]))
+            }
             Request::List(path) => {
                 let o = self.overlay_for(program, path)?;
                 Some(self.overlay_list(&o, &o.parts).map(|entries| encode_listing(&entries)))

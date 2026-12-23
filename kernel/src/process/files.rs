@@ -13,10 +13,15 @@ impl Process {
         // a Windows program is held to its folders (files/winscope.rs), and reads through the write overlay of its
         // installation (files/overlay.rs): both need to know which program asks
         let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.confined());
-        let reads = self.windows
+        let reads = self.confined()
             && matches!(
                 request,
-                Request::Load(_) | Request::Exec(_) | Request::List(_) | Request::Stat(_) | Request::ReadAt(..)
+                Request::Load(_)
+                    | Request::Exec(_)
+                    | Request::List(_)
+                    | Request::Stat(_)
+                    | Request::ReadAt(..)
+                    | Request::InOverlay(_)
             );
         let request = match changed.is_some() || reads {
             true => Request::Guarded(self.own_program(), Box::new(request)),

@@ -141,6 +141,24 @@ fn hostile_requests_fail_without_a_panic() {
 }
 
 #[test]
+fn large_writes_count_against_the_work_of_one_call() {
+    let mut m = Machine::new();
+    m.ram = vec![0; 5 << 20];
+    m.ram[0x4000..0x4004].copy_from_slice(&1u32.to_le_bytes());
+    m.descriptor(0, 0x4000, 16, 1, 1);
+    m.descriptor(1, 0x10000, 4 << 20, 1, 2);
+    m.descriptor(2, 0x4100, 1, 2, 0);
+    // ten times the same request (head 0): two of 4 MiB are all that one call serves
+    m.ram[AVAILABLE + 2..][..2].copy_from_slice(&10u16.to_le_bytes());
+    m.bus.write(PORTS + 16, 2, 0);
+    let used = |m: &Machine| u16::from_le_bytes([m.ram[USED + 2], m.ram[USED + 3]]);
+    m.bus.serve(&mut m.ram, &mut Numbered, |_, _| {});
+    assert_eq!(used(&m), 2);
+    m.bus.serve(&mut m.ram, &mut Numbered, |_, _| {});
+    assert_eq!(used(&m), 4, "the rest follows");
+}
+
+#[test]
 fn the_bus_shows_a_bridge_and_the_disks() {
     let mut bus = Bus::new(&[64, 64], 1 << 20);
     let config = |bus: &mut Bus, device: u32, register: u32| {

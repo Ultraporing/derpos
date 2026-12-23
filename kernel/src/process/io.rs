@@ -119,7 +119,7 @@ impl Process {
     }
 
     pub(super) fn write_pipe(&mut self, end: &PipeEnd, address: u64, length: u64, signal: bool) -> i64 {
-        let Some(target) = end.target().cloned() else { return EBADF };
+        let Some(target) = end.target().cloned() else { return if end.shut { EPIPE } else { EBADF } };
         let length = length.min(1 << 20);
         if length == 0 {
             return 0; // no buffer is needed for nothing

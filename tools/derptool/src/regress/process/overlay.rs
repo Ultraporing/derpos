@@ -37,6 +37,8 @@ pub(super) fn overlay_steps() -> Vec<Step> {
         "run APP/winstd.exe overlay none",
         "mount d0p2 /mnt/o -w",
         "run APP/winstd.exe overlay again",
+        "run APP/winstd.exe overlay plant",
+        "run APP2/other.exe overlay other",
         "umount d0p2",
         "mount d0p1 -w",
         "rm -r Windows",
@@ -85,14 +87,19 @@ pub(super) fn overlay_checks(r: &mut R, o: &Outs) {
         && !o[FIRST + 8].contains("SAVE")
         && !o[FIRST + 8].contains("DATA")
         && o[FIRST + 10].contains("none: error");
-    for (ok, what) in [(took, "writes"), (kept, "persistence"), (closed && untouched, "volume")] {
+    // what a program ran out of the overlay wrote is not there for the program whose folder it claimed
+    let planted = ["plant: ok", "planted writes: ok", "planted ran: true"].iter().all(|w| o[FIRST + 13].contains(w))
+        && o[FIRST + 14].contains("other evil: -");
+    let all = [(took, "writes"), (kept, "persistence"), (closed && untouched, "volume"), (planted, "planting")];
+    for (ok, what) in all {
         if !ok {
             println!("write overlay, {what}:");
-            (FIRST..FIRST + 13).for_each(|at| println!("----\n{}", o[at]));
+            (FIRST..FIRST + 15).for_each(|at| println!("----\n{}", o[at]));
         }
     }
     r.check("Windows program: the write overlay takes what may not be written to an installed Windows", took);
     r.check("Windows program: the write overlay persists and keeps a program's own places to itself", kept);
+    r.check("Windows program: a program run from the write overlay gets no rights of another one", planted);
     r.check(
         "Windows program: the Windows volume stays as it was, the overlay store is closed to programs",
         closed && untouched,

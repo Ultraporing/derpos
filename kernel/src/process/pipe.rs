@@ -97,6 +97,8 @@ pub(super) struct PipeEnd {
     pub(super) write: bool,
     /// Where a duplex end writes to (`pipe` is where it reads from, `write` false).
     pub(super) out: Option<Arc<Pipe>>,
+    /// A socket after `shutdown` of its writing side: it has no `out` any more and is a socket still.
+    pub(super) shut: bool,
     /// PIPE_READMODE_MESSAGE: a read gives one message at most.
     pub(super) message_read: Arc<AtomicBool>,
     /// O_NONBLOCK of this handle (shared by its copies): a read or write that would wait says EAGAIN.
@@ -117,6 +119,7 @@ impl PipeEnd {
             pipe: pipe.clone(),
             write,
             out: out.cloned(),
+            shut: false,
             message_read: Arc::default(),
             nonblock: Arc::default(),
             instance: None,
@@ -158,6 +161,7 @@ impl Clone for PipeEnd {
             pipe: self.pipe.clone(),
             write: self.write,
             out: self.out.clone(),
+            shut: self.shut,
             message_read: self.message_read.clone(),
             nonblock: self.nonblock.clone(),
             instance: self.instance.clone(),
