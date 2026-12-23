@@ -193,7 +193,7 @@ pub fn run(args: &[String]) -> i32 {
         first.map_or(0, |i| text[..i].rfind('\n').map_or(0, |n| n + 1))
     };
     println!("{}", &text[start..]);
-    if text.contains("kernel panic") || text.contains("CPU exception 14") {
+    if kernel_crashed(&text) {
         failed = failed.or(Some("the kernel crashed".into()));
     }
     match &failed {
@@ -201,4 +201,23 @@ pub fn run(args: &[String]) -> i32 {
         None => println!("OK"),
     }
     if failed.is_some() { 1 } else { 0 }
+}
+
+/// Did the kernel itself fail? A fault it cannot survive starts a line; a fault of a program is reported as
+/// "program stopped: CPU exception ..." and the system goes on. Vector 3 (`int3`) returns.
+fn kernel_crashed(log: &str) -> bool {
+    log.contains("kernel panic")
+        || log.lines().any(|l| l.strip_prefix("CPU exception ").is_some_and(|rest| !rest.starts_with("3,")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kernel_crashed;
+
+    #[test]
+    fn a_program_fault_is_no_kernel_crash() {
+        assert!(!kernel_crashed("program stopped: CPU exception 14, error 7\nCPU exception 3, error 0\n"));
+        assert!(kernel_crashed("x\nCPU exception 14, error 2, RIP 1, CR2 2\nSystem halted.\n"));
+        assert!(kernel_crashed("\nkernel panic: x\n"));
+    }
 }
