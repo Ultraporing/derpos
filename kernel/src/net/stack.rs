@@ -97,8 +97,10 @@ impl Net {
                         self.udp.remove(0); // flooded: the oldest goes, so answers we wait for still arrive
                     }
                     let length = (u16::from_be_bytes([payload[4], payload[5]]) as usize).clamp(8, payload.len());
+                    let port = u16::from_be_bytes([payload[2], payload[3]]);
+                    super::userland::udp_arrived(port);
                     self.udp.push((
-                        u16::from_be_bytes([payload[2], payload[3]]),
+                        port,
                         source,
                         u16::from_be_bytes([payload[0], payload[1]]),
                         payload[8..length].to_vec(),

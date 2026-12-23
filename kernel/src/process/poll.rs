@@ -53,7 +53,9 @@ impl Process {
             Some(end) => {
                 let waiting = !end.pipe.bytes.lock().is_empty();
                 let hangup = if end.pipe.writers.load(Ordering::Acquire) == 0 { POLLHUP } else { 0 };
-                (if waiting { events & POLLIN } else { 0 }) | hangup
+                // an end of a socket can write too
+                let writable = if end.out.is_some() { events & POLLOUT } else { 0 };
+                (if waiting { events & POLLIN } else { 0 }) | writable | hangup
             }
             None => events & (POLLIN | POLLOUT),
         }

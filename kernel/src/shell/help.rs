@@ -66,7 +66,7 @@ sound     the sound card and its codec; beep [hz] [ms], streamtone [hz[,hz]] [ms
 volume [0-100|mute|unmute|system|dos|programs 0-100]  the mixer's volumes; record <file.wav> [seconds]  from the microphone
 dns <name>  look up an address
 dhcp      ask for an address again
-guest [-m MiB] [-t seconds] [-c \"args\"] <bzImage> [initrd]  boot a 64-bit Linux kernel in a virtual machine (Ctrl+] stops it)
+guest [-m MiB] [-t seconds] [-c \"args\"] [-d disk] [-o system | <bzImage> [initrd]]  boot a Linux (installed or given) in a virtual machine (Ctrl+] stops it)
 run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
 linux <program> [args]  a program of an installed Linux with its libraries (found by itself; -l [part] lists, -s <v> picks)
 ps, kill <number>, wait [%number]  programs in the background (their files are served at the prompt); wait until they end

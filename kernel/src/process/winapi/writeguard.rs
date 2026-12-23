@@ -7,6 +7,9 @@ use alloc::format;
 impl Process {
     /// The program's file as the file server finds it, whatever the current folder is by then.
     pub(in crate::process) fn own_program(&mut self) -> String {
+        if let Some(identity) = &self.winx.identity {
+            return identity.clone();
+        }
         let program = self.winx.program.clone();
         if program.starts_with('/') {
             return program;

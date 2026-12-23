@@ -8,6 +8,10 @@ use core::sync::atomic::Ordering;
 const SNAP_BASE: u64 = 0x5900_0000;
 const SNAPSHOTS: usize = 32;
 const SNAP_PROCESS: u64 = 2;
+const SNAP_THREAD: u64 = 4;
+const THREAD_ENTRY: usize = 28;
+/// Most threads a snapshot lists (a process has no more than THREAD_LIMIT, a family only so many processes).
+const THREADS: usize = 4096;
 const SNAP_MODULE: u64 = 8 | 0x10;
 const NO_MORE_FILES: u32 = 18;
 const BAD_LENGTH: u32 = 24;
@@ -41,6 +45,8 @@ pub(super) struct Snapshot {
     modules: Vec<ModuleEntry>,
     process_at: usize,
     module_at: usize,
+    threads: Vec<(u32, u32)>, // thread id and the process it belongs to
+    thread_at: usize,
 }
 
 /// Copies `text` into a fixed character field of a record, always ending in a zero.
@@ -74,6 +80,33 @@ impl Process {
             .collect()
     }
 
+    /// The threads of the processes of `processes`.
+    fn threads(&mut self) -> Vec<(u32, u32)> {
+        let table: Vec<(u32, Arc<Own>)> = self.shared.table.lock().clone();
+        let alive = table.into_iter().filter(|(id, own)| *id == self.id || !own.ended.load(Ordering::Acquire));
+        let threads = alive.flat_map(|(id, own)| own.targets.ids().into_iter().map(move |tid| (tid, id)));
+        threads.take(THREADS).collect()
+    }
+
+    /// `Thread32First/Next`.
+    fn next_thread(&mut self, handle: u64, out: u64, first: bool) -> Result<(), u32> {
+        if (self.peek32(out) as usize) < THREAD_ENTRY {
+            return Err(BAD_LENGTH);
+        }
+        let snapshot = self.snapshot_at(handle).ok_or(6u32)?;
+        if first {
+            snapshot.thread_at = 0;
+        }
+        let (thread, process) = *snapshot.threads.get(snapshot.thread_at).ok_or(NO_MORE_FILES)?;
+        snapshot.thread_at += 1;
+        let mut record = [0u8; THREAD_ENTRY];
+        put_u32(&mut record, 0, THREAD_ENTRY as u32);
+        put_u32(&mut record, 8, thread);
+        put_u32(&mut record, 12, process);
+        put_u32(&mut record, 16, 8); // the normal priority
+        self.copy_out(out, &record).map_err(|_| INVALID_PARAMETER)
+    }
+
     /// The program and its DLLs.
     fn modules(&mut self) -> Vec<ModuleEntry> {
         let pe = self.read_dword(IMAGE + 0x3C).unwrap_or(0) as u64;
@@ -96,7 +129,8 @@ impl Process {
         }
         let processes = if flags & SNAP_PROCESS != 0 { self.processes() } else { Vec::new() };
         let modules = if modules { self.modules() } else { Vec::new() };
-        let snapshot = Snapshot { processes, modules, process_at: 0, module_at: 0 };
+        let threads = if flags & SNAP_THREAD != 0 { self.threads() } else { Vec::new() };
+        let snapshot = Snapshot { processes, modules, process_at: 0, module_at: 0, threads, thread_at: 0 };
         let slots = &mut self.winx.snapshots;
         let slot = match slots.iter().position(Option::is_none) {
             Some(slot) => slot,
@@ -214,6 +248,10 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         }
         "Module32First" | "Module32FirstW" | "Module32Next" | "Module32NextW" => {
             let done = p.next_entry(a[0], a[1], true, name.contains("First"), wide);
+            answer(p, done.map(|()| 1), 0)
+        }
+        "Thread32First" | "Thread32Next" => {
+            let done = p.next_thread(a[0], a[1], name == "Thread32First");
             answer(p, done.map(|()| 1), 0)
         }
         "EnumProcesses" => {

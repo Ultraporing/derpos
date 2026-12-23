@@ -2,6 +2,7 @@ own process listed: true
 first module is the program: true
 its path ends with its name: true
 base name: true
+threads listed: true true
 child listed with its parent: true
 job: limit 1 assigned 1 inside 1 active 1
 closing the job ends the child: true

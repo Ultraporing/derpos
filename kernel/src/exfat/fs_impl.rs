@@ -1,6 +1,7 @@
 //! The `FileSystem` trait implementation.
 
 use super::*;
+use crate::fs::Space;
 
 impl FileSystem for ExFat {
     fn links(&self) -> bool {
@@ -9,6 +10,12 @@ impl FileSystem for ExFat {
 
     fn name(&self) -> &'static str {
         "exFAT"
+    }
+
+    fn space(&mut self) -> Option<Space> {
+        // the free clusters are counted for writable mounts only
+        let block = self.cluster_sectors as u64 * 512;
+        self.writable.then_some(Space { block, total: self.clusters as u64, free: self.free.min(self.clusters) as u64 })
     }
 
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {

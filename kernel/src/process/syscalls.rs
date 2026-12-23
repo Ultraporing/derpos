@@ -64,13 +64,22 @@ pub fn syscall(frame: &mut Frame) -> bool {
         80 => process.chdir(a),
         81 => process.fchdir(a),
         332 => process.statx(a, b, c, e),
-        3 => process.close(a),
+        3 => {
+            let closed = process.close(a);
+            process.reap_sockets();
+            closed
+        }
         22 => process.pipe(a, 0),
         293 => process.pipe(a, b),
         32 => process.duplicate(a, None),
-        33 => process.duplicate(a, Some(b)),
+        33 => {
+            let new = process.duplicate(a, Some(b));
+            process.reap_sockets();
+            new
+        }
         292 if a != b => {
             let new = process.duplicate(a, Some(b));
+            process.reap_sockets();
             process.close_on_exec(new, c & O_CLOEXEC != 0)
         }
         292 => EINVAL, // dup3 with the same descriptor twice
@@ -154,7 +163,10 @@ pub fn syscall(frame: &mut Frame) -> bool {
             }
             EINTR
         }
-        16 => process.ioctl(a, b, c),
+        16 => process.socket_ioctl(a, b, c).unwrap_or_else(|| process.ioctl(a, b, c)),
+        137 => process.statfs(a, b),
+        138 => process.fstatfs(a, b),
+        41..=55 | 288 | 299 | 307 => process.socket_call(number, [a, b, c, d, e, f]),
         // uname
         63 if process.accessible(a, 390, true) => {
             let mut fields = [0u8; 390];
@@ -206,7 +218,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         }
         // user ids: everything runs as root
         102 | 104 | 107 | 108 => 0,
-        110 => 1,
+        110 => process.parent_id() as i64,
         // set_tid_address and set_robust_list
         218 => {
             task::set_clear_tid(a);

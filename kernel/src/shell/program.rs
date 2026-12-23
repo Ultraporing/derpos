@@ -41,9 +41,17 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
         process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
         process::Request::Link(path) => link_target(files, &path),
+        process::Request::Space(path) => files.space(&path).map(|v| process::encode_space(&v)),
+        // only `linux` has a tree of mounts of its own
+        process::Request::Mounts(_) => Err("not found"),
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
         process::Request::MayWrite(_) => Ok(Vec::new()),
+        process::Request::InOverlay(_) => Ok(alloc::vec![0]),
         process::Request::Guarded(program, request) => {
+            // the write overlay of an installed Windows (files/overlay.rs) first
+            if let Some(response) = files.overlaid(&program, &request) {
+                return response;
+            }
             for path in request.changes() {
                 files.program_may_write(&program, path)?;
             }
@@ -65,9 +73,12 @@ fn link_target(files: &mut Files, path: &str) -> process::Response {
 /// Serves the file requests of programs running in the background.
 pub fn serve_background(files: &mut Files) {
     while let Some((id, request)) = process::next_background_request() {
-        files.set_run_as(crate::files::installs::run_as_of(id));
-        let response = serve_request(files, request);
-        files.set_run_as(None);
+        let response = super::linuxjobs::serve(files, id, request).unwrap_or_else(|request| {
+            files.set_run_as(crate::files::installs::run_as_of(id));
+            let response = serve_request(files, request);
+            files.set_run_as(None);
+            response
+        });
         process::answer_background(id, response);
     }
 }

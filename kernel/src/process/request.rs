@@ -20,6 +20,10 @@ pub enum Request {
     Stat(String),
     /// Where a symbolic link points.
     Link(String),
+    /// The size of the volume of a path, for statfs (process/statfs.rs).
+    Space(String),
+    /// The mounted volumes as /proc/mounts (false) or /proc/self/mountinfo (true) lists them.
+    Mounts(bool),
     /// `length` bytes at an offset (fewer at the end of the file).
     ReadAt(String, u64, usize),
     /// Writes into the file at an offset, which grows if needed.
@@ -32,6 +36,8 @@ pub enum Request {
     Copy(String, String),
     /// May the program change the file at this path? Asked when it opens one for writing (`files/winscope.rs`).
     MayWrite(String),
+    /// Is what the program sees at this path kept in the write overlay (`files/overlay.rs`)? 1 byte.
+    InOverlay(String),
     /// A request of a Windows program that changes something, with the program's file: refused outside its folders.
     Guarded(String, Box<Request>),
     /// The installation the program runs under, as text (`files/installs.rs`): drive letters, system folder, profile.
@@ -65,13 +71,15 @@ impl Request {
             | Request::Mkdir(path)
             | Request::Stat(path)
             | Request::Link(path)
+            | Request::Space(path)
             | Request::ReadAt(path, ..)
             | Request::WriteAt(path, ..)
             | Request::SetLen(path, _)
-            | Request::MayWrite(path) => alloc::vec![path],
+            | Request::MayWrite(path)
+            | Request::InOverlay(path) => alloc::vec![path],
             Request::Rename(a, b) | Request::Same(a, b) | Request::Copy(a, b) => alloc::vec![a, b],
             Request::Guarded(_, request) => request.paths_mut(),
-            Request::Installation => Vec::new(),
+            Request::Installation | Request::Mounts(_) => Vec::new(),
         }
     }
 }

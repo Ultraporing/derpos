@@ -40,10 +40,77 @@ fn hello() -> Vec<u8> {
     code
 }
 
+/// Switches SSE on, prints Z if xmm0 is zero, then leaves a mark in it.
+fn vectors() -> Vec<u8> {
+    // mov rax,cr4; or ax,0x200; mov cr4,rax; movq rax,xmm0; test rax,rax; jnz +7
+    let mut code = vec![0x0F, 0x20, 0xE0, 0x66, 0x0D, 0x00, 0x02, 0x0F, 0x22, 0xE0];
+    code.extend([0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x85, 0xC0, 0x75, 7]);
+    code.extend(print(b'Z'));
+    // mov eax,0x1234; movq xmm0,rax; reboot
+    code.extend([0xB8, 0x34, 0x12, 0, 0, 0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xB0, 0xFE, 0xE6, 0x64, 0xF4]);
+    code
+}
+
+/// An installed Linux on a disk of two volumes: the root (ext4) with `os-release` and an `fstab` that names the FAT32
+/// volume as `/boot`, where the kernel lies. It boots from there, reads and changes its virtio disks; the volumes
+/// stay as they were.
+fn installed(r: &mut R) {
+    let cache = crate::linuxvm::cache_dir();
+    let disk = r.work.join("guest.img");
+    let _ = fs::remove_file(&disk);
+    let path = disk.to_string_lossy().into_owned();
+    let file = |name: &str| format!("{name}={}", cache.join(name).display());
+    r.tool_ok("mkdisk", &[path.clone(), file("vmlinuz-virt"), file("initramfs-virt")]);
+    r.tool_ok("mkext4", &[path, "--linux".into()]);
+    let mut extra = sv!["-cpu", "max"];
+    extra.extend(r.ide_n("guest.img", "g", 0, false));
+    let line = |s: &str| Step::N(format!("{s}\r").into_bytes());
+    let o = r.boot(
+        extra,
+        steps![
+            "mount d0p2",
+            "guest",
+            "umount",
+            line("guest -m 256 -t 200 -c \"rdinit=/bin/sh\""),
+            Step::A("~ # ", 150.0),
+            line("busybox mount -t proc p /proc; busybox mount -t sysfs s /sys; busybox mount -t devtmpfs d /dev"),
+            Step::A("~ # ", 30.0),
+            line("busybox modprobe -a virtio_pci virtio_blk ext4 vfat nls_cp437 nls_iso8859-1; busybox mkdir /m /b"),
+            Step::A("~ # ", 30.0),
+            line("busybox mount /dev/vda /m -t ext4; busybox cat /m/etc/os-release; echo got-$((1+1))"),
+            Step::A("got-2", 30.0),
+            line("echo changed-$((2+3)) >/m/NEW.TXT; busybox sync; echo 3 >/proc/sys/vm/drop_caches"),
+            Step::A("~ # ", 30.0),
+            line("busybox cat /m/NEW.TXT; busybox mount /dev/vdb /b -t vfat; busybox ls /b; echo got-$((2+2))"),
+            Step::A("got-4", 30.0),
+            line("busybox reboot -f"),
+            Step::A("derp> ", 30.0),
+            "mount d0p2",
+            "ls"
+        ],
+    );
+    let all = o.0.join("\n");
+    r.check(
+        "guest: the installed Linux is found and booted from its volume, which must not be mounted",
+        o[1].contains("mounted or in use") && all.contains("booting Guest Test Linux from d0p2"),
+    );
+    let listing = o.0.iter().rev().find(|t| !t.is_empty()).map_or("", String::as_str);
+    r.check(
+        "guest: Linux reads and writes its virtio disks, the changes stay in memory",
+        all.contains("PRETTY_NAME=\"Guest Test Linux\"")
+            && all.contains("changed-5\n")
+            && all.contains("initramfs-virt")
+            && all.contains("never written")
+            && listing.contains("hello.txt")
+            && !listing.contains("NEW.TXT"),
+    );
+    let _ = fs::remove_file(&disk);
+}
+
 pub fn g_guest(r: &mut R) {
     let dir = r.work.join("guest");
     let _ = fs::create_dir_all(&dir);
-    let images: [(&str, Vec<u8>); 7] = [
+    let images: [(&str, Vec<u8>); 8] = [
         ("HELLO.BIN", kernel(&hello())),
         // mov eax,0xC0000000; mov eax,[rax]
         ("FAR.BIN", kernel(&[0xB8, 0, 0, 0, 0xC0, 0x8B, 0x00])),
@@ -52,6 +119,7 @@ pub fn g_guest(r: &mut R) {
         ("VMRUN.BIN", kernel(&[0x0F, 0x01, 0xD8])),
         ("OUTS.BIN", kernel(&[0x66, 0xBA, 0xF8, 0x03, 0x6E])),
         ("LOOP.BIN", kernel(&[0xEB, 0xFE])),
+        ("XMM.BIN", kernel(&vectors())),
     ];
     for (name, image) in &images {
         let _ = fs::write(dir.join(name), image);
@@ -87,7 +155,9 @@ pub fn g_guest(r: &mut R) {
             "guest -m 64 BIG.BIN",
             "guest -m 16 HELLO.BIN",
             "guest -m 64 MISSING.BIN",
-            "guest -m lots HELLO.BIN"
+            "guest -m lots HELLO.BIN",
+            "guest -m 64 XMM.BIN",
+            "guest -m 64 XMM.BIN"
         ],
     );
     r.check(
@@ -115,6 +185,8 @@ pub fn g_guest(r: &mut R) {
             && o[13].contains("usage: guest"),
     );
 
+    r.check("guest: each guest starts with clean vector registers", o[14].contains('Z') && o[15].contains('Z'));
+
     let names = [
         "guest: Linux boots with its RAM disk and a shell answers over the serial port",
         "guest: Linux's timer and serial interrupts work and reboot ends the guest",
@@ -122,19 +194,26 @@ pub fn g_guest(r: &mut R) {
     if !linux {
         r.say(format!("no Alpine kernel in {} (derptool linuxvm): the Linux boot is not tested", cache.display()));
         names.iter().for_each(|name| r.check(name, true));
+        r.check("guest: the installed Linux is found and booted from its volume, which must not be mounted", true);
+        r.check("guest: Linux reads and writes its virtio disks, the changes stay in memory", true);
+        r.check("guest: an image file is a disk of the guest", true);
         return;
     }
     let line = |s: &str| Step::N(format!("{s}\r").into_bytes());
     let o = r.boot(
-        extra,
+        extra.clone(),
         steps![
             "mount d0p1",
-            line("guest -m 256 -t 280 -c \"rdinit=/bin/sh\" VMLINUZ INITRD"),
+            line("guest -m 256 -t 280 -d TEXT.BIN -c \"rdinit=/bin/sh\" VMLINUZ INITRD"),
             Step::A("~ # ", 240.0),
             line("echo sum $((40+2))"),
             Step::A("sum 42", 60.0),
             line("busybox sleep 1; busybox mount -t proc p /proc; busybox cat /proc/interrupts"),
             Step::A("Non-maskable", 60.0),
+            line("busybox modprobe -a virtio_pci virtio_blk; busybox mount -t devtmpfs d /dev"),
+            Step::A("~ # ", 90.0),
+            line("busybox head -c 4 /dev/vda; echo -end"),
+            Step::A("xxxx-end", 60.0),
             line("busybox reboot -f"),
             Step::A("derp> ", 60.0),
             "echo back"
@@ -142,4 +221,6 @@ pub fn g_guest(r: &mut R) {
     );
     r.check(names[0], o[1].contains("Run /bin/sh as init process") && o[1].contains("sum 42"));
     r.check(names[1], o[1].contains("XT-PIC") && o[1].contains("ttyS0") && o[1].contains("guest: the guest rebooted"));
+    r.check("guest: an image file is a disk of the guest", o[1].contains("xxxx-end\n"));
+    installed(r);
 }

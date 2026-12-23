@@ -56,7 +56,7 @@ impl Files {
 
 /// Equal as NTFS compares names, and never more than that: a character that only lowercases to an ASCII letter
 /// (the Kelvin sign) is another name there.
-fn same_name(a: &str, b: &str) -> bool {
+pub(super) fn same_name(a: &str, b: &str) -> bool {
     let same = |a: char, b: char| {
         a.eq_ignore_ascii_case(&b) || (!a.is_ascii() && !b.is_ascii() && a.to_lowercase().eq(b.to_lowercase()))
     };

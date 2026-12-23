@@ -1,6 +1,9 @@
 //! Writes a small ext4 filesystem into partition 2 of a disk made by mkdisk (port of tools/mkext4.py).
 //!
-//!     derptool mkext4 build/disk.img
+//!     derptool mkext4 build/disk.img [--linux]
+//!
+//! `--linux` adds what makes it an installed Linux for `lsos` and `guest`: `etc/os-release` and an `etc/fstab` that
+//! mounts the FAT32 volume of mkdisk as `/boot`.
 //!
 //! Test helper only: written from the same documentation as the ext4 driver, so a test with it proves
 //! self-consistency, not compatibility. Layout: 4 KiB blocks, one group, 64bit + extents + flex_bg,
@@ -53,6 +56,10 @@ fn inode(mode: u16, size: usize, i_block: &[u8], flags: u32, links: u16) -> Vec<
     p16(&mut raw, 0x1A, links);
     p32(&mut raw, 0x20, flags);
     put(&mut raw, 0x28, i_block);
+    // 512 byte units; Linux refuses a root folder without blocks. A short link lies in i_block itself.
+    if mode & 0o170000 != 0o120000 {
+        p32(&mut raw, 0x1C, (size.div_ceil(BS) * (BS / 512)) as u32);
+    }
     p32(&mut raw, 0x6C, (size >> 32) as u32);
     p16(&mut raw, 0x80, 32);
     raw
@@ -221,21 +228,28 @@ pub fn run(args: &[String]) -> R<i32> {
     fs.add_dir(many, 2, files);
     fs.add_dir(sub, d, vec![(deep, 1, b"deep.txt".to_vec())]);
     fs.add_dir(d, 2, vec![(sub, 2, b"sub".to_vec())]);
-    fs.add_dir(
-        2,
-        2,
-        vec![
-            (hello, 1, b"hello.txt".to_vec()),
-            (d, 2, b"dir".to_vec()),
-            (big_ino, 1, b"big.bin".to_vec()),
-            (legacy, 1, b"legacy.txt".to_vec()),
-            (umlaut, 1, "Grüße.txt".as_bytes().to_vec()),
-            (empty, 1, b"empty".to_vec()),
-            (link, 7, b"link".to_vec()),
-            (many, 2, b"many".to_vec()),
-            (hello, 1, b"A long name with spaces.txt".to_vec()),
-        ],
-    );
+    let linux = args.get(1).is_some_and(|a| a == "--linux");
+    let mut extra = Vec::new();
+    if linux {
+        let etc = fs.new_ino();
+        let release = fs.add_file(b"PRETTY_NAME=\"Guest Test Linux\"\n", 1, false);
+        let fstab = fs.add_file(b"LABEL=DERPTEST /boot vfat defaults 0 0\n", 1, false);
+        fs.add_dir(etc, 2, vec![(release, 1, b"os-release".to_vec()), (fstab, 1, b"fstab".to_vec())]);
+        extra.push((etc, 2, b"etc".to_vec()));
+    }
+    let mut root = vec![
+        (hello, 1, b"hello.txt".to_vec()),
+        (d, 2, b"dir".to_vec()),
+        (big_ino, 1, b"big.bin".to_vec()),
+        (legacy, 1, b"legacy.txt".to_vec()),
+        (umlaut, 1, "Grüße.txt".as_bytes().to_vec()),
+        (empty, 1, b"empty".to_vec()),
+        (link, 7, b"link".to_vec()),
+        (many, 2, b"many".to_vec()),
+        (hello, 1, b"A long name with spaces.txt".to_vec()),
+    ];
+    root.extend(extra);
+    fs.add_dir(2, 2, root);
     if fs.next_inode > INODES || fs.next_block > BLOCKS {
         return Err("filesystem full".into());
     }
@@ -274,15 +288,28 @@ pub fn run(args: &[String]) -> R<i32> {
     p32(&mut gd, 0, 2);
     p32(&mut gd, 4, 3);
     p32(&mut gd, 8, TABLE as u32);
+    // Linux allocates by these counts (the other users of this image expect none, DerpOS goes by the bitmaps)
+    if linux {
+        p16(&mut gd, 0x0C, (BLOCKS - fs.next_block) as u16);
+        p16(&mut gd, 0x0E, (INODES - (fs.next_inode - 1)) as u16);
+    }
     fs.put_block(1, &gd);
     let mut bitmap = vec![0u8; BS];
     for b in 0..fs.next_block {
         bitmap[b / 8] |= 1 << (b % 8);
     }
+    // the bits behind the last block and inode count as used; Linux checks that
+    let pad = |map: &mut [u8], from: usize| (from..BS * 8).for_each(|b| map[b / 8] |= 1 << (b % 8));
+    if linux {
+        pad(&mut bitmap, BLOCKS);
+    }
     fs.put_block(2, &bitmap);
     let mut ibitmap = vec![0u8; BS];
     for i in 0..fs.next_inode - 1 {
         ibitmap[i / 8] |= 1 << (i % 8);
+    }
+    if linux {
+        pad(&mut ibitmap, INODES);
     }
     fs.put_block(3, &ibitmap);
 

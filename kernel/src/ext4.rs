@@ -6,7 +6,7 @@ mod write;
 
 use crate::block::Result;
 use crate::fs::Walk;
-use crate::fs::{DirEntry, FileSystem, Kind};
+use crate::fs::{DirEntry, FileSystem, Kind, Space};
 use crate::part::Volume;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -46,6 +46,7 @@ struct Ext4 {
     volume: Volume,
     block_size: usize,
     blocks: u64,
+    free: u64, // as the superblock said at the mount
     blocks_per_group: u32,
     inodes_per_group: u32,
     inodes: u32,
@@ -189,6 +190,10 @@ impl FileSystem for Ext4 {
         "ext4"
     }
 
+    fn space(&mut self) -> Option<Space> {
+        Some(Space { block: self.block_size as u64, total: self.blocks, free: self.free.min(self.blocks) })
+    }
+
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         let directory = self.lookup(path)?;
         if directory.mode & TYPE_MASK != TYPE_DIR {
@@ -273,6 +278,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         volume: volume.clone(),
         block_size,
         blocks: blocks.min(volume.sectors / (block_size / 512) as u64),
+        free: rd32(&sb, 0x0C) as u64 | if incompat & IS_64BIT != 0 { (rd32(&sb, 0x158) as u64) << 32 } else { 0 },
         blocks_per_group: rd32(&sb, 0x20),
         inodes_per_group: rd32(&sb, 0x28),
         inodes: rd32(&sb, 0),

@@ -3,6 +3,9 @@
 //!
 //!     cargo run --release --manifest-path tools/derptool/Cargo.toml -- <tool> [args...]
 
+// kernel files tested on the host use it
+extern crate alloc;
+
 mod badelf;
 mod check;
 mod cvescan;

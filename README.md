@@ -100,7 +100,7 @@ temporary file (`snapshot=on`).
   exactly the rights asked for, on every CPU,
   nanosleep, getpid, sched_yield, arch_prctl, poll, select, epoll, eventfd, timerfd and signalfd (64-bit). A
   faulting program is stopped
-- Linux programs: the programs of an installed Linux run with their own libraries (`linux ls`, `linux bash`, `linux python3`; Alpine and Debian tried in QEMU), and static programs run with `run`; threads (clone, futex), fork, execve, wait4, pipes, socket pairs, dup2 and signals. See [docs/linux-programs.md](docs/linux-programs.md)
+- Linux programs: the programs of an installed Linux run with their own libraries (`linux ls`, `linux bash`, `linux python3`; Alpine and Debian tried in QEMU), and static programs run with `run`; threads (clone, futex), fork, execve, wait4, pipes, socket pairs, dup2 and signals; TCP and UDP client sockets, named Unix sockets, `ps`, `df` and background runs. See [docs/linux-programs.md](docs/linux-programs.md)
 - 32-bit programs (Linux): i386 ELF programs, static or dynamically linked (glibc and musl, with the libraries of an
   installed Linux volume), run in compatibility mode, on page tables
   that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork,
@@ -232,7 +232,7 @@ temporary file (`snapshot=on`).
 | `cpus`, `threadtest`, `sleeptest`, `schedbench` | CPU cores and stolen threads; run threads on all of them; check sleeps finer than 10 ms; scheduler speed (yields, wake-up round trips per second) |
 | `top [-n frames] [-d seconds] [-s cpu\|time\|state]` | live screen (htop-like): load bar per CPU, memory, uptime, threads with state, level, CPU % of the last interval and CPU time, programs in the background; `q` or Ctrl+C ends, `s` changes the sorting; `top -n 1` prints one frame and ends |
 | `run [--as <user>] <file> [args]` | start a Linux (ELF) or Windows (PE `.exe`, small kernel32 subset; its DLLs are looked for beside it first) program from the mounted volume (`--as`: the Windows user folder it gets, docs/volumes.md) (Ctrl+C stops it, exit code 130; Ctrl+Alt+Del stops it for sure; Ctrl+D ends its input; programs that switch the terminal to raw mode get every key at once, Esc as byte 0x1B; Linux programs can read key and mouse events from `/dev/input/event0` and `event1`, Windows programs console input records with `ReadConsoleInputW`, see [docs/input.md](docs/input.md)) |
-| `guest [-m MiB] [-t seconds] [-c "args"] <bzImage> [initrd]` | boot a 64-bit Linux kernel in a virtual machine with a serial console, Ctrl+] stops it (AMD-V; `docs/guest.md`) |
+| `guest [-m MiB] [-t seconds] [-c "args"] [-d disk] [-o system \| <bzImage> [initrd]]` | boot the installed Linux, or a given 64-bit kernel, in a virtual machine with a serial console and disks that are never written, Ctrl+] stops it (AMD-V; `docs/guest.md`) |
 | `linux [-s <volume>] <program> [args]` | start a program of an installed Linux with its libraries; `linux -l [part]` lists them ([docs/linux-programs.md](docs/linux-programs.md)) |
 | `dos [-a <floppy>] [-d <cd>] <program> [args]` (a `.com`, `.exe` or batch file `.bat`/`.cmd`, whose programs run by kind) | run a DOS program in a real mode guest (`-a`: a floppy image or volume as drive A:) (AMD-V, console programs so far; `docs/dos.md`) |
 | `acpi`, `poweroff-acpi` | show ACPI tables and CPUs; power off through ACPI |

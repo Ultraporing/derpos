@@ -1,6 +1,7 @@
 //! The `FileSystem` trait implementation.
 
 use super::*;
+use crate::fs::Space;
 
 impl FileSystem for Fat32 {
     fn links(&self) -> bool {
@@ -9,6 +10,11 @@ impl FileSystem for Fat32 {
 
     fn name(&self) -> &'static str {
         "FAT32"
+    }
+
+    fn space(&mut self) -> Option<Space> {
+        let free = self.free_count()?;
+        Some(Space { block: self.spc as u64 * 512, total: self.clusters as u64, free: free as u64 })
     }
 
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
@@ -231,5 +237,38 @@ impl FileSystem for Fat32 {
         self.invalidate_info()?;
         self.free_chain(e.cluster);
         self.volume.flush()
+    }
+}
+
+impl Fat32 {
+    /// Free clusters: the number the FSInfo sector keeps, else counted in the table of a volume that is not too big.
+    fn free_count(&self) -> Option<u32> {
+        const COUNTED: u32 = 4 << 20;
+        let mut sector = [0u8; 512];
+        if self.info_sector != 0 && self.volume.read(self.info_sector, &mut sector).is_ok() {
+            let free = u32::from_le_bytes(sector[488..492].try_into().unwrap());
+            if sector[484..488] == *b"rrAa" && free <= self.clusters {
+                return Some(free);
+            }
+        }
+        if self.clusters > COUNTED {
+            return None;
+        }
+        let mut table = alloc::vec![0u8; 64 << 10];
+        let (mut free, mut cluster) = (0, 0u32);
+        let sectors = (self.clusters as u64 + 2).div_ceil(128).min(self.fat_sectors);
+        let mut at = 0;
+        while at < sectors {
+            let n = (sectors - at).min(128) as usize;
+            self.volume.read(self.fat_start + at, &mut table[..n * 512]).ok()?;
+            for entry in table[..n * 512].chunks_exact(4) {
+                if cluster >= 2 && cluster < self.clusters + 2 {
+                    free += (u32::from_le_bytes(entry.try_into().unwrap()) & 0x0FFF_FFFF == 0) as u32;
+                }
+                cluster += 1;
+            }
+            at += n as u64;
+        }
+        Some(free)
     }
 }

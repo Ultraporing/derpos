@@ -10,11 +10,22 @@ impl Process {
 
     /// Hands a request to the thread in `run` and waits for the answer.
     pub(super) fn ask(&mut self, request: Request) -> Response {
-        // a Windows program is held to its folders (files/winscope.rs)
+        // a Windows program is held to its folders (files/winscope.rs), and reads through the write overlay of its
+        // installation (files/overlay.rs): both need to know which program asks
         let changed = request.changes().first().map(|p| String::from(*p)).filter(|_| self.confined());
-        let request = match &changed {
-            Some(_) => Request::Guarded(self.own_program(), Box::new(request)),
-            None => request,
+        let reads = self.confined()
+            && matches!(
+                request,
+                Request::Load(_)
+                    | Request::Exec(_)
+                    | Request::List(_)
+                    | Request::Stat(_)
+                    | Request::ReadAt(..)
+                    | Request::InOverlay(_)
+            );
+        let request = match changed.is_some() || reads {
+            true => Request::Guarded(self.own_program(), Box::new(request)),
+            false => request,
         };
         while self.shared.asking.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
             task::wait(key(&self.shared.asking), 1);
@@ -63,7 +74,7 @@ impl Process {
             if flags & 3 != 0 {
                 return EINVAL;
             }
-            let listing = procfs::list(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
+            let listing = self.proc_folder(&path).or_else(|| evdev::listing(&path)).or_else(|| devfs::listing(&path));
             let Ok(listing) = listing.map_or_else(|| self.list(&path), Ok) else { return ENOENT };
             let mut data = Vec::new();
             for dot in ["..", "."] {
@@ -88,6 +99,22 @@ impl Process {
                 special: None,
             });
             return self.add_file(file, free);
+        }
+        if flags & 3 == 0
+            && let Some(data) = self.mounts_file(&path)
+        {
+            let file = OpenFile {
+                pipe: None,
+                device: None,
+                path,
+                data,
+                at: Arc::default(),
+                writing: false,
+                dir: false,
+                ranged: None,
+                special: None,
+            };
+            return self.add_file(Some(file), free);
         }
         if let Some(result) = self.open_pseudo(&path, free) {
             return result;
@@ -228,11 +255,14 @@ impl Process {
 
     /// What `path` is, by looking in its directory: (kind, size).
     pub(super) fn lookup(&mut self, path: &str) -> Result<(u8, u64), i64> {
-        if path.trim_end_matches('/') == "/proc" {
+        if self.proc_folder(path).is_some() {
             return Ok((b'd', 0));
         }
         if let Some(data) = self.proc_file(path) {
             return Ok((b'f', data.len() as u64));
+        }
+        if self.shared.unix.has(path) {
+            return Ok((b's', 0));
         }
         let trimmed = path.trim_end_matches('/');
         let (parent, name) = match trimmed.rsplit_once('/') {

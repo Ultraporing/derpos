@@ -45,6 +45,7 @@ mod tls;
 mod tools;
 mod wave;
 mod winpos;
+mod writelayer;
 mod writes;
 mod wsock;
 
@@ -102,6 +103,7 @@ fn main() {
         Some("crtsys") => crt::system(),
         Some("tls") => tls::run(),
         Some("writes") => writes::run(),
+        Some("overlay") => writelayer::run(&args[2]),
         Some("dllmain") => dllmain::run(),
         Some("dllrefused") => println!("dllrefused: the program ran"),
         Some("procs") => procs::run(&args[2]),

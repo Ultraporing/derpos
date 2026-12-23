@@ -54,6 +54,8 @@ pub fn g_net(r: &mut R) {
             "location update"
         ])
     });
+    let echo = udp_echo();
+    let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run musl.elf sockets {web_port} {echo}")]);
     let mut extra = sv!["-cpu", "max"];
     extra.extend(r.ide("net.img", false));
     extra.extend(netargs());
@@ -92,6 +94,13 @@ pub fn g_net(r: &mut R) {
     r.check("fetch: errors are reported", of[6].contains("answered 404") && of[7].contains("must start with http"));
 
     avx_check(r, &all.seg(avx));
+    let s = &all.seg(sockets)[2];
+    r.check("sockets of a Linux program: TCP to a web server", s.contains("tcp ok"));
+    r.check("sockets of a Linux program: UDP datagrams", s.contains("udp ok"));
+    r.check(
+        "sockets of a Linux program: no loopback, no server socket, bad arguments refused",
+        ["refused ok", "listen ok", "hostile ok"].iter().all(|w| s.contains(w)),
+    );
 
     match https {
         None => r.say("SKIP https (no openssl)".to_string()),
@@ -286,4 +295,17 @@ fn tls_setup(r: &R) -> Option<Tls> {
         sleep(Duration::from_millis(50));
     }
     Some(Tls { port: tport, ca: tls.join("ca.der"), _srv: srv })
+}
+
+/// Sends every datagram back to its sender (the guest reaches the host's loopback at 10.0.2.2); ends with derptool.
+fn udp_echo() -> u16 {
+    let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap_or_else(|e| fatal(&format!("udp echo: {e}")));
+    let port = socket.local_addr().map_or(0, |a| a.port());
+    std::thread::spawn(move || {
+        let mut buffer = [0u8; 2048];
+        while let Ok((n, from)) = socket.recv_from(&mut buffer) {
+            let _ = socket.send_to(&buffer[..n], from);
+        }
+    });
+    port
 }

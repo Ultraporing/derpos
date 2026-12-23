@@ -28,7 +28,13 @@ pub fn linux_programs(r: &mut R) {
             "linux /etc/../../usr/bin/hello size /etc/os-release",
             "mount d1p1",
             "ls",
-            "linux win"
+            "linux win",
+            "linux hello procs",
+            "linux hello unixsock",
+            "linux hello sleep 1 &",
+            "wait",
+            "linux hello size /etc/os-release &",
+            "wait"
         ],
     );
     r.check(
@@ -48,4 +54,20 @@ pub fn linux_programs(r: &mut R) {
     r.check("linux: an unknown program is named as such", o[14].contains("not a program of the installed Linux"));
     r.check("linux: the temporary folders of a run leave no trace on the volume", !o[17].contains("tmp"));
     r.check("linux: a Windows program is not started under a Linux root", o[18].contains("not one of this system"));
+    r.check("linux: ps sees the processes of the run in /proc", o[19].contains("ps ok"));
+    r.check(
+        "linux: statfs and the mount list tell the volumes (df)",
+        ["statfs ok", "mounts ok", " / vfat ro"].iter().all(|w| o[19].contains(w)),
+    );
+    r.check(
+        "linux: named Unix sockets in the system's /tmp",
+        o[20].contains("unix ok") && o[20].contains("unix fork ok"),
+    );
+    let background: String = o.all().skip(21).cloned().collect();
+    r.check(
+        "linux: a program runs in the background with its system as its root",
+        background.contains("sleeping 1 s")
+            && background.contains("awake")
+            && background.contains("/etc/os-release is "),
+    );
 }

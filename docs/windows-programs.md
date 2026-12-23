@@ -22,8 +22,30 @@ renames and deletes only:
 
 Everything else answers with "access denied" (error 5), and the first refusal is printed with its reason. The volume
 must be mounted read-write (`mount <volume> -w`); a dirty or hibernated NTFS volume (Fast Startup) is never mounted
-read-write, so shut that Windows down fully first. There is no file overlay that would keep such writes elsewhere. Volumes
-that belong to no installation, Linux programs and DOS programs are not restricted by this rule.
+read-write, so shut that Windows down fully first. Volumes that belong to no installation, Linux programs and DOS
+programs are not restricted by this rule.
+
+### The write overlay
+
+With a DerpFS volume that is mounted read-write and has the folder `winoverlay` in its root, what these rules do not
+let onto the Windows volume is kept there instead, and the Windows volume is not changed:
+
+    mount d1p1 /mnt/store -w
+    mkdir /mnt/store/winoverlay
+
+- Writes the rules allow still go to the Windows volume. On a read-only (also dirty or hibernated) volume they go to
+  the overlay, and every program of that installation sees them.
+- Writes anywhere else are seen only by the program that made them (told apart by where its file lies, so a child
+  process of another program file does not see them), so that no program can plant a file where another one reads it.
+  A program file that itself lies only in the overlay is the exception: it runs with the rights and the layer of the
+  program that starts it.
+- Creating, changing, deleting and renaming files and creating and removing folders work; renaming a folder that is on
+  the volume fails like a move between volumes. The system DLLs of `System32` and WinSxS are always read from the
+  volume.
+- The overlay stays from one start to the next, per installation and volume (by their GUIDs or serial numbers). Without
+  the store mounted, writes are refused as above and programs see the volume as it is. Deleting a folder below
+  `winoverlay` with the shell forgets those changes. Programs cannot open the store. There is no size limit of its own:
+  it can fill its volume.
 
 ## Where DLLs come from
 
@@ -129,9 +151,9 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `SystemFunction036`/`CryptGenRandom`, COM start-up (`CoInitializeEx`, `CoTaskMemAlloc`; no class is registered, so
   `CoCreateInstance` fails with `REGDB_E_CLASSNOTREG`). Console calls (`GetConsoleScreenBufferInfo`,
   `SetConsoleTextAttribute`, ...) fail with "invalid handle", like for a redirected console
-- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa` and
-  `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
-  `gethostbyname` with `WSAHOST_NOT_FOUND`, all other calls with `WSAENOTSOCK`. A program that can live without a
+- Winsock without a network: `WSAStartup`/`WSACleanup`, `htons` and relatives, `inet_addr`, `inet_ntoa`,
+  `inet_pton`, `inet_ntop` (IPv4 and IPv6), `__WSAFDIsSet` and `gethostname` work; `socket` fails with `WSAENETDOWN` (`WSAEAFNOSUPPORT` for an unknown family), `getaddrinfo` and
+  `gethostbyname` with `WSAHOST_NOT_FOUND`, the service and protocol lookups find nothing, all other calls with `WSAENOTSOCK`. A program that can live without a
   network starts; none can use one yet
 - Pieces SDL2 class programs ask for (#34): `winmm` (`timeGetTime`, `timeBeginPeriod`, `timeGetDevCaps` work; MIDI, mixer
   and sound input calls say there is no device, `joyGetPosEx` and `PlaySound` fail; sound output see below), `version` (no file has version data),

@@ -210,6 +210,11 @@ pub fn job_info() -> Vec<(u32, String, Option<i32>)> {
     JOBS.lock().iter().filter(|j| j.console == vt).map(|j| (j.id, j.name.clone(), j.exit)).collect()
 }
 
+/// Does background program `id` still run?
+pub fn job_running(id: u32) -> bool {
+    JOBS.lock().iter().any(|j| j.id == id && j.exit.is_none())
+}
+
 /// Running programs started on console `vt`, for `tty`.
 pub fn job_count(vt: u8) -> usize {
     JOBS.lock().iter().filter(|j| j.console == vt && j.exit.is_none()).count()

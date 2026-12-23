@@ -7,19 +7,24 @@ mod copyfile;
 mod drivemap;
 mod fstab;
 mod guard;
+mod guestboot;
 mod held;
 pub mod installs;
 mod label;
 pub mod mounttab;
 pub mod names;
 mod osdetect;
+mod overlay;
+mod overlayserve;
 mod places;
+pub use guestboot::GuestVolume;
 pub use osdetect::{Family, System};
 pub use places::Place;
 mod range;
 pub mod route;
 mod scrubcmd;
 mod shared;
+pub mod space;
 pub use shared::Shared;
 mod tree;
 mod unlock;
@@ -315,5 +320,6 @@ pub fn selftest() -> bool {
         && fstab::selftest()
         && installs::selftest()
         && winscope::selftest()
+        && overlay::selftest()
         && winsxs::selftest()
 }

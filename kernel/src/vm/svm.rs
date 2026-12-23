@@ -129,12 +129,24 @@ fn vector_swap(save: u64, load: u64) {
         if mask != 0 {
             let (lo, hi) = (mask as u32, (mask >> 32) as u32);
             asm!("xsave64 [{}]", in(reg) save, in("eax") lo, in("edx") hi, options(nostack));
+            forget_x87_pointers(save);
             asm!("xrstor64 [{}]", in(reg) load, in("eax") lo, in("edx") hi, options(nostack));
         } else {
             asm!("fxsave64 [{}]", in(reg) save, options(nostack));
+            forget_x87_pointers(save);
             asm!("fxrstor64 [{}]", in(reg) load, options(nostack));
         }
     }
+}
+
+/// AMD processors restore the last x87 instruction and data address only while an exception is pending: without
+/// this, the other side would read the addresses of the one before. `scratch` is any readable memory.
+///
+/// # Safety
+/// `scratch` points to 4 readable bytes, and the x87 state is saved (it is changed).
+unsafe fn forget_x87_pointers(scratch: u64) {
+    // SAFETY: the caller's promise; the state is loaded anew right after.
+    unsafe { asm!("fnclex", "emms", "fild dword ptr [{}]", in(reg) scratch, options(nostack, readonly)) }
 }
 
 /// Exchanges DR0-DR3 with `other`. Interrupts must be off.

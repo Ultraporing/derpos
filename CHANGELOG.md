@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+- New (#26): `guest` without a kernel boots an installed Linux from its volume (kernel, initrd and the volumes of its `fstab` are found by themselves). The guest's disks are virtio disks over volumes or image files; what it writes stays in memory, nothing is written to a disk (docs/guest.md). The x87 instruction and data addresses no longer carry over between host and guest on AMD processors.
+- Linux programs have sockets: TCP and UDP clients over the kernel's network (a program asks `/etc/resolv.conf` and
+  gets the name server in use), named Unix sockets within one run, `ps` (`/proc` of the run's processes), `df`
+  (`statfs`, `/proc/mounts`) and `linux <program> &` in the background (#28).
 - Fixed (review of #26, #28, #238): `linux` starts no Windows or DOS program (at start or by `execve`), so nothing writes outside the Linux root; a `guest` can erase only its own text on the console and no longer shares DR0-DR3 with the host; "kill on close" job objects hold however the owner ends; a file whose storing fails keeps its data; `newfstatat` of an empty path, `MSG_NOSIGNAL` and ANSI registry names behave as they should.
+- Fixed (review of batch 15): a Windows program started out of the write overlay has only the rights and layer of the program that wrote it there (no DLL planting); a UNIX socket stays one after `shutdown`; a closed TCP socket sends its FIN at once; 16-bit programs read what they wrote into the overlay; edge triggered `epoll` reports every UDP datagram; a UDP port belongs to one socket; a guest's disk requests count by the data they name.
 - New (#26): `guest` boots a 64-bit Linux kernel and its initial RAM disk in an AMD-V virtual machine with a serial console (docs/guest.md); no disks or devices yet. The DOS machine now also hands #DB and #AC back to its guest and stops on a machine check, so they cannot hang the host.
 - Added (#28, first slice): `linux <program>` runs a program of an installed Linux (found by itself) with that system as its root and with its own libraries; `linux -l` lists the programs. The volume stays read-only unless mounted otherwise, `/tmp` of a run is in memory. Linux programs also get an environment, a stack that grows to 8 MiB, `socketpair`, `/dev/null`, `zero`, `random`, `stderr` and friends, `/proc/self`, `readlink` of symbolic links, `#!` in `execve`, `SIGPIPE`, and redirections of shells now reach the file.
 - Windows programs: process and module snapshots, job objects, tokens, fibers, registry writes (kept in memory for
   the run, hive files are never changed) and Visual C++ runtimes from WinSxS as the program's manifest names them
   (#238, #27).
+- Added (#238): a write overlay for programs of an installed Windows (a `winoverlay` folder on a DerpFS volume takes what
+  may not be written to the Windows volume; docs/windows-programs.md), thread snapshots, and `inet_pton`, `inet_ntop`
+  and more `ws2_32` calls without a network. Files opened for appending (`FILE_APPEND_DATA`) can now be written.
 
 ## 0.21.0
 

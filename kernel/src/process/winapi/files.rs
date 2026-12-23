@@ -6,7 +6,9 @@ use crate::process::named;
 impl Process {
     /// Creates a handle for a Windows `CreateFile`.
     fn create_file(&mut self, path: String, access: u64, disposition: u32) -> u64 {
-        let write = access & 0x4000_0000 != 0;
+        // FILE_APPEND_DATA without the right to write anywhere: writes go to the end
+        let append = access & 0x4000_0006 == 0x4;
+        let write = access & 0x4000_0000 != 0 || append;
         let read = access & 0x8000_0000 != 0 || !write;
         let mut flags = match (read, write) {
             (_, false) => 0,
@@ -20,6 +22,9 @@ impl Process {
             5 => 0x200,
             _ => 0,
         };
+        if append {
+            flags |= 0x400;
+        }
         let path = self.user_path(&path, true);
         let new = disposition == 4 && self.lookup(&path).is_err();
         let result = self.open_named(path, flags);

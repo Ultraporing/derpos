@@ -21,7 +21,7 @@ const PATH: [&str; 6] = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr
 const LIST_MAX: usize = 400;
 
 /// The file tree a program of one system sees.
-struct Root {
+pub(super) struct Root {
     /// The volume of the system, then the mounts of its fstab, the longest mount point first.
     mounts: Vec<(String, String)>,
 }
@@ -52,13 +52,49 @@ impl Root {
     }
 
     /// As `answer`; a Windows or DOS program is not started here: what it writes would not be held to this tree.
-    fn serve(&self, files: &mut Files, tmp: &mut Tmp, request: Request) -> Response {
+    /// The mount list and the name server are those of this run, not the files on the volume.
+    pub(super) fn serve(&self, files: &mut Files, tmp: &mut Tmp, request: Request) -> Response {
+        if let Request::Mounts(info) = request {
+            return Ok(self.mount_list(files, info).into_bytes());
+        }
+        if let Some(answer) = name_server(&request) {
+            return answer;
+        }
         let runs = matches!(request, Request::Exec(_));
         let data = self.answer(files, tmp, request)?;
         if runs && data.starts_with(b"MZ") {
             return Err(process::NOT_OF_SYSTEM);
         }
         Ok(data)
+    }
+
+    /// /proc/mounts, or /proc/self/mountinfo with `info`.
+    fn mount_list(&self, files: &mut Files, info: bool) -> String {
+        let mut out = String::new();
+        let mounts = self.mounts.iter().rev().map(|(point, id)| (point.as_str(), Some(id)));
+        for (n, (point, id)) in mounts.chain([("/tmp", None)]).enumerate() {
+            let (kind, source, writable) = match id {
+                Some(id) => {
+                    let at = volume_path(id, "");
+                    match files.for_program(|f| f.space(&at)) {
+                        Ok(v) => {
+                            (v.kind.to_ascii_lowercase().replace("fat32", "vfat"), format!("/dev/{id}"), v.writable)
+                        }
+                        Err(_) => continue,
+                    }
+                }
+                None => (String::from("tmpfs"), String::from("tmpfs"), true),
+            };
+            // the list is split at spaces, so a mount point writes its own as Linux does
+            let point = point.replace('\\', "\\134").replace(' ', "\\040").replace('\n', "\\012");
+            let how = if writable { "rw" } else { "ro" };
+            out += &if info {
+                format!("{} 1 0:{n} / {point} {how} - {kind} {source} {how}\n", n + 2)
+            } else {
+                format!("{source} {point} {kind} {how} 0 0\n")
+            };
+        }
+        out
     }
 
     /// Answers a program's request: the temporary folders from memory, all else from the system's volumes. A rename or
@@ -161,10 +197,8 @@ pub(super) fn run_linux(args: &str, files: &mut Files) {
         }
         return;
     }
-    if words.last().is_some_and(|w| w == "&") {
-        fail("linux: the program runs in the foreground");
-        return;
-    }
+    let background = words.len() > 1 && words.last().is_some_and(|w| w == "&");
+    let words = &words[..words.len() - background as usize];
     let found = systems.iter().find_map(|s| {
         let root = Root::new(s);
         root.find(files, name).map(|path| (root, path))
@@ -173,10 +207,29 @@ pub(super) fn run_linux(args: &str, files: &mut Files) {
         fail(&format!("error: {name}: not a program of the installed Linux"));
         return;
     };
-    run_in(files, &root, &path, &words[1..]);
+    run_in(files, root, &path, &words[1..], background);
 }
 
-fn run_in(files: &mut Files, root: &Root, path: &str, rest: &[String]) {
+/// Starts the program on a thread of its own; its requests are answered at the prompt (shell/linuxjobs.rs).
+fn start(files: &mut Files, root: Root, at: &str, words: &[&str]) {
+    let file = match files.for_program(|f| f.read(at)) {
+        Ok(file) if file.starts_with(b"MZ") => {
+            return fail(&format!("error: {}: {}", words[0], process::NOT_OF_SYSTEM));
+        }
+        Ok(file) => file,
+        Err(e) => return fail(&format!("error: {e}")),
+    };
+    let arguments = words.iter().map(|w| String::from(*w)).collect();
+    match process::start_background(words[0], file, arguments) {
+        Ok(id) => {
+            super::linuxjobs::add(id, root);
+            println!("[{id}] started {}", words[0]);
+        }
+        Err(e) => fail(&format!("error: {e}")),
+    }
+}
+
+fn run_in(files: &mut Files, root: Root, path: &str, rest: &[String], background: bool) {
     // a script: the interpreter its first line names runs, with the script as its argument
     let front = match files.for_program(|f| interpreter(f, path, &|p| root.path(p))) {
         Ok(front) => front,
@@ -184,6 +237,9 @@ fn run_in(files: &mut Files, root: &Root, path: &str, rest: &[String]) {
     };
     let words: Vec<&str> = front.iter().map(String::as_str).chain([path]).chain(rest.iter().map(|w| &**w)).collect();
     let at = root.path(words[0]);
+    if background {
+        return start(files, root, &at, &words);
+    }
     let foreground = !console::capturing() || console::in_terminal();
     let result = files.for_program(|f| f.read(&at)).map_err(String::from).and_then(|file| {
         if file.starts_with(b"MZ") {
@@ -198,4 +254,22 @@ fn run_in(files: &mut Files, root: &Root, path: &str, rest: &[String]) {
         Ok(code) => println!("exit code {code}"),
         Err(error) => fail(&format!("error: {error}")),
     }
+}
+
+/// `/etc/resolv.conf` names the name server the kernel uses: the file on the volume belongs to that system's own
+/// network set-up (often a local resolver, which does not run here).
+fn name_server(request: &Request) -> Option<Response> {
+    let path = match request {
+        Request::Load(p) | Request::Stat(p) => p,
+        _ => return None,
+    };
+    if normalize(&format!("/{path}")) != "/etc/resolv.conf" {
+        return None;
+    }
+    let ip = crate::net::dns_server()?;
+    let text = format!("nameserver {}\n", crate::net::ip_text(ip)).into_bytes();
+    Some(Ok(match request {
+        Request::Stat(_) => (text.len() as u64).to_le_bytes().to_vec(),
+        _ => text,
+    }))
 }
