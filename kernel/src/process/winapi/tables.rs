@@ -66,4 +66,4 @@ pub(super) const FREE: &[&str] = &[
 ];
 
 /// Numbers from here are imports that are not implemented; `Process::win_names` names them.
-pub(super) const UNKNOWN: u64 = 1000;
+pub(super) const UNKNOWN: u64 = 4096;

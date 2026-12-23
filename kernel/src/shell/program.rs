@@ -15,7 +15,10 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
     match request {
         process::Request::Load(path) => match path.strip_prefix("/@windows/") {
             Some(name) => files.windows_file(name),
-            None => files.read(&path),
+            None => match path.strip_prefix("/@winsxs/") {
+                Some(spec) => files.winsxs_file(spec),
+                None => files.read(&path),
+            },
         },
         process::Request::List(path) => files.list_dir(&path).map(|entries| process::encode_listing(&entries)),
         process::Request::Store(path, data) => files.write(&path, &data).map(|()| Vec::new()),

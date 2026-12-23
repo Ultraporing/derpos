@@ -292,6 +292,7 @@ struct Shared {
     asking: AtomicBool,                // one request at a time, from any process
     family: Lock<Vec<Child>>,          // everything started with fork
     table: Lock<Vec<(u32, Arc<Own>)>>, // every process by id, for kill
+    registry: Lock<winapi::Overlay>,   // what Windows programs wrote into the registry (winapi/regoverlay.rs)
     events: Arc<events::Events>,       // press and release events for event devices and console records
     named: Lock<named::Registry>,      // the named pipes of this run (named.rs)
     console: [Arc<AtomicUsize>; 3],    // stand for the terminal at 0, 1 and 2 in an epoll
@@ -312,6 +313,7 @@ struct Own {
     threads: Lock<Vec<task::Handle>>, // all but the first
     parent: Weak<Own>,    // who gets SIGCHLD when this process ends (fork)
     child_gone: AtomicU64, // the last child that ended: its id << 32 | exit code
+    image: Lock<(u32, String)>, // a Windows program: who started it and its file (winapi/toolhelp.rs)
     pages: AtomicUsize,   // pages of memory it holds (its `pages`), for the task manager
     address: AtomicUsize, // where its `Process` lies: the `process` of its threads in `task::threads`
 }

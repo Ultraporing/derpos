@@ -173,6 +173,7 @@ impl Process {
         }
         let handles = self.handle_list(flags, startup)?;
         let mut child = Process::new().map_err(|_| 8u32)?;
+        child.own.image.lock().0 = self.id;
         child.output_terminal = self.output_terminal;
         child.shared = self.shared.clone();
         child.set_program_folder(&path);
@@ -240,7 +241,7 @@ impl Process {
     }
 
     /// `TerminateProcess` of another process: its threads end at their next step.
-    fn terminate(&mut self, id: u32, code: u32) -> bool {
+    pub(super) fn terminate(&mut self, id: u32, code: u32) -> bool {
         match self.own_of(id) {
             Some(own) if !self.process_ended(id) => {
                 own.exit_code.store(code as i32, Ordering::Release);

@@ -184,7 +184,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             super::super::report_stop(vector, error, rip, address);
             Done::Exit(139)
         }
-        "IsThreadAFiber" | "IsDebuggerPresent" => none,
+        "IsDebuggerPresent" => none,
         "SetThreadStackGuarantee" => Done::Return(1),
         "_resetstkoflw" => Done::Return(p.rearm_stack(rsp) as u64),
         "InitializeSListHead" => {
