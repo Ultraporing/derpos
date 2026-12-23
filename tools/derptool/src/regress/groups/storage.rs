@@ -288,3 +288,23 @@ pub const SYSTEM: Group = Group {
     ],
     run: g_system,
 };
+
+pub const MIGRATE: Group = Group {
+    name: "migrate",
+    needs: 0,
+    heavy: false,
+    weight: 80,
+    checks: &[
+        "migrate: a partition with data and the boot partition are refused",
+        "migrate: without --yes only the plan is shown and nothing changes",
+        "migrate: --yes makes DSystem in the unused space and it is in use at once",
+        "migrate: settings and accounts leave the boot partition, the other files stay",
+        "migrate: both GPT copies are valid, DSystem has the files, partition 2 is untouched",
+        "migrate: the next start reads settings and accounts from DSystem",
+        "migrate: an empty partition becomes DSystem and grows, a damaged table copy is rewritten",
+        "migrate: an interrupted run is taken up again",
+        "migrate: overlapping partitions and a hybrid MBR are refused, nothing is written",
+        "migrate: a disk with a torn primary table is read from the backup",
+    ],
+    run: g_migrate,
+};

@@ -78,6 +78,14 @@ pub fn state() -> State {
     }
 }
 
+/// Looks for the system volume again, after `install --migrate` made one. True if it is in use now.
+pub fn adopt() -> bool {
+    let found = detect();
+    let ready = matches!(found, Some(State::Ready(..)));
+    *STATE.lock() = found;
+    ready
+}
+
 /// Is `v` the system volume in use?
 pub fn is_system(v: &Volume) -> bool {
     matches!(state(), State::Ready(s, _) if s.disk == v.disk && s.number == v.number && s.start() == v.start())

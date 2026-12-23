@@ -171,3 +171,14 @@ pub fn format(volume: &Volume) -> Result<()> {
     write(1, &b)?;
     volume.flush()
 }
+
+/// Gives a volume another label, in one transaction.
+pub fn set_label(volume: &Volume, label: &str) -> Result<()> {
+    let mut to = [0u8; 32];
+    to.get_mut(..label.len()).ok_or("label too long")?.copy_from_slice(label.as_bytes());
+    let mut fs = open(volume, true)?.ok_or("not DerpFS")?;
+    fs.transaction(|fs| {
+        fs.label = to;
+        Ok(())
+    })
+}

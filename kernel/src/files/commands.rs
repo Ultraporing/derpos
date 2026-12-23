@@ -24,6 +24,7 @@ impl Files {
             }
             "unlock" => self.unlock(args)?,
             "lock" => self.lock_command(args)?,
+            "install" => self.install(args)?,
             "mkfs" => self.mkfs(args)?,
             "fsck" => self.fsck(args)?,
             "scrub" => self.scrub(args)?,

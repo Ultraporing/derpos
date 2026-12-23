@@ -10,17 +10,20 @@ the ESP small and puts everything else on its own file system (issue #62):
 
 ## Making a disk
 
-`derptool sysdisk <img> <BOOTX64.EFI> [drivers=<folder>] [HOSTFILE=/path ...]` writes a new image in this layout
-without starting QEMU: the ESP with the kernel (as `bootstick` makes it) and partition 2 formatted as DerpFS with
-the type, the GPT name and the label `DSystem`. `HOSTFILE=/path` puts a host file onto DSystem (for example
-`my.conf=/derpos.conf`), `drivers=<folder>` puts every file of the folder into `/drivers/` (names as the signed
-manifest gives them; DerpFS names are case-sensitive). An image that exists only gets the new kernel on its ESP:
-DSystem with settings and accounts stays. If anything fails while a new image is made, the image is deleted.
+`derptool sysdisk <img> <BOOTX64.EFI> [size=<MiB>] [drivers=<folder>] [HOSTFILE=/path ...]` writes a new image in
+this layout without starting QEMU: a 64 MiB ESP with nothing but the loader, and partition 2 formatted as DerpFS
+with the type, the GPT name and the label `DSystem` (`size=`, default 30, which gives a 96 MiB image). `HOSTFILE=/path`
+puts a host file onto DSystem (for example `my.conf=/derpos.conf`), `drivers=<folder>` puts every file of the folder
+into `/drivers/` (names as the signed manifest gives them; DerpFS names are case-sensitive). An image that exists
+only gets the new kernel on its ESP: DSystem with settings and accounts stays. If anything fails while a new image
+is made, the image is deleted.
 
-Run it from Git Bash with `MSYS_NO_PATHCONV=1`, or Git Bash turns `=/derpos.conf` into a Windows path.
+`derptool bootstick <img> <BOOTX64.EFI> [autorun|-] [log] [size=<MiB>] [drivers=<folder>]`, which `tools/run/run.bat`
+uses, makes the same layout; `autorun` becomes `/autorun.txt` on DSystem, `log` adds the `/log.bin` of a `readonly`
+kernel to the ESP. `layout=old` makes an install as before, everything on the ESP (to try the migration).
 
-The image is the 96 MiB test disk of `mkdisk` (DSystem has 16 MiB; the ESP still carries `mkdisk`'s two test files).
-Writing it to a real stick is up to you: derptool never writes a disk.
+Run them from Git Bash with `MSYS_NO_PATHCONV=1`, or Git Bash turns `=/derpos.conf` into a Windows path.
+Writing an image to a real stick is up to you: derptool never writes a disk.
 
 ## At the start
 
@@ -55,7 +58,21 @@ and the boot partition. `fsck <volume>` runs the start's check on any DerpFS vol
 
 ## Moving an older install
 
-There is no `install --migrate` in the kernel yet: moving the files needs a partition of the type DerpFS on the
-boot disk, and the kernel neither changes partition tables nor sets labels. Until then, make a new disk with
-`derptool sysdisk` and copy `derpos.conf` and `derpos.users` onto it (`HOSTFILE=/derpos.conf`). As long as there is
-no DSystem, an old install keeps working unchanged.
+An install that keeps everything on the boot partition keeps working. `install --migrate` moves it, on the disk
+DerpOS was started from only, and only if that disk has a plain GPT (protective MBR). It needs the right to manage
+accounts, unmounts the current volume, and no console may have a volume of that disk mounted.
+
+- `install --migrate` prints the plan and changes nothing; `--yes` carries it out.
+- The target is the largest unused space of the disk (at least 8 MiB, more if the files need it), or an empty
+  partition named as argument (`install --migrate d0p2 --yes`): type Linux, Windows data or DerpFS, no attributes,
+  no file system DerpOS knows, zeros in its first MiB and last 64 KiB. It grows over unused space right behind it.
+  No partition is shrunk or moved, and no other partition is written.
+- Everything on the boot partition is copied, except `EFI/`, `derpos.res`, `log.bin` and Windows' `System Volume
+  Information`. `derpos.conf` and `derpos.users` are then overwritten with zeros and removed there; the other files
+  stay as copies. DSystem is used at once, without a restart.
+
+Interrupted at any point, the old layout stays in use: the partition is named `DerpOS new` while it is filled, and
+gets the label and name `DSystem` only after the copy was checked and compared. Run the command again to finish.
+Each table change writes one GPT copy (entries, header, flush) before the other, so one copy is complete at any
+moment. A table whose checksums, bounds or copies are not as expected, or with overlapping partitions, is refused;
+one damaged copy is rewritten from the other. The kernel reads the backup when the primary table is damaged.
