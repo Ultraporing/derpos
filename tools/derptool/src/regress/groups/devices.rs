@@ -55,8 +55,12 @@ pub const GUEST: Group = Group {
         "guest: a triple fault, a halt for good, a virtualisation instruction and string port access end it",
         "guest: an endless loop is ended by the time limit and by Ctrl+]",
         "guest: damaged and oversized kernel images are refused",
+        "guest: each guest starts with clean vector registers",
         "guest: Linux boots with its RAM disk and a shell answers over the serial port",
         "guest: Linux's timer and serial interrupts work and reboot ends the guest",
+        "guest: the installed Linux is found and booted from its volume, which must not be mounted",
+        "guest: Linux reads and writes its virtio disks, the changes stay in memory",
+        "guest: an image file is a disk of the guest",
     ],
     run: crate::regress::guest::g_guest,
 };

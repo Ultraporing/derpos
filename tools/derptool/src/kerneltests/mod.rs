@@ -6,6 +6,7 @@ mod wildcard;
 use wildcard::matches;
 
 mod guest;
+mod guestdisk;
 
 #[test]
 fn a_pattern_matches_like_the_windows_find_functions() {
