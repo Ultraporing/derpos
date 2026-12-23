@@ -2,11 +2,16 @@
 //! program (`elf32.rs`). Every import is a stub of 16 bytes that puts its number into EAX, raises `int 0x80` and
 //! returns as the function's calling convention wants. The call reads the arguments from the program's stack, turns
 //! its addresses into the kernel's and hands them to the Windows layer of 64 bit programs (`winapi`), with a stack
-//! frame made up for the arguments past the fourth. Only the functions of `table.rs` are there.
+//! frame made up for the arguments past the fourth. Only the functions of `table.rs` are there. DLL files of the
+//! program and the C runtimes are loaded with it (`dlls.rs`).
 
 mod calls;
+mod dlls;
 mod image;
 mod local;
+mod modules;
+mod start;
+mod stubs;
 mod table;
 
 pub(super) use image::is_pe32;
@@ -18,6 +23,9 @@ pub(super) struct Win32 {
     /// The names of the imports by stub number; a number past `FUNCTIONS` is one of these that nothing provides.
     missing: Vec<String>,
     image: u32,
+    modules: Vec<dlls::Module>,
+    /// The indices of `TlsAlloc` that are taken.
+    tls_taken: u64,
 }
 
 /// How the first thread starts.
@@ -49,34 +57,40 @@ const STACK_TOP: u64 = 0xC000_0000;
 const STUB: usize = 16;
 
 impl Process {
-    /// Loads a PE32 program. The file is untrusted.
-    pub(super) fn load_win32(&mut self, file: &[u8], arguments: &[&str]) -> Result<Start, &'static str> {
+    /// Loads a PE32 program and its DLLs, which `fetch` reads. All files are untrusted.
+    pub(super) fn load_win32(
+        &mut self,
+        file: &[u8],
+        arguments: &[&str],
+        fetch: dlls::Fetch<'_>,
+    ) -> Result<Start, &'static str> {
         let mut image = image::load(file, WINDOW, FALLBACK)?;
         self.prepare_compat()?;
-        let base = image.base as u64;
-        let (mut stubs, mut missing) = (calls::exit_stub(), Vec::new());
-        for import in &image.imports {
-            let at = STUBS + stubs.len() as u64;
-            let stub = calls::stub(&import.dll, &import.name).unwrap_or_else(|| {
-                missing.push(import.name.clone());
-                calls::missing_stub(missing.len() - 1)
-            });
-            stubs.extend_from_slice(&stub);
+        let mut loader = dlls::Loader::new(arguments.first().copied().unwrap_or(""), fetch);
+        for import in core::mem::take(&mut image.imports) {
+            let address = loader.resolve(&import.dll, &import.name, 0)?;
             let slot = import.slot as usize;
-            image.data[slot..slot + 4].copy_from_slice(&(at as u32).to_le_bytes());
+            image.data[slot..slot + 4].copy_from_slice(&address.to_le_bytes());
         }
-        self.copy_in(BASE + STUBS, &stubs, false, true)?;
-        // the headers and then the sections, each with its rights
-        self.copy_in(BASE + base, &image.data[..image.headers as usize], false, false)?;
-        for s in &image.sections {
-            let start = BASE + base + s.rva;
-            let mut page = start & !(PAGE - 1);
-            while page < start + s.length {
-                self.map(page, s.write, s.execute)?;
-                page += PAGE;
-            }
-            let (from, to) = (s.rva as usize, (s.rva + s.length) as usize);
-            self.copy_in(start, &image.data[from..to], s.write, s.execute)?;
+        let tls_array = {
+            // the program's thread local storage comes first, as on Windows
+            let mut all: Vec<&mut image::Image> = core::iter::once(&mut image).chain(&mut loader.images).collect();
+            self.load_tls(&mut all)?
+        };
+        let mut calls = Vec::new();
+        for &index in &loader.order {
+            start::calls_of(&loader.images[index], true, &mut calls);
+        }
+        start::calls_of(&image, false, &mut calls);
+        let mut code = core::mem::take(&mut loader.stubs.code);
+        let mut entry = image.entry;
+        if !calls.is_empty() {
+            entry = STUBS as u32 + code.len() as u32;
+            code.extend_from_slice(&start::code(entry, &calls, image.entry));
+        }
+        self.copy_in(BASE + STUBS, &code, false, true)?;
+        for loaded in core::iter::once(&image).chain(&loader.images) {
+            self.place_image(loaded)?;
         }
         for page in [TEB, PEB, SCRATCH, FRAME] {
             self.map(BASE + page, true, false)?;
@@ -95,6 +109,7 @@ impl Process {
         }
         self.copy_in(BASE + TEB + 0x18, &(TEB as u32).to_le_bytes(), true, false)?;
         self.copy_in(BASE + TEB + 0x30, &(PEB as u32).to_le_bytes(), true, false)?;
+        self.copy_in(BASE + TEB + 0x2C, &tls_array.to_le_bytes(), true, false)?;
         self.copy_in(BASE + PEB + 8, &image.base.to_le_bytes(), true, false)?;
         // the process parameters, all zero: the C runtime reads their flags when it ends
         self.copy_in(BASE + PEB + 0x10, &((PEB + PARAMETERS) as u32).to_le_bytes(), true, false)?;
@@ -109,10 +124,28 @@ impl Process {
         self.next_mapping = BASE + MAPPINGS;
         self.map_limit = BASE + STACK_TOP - STACK_SIZE - PAGE;
         self.gs_base = BASE + TEB;
-        self.win32 = Some(Win32 { missing, image: image.base });
+        let (missing, modules) = (loader.stubs.names, loader.modules);
+        self.win32 = Some(Win32 { missing, image: image.base, modules, tls_taken: 0 });
         let descriptor = cpu::UserDesc { entry: u32::MAX, base: TEB as u32, limit: 0xFFF, flags: 0x41 };
         let tls = descriptor.descriptor().ok_or("no segment for the thread environment block")?;
-        Ok(Start { entry: image.entry as u64, stack: stack - 4, tls, teb: BASE + TEB })
+        Ok(Start { entry: entry as u64, stack: stack - 4, tls, teb: BASE + TEB })
+    }
+
+    /// The headers and then the sections, each with its rights.
+    fn place_image(&mut self, image: &image::Image) -> Result<(), &'static str> {
+        let base = image.base as u64;
+        self.copy_in(BASE + base, &image.data[..image.headers as usize], false, false)?;
+        for s in &image.sections {
+            let start = BASE + base + s.rva;
+            let mut page = start & !(PAGE - 1);
+            while page < start + s.length {
+                self.map(page, s.write, s.execute)?;
+                page += PAGE;
+            }
+            let (from, to) = (s.rva as usize, (s.rva + s.length) as usize);
+            self.copy_in(start, &image.data[from..to], s.write, s.execute)?;
+        }
+        Ok(())
     }
 }
 

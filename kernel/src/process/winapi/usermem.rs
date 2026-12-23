@@ -37,7 +37,7 @@ impl Process {
     }
 
     /// A NUL terminated UTF-16 string from user memory.
-    pub(super) fn wide(&mut self, address: u64, limit: u64) -> Option<String> {
+    pub(in crate::process) fn wide(&mut self, address: u64, limit: u64) -> Option<String> {
         let mut units = Vec::new();
         for i in 0..limit {
             let low = self.translate(address.checked_add(i * 2)?, false)?;
@@ -53,7 +53,7 @@ impl Process {
 
     /// Writes `text` as UTF-16 with a NUL if it fits in `capacity` units. Returns the units written without the NUL,
     /// or, if it did not fit, the units needed with it.
-    pub(super) fn put_wide(&mut self, address: u64, capacity: u64, text: &str) -> u64 {
+    pub(in crate::process) fn put_wide(&mut self, address: u64, capacity: u64, text: &str) -> u64 {
         let units: Vec<u16> = text.encode_utf16().collect();
         let needed = units.len() as u64 + 1;
         if address == 0 || capacity < needed || !self.accessible(address, needed * 2, true) {

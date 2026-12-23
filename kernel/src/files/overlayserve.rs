@@ -51,7 +51,7 @@ impl Files {
 
     fn overlaid_read(&mut self, program: &str, path: &str, range: Option<(u64, usize)>) -> Option<Response> {
         // the system's own DLLs and manifests are read from the volume, never from a layer
-        if path.starts_with("/@windows/") || path.starts_with("/@winsxs/") {
+        if path.starts_with("/@windows/") || path.starts_with("/@syswow64/") || path.starts_with("/@winsxs/") {
             return None;
         }
         let o = self.overlay_for(program, path)?;

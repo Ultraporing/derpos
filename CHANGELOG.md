@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New (#235): 32-bit Windows programs load their own DLLs and the installed C runtimes from SysWOW64 (so `cl /MD` programs can run), with `DllMain`, TLS callbacks, `__declspec(thread)` and `TlsAlloc` (docs/windows-programs.md).
 - Fixed (review of batch 17): Linux loopback sockets honour receive timeouts, `MSG_PEEK` and `MSG_WAITALL`, copies made before `connect` are connected too, datagrams name the bound sender and `recvmsg` takes empty vectors; the guest's APIC timer keeps its count over divider and mode writes and the I/O APIC no longer loses refused level interrupts.
 - Linux programs have loopback (127.0.0.1 and ::1, within one run, no `--listen` needed, never reachable from outside), IPv6 sockets (a server on `::` takes IPv4), `ip addr`/`getifaddrs` over netlink and, for 32-bit programs, sockets; `/tmp` is there on a system volume without a `tmp` folder (#28).
 - New (#26): the `guest` machine has a local APIC, an I/O APIC, ACPI tables (with `poweroff`) and XSAVE/AVX with a vector state of its own, on the way to UEFI firmware (docs/guest.md).
