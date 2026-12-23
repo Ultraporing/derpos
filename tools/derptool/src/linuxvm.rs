@@ -185,6 +185,14 @@ struct Options {
     timeout: u64,
 }
 
+/// Where the Alpine files are: <project>/.scratch/linux, or env LINUXVM_CACHE.
+pub fn cache_dir() -> PathBuf {
+    match std::env::var("LINUXVM_CACHE") {
+        Ok(c) if !c.is_empty() => PathBuf::from(c),
+        _ => root().join(".scratch").join("linux"),
+    }
+}
+
 fn vm_session(options: &Options, commands: &[String], cache: &Path) -> Result<i32, String> {
     let Options { disk, xfer, pkgs, mem, smp, machine, timeout } = options;
     let iso = cache.join("alpine-virt.iso");
@@ -348,10 +356,7 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     }
-    let cache = match std::env::var("LINUXVM_CACHE") {
-        Ok(c) if !c.is_empty() => PathBuf::from(c),
-        _ => root().join(".scratch").join("linux"),
-    };
+    let cache = cache_dir();
     match vm_session(&options, &commands, &cache) {
         Ok(code) => code,
         Err(e) => {

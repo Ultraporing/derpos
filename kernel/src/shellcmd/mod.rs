@@ -11,6 +11,7 @@ mod dosgfx;
 #[cfg(feature = "linux-drivers")]
 mod drivers;
 mod edit;
+mod guest;
 mod record;
 mod streamtone;
 mod volume;
@@ -117,6 +118,7 @@ pub fn run(command: &str, args: &str, runtime: &efi::RuntimeServices, files: &mu
         "callyahu" => acronyms::call_yahu(),
         "ntp" => ntp::ntp(args),
         "dos" => dos::dos(args, files, runtime),
+        "guest" => guest::guest(args, files),
         "streamtone" => streamtone::streamtone(args),
         "volume" => volume::volume(args),
         "record" => record::record(args, files),
