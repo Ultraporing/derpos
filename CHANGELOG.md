@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- ext4 writes go through the volume's journal (jbd2, ordered mode, #20): after a crash the volume is consistent once Linux, `e2fsck` or `mount -w` in DerpOS replays it. `mount -w` also replays a journal Linux left dirty (checksums, revoke records and every block number checked; a damaged journal is refused). Read-only mounts of such a volume are still refused, and after a crash of Linux that leaves orphan records DerpOS replays but does not write until Linux or `e2fsck` has run.
+
 ## 0.22.0
 
 - Windows PE runs as a guest under UEFI firmware, up to the Windows 11 setup screen (#26): a firmware guest is told of MCE, MTRR and MCA and of an APIC timer that always runs, sees no hypervisor bit, and CR8 writes are carried out while an interrupt waits.

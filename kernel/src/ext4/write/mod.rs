@@ -1,17 +1,17 @@
 //! ext4 write support: `write_file`, `mkdir`, `remove`.
 //!
-//! The journal is not used. A writable mount therefore requires a clean
-//! filesystem with an empty journal, and every operation runs like this:
+//! A writable mount requires a clean filesystem (a journal that needs recovery is
+//! replayed first, see `ext4/journal`), and every operation runs like this:
 //!
 //! 1. The whole change is planned in memory (`Tx`). Any error, including a
 //!    full disk, drops the plan: nothing has been written.
 //! 2. New file content goes to blocks that are still free on disk.
-//! 3. The superblock loses its "cleanly unmounted" flag, then the metadata is
-//!    written, then the flag comes back.
+//! 3. With a journal the metadata is logged, committed and then written to its
+//!    place (`journaled.rs`). Without one the superblock loses its "cleanly
+//!    unmounted" flag, the metadata is written and the flag comes back; a crash
+//!    then needs e2fsck.
 //!
-//! So between operations the disk is consistent. A crash during step 3 leaves
-//! the flag clear and e2fsck checks the filesystem at the next boot. After a
-//! failed write the mount refuses further changes.
+//! After a failed write the mount refuses further changes.
 //!
 //! Blocks that nothing refers to yet (new directory and extent tree blocks) are
 //! written together with the file content in step 2.
@@ -27,12 +27,14 @@ mod fs_impl;
 mod groups;
 mod htree;
 mod inodes;
+mod journaled;
 mod layout;
 mod mount;
 mod node;
 mod ops;
 mod positional;
 
+use super::journal::Journal;
 use super::{Ext4, TYPE_DIR, TYPE_FILE, TYPE_LINK, TYPE_MASK, rd16, rd32};
 use crate::block::Result;
 use crate::crc32c;
@@ -100,6 +102,8 @@ struct Writer {
     reserved_areas: Vec<(u64, u64)>,
     time: u32,
     failed: bool,
+    /// None: a volume made without a journal.
+    journal: Option<Journal>,
 }
 
 impl Writer {

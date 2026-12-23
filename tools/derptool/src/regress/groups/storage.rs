@@ -182,6 +182,20 @@ pub const FS_4K: Group = Group {
     run: g_fs_4k,
 };
 
+pub const EXT4_JOURNAL: Group = Group {
+    name: "ext4-journal",
+    needs: 0,
+    heavy: false,
+    weight: 15,
+    checks: &[
+        "ext4 journal: a failed checkpoint stops further writes",
+        "ext4 journal: a volume that needs recovery is not mounted read-only",
+        "ext4 journal: mounting read-write replays the journal",
+        "ext4 journal: writes after the replay work and leave the journal empty",
+    ],
+    run: g_ext4_journal,
+};
+
 pub const FS_IMAGES: Group = Group {
     name: "fs-images",
     needs: IMAGE,

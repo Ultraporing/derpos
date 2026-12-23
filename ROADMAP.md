@@ -30,7 +30,7 @@ Test with `derptool regress <build dir> <work dir> [image]`.
 | PCI, AHCI, NVMe, USB storage, block cache | done; 4 KiB-sector disks through a 512-byte view (QEMU only) |
 | GPT/MBR, FAT32, DerpFS | done |
 | exFAT | read/write, checked with Linux and Windows |
-| ext4 | read/write (no journaling), checked with `e2fsck` (also many block groups, full disk, no free inodes, hard links; bigalloc is refused) |
+| ext4 | read/write, journaled (jbd2, ordered mode) and replayed on `mount -w`, checked with `e2fsck` (also many block groups, full disk, no free inodes, hard links; bigalloc is refused) |
 | NTFS | read; overwrite, create and delete files and folders, growing allowed. directories grow (index blocks are split, the index allocation is created or extended). CI checks the result with chkdsk and a B+tree checker. Next: delete in grown directories, MFT growth, journal |
 | APFS, ReFS | recognized and named, not readable (XFS, btrfs and HFS+ are supported for reading, XFS also for overwriting existing files, btrfs for small inline files; new files, big files and snapshots on btrfs are next) |
 | Checksums, hashes, compression | CRC32/32C, SHA-2, HMAC, inflate, LZ4, AES-XTS, BLAKE2b, Argon2; AES-CCM; LUKS1, LUKS2 and BitLocker (XTS, CBC, Elephant; password, recovery password, startup key file, clear key) read and write, unlock from the shell or the explorer |
