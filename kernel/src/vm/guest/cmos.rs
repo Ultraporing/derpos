@@ -18,8 +18,22 @@ fn date(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, day)
 }
 
+/// The registers in which a PC BIOS leaves the memory size, which firmware reads.
+fn memory_register(index: u8, bytes: u64) -> u8 {
+    let kib = |from: u64| (bytes.saturating_sub(from) >> 10).min(0xFFFF);
+    let above_16m = (bytes.saturating_sub(16 << 20) >> 16).min(0xFFFF);
+    let (value, high) = match index {
+        0x15 | 0x16 => (640, index == 0x16),
+        0x17 | 0x18 => (kib(1 << 20), index == 0x18),
+        0x30 | 0x31 => (kib(1 << 20), index == 0x31),
+        0x34 | 0x35 => (above_16m, index == 0x35),
+        _ => (0, false),
+    };
+    (value >> if high { 8 } else { 0 }) as u8
+}
+
 impl Guest {
-    pub(super) fn cmos(&self) -> u8 {
+    pub(super) fn cmos(&mut self) -> u8 {
         let time = crate::clock::unix_time() as i64;
         let (year, month, day) = date(time.div_euclid(86400));
         let second = time.rem_euclid(86400);
@@ -34,7 +48,7 @@ impl Guest {
             0x0A => 0x26, // no update in progress
             0x0B => 0x02, // 24 hours, BCD
             0x0D => 0x80, // the battery is good
-            _ => 0,
+            index => memory_register(index, self.memory() as u64),
         }
     }
 }

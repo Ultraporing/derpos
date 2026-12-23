@@ -119,26 +119,38 @@ fn fadt(facs: u32, dsdt: u32) -> Vec<u8> {
     table(b"FACP", 3, &body)
 }
 
-/// Writes the tables into `ram`; `interrupts` names the line of each PCI device (by its device number).
-pub fn write(ram: &mut [u8], interrupts: &[(u8, u8)]) -> Result<(), &'static str> {
-    let mut at = BASE + 64; // the root pointer comes first
-    let mut place = |bytes: &[u8]| -> Result<u32, &'static str> {
-        let here = at.next_multiple_of(64);
-        let end = here + bytes.len();
-        ram.get_mut(here..end).filter(|_| end <= END).ok_or("no room for the ACPI tables")?.copy_from_slice(bytes);
-        at = end;
-        Ok(here as u32)
+/// The tables in one piece, to be placed at `base`, and where each of them and each pointer in them lies.
+struct Set {
+    bytes: Vec<u8>,
+    root: [u8; 36],
+    /// Offset and length of the tables with a checksum.
+    tables: Vec<(u32, u32)>,
+    /// Offset and width of the fields that hold an address (`base` plus an offset).
+    pointers: Vec<(u32, u8)>,
+}
+
+fn set(base: u32, interrupts: &[(u8, u8)]) -> Set {
+    let mut bytes = Vec::new();
+    let mut tables = Vec::new();
+    let mut place = |table: &[u8], checked: bool| -> u32 {
+        bytes.resize(bytes.len().next_multiple_of(64), 0);
+        let here = bytes.len() as u32;
+        bytes.extend_from_slice(table);
+        if checked {
+            tables.push((here, table.len() as u32));
+        }
+        base + here
     };
     let mut facs = [0u8; 64];
     facs[..4].copy_from_slice(b"FACS");
     facs[4] = 64;
     facs[32] = 2; // version
-    let facs = place(&facs)?;
-    let dsdt = place(&dsdt(interrupts))?;
-    let fadt = place(&fadt(facs, dsdt))?;
-    let madt = place(&madt())?;
+    let facs = place(&facs, false);
+    let dsdt = place(&dsdt(interrupts), true);
+    let fadt = place(&fadt(facs, dsdt), true);
+    let madt = place(&madt(), true);
     let list = [u64::from(fadt).to_le_bytes(), u64::from(madt).to_le_bytes()].concat();
-    let xsdt = place(&table(b"XSDT", 1, &list))?;
+    let xsdt = place(&table(b"XSDT", 1, &list), true);
 
     let mut root = [0u8; 36];
     root[..8].copy_from_slice(b"RSD PTR ");
@@ -148,6 +160,69 @@ pub fn write(ram: &mut [u8], interrupts: &[(u8, u8)]) -> Result<(), &'static str
     root[24..32].copy_from_slice(&u64::from(xsdt).to_le_bytes());
     root[8] = checksum(&root[..20]);
     root[32] = checksum(&root);
-    ram.get_mut(BASE..BASE + 36).ok_or("no room for the ACPI tables")?.copy_from_slice(&root);
+    let (fadt, xsdt) = (fadt - base, xsdt - base);
+    let pointers = [(fadt + 36, 4), (fadt + 40, 4), (fadt + 140, 8), (xsdt + 36, 8), (xsdt + 44, 8)].to_vec();
+    Set { bytes, root, tables, pointers }
+}
+
+/// Writes the tables into `ram`; `interrupts` names the line of each PCI device (by its device number).
+pub fn write(ram: &mut [u8], interrupts: &[(u8, u8)]) -> Result<(), &'static str> {
+    let first = BASE + 64; // the root pointer comes first
+    let set = set(first as u32, interrupts);
+    let end = first + set.bytes.len();
+    ram.get_mut(first..end).filter(|_| end <= END).ok_or("no room for the ACPI tables")?.copy_from_slice(&set.bytes);
+    ram.get_mut(BASE..BASE + 36).ok_or("no room for the ACPI tables")?.copy_from_slice(&set.root);
     Ok(())
+}
+
+/// The files of the firmware's table loader (QEMU's `etc/table-loader`): the firmware places the tables where it
+/// likes, adds that address to the pointers and computes the checksums.
+pub struct Linked {
+    pub tables: Vec<u8>,
+    pub root: Vec<u8>,
+    pub loader: Vec<u8>,
+}
+
+const TABLES_FILE: &[u8] = b"etc/acpi/tables";
+const ROOT_FILE: &[u8] = b"etc/acpi/rsdp";
+const ALLOCATE: u32 = 1;
+const ADD_POINTER: u32 = 2;
+const ADD_CHECKSUM: u32 = 3;
+
+/// One command of the loader, 128 bytes: the command, then its fields.
+fn command(kind: u32, fields: &[&[u8]]) -> Vec<u8> {
+    let mut c = kind.to_le_bytes().to_vec();
+    fields.iter().for_each(|f| c.extend_from_slice(f));
+    c.resize(128, 0);
+    c
+}
+
+fn file(name: &[u8]) -> [u8; 56] {
+    let mut field = [0; 56];
+    field[..name.len()].copy_from_slice(name);
+    field
+}
+
+pub fn linked(interrupts: &[(u8, u8)]) -> Linked {
+    let mut set = set(0, interrupts);
+    let (tables, root) = (file(TABLES_FILE), file(ROOT_FILE));
+    let mut loader = command(ALLOCATE, &[&tables, &64u32.to_le_bytes(), &[1]]); // anywhere below 4 GiB
+    loader.extend(command(ALLOCATE, &[&root, &16u32.to_le_bytes(), &[2]]));
+    for &(at, width) in &set.pointers {
+        loader.extend(command(ADD_POINTER, &[&tables, &tables, &at.to_le_bytes(), &[width]]));
+    }
+    loader.extend(command(ADD_POINTER, &[&root, &tables, &24u32.to_le_bytes(), &[8]]));
+    let mut checksum = |name: &[u8; 56], at: u32, start: u32, length: u32| {
+        let fields = [&name[..], &at.to_le_bytes(), &start.to_le_bytes(), &length.to_le_bytes()];
+        loader.extend(command(ADD_CHECKSUM, &fields));
+    };
+    for &(at, length) in &set.tables {
+        set.bytes[at as usize + 9] = 0;
+        checksum(&tables, at + 9, at, length);
+    }
+    set.root[8] = 0;
+    set.root[32] = 0;
+    checksum(&root, 8, 0, 20);
+    checksum(&root, 32, 0, 36);
+    Linked { tables: set.bytes, root: set.root.to_vec(), loader }
 }

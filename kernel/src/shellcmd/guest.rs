@@ -1,4 +1,4 @@
-//! `guest [-m MiB] [-t seconds] [-c "arguments"] [-d disk] [-o system | <kernel> [initrd]]`: boots a 64-bit Linux
+//! `guest [-m MiB] [-t seconds] [-c "arguments"] [-d disk] [-o system | <kernel> [initrd] | -f <firmware>]`: boots a 64-bit Linux
 //! kernel, or the installed Linux from its volume, in a virtual machine (docs/guest.md). The guest gets memory, a
 //! serial console and copy-on-write disks; the files and volumes are only read.
 
@@ -18,7 +18,7 @@ use network::Network;
 use window::Window;
 
 const USAGE: &str = "usage: guest [-m MiB] [-t seconds] [-c \"kernel arguments\"] [-d volume|image]... \
-                     [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]";
+                     [-g | -G WxH] [-n] [-o system | <bzImage> [initrd] | -f <firmware>]";
 /// Typed bytes that wait for the guest.
 const TYPED_ROOM: usize = 4096;
 /// Memory without `-m`: half of what is free, within these.
@@ -172,6 +172,8 @@ struct Options {
     paths: Vec<String>,
     screen: Option<Screen>,
     network: bool,
+    /// A firmware image to start instead of a kernel.
+    firmware: Option<String>,
 }
 
 fn parse(args: &str) -> Option<Options> {
@@ -186,12 +188,16 @@ fn parse(args: &str) -> Option<Options> {
             "-o" => o.system = Some(words.next()?),
             "-g" => o.screen = Some(o.screen.unwrap_or(window::DEFAULT)),
             "-n" => o.network = true,
+            "-f" => o.firmware = Some(words.next()?),
             "-G" => o.screen = Some(window::size(&words.next()?)?),
             _ => o.paths.push(word),
         }
     }
     let both = o.system.is_some() && !o.paths.is_empty();
-    (o.paths.len() <= 2 && o.disks.len() <= LINES.len() && !both).then_some(o)
+    // firmware boots from its disks and has no frame buffer yet
+    let other = o.system.is_some() || !o.paths.is_empty() || !o.extra.is_empty() || o.screen.is_some();
+    let mixed = o.firmware.is_some() && other;
+    (o.paths.len() <= 2 && o.disks.len() <= LINES.len() && !both && !mixed).then_some(o)
 }
 
 /// What boots: a kernel with its RAM disk, the disks and the arguments the installed system needs.
@@ -205,6 +211,11 @@ struct Boot {
 /// The files named, or those of the installed Linux.
 fn prepare(o: &Options, files: &mut Files) -> Option<Boot> {
     let mut boot = match o.paths.first() {
+        // the firmware image takes the kernel's place
+        _ if o.firmware.is_some() => {
+            let kernel = load(files, o.firmware.as_deref()?)?;
+            Boot { kernel, initrd: Vec::new(), disks: Vec::new(), arguments: String::new() }
+        }
         Some(kernel) => {
             let kernel = load(files, kernel)?;
             let initrd = match o.paths.get(1) {
@@ -272,15 +283,18 @@ fn run(args: &str, files: &mut Files) -> bool {
         o.extra
     );
     let sizes: Vec<u64> = boot.disks.iter().map(Source::sectors).collect();
-    let mut machine =
-        match Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline.trim_end(), &sizes, overlay, o.screen, o.network)
-        {
-            Ok(machine) => machine,
-            Err(e) => {
-                println!("guest: {e}");
-                return false;
-            }
-        };
+    let started = if o.firmware.is_some() {
+        Guest::firmware(bytes, &boot.kernel, &sizes, overlay, o.network)
+    } else {
+        Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline.trim_end(), &sizes, overlay, o.screen, o.network)
+    };
+    let mut machine = match started {
+        Ok(machine) => machine,
+        Err(e) => {
+            println!("guest: {e}");
+            return false;
+        }
+    };
     let window = match o.screen.map(Window::open).transpose() {
         Ok(window) => window,
         Err(e) => {

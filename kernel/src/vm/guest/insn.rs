@@ -33,6 +33,66 @@ pub struct Instruction {
     pub length: u8,
 }
 
+/// `INS` or `OUTS`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StringIo {
+    pub out: bool,
+    /// Bytes of one element.
+    pub size: u8,
+    pub repeat: bool,
+    /// Width of RCX, RSI and RDI in bytes.
+    pub address: u8,
+    /// Segment register of the memory operand (0 ES .. 5 GS); `INS` always writes through ES.
+    pub segment: usize,
+}
+
+/// Decodes the string port instruction at the start of `code`: `long` 64-bit code, else `big` for a 32-bit segment.
+pub fn decode_string(code: &[u8], long: bool, big: bool) -> Option<StringIo> {
+    let (mut narrow, mut other_address, mut repeat, mut segment) = (false, false, false, 3);
+    let mut r = Reader { code, at: 0 };
+    let opcode = loop {
+        let b = r.byte()?;
+        match b {
+            0x66 => narrow = true,
+            0x67 => other_address = true,
+            0xF2 | 0xF3 => repeat = true,
+            0x26 => segment = 0,
+            0x2E => segment = 1,
+            0x36 => segment = 2,
+            0x3E => segment = 3,
+            0x64 => segment = 4,
+            0x65 => segment = 5,
+            0x40..=0x4F if long => {}
+            _ => break b,
+        }
+    };
+    let out = match opcode {
+        0x6C | 0x6D => false,
+        0x6E | 0x6F => true,
+        _ => return None,
+    };
+    let wide = if long || big { !narrow } else { narrow };
+    let size = if opcode & 1 == 0 {
+        1
+    } else if wide {
+        4
+    } else {
+        2
+    };
+    let address = match (long, big != other_address) {
+        (true, _) => {
+            if other_address {
+                4
+            } else {
+                8
+            }
+        }
+        (false, true) => 4,
+        (false, false) => 2,
+    };
+    Some(StringIo { out, size, repeat, address, segment: if out { segment } else { 0 } })
+}
+
 struct Reader<'a> {
     code: &'a [u8],
     at: usize,

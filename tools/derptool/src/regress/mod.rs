@@ -42,6 +42,7 @@ mod fs_ntfs;
 mod groups;
 mod guest;
 mod guest_distro;
+mod guest_firmware;
 mod gui;
 mod gui_context;
 mod gui_scroll;

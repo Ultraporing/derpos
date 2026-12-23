@@ -40,6 +40,15 @@ fn hello() -> Vec<u8> {
     code
 }
 
+/// Prints OUT with `REP OUTSB` from memory behind the code, then reboots.
+fn string_output() -> Vec<u8> {
+    // mov dx,0x3F8; lea rsi,[rip+12]; mov ecx,4; rep outsb; reboot
+    let mut code = vec![0x66, 0xBA, 0xF8, 0x03, 0x48, 0x8D, 0x35, 12, 0, 0, 0, 0xB9, 4, 0, 0, 0, 0xF3, 0x6E];
+    code.extend([0xB0, 0xFE, 0xE6, 0x64, 0xF4]);
+    code.extend(b"OUT\n");
+    code
+}
+
 /// Switches SSE on, prints Z if xmm0 is zero, then leaves a mark in it.
 fn vectors() -> Vec<u8> {
     // mov rax,cr4; or ax,0x200; mov cr4,rax; movq rax,xmm0; test rax,rax; jnz +7
@@ -127,16 +136,19 @@ fn installed(r: &mut R) {
 
 pub fn g_guest(r: &mut R) {
     super::guest_distro::run(r);
+    super::guest_firmware::run(r);
     let dir = r.work.join("guest");
     let _ = fs::create_dir_all(&dir);
-    let images: [(&str, Vec<u8>); 9] = [
+    let images: [(&str, Vec<u8>); 10] = [
         ("HELLO.BIN", kernel(&hello())),
         // mov eax,0xC0000000; mov eax,[rax]
         ("FAR.BIN", kernel(&[0xB8, 0, 0, 0, 0xC0, 0x8B, 0x00])),
         ("FAULT.BIN", kernel(&[0x0F, 0x0B])), // ud2 without an interrupt table
         ("HALT.BIN", kernel(&[0xFA, 0xF4])),
         ("VMRUN.BIN", kernel(&[0x0F, 0x01, 0xD8])),
-        ("OUTS.BIN", kernel(&[0x66, 0xBA, 0xF8, 0x03, 0x6E])),
+        ("OUTS.BIN", kernel(&string_output())),
+        // mov dx,0x3F8; mov rsi,1<<40; outsb: the address is not mapped, and there is no handler for the page fault
+        ("OUTSPF.BIN", kernel(&[0x66, 0xBA, 0xF8, 0x03, 0x48, 0xBE, 0, 0, 0, 0, 0, 1, 0, 0, 0x6E, 0xF4])),
         ("LOOP.BIN", kernel(&[0xEB, 0xFE])),
         ("XMM.BIN", kernel(&vectors())),
         ("AVX.BIN", kernel(&avx())),
@@ -181,7 +193,8 @@ pub fn g_guest(r: &mut R) {
             "guest -g -m 64 HELLO.BIN",
             "guest -G 9x9 HELLO.BIN",
             "guest -m 64 AVX.BIN",
-            "guest -m 64 AVX.BIN"
+            "guest -m 64 AVX.BIN",
+            "guest -m 64 OUTSPF.BIN"
         ],
     );
     r.check(
@@ -190,11 +203,14 @@ pub fn g_guest(r: &mut R) {
     );
     r.check("guest: memory beyond its own ends it", o[2].contains("used memory it has not (0xc0000000"));
     r.check(
-        "guest: a triple fault, a halt for good, a virtualisation instruction and string port access end it",
+        "guest: a triple fault, a halt for good and a virtualisation instruction end it",
         o[3].contains("reset the processor")
             && o[4].contains("halted for good")
-            && o[5].contains("reset the processor")
-            && o[6].contains("string access to port 0x3f8"),
+            && o[5].contains("reset the processor"),
+    );
+    r.check(
+        "guest: string port instructions are carried out, and fault like the processor",
+        o[6].contains("OUT\n") && o[6].contains("guest: the guest rebooted") && o[20].contains("reset the processor"),
     );
     r.check(
         "guest: an endless loop is ended by the time limit and by Ctrl+]",

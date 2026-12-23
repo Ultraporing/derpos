@@ -1,6 +1,7 @@
 //! A 64-bit guest that boots Linux (docs/guest.md): one virtual processor, nested paging, a serial console, the
-//! interrupt controllers of a PC with ACPI tables, the timers and virtio disks on a PCI bus. No device of the host, and
-//! no disk is ever written. The guest is hostile: every exit is handled here or the guest is stopped.
+//! interrupt controllers of a PC with ACPI tables, the timers and virtio disks on a PCI bus; instead of Linux it can
+//! start UEFI firmware (`firmware.rs`). No device of the host, and no disk is ever written. The guest is hostile:
+//! every exit is handled here or the guest is stopped.
 
 mod acpi;
 mod apic;
@@ -8,6 +9,8 @@ mod boot;
 mod cmos;
 mod cpu;
 pub mod find;
+mod firmware;
+mod fwcfg;
 mod i8042;
 mod insn;
 mod ioapic;
@@ -18,11 +21,14 @@ mod netdev;
 mod overlay;
 mod pci;
 mod pic;
+mod piix;
 mod pit;
 mod ports;
 mod queue;
 mod ram;
 mod screen;
+mod space;
+mod stringio;
 mod uart;
 mod virtio;
 
@@ -77,6 +83,8 @@ pub struct Guest {
     shown: u64,
     pci: Bus,
     cmos_index: u8,
+    /// What a guest that started firmware tells it; `None` for a Linux kernel started directly.
+    firmware: Option<fwcfg::FwCfg>,
     output: Vec<u8>,
     started: u64,
 }
@@ -105,7 +113,12 @@ impl Guest {
         control.set_instruction(entry.rip);
         control.set_rsp_full(entry.rsp);
         let registers = Registers { rsi: entry.rsi, ..Registers::default() };
-        Ok(Guest {
+        Ok(Guest { screen, ..Guest::assemble(control, registers, ram, pci) })
+    }
+
+    /// The machine around a prepared processor and memory.
+    fn assemble(control: Control, registers: Registers, ram: Ram, pci: Bus) -> Guest {
+        Guest {
             control,
             registers,
             ram,
@@ -113,13 +126,14 @@ impl Guest {
             pit: Pit::default(),
             uart: Uart::default(),
             keys: I8042::default(),
-            screen,
+            screen: None,
             shown: 0,
             pci,
             cmos_index: 0,
+            firmware: None,
             output: Vec::new(),
             started: rdtsc(),
-        })
+        }
     }
 
     pub fn memory(&mut self) -> usize {

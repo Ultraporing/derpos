@@ -11,6 +11,7 @@ const NEXT_RIP: usize = 0xC8;
 const CR4: usize = 0x548;
 const CR3: usize = 0x550;
 const CPL: usize = 0x4CB;
+const CR2: usize = 0x640;
 
 /// MSRs that VMLOAD and VMSAVE swap: the guest may use them without an exit.
 const PASSED: [u32; 10] =
@@ -19,16 +20,7 @@ const PASSED: [u32; 10] =
 impl Control {
     /// Puts the guest into 64-bit mode with the identity tables at `cr3` and the boot GDT at `gdt`.
     pub fn long_mode(&mut self, cr3: u64, gdt: u64) {
-        let first: u32 = self.vmcb.read(INTERCEPTS_1);
-        let second: u32 = self.vmcb.read(INTERCEPTS_2);
-        self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_RDPMC);
-        self.vmcb.write(INTERCEPTS_2, second | INTERCEPTS_2_LINUX);
-        for msr in PASSED {
-            // two bits per MSR (read, write); the second 2 KiB cover 0xC0000000 on
-            let base = if msr >= 0xC000_0000 { 0x800 } else { 0 };
-            let bit = (msr & 0x1FFF) as usize * 2;
-            self.msr_map.bytes()[base + bit / 8] &= !(3 << (bit % 8));
-        }
+        self.whole_machine();
         self.set_descriptor(1, 0x10, 0xA9B, u32::MAX, 0);
         for data in [0, 2, 3, 4, 5] {
             self.set_descriptor(data, 0x18, 0xC93, u32::MAX, 0);
@@ -40,6 +32,32 @@ impl Control {
         self.vmcb.write(CR0, 0x8000_0031u64); // PG NE ET PE
         self.vmcb.write(GUEST_EFER, 0x1500u64); // SVME LMA LME
         self.vmcb.write(CPL, 0u8);
+    }
+
+    /// The state of a processor out of reset: real mode, at 16 bytes below 4 GiB.
+    pub fn reset_vector(&mut self) {
+        self.whole_machine();
+        self.set_descriptor(1, 0xF000, 0x9B, 0xFFFF, 0xFFFF_0000);
+        self.set_instruction(0xFFF0);
+    }
+
+    /// What a guest with an operating system of its own needs, however it starts.
+    fn whole_machine(&mut self) {
+        let first: u32 = self.vmcb.read(INTERCEPTS_1);
+        let second: u32 = self.vmcb.read(INTERCEPTS_2);
+        self.vmcb.write(INTERCEPTS_1, first | INTERCEPTS_1_RDPMC);
+        self.vmcb.write(INTERCEPTS_2, second | INTERCEPTS_2_LINUX);
+        for msr in PASSED {
+            // two bits per MSR (read, write); the second 2 KiB cover 0xC0000000 on
+            let base = if msr >= 0xC000_0000 { 0x800 } else { 0 };
+            let bit = (msr & 0x1FFF) as usize * 2;
+            self.msr_map.bytes()[base + bit / 8] &= !(3 << (bit % 8));
+        }
+    }
+
+    /// The address a page fault is reported at.
+    pub fn set_cr2(&mut self, address: u64) {
+        self.vmcb.write(CR2, address);
     }
 
     pub fn efer(&self) -> u64 {
