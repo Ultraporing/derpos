@@ -139,7 +139,7 @@ impl Desktop<'_> {
                 native::mouse(id, if event.buttons & button != 0 { down } else { up }, keys, x, y);
             }
         }
-        if wheel != 0 {
+        if wheel != 0 && !super::native_children::wheel(id, x, y, event.wheel) {
             let turn = u64::from(wheel.clamp(i16::MIN.into(), i16::MAX.into()) as u16);
             // unlike the other mouse messages, the wheel's gives the place on the screen
             let (left, top) = super::native_place::origin(id);

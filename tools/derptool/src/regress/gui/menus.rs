@@ -1,0 +1,87 @@
+//! Menus, the standard controls, a MessageBox with an icon, dialogs and minimising (`winstd.exe menus`).
+
+use super::super::*;
+
+pub(super) fn check(r: &mut R, udisk: &std::path::Path) {
+    let (ok, _) = r.gui(
+        "gui",
+        Some(udisk),
+        &[
+            "cmd:mount d0p1",
+            "type:gui",
+            "wait:2",
+            "type:run winstd.exe menus",
+            "expect:menus: size kind 0 400x220",
+            "wait:2",
+            // the Game menu, Sound, then Level and Hard
+            "move:130,141",
+            "click",
+            "wait:1",
+            "move:160,183",
+            "click",
+            "expect:menus: sound checked true before 0",
+            "move:130,141",
+            "click",
+            "wait:1",
+            "move:160,211",
+            "click",
+            "wait:1",
+            "shot:win-menu",
+            "move:240,231",
+            "click",
+            "expect:menus: command 112",
+            // radio buttons, the list box
+            "move:134,220",
+            "click",
+            "expect:menus: radios (1, 0)",
+            "move:134,245",
+            "click",
+            "expect:menus: radios (0, 1)",
+            "move:300,217",
+            "click",
+            "expect:menus: list 1 pear",
+            "key:down",
+            "expect:menus: list 2 plum",
+            // a box from the menu bar: the window behind is served meanwhile
+            "move:180,141",
+            "click",
+            "wait:3",
+            "shot:win-messagebox-icon",
+            "key:ret",
+            "expect:menus: box answered 1, served while waiting true",
+            // a popup menu from a resource
+            "move:428,301",
+            "button:2",
+            "button:0",
+            "wait:1",
+            "shot:win-popup",
+            "move:460,313",
+            "click",
+            "expect:menus: popup chose 501",
+            // a dialog from a resource: Enter is OK, Escape is Cancel
+            "key:d",
+            "wait:2",
+            "shot:win-dialog",
+            "key:ret",
+            "expect:menus: dialog ok derp fast 1 number -42 1",
+            "expect:menus: dialog answered 7",
+            "wait:1",
+            "key:d",
+            "wait:2",
+            "key:esc",
+            "expect:menus: dialog answered 3",
+            "wait:1",
+            // minimised by the program, restored by its taskbar button
+            "key:m",
+            "expect:menus: size kind 1 0x0 iconic 1",
+            "wait:1",
+            "move:408,785",
+            "click",
+            "expect:menus: size kind 0 400x220 iconic 0",
+            "wait:1",
+            "key:x",
+            "expect:menus: end",
+        ],
+    );
+    r.check("desktop: menus, controls, dialogs and minimising of a Windows program", ok);
+}

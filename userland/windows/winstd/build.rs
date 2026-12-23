@@ -17,8 +17,14 @@ fn compiler() -> PathBuf {
     studio.join(r"VC\Tools\MSVC").join(version.trim()).join(r"bin\Hostx64\x64\cl.exe")
 }
 
+include!("resources.rs");
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=resources.rs");
+    let resources = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("winstd.res");
+    write_resources(&resources);
+    println!("cargo:rustc-link-arg-bins={}", resources.display());
     println!("cargo:rerun-if-changed=src/cxx.cpp");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:other.dll");
     println!("cargo:rustc-link-arg-bins=delayimp.lib");

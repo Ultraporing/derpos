@@ -141,15 +141,27 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   drawn outside the surface. The drawing functions work on DIB sections too. `GetDIBits` and `SetDIBits` (24 and 32 bit,
   uncompressed), `CreateBitmap` (32 bit and monochrome), `GetObject` of a bitmap and `GetDC(0)` (for making compatible
   bitmaps). There is one font of 8 by 16 (`GetTextMetrics`). Not yet: mirrored blits, other fonts and sizes, clipping
-  regions, menus and dialogs
-- `MessageBox` (A, W, Ex): on the desktop a window with the buttons of its type; the calling thread waits, Enter takes
-  the default button, Escape and the close button cancel. Without the desktop the text goes to the terminal and the
-  answer is No or Cancel where there is one. No icons; the program's other windows are not repainted meanwhile
+  regions
+- `MessageBox` (A, W, Ex): on the desktop a window with the buttons and the icon of its type; the calling thread waits,
+  Enter takes the default button, Escape and the close button cancel. The wait is a message loop (`derpbase.dll`), so
+  the thread's other windows are painted and their timers run. Without the desktop the text goes to the terminal and the
+  answer is No or Cancel where there is one
+- Menus (#96): `CreateMenu`, `CreatePopupMenu`, `AppendMenu`, `InsertMenu`, `DeleteMenu`, `CheckMenuItem`,
+  `EnableMenuItem`, `SetMenu`, `TrackPopupMenu(Ex)`, `LoadMenu` (standard templates, not `MENUEX`). The desktop draws
+  the bar above the client area and the popups, and sends `WM_COMMAND`; Escape closes. At most 128 menus of 64 items a
+  program, 8 popups deep. No keyboard navigation, no accelerators, and a window class's menu name is ignored
+- Controls: `BUTTON` (push, check box, radio, group box), `STATIC`, `EDIT` (one line), `LISTBOX` (one column, 256
+  rows, wheel and arrow keys). No combo boxes, scroll bars or common controls
+- Dialogs: `DialogBoxParam`, `DialogBoxIndirectParam`, `CreateDialog(Indirect)Param`, `EndDialog`, `IsDialogMessage`,
+  the `DlgItem` helpers, standard and extended templates. A dialog unit is 2 pixels; Enter presses OK, Escape Cancel.
+  No Tab between controls, no `MapDialogRect`, the owner is not disabled
+- Minimising: `WM_SIZE` with `SIZE_MINIMIZED` and back, `ShowWindow`, `CloseWindow`, `IsIconic`. A thread gets the
+  messages of the windows it made
 
 ## What does not work yet
 
 - 32-bit and 16-bit programs
-- Most programs with windows of their own, and 3D games
+- Many programs with windows of their own (common controls, fonts), and 3D games
 - Completion routines of timers, file mappings between programs
 - `shlwapi`: the URL, registry and stream functions; comparing text has no locale word sort
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added (#96): Windows programs get menus (menu bar, submenus, `TrackPopupMenu`, `LoadMenu`), radio buttons, group
+  boxes and list boxes, dialogs from templates and resources, `MessageBox` icons and messages for minimising; their
+  other windows are painted and their timers run while a box, popup or dialog waits.
 - Fixed (#14, #33, #65, #95): a 16-bit program's own `int 80h` ends it instead of panicking the kernel; an
   interrupted pipe write returns what it wrote; closed descriptors leave no epoll entries behind; Sound Blaster DSP
   91h/99h use the block size; a 16-bit program's DOS write of 0 bytes sets the file length.

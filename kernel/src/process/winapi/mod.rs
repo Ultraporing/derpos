@@ -113,6 +113,7 @@ mod blit;
 mod cmdline;
 mod completion;
 mod coninput;
+mod controls;
 mod crtsup;
 mod devices;
 mod dib;
@@ -131,6 +132,7 @@ mod locale;
 mod mapping;
 mod memapi;
 mod memdc;
+mod menus;
 mod modulenames;
 mod msgbox;
 mod multimedia;
@@ -303,7 +305,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 45] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -329,6 +331,8 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
     coninput::call,
     winpos::call,
     msgbox::call,
+    menus::call,
+    controls::call,
     window::call,
     dib::call,
     memdc::call,
