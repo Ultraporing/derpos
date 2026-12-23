@@ -1,6 +1,7 @@
 //! gui
 
 mod files;
+mod menus;
 
 use super::*;
 
@@ -258,6 +259,7 @@ pub fn g_gui_win(r: &mut R) {
         ],
     );
     r.check("desktop: a 16 bit Windows program opens a window and runs its message loop", ok);
+    menus::check(r, &udisk);
 }
 
 pub fn g_gui_bgout(r: &mut R) {

@@ -113,6 +113,7 @@ mod blit;
 mod cmdline;
 mod completion;
 mod coninput;
+mod controls;
 mod crtsup;
 mod devices;
 mod dib;
@@ -132,6 +133,7 @@ mod locale;
 mod mapping;
 mod memapi;
 mod memdc;
+mod menus;
 mod modulenames;
 mod msgbox;
 mod multimedia;
@@ -333,6 +335,8 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 45] = [
     coninput::call,
     winpos::call,
     msgbox::call,
+    menus::call,
+    controls::call,
     window::call,
     dib::call,
     memdc::call,

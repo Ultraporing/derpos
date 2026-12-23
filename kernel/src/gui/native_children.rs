@@ -1,22 +1,46 @@
-//! The controls of a program's window (classes BUTTON, STATIC and EDIT): drawn by the desktop, changed by the
+//! The controls of a program's window (classes BUTTON, STATIC, EDIT and LISTBOX): drawn by the desktop, changed by the
 //! program's messages and by the user's keys and clicks.
 
-use super::native::{Event, WM_COMMAND, near, with};
+use super::native::{Event, Native, WM_COMMAND, near, with};
+use crate::text;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// A control inside a window (class BUTTON or STATIC): the desktop draws it, a click on a button sends WM_COMMAND.
+pub const STATIC: u8 = 0;
+pub const BUTTON: u8 = 1;
+pub const EDIT: u8 = 2;
+pub const CHECKBOX: u8 = 3;
+pub const RADIO: u8 = 4;
+pub const GROUP: u8 = 5;
+pub const LISTBOX: u8 = 6;
+/// Height of a row of a list box.
+pub const LIST_ROW: i32 = 16;
+/// What one list box may hold: the program decides how much it adds.
+const LIST_ITEMS: usize = 256;
+
+/// A control inside a window: the desktop draws it, a click on a button sends WM_COMMAND.
+#[derive(Clone)]
 pub struct Child {
     pub handle: u64,
     pub control: u64, // the id the program gave it (the menu argument of CreateWindowEx)
-    pub kind: u8,     // 0 static text, 1 button, 2 edit, 3 check box
+    pub kind: u8,
     pub checked: bool,
     pub rect: (i32, i32, i32, i32), // x, y, width, height
     pub text: String,
+    pub auto: bool,  // a radio button that unchecks the others of its group by itself
+    pub group: bool, // starts a new group (WS_GROUP)
+    pub items: Vec<String>,
+    pub selected: Option<usize>,
+    pub top: usize, // the first row shown
 }
 
 /// Handles of controls: this plus the window id times 256 plus the index.
 pub const CHILD_BASE: u64 = 0x4000_0000;
+
+fn split(handle: u64) -> (u32, usize) {
+    let at = handle.wrapping_sub(CHILD_BASE);
+    ((at / 256) as u32, (at % 256) as usize)
+}
 
 pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), text: String) -> u64 {
     with(id, |w| {
@@ -25,39 +49,159 @@ pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), te
         }
         let handle = CHILD_BASE + id as u64 * 256 + w.children.len() as u64;
         let rect = (near(rect.0), near(rect.1), near(rect.2), near(rect.3));
-        w.children.push(Child { handle, control, kind, checked: false, rect, text });
+        w.children.push(Child {
+            handle,
+            control,
+            kind,
+            checked: false,
+            rect,
+            text,
+            auto: false,
+            group: false,
+            items: Vec::new(),
+            selected: None,
+            top: 0,
+        });
         handle
     })
     .unwrap_or(0)
 }
 
+fn with_child<R>(handle: u64, act: impl FnOnce(&mut Child) -> R) -> Option<R> {
+    let (id, index) = split(handle);
+    with(id, |w| w.children.get_mut(index).map(act)).flatten()
+}
+
+pub fn set_child_style(handle: u64, auto: bool, group: bool) {
+    with_child(handle, |c| (c.auto, c.group) = (auto, group));
+}
+
 pub fn set_child_text(handle: u64, text: String) -> bool {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| w.children.get_mut(index).map(|c| c.text = text).is_some()).unwrap_or(false)
+    with_child(handle, |c| c.text = text).is_some()
 }
 
 pub fn child_text(handle: u64) -> Option<String> {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| w.children.get(index).map(|c| c.text.clone())).flatten()
+    with_child(handle, |c| c.text.clone())
 }
 
-/// A key for the window: an edit that has the focus takes it (text, backspace) and tells the parent with EN_CHANGE.
+fn note(w: &mut Native, code: u64, control: u64, handle: u64) {
+    if w.events.len() < 256 {
+        w.events.push_back(Event { message: WM_COMMAND, wparam: code << 16 | control & 0xFFFF, lparam: handle });
+        crate::task::wake(crate::task::message_key(w.owner));
+    }
+}
+
+/// Scrolls so that the selected row is shown.
+fn show_selected(child: &mut Child) {
+    let rows = ((child.rect.3 - 4) / LIST_ROW).max(1) as usize;
+    if let Some(at) = child.selected {
+        child.top = child.top.clamp(at.saturating_sub(rows - 1), at);
+    }
+}
+
+/// The control under the pointer that takes clicks.
+pub fn child_at(w: &Native, x: i32, y: i32) -> Option<usize> {
+    w.children.iter().position(|c| {
+        let inside = x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3;
+        c.kind != STATIC && c.kind != GROUP && inside
+    })
+}
+
+/// The left button went down on control `index`, `y` within the window.
+pub fn press_child(w: &mut Native, index: usize, y: i32) {
+    let child = &mut w.children[index];
+    match child.kind {
+        EDIT => w.focus = Some(index),
+        LISTBOX => {
+            w.focus = Some(index);
+            let row = child.top + ((y - child.rect.1 - 2) / LIST_ROW).max(0) as usize;
+            if row < child.items.len() {
+                child.selected = Some(row);
+                let (control, handle) = (child.control, child.handle);
+                note(w, 1, control, handle); // LBN_SELCHANGE
+            }
+        }
+        _ => w.pressed = Some(index),
+    }
+}
+
+/// The button came up: a click if it is still over the control that was pressed.
+pub fn release_child(w: &mut Native, over: Option<usize>) {
+    let Some(index) = w.pressed.take().filter(|&p| Some(p) == over) else { return };
+    let kind = w.children[index].kind;
+    if kind == CHECKBOX {
+        w.children[index].checked = !w.children[index].checked;
+    }
+    if kind == RADIO && w.children[index].auto {
+        check_radio(w, index);
+    }
+    let child = &w.children[index];
+    let (control, handle) = (child.control, child.handle);
+    note(w, 0, control, handle);
+}
+
+/// Checks a radio button and unchecks the others of its group: the radio buttons next to it, up to WS_GROUP.
+fn check_radio(w: &mut Native, index: usize) {
+    let mut first = index;
+    while first > 0 && !w.children[first].group && w.children[first - 1].kind == RADIO {
+        first -= 1;
+    }
+    let mut end = index + 1;
+    while end < w.children.len() && w.children[end].kind == RADIO && !w.children[end].group {
+        end += 1;
+    }
+    for (n, child) in w.children[first..end].iter_mut().enumerate() {
+        child.checked = first + n == index;
+    }
+}
+
+/// A key for the window: the control that has the focus takes it. An edit tells the parent with EN_CHANGE, a list box
+/// with LBN_SELCHANGE.
 pub fn key(id: u32, c: char) -> bool {
     with(id, |w| {
         let Some(index) = w.focus else { return false };
-        let Some(child) = w.children.get_mut(index).filter(|c| c.kind == 2) else { return false };
+        let Some(child) = w.children.get_mut(index) else { return false };
+        let (control, handle) = (child.control, child.handle);
+        if child.kind == LISTBOX {
+            let at = match (c, child.selected) {
+                (text::UP, Some(at)) => at.saturating_sub(1),
+                (text::DOWN, Some(at)) => at + 1,
+                (text::UP | text::DOWN, None) => 0,
+                _ => return false,
+            };
+            if at < child.items.len() && child.selected != Some(at) {
+                child.selected = Some(at);
+                show_selected(child);
+                note(w, 1, control, handle);
+            }
+            return true;
+        }
+        if child.kind != EDIT {
+            return false;
+        }
         match c {
             '\x08' => {
                 child.text.pop();
             }
             c if !c.is_control() && child.text.len() < 1024 => child.text.push(c),
-            _ => return matches!(c, '\r' | '\n' | '\t' | '\x08'),
+            // Enter goes on to the window: it presses the default button of a dialog
+            _ => return c == '\t',
         }
-        let note = 0x300u64 << 16 | child.control & 0xFFFF;
-        let handle = child.handle;
-        if w.events.len() < 256 {
-            w.events.push_back(Event { message: WM_COMMAND, wparam: note, lparam: handle });
-        }
+        note(w, 0x300, control, handle);
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// The wheel over a list box scrolls it; false if there is none under the pointer.
+pub fn wheel(id: u32, x: i32, y: i32, down: i32) -> bool {
+    with(id, |w| {
+        let Some(child) = child_at(w, x, y).map(|i| &mut w.children[i]).filter(|c| c.kind == LISTBOX) else {
+            return false;
+        };
+        let rows = ((child.rect.3 - 4) / LIST_ROW).max(1) as usize;
+        let last = child.items.len().saturating_sub(rows);
+        child.top = (child.top as i64 + i64::from(down.clamp(-64, 64))).clamp(0, last as i64) as usize;
         true
     })
     .unwrap_or(false)
@@ -65,9 +209,7 @@ pub fn key(id: u32, c: char) -> bool {
 
 /// A program moves or resizes one of its controls.
 pub fn set_child_rect(handle: u64, position: Option<(i32, i32)>, size: Option<(i32, i32)>) {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| {
-        let Some(child) = w.children.get_mut(index) else { return };
+    with_child(handle, |child| {
         if let Some((x, y)) = position {
             (child.rect.0, child.rect.1) = (near(x), near(y));
         }
@@ -77,35 +219,56 @@ pub fn set_child_rect(handle: u64, position: Option<(i32, i32)>, size: Option<(i
     });
 }
 
-/// BM_GETCHECK (0xF0) and BM_SETCHECK (0xF1) of a check box; other messages are not understood.
+/// The messages to a control that carry no text: BM_GETCHECK, BM_SETCHECK and the LB_ ones; others are not understood.
 pub fn child_message(handle: u64, message: u32, wparam: u64) -> u64 {
-    let (id, index) = (((handle - CHILD_BASE) / 256) as u32, ((handle - CHILD_BASE) % 256) as usize);
-    with(id, |w| {
-        let Some(child) = w.children.get_mut(index) else { return 0 };
-        match message {
-            0xF0 => child.checked as u64,
-            0xF1 => {
-                child.checked = wparam != 0;
-                0
-            }
-            _ => 0,
+    const LB_ERR: u64 = u64::MAX;
+    with_child(handle, |child| match message {
+        0xF0 => child.checked as u64,
+        0xF1 => {
+            child.checked = wparam != 0;
+            0
         }
+        0x184 => {
+            (child.items, child.selected, child.top) = (Vec::new(), None, 0);
+            0
+        }
+        0x186 => {
+            child.selected = Some(wparam as u32 as usize).filter(|&at| at < child.items.len());
+            show_selected(child);
+            child.selected.map_or(LB_ERR, |at| at as u64)
+        }
+        0x188 => child.selected.map_or(LB_ERR, |at| at as u64),
+        0x18B => child.items.len() as u64,
+        _ => 0,
     })
     .unwrap_or(0)
+}
+
+/// LB_INSERTSTRING and, at the end, LB_ADDSTRING; answers the index, or LB_ERRSPACE.
+pub fn list_insert(handle: u64, at: usize, text: String) -> u64 {
+    with_child(handle, |child| {
+        if child.kind != LISTBOX || child.items.len() >= LIST_ITEMS {
+            return u64::MAX - 1;
+        }
+        let at = at.min(child.items.len());
+        child.items.insert(at, text);
+        at as u64
+    })
+    .unwrap_or(u64::MAX)
+}
+
+pub fn list_text(handle: u64, at: usize) -> Option<String> {
+    with_child(handle, |child| child.items.get(at).cloned()).flatten()
 }
 
 pub fn child_by_control(id: u32, control: u64) -> u64 {
     with(id, |w| w.children.iter().find(|c| c.control == control).map_or(0, |c| c.handle)).unwrap_or(0)
 }
 
-/// Controls to draw: rectangle, text, kind, pressed or focused
-pub fn children(id: u32) -> Vec<((i32, i32, i32, i32), String, u8, bool, bool)> {
+/// Controls to draw, with whether each is pressed or focused.
+pub fn children(id: u32) -> Vec<(Child, bool)> {
     super::native::peek(id, |w| {
-        w.children
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.rect, c.text.clone(), c.kind, w.pressed == Some(i) || w.focus == Some(i), c.checked))
-            .collect()
+        w.children.iter().enumerate().map(|(i, c)| (c.clone(), w.pressed == Some(i) || w.focus == Some(i))).collect()
     })
     .unwrap_or_default()
 }
