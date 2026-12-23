@@ -14,10 +14,14 @@ pub(super) fn serve_request(files: &mut Files, request: process::Request) -> pro
 fn answer(files: &mut Files, request: process::Request) -> process::Response {
     match request {
         process::Request::Load(path) | process::Request::Exec(path) => match path.strip_prefix("/@windows/") {
-            Some(name) => files.windows_file(name),
+            Some(name) => files.windows_file("System32", name),
             None => match path.strip_prefix("/@winsxs/") {
                 Some(spec) => files.winsxs_file(spec),
-                None => files.read(&path),
+                None => match path.strip_prefix("/@syswow64/") {
+                    // the 32 bit DLLs of a 64 bit Windows
+                    Some(name) => files.windows_file("SysWOW64", name),
+                    None => files.read(&path),
+                },
             },
         },
         process::Request::List(path) => files.list_dir(&path).map(|entries| process::encode_listing(&entries)),

@@ -39,7 +39,8 @@ pub(super) fn run_with(
     // 16 bit (NE) and 32 bit (PE32) Windows programs have loaders and first threads of their own
     let mut win32 = None;
     let (win16, entry, stack) = if win32::is_pe32(file) {
-        win32 = Some(process.load_win32(file, arguments)?);
+        let mut fetch = |path: &str| serve(Request::Load(path.into())).ok();
+        win32 = Some(process.load_win32(file, arguments, &mut fetch)?);
         (None, 0, 0)
     } else if win16::is_ne(file) {
         let start = process.load_win16(file, arguments)?;

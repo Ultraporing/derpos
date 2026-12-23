@@ -1,46 +1,14 @@
-//! The stubs of the imports of a 32 bit program and the call into the 64 bit Windows layer.
+//! The call of a 32 bit program's stub into the 64 bit Windows layer.
 
+use super::stubs::{MISSING, RETURN};
 use super::table::FUNCTIONS;
 use super::*;
 use crate::process::winapi;
 
-/// The number of the stub the entry point returns to, and the first one of the functions that are missing.
-const RETURN: u32 = u32::MAX;
-const MISSING: u32 = 0x1_0000;
 /// ERROR_NOT_SUPPORTED
 pub(super) const NOT_SUPPORTED: u32 = 50;
 /// FILE_FLAG_OVERLAPPED
 const OVERLAPPED: u32 = 0x4000_0000;
-
-/// `mov eax, number; int 0x80; ret n`: the callee removes the arguments (stdcall).
-fn code(number: u32, arguments: u8) -> [u8; STUB] {
-    let mut code = [0xCC; STUB];
-    code[0] = 0xB8;
-    code[1..5].copy_from_slice(&number.to_le_bytes());
-    code[5..7].copy_from_slice(&[0xCD, 0x80]);
-    code[7..10].copy_from_slice(&[0xC2, arguments * 4, 0]);
-    code
-}
-
-/// What the entry point returns to: `mov ecx, eax` keeps its result for the call.
-pub(super) fn exit_stub() -> Vec<u8> {
-    let mut stub = alloc::vec![0x89, 0xC1];
-    stub.extend_from_slice(&code(RETURN, 0)[..STUB - 2]);
-    stub
-}
-
-/// The stub of `name` of the DLL `dll`, if it is provided.
-pub(super) fn stub(dll: &str, name: &str) -> Option<[u8; STUB]> {
-    if !dll.eq_ignore_ascii_case("kernel32.dll") {
-        return None;
-    }
-    let number = FUNCTIONS.iter().position(|f| f.name == name)?;
-    Some(code(number as u32, FUNCTIONS[number].arguments))
-}
-
-pub(super) fn missing_stub(number: usize) -> [u8; STUB] {
-    code(MISSING + number as u32, 0)
-}
 
 fn read32(p: &mut Process, address: u64) -> Option<u32> {
     // SAFETY: four readable bytes of the program, checked

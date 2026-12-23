@@ -85,13 +85,13 @@ impl Files {
         self.run_as = user;
     }
 
-    /// A file of `\Windows\System32` of the Windows the program runs under (its C runtime), read-only; of the first
+    /// A file of `\Windows\<folder>` of the Windows the program runs under (its C runtime), read-only; of the first
     /// Windows there is for a program that belongs to none, and of the program's own volume if none is detected.
-    pub fn windows_file(&mut self, name: &str) -> crate::process::Response {
+    pub fn windows_file(&mut self, folder: &str, name: &str) -> crate::process::Response {
         if name.contains('/') {
             return Err("not found");
         }
-        let path = format!("/Windows/System32/{name}");
+        let path = format!("/Windows/{folder}/{name}");
         let current = self.mounted_volume.as_ref().map(|(id, _)| id.clone()).unwrap_or_default();
         let systems = self.systems_cached();
         let first = || systems.iter().find(|s| s.family == Family::Windows);

@@ -140,7 +140,7 @@ mod mapping;
 mod memapi;
 mod memdc;
 mod menus;
-mod modulenames;
+pub(super) mod modulenames;
 mod msgbox;
 mod multimedia;
 mod namedpipes;

@@ -286,12 +286,16 @@ arguments into a call of the 64-bit layer, so the same rules about writes and th
 - Only functions of `kernel32.dll` (`kernel/src/process/win32/table.rs`): files, console, heap, time, environment,
   code pages and what the start-up of Microsoft's static C runtime asks for, so a console program built with
   `cl /MT` runs. A call of anything else ends the program and names it.
-- The program has one thread, so critical sections have nothing to lock. No DLL file is loaded:
-  `LoadLibrary` and `GetProcAddress` fail. An exception (`RaiseException`, a C++ `throw`, a fault) ends the
+- DLLs: those the program imports are loaded with it, from its folder, up to 64 (at most 224 MiB). Of the installed
+  Windows only the C runtimes are taken, from `\Windows\SysWOW64` (`msvcrt` and `ucrtbase` from there first), so a
+  program built with `cl /MD` can run. Exports by name, number and forwarder, `DllMain` at the start (one that fails
+  stops the start; there is no call at the end), TLS callbacks and `__declspec(thread)` data work.
+  `GetModuleHandle`, `LoadLibrary` and `GetProcAddress` know only the DLLs already loaded and `kernel32`: a DLL
+  cannot be loaded later.
+- The program has one thread, so critical sections have nothing to lock. An exception (`RaiseException`, a C++ `throw`, a fault) ends the
   program.
-- Not yet: DLL files (so no program built with `cl /MD`), thread local storage of `__declspec(thread)`, threads,
-  exception handlers, child processes, overlapped I/O, windows. FS points to a thread environment block with the
-  usual first fields. Only the test programs of this repository have been run.
+- Not yet: loading a DLL while the program runs, threads, exception handlers, child processes, overlapped I/O, windows. FS points to a thread environment block with the
+  usual first fields. Tested with programs made for this repository, one of them (by hand) a `cl /MD` program with a DLL.
 
 ## File mappings
 

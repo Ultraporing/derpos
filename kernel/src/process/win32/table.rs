@@ -1,4 +1,4 @@
-//! The functions of KERNEL32 a 32 bit program can import: how many 32 bit arguments each takes (it removes them
+//! The functions of KERNEL32 a 32 bit program and its DLLs can import: how many 32 bit arguments each takes (it removes them
 //! itself) and which of them are addresses (bit n: argument n).
 
 pub(super) struct Function {
@@ -95,4 +95,40 @@ pub(super) const FUNCTIONS: &[Function] = &[
     f("UnhandledExceptionFilter", 1, 1),
     f("VirtualProtect", 4, 0b1001),
     f("WideCharToMultiByte", 8, 0b11010100),
+    // what the DLLs of the C runtime (cl /MD) import besides
+    f("InitializeCriticalSection", 1, 1),
+    f("InitializeCriticalSectionAndSpinCount", 2, 1),
+    f("TryEnterCriticalSection", 1, 1),
+    f("InterlockedFlushSList", 1, 1),
+    f("TlsAlloc", 0, 0),
+    f("TlsFree", 1, 0),
+    f("TlsGetValue", 1, 0),
+    f("TlsSetValue", 2, 0),
+    f("DisableThreadLibraryCalls", 1, 0),
+    f("LoadLibraryA", 1, 1),
+    f("LoadLibraryW", 1, 1),
+    f("GetConsoleCP", 0, 0),
+    f("SetConsoleMode", 2, 0),
+    f("SetConsoleCtrlHandler", 2, 0),
+    f("SetErrorMode", 1, 0),
+    f("GetCurrentThread", 0, 0),
+    f("OutputDebugStringA", 1, 1),
+    f("OutputDebugStringW", 1, 1),
+    f("GetCurrentDirectoryW", 2, 0b10),
+    f("GetTempPathW", 2, 0b10),
+    f("RemoveDirectoryW", 1, 1),
+    f("GetDriveTypeW", 1, 1),
+    f("GetLogicalDrives", 0, 0),
+    f("MoveFileExW", 3, 0b011),
+    f("GetFileAttributesExW", 3, 0b101),
+    f("GetFileInformationByHandle", 2, 0b10),
+    f("GetLocaleInfoW", 4, 0b0100),
+    f("GetUserDefaultLCID", 0, 0),
+    f("IsValidLocale", 2, 0),
+    f("FileTimeToSystemTime", 2, 0b11),
+    f("SystemTimeToFileTime", 2, 0b11),
+    f("GetLocalTime", 1, 1),
+    f("GetTimeZoneInformation", 1, 1),
+    f("VirtualAlloc", 4, 0b0001),
+    f("VirtualFree", 3, 0b001),
 ];

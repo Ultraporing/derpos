@@ -3,7 +3,7 @@
 
 /// The C and C++ runtimes: real DLLs, taken from beside the program or else from the installed Windows (without
 /// either, DerpOS's own versions of the common functions serve them).
-pub(super) const RUNTIME_DLLS: &[&str] = &[
+pub(crate) const RUNTIME_DLLS: &[&str] = &[
     "msvcrt",
     "ucrtbase",
     "vcruntime140",
@@ -27,7 +27,7 @@ pub(super) const RUNTIME_DLLS: &[&str] = &[
 ];
 
 /// Modules that are part of Windows: DerpOS provides their functions itself.
-pub(super) const SYSTEM_DLLS: &[&str] = &[
+pub(crate) const SYSTEM_DLLS: &[&str] = &[
     "kernel32",
     "ntdll",
     "kernelbase",

@@ -1,10 +1,14 @@
-//! Reading a PE32 console program. The whole file is hostile: every offset, size and table is checked, and the image
+//! Reading a PE32 console program or DLL. The whole file is hostile: every offset, size and table is checked, and the image
 //! is built in the kernel's own memory before any of it reaches the program. Nothing of the kernel may be used here:
 //! derptool's tests include this file by path.
 
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
+
+#[path = "exports.rs"]
+mod exports;
+pub use exports::{Export, Target, Tls};
 
 /// The biggest image a 32 bit program may have.
 pub const IMAGE_LIMIT: u64 = 64 << 20;
@@ -41,6 +45,9 @@ pub struct Image {
     pub headers: u64,
     pub sections: Vec<Section>,
     pub imports: Vec<Import>,
+    pub tls: Option<Tls>,
+    /// Of a DLL only.
+    pub exports: Vec<Export>,
 }
 
 fn number(file: &[u8], at: u64, n: u64) -> Option<u64> {
@@ -54,18 +61,29 @@ pub fn is_pe32(file: &[u8]) -> bool {
     pe.is_some_and(|pe| number(file, pe, 4) == Some(0x4550) && number(file, pe + 4, 2) == Some(0x14C))
 }
 
-/// Builds the image. It goes to its own base if all of it lies in `window`, else to `fallback`.
+/// Builds a program's image. It goes to its own base if all of it lies in `window`, else to `fallback`.
 pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result<Image, &'static str> {
+    build(file, Some(window), fallback)
+}
+
+/// Builds a DLL's image at `base`.
+pub fn load_dll(file: &[u8], base: u32) -> Result<Image, &'static str> {
+    build(file, None, base)
+}
+
+/// A DLL is built without a `window`.
+fn build(file: &[u8], window: Option<core::ops::Range<u64>>, fallback: u32) -> Result<Image, &'static str> {
     let n = |at: u64, size: u64| number(file, at, size).ok_or(SHORT);
     if !is_pe32(file) {
         return Err("not a 32-bit x86 Windows program");
     }
     let pe = n(0x3C, 4)?;
     let (count, optional_size, flags, optional) = (n(pe + 6, 2)?, n(pe + 20, 2)?, n(pe + 22, 2)?, pe + 24);
-    if n(optional, 2)? != 0x10B || flags & 0x2000 != 0 {
-        return Err("not a PE32 program");
+    let dll = window.is_none();
+    if n(optional, 2)? != 0x10B || (flags & 0x2000 != 0) != dll {
+        return Err(if dll { "not a PE32 DLL" } else { "not a PE32 program" });
     }
-    if n(optional + 68, 2)? != 3 {
+    if !dll && n(optional + 68, 2)? != 3 {
         return Err("only 32-bit console programs run, this one has windows of its own");
     }
     let (entry, preferred) = (n(optional + 16, 4)?, n(optional + 28, 4)?);
@@ -80,9 +98,6 @@ pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result
         }
         Ok((n(optional + 96 + index * 8, 4)?, n(optional + 100 + index * 8, 4)?))
     };
-    if directory(9)?.0 != 0 {
-        return Err("thread local storage is not supported in 32-bit programs");
-    }
     if count > SECTION_LIMIT {
         return Err("damaged PE file: too many sections");
     }
@@ -106,7 +121,7 @@ pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result
         let flags = n(s + 36, 4)?;
         sections.push(Section { rva, length, write: flags & 0x8000_0000 != 0, execute: flags & 0x2000_0000 != 0 });
     }
-    let fits = preferred >= window.start && preferred + size <= window.end && preferred % 0x1_0000 == 0;
+    let fits = window.is_some_and(|w| preferred >= w.start && preferred + size <= w.end && preferred % 0x1_0000 == 0);
     let base = if fits { preferred as u32 } else { fallback };
     if base as u64 != preferred {
         let (rva, length) = directory(5)?;
@@ -116,7 +131,11 @@ pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result
         relocate(&mut data, rva, length, base.wrapping_sub(preferred as u32))?;
     }
     let imports = imports(&data, directory(1)?.0)?;
-    Ok(Image { data, base, entry: base + entry as u32, headers, sections, imports })
+    let tls = exports::tls(&data, base, directory(9)?.0)?;
+    let exports = if dll { exports::exports(&data, directory(0)?)? } else { Vec::new() };
+    // a DLL without an entry point has none to call
+    let entry = if dll && entry == 0 { 0 } else { base + entry as u32 };
+    Ok(Image { data, base, entry, headers, sections, imports, tls, exports })
 }
 
 fn put(data: &mut [u8], at: u64, value: u32) -> Option<()> {
