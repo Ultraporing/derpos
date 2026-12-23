@@ -1,12 +1,13 @@
-//! A few synthetic files under `/proc` for Linux programs (busybox `free`, `uptime`,
-//! `uname -a` details, `cat /proc/cpuinfo`). They are made when a program opens them.
+//! A few synthetic files under `/proc` for Linux programs (busybox `free`, `uptime`, `ps`,
+//! `uname -a` details, `cat /proc/cpuinfo`). They are made when a program opens them. The process folders are made by
+//! process/procdir.rs.
 
 use crate::{cpu, mem, task};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-const FILES: [&str; 5] = ["cpuinfo", "meminfo", "mounts", "uptime", "version"];
+pub const FILES: [&str; 8] = ["cpuinfo", "loadavg", "meminfo", "mounts", "stat", "uptime", "version", "filesystems"];
 
 /// The content of a file under /proc, if there is one.
 pub fn file(path: &str) -> Option<Vec<u8>> {
@@ -27,6 +28,12 @@ pub fn file(path: &str) -> Option<Vec<u8>> {
         }
         "version" => String::from("Linux version 5.10.0-derpos (DerpOS) #1 SMP\n"),
         "mounts" => String::from("rootfs / rootfs rw 0 0\n"),
+        // no load is measured; CPU times are not accounted
+        "loadavg" => String::from("0.00 0.00 0.00 1/1 1\n"),
+        "stat" => {
+            format!("cpu  0 0 0 0 0 0 0 0 0 0\nbtime {}\n", crate::clock::unix_time() - cpu::ticks() / cpu::TIMER_HZ)
+        }
+        "filesystems" => String::from("\text4\n\tvfat\n\tbtrfs\n\txfs\nnodev\ttmpfs\nnodev\tproc\n"),
         "cpuinfo" => {
             let mut out = String::new();
             for n in 0..task::cpus().len() {
@@ -37,9 +44,4 @@ pub fn file(path: &str) -> Option<Vec<u8>> {
         _ => return None,
     };
     Some(text.into_bytes())
-}
-
-/// The entries of /proc: name, kind byte ('d' or 'f'), size.
-pub fn list(path: &str) -> Option<Vec<(String, u8, u64)>> {
-    (path == "/proc").then(|| FILES.iter().map(|n| (String::from(*n), b'f', 0)).collect())
 }

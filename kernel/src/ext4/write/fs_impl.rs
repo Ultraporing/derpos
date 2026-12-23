@@ -1,6 +1,7 @@
 //! The `FileSystem` trait implementation.
 
 use super::*;
+use crate::fs::Space;
 
 impl FileSystem for Writer {
     fn case_sensitive(&self) -> bool {
@@ -8,6 +9,16 @@ impl FileSystem for Writer {
     }
     fn name(&self) -> &'static str {
         "ext4"
+    }
+    fn space(&mut self) -> Option<Space> {
+        let sb = &self.superblock;
+        let wide = |low: usize, high: usize| {
+            let word = |at: usize| u32::from_le_bytes(sb[at..at + 4].try_into().unwrap()) as u64;
+            word(low) | if word(0x60) & 0x80 != 0 { word(high) << 32 } else { 0 } // INCOMPAT_64BIT
+        };
+        let block = 1024u64 << u32::from_le_bytes(sb[0x18..0x1C].try_into().unwrap()).min(6);
+        let total = wide(0x04, 0x150);
+        Some(Space { block, total, free: wide(0x0C, 0x158).min(total) })
     }
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
         self.ext.list(path)

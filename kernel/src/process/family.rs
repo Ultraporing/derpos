@@ -35,6 +35,7 @@ impl Process {
         if let Some(own) = Arc::get_mut(&mut child.own) {
             own.parent = Arc::downgrade(&self.own);
         }
+        child.publish(self.id);
         child.own.live.store(1, Ordering::Release);
         let (id, own) = (child.id, child.own.clone());
         let pointer = &mut *child as *mut Process as usize;
@@ -95,6 +96,7 @@ impl Process {
         if ended != 0 {
             return ended;
         }
+        let parent = self.parent_id();
         task::set_clear_tid(0); // the address was in the old program
         for descriptor in core::mem::take(&mut self.cloexec) {
             self.close(descriptor);
@@ -112,6 +114,7 @@ impl Process {
         core::mem::swap(&mut self.winx, &mut new.winx);
         core::mem::swap(&mut self.exe, &mut new.exe);
         core::mem::swap(&mut self.command, &mut new.command);
+        self.publish(parent);
         self.signal_stack = None; // the new program's memory is elsewhere
         self.name = super::extra::DEFAULT_NAME; // the name is the new program's
         for action in self.handlers.iter_mut() {

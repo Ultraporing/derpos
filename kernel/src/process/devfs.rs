@@ -1,9 +1,7 @@
-//! What a Linux program expects under /dev and /proc/self: the pseudo devices (null, zero, full, random, urandom,
-//! stdin, stdout, stderr) and the files about the process itself. They are made by the kernel, whatever lies on the
-//! volume at these paths.
+//! What a Linux program expects under /dev: the pseudo devices (null, zero, full, random, urandom, stdin, stdout,
+//! stderr), and `readlink`. They are made by the kernel, whatever lies on the volume at these paths. (/proc: procdir.rs)
 
 use super::*;
-use alloc::format;
 
 const ENOSPC: i64 = -28;
 const DEVICES: [&str; 8] = ["null", "zero", "full", "random", "urandom", "stdin", "stdout", "stderr"];
@@ -98,34 +96,6 @@ impl Process {
             "/dev/null" | "/dev/zero" | "/dev/random" | "/dev/urandom" => Some(length.min(1 << 20) as i64),
             _ => None,
         }
-    }
-
-    /// The part after /proc/self/ (or /proc/<own number>/) of `path`.
-    fn own_proc<'a>(&self, path: &'a str) -> Option<&'a str> {
-        let rest = path.strip_prefix("/proc/")?;
-        let (process, name) = rest.split_once('/')?;
-        (process == "self" || process.parse() == Ok(self.id)).then_some(name)
-    }
-
-    /// The content of a file under /proc.
-    pub(super) fn proc_file(&self, path: &str) -> Option<Vec<u8>> {
-        let Some(name) = self.own_proc(path) else { return procfs::file(path) };
-        let program = self.exe.rsplit('/').next().unwrap_or("");
-        let program: String = program.chars().filter(|c| !c.is_control()).take(15).collect();
-        let id = self.id;
-        Some(match name {
-            "cmdline" => self.command.clone(),
-            "comm" => format!("{program}\n").into_bytes(),
-            "status" => format!(
-                "Name:\t{program}\nState:\tR (running)\nTgid:\t{id}\nPid:\t{id}\nPPid:\t1\nUid:\t0\t0\t0\t0\n\
-                 Gid:\t0\t0\t0\t0\nVmSize:\t{kib} kB\nVmRSS:\t{kib} kB\nThreads:\t1\n",
-                kib = self.pages.len() * 4
-            )
-            .into_bytes(),
-            "mounts" => return procfs::file("/proc/mounts"),
-            "stat" => format!("{id} ({program}) R 1 {id} {id} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0\n").into_bytes(),
-            _ => return None,
-        })
     }
 
     /// readlink: /proc/self/exe and the symbolic links of the volume; what else exists is "not a link".

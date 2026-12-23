@@ -6,6 +6,7 @@ mod distro;
 mod epoll;
 mod faults;
 mod mm;
+mod net;
 mod poll;
 mod sys;
 
@@ -70,6 +71,9 @@ fn main() {
             println!("fork: exec child finished {}, status {}", done == second, status >> 8);
         }
         Some("distro") => distro::run(),
+        Some("sockets") => net::sockets(args[2].parse().unwrap(), args[3].parse().unwrap()),
+        Some("unixsock") => net::unix(),
+        Some("procs") => net::procs(),
         Some("sys") => sys::run(),
         Some("faults") => faults::run(),
         Some("poll") => poll::run(),

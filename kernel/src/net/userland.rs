@@ -1,0 +1,107 @@
+//! What the sockets of programs (process/sock) need of the stack: nothing here waits for a peer. A dropped socket is
+//! only noted (`tcp_abandon`), since it may be dropped with interrupts off; `reap` closes it later.
+
+use super::*;
+use crate::sync::Lock;
+
+static ABANDONED: Lock<Vec<Socket>> = Lock::new(Vec::new());
+
+/// What `tcp_take` found.
+pub enum Taken {
+    Data(Vec<u8>),
+    Nothing,
+    /// The peer has closed and everything was read.
+    End,
+    /// Reset, or no such connection.
+    Lost,
+}
+
+/// Up to `max` received bytes; `keep` leaves them there.
+pub fn tcp_take(socket: Socket, max: usize, keep: bool) -> Taken {
+    let mut guard = NET.lock();
+    let Some(net) = guard.as_mut() else { return Taken::Lost };
+    net.poll();
+    let Some(c) = net.conns.iter_mut().find(|c| c.id == socket.0) else { return Taken::Lost };
+    if !c.buffer.is_empty() {
+        let n = c.buffer.len().min(max);
+        return Taken::Data(if keep { c.buffer[..n].to_vec() } else { c.buffer.drain(..n).collect() });
+    }
+    match (c.fin, c.state) {
+        (true, _) => Taken::End,
+        (false, 0) => Taken::Lost,
+        _ => Taken::Nothing,
+    }
+}
+
+/// (bytes waiting, closed or reset by the peer, a number that moves whenever something arrives).
+pub fn tcp_status(socket: Socket) -> (usize, bool, u32) {
+    let mut guard = NET.lock();
+    let Some(net) = guard.as_mut() else { return (0, true, 0) };
+    net.poll();
+    let found = net.conns.iter().find(|c| c.id == socket.0);
+    found.map_or((0, true, 0), |c| (c.buffer.len(), c.fin || c.state == 0, c.ack))
+}
+
+/// Sends the FIN and goes on; the connection stays for what the peer still sends.
+pub fn tcp_shutdown(socket: Socket) {
+    let mut guard = NET.lock();
+    let Some(net) = guard.as_mut() else { return };
+    if let Some(at) = net.conns.iter().position(|c| c.id == socket.0 && c.state == 2) {
+        net.tcp_segment(at, 0x11, &[], &[]);
+        net.conns[at].seq = net.conns[at].seq.wrapping_add(1);
+    }
+}
+
+pub fn tcp_abandon(socket: Socket) {
+    ABANDONED.lock().push(socket);
+}
+
+/// Closes and forgets the abandoned connections. A FIN that was sent before (shutdown) is sent once more with the next
+/// number, which the peer drops; the connection is gone here either way.
+pub fn reap() {
+    let gone = core::mem::take(&mut *ABANDONED.lock());
+    if gone.is_empty() {
+        return;
+    }
+    let mut guard = NET.lock();
+    let Some(net) = guard.as_mut() else { return };
+    for socket in gone {
+        if let Some(at) = net.conns.iter().position(|c| c.id == socket.0) {
+            if net.conns[at].state == 2 {
+                net.tcp_segment(at, 0x11, &[], &[]);
+            }
+            net.conns.remove(at);
+        }
+    }
+}
+
+/// One datagram from `source` to `destination:port`.
+pub fn udp_send(destination: Ip, source: u16, port: u16, data: &[u8]) -> Result<(), &'static str> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut().ok_or("no network card")?;
+    let mac = net.resolve(destination).ok_or("no answer to the address request")?;
+    if net.udp_send(mac, destination, source, port, data) { Ok(()) } else { Err("could not send") }
+}
+
+/// The oldest datagram for `port`, only of `from` if given: its sender and data. `keep` leaves it there.
+pub fn udp_take(port: u16, from: Option<(Ip, u16)>, keep: bool) -> Option<(Ip, u16, Vec<u8>)> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut()?;
+    net.poll();
+    let at = net.udp.iter().position(|d| d.0 == port && from.is_none_or(|f| f == (d.1, d.2)))?;
+    let d = if keep { net.udp[at].clone() } else { net.udp.remove(at) };
+    Some((d.1, d.2, d.3))
+}
+
+/// A random source port for a program's datagrams.
+pub fn udp_port() -> u16 {
+    super::udp::source_port()
+}
+
+/// The name server in use, for a program's resolver.
+pub fn dns_server() -> Option<Ip> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut()?;
+    net.reselect();
+    Some(net.dns)
+}

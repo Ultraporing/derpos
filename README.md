@@ -100,7 +100,7 @@ temporary file (`snapshot=on`).
   exactly the rights asked for, on every CPU,
   nanosleep, getpid, sched_yield, arch_prctl, poll, select, epoll, eventfd, timerfd and signalfd (64-bit). A
   faulting program is stopped
-- Linux programs: the programs of an installed Linux run with their own libraries (`linux ls`, `linux bash`, `linux python3`; Alpine and Debian tried in QEMU), and static programs run with `run`; threads (clone, futex), fork, execve, wait4, pipes, socket pairs, dup2 and signals. See [docs/linux-programs.md](docs/linux-programs.md)
+- Linux programs: the programs of an installed Linux run with their own libraries (`linux ls`, `linux bash`, `linux python3`; Alpine and Debian tried in QEMU), and static programs run with `run`; threads (clone, futex), fork, execve, wait4, pipes, socket pairs, dup2 and signals; TCP and UDP client sockets, named Unix sockets, `ps`, `df` and background runs. See [docs/linux-programs.md](docs/linux-programs.md)
 - 32-bit programs (Linux): i386 ELF programs, static or dynamically linked (glibc and musl, with the libraries of an
   installed Linux volume), run in compatibility mode, on page tables
   that hold nothing but their own memory: `int 0x80`, thread local storage, heap, mappings, files, time, threads, fork,

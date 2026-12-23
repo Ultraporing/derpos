@@ -21,9 +21,27 @@
 Tried in QEMU with Alpine 3.25 (bash, coreutils, grep, busybox, python3) and Debian 13 (bash, coreutils, perl, find,
 tar, mawk).
 
+## Network
+
+Programs use the network with the rights of the session that started them, like `http` and `fetch`; `linux` needs a
+login, and `logout` ends the programs in the background.
+
+- TCP and UDP, clients only: nothing listens on the network. Loopback (127.0.0.0/8), broadcast and multicast addresses
+  are refused; UDP ports below 1024 cannot be bound; a datagram is at most 1472 bytes.
+- A run holds at most 16 internet sockets, 4 of them open TCP connections (the kernel has 8 in all).
+- `/etc/resolv.conf` names the name server the kernel uses, whatever the file on the volume says.
+- Named Unix stream sockets (paths and abstract names) connect the processes of one run; nothing is written to a volume
+  and another run cannot connect.
+
+## Processes, volumes, background
+
+- `/proc` has a folder per process of the run (`ps`); other programs and the kernel's threads are not listed.
+- `statfs` and `/proc/mounts` (`df`) tell the volumes of the system. The free space is known for ext4, FAT32, XFS,
+  btrfs and writable exFAT volumes; others show no size.
+- `linux <program> &` runs in the background like `run <file> &`; its files are served at the prompt, `ps` and `kill` of
+  DerpOS list and end it.
+
 ## Not yet
 
-- Network and named Unix sockets, so no network programs.
-- A list of other processes (`ps` shows none), `statfs` (`df`).
-- Background runs (`&`): the program runs in the foreground.
-- A 32-bit program gets no environment.
+- Server sockets on the network, IPv6, raw sockets (`ping`), descriptors passed over a Unix socket.
+- Sockets, `statfs` for 32-bit programs, and an environment for them.

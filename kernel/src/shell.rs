@@ -13,6 +13,7 @@ pub mod deskterm;
 mod help;
 mod line;
 mod linux;
+mod linuxjobs;
 mod mux;
 mod netcmd;
 mod program;

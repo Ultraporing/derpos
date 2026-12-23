@@ -24,6 +24,7 @@ pub fn g_stick(r: &mut R) {
     let nopie = p.add(nopie_steps());
     let bits32 = p.add(bits32_steps());
     let bg = p.add(bg_steps());
+    let unix = p.add(steps!["mount d0p1", "run musl.elf unixsock"]);
     let win = p.add(win_steps());
     let keys = p.add(input_steps());
     let detect = p.add(steps!["lsblk", "mount d1p1", "mount d1p2"]);
@@ -37,6 +38,11 @@ pub fn g_stick(r: &mut R) {
     process_checks(r, &all.seg(main), &all.seg(noavx), &all.seg(nopie));
     bits32_checks(r, &all.seg(bits32));
     process_bg_checks(r, &all.seg(bg));
+    let un = all.seg(unix);
+    r.check(
+        "named Unix sockets: bind, listen, connect, accept, across fork",
+        un[1].contains("unix ok") && un[1].contains("unix fork ok"),
+    );
     win_checks(r, &all.seg(win));
     writes_checks(r, &all.seg(writes));
     apps_checks(r, &all.seg(apps));
