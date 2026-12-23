@@ -68,6 +68,7 @@ dns <name>  look up an address
 dhcp      ask for an address again
 guest [-m MiB] [-t seconds] [-c \"args\"] <bzImage> [initrd]  boot a 64-bit Linux kernel in a virtual machine (Ctrl+] stops it)
 run <file> [args]  start a program (Ctrl+C stops it, Ctrl+Alt+Del stops it for sure, Ctrl+D ends input); with & at the end it runs in the background
+linux <program> [args]  a program of an installed Linux with its libraries (found by itself; -l [part] lists, -s <v> picks)
 ps, kill <number>, wait [%number]  programs in the background (their files are served at the prompt); wait until they end
 edit <file>  text editor (Ctrl+S save, Ctrl+O save as, Ctrl+W search, Ctrl+G help, Ctrl+X exit); less <file>, more <file>  page through a text (also after a pipe)
 ls cd pwd cat sum mkdir touch wc head tail [-n] <file>

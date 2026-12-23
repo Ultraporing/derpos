@@ -3,6 +3,7 @@
 ## Unreleased
 
 - New (#26): `guest` boots a 64-bit Linux kernel and its initial RAM disk in an AMD-V virtual machine with a serial console (docs/guest.md); no disks or devices yet. The DOS machine now also hands #DB and #AC back to its guest and stops on a machine check, so they cannot hang the host.
+- Added (#28, first slice): `linux <program>` runs a program of an installed Linux (found by itself) with that system as its root and with its own libraries; `linux -l` lists the programs. The volume stays read-only unless mounted otherwise, `/tmp` of a run is in memory. Linux programs also get an environment, a stack that grows to 8 MiB, `socketpair`, `/dev/null`, `zero`, `random`, `stderr` and friends, `/proc/self`, `readlink` of symbolic links, `#!` in `execve`, `SIGPIPE`, and redirections of shells now reach the file.
 
 ## 0.21.0
 

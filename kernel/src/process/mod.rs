@@ -11,7 +11,9 @@
 //! `mem::LOW_START..LOW_END`: the kernel keeps that RAM out of its heap, and the
 //! program's private page tables map its pages there in place of the identity map.
 
+mod devfs;
 mod elf32;
+mod environ;
 mod epoll;
 mod evdev;
 mod events;
@@ -37,7 +39,9 @@ mod sigframe;
 mod signalfd;
 mod signals;
 mod signals32;
+mod socketpair;
 mod space;
+mod statinfo;
 mod stats;
 mod syscalls;
 mod thread_signals;
@@ -114,6 +118,8 @@ pub enum Request {
     Rename(String, String),
     /// The size of a file, 8 bytes little endian.
     Stat(String),
+    /// Where a symbolic link points.
+    Link(String),
     /// `length` bytes at an offset (fewer at the end of the file).
     ReadAt(String, u64, usize),
     /// Writes into the file at an offset, which grows if needed.
@@ -145,6 +151,26 @@ impl Request {
             | Request::Copy(_, path) => alloc::vec![path.as_str()],
             Request::Rename(from, to) => alloc::vec![from.as_str(), to.as_str()],
             _ => Vec::new(),
+        }
+    }
+
+    /// Every path the request names, to be put somewhere else (`linux`).
+    pub fn paths_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Request::Load(path)
+            | Request::Store(path, _)
+            | Request::List(path)
+            | Request::Remove(path)
+            | Request::Mkdir(path)
+            | Request::Stat(path)
+            | Request::Link(path)
+            | Request::ReadAt(path, ..)
+            | Request::WriteAt(path, ..)
+            | Request::SetLen(path, _)
+            | Request::MayWrite(path) => alloc::vec![path],
+            Request::Rename(a, b) | Request::Same(a, b) | Request::Copy(a, b) => alloc::vec![a, b],
+            // only Windows programs ask these, and `linux` starts none
+            Request::Guarded(..) | Request::Installation => Vec::new(),
         }
     }
 }
@@ -246,6 +272,9 @@ pub struct Process {
     signal_stack: Option<(u64, u64)>, // sigaltstack: start and size
     cwd: String,                      // chdir: an absolute path, empty until the program changes directory
     name: [u8; 16],                   // prctl PR_SET_NAME
+    command: Vec<u8>,                 // /proc/self/cmdline: the arguments, each ended by NUL
+    exe: String,                      // /proc/self/exe
+    cloexec: BTreeSet<u64>,           // the descriptors that execve closes
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -297,6 +326,7 @@ struct SigAction {
 }
 
 const SA_NODEFER: u64 = 0x4000_0000;
+const O_CLOEXEC: u64 = 0o2000000;
 const SA_RESETHAND: u64 = 0x8000_0000;
 /// Signals that cannot be caught, blocked or ignored: SIGKILL and SIGSTOP.
 const UNCATCHABLE: u64 = 1 << 8 | 1 << 18;
@@ -367,6 +397,9 @@ impl Process {
             signal_stack: None,
             cwd: String::new(),
             name: extra::DEFAULT_NAME,
+            command: Vec::new(),
+            exe: String::new(),
+            cloexec: BTreeSet::new(),
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private
@@ -419,9 +452,15 @@ pub fn fault(frame: &mut Frame, address: u64) -> bool {
         }
         cpu::sti();
         p.own.lock();
-        let delivered = if p.windows { p.deliver_fault(frame, address) } else { p.fault_signal(frame, address) };
+        // a page fault below the stack of a Linux program is the stack growing
+        let grown = !p.windows && frame.vector == 14 && frame.error & 1 == 0 && p.grow_stack(address);
+        let delivered =
+            grown || if p.windows { p.deliver_fault(frame, address) } else { p.fault_signal(frame, address) };
         p.own.unlock();
         cpu::cli();
+        if grown {
+            frame.error = 0; // the way back takes this slot for a flag to clear
+        }
         if delivered {
             return false;
         }

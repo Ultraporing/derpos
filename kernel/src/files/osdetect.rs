@@ -107,14 +107,21 @@ fn linux_mounts(fs: &mut dyn FileSystem, keys: &[SpecKey]) -> Vec<(String, Strin
     fstab::mounts(&String::from_utf8_lossy(&text[..text.len().min(fstab::FSTAB_MAX)]), keys)
 }
 
-/// Linux: the name from `/etc/os-release` (`PRETTY_NAME`, else `NAME`), plain printable ASCII and short.
+/// Linux: the name from `/etc/os-release` (`PRETTY_NAME`, else `NAME`), plain printable ASCII and short. That is
+/// often a link to `/usr/lib/os-release`, which is read then.
 fn linux_name(fs: &mut dyn FileSystem) -> Option<String> {
-    let etc = fs.list("/etc").ok()?;
-    let entry = etc.iter().find(|e| e.name == "os-release" && !matches!(e.kind, Kind::Directory))?;
-    if entry.size > OS_RELEASE_MAX as u64 {
-        return None;
+    let mut found = None;
+    for folder in ["/etc", "/usr/lib"] {
+        let Ok(entries) = fs.list(folder) else { continue };
+        let entry = entries.iter().find(|e| e.name == "os-release" && !matches!(e.kind, Kind::Directory));
+        let Some(entry) = entry else { continue };
+        if matches!(entry.kind, Kind::Symlink(_)) || entry.size > OS_RELEASE_MAX as u64 {
+            continue;
+        }
+        found = Some(format!("{folder}/os-release"));
+        break;
     }
-    let text = fs.read_file("/etc/os-release").ok()?;
+    let text = fs.read_file(&found?).ok()?;
     let text = String::from_utf8_lossy(&text[..text.len().min(OS_RELEASE_MAX)]).into_owned();
     let value = |key: &str| {
         text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(|v| {

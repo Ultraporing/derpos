@@ -51,6 +51,7 @@ mod gui_theme;
 mod gui_unlock;
 mod highlight;
 mod hostile;
+mod linuxrun;
 mod login;
 mod luks;
 mod luks2;

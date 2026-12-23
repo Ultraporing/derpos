@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// Answers one file request of a program.
-fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
+pub(super) fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
     files.for_program(|files| answer(files, request))
 }
 
@@ -37,6 +37,7 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         }
         process::Request::SetLen(path, length) => files.set_len(&path, length).map(|()| Vec::new()),
         process::Request::WriteAt(path, offset, data) => files.write_at(&path, offset, &data).map(|()| Vec::new()),
+        process::Request::Link(path) => link_target(files, &path),
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
         process::Request::MayWrite(_) => Ok(Vec::new()),
         process::Request::Guarded(program, request) => {
@@ -45,6 +46,16 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
             }
             answer(files, *request)
         }
+    }
+}
+
+/// Where the symbolic link at `path` points, as the volume says.
+fn link_target(files: &mut Files, path: &str) -> process::Response {
+    let (parent, name) = path.trim_end_matches('/').rsplit_once('/').unwrap_or((".", path));
+    let entries = files.list_dir(if parent.is_empty() { "/" } else { parent })?;
+    match entries.into_iter().find(|e| e.name == name).map(|e| e.kind) {
+        Some(crate::fs::Kind::Symlink(target)) => Ok(target.into_bytes()),
+        _ => Err("not found"),
     }
 }
 
@@ -61,9 +72,9 @@ pub fn serve_background(files: &mut Files) {
 /// The program and its option that the `#!` line at the start of a file names (nothing if it has none). As on Linux the
 /// rest of the line after the program is one argument. The file is untrusted, but it can only name a program that
 /// `run` could start anyway.
-fn interpreter(files: &mut Files, path: &str) -> Result<Vec<String>, String> {
+pub(super) fn interpreter(files: &mut Files, path: &str, on: &dyn Fn(&str) -> String) -> Result<Vec<String>, String> {
     let mut head = [0u8; 256];
-    let read = files.read_at(path, 0, &mut head).unwrap_or(0).min(head.len());
+    let read = files.read_at(&on(path), 0, &mut head).unwrap_or(0).min(head.len());
     let Some(line) = head[..read].strip_prefix(b"#!") else {
         let lower = path.to_ascii_lowercase();
         return if read > 0 && (lower.ends_with(".sh") || lower.ends_with(".ps1")) {
@@ -78,7 +89,7 @@ fn interpreter(files: &mut Files, path: &str) -> Result<Vec<String>, String> {
         return Err(String::from("the #! line of the script does not name a program (/path/program)"));
     };
     let (program, option) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    if files.stat(program).is_err() {
+    if files.stat(&on(program)).is_err() {
         return Err(alloc::format!("{program}: the interpreter of this script is not on the volume"));
     }
     Ok([program, option.trim()].iter().filter(|w| !w.is_empty()).map(|w| String::from(*w)).collect())
@@ -129,7 +140,7 @@ pub(super) fn run_program(args: &str, runtime: &efi::RuntimeServices, files: &mu
         shellcmd::Kind::Windows16 | shellcmd::Kind::Other => {}
     }
     // a script of another system: the interpreter its first line names runs, with the script as its argument
-    let interpreted = match interpreter(files, path) {
+    let interpreted = match interpreter(files, path, &|p| String::from(p)) {
         Ok(front) => front,
         Err(e) => {
             println!("error: {e}");
