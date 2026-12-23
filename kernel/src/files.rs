@@ -18,7 +18,7 @@ mod overlay;
 mod overlaylimit;
 mod overlayserve;
 mod places;
-pub use guestboot::GuestVolume;
+pub use guestboot::{GuestDisk, GuestVolume};
 pub use osdetect::{Family, System};
 pub use places::Place;
 mod range;

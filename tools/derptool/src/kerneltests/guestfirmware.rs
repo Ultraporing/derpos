@@ -1,5 +1,5 @@
 //! What firmware needs of the guest: the page walk, the string port instructions, the south bridge, the firmware
-//! configuration device and the table loader's ACPI files.
+//! configuration device (with the picture it can set up) and the table loader's ACPI files.
 
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/acpi.rs"]
@@ -11,6 +11,9 @@ mod fwcfg;
 mod insn;
 #[path = "../../../../kernel/src/vm/guest/piix.rs"]
 mod piix;
+#[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/screen.rs"]
+mod screen;
 #[path = "../../../../kernel/src/vm/guest/space.rs"]
 mod space;
 
@@ -82,7 +85,7 @@ fn word(data: &[u8], at: usize) -> usize {
 
 #[test]
 fn the_firmware_reads_memory_and_tables_and_the_loader_links_them() {
-    let mut device = fwcfg::FwCfg::new(256 << 20, &[(2, 5)]);
+    let mut device = fwcfg::FwCfg::new(256 << 20, &[(2, 5)], false);
     assert_eq!(item(&mut device, 0, 5), b"QEMU\0");
     let directory = item(&mut device, 0x19, 4 + 64 * 4);
     assert_eq!(directory[..4], [0, 0, 0, 4]);
@@ -133,4 +136,68 @@ fn the_firmware_reads_memory_and_tables_and_the_loader_links_them() {
     assert_eq!(&tables[at(word(&fadt, 36) as u64)..][..4], b"FACS");
     // unknown items are empty
     assert_eq!(item(&mut device, 0x1234, 3), [0, 0, 0]);
+}
+
+/// A ramfb configuration as OVMF writes it.
+fn ramfb(at: u64, format: u32, width: u32, height: u32, stride: u32) -> Vec<u8> {
+    let mut c = at.to_be_bytes().to_vec();
+    for value in [format, 0, width, height, stride] {
+        c.extend_from_slice(&value.to_be_bytes());
+    }
+    c
+}
+
+#[test]
+fn the_firmware_sets_up_a_picture_only_inside_the_memory() {
+    const XR24: u32 = 0x3432_5258;
+    const RAM: usize = 64 << 20;
+    let frame = |config: Vec<u8>| screen::ramfb(&config, RAM);
+    let good = frame(ramfb(0x100_0000, XR24, 1024, 768, 4096)).unwrap();
+    assert_eq!((good.at, good.width, good.height, good.bytes()), (0x100_0000, 1024, 768, 4096 * 768));
+    // the last line that fits, and one byte too far
+    assert!(frame(ramfb((RAM - 4096 * 768) as u64, XR24, 1024, 768, 4096)).is_some());
+    assert!(frame(ramfb((RAM - 4096 * 768 + 1) as u64, XR24, 1024, 768, 4096)).is_none());
+    for hostile in [
+        ramfb(0, XR24, 1024, 768, 4096),
+        ramfb(u64::MAX, XR24, 1024, 768, 4096),
+        ramfb(0x100_0000, 0, 1024, 768, 4096),
+        ramfb(0x100_0000, XR24, u32::MAX, 768, 4096),
+        ramfb(0x100_0000, XR24, 1024, u32::MAX, 4096),
+        ramfb(0x100_0000, XR24, 0, 0, 0),
+        ramfb(0x100_0000, XR24, 1024, 768, 4092),
+        ramfb(0x100_0000, XR24, 1024, 768, 4097),
+        ramfb(0x100_0000, XR24, 1024, 768, u32::MAX - 3),
+        vec![0; 27],
+    ] {
+        assert!(screen::ramfb(&hostile, RAM).is_none(), "{hostile:?}");
+    }
+}
+
+#[test]
+fn only_the_picture_can_be_written() {
+    let mut without = fwcfg::FwCfg::new(256 << 20, &[], false);
+    let mut with = fwcfg::FwCfg::new(256 << 20, &[], true);
+    let directory = item(&mut with, 0x19, 4 + 64 * 5);
+    assert_eq!(directory[..4], [0, 0, 0, 5]);
+    let key = u16::from_be_bytes([directory[4 + 64 * 4 + 4], directory[4 + 64 * 4 + 5]]);
+    assert_eq!(&directory[4 + 64 * 4 + 8..][..10], b"etc/ramfb\0");
+    for device in [&mut without, &mut with] {
+        device.select(0x19);
+        assert!((0..100).all(|_| device.write(0xFF).is_none()));
+    }
+    without.select(key);
+    assert!((0..100).all(|_| without.write(0xFF).is_none()));
+    with.select(key);
+    let written: Vec<bool> = (0..40).map(|i| with.write(i).is_some()).collect();
+    assert_eq!(written.iter().position(|&done| done), Some(27));
+    assert_eq!(written.iter().filter(|&&done| done).count(), 1, "nothing past the end");
+    assert_eq!(item(&mut with, key, 3), [0, 1, 2]);
+}
+
+#[test]
+fn the_tables_name_the_keyboard_and_the_mouse() {
+    let tables = acpi::linked(&[(2, 5)]).tables;
+    for id in [0x0303_D041u32, 0x130F_D041] {
+        assert!(tables.windows(4).any(|w| w == id.to_le_bytes()), "{id:#x}");
+    }
 }

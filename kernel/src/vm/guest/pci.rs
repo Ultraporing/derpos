@@ -1,7 +1,8 @@
-//! The guest's PCI bus, reached through ports 0xCF8 and 0xCFC: a host bridge, a virtio disk per slot after it and
-//! then the network card, if the guest has one.
+//! The guest's PCI bus, reached through ports 0xCF8 and 0xCFC: a host bridge, a virtio disk per slot after it (for a
+//! machine with firmware one AHCI controller with all disks) and then the network card, if the guest has one.
 //! Uses nothing of the kernel, so `derptool` tests it.
 
+use super::ahci::{self, Ahci};
 use super::netdev::{Link, Nic};
 use super::overlay::{Backing, Overlay};
 use super::piix::Piix;
@@ -21,6 +22,8 @@ const PORTS: u16 = 0xC000;
 enum Device {
     Disk(Block),
     Net(Box<Nic>),
+    /// Its registers are in memory (BAR 5), not in ports.
+    Sata(Box<Ahci>),
 }
 
 impl Device {
@@ -28,6 +31,7 @@ impl Device {
         match self {
             Device::Disk(d) => d.read(offset, bytes),
             Device::Net(n) => n.read(offset, bytes),
+            Device::Sata(_) => 0,
         }
     }
 
@@ -35,6 +39,7 @@ impl Device {
         match self {
             Device::Disk(d) => d.write(offset, value),
             Device::Net(n) => n.write(offset, value),
+            Device::Sata(_) => {}
         }
     }
 }
@@ -43,6 +48,8 @@ struct Slot {
     device: Device,
     command: u16,
     ports: u16,
+    /// BAR 5 of the AHCI controller: where its registers lie in guest memory.
+    memory: u32,
     line: u8,
     /// The interrupt line as the controller saw it last.
     raised: bool,
@@ -67,6 +74,7 @@ impl Bus {
                 device: Device::Disk(Block::new(Overlay::new(i, sectors, limit / count))),
                 command: 1,
                 ports: PORTS + i as u16 * SPAN,
+                memory: 0,
                 line: LINES[i],
                 raised: false,
             })
@@ -74,14 +82,23 @@ impl Bus {
         if network {
             let ports = PORTS + count as u16 * SPAN;
             let device = Device::Net(Box::default());
-            slots.push(Slot { device, command: 1, ports, line: NET_LINE, raised: false });
+            slots.push(Slot { device, command: 1, ports, memory: 0, line: NET_LINE, raised: false });
         }
         Bus { address: 0, slots, south: None }
     }
 
     /// The same devices behind the chipset functions firmware looks for.
     pub fn with_south_bridge(sectors: &[u64], limit: usize, network: bool) -> Bus {
-        Bus { south: Some(Piix::default()), ..Bus::new(sectors, limit, network) }
+        let mut bus = Bus::new(&[], 0, network);
+        let count = sectors.len().min(LINES.len());
+        if count > 0 {
+            let overlays = sectors[..count].iter().enumerate().map(|(i, &s)| Overlay::new(i, s, limit / count));
+            let device = Device::Sata(Box::new(Ahci::new(overlays.collect())));
+            // the firmware places BAR 5 and switches the device on
+            let slot = Slot { device, command: 0, ports: 0, memory: 0, line: LINES[0], raised: false };
+            bus.slots.insert(0, slot);
+        }
+        Bus { south: Some(Piix::default()), ..bus }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -127,6 +144,17 @@ impl Bus {
             };
         }
         let Some(slot) = device.checked_sub(self.first()).and_then(|i| self.slots.get(i)) else { return u32::MAX };
+        if matches!(slot.device, Device::Sata(_)) {
+            return match register {
+                0x00 => 0x2922_8086, // an ICH9 in AHCI mode
+                0x04 => u32::from(slot.command),
+                0x08 => 0x0106_0102,
+                0x24 => slot.memory,
+                0x2C => 0x1100_1AF4,
+                0x3C => 0x0100 | u32::from(slot.line),
+                _ => 0,
+            };
+        }
         match register {
             // virtio block and network card, transitional
             0x00 if matches!(slot.device, Device::Net(_)) => 0x1000_1AF4,
@@ -163,7 +191,8 @@ impl Bus {
         let Some(slot) = device.checked_sub(first).and_then(|i| self.slots.get_mut(i)) else { return };
         match a as u8 & 0xFC {
             0x04 => slot.command = value as u16 & 0x0407,
-            0x10 => slot.ports = value as u16 & !(SPAN - 1),
+            0x10 if !matches!(slot.device, Device::Sata(_)) => slot.ports = value as u16 & !(SPAN - 1),
+            0x24 if matches!(slot.device, Device::Sata(_)) => slot.memory = value & !(ahci::BAR_SIZE - 1),
             0x3C => slot.line = value as u8,
             _ => {}
         }
@@ -171,11 +200,39 @@ impl Bus {
 
     /// The device whose ports include `port`, and the register.
     fn device(&mut self, port: u16) -> Option<(&mut Device, u16)> {
-        let slot = self
-            .slots
-            .iter_mut()
-            .find(|s| s.command & 1 != 0 && port.checked_sub(s.ports).is_some_and(|o| o < SPAN))?;
+        let slot = self.slots.iter_mut().find(|s| {
+            !matches!(s.device, Device::Sata(_))
+                && s.command & 1 != 0
+                && port.checked_sub(s.ports).is_some_and(|o| o < SPAN)
+        })?;
         Some((&mut slot.device, port - slot.ports))
+    }
+
+    /// The controller whose registers include the guest address `address`, and the offset in them.
+    fn controller(&mut self, address: u64) -> Option<(&mut Ahci, u16)> {
+        self.slots.iter_mut().find_map(|slot| {
+            let at = address.checked_sub(slot.memory.into()).filter(|&at| at < u64::from(ahci::BAR_SIZE))?;
+            match &mut slot.device {
+                Device::Sata(sata) if slot.command & 2 != 0 && slot.memory != 0 => Some((sata.as_mut(), at as u16)),
+                _ => None,
+            }
+        })
+    }
+
+    /// Is `address` a device register in memory?
+    pub fn decodes(&mut self, address: u64) -> bool {
+        self.controller(address).is_some()
+    }
+
+    /// The 32 bit register at `address` (a multiple of 4).
+    pub fn memory_read(&mut self, address: u64) -> u32 {
+        self.controller(address).map_or(u32::MAX, |(sata, at)| sata.read(at))
+    }
+
+    pub fn memory_write(&mut self, address: u64, value: u32, ram: &mut [u8]) {
+        if let Some((sata, at)) = self.controller(address) {
+            sata.write(at, value, ram);
+        }
     }
 
     /// `IN` of `bytes` from `port`; `None` if the port is none of the bus.
@@ -220,6 +277,13 @@ impl Bus {
                 Device::Net(nic) => {
                     nic.serve(ram, link);
                     (NET_LINE, nic.line())
+                }
+                Device::Sata(sata) => {
+                    // without bus mastering it reads and writes no memory
+                    if slot.command & 4 != 0 {
+                        sata.serve(ram, backing);
+                    }
+                    (LINES[0], sata.line() && slot.command & 0x400 == 0)
                 }
             };
             if level != slot.raised {

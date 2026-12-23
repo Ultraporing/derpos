@@ -1,9 +1,9 @@
 # Linux in a virtual machine (`guest`)
 
-`guest [-m MiB] [-t seconds] [-c "kernel arguments"] [-d volume|image]... [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]`
+`guest [-m MiB] [-t seconds] [-c "kernel arguments"] [-d disk|volume|image]... [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]`
 boots a
 64-bit Linux under AMD-V (SVM) with nested paging (#26, design in #41): a serial console in RAM and virtio disks that
-are never written. There is no device of the host in the guest; screen and network only when asked for.
+are never written (under UEFI firmware: SATA disks). There is no device of the host in the guest; screen and network only when asked for.
 
     guest                                      # the installed Linux, found by itself
     guest -o d1p2                              # another one, by volume or name (`lsos`)
@@ -14,7 +14,8 @@ are never written. There is no device of the host in the guest; screen and netwo
 
 `-g` (1024x768) or `-G WxH` (320x200 to 1920x1200), only on the desktop, gives the guest a frame buffer and shows it
 in a window. Linux uses it as its console and as `/dev/fb0` (`simpledrm`); the serial console stays in the terminal.
-The keys and the mouse of the window go to the guest's PS/2 keyboard and mouse; a click keeps the pointer inside until
+With `-f` the firmware sets
+up the picture instead (see below). The keys and the mouse of the window go to the guest's PS/2 keyboard and mouse; a click keeps the pointer inside until
 the start menu key. Closing the window or Ctrl+] in it stops the guest.
 
 ## Network
@@ -51,7 +52,9 @@ until the guest ends.
 
 The guest's writes go to memory (4 KiB pieces) and are gone when it ends; the backing volume or image file has no
 write path at all. Changes may take half of the memory that is left besides the guest's, at most 1 GiB; after that,
-writes fail with an I/O error. `-d` adds a disk: a volume (`lsblk`) or an image file.
+writes fail with an I/O error. `-d` adds a disk: a whole disk (`d1`), a volume (`d1p2`, both from `lsblk`) or an image file. A whole disk is shown
+with its partition table, so that an installed system finds its EFI system partition; its volumes may be mounted
+read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks with 4096-byte sectors are refused.
 
 - Keys go to the guest (also Ctrl+C); **Ctrl+]** stops it, as does `-t` after that many seconds.
 - Without `-m` the guest gets half of the free memory, 128 MiB to 2 GiB.
@@ -75,8 +78,9 @@ writes fail with an I/O error. `-d` adds a disk: a volume (`lsblk`) or an image 
 | Device registers in memory | the `MOV` forms that reach them are decoded and carried out (`vm/guest/insn.rs`, `mmio.rs`) |
 | Timer | 8254 (`vm/guest/pit.rs`), the APIC timer, the ACPI PM timer and the time stamp counter |
 | Disks | legacy virtio block devices on a PCI bus, port I/O only (`vm/guest/pci.rs`, `virtio.rs`, `overlay.rs`) |
+| Disks under firmware | one AHCI SATA controller, a port per disk, legacy interrupt (`vm/guest/ahci.rs`, `ata.rs`) |
 | Keyboard, mouse | 8042 controller with a PS/2 keyboard and wheel mouse, interrupts 1 and 12 (`vm/guest/i8042.rs`) |
-| Screen | 32 bit frame buffer at the top of the RAM, named in the boot parameters (`vm/guest/screen.rs`) |
+| Screen | 32 bit frame buffer in the RAM, named in the boot parameters or set up by firmware (`vm/guest/screen.rs`) |
 | Network | legacy virtio network card, interrupt 3, and a translator (`vm/guest/netdev.rs`, `nat.rs`, `net/guest.rs`) |
 | Vector registers | the guest's own x87, SSE and AVX state and XCR0 (XSAVE, AVX, AVX2), swapped on every entry |
 | Console | 16550A at 0x3F8, interrupt 4 (`vm/guest/uart.rs`) |
@@ -92,11 +96,18 @@ what it takes from the disks in `kernel/src/files/guestboot.rs`.
 `-f` starts an unchanged OVMF (TianoCore EDK2) instead of a Linux kernel. DerpOS ships none: put the file on a volume,
 from a distribution's `ovmf` package or the `edk2-x86_64-code.fd` that comes with QEMU. The guest starts at the reset
 vector with a copy of the image that ends at 4 GiB; its console is the serial one. The firmware boots from the disks of
-`-d` (a volume, or an image with or without a partition table) and, finding nothing to boot, opens the UEFI shell,
-which runs a `startup.nsh`. At least 128 MiB; `-f` goes with `-m`, `-t`, `-d` and `-n` only.
+`-d` (a disk, a volume, or an image with or without a partition table), which sit on an AHCI controller, and, finding
+nothing to boot, opens the UEFI shell, which runs a `startup.nsh`. Systems without virtio drivers can use these disks. At least 128 MiB; `-f` goes with `-m`, `-t`, `-d`, `-n`, `-g` and `-G`.
 
-- There is no flash: the firmware keeps its variables (boot entries) in memory, and they are gone when the guest ends.
-- There is no screen yet, so a system boots this way only if it has a serial console.
+- There is no flash: the firmware keeps its variables (boot entries) in memory, and they are gone when the guest ends
+  (a reboot of the guest ends it too).
+- With `-g` the machine has QEMU's `ramfb` (a `fw_cfg` file, `etc/ramfb`): OVMF's driver reserves guest memory for the
+  picture, offers it as the graphics output (GOP) and names its place and size. DerpOS shows it only if it is a 32 bit
+  picture of 320x200 to 1920x1200 that lies wholly in the guest's memory; the window takes its size. The firmware picks
+  the size (`-G` sets only the window's first one). No driver is needed after the boot: the system keeps drawing into
+  the same memory (Linux: `efifb` or `simpledrm`; Windows: the basic display driver, not yet tried).
+- Keyboard and mouse are PS/2 devices, named in the ACPI tables (PNP0303, PNP0F13), for which Windows has its own
+  drivers (`i8042prt`).
 - A Linux that is not told otherwise may panic with "IO-APIC + timer doesn't work" on a slow host: give it
   `no_timer_check`, as the direct boot does.
 - For the firmware the machine also has QEMU's `fw_cfg` (memory map and the ACPI tables through its table loader), the
@@ -106,13 +117,14 @@ which runs a `startup.nsh`. At least 128 MiB; `-f` goes with `-m`, `-t`, `-d` an
 ## Not yet
 
 Changes of a disk that survive the run, a partition table around the disks of a directly booted Linux, more processors,
-a screen and stored variables for the firmware, an AHCI disk (Windows has no virtio driver), accelerated graphics,
+stored variables for the firmware, accelerated graphics,
 incoming connections and IPv6 for the network, AMD-Vi with device passthrough, VT-x.
 
 ## Tests
 
 `derptool regress --only guest` starts the OVMF of the test machine in the guest, boots made-up kernel images that
 misbehave and, if `derptool linuxvm`'s Alpine files
-(`.scratch/linux`, or `LINUXVM_CACHE`) are there, Alpine Linux, also as an installed system on a volume. The loader
+(`.scratch/linux`, or `LINUXVM_CACHE`) are there, Alpine Linux, also as an installed system on a volume. A whole disk with a partition table boots on the AHCI
+controller and stays unchanged. The loader
 and the device models and the translator also have host tests
 (`cargo test --manifest-path tools/derptool/Cargo.toml kerneltests`).

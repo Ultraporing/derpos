@@ -1,10 +1,12 @@
 //! A 64-bit guest that boots Linux (docs/guest.md): one virtual processor, nested paging, a serial console, the
 //! interrupt controllers of a PC with ACPI tables, the timers and virtio disks on a PCI bus; instead of Linux it can
-//! start UEFI firmware (`firmware.rs`). No device of the host, and no disk is ever written. The guest is hostile:
+//! start UEFI firmware (`firmware.rs`), which gets its disks on an AHCI controller. No device of the host, and no disk is ever written. The guest is hostile:
 //! every exit is handled here or the guest is stopped.
 
 mod acpi;
+mod ahci;
 mod apic;
+mod ata;
 mod boot;
 mod cmos;
 mod cpu;
@@ -50,7 +52,7 @@ pub use netdev::Link;
 pub use overlay::{Backing, SECTOR};
 pub use pci::LINES;
 pub use ram::HUGE;
-pub use screen::Screen;
+pub use screen::{Frame, Screen};
 
 /// What the command gives the machine to talk to the user.
 pub trait Console {
@@ -66,8 +68,8 @@ pub trait Console {
     fn report(&mut self) -> Option<Report> {
         None
     }
-    /// The picture of the guest (see `Screen`), handed over now and then.
-    fn picture(&mut self, _bytes: &[u8]) {}
+    /// The picture of the guest, `frame.bytes()` long, handed over now and then.
+    fn picture(&mut self, _bytes: &[u8], _frame: Frame) {}
 }
 
 pub struct Guest {
@@ -78,8 +80,8 @@ pub struct Guest {
     pit: Pit,
     uart: Uart,
     keys: I8042,
-    /// The frame buffer: where it is in `ram` and how long, and when it was shown last (TSC).
-    screen: Option<(usize, usize)>,
+    /// The frame buffer in `ram`, and when it was shown last (TSC).
+    screen: Option<Frame>,
     shown: u64,
     pci: Bus,
     cmos_index: u8,
@@ -105,7 +107,7 @@ impl Guest {
         svm::available()?;
         let mut ram = Ram::new(bytes)?;
         let entry = boot::load(ram.bytes(), kernel, initrd, cmdline, screen)?;
-        let screen = screen.and_then(|s| Some((s.base(bytes)?, s.bytes())));
+        let screen = screen.and_then(|s| s.frame(bytes));
         let pci = Bus::new(disks, overlay, network);
         acpi::write(ram.bytes(), &pci.interrupts())?;
         let mut control = Control::new(ram.root())?;
@@ -196,12 +198,12 @@ impl Guest {
             self.keys.report(report);
         }
         self.key_interrupts();
-        if let Some((at, length)) = self.screen
+        if let Some(frame) = self.screen
             && rdtsc().wrapping_sub(self.shown) > tsc_per_second() / 30
         {
             self.shown = rdtsc();
-            if let Some(bytes) = self.ram.bytes().get(at..at + length) {
-                console.picture(bytes);
+            if let Some(bytes) = self.ram.bytes().get(frame.at..frame.at + frame.bytes()) {
+                console.picture(bytes, frame);
             }
         }
         if self.pit.expired(self.now()) {

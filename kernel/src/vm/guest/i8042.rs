@@ -72,11 +72,11 @@ impl I8042 {
         bytes.iter().for_each(|&b| self.push(b, aux));
     }
 
-    /// Port 0x64.
+    /// Port 0x64: the system flag, the keyboard not locked, and whether a byte waits.
     pub fn status(&self) -> u8 {
         match self.out.front() {
-            Some(&(_, aux)) => 0x05 | if aux { 0x20 } else { 0 },
-            None => 0x04,
+            Some(&(_, aux)) => 0x15 | if aux { 0x20 } else { 0 },
+            None => 0x14,
         }
     }
 

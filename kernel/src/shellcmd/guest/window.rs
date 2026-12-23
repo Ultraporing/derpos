@@ -1,8 +1,8 @@
 //! The window of a guest's screen on the desktop (`guest -g`): it shows the guest's frame buffer and hands every key
 //! and the raw mouse to its PS/2 devices. Closing it, or Ctrl+] in it, stops the guest.
 
-use crate::gui::{self, native};
-use crate::vm::guest::{Report, Screen};
+use crate::gui::{self, native, native_place};
+use crate::vm::guest::{Frame, Report, Screen};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 
@@ -20,6 +20,8 @@ pub struct Window {
     reports: VecDeque<Report>,
     buttons: u8,
     control: bool,
+    /// The size of the picture as the guest had it last: the window follows a change, not the user's resizing.
+    size: (usize, usize),
     pub closed: bool,
 }
 
@@ -29,14 +31,15 @@ impl Window {
             return Err("-g needs the desktop (type gui)");
         }
         let (width, height) = (screen.width.into(), screen.height.into());
-        let id = native::create(0, String::from("Linux guest"), width, height, 0, Some(0));
+        let id = native::create(0, String::from("Guest"), width, height, 0, Some(0));
         native::with(id, |w| {
             w.raw_keys = true;
             w.raw_mouse = true;
             w.clip = true;
         })
         .ok_or("not enough memory for the window")?;
-        Ok(Window { id, reports: VecDeque::new(), buttons: 0, control: false, closed: false })
+        let size = (screen.width.into(), screen.height.into());
+        Ok(Window { id, reports: VecDeque::new(), buttons: 0, control: false, size, closed: false })
     }
 
     /// Turns the window's events into what the guest's devices take.
@@ -88,14 +91,26 @@ impl Window {
     }
 
     /// Shows the guest's picture, if it is another than the one shown.
-    pub fn show(&mut self, bytes: &[u8]) {
+    pub fn show(&mut self, bytes: &[u8], frame: Frame) {
+        let size = (frame.width, frame.height);
+        if size != self.size && native_place::resize(self.id, frame.width as i32, frame.height as i32) {
+            self.size = size;
+            // the desktop takes the frame's new size from the window's place
+            native::with(self.id, |w| w.place.moved = true);
+        }
         let pixel = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], 0]);
+        let lines = || bytes.chunks_exact(frame.stride).map(|line| line[..frame.width * 4].chunks_exact(4));
+        // a window the user made smaller shows the top left part, a larger one keeps its border
         let same = |w: &native::Native| {
-            w.pixels.len() * 4 == bytes.len() && w.pixels.iter().zip(bytes.chunks_exact(4)).all(|(&p, b)| p == pixel(b))
+            let rows = w.pixels.chunks_exact(w.width.max(1) as usize);
+            rows.zip(lines()).all(|(row, line)| row.iter().zip(line).all(|(&p, b)| p == pixel(b)))
         };
         if native::peek(self.id, same) == Some(false) {
             native::with(self.id, |w| {
-                w.pixels.iter_mut().zip(bytes.chunks_exact(4)).for_each(|(p, b)| *p = pixel(b));
+                let rows = w.pixels.chunks_exact_mut(w.width.max(1) as usize);
+                for (row, line) in rows.zip(lines()) {
+                    row.iter_mut().zip(line).for_each(|(p, b)| *p = pixel(b));
+                }
             });
         }
     }
