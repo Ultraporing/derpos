@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows PE runs as a guest under UEFI firmware, up to the Windows 11 setup screen (#26): a firmware guest is told of MCE, MTRR and MCA and of an APIC timer that always runs, sees no hypervisor bit, and CR8 writes are carried out while an interrupt waits.
 - Fixed (review of the guest processors, #26): NMI blocking ends only after IRET, no false "halted for good", no tick of delay for a device request of a further processor, no wait for the disks on unclaimed ports, guest memory is only copied through raw pointers, the I/O APIC has an ID of its own.
 - Fixed: a large guest could fail with "out of memory for the guest" after an earlier one although enough was free: what stayed allocated meanwhile (disk cache, thread stacks) split the free memory. Blocks of 16 MiB and more now come from the top of the heap (#26).
 - `guest -p N` gives the virtual machine up to 8 processors: local APICs with inter-processor interrupts, INIT and start-up messages and NMI, ACPI tables that list them, each processor on a thread of its own (#26).
