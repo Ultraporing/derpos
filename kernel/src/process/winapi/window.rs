@@ -51,30 +51,12 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return none;
             }
             let class = if a[1] >= 0x1_0000 { p.wide(a[1], 256).map(|c| c.to_ascii_lowercase()) } else { None };
-            // controls of the system: BUTTON and STATIC are children of a window and drawn by the desktop
+            // controls of the system are children of a window and drawn by the desktop
             let parent = p.stack_argument(rsp, 4);
-            if let (Some(c), Some(parent)) = (class.as_deref(), window_of(p, parent)) {
-                if c == "button" || c == "static" || c == "edit" {
-                    let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
-                    let text = if a[2] != 0 { p.wide(a[2], 256).unwrap_or_default() } else { String::new() };
-                    let control = p.stack_argument(rsp, 5);
-                    let handle = crate::gui::native::add_child(
-                        parent,
-                        control,
-                        match c {
-                            "button" if a[3] & 0xF == 2 || a[3] & 0xF == 3 => 3,
-                            "button" => 1,
-                            "edit" => 2,
-                            _ => 0,
-                        },
-                        (x, y, width.max(1), height.max(1)),
-                        text,
-                    );
-                    if handle == 0 {
-                        p.set_error(1400);
-                    }
-                    return Done::Return(handle);
-                }
+            if let (Some(c), Some(parent)) = (class.as_deref(), window_of(p, parent))
+                && let Some(done) = super::controls::create(p, rsp, a, c, parent)
+            {
+                return done;
             }
             let entry = match class {
                 Some(c) => p.winx.classes.iter().find(|k| k.0 == c).cloned(),
@@ -89,11 +71,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let style = place::effective(a[3] as u32);
             let (border, top) = place::insets(style);
             let (x, y) = (a_stack(p, rsp, 0), a_stack(p, rsp, 1));
+            // for a top window the menu argument is the menu; the bar takes its height from the client area
+            let menu = p.stack_argument(rsp, 5);
+            let menu = if crate::gui::native_menu::valid(p.id as u32, menu) { menu } else { 0 };
+            let bar = if menu != 0 { crate::gui::native_menu::BAR } else { 0 };
             let (width, height) = if width == i32::MIN || height == i32::MIN {
-                (640, 480)
+                (640, 480 - bar)
             } else {
                 let near = crate::gui::native::near;
-                (near(width).max(60) - 2 * border, near(height).max(60) - top - border)
+                (near(width).max(60) - 2 * border, near(height).max(60) - top - bar - border)
             };
             let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
             if id == 0 {
@@ -103,9 +89,10 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let hwnd = WND_BASE + id as u64;
             crate::gui::native::with(id, |w| {
                 w.place.style = style;
+                w.menu = menu;
                 if x != i32::MIN {
                     let near = crate::gui::native::near;
-                    (w.place.x, w.place.y) = (near(x) + border, near(y) + top);
+                    (w.place.x, w.place.y) = (near(x) + border, near(y) + top + bar);
                 }
             });
             // CREATESTRUCTW: parameter, instance, menu, parent, height, width, y, x, style, name, class, exstyle
@@ -203,20 +190,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 return p.call_chain(rsp, &[(lparam, [hwnd, 0x113, wparam, cpu::ticks()])], None);
             }
             p.call_chain(rsp, &[(wndproc, [hwnd, message as u64, wparam, lparam])], None)
-        }
-        "SendMessageW" if control_of(p, a[0]).is_some() => {
-            Done::Return(crate::gui::native::child_message(a[0], a[1] as u32, a[2]))
-        }
-        "IsDlgButtonChecked" | "CheckDlgButton" => {
-            let handle = window_of(p, a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]));
-            if handle == 0 {
-                return none;
-            }
-            if name == "CheckDlgButton" {
-                crate::gui::native::child_message(handle, 0xF1, a[2]);
-                return Done::Return(1);
-            }
-            Done::Return(crate::gui::native::child_message(handle, 0xF0, 0))
         }
         "SendMessageW" => {
             let Some(wndproc) = window_of(p, a[0]).and_then(|id| crate::gui::native::with(id, |w| w.wndproc)) else {
@@ -323,7 +296,6 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(n as u64)
         }
-        "GetDlgItem" => Done::Return(window_of(p, a[0]).map_or(0, |id| crate::gui::native::child_by_control(id, a[1]))),
         "SetWindowTextW" if control_of(p, a[0]).is_some() => {
             let Some(title) = p.wide(a[1], 256) else { return none };
             Done::Return(crate::gui::native::set_child_text(a[0], title) as u64)
@@ -346,6 +318,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                     (-4, true) => core::mem::replace(&mut w.wndproc, value),
                     (-16, false) => w.place.style.into(),
                     (-16, true) => core::mem::replace(&mut w.place.style, value as u32).into(),
+                    // the extra bytes of a dialog (DWLP_*) and what derpbase.dll keeps about one
+                    (0..=32, _) if index % 8 == 0 => {
+                        let slot = &mut w.dialog[index as usize / 8];
+                        if set { core::mem::replace(slot, value) } else { *slot }
+                    }
                     _ => 0,
                 })
                 .unwrap_or(0),

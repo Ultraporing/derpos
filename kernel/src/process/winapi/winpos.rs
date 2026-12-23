@@ -6,6 +6,8 @@ use super::*;
 use crate::gui::native::{self, near};
 use crate::gui::native_place::{self as place, WM_MOVE};
 
+/// SW_SHOWMINIMIZED, SW_MINIMIZE, SW_SHOWMINNOACTIVE, SW_FORCEMINIMIZE
+const MINIMISING: [u32; 4] = [2, 6, 7, 11];
 const SWP_NOSIZE: u64 = 1;
 const SWP_NOMOVE: u64 = 2;
 const SWP_SHOWWINDOW: u64 = 0x40;
@@ -37,7 +39,7 @@ pub(super) fn first_show(id: u32, hwnd: u64) -> Messages {
 /// The outer rectangle: left, top, width, height.
 fn outer(id: u32) -> Option<(i32, i32, i32, i32)> {
     native::peek(id, |w| {
-        let (border, top) = place::insets(w.place.style);
+        let (border, top) = place::frame(w);
         (w.place.x - border, w.place.y - top, w.width + 2 * border, w.height + top + border)
     })
 }
@@ -54,10 +56,11 @@ fn set_pos(p: &mut Process, rsp: u64, hwnd: u64, [x, y, width, height]: [i32; 4]
         return Done::Return(0);
     };
     let Some(before) = outer(id) else { return Done::Return(0) };
-    let Some((style, wndproc, client)) = native::peek(id, |w| (w.place.style, w.wndproc, (w.width, w.height))) else {
+    let Some(((border, top), wndproc, client)) =
+        native::peek(id, |w| (place::frame(w), w.wndproc, (w.width, w.height)))
+    else {
         return Done::Return(0);
     };
-    let (border, top) = place::insets(style);
     let (left, up) = if flags & SWP_NOMOVE == 0 { (near(x), near(y)) } else { (before.0, before.1) };
     let (wide, high) = if flags & SWP_NOSIZE == 0 { (near(width), near(height)) } else { (before.2, before.3) };
     if flags & SWP_NOSIZE == 0 && !place::resize(id, wide - 2 * border, high - top - border) {
@@ -96,6 +99,11 @@ fn client_origin(p: &Process, hwnd: u64) -> Option<(i32, i32)> {
     }
 }
 
+/// Minimised, or about to be: the desktop follows the program a moment later.
+fn iconic(id: u32) -> bool {
+    native::peek(id, |w| w.place.request.unwrap_or(w.place.minimised)) == Some(true)
+}
+
 fn shift(p: &mut Process, address: u64, by: (i32, i32)) -> bool {
     if !p.accessible(address, 8, true) {
         return false;
@@ -122,12 +130,23 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "ShowWindow" => {
             let Some(id) = window_of(p, a[0]) else { return none };
             let was = native::peek(id, |w| w.shown) == Some(true);
-            let messages = if a[1] as u32 != 0 { first_show(id, a[0]) } else { Vec::new() };
+            let how = a[1] as u32;
+            // SW_HIDE leaves the window: the desktop has no hidden windows
+            if how != 0 && (MINIMISING.contains(&how) || iconic(id)) {
+                native::with(id, |w| w.place.request = Some(MINIMISING.contains(&how)));
+            }
+            let messages = if how != 0 { first_show(id, a[0]) } else { Vec::new() };
             match messages.is_empty() {
                 true => Done::Return(was as u64),
                 false => p.call_chain(rsp, &messages, Some(was as u64)),
             }
         }
+        "CloseWindow" => {
+            let Some(id) = window_of(p, a[0]) else { return none };
+            native::with(id, |w| w.place.request = Some(true));
+            Done::Return(1)
+        }
+        "IsIconic" => Done::Return(window_of(p, a[0]).is_some_and(iconic) as u64),
         "SetWindowPos" => {
             let [width, height, flags] = core::array::from_fn(|n| p.stack_argument(rsp, n as u64));
             set_pos(p, rsp, a[0], [a[2] as i32, a[3] as i32, width as i32, height as i32], flags)
@@ -140,6 +159,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "GetClientRect" => {
             let Some(id) = window_of(p, a[0]) else { return none };
             let Some((width, height)) = native::peek(id, |w| (w.width, w.height)) else { return none };
+            // a minimised window has no client area
+            let (width, height) = if iconic(id) { (0, 0) } else { (width, height) };
             Done::Return(rect_words(p, a[1], &[0, 0, width, height]) as u64)
         }
         "GetWindowRect" => {

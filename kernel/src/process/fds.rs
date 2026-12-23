@@ -128,9 +128,13 @@ fn ticks_of(seconds: u64, nanoseconds: u64) -> u64 {
     seconds.min(1 << 32) * cpu::TIMER_HZ + nanoseconds.div_ceil(NS_PER_TICK)
 }
 
-fn timespec(ticks: u64) -> [u8; 16] {
-    let ns = ticks * NS_PER_TICK;
-    [(ns / 1_000_000_000).to_le_bytes(), (ns % 1_000_000_000).to_le_bytes()].concat().try_into().unwrap()
+fn spec_of(interval: u64, left: u64) -> [i64; 4] {
+    let timespec = |ticks: u64| {
+        let ns = ticks * NS_PER_TICK;
+        [(ns / 1_000_000_000) as i64, (ns % 1_000_000_000) as i64]
+    };
+    let ([a, b], [c, d]) = (timespec(interval), timespec(left));
+    [a, b, c, d]
 }
 
 impl Process {
@@ -182,21 +186,49 @@ impl Process {
         })))
     }
 
+    /// timerfd_settime and timerfd_gettime with the 64 bit `struct itimerspec`.
     pub(super) fn timerfd_settime(&mut self, descriptor: u64, flags: u64, new: u64, old: u64) -> i64 {
-        let Some(Special::Timer(timer)) = self.special_of(descriptor) else {
-            return if self.file(descriptor).is_some() { EINVAL } else { EBADF };
-        };
-        if flags & !TFD_TIMER_ABSTIME != 0 {
-            return EINVAL;
-        }
         let Some(spec) = self.take::<32>(new) else { return EFAULT };
-        let word = |i: usize| i64::from_le_bytes(spec[i * 8..i * 8 + 8].try_into().unwrap());
-        if (0..4).any(|i| word(i) < 0) || word(1) >= 1_000_000_000 || word(3) >= 1_000_000_000 {
-            return EINVAL;
+        // a 32 bit C library leaves the upper half of the nanoseconds as it was (Linux ignores it there)
+        let padding = if self.compat_root != 0 { 0xFFFF_FFFF } else { -1 };
+        let words = core::array::from_fn(|i| {
+            let value = i64::from_le_bytes(spec[i * 8..i * 8 + 8].try_into().unwrap());
+            if i % 2 == 1 { value & padding } else { value }
+        });
+        match self.arm_timer(descriptor, flags, words) {
+            Ok(before) if old != 0 => self.put(old, &before.map(i64::to_le_bytes).concat()),
+            Ok(_) => 0,
+            Err(e) => e,
         }
-        let (interval, mut value) =
-            (ticks_of(word(0) as u64, word(1) as u64), ticks_of(word(2) as u64, word(3) as u64));
-        let armed = word(2) != 0 || word(3) != 0;
+    }
+
+    pub(super) fn timerfd_gettime(&mut self, descriptor: u64, out: u64) -> i64 {
+        match self.timer_left(descriptor) {
+            Ok(spec) => self.put(out, &spec.map(i64::to_le_bytes).concat()),
+            Err(e) => e,
+        }
+    }
+
+    fn timer_of(&mut self, descriptor: u64) -> Result<Arc<TimerFd>, i64> {
+        match self.special_of(descriptor) {
+            Some(Special::Timer(timer)) => Ok(timer),
+            _ => Err(if self.file(descriptor).is_some() { EINVAL } else { EBADF }),
+        }
+    }
+
+    /// Arms or disarms a timer with `words` (interval and value, each seconds and nanoseconds) and returns what it
+    /// was set to before.
+    pub(super) fn arm_timer(&mut self, descriptor: u64, flags: u64, words: [i64; 4]) -> Result<[i64; 4], i64> {
+        let timer = self.timer_of(descriptor)?;
+        if flags & !TFD_TIMER_ABSTIME != 0 {
+            return Err(EINVAL);
+        }
+        if words.iter().any(|&w| w < 0) || words[1] >= 1_000_000_000 || words[3] >= 1_000_000_000 {
+            return Err(EINVAL);
+        }
+        let [every, every_ns, at, at_ns] = words.map(|w| w as u64);
+        let (interval, mut value) = (ticks_of(every, every_ns), ticks_of(at, at_ns));
+        let armed = at != 0 || at_ns != 0;
         let now = cpu::ticks();
         if armed && flags & TFD_TIMER_ABSTIME != 0 {
             // an absolute time on the timer's clock, as a distance from now
@@ -205,37 +237,24 @@ impl Process {
             } else {
                 (now / cpu::TIMER_HZ, now % cpu::TIMER_HZ * NS_PER_TICK)
             };
-            let (at, here) = (
-                word(2) as u64 as u128 * 1_000_000_000 + word(3) as u128,
-                seconds as u128 * 1_000_000_000 + fraction as u128,
-            );
+            let (at, here) =
+                (at as u128 * 1_000_000_000 + at_ns as u128, seconds as u128 * 1_000_000_000 + fraction as u128);
             value = at.saturating_sub(here).div_ceil(NS_PER_TICK as u128).min(u64::MAX as u128 / 2) as u64;
         }
-        let mut before = [0u8; 32];
-        {
-            let mut state = timer.state.lock();
-            if state.next != 0 {
-                before[..16].copy_from_slice(&timespec(state.interval));
-                before[16..].copy_from_slice(&timespec(state.next.saturating_sub(now)));
-            }
-            *state = if armed { TimerState { next: (now + value).max(1), interval } } else { TimerState::default() };
+        let mut state = timer.state.lock();
+        let mut before = [0; 4];
+        if state.next != 0 {
+            before = spec_of(state.interval, state.next.saturating_sub(now));
         }
-        if old != 0 { self.put(old, &before) } else { 0 }
+        *state = if armed { TimerState { next: (now + value).max(1), interval } } else { TimerState::default() };
+        Ok(before)
     }
 
-    pub(super) fn timerfd_gettime(&mut self, descriptor: u64, out: u64) -> i64 {
-        let Some(Special::Timer(timer)) = self.special_of(descriptor) else {
-            return if self.file(descriptor).is_some() { EINVAL } else { EBADF };
-        };
-        let mut spec = [0u8; 32];
-        {
-            let state = timer.state.lock();
-            if state.next != 0 {
-                spec[..16].copy_from_slice(&timespec(state.interval));
-                spec[16..].copy_from_slice(&timespec(state.next.saturating_sub(cpu::ticks())));
-            }
-        }
-        self.put(out, &spec)
+    /// Interval and time left of a timer, zeros while it is disarmed.
+    pub(super) fn timer_left(&mut self, descriptor: u64) -> Result<[i64; 4], i64> {
+        let timer = self.timer_of(descriptor)?;
+        let state = timer.state.lock();
+        Ok(if state.next == 0 { [0; 4] } else { spec_of(state.interval, state.next.saturating_sub(cpu::ticks())) })
     }
 
     /// read on an eventfd or timerfd: 8 bytes, waiting while there is nothing unless O_NONBLOCK.

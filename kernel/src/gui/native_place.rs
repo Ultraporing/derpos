@@ -22,6 +22,49 @@ pub struct Place {
     pub moved: bool,
     /// Where the desktop's frame had the client area last; another place means the user dragged the window.
     pub shown: Option<(i32, i32)>,
+    pub minimised: bool,
+    /// The program asked to be minimised (true) or restored: the desktop has to follow.
+    pub request: Option<bool>,
+}
+
+/// What the frame adds to this window, its menu bar included.
+pub fn frame(w: &Native) -> (i32, i32) {
+    let (border, top) = insets(w.place.style);
+    (border, top + if w.menu != 0 { super::native_menu::BAR } else { 0 })
+}
+
+/// `SetMenu`: as on Windows the window keeps its size, the client area gives way to the bar or takes its place.
+pub fn set_menu(id: u32, menu: u64) {
+    let Some((before, width, height)) = native::peek(id, |w| (w.menu, w.width, w.height)) else { return };
+    let change = match (before != 0, menu != 0) {
+        (false, true) => super::native_menu::BAR,
+        (true, false) => -super::native_menu::BAR,
+        _ => 0,
+    };
+    native::with(id, |w| w.menu = menu);
+    if change != 0 && resize(id, width, height - change) {
+        native::with(id, |w| {
+            w.place.y += change;
+            w.place.moved = true;
+        });
+        let (width, height) = native::peek(id, |w| (w.width, w.height)).unwrap_or((0, 0));
+        native::post_latest(id, WM_SIZE, 0, lparam_pair(width, height));
+    }
+}
+
+/// Tells the program that its window was minimised or is back.
+pub fn set_minimised(id: u32, minimised: bool, maximised: bool) {
+    let changed = native::with(id, |w| core::mem::replace(&mut w.place.minimised, minimised) != minimised);
+    if changed != Some(true) {
+        return;
+    }
+    let (width, height) = native::peek(id, |w| (w.width, w.height)).unwrap_or((0, 0));
+    let (kind, size) = match (minimised, maximised) {
+        (true, _) => (1, 0),
+        (false, true) => (2, lparam_pair(width, height)),
+        (false, false) => (0, lparam_pair(width, height)),
+    };
+    native::post(id, WM_SIZE, kind, size);
 }
 
 /// What the frame of a window of this style adds: (left, right and bottom) and top, as `AdjustWindowRect` says.

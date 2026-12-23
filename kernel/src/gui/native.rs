@@ -5,6 +5,8 @@
 
 pub use super::native_children::*;
 use super::native_place::Place;
+/// Slots of extra bytes of a window: DWLP_MSGRESULT, DWLP_DLGPROC, DWLP_USER, then derpbase.dll's end flag and result.
+pub const DIALOG_SLOTS: usize = 5;
 use crate::sync::Lock;
 use crate::text;
 use alloc::collections::VecDeque;
@@ -72,6 +74,9 @@ pub struct Native {
     pub shown: bool,              // shown once: the first showing sends WM_SIZE and WM_MOVE
     pub system: bool,             // a box of the kernel's for the program: its events are not the program's messages
     pub place: Place,             // style and position (native_place.rs)
+    pub menu: u64,                // the menu of the bar (native_menu.rs), 0 for none
+    pub thread: u32,              // the thread that made the window: only it gets the messages
+    pub dialog: [u64; DIALOG_SLOTS],
 }
 
 static TABLE: Lock<Vec<Native>> = Lock::new(Vec::new());
@@ -150,6 +155,9 @@ fn make(
         raw_mouse: false,
         clip: false,
         cursor: (0, 0),
+        menu: 0,
+        dialog: [0; DIALOG_SLOTS],
+        thread: crate::task::current_tid(),
     };
     let mut table = TABLE.lock();
     // until the program says otherwise, windows are placed in a cascade
@@ -158,6 +166,11 @@ fn make(
     (window.place.x, window.place.y) = (122 + 30 * n, 84 + 30 * n);
     table.push(window);
     id
+}
+
+/// Something of a window changed that lies outside its entry here (a menu): the desktop draws again.
+pub fn touch() {
+    VERSION.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn version() -> u64 {
@@ -251,35 +264,18 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
     let point = ((y as u64 & 0xFFFF) << 16) | (x as u64 & 0xFFFF);
     let hit = with(id, |w| {
         w.cursor = (x, y);
-        let over = w.children.iter().position(|c| {
-            c.kind != 0 && x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3
-        });
-        match message {
-            WM_LBUTTONDOWN if over.is_some() => {
-                if w.children[over.unwrap()].kind == 2 {
-                    w.focus = over;
-                } else {
-                    w.pressed = over;
-                }
+        let over = child_at(w, x, y);
+        match (message, over) {
+            (WM_LBUTTONDOWN, Some(index)) => {
+                press_child(w, index, y);
                 true
             }
-            WM_LBUTTONDOWN => {
+            (WM_LBUTTONDOWN, None) => {
                 w.focus = None;
                 false
             }
-            WM_LBUTTONUP if w.pressed.is_some() => {
-                let pressed = w.pressed.take();
-                if pressed == over {
-                    let child = &mut w.children[pressed.unwrap()];
-                    if child.kind == 3 {
-                        child.checked = !child.checked;
-                    }
-                    let (control, handle) = (child.control, child.handle);
-                    if w.events.len() < 256 {
-                        w.events.push_back(Event { message: WM_COMMAND, wparam: control & 0xFFFF, lparam: handle });
-                        crate::task::wake(crate::task::message_key(w.owner));
-                    }
-                }
+            (WM_LBUTTONUP, _) if w.pressed.is_some() => {
+                release_child(w, over);
                 true
             }
             _ => false,
@@ -320,7 +316,17 @@ pub fn of_process(owner: u32, mut act: impl FnMut(&mut Native)) {
     TABLE.lock().iter_mut().filter(|w| w.owner == owner && !w.closed).for_each(&mut act);
 }
 
+/// A thread ended: its windows go with it, nothing would read their messages. Memory contexts stay.
+pub fn close_thread(owner: u32, thread: u32) {
+    for w in TABLE.lock().iter_mut().filter(|w| w.owner == owner && w.thread == thread && !w.hidden && !w.closed) {
+        w.closed = true;
+        w.pixels = Vec::new();
+    }
+    touch();
+}
+
 pub fn close_all(owner: u32) {
+    super::native_menu::close_all(owner);
     for w in TABLE.lock().iter_mut().filter(|w| w.owner == owner) {
         w.closed = true;
         w.pixels = Vec::new();
@@ -328,10 +334,13 @@ pub fn close_all(owner: u32) {
 }
 
 /// The next message for a program: an event of one of its windows, a timer that is due, or a paint request.
-/// Returns the window and the message.
+/// Returns the window and the message. As on Windows, a thread gets the messages of the windows it made.
 pub fn next_message(owner: u32, filter: Option<u32>, now: u64) -> Option<(u32, Event)> {
+    let thread = crate::task::current_tid();
     let mut table = TABLE.lock();
-    let mine = |w: &Native| w.owner == owner && !w.closed && !w.system && filter.is_none_or(|f| f == w.id);
+    let mine = |w: &Native| {
+        w.owner == owner && w.thread == thread && !w.closed && !w.system && filter.is_none_or(|f| f == w.id)
+    };
     for w in table.iter_mut().filter(|w| mine(w)) {
         if let Some(event) = w.events.pop_front() {
             return Some((w.id, event));

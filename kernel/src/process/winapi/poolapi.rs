@@ -1,7 +1,8 @@
 //! The thread pool functions of Windows (`threadpoolapiset.h`); the machinery is in `pool.rs`.
 //!
 //! Not supported: private pools run apart from the default one (every pool's callbacks run on the same workers, and
-//! the highest `SetThreadpoolThreadMaximum` counts for all), cleanup group cancel callbacks, `RegisterWaitForSingleObject`.
+//! the highest `SetThreadpoolThreadMaximum` counts for all), cleanup group cancel callbacks. The older functions are in
+//! `legacypool.rs`.
 
 use super::pool::{INSTANCE, Job, Kind, Object};
 use super::sync::MUTEX;
@@ -31,7 +32,7 @@ impl Process {
         self.pool_add(Object::new(kind, callback, context, group))
     }
 
-    fn pool_add(&mut self, object: Object) -> u64 {
+    pub(super) fn pool_add(&mut self, object: Object) -> u64 {
         match self.winx.pool.add(object) {
             Some(handle) => {
                 self.set_error(0);

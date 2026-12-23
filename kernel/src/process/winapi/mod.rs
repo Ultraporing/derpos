@@ -113,6 +113,7 @@ mod blit;
 mod cmdline;
 mod completion;
 mod coninput;
+mod controls;
 mod crtsup;
 mod devices;
 mod dib;
@@ -127,10 +128,12 @@ mod find;
 mod formatmsg;
 mod gdi;
 mod ioops;
+mod legacypool;
 mod locale;
 mod mapping;
 mod memapi;
 mod memdc;
+mod menus;
 mod modulenames;
 mod msgbox;
 mod multimedia;
@@ -138,6 +141,7 @@ mod namedpipes;
 mod ntpipes;
 mod ordinals;
 mod overlapped;
+mod pathinfo;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
@@ -209,6 +213,8 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
                 own.lock();
             }
             if matches!(done, Done::ThreadExit(_)) {
+                // before the handle is signalled: who waited for the thread finds its windows gone
+                crate::gui::native::close_thread(process.id as u32, crate::task::current_tid());
                 process.thread_ends(code as u32);
                 process.release_thread_memory();
             }
@@ -303,7 +309,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 47] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -320,6 +326,8 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
     memapi::call,
     mapping::call,
     poolapi::call,
+    legacypool::call,
+    pathinfo::call,
     formatmsg::call,
     timeapi::call,
     locale::call,
@@ -329,6 +337,8 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
     coninput::call,
     winpos::call,
     msgbox::call,
+    menus::call,
+    controls::call,
     window::call,
     dib::call,
     memdc::call,

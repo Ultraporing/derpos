@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fixed: 32-bit `readlink` buffer pointers, the list box wheel direction, `UnregisterWaitEx` re-arming a wait, menu text of `AppendMenuA`, `InsertMenu` into submenus and windows left behind by an ended thread.
+- Changed (#15): the kernel image, heap and stacks run in the upper half of the address space; `security` says so.
+- Added (#33, part): dynamically linked i386 programs run (the interpreter and libraries of the volume the program is on, glibc and musl), also position independent ones; 32-bit programs get `epoll`, `eventfd`, `signalfd`, `timerfd`, `statx`, `prlimit64`, `mremap` and `pipe2`. `stat` reports an inode number per path, which dynamic linkers need to tell libraries apart.
+- Windows programs (#77, part): more of what common programs import: condition variables with critical sections, `InitializeSRWLock`, `GetFinalPathNameByHandle`, `GetLongPathName`, `SearchPath`, `GetVolumeInformation`, `GetVolumePathName`, `OpenEvent`/`OpenSemaphore`/`OpenMutex`, `GetLocaleInfoEx`, timer queue timers and `RegisterWaitForSingleObject`. Links, `DeviceIoControl`, folder notifications and process snapshots now fail with an error instead of ending the program.
+- Added (#96): Windows programs get menus (menu bar, submenus, `TrackPopupMenu`, `LoadMenu`), radio buttons, group
+  boxes and list boxes, dialogs from templates and resources, `MessageBox` icons and messages for minimising; their
+  other windows are painted and their timers run while a box, popup or dialog waits.
 - Fixed (#14, #33, #65, #95): a 16-bit program's own `int 80h` ends it instead of panicking the kernel; an
   interrupted pipe write returns what it wrote; closed descriptors leave no epoll entries behind; Sound Blaster DSP
   91h/99h use the block size; a 16-bit program's DOS write of 0 bytes sets the file length.

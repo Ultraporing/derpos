@@ -16,7 +16,7 @@ impl Process {
             return self.load_pe(file, &mut Some(fetch));
         }
         if file.starts_with(b"\x7fELF\x01") {
-            return self.load_elf32(file);
+            return self.load_elf32(file, fetch);
         }
         let bytes = |at: u64, n: u64| -> Result<&[u8], &'static str> {
             let end = at.checked_add(n).ok_or(BAD)?;

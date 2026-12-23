@@ -10,7 +10,7 @@ const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
 /// Handles the i386 `number` if it is one of these. `a` holds the six arguments as the program gave them (32 bit
 /// values; pointers are not yet moved to where the kernel sees them). Interrupts are off on entry and on return.
 pub(super) fn translated(number: u32, a: [u64; 6]) -> Option<i64> {
-    if !matches!(number, 13 | 78 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300) {
+    if !matches!(number, 13 | 78 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300 | 325 | 326) {
         return None; // not ours: no interrupt window for the calls that go on to the general path
     }
     let process = current()?;
@@ -108,17 +108,42 @@ impl Process {
                 self.stat32(info, at(a[2]))
             }
             300 => EINVAL,
+            // timerfd_settime and timerfd_gettime with 32 bit times (what musl uses)
+            325 => self.settime32(a[0], a[1], at(a[2]), at(a[3])),
+            326 => match self.timer_left(a[0]) {
+                Ok(spec) => self.put_spec32(at(a[1]), spec),
+                Err(e) => e,
+            },
             _ => ENOSYS,
         }
     }
 
-    /// `struct stat64` of i386 (96 bytes): type and size are kept, owner and times are not.
-    fn stat32(&mut self, info: Result<(u32, u64), i64>, buffer: u64) -> i64 {
-        let (mode, size) = match info {
+    /// `struct itimerspec` of i386: four signed 32 bit words.
+    fn settime32(&mut self, descriptor: u64, flags: u64, new: u64, old: u64) -> i64 {
+        let Some(spec) = self.take::<16>(new) else { return EFAULT };
+        let words = core::array::from_fn(|i| {
+            i32::from_le_bytes([spec[i * 4], spec[i * 4 + 1], spec[i * 4 + 2], spec[i * 4 + 3]]) as i64
+        });
+        match self.arm_timer(descriptor, flags, words) {
+            Ok(before) if old != 0 => self.put_spec32(old, before),
+            Ok(_) => 0,
+            Err(e) => e,
+        }
+    }
+
+    fn put_spec32(&mut self, address: u64, spec: [i64; 4]) -> i64 {
+        self.put(address, &spec.map(|w| (w.min(i32::MAX as i64) as i32).to_le_bytes()).concat())
+    }
+
+    /// `struct stat64` of i386 (96 bytes): type, size and inode are kept, owner and times are not.
+    fn stat32(&mut self, info: Result<(u32, u64, u64), i64>, buffer: u64) -> i64 {
+        let (mode, size, inode) = match info {
             Ok(v) => v,
             Err(e) => return e,
         };
         let mut stat = [0u8; 96];
+        stat[12..16].copy_from_slice(&(inode as u32).to_le_bytes());
+        stat[88..96].copy_from_slice(&inode.to_le_bytes());
         stat[16..20].copy_from_slice(&mode.to_le_bytes());
         stat[20..24].copy_from_slice(&1u32.to_le_bytes()); // one link
         stat[44..52].copy_from_slice(&size.to_le_bytes());
