@@ -95,6 +95,8 @@ impl Window {
         let size = (frame.width, frame.height);
         if size != self.size && native_place::resize(self.id, frame.width as i32, frame.height as i32) {
             self.size = size;
+            // the desktop takes the frame's new size from the window's place
+            native::with(self.id, |w| w.place.moved = true);
         }
         let pixel = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], 0]);
         let lines = || bytes.chunks_exact(frame.stride).map(|line| line[..frame.width * 4].chunks_exact(4));

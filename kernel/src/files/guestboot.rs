@@ -25,7 +25,7 @@ pub struct GuestVolume {
 pub struct GuestDisk {
     /// Fails once the medium of a removable drive is changed.
     pub device: Arc<dyn BlockDevice>,
-    _claims: Vec<ReadOnly>,
+    _claim: ReadOnly,
 }
 
 /// An installed Linux, ready to boot.
@@ -88,9 +88,9 @@ impl Files {
         if device.sector_size() != 512 {
             return Err("a disk with sectors other than 512 bytes cannot be given to a guest");
         }
-        let claims = self.volumes.iter().filter(|v| v.disk == number);
-        let claims = claims.map(|v| claims::read_only(&format!("d{number}p{}", v.number)));
-        Ok(GuestDisk { _claims: claims.collect::<Result<_>>()?, device: block::guard(device) })
+        // the claim is on the whole disk: a volume this console has not listed yet is covered as well
+        let claim = claims::read_only(&format!("d{number}"))?;
+        Ok(GuestDisk { _claim: claim, device: block::guard(device) })
     }
 
     /// The installed Linux `want` means (its volume or name; the first one without).

@@ -117,7 +117,7 @@ nothing to boot, opens the UEFI shell, which runs a `startup.nsh`. Systems witho
 ## Not yet
 
 Changes of a disk that survive the run, a partition table around the disks of a directly booted Linux, more processors,
-stored variables for the firmware, an AHCI disk (Windows has no virtio driver), accelerated graphics,
+stored variables for the firmware, accelerated graphics,
 incoming connections and IPv6 for the network, AMD-Vi with device passthrough, VT-x.
 
 ## Tests
