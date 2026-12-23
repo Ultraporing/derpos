@@ -15,8 +15,9 @@ pub fn run(
     arguments: &[&str],
     serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
+    listen: bool,
 ) -> Result<i32, String> {
-    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys)
+    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys, listen)
 }
 
 pub(super) fn run_with(
@@ -26,15 +27,21 @@ pub(super) fn run_with(
     arguments: &[&str],
     mut serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
+    listen: bool,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
+    process.shared.inet.listen.store(listen, Ordering::Release);
     if let Some(program) = arguments.first() {
         process.set_program_folder(program);
         process.exe = String::from(*program);
     }
-    // a 16 bit Windows program (NE) starts with segments of its own
-    let (win16, entry, stack) = if win16::is_ne(file) {
+    // 16 bit (NE) and 32 bit (PE32) Windows programs have loaders and first threads of their own
+    let mut win32 = None;
+    let (win16, entry, stack) = if win32::is_pe32(file) {
+        win32 = Some(process.load_win32(file, arguments)?);
+        (None, 0, 0)
+    } else if win16::is_ne(file) {
         let start = process.load_win16(file, arguments)?;
         (Some(start), 0, 0)
     } else {
@@ -62,9 +69,13 @@ pub(super) fn run_with(
     shared.events.start(keys, process.windows);
     // locked until the first thread is known as a target, so that its `tkill` cannot come too early
     own.lock();
-    let (handle, tid) = match win16 {
-        Some(s) => task::spawn_user16(s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data),
-        None => match process.compat_root {
+    let (handle, tid) = match (win16, win32) {
+        (Some(s), _) => task::spawn_user16(s.frame, process.root, process.compat_root, pointer as usize, s.ldt, s.data),
+        (None, Some(s)) => {
+            let frame = Frame::user32(s.entry, s.stack);
+            task::spawn_win32(frame, process.root, process.compat_root, pointer as usize, s.tls, s.teb)
+        }
+        (None, None) => match process.compat_root {
             0 => task::spawn_user(entry, stack, process.root, pointer as usize, process.gs_base),
             own_view => task::spawn_user32(entry, stack, process.root, own_view, pointer as usize),
         },

@@ -39,6 +39,9 @@ pub(super) fn overlay_steps() -> Vec<Step> {
         "run APP/winstd.exe overlay again",
         "run APP/winstd.exe overlay plant",
         "run APP2/other.exe overlay other",
+        "write /mnt/o/winoverlay/limit 8",
+        "run APP/winstd.exe overlay fill",
+        "rm /mnt/o/winoverlay/limit",
         "umount d0p2",
         "mount d0p1 -w",
         "rm -r Windows",
@@ -91,15 +94,19 @@ pub(super) fn overlay_checks(r: &mut R, o: &Outs) {
     let planted = ["plant: ok", "planted writes: ok", "planted ran: true"].iter().all(|w| o[FIRST + 13].contains(w))
         && o[FIRST + 14].contains("other evil: -");
     let all = [(took, "writes"), (kept, "persistence"), (closed && untouched, "volume"), (planted, "planting")];
+    let limited =
+        ["fill: partly true", "grow refused: true", "overlay: done"].iter().all(|w| o[FIRST + 16].contains(w));
+    let all = all.into_iter().chain([(limited, "limit")]);
     for (ok, what) in all {
         if !ok {
             println!("write overlay, {what}:");
-            (FIRST..FIRST + 15).for_each(|at| println!("----\n{}", o[at]));
+            (FIRST..FIRST + 17).for_each(|at| println!("----\n{}", o[at]));
         }
     }
     r.check("Windows program: the write overlay takes what may not be written to an installed Windows", took);
     r.check("Windows program: the write overlay persists and keeps a program's own places to itself", kept);
     r.check("Windows program: a program run from the write overlay gets no rights of another one", planted);
+    r.check("Windows program: the write overlay store has a size limit", limited);
     r.check(
         "Windows program: the Windows volume stays as it was, the overlay store is closed to programs",
         closed && untouched,

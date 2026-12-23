@@ -147,14 +147,17 @@ impl Files {
                     return Err("this is a folder");
                 }
                 let at = self.overlay_target(o, change.layer, &o.parts)?;
+                self.charge_growth(&at, data.len() as u64)?;
                 self.fs_on(&at)?.write_file(&at.path, data)
             }
             Request::WriteAt(_, offset, data) => {
                 let at = self.copy_up(o, change.layer)?;
+                self.charge_growth(&at, offset.saturating_add(data.len() as u64))?;
                 self.fs_on(&at)?.write_at(&at.path, *offset, data)
             }
             Request::SetLen(_, length) => {
                 let at = self.copy_up(o, change.layer)?;
+                self.charge_growth(&at, *length)?;
                 self.fs_on(&at)?.set_len(&at.path, *length)
             }
             Request::Mkdir(_) => {
@@ -169,6 +172,12 @@ impl Files {
         }
     }
 
+    /// Counts what the file at `at` of the store grows by when it gets `length` bytes.
+    fn charge_growth(&mut self, at: &Spot, length: u64) -> Result<()> {
+        let size = self.fs_on(at).ok().and_then(|mut fs| fs.stat(&at.path).ok()).map_or(0, |e| e.size);
+        self.overlay_charge(&at.id, length.saturating_sub(size), 0)
+    }
+
     /// The file in `layer`, filled with what the program sees there now.
     fn copy_up(&mut self, o: &Overlay, layer: usize) -> Result<Spot> {
         let source = match self.overlay_view(o, &o.parts) {
@@ -178,17 +187,19 @@ impl Files {
         };
         let target = self.overlay_target(o, layer, &o.parts)?;
         if source.id != target.id || source.path != target.path {
-            self.copy_into_store(&source, &target)?;
+            self.copy_into_store(&source, &target, true)?;
         }
         Ok(target)
     }
 
     /// `copy_file` into the store, which is closed to the program that asked; the caller checked the source.
-    fn copy_into_store(&mut self, from: &Spot, to: &Spot) -> Result<()> {
+    fn copy_into_store(&mut self, from: &Spot, to: &Spot, charged: bool) -> Result<()> {
         if !self.in_store(from) {
             let resolved = self.resolve(from)?;
             self.keep_private(&resolved)?;
         }
+        let size = self.fs_on(from)?.stat(&from.path)?.size;
+        self.overlay_charge(&to.id, if charged { size } else { 0 }, 0)?;
         let before = core::mem::replace(&mut self.program, false);
         let done = self.copy_file(from, to);
         self.program = before;
@@ -221,7 +232,10 @@ impl Files {
             _ => volume_spot(a, &a.parts),
         };
         let target = self.overlay_target(b, to_change.layer, &b.parts)?;
-        self.copy_into_store(&source, &target)?;
+        // a file of the layer that may change moves within the store (the old one goes): not charged again
+        let layer = a.layers[from_change.layer].path.as_str();
+        let moves = source.id == target.id && source.path.strip_prefix(layer).is_some_and(|r| r.starts_with('/'));
+        self.copy_into_store(&source, &target, !moves)?;
         self.overlay_remove(a, from_change.layer, &a.parts)
     }
 
@@ -239,6 +253,6 @@ impl Files {
             None => self.spot(from)?,
         };
         let target = self.overlay_target(o, change.layer, &o.parts)?;
-        self.copy_into_store(&source, &target)
+        self.copy_into_store(&source, &target, true)
     }
 }

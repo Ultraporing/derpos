@@ -5,11 +5,20 @@
 #[path = "../../../../kernel/src/vm/guest/find.rs"]
 mod find;
 #[allow(dead_code)]
+#[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/nat.rs"]
+pub mod nat;
+#[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/netdev.rs"]
+mod netdev;
+#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/overlay.rs"]
 mod overlay;
-#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/pci.rs"]
 mod pci;
+#[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/queue.rs"]
+mod queue;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/virtio.rs"]
 mod virtio;
@@ -57,7 +66,7 @@ const PORTS: u16 = 0xC000;
 
 impl Machine {
     fn new() -> Machine {
-        let mut bus = Bus::new(&[64], 1 << 20);
+        let mut bus = Bus::new(&[64], 1 << 20, false);
         bus.write(PORTS + 8, 4, (TABLE >> 12) as u32);
         Machine { ram: vec![0; 0x10000], bus }
     }
@@ -77,7 +86,7 @@ impl Machine {
         self.ram[AVAILABLE + 2..][..2].copy_from_slice(&(index + 1).to_le_bytes());
         self.bus.write(PORTS + 16, 2, 0);
         let mut lines = Vec::new();
-        self.bus.serve(&mut self.ram, &mut Numbered, |line, level| lines.push((line, level)));
+        self.bus.serve(&mut self.ram, &mut Numbered, &mut NoLink, |line, level| lines.push((line, level)));
         lines
     }
 
@@ -152,15 +161,15 @@ fn large_writes_count_against_the_work_of_one_call() {
     m.ram[AVAILABLE + 2..][..2].copy_from_slice(&10u16.to_le_bytes());
     m.bus.write(PORTS + 16, 2, 0);
     let used = |m: &Machine| u16::from_le_bytes([m.ram[USED + 2], m.ram[USED + 3]]);
-    m.bus.serve(&mut m.ram, &mut Numbered, |_, _| {});
+    m.bus.serve(&mut m.ram, &mut Numbered, &mut NoLink, |_, _| {});
     assert_eq!(used(&m), 2);
-    m.bus.serve(&mut m.ram, &mut Numbered, |_, _| {});
+    m.bus.serve(&mut m.ram, &mut Numbered, &mut NoLink, |_, _| {});
     assert_eq!(used(&m), 4, "the rest follows");
 }
 
 #[test]
 fn the_bus_shows_a_bridge_and_the_disks() {
-    let mut bus = Bus::new(&[64, 64], 1 << 20);
+    let mut bus = Bus::new(&[64, 64], 1 << 20, false);
     let config = |bus: &mut Bus, device: u32, register: u32| {
         bus.write(0xCF8, 4, 0x8000_0000 | device << 11 | register);
         bus.read(0xCFC, 4).unwrap()
@@ -190,4 +199,18 @@ fn the_newest_kernel_with_its_ram_disk_is_chosen() {
     let fstab = "# /\nUUID=1 /home btrfs subvol=@home 0 0\nUUID=1 / btrfs rw,subvol=@,noatime 0 0\n";
     assert_eq!(find::root_flags(fstab).as_deref(), Some("rootflags=subvol=@"));
     assert_eq!(find::root_flags("UUID=1 / btrfs subvol=a;b 0 0\nUUID=2 / ext4 defaults 0 1"), None);
+}
+
+struct NoLink;
+
+impl netdev::Link for NoLink {
+    fn host(&mut self) -> Option<(nat::Ip, nat::Ip)> {
+        None
+    }
+
+    fn send(&mut self, _packet: &[u8]) {}
+
+    fn receive(&mut self) -> Option<Vec<u8>> {
+        None
+    }
 }

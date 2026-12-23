@@ -28,6 +28,8 @@ pub const WM_LBUTTONDOWN: u32 = 0x0201;
 pub const WM_LBUTTONUP: u32 = 0x0202;
 
 pub const WM_COMMAND: u32 = 0x0111;
+/// For windows with `raw_keys`: wparam is the set 1 code of a key (0x100 for the extended ones), lparam 1 for down.
+pub const WM_RAW_KEY: u32 = 0x8000;
 
 pub struct Event {
     pub message: u32,
@@ -56,6 +58,7 @@ pub struct Native {
     pub events: VecDeque<Event>,
     pub paint: bool,        // needs a WM_PAINT
     pub raw_mouse: bool,    // asked for WM_INPUT (RegisterRawInputDevices)
+    pub raw_keys: bool,     // wants every key as WM_RAW_KEY (a virtual machine)
     pub cursor: (i32, i32), // where the pointer was last seen in the window (GetCursorPos)
     pub clip: bool,         // holds the pointer inside while it is the top window (ClipCursor)
     pub closed: bool,
@@ -97,6 +100,11 @@ pub fn near(v: i32) -> i32 {
 /// Is this a memory device context (never a window)?
 pub fn is_hidden(id: u32) -> bool {
     TABLE.lock().iter().any(|w| w.id == id && !w.closed && w.hidden)
+}
+
+/// Takes what waits for the window, without counting as a change; `None` if it was closed.
+pub fn take_events(id: u32) -> Option<VecDeque<Event>> {
+    TABLE.lock().iter_mut().find(|w| w.id == id && !w.closed).map(|w| core::mem::take(&mut w.events))
 }
 
 /// The program that made the window.
@@ -153,6 +161,7 @@ fn make(
         system: false,
         place: Place::default(),
         raw_mouse: false,
+        raw_keys: false,
         clip: false,
         cursor: (0, 0),
         menu: 0,

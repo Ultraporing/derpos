@@ -75,12 +75,24 @@ impl Drop for Input {
         input::route_serial(Target::CONSOLE); // a terminal's program may have had it
         input::set_focus(Target::console(crate::console::shown()));
         input::close(Target::DESKTOP);
+        super::native_keys::focus(None);
     }
 }
 
 impl Desktop<'_> {
+    /// The program window the keys go to: none while the start menu, a notice or a password box has them.
+    fn key_window(&self) -> Option<u32> {
+        let covered = self.start.open || self.notice.is_some() || self.login.is_some() || self.unlock_box_open();
+        match self.windows.last().map(|w| w.app) {
+            Some(App::Native(id)) if !covered => Some(id),
+            _ => None,
+        }
+    }
+
     /// Keys go to the program of the terminal window on top, else to the desktop itself.
     pub(super) fn sync_focus(&self) {
+        // keys held in a program window that lost the keys come up there
+        super::native_keys::focus(self.key_window());
         let target = match self
             .windows
             .last()
@@ -111,9 +123,7 @@ impl Desktop<'_> {
             let Some(event) = input::next_event(Target::DESKTOP) else { break };
             match event {
                 Event::Key(key) => {
-                    if self.login.is_some() || self.unlock_box_open() {
-                        super::native_keys::forget(); // a password is being typed: no program sees any of it
-                    } else if let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+                    if let Some(id) = self.key_window() {
                         super::native_keys::track(id, &key);
                     }
                     if let Some(c) = key.typed() {

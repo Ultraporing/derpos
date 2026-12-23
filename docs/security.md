@@ -489,16 +489,34 @@ handled ends the guest, as do a triple fault, memory beyond its RAM and string p
 (they can loop inside the processor, CVE-2015-8104 and CVE-2015-5307). Buffers (serial input, output) are bounded, the
 time can be limited with `-t`, Ctrl+] always works, control sequences are removed from the guest's output (which can
 erase only its own text), and DR0-DR3 are swapped around every entry of this and of the DOS guest. The
-kernel file and RAM disk are untrusted: every header field is bounds checked. Not covered: side channels between guest
+kernel file and RAM disk are untrusted: every header field is bounds checked. With `-g` the guest has a frame buffer
+of its own RAM that the host only reads. With `-n` it has a network card whose frames a translator checks: it answers
+ARP and DHCP itself and lets only TCP, UDP and echo out, from the host's address and a port range of its own; only
+answers to those come back, and the host, its link, multicast and broadcast are barred. The local network is reachable
+(that is what `-n` asks for). Not covered: side channels between guest
 and host (no flushing of predictors or caches at exits beyond the processor's own).
 
 ## Sockets of Linux programs
 
 Programs of an installed Linux are untrusted and get the network with the rights of the session that started them (there
 is no separate network permission; the login gate covers `run` and `linux`, and `logout` ends what runs in the
-background). No socket listens on the network, loopback, broadcast and group addresses are refused, UDP ports below 1024
-cannot be bound (no posing as a DHCP or name server), and a run holds at most 16 sockets and 4 TCP connections. Named
-Unix sockets and `/proc` show one run only. Every pointer and length of a socket call is checked and bounded.
+background). Loopback, broadcast and group addresses are refused, ports below 1024 cannot be bound (no posing as a DHCP
+or name server), and a run holds at most 16 sockets and 4 TCP connections. Named Unix sockets and `/proc` show one run
+only. Every pointer and length of a socket call is checked and bounded.
+
+No server of a program is reached from the network without the user asking for it (a UDP client socket has a port and
+receives from any host that learns it, as on other systems): `listen` and a `bind` of a UDP port are refused
+unless the program was started with `linux --listen` or `run --listen`. Then
+a TCP port is open only while a program listens on it (`net/listen.rs`). There is no loopback, so a bind to 127.0.0.1 is
+refused instead of being opened to the network. Only a SYN to such a port, sent to this machine's address from a single
+other machine, is answered; other ports stay silent. A flood of SYNs pushes out the oldest of 8 half-open entries (10 s
+each) and costs no connection; a connection is made only for the ACK that matches the random initial number; inbound
+connections never take the last 2 of the stack's 8. A remote machine can still occupy the few waiting places of a port
+(denial of that server, not of the system).
+
+Passed descriptors (`SCM_RIGHTS`, `sock/rights.rs`) cannot form a cycle: Unix sockets that are not connected and `epoll`
+descriptors are not passed, and a message that would let a pipe carry itself is refused. At most 64 are under way, so a
+program cannot pile up kernel memory with them.
 
 ## Lessons from the CVE records
 

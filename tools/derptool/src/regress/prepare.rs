@@ -84,6 +84,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("ZNECRT.EXE", crate::ne16::startup()),
         ("ZNEUAF.EXE", crate::ne16::use_after_free()),
         ("ZNEWIN.EXE", crate::ne16::window()),
+        ("Z32.EXE", crate::pe32::program()),
+        ("Z32UNK.EXE", crate::pe32::unknown_import()),
+        ("Z32FLT.EXE", crate::pe32::fault()),
+        ("Z32BAD.EXE", crate::pe32::broken()),
     ]
     .into_iter()
     .map(|(name, bytes)| {

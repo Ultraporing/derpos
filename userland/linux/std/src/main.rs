@@ -73,6 +73,7 @@ fn main() {
         Some("distro") => distro::run(),
         Some("sockets") => net::sockets(args[2].parse().unwrap(), args[3].parse().unwrap()),
         Some("unixsock") => net::unix(),
+        Some("serve") => net::serve(args.get(2).and_then(|s| s.parse().ok()).unwrap_or(8080)),
         Some("procs") => net::procs(),
         Some("sys") => sys::run(),
         Some("faults") => faults::run(),

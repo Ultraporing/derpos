@@ -41,8 +41,8 @@ pub fn sockets(web: u16, echo: u16) {
     check("tcp", page(web));
     check("udp", udp(echo));
     check("refused", Ok(TcpStream::connect(("127.0.0.1", web)).is_err()));
-    // no server sockets on the network
-    check("listen", Ok(TcpListener::bind("0.0.0.0:8080").is_err()));
+    // a port for this machine only would be one for the network: there is no loopback
+    check("listen", Ok(TcpListener::bind("127.0.0.1:8081").is_err() && TcpListener::bind("0.0.0.0:80").is_err()));
     check("hostile", Ok(hostile()));
 }
 
@@ -100,9 +100,167 @@ fn hostile() -> bool {
     }
 }
 
+/// Waits on `port` for a `ping` from the network and answers it.
+pub fn serve(port: u16) {
+    check("inbound udp", Ok(UdpSocket::bind(("0.0.0.0", port)).is_ok()));
+    check("serve", answer(port));
+}
+
+fn answer(port: u16) -> std::io::Result<bool> {
+    let listener = TcpListener::bind(("0.0.0.0", port))?;
+    let taken = TcpListener::bind(("0.0.0.0", port)).is_err();
+    println!("serve: listening on {}", listener.local_addr()?);
+    // a caller that gave up before it was answered leaves an empty connection behind
+    loop {
+        let (mut stream, peer) = listener.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut line = [0u8; 5];
+        // and one that gave up after it had written has closed by now: its answer would reach nobody
+        if stream.read_exact(&mut line).is_ok() && &line == b"ping\n" && !closed(&stream)? {
+            stream.write_all(b"pong\n")?;
+            let local = stream.local_addr()?.port();
+            println!("serve: asked by {peer}");
+            return Ok(taken && local == port && !peer.ip().is_loopback() && peer.port() != 0);
+        }
+    }
+}
+
+/// Has the peer closed its side? A caller that still waits for the answer has not.
+fn closed(stream: &TcpStream) -> std::io::Result<bool> {
+    stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+    Ok(stream.peek(&mut [0]).is_ok_and(|n| n == 0))
+}
+
 pub fn unix() {
     check("unix", named());
     check("unix fork", across_fork());
+    check("unix passing", passing());
+    check("unix passing refused", Ok(passing_refused()));
+}
+
+/// `struct msghdr` with one vector and room for control data.
+#[repr(C)]
+struct Message {
+    name: usize,
+    name_length: u32,
+    vectors: *mut [usize; 2],
+    vector_count: usize,
+    control: *mut u64,
+    control_length: usize,
+    flags: u32,
+}
+
+unsafe extern "C" {
+    fn sendmsg(fd: i32, message: *const Message, flags: i32) -> isize;
+    fn recvmsg(fd: i32, message: *mut Message, flags: i32) -> isize;
+    fn socketpair(domain: i32, kind: i32, protocol: i32, fds: *mut i32) -> i32;
+    fn pipe(fds: *mut i32) -> i32;
+    fn write(fd: i32, data: *const u8, length: usize) -> isize;
+    fn read(fd: i32, data: *mut u8, length: usize) -> isize;
+}
+
+/// Sends one byte with the descriptors over `socket`.
+fn pass(socket: i32, fds: &[i32]) -> bool {
+    let mut byte = [b'x'];
+    let mut vector = [byte.as_mut_ptr() as usize, 1];
+    let mut control = [0u64; 16];
+    control[0] = 16 + 4 * fds.len() as u64;
+    control[1] = 1 | 1 << 32; // SOL_SOCKET, SCM_RIGHTS
+    for (i, &fd) in fds.iter().enumerate() {
+        control[2 + i / 2] |= (fd as u64) << (32 * (i % 2));
+    }
+    let message = Message {
+        name: 0,
+        name_length: 0,
+        vectors: &mut vector,
+        vector_count: 1,
+        control: control.as_mut_ptr(),
+        control_length: control[0] as usize,
+        flags: 0,
+    };
+    unsafe { sendmsg(socket, &message, 0) == 1 }
+}
+
+/// Receives up to 8 bytes; the descriptors that came with them, and the message flags.
+fn take(socket: i32, room: usize) -> (isize, Vec<i32>, u32) {
+    let mut bytes = [0u8; 8];
+    let mut vector = [bytes.as_mut_ptr() as usize, bytes.len()];
+    let mut control = [0u64; 8];
+    let mut message = Message {
+        name: 0,
+        name_length: 0,
+        vectors: &mut vector,
+        vector_count: 1,
+        control: control.as_mut_ptr(),
+        control_length: room,
+        flags: 0,
+    };
+    let n = unsafe { recvmsg(socket, &mut message, 0) };
+    let count = if message.control_length >= 16 { (control[0] as usize - 16) / 4 } else { 0 };
+    let fds = (0..count).map(|i| (control[2 + i / 2] >> (32 * (i % 2))) as i32).collect();
+    (n, fds, message.flags)
+}
+
+fn passing() -> std::io::Result<bool> {
+    let (mut ends, mut piped) = ([0i32; 2], [0i32; 2]);
+    unsafe {
+        if socketpair(1, 1, 0, ends.as_mut_ptr()) != 0 || pipe(piped.as_mut_ptr()) != 0 {
+            return Ok(false);
+        }
+    }
+    let child = unsafe { fork() };
+    if child == 0 {
+        // the child hands the write end of its pipe to the parent, with what was sent before it kept apart
+        let sent = unsafe { write(ends[1], b"ab".as_ptr(), 2) } == 2 && pass(ends[1], &[piped[1], piped[1]]);
+        unsafe { _exit(!sent as i32) }
+    }
+    let mut status = 0;
+    unsafe { waitpid(child, &mut status, 0) };
+    unsafe { close(piped[1]) };
+    let (before, none, _) = take(ends[0], 64);
+    let (with, fds, _) = take(ends[0], 64);
+    let mut got = [0u8; 3];
+    let wrote = fds.len() == 2 && unsafe { write(fds[0], b"hi".as_ptr(), 2) } == 2;
+    let read_back = unsafe { read(piped[0], got.as_mut_ptr(), 3) } == 2 && &got[..2] == b"hi";
+    fds.iter().for_each(|&fd| unsafe { _ = close(fd) });
+    // the last writer is gone once the passed copies are closed
+    let end = unsafe { read(piped[0], got.as_mut_ptr(), 3) } == 0;
+    // no room for the second descriptor: it is closed, and the message says so
+    let cut = pass(ends[1], &[piped[0], piped[0]]) && {
+        let (_, fds, flags) = take(ends[0], 20);
+        fds.iter().for_each(|&fd| unsafe { _ = close(fd) });
+        fds.len() == 1 && flags & 8 != 0
+    };
+    unsafe {
+        close(ends[0]);
+        close(ends[1]);
+        close(piped[0]);
+    }
+    Ok(status == 0 && before == 2 && none.is_empty() && with == 1 && wrote && read_back && end && cut)
+}
+
+/// What would keep itself alive is refused, as are too many and descriptors that are not there.
+fn passing_refused() -> bool {
+    let (mut a, mut b) = ([0i32; 2], [0i32; 2]);
+    unsafe {
+        if socketpair(1, 1, 0, a.as_mut_ptr()) != 0 || socketpair(1, 1, 0, b.as_mut_ptr()) != 0 {
+            return false;
+        }
+    }
+    // a socket into its own connection, and two that would carry each other
+    let own = !pass(a[0], &[a[1]]) && !pass(a[0], &[a[0]]);
+    let each_other = pass(a[0], &[b[1]]) && !pass(b[0], &[a[1]]);
+    let missing = !pass(a[0], &[900]);
+    let listener = UnixListener::bind("/tmp/p").is_ok_and(|l| !pass(a[0], &[l.as_raw_fd()]));
+    let many = !pass(a[0], &[1; 17]);
+    for fd in a.into_iter().chain(b) {
+        unsafe { close(fd) };
+    }
+    let all = own && each_other && missing && listener && many;
+    if !all {
+        println!("passing: own {own} each other {each_other} missing {missing} listener {listener} many {many}");
+    }
+    all
 }
 
 fn named() -> std::io::Result<bool> {
@@ -145,6 +303,7 @@ fn across_fork() -> std::io::Result<bool> {
 pub fn procs() {
     check("ps", process_list());
     check("statfs", Ok(volume_size()));
+    check("access", Ok(access_read_only()));
     check("mounts", mounts());
 }
 
@@ -184,6 +343,22 @@ fn volume_size() -> bool {
     // the call itself: the C library would write to the buffer first
     let bad = unsafe { syscall(137, c"/".as_ptr(), 8usize) } == -1;
     ok && bad && raw[2] > 0 && raw[3] > 0 && raw[3] <= raw[2]
+}
+
+/// Asking to write on the read-only system volume says so (EROFS), and not in the temporary folder.
+fn access_read_only() -> bool {
+    unsafe extern "C" {
+        fn access(path: *const c_char, mode: i32) -> i32;
+    }
+    let refused = unsafe { access(c"/".as_ptr(), 2) };
+    let error = std::io::Error::last_os_error().raw_os_error();
+    let _ = std::fs::write("/tmp/w", b"x");
+    let (read, tmp) = unsafe { (access(c"/".as_ptr(), 4), access(c"/tmp/w".as_ptr(), 2)) };
+    let all = refused == -1 && error == Some(30) && read == 0 && tmp == 0;
+    if !all {
+        println!("access: write {refused} ({error:?}), read {read}, /tmp {tmp}");
+    }
+    all
 }
 
 fn mounts() -> std::io::Result<bool> {

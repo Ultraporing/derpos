@@ -168,15 +168,25 @@ fn fail(text: &str) {
     script::fail();
 }
 
-/// `linux [-s <volume>] <program> [args]`, `linux [-s <volume>] -l [part]`.
+/// `linux [-s <volume>] [--listen] <program> [args]`, `linux [-s <volume>] -l [part]`.
 pub(super) fn run_linux(args: &str, files: &mut Files) {
-    let words = crate::pipe::words(args);
-    let (volume, words) = match words.first().map(String::as_str) {
-        Some("-s") if words.len() >= 2 => (Some(words[1].clone()), &words[2..]),
-        _ => (None, &words[..]),
-    };
+    let all = crate::pipe::words(args);
+    let (mut volume, mut listen, mut words) = (None, false, &all[..]);
+    loop {
+        match words.first().map(String::as_str) {
+            Some("-s") if words.len() >= 2 => {
+                volume = Some(words[1].clone());
+                words = &words[2..];
+            }
+            Some("--listen") => {
+                listen = true;
+                words = &words[1..];
+            }
+            _ => break,
+        }
+    }
     let Some(name) = words.first() else {
-        fail("usage: linux [-s <volume>] <program> [args], linux [-s <volume>] -l [part of a name]");
+        fail("usage: linux [-s <volume>] [--listen] <program> [args], linux [-s <volume>] -l [part of a name]");
         return;
     };
     let systems = systems(files, volume.as_deref());
@@ -207,11 +217,11 @@ pub(super) fn run_linux(args: &str, files: &mut Files) {
         fail(&format!("error: {name}: not a program of the installed Linux"));
         return;
     };
-    run_in(files, root, &path, &words[1..], background);
+    run_in(files, root, &path, &words[1..], background, listen);
 }
 
 /// Starts the program on a thread of its own; its requests are answered at the prompt (shell/linuxjobs.rs).
-fn start(files: &mut Files, root: Root, at: &str, words: &[&str]) {
+fn start(files: &mut Files, root: Root, at: &str, words: &[&str], listen: bool) {
     let file = match files.for_program(|f| f.read(at)) {
         Ok(file) if file.starts_with(b"MZ") => {
             return fail(&format!("error: {}: {}", words[0], process::NOT_OF_SYSTEM));
@@ -220,7 +230,7 @@ fn start(files: &mut Files, root: Root, at: &str, words: &[&str]) {
         Err(e) => return fail(&format!("error: {e}")),
     };
     let arguments = words.iter().map(|w| String::from(*w)).collect();
-    match process::start_background(words[0], file, arguments) {
+    match process::start_background(words[0], file, arguments, listen) {
         Ok(id) => {
             super::linuxjobs::add(id, root);
             println!("[{id}] started {}", words[0]);
@@ -229,7 +239,7 @@ fn start(files: &mut Files, root: Root, at: &str, words: &[&str]) {
     }
 }
 
-fn run_in(files: &mut Files, root: Root, path: &str, rest: &[String], background: bool) {
+fn run_in(files: &mut Files, root: Root, path: &str, rest: &[String], background: bool, listen: bool) {
     // a script: the interpreter its first line names runs, with the script as its argument
     let front = match files.for_program(|f| interpreter(f, path, &|p| root.path(p))) {
         Ok(front) => front,
@@ -238,7 +248,7 @@ fn run_in(files: &mut Files, root: Root, path: &str, rest: &[String], background
     let words: Vec<&str> = front.iter().map(String::as_str).chain([path]).chain(rest.iter().map(|w| &**w)).collect();
     let at = root.path(words[0]);
     if background {
-        return start(files, root, &at, &words);
+        return start(files, root, &at, &words, listen);
     }
     let foreground = !console::capturing() || console::in_terminal();
     let result = files.for_program(|f| f.read(&at)).map_err(String::from).and_then(|file| {
@@ -247,7 +257,7 @@ fn run_in(files: &mut Files, root: Root, path: &str, rest: &[String], background
         }
         let mut tmp = Tmp::default();
         let serve = |request| root.serve(files, &mut tmp, request);
-        process::run(&file, &words, serve, foreground.then_some(input::console_target()))
+        process::run(&file, &words, serve, foreground.then_some(input::console_target()), listen)
     });
     match result {
         Ok(0) => {}

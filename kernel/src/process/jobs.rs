@@ -28,7 +28,7 @@ static BG_RESPONSES: Lock<Vec<(u32, Response)>> = Lock::new(Vec::new());
 
 /// Starts a program on a thread of its own. Its file requests wait in a queue that
 /// the shell serves (`next_background_request`) whenever it is at the prompt.
-pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Result<u32, String> {
+pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>, listen: bool) -> Result<u32, String> {
     {
         let jobs = JOBS.lock();
         if jobs.iter().filter(|j| j.exit.is_none()).count() >= 8 {
@@ -67,7 +67,7 @@ pub fn start_background(name: &str, file: Vec<u8>, arguments: Vec<String>) -> Re
                 task::wait(key(&BG_RESPONSES), 1);
             }
         };
-        let code = match run_with(Some(id), owner, &file, &words, serve, None) {
+        let code = match run_with(Some(id), owner, &file, &words, serve, None, listen) {
             Ok(code) => code,
             Err(e) => {
                 console::print_for(
@@ -135,7 +135,7 @@ pub fn start_interactive(arguments: Vec<String>, terminal: u8) -> Result<u32, St
         };
         let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
         let outcome = match serve(Request::Load(path.clone())) {
-            Ok(file) => run_with(Some(id), terminal, &file, &words, serve, Some(Target::job(id))),
+            Ok(file) => run_with(Some(id), terminal, &file, &words, serve, Some(Target::job(id)), false),
             Err(e) => Err(String::from(e)),
         };
         let (code, text) = match outcome {

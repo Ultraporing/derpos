@@ -55,11 +55,21 @@ pub fn g_net(r: &mut R) {
         ])
     });
     let echo = udp_echo();
-    let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run musl.elf sockets {web_port} {echo}")]);
+    let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo}")]);
+    let inbound = free_port();
+    let serve = p.add(steps!["mount d0p1", "run --listen musl.elf serve 8080"]);
+    let closed = p.add(steps!["mount d0p1", "run musl.elf serve 8081"]);
+    let asked = ask_server(inbound);
     let mut extra = sv!["-cpu", "max"];
     extra.extend(r.ide("net.img", false));
-    extra.extend(netargs());
+    extra.extend(sv![
+        "-netdev",
+        format!("user,id=n0,hostfwd=tcp:127.0.0.1:{inbound}-:8080"),
+        "-device",
+        "e1000,netdev=n0"
+    ]);
     let all = r.boot(extra, p.steps);
+    let answered = asked.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
 
     let o = all.seg(web);
     r.check("network card found", o[0].contains("e1000") && o[0].contains("link up"));
@@ -98,8 +108,18 @@ pub fn g_net(r: &mut R) {
     r.check("sockets of a Linux program: TCP to a web server", s.contains("tcp ok"));
     r.check("sockets of a Linux program: UDP datagrams", s.contains("udp ok"));
     r.check(
-        "sockets of a Linux program: no loopback, no server socket, bad arguments refused",
+        "sockets of a Linux program: no loopback, nothing listens for this machine only, bad arguments refused",
         ["refused ok", "listen ok", "hostile ok"].iter().all(|w| s.contains(w)),
+    );
+    let served = &all.seg(serve)[1];
+    r.check("sockets of a Linux program: a listening port is reached from the network", answered);
+    r.check("sockets of a Linux program: accept names the peer and the port", served.contains("serve ok"));
+    let refused = &all.seg(closed)[1];
+    r.check(
+        "sockets of a Linux program: without --listen nothing is reached from the network, said once",
+        served.contains("inbound udp ok")
+            && ["inbound udp wrong", "serve failed"].iter().all(|w| refused.contains(w))
+            && refused.matches("refused: this program").count() == 1,
     );
 
     match https {
@@ -298,6 +318,26 @@ fn tls_setup(r: &R) -> Option<Tls> {
 }
 
 /// Sends every datagram back to its sender (the guest reaches the host's loopback at 10.0.2.2); ends with derptool.
+/// Asks the server in the test machine until it answers (it starts late in the boot); sends then.
+fn ask_server(port: u16) -> std::sync::mpsc::Receiver<()> {
+    use std::io::{Read, Write};
+    let (answered, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(240);
+        while std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+            let mut answer = [0u8; 5];
+            if stream.write_all(b"ping\n").is_ok() && stream.read_exact(&mut answer).is_ok() && &answer == b"pong\n" {
+                let _ = answered.send(());
+                return;
+            }
+        }
+    });
+    receiver
+}
+
 fn udp_echo() -> u16 {
     let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap_or_else(|e| fatal(&format!("udp echo: {e}")));
     let port = socket.local_addr().map_or(0, |a| a.port());

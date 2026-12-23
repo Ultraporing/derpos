@@ -3,18 +3,22 @@
 //! serial console and copy-on-write disks; the files and volumes are only read.
 
 mod disks;
+mod network;
+mod window;
 
 use crate::files::Files;
 use crate::input::{self, Event, Mods};
-use crate::vm::guest::{Console, Guest, HUGE, LINES};
+use crate::vm::guest::{Console, Guest, HUGE, LINES, Report, Screen};
 use crate::{console, cpu, mem, println, script, task};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use disks::{Disks, Source};
+use network::Network;
+use window::Window;
 
 const USAGE: &str = "usage: guest [-m MiB] [-t seconds] [-c \"kernel arguments\"] [-d volume|image]... \
-                     [-o system | <bzImage> [initrd]]";
+                     [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]";
 /// Typed bytes that wait for the guest.
 const TYPED_ROOM: usize = 4096;
 /// Memory without `-m`: half of what is free, within these.
@@ -71,6 +75,7 @@ struct Terminal {
     /// When the keys were looked at last (TSC).
     looked: u64,
     deadline: Option<cpu::Deadline>,
+    window: Option<Window>,
 }
 
 impl Terminal {
@@ -116,6 +121,10 @@ impl Console for Terminal {
         if now.wrapping_sub(self.looked) > cpu::tsc_per_second() / 200 {
             self.looked = now;
             self.read_keys();
+            if let Some(window) = &mut self.window {
+                window.read();
+                self.stopped |= window.closed;
+            }
         }
         self.stopped || script::interrupted() || self.deadline.as_ref().is_some_and(|d| d.expired())
     }
@@ -123,6 +132,16 @@ impl Console for Terminal {
     fn idle(&mut self, microseconds: u64) {
         // short enough that a key is seen soon
         task::sleep_us(microseconds.clamp(50, 10_000));
+    }
+
+    fn report(&mut self) -> Option<Report> {
+        self.window.as_mut()?.report()
+    }
+
+    fn picture(&mut self, bytes: &[u8]) {
+        if let Some(window) = &mut self.window {
+            window.show(bytes);
+        }
     }
 }
 
@@ -151,6 +170,8 @@ struct Options {
     disks: Vec<String>,
     system: Option<String>,
     paths: Vec<String>,
+    screen: Option<Screen>,
+    network: bool,
 }
 
 fn parse(args: &str) -> Option<Options> {
@@ -163,6 +184,9 @@ fn parse(args: &str) -> Option<Options> {
             "-c" => o.extra = words.next()?,
             "-d" => o.disks.push(words.next()?),
             "-o" => o.system = Some(words.next()?),
+            "-g" => o.screen = Some(o.screen.unwrap_or(window::DEFAULT)),
+            "-n" => o.network = true,
+            "-G" => o.screen = Some(window::size(&words.next()?)?),
             _ => o.paths.push(word),
         }
     }
@@ -199,7 +223,7 @@ fn prepare(o: &Options, files: &mut Files) -> Option<Boot> {
             };
             let flags = found.flags.unwrap_or_default();
             // `modules` is read by Alpine's initial RAM disk, the others ignore it
-            let arguments = alloc::format!("root=/dev/vda rw modules=ext4 {flags}");
+            let arguments = alloc::format!("root=/dev/vda rw modules=ext4,simpledrm {flags}");
             let disks = found.disks.into_iter().map(Source::Volume).collect();
             Boot { kernel: found.kernel, initrd: found.initrd, disks, arguments }
         }
@@ -239,15 +263,33 @@ fn run(args: &str, files: &mut Files) -> bool {
     // no APIC: the two interrupt controllers and the timer are all there is, and PCI only for the disks. The timer's
     // rate is told, as it cannot be measured well from inside.
     let cmdline = alloc::format!(
-        "console=ttyS0 reboot=k panic=-1 nolapic noapic pci={} tsc=reliable tsc_early_khz={} {} {}",
-        if boot.disks.is_empty() { "off" } else { "conf1" },
+        "{}console=ttyS0 reboot=k panic=-1 nolapic noapic pci={} tsc=reliable tsc_early_khz={} {} {}",
+        // the screen first: the last console named is the one of /dev/console, which stays the serial one
+        if o.screen.is_some() { "console=tty0 " } else { "" },
+        if boot.disks.is_empty() && !o.network { "off" } else { "conf1" },
         cpu::tsc_per_second() / 1000,
         boot.arguments,
         o.extra
     );
     let sizes: Vec<u64> = boot.disks.iter().map(Source::sectors).collect();
-    let mut machine = match Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline.trim_end(), &sizes, overlay) {
-        Ok(machine) => machine,
+    let mut machine =
+        match Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline.trim_end(), &sizes, overlay, o.screen, o.network)
+        {
+            Ok(machine) => machine,
+            Err(e) => {
+                println!("guest: {e}");
+                return false;
+            }
+        };
+    let window = match o.screen.map(Window::open).transpose() {
+        Ok(window) => window,
+        Err(e) => {
+            println!("guest: {e}");
+            return false;
+        }
+    };
+    let mut network = match Network::open(o.network) {
+        Ok(network) => network,
         Err(e) => {
             println!("guest: {e}");
             return false;
@@ -266,8 +308,9 @@ fn run(args: &str, files: &mut Files) -> bool {
         stopped: false,
         looked: 0,
         deadline: o.seconds.map(|s| cpu::Deadline::after_ms(s * 1000)),
+        window,
     };
-    let end = machine.run(&mut terminal, &mut disks);
+    let end = machine.run(&mut terminal, &mut disks, &mut network);
     println!("\nguest: {end}");
     true
 }

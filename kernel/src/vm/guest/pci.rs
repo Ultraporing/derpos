@@ -1,19 +1,45 @@
-//! The guest's PCI bus, reached through ports 0xCF8 and 0xCFC: a host bridge and one virtio disk per slot after it.
+//! The guest's PCI bus, reached through ports 0xCF8 and 0xCFC: a host bridge, a virtio disk per slot after it and
+//! then the network card, if the guest has one.
 //! Uses nothing of the kernel, so `derptool` tests it.
 
+use super::netdev::{Link, Nic};
 use super::overlay::{Backing, Overlay};
 use super::virtio::Block;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 /// Interrupt lines of the disks, one each.
 pub const LINES: [u8; 6] = [5, 9, 10, 11, 14, 15];
+/// Interrupt line of the network card.
+const NET_LINE: u8 = 3;
 /// Ports of one device.
 const SPAN: u16 = 64;
 /// Where the ports of the first device are until the guest moves them.
 const PORTS: u16 = 0xC000;
 
+enum Device {
+    Disk(Block),
+    Net(Box<Nic>),
+}
+
+impl Device {
+    fn read(&mut self, offset: u16, bytes: u8) -> u32 {
+        match self {
+            Device::Disk(d) => d.read(offset, bytes),
+            Device::Net(n) => n.read(offset, bytes),
+        }
+    }
+
+    fn write(&mut self, offset: u16, value: u32) {
+        match self {
+            Device::Disk(d) => d.write(offset, value),
+            Device::Net(n) => n.write(offset, value),
+        }
+    }
+}
+
 struct Slot {
-    block: Block,
+    device: Device,
     command: u16,
     ports: u16,
     line: u8,
@@ -29,19 +55,24 @@ pub struct Bus {
 
 impl Bus {
     /// Disk `i` has the sector count `sectors[i]`; together their changes may take `limit` bytes.
-    pub fn new(sectors: &[u64], limit: usize) -> Bus {
+    pub fn new(sectors: &[u64], limit: usize, network: bool) -> Bus {
         let count = sectors.len().min(LINES.len());
-        let slots = sectors[..count]
+        let mut slots: Vec<Slot> = sectors[..count]
             .iter()
             .enumerate()
             .map(|(i, &sectors)| Slot {
-                block: Block::new(Overlay::new(i, sectors, limit / count)),
+                device: Device::Disk(Block::new(Overlay::new(i, sectors, limit / count))),
                 command: 1,
                 ports: PORTS + i as u16 * SPAN,
                 line: LINES[i],
                 raised: false,
             })
             .collect();
+        if network {
+            let ports = PORTS + count as u16 * SPAN;
+            let device = Device::Net(Box::default());
+            slots.push(Slot { device, command: 1, ports, line: NET_LINE, raised: false });
+        }
         Bus { address: 0, slots }
     }
 
@@ -66,11 +97,17 @@ impl Bus {
         }
         let Some(slot) = self.slots.get(device - 1) else { return u32::MAX };
         match register {
-            0x00 => 0x1001_1AF4, // virtio block, transitional
+            // virtio block and network card, transitional
+            0x00 if matches!(slot.device, Device::Net(_)) => 0x1000_1AF4,
+            0x00 => 0x1001_1AF4,
             0x04 => u32::from(slot.command),
-            0x08 => 0x0100_0000, // mass storage, revision 0 (legacy)
+            // revision 0 (legacy): a network controller or mass storage
+            0x08 if matches!(slot.device, Device::Net(_)) => 0x0200_0000,
+            0x08 => 0x0100_0000,
             0x10 => u32::from(slot.ports) | 1,
-            0x2C => 0x0002_1AF4, // subsystem: block device
+            // subsystem: network or block device
+            0x2C if matches!(slot.device, Device::Net(_)) => 0x0001_1AF4,
+            0x2C => 0x0002_1AF4,
             0x3C => 0x0100 | u32::from(slot.line),
             _ => 0,
         }
@@ -92,12 +129,12 @@ impl Bus {
     }
 
     /// The device whose ports include `port`, and the register.
-    fn device(&mut self, port: u16) -> Option<(&mut Block, u16)> {
+    fn device(&mut self, port: u16) -> Option<(&mut Device, u16)> {
         let slot = self
             .slots
             .iter_mut()
             .find(|s| s.command & 1 != 0 && port.checked_sub(s.ports).is_some_and(|o| o < SPAN))?;
-        Some((&mut slot.block, port - slot.ports))
+        Some((&mut slot.device, port - slot.ports))
     }
 
     /// `IN` of `bytes` from `port`; `None` if the port is none of the bus.
@@ -105,7 +142,7 @@ impl Bus {
         match port {
             0xCF8 if bytes == 4 => Some(self.address),
             0xCFC..=0xCFF => Some(self.config() >> (u32::from(port & 3) * 8)),
-            _ => self.device(port).map(|(block, at)| block.read(at, bytes)),
+            _ => self.device(port).map(|(device, at)| device.read(at, bytes)),
         }
     }
 
@@ -118,21 +155,35 @@ impl Bus {
                 self.configure(merged);
             }
             _ => match self.device(port) {
-                Some((block, at)) => block.write(at, value),
+                Some((device, at)) => device.write(at, value),
                 None => return false,
             },
         }
         true
     }
 
-    /// Serves the disks; calls `change(line, level)` for every interrupt line that changed.
-    pub fn serve(&mut self, ram: &mut [u8], backing: &mut dyn Backing, mut change: impl FnMut(u8, bool)) {
+    /// Serves the devices; calls `change(line, level)` for every interrupt line that changed.
+    pub fn serve(
+        &mut self,
+        ram: &mut [u8],
+        backing: &mut dyn Backing,
+        link: &mut dyn Link,
+        mut change: impl FnMut(u8, bool),
+    ) {
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            slot.block.serve(ram, backing);
-            let level = slot.block.line();
+            let (line, level) = match &mut slot.device {
+                Device::Disk(disk) => {
+                    disk.serve(ram, backing);
+                    (LINES[i], disk.line())
+                }
+                Device::Net(nic) => {
+                    nic.serve(ram, link);
+                    (NET_LINE, nic.line())
+                }
+            };
             if level != slot.raised {
                 slot.raised = level;
-                change(LINES[i], level);
+                change(line, level);
             }
         }
     }
