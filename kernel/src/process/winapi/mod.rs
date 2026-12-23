@@ -127,6 +127,7 @@ mod find;
 mod formatmsg;
 mod gdi;
 mod ioops;
+mod legacypool;
 mod locale;
 mod mapping;
 mod memapi;
@@ -138,6 +139,7 @@ mod namedpipes;
 mod ntpipes;
 mod ordinals;
 mod overlapped;
+mod pathinfo;
 pub(super) mod paths;
 mod pe;
 mod pecheck;
@@ -303,7 +305,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 45] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -320,6 +322,8 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 43] = [
     memapi::call,
     mapping::call,
     poolapi::call,
+    legacypool::call,
+    pathinfo::call,
     formatmsg::call,
     timeapi::call,
     locale::call,

@@ -9,7 +9,7 @@
 //! The objects of the program are handles into a table (not addresses): a program that forges one finds nothing. The
 //! callbacks of the program run in a private pool exactly like in the default one: the pool functions only count.
 
-use super::sync::{EVENT_AUTO, EVENT_MANUAL, STATE, WAIT_FAILED, WAIT_TIMEOUT};
+use super::sync::{WAIT_FAILED, WAIT_TIMEOUT};
 use super::*;
 use alloc::collections::VecDeque;
 
@@ -48,11 +48,33 @@ pub(super) struct Object {
     /// Wait: the handle waited for, while `armed`.
     pub(super) target: u64,
     pub(super) armed: bool,
+    /// A timer or wait of the older functions (legacypool.rs).
+    pub(super) old: Option<Old>,
+}
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct Old {
+    /// Wait: the timeout in milliseconds with which it is armed again after its callback; None: it runs once.
+    pub(super) again: Option<u64>,
+    /// The event to set when the last callback of the closed object ended.
+    pub(super) done: u64,
 }
 
 impl Object {
     pub(super) fn new(kind: Kind, callback: u64, context: u64, group: u64) -> Self {
-        Object { kind, callback, context, group, pending: 0, closed: false, due: 0, period: 0, target: 0, armed: false }
+        Object {
+            kind,
+            callback,
+            context,
+            group,
+            pending: 0,
+            closed: false,
+            due: 0,
+            period: 0,
+            target: 0,
+            armed: false,
+            old: None,
+        }
     }
 }
 
@@ -155,14 +177,28 @@ impl Pool {
         true
     }
 
-    fn finished(&mut self, slot: Option<usize>) {
-        let Some(index) = slot else { return };
-        if let Some(object) = self.slots[index].object.as_mut() {
-            object.pending = object.pending.saturating_sub(1);
-            if object.closed && object.pending == 0 {
-                self.release(index);
-            }
+    /// A callback ended. The event to set, if the object was closed and waits for this.
+    fn finished(&mut self, slot: Option<usize>) -> u64 {
+        let Some(index) = slot else { return 0 };
+        let Some(object) = self.slots[index].object.as_mut() else { return 0 };
+        object.pending = object.pending.saturating_sub(1);
+        if object.pending != 0 {
+            return 0;
         }
+        if object.closed {
+            let done = object.old.map_or(0, |o| o.done);
+            self.release(index);
+            return done;
+        }
+        if let Some(again) = object.old.and_then(|o| o.again) {
+            (object.armed, object.due) = (true, deadline_in(again).unwrap_or(0));
+        }
+        0
+    }
+
+    /// Whether the handle is a timer or wait of the older functions.
+    pub(super) fn is_old(&self, handle: u64, kind: Kind) -> bool {
+        self.find(handle, kind).is_some_and(|i| self.slots[i].object.as_ref().is_some_and(|o| o.old.is_some()))
     }
 
     /// Callbacks of the object that are queued and not started are dropped. How many were.
@@ -306,7 +342,11 @@ impl Process {
                 Kind::Timer if object.due != 0 && now >= object.due => {
                     let (due, period) = (object.due, object.period);
                     object.due = if period == 0 { 0 } else { due + ((now - due) / period + 1) * period };
-                    jobs.push(Job::new(Some(index), object.callback, [INSTANCE, object.context, handle, 0]));
+                    let args = match object.old {
+                        Some(_) => [object.context, 1, 0, 0],
+                        None => [INSTANCE, object.context, handle, 0],
+                    };
+                    jobs.push(Job::new(Some(index), object.callback, args));
                 }
                 Kind::Wait if object.armed && poll => waits.push(index),
                 _ => {}
@@ -331,11 +371,19 @@ impl Process {
                 }
                 _ => WAIT_FAILED,
             };
+            let mut old = false;
             if let Some(object) = self.winx.pool.slots[index].object.as_mut() {
                 object.armed = false;
+                old = object.old.is_some();
             }
             if result != WAIT_FAILED {
-                jobs.push(Job::new(Some(index), callback, [INSTANCE, context, handle, result]));
+                // the older callback is told only whether the time ran out
+                let args = if old {
+                    [context, u64::from(result == WAIT_TIMEOUT), 0, 0]
+                } else {
+                    [INSTANCE, context, handle, result]
+                };
+                jobs.push(Job::new(Some(index), callback, args));
             }
         }
         for job in jobs {
@@ -358,11 +406,9 @@ impl Process {
         };
         if let Some(slot) = self.winx.pool.workers[index].running.take() {
             let event = core::mem::take(&mut self.winx.pool.workers[index].event);
-            self.winx.pool.finished(slot);
-            if matches!(self.object_kind(event), Some(EVENT_MANUAL | EVENT_AUTO)) {
-                self.word(event, STATE).store(1, Ordering::Release);
-                self.futex_wake(event, u64::MAX);
-            }
+            let done = self.winx.pool.finished(slot);
+            self.signal_event(event);
+            self.signal_event(done);
             self.pool_kick();
         }
         let poll = self.winx.pool.workers.iter().find(|w| w.running.is_none()).is_some_and(|w| w.tid == tid);

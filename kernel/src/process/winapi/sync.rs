@@ -123,6 +123,21 @@ impl Process {
         handle
     }
 
+    /// `OpenEvent` and the like: another handle of the object of this name and of one of these kinds, else 0.
+    fn open_object(&mut self, name: u64, wide: bool, kinds: [u64; 2]) -> u64 {
+        let found = self.text_of(name, -1, wide).filter(|_| name != 0).and_then(|n| self.named_object(&n));
+        match found.filter(|&h| self.object_kind(h).is_some_and(|k| kinds.contains(&k))) {
+            Some(handle) => {
+                self.word(handle, REFERENCES).fetch_add(1, Ordering::AcqRel);
+                handle
+            }
+            None => {
+                self.set_error(2);
+                0
+            }
+        }
+    }
+
     /// The object that has this name.
     pub(super) fn named_object(&self, name: &str) -> Option<u64> {
         self.winx.waitable.names.iter().find(|(n, _)| n == name).map(|(_, h)| *h)
@@ -383,6 +398,15 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 let _ = p.try_take(handle, MUTEX);
             }
             Done::Return(handle)
+        }
+        // OpenEvent, OpenSemaphore, OpenMutex(access, inherit, name): only what has the name already
+        "OpenEventA" | "OpenEventW" | "OpenSemaphoreA" | "OpenSemaphoreW" | "OpenMutexA" | "OpenMutexW" => {
+            let kinds = match name.as_bytes()[4] {
+                b'E' => [EVENT_MANUAL, EVENT_AUTO],
+                b'S' => [SEMAPHORE; 2],
+                _ => [MUTEX; 2],
+            };
+            Done::Return(p.open_object(a[2], wide, kinds))
         }
         "SetEvent" | "ResetEvent" => match p.object_kind(a[0]) {
             Some(EVENT_MANUAL | EVENT_AUTO) => {

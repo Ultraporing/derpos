@@ -190,6 +190,7 @@ pub const STICK: Group = Group {
         "Windows program: writes in its folder, the profile and temp of an installed Windows",
         "Windows program: writes elsewhere on an installed Windows are refused and said",
         "Windows program: DllMain and TLS callbacks at thread and process ends, FreeLibrary, a refusing DllMain",
+        "Windows program: names of handles, SearchPath, volumes, opened objects and the older thread pool",
         "lsblk names BitLocker and APFS",
         "mount explains an unsupported volume",
     ],

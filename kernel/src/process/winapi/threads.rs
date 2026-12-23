@@ -241,6 +241,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             Done::Return(1)
         }
+        // InitializeSRWLock and InitializeConditionVariable: both start as zero
+        "InitializeSRWLock" | "InitializeConditionVariable" => {
+            p.store_qword(a[0], 0);
+            none
+        }
+        // SleepConditionVariableCS(condition, section, milliseconds)
+        "SleepConditionVariableCS" => Done::Return(p.sleep_on_section(a[0], a[1], a[2]) as u64),
         "WakeConditionVariable" | "WakeAllConditionVariable" => {
             if p.accessible(a[0], 4, true) {
                 unsafe { (&*(a[0] as *const AtomicU32)).fetch_add(1, Ordering::Release) };
