@@ -42,6 +42,8 @@ data you care about.
 | ![A Windows program's message box with Yes, No and Cancel on the desktop](docs/screenshots/win-messagebox.png) | ![A 16-bit Windows program's window with text and a filled rectangle](docs/screenshots/win-16bit.png) |
 | **Process monitor (`top`)** | **Explorer context menu** |
 | ![top: CPU load bars, memory and the thread list](docs/screenshots/top.png) | ![Right-click menu on a file of a read-only volume: Rename and Delete greyed, Remount offered](docs/screenshots/explorer-context-menu.png) |
+| **Guest with UEFI firmware** | |
+| ![Linux, started by OVMF in a virtual machine, printing into the firmware's screen in a desktop window](docs/screenshots/guest-firmware.png) | |
 | **Text editor (desktop)** | **`edit` (text mode)** |
 | ![Text editor with Save, Save As and Remount on a read-only volume](docs/screenshots/text-editor.png) | ![edit in text mode: nano-like editor with status line, key help and Markdown highlighting](docs/screenshots/edit.png) |
 | **Scroll bar** | **Unlocking a LUKS volume** |

@@ -1,6 +1,6 @@
 //! `IN` and `OUT` of the guest: the devices of a PC that are reached through ports.
 
-use super::{Console, Guest, acpi, pit};
+use super::{Console, Guest, acpi, pit, screen};
 use alloc::string::String;
 
 /// SCI_EN: the guest is in ACPI mode from the start.
@@ -83,6 +83,12 @@ impl Guest {
             (0x510, 2) if self.firmware.is_some() => {
                 if let Some(firmware) = &mut self.firmware {
                     firmware.select(wide as u16);
+                }
+            }
+            (0x511, 1) => {
+                // the firmware says where its picture is; an insane one is not shown
+                if let Some(config) = self.firmware.as_mut().and_then(|f| f.write(value)) {
+                    self.screen = screen::ramfb(config, self.ram.bytes().len());
                 }
             }
             // the reset control register of the chipset

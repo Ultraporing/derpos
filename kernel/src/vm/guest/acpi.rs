@@ -61,7 +61,21 @@ fn window(tag: u8, kind: u8, flags: u8, first: u32, last: u32, wide: usize) -> V
     d
 }
 
-/// The differentiated system description: the PCI bus with the interrupt of each device, and how to switch off.
+/// A device with a hardware identifier, I/O port descriptors and one interrupt line.
+fn ps2(id: &[u8; 4], hid: u32, ports: &[u8], line: u8) -> Vec<u8> {
+    let mut resources = ports.to_vec();
+    resources.push(0x22); // IRQ without flags
+    resources.extend_from_slice(&(1u16 << line).to_le_bytes());
+    resources.extend_from_slice(&[0x79, 0]);
+    let buffer = [&[0x0A, resources.len() as u8][..], &resources].concat();
+    let mut body = id.to_vec();
+    body.extend(name(b"_HID", &dword(hid)));
+    body.extend(name(b"_CRS", &package(&[0x11], &buffer)));
+    package(&[0x5B, 0x82], &body)
+}
+
+/// The differentiated system description: the PCI bus with the interrupt of each device, the keyboard controller's
+/// keyboard and mouse, and how to switch off.
 fn dsdt(interrupts: &[(u8, u8)], devices: u32) -> Vec<u8> {
     let mut resources = window(0x88, 2, 0, 0, 0xFF, 2);
     resources.extend_from_slice(&[0x47, 1, 0xF8, 0x0C, 0xF8, 0x0C, 1, 8]); // the configuration ports
@@ -85,7 +99,12 @@ fn dsdt(interrupts: &[(u8, u8)], devices: u32) -> Vec<u8> {
     bus.extend(name(b"_ADR", &[0]));
     bus.extend(name(b"_CRS", &package(&[0x11], &buffer)));
     bus.extend(name(b"_PRT", &routes));
-    let mut body = package(&[0x10], &[&b"\\_SB_"[..], &package(&[0x5B, 0x82], &bus)].concat());
+    let mut devices = package(&[0x5B, 0x82], &bus);
+    // the keyboard controller's two devices: without them ACPI systems such as Windows look for none
+    let ports = [0x47, 1, 0x60, 0, 0x60, 0, 1, 1, 0x47, 1, 0x64, 0, 0x64, 0, 1, 1];
+    devices.extend(ps2(b"KBD_", 0x0303_D041, &ports, 1)); // PNP0303
+    devices.extend(ps2(b"MOU_", 0x130F_D041, &[], 12)); // PNP0F13
+    let mut body = package(&[0x10], &[&b"\\_SB_"[..], &devices].concat());
     // \_S5: the sleep type that means "off"
     body.extend([&[0x08u8][..], b"\\_S5_", &package(&[0x12], &[4, 0x0A, 5, 0x0A, 5, 0, 0])].concat());
     table(b"DSDT", 2, &body)

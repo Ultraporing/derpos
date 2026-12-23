@@ -8,7 +8,7 @@ mod window;
 
 use crate::files::Files;
 use crate::input::{self, Event, Mods};
-use crate::vm::guest::{Console, Guest, HUGE, LINES, Report, Screen};
+use crate::vm::guest::{Console, Frame, Guest, HUGE, LINES, Report, Screen};
 use crate::{console, cpu, mem, println, script, task};
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -138,9 +138,9 @@ impl Console for Terminal {
         self.window.as_mut()?.report()
     }
 
-    fn picture(&mut self, bytes: &[u8]) {
+    fn picture(&mut self, bytes: &[u8], frame: Frame) {
         if let Some(window) = &mut self.window {
-            window.show(bytes);
+            window.show(bytes, frame);
         }
     }
 }
@@ -194,8 +194,8 @@ fn parse(args: &str) -> Option<Options> {
         }
     }
     let both = o.system.is_some() && !o.paths.is_empty();
-    // firmware boots from its disks and has no frame buffer yet
-    let other = o.system.is_some() || !o.paths.is_empty() || !o.extra.is_empty() || o.screen.is_some();
+    // firmware boots from its disks
+    let other = o.system.is_some() || !o.paths.is_empty() || !o.extra.is_empty();
     let mixed = o.firmware.is_some() && other;
     (o.paths.len() <= 2 && o.disks.len() <= LINES.len() && !both && !mixed).then_some(o)
 }
@@ -284,7 +284,7 @@ fn run(args: &str, files: &mut Files) -> bool {
     );
     let sizes: Vec<u64> = boot.disks.iter().map(Source::sectors).collect();
     let started = if o.firmware.is_some() {
-        Guest::firmware(bytes, &boot.kernel, &sizes, overlay, o.network)
+        Guest::firmware(bytes, &boot.kernel, &sizes, overlay, o.network, o.screen.is_some())
     } else {
         Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline.trim_end(), &sizes, overlay, o.screen, o.network)
     };

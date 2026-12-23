@@ -18,13 +18,15 @@ const MEMORY_MIN: usize = 128 << 20;
 const SIGNATURE: u64 = 0x600;
 
 impl Guest {
-    /// A guest with `bytes` of memory that runs the firmware `image`, with disks and a network card as for Linux.
+    /// A guest with `bytes` of memory that runs the firmware `image`, with disks and a network card as for Linux, and
+    /// with `screen` a picture the firmware sets up.
     pub fn firmware(
         bytes: usize,
         image: &[u8],
         disks: &[u64],
         overlay: usize,
         network: bool,
+        screen: bool,
     ) -> Result<Guest, &'static str> {
         svm::available()?;
         if image.len() < IMAGE_MIN || image.len() > IMAGE_MAX || image.len() % 4096 != 0 {
@@ -35,7 +37,7 @@ impl Guest {
         }
         let ram = Ram::with_rom(bytes, image)?;
         let pci = Bus::with_south_bridge(disks, overlay, network);
-        let firmware = FwCfg::new(bytes as u64, &pci.interrupts());
+        let firmware = FwCfg::new(bytes as u64, &pci.interrupts(), screen);
         let mut control = Control::new(ram.root())?;
         control.reset_vector();
         let registers = Registers { rdx: SIGNATURE, ..Registers::default() };
