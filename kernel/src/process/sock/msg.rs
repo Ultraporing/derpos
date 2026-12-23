@@ -1,6 +1,7 @@
 //! sendto, recvfrom, sendmsg, recvmsg, sendmmsg and recvmmsg. The vectors are copied through kernel memory.
 
 use super::*;
+use rights::MSG_CTRUNC;
 
 /// The most vectors of one message.
 const VECTORS: u64 = 16;
@@ -97,9 +98,13 @@ impl Process {
         Ok(data)
     }
 
-    fn scatter(&mut self, vectors: &[(u64, u64)], mut data: &[u8]) -> Result<(), i64> {
+    pub(super) fn scatter(&mut self, vectors: &[(u64, u64)], mut data: &[u8]) -> Result<(), i64> {
         for &(at, length) in vectors {
             let n = (length.min(data.len() as u64)) as usize;
+            // an empty vector may point nowhere
+            if n == 0 {
+                continue;
+            }
             if self.put(at, &data[..n]) != 0 {
                 return Err(EFAULT);
             }
@@ -108,7 +113,7 @@ impl Process {
         Ok(())
     }
 
-    fn room(vectors: &[(u64, u64)]) -> usize {
+    pub(super) fn room(vectors: &[(u64, u64)]) -> usize {
         vectors.iter().fold(0u64, |sum, v| sum.saturating_add(v.1)).min(CHUNK) as usize
     }
 
@@ -141,33 +146,30 @@ impl Process {
         vectors: &[(u64, u64)],
         flags: u64,
     ) -> Result<(i64, Option<Vec<u8>>, bool), i64> {
-        let room = Self::room(vectors);
         if let Some(sock) = self.sock_of(descriptor) {
             if let Sock::Netlink(s) = &*sock {
                 return self.receive_netlink(s, vectors, flags);
             }
             let Sock::Inet(s) = &*sock else { return Err(ENOTCONN) };
             // checked first, so that a datagram is not lost to a bad buffer
-            if vectors.iter().any(|&(at, length)| !self.accessible(at, length.min(CHUNK), true)) {
+            if !self.writable(vectors) {
                 return Err(EFAULT);
             }
-            let (data, from, whole) = self.inet_receive(s, room, flags)?;
+            let (data, from, whole) = self.inet_receive(s, Self::room(vectors), flags)?;
             self.scatter(vectors, &data)?;
             let cut = whole > data.len();
             let n = if flags & MSG_TRUNC != 0 && s.udp { whole } else { data.len() };
             return Ok((n as i64, from.map(|a| a.raw(s.v6)), cut));
         }
-        // a connected Unix socket: the first vector that has room. Passed descriptors come to `self.passed`.
-        if flags & MSG_PEEK != 0 {
-            return Err(EOPNOTSUPP);
-        }
+        // a connected pair or a loopback connection. Passed descriptors come to `self.passed`.
         let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) else { return Err(EBADF) };
-        let (at, length) = vectors.iter().copied().find(|v| v.1 > 0).unwrap_or((0, 0));
-        let before = end.nonblock.load(Ordering::Acquire);
-        end.nonblock.store(before || flags & MSG_DONTWAIT != 0, Ordering::Release);
-        let done = self.read_pipe(&end, at, length);
-        end.nonblock.store(before, Ordering::Release);
-        if done < 0 { Err(done) } else { Ok((done, None, false)) }
+        let (n, cut) = self.receive_stream(&end, vectors, flags)?;
+        Ok((n, None, cut))
+    }
+
+    /// Can all the vectors that hold anything be written?
+    pub(super) fn writable(&mut self, vectors: &[(u64, u64)]) -> bool {
+        vectors.iter().all(|&(at, length)| length == 0 || self.accessible(at, length.min(CHUNK), true))
     }
 
     /// The next answer of a netlink socket, cut to the room as a datagram is.
@@ -177,7 +179,7 @@ impl Process {
         vectors: &[(u64, u64)],
         flags: u64,
     ) -> Result<(i64, Option<Vec<u8>>, bool), i64> {
-        if vectors.iter().any(|&(at, length)| !self.accessible(at, length.min(CHUNK), true)) {
+        if !self.writable(vectors) {
             return Err(EFAULT);
         }
         loop {
@@ -288,7 +290,7 @@ impl Process {
         };
         let (control_used, control_flags) = match self.passed.take() {
             // a 32 bit program gets none: they are closed
-            Some(_) if self.compat_root != 0 => (0, 0),
+            Some(_) if self.compat_root != 0 => (0, MSG_CTRUNC),
             Some(passed) => {
                 let cloexec = flags & MSG_CMSG_CLOEXEC != 0;
                 match self.receive_rights(passed, header.control, header.control_length, cloexec) {

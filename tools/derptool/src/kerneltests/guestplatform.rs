@@ -116,6 +116,43 @@ fn the_apic_timer_counts_down_and_interrupts() {
 }
 
 #[test]
+fn the_apic_timer_keeps_its_count_over_divider_and_mode_writes() {
+    let mut a = enabled();
+    a.write(0x3E0, 0xB, 0); // divide by 1
+    a.write(0x320, 0x30, 0); // one shot
+    a.write(0x380, 1000, 0);
+    a.write(0x3E0, 0, 400); // divide by 2
+    assert_eq!((a.read(0x390, 400), a.until_next(400)), (600, Some(1200)));
+    a.write(0x320, 0x20030, 500); // periodic
+    assert_eq!((a.read(0x390, 500), a.until_next(500)), (550, Some(1100)));
+    // one that ran out stays stopped
+    a.write(0x320, 0x30, 500);
+    a.tick(1600);
+    assert_eq!(a.accept(), Some(0x30));
+    a.write(0xB0, 0, 1600);
+    a.write(0x320, 0x20030, 2000);
+    a.tick(100_000);
+    assert_eq!((a.read(0x390, 100_000), a.until_next(100_000), a.pending()), (0, None, None));
+    // a count that is further than the time passed
+    a.write(0x380, 1000, 0);
+    a.write(0x3E0, 0x8, 2); // divide by 32
+    a.write(0x3E0, 0xA, 2); // divide by 128
+    assert_eq!(a.read(0x390, 2), 999);
+}
+
+#[test]
+fn a_level_line_refused_by_the_apic_is_not_lost() {
+    let mut irqs = irq::Irqs::new();
+    irqs.ioapic.write(0, 0x10 + 2 * 5, &mut irqs.apic);
+    irqs.ioapic.write(0x10, 0x8040, &mut irqs.apic);
+    irqs.set(5, true); // the local APIC is still off
+    irqs.apic.write(0xF0, 0x1FF, 0);
+    irqs.set(5, false);
+    irqs.set(5, true);
+    assert_eq!(irqs.apic.accept(), Some(0x40));
+}
+
+#[test]
 fn a_level_line_interrupts_again_after_the_end() {
     let mut irqs = irq::Irqs::new();
     irqs.apic.write(0xF0, 0x1FF, 0);

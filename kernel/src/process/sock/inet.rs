@@ -6,6 +6,7 @@ use super::*;
 use crate::net;
 use addr::Addr;
 use loopback::{Local, Table};
+use pipe::PipeEnd;
 
 /// Internet sockets one run may hold at a time.
 const PER_RUN: usize = 16;
@@ -53,6 +54,10 @@ pub(in super::super) struct Inet {
     /// One sender at a time: the stack numbers the bytes of a connection as they are sent.
     pub(super) sending: AtomicBool,
     pub(super) count: Arc<Count>,
+    /// The end of the loopback connection this socket became, for the copies of its descriptor (dup, fork) that
+    /// still name the socket; `joined` says there is one.
+    stream: Lock<Option<PipeEnd>>,
+    joined: AtomicBool,
 }
 
 impl Drop for Inet {
@@ -108,7 +113,22 @@ impl Inet {
             }),
             sending: AtomicBool::new(false),
             count: count.clone(),
+            stream: Lock::new(None),
+            joined: AtomicBool::new(false),
         })
+    }
+
+    /// From here on the socket is the loopback connection `end`.
+    pub(super) fn join(&self, end: PipeEnd) {
+        *self.stream.lock() = Some(end);
+        self.joined.store(true, Ordering::Release);
+    }
+
+    pub(super) fn stream(&self) -> Option<PipeEnd> {
+        if !self.joined.load(Ordering::Acquire) {
+            return None;
+        }
+        self.stream.lock().clone()
     }
 
     /// The address `getsockname` gives.

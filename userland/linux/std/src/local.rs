@@ -4,6 +4,7 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
 fn check(name: &str, ok: std::io::Result<bool>) {
@@ -19,6 +20,9 @@ pub fn run() {
     check("loop tcp6", tcp("[::1]:0"));
     check("loop udp4", udp("127.0.0.1:0"));
     check("loop udp6", udp("[::1]:0"));
+    check("loop sized", sized());
+    check("loop copies", copies());
+    check("loop sender", sender());
     check("loop refused", Ok(refused()));
     check("loop netlink", Ok(interfaces()));
     check("loop hostile", Ok(hostile()));
@@ -73,6 +77,73 @@ fn udp(address: &str) -> std::io::Result<bool> {
     Ok(taken && from == client.local_addr()? && m == 8 && waiting == 16 && outside)
 }
 
+/// SO_RCVTIMEO on both ends, MSG_PEEK and MSG_WAITALL, and recvmsg with an empty vector at no address.
+fn sized() -> std::io::Result<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut client = TcpStream::connect(listener.local_addr()?)?;
+    let (mut taken, _) = listener.accept()?;
+    let mut buffer = [0u8; 8];
+    let late = |s: &mut TcpStream| {
+        s.set_read_timeout(Some(Duration::from_millis(100)))?;
+        std::io::Result::Ok(s.read(&mut [0; 1]).is_err_and(|e| e.kind() == ErrorKind::WouldBlock))
+    };
+    let timed = late(&mut client)? && late(&mut taken)?;
+    client.write_all(b"half")?;
+    // PEEK leaves the bytes there
+    let peeked = taken.peek(&mut buffer)? == 4 && &buffer[..4] == b"half";
+    taken.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let second = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        client.write_all(b"full").map(|()| client)
+    });
+    // MSG_WAITALL
+    let got = unsafe { recv(taken.as_raw_fd(), buffer.as_mut_ptr(), 8, 0x100) };
+    let _client = second.join().map_err(|_| std::io::Error::other("sender"))??;
+    let whole = got == 8 && &buffer == b"halffull";
+    // MSG_PEEK | MSG_TRUNC with a vector of no length, as `ip` asks for a size
+    let udp = UdpSocket::bind("127.0.0.1:0")?;
+    udp.send_to(b"sizing", udp.local_addr()?)?;
+    let mut vector = [0usize; 2];
+    let mut message = [0usize; 7];
+    (message[2], message[3]) = (vector.as_mut_ptr() as usize, 1);
+    let size = unsafe { recvmsg(udp.as_raw_fd(), message.as_mut_ptr(), 0x22) };
+    Ok(timed && peeked && whole && size == 6)
+}
+
+/// A copy of a socket's descriptor, made before `connect`, is connected with it.
+fn copies() -> std::io::Result<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut address = [0u8; 16];
+    address[0] = 2;
+    address[2..4].copy_from_slice(&listener.local_addr()?.port().to_be_bytes());
+    address[4..8].copy_from_slice(&[127, 0, 0, 1]);
+    let fd = unsafe { socket(2, 1, 0) };
+    let copy = unsafe { dup(fd) };
+    let connected = unsafe { connect(fd, address.as_ptr().cast(), 16) } == 0;
+    let (mut taken, _) = listener.accept()?;
+    let sent = unsafe { send(copy, b"copy".as_ptr(), 4, 0) } == 4;
+    unsafe { close(fd) };
+    let mut buffer = [0u8; 4];
+    taken.read_exact(&mut buffer)?;
+    // the last copy closes the connection
+    unsafe { close(copy) };
+    Ok(connected && sent && &buffer == b"copy" && taken.read(&mut buffer)? == 0)
+}
+
+/// A datagram names the address its sender is bound to.
+fn sender() -> std::io::Result<bool> {
+    let server = UdpSocket::bind("127.0.0.2:0")?;
+    let client = UdpSocket::bind("127.0.0.3:0")?;
+    server.set_read_timeout(Some(Duration::from_secs(5)))?;
+    client.set_read_timeout(Some(Duration::from_secs(5)))?;
+    client.connect(server.local_addr()?)?;
+    client.send(b"who")?;
+    let mut buffer = [0u8; 8];
+    let (n, from) = server.recv_from(&mut buffer)?;
+    server.send_to(&buffer[..n], from)?;
+    Ok(from == client.local_addr()? && client.recv(&mut buffer)? == 3)
+}
+
 fn refused() -> bool {
     let kind = |a: &str| TcpStream::connect(a).err().map(|e| e.kind());
     // no listener, another address family's listener, IPv6 beyond this machine
@@ -103,6 +174,8 @@ unsafe extern "C" {
     fn send(fd: i32, data: *const u8, length: usize, flags: i32) -> isize;
     fn recv(fd: i32, data: *mut u8, length: usize, flags: i32) -> isize;
     fn close(fd: i32) -> i32;
+    fn dup(fd: i32) -> i32;
+    fn recvmsg(fd: i32, message: *mut usize, flags: i32) -> isize;
 }
 
 /// What `ip addr` would show, from the C library's netlink dump.

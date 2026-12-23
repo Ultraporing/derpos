@@ -79,7 +79,7 @@ impl Process {
             let mut state = sock.state.lock();
             state.peer = Some(to);
             // a connected socket has an address of its own
-            if here {
+            if here && (Addr { ip: state.ip, port: 0 }).is_any() {
                 state.ip = Addr::loopback(to.v4().is_some(), 0).ip;
             }
             return 0;
@@ -201,7 +201,10 @@ impl Process {
             Err(e) => return e,
         };
         if let Some(receiver) = self.shared.loopback.find(true, to) {
-            receiver.deliver(Addr::loopback(v4, own.port), data);
+            // the sender is the address it is bound to; without one, this machine's
+            let bound = Addr { ip: sock.state.lock().ip, port: own.port };
+            let named = !bound.is_any() && bound.v4().is_some() == v4;
+            receiver.deliver(if named { bound } else { Addr::loopback(v4, own.port) }, data);
             task::wake(key(&*self.shared.events));
         }
         data.len() as i64
@@ -303,6 +306,7 @@ impl Process {
                         let peer = Addr::v4_of(accepted.peer.0, accepted.peer.1);
                         let mut fresh = new.state.lock();
                         (fresh.tcp, fresh.peer, fresh.port) = (Some(accepted.socket), Some(peer), state.port);
+                        fresh.timeout = state.timeout;
                         if let Some(own) = net::own_ip() {
                             fresh.ip = Addr::v4_of(own, 0).ip;
                         }
