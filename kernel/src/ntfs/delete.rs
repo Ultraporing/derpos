@@ -6,6 +6,16 @@ use entries::Change;
 impl Ntfs {
     /// Deletes a file: its directory entries, its record and its clusters.
     pub(super) fn delete(&mut self, path: &str) -> Result<()> {
+        // the directory entry goes first: a file nobody can find does no harm
+        for update in self.removal(path, false)? {
+            self.write_runs(&update.runs, update.offset, &update.data)?;
+            self.volume.flush()?;
+        }
+        Ok(())
+    }
+
+    /// What deleting `path` writes; nothing is written here. `emptied`: a folder counts as empty.
+    pub(super) fn removal(&mut self, path: &str, emptied: bool) -> Result<Vec<Update>> {
         const NO: &str = "NTFS: this file cannot be deleted yet";
         if !self.writable {
             return Err("read-only filesystem");
@@ -23,7 +33,7 @@ impl Ntfs {
                 AT_STANDARD_INFO | AT_SECURITY => {}
                 AT_INDEX_ROOT if folder && a[8] == 0 && utf16_is(attr_name(a)?, "$I30") => {
                     let value = get(a, le(a, 0x14, 2)? as usize, le(a, 0x10, 4)? as usize)?;
-                    if le(value, 20, 4)? != 0x20 || le(value, 28, 1)? != 0 {
+                    if !emptied && (le(value, 20, 4)? != 0x20 || le(value, 28, 1)? != 0) {
                         return Err("NTFS: the folder is not empty");
                     }
                 }
@@ -41,6 +51,7 @@ impl Ntfs {
         }
         let parent = parent.ok_or(DAMAGED)?;
         let directory = parent & REF_MASK;
+        self.check_name(path, directory, &record)?;
         let mirrored = (self.cluster / self.record_size as u64).max(4);
         let drecord = self.entry_record(parent)?;
         if directory < mirrored || find_in_record(&drecord, AT_ATTRIBUTE_LIST, "", None).is_some() {
@@ -107,12 +118,30 @@ impl Ntfs {
                 }
             }
         }
+        Ok(updates)
+    }
 
-        // the directory entry goes first: a file nobody can find does no harm
-        for update in updates {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
-            self.volume.flush()?;
+    /// The record must have the name it was found by, in the folder it was found in. An entry that does not (left
+    /// over by an interrupted rename) points to a file that lives under another name: freeing it would lose that one.
+    fn check_name(&mut self, path: &str, directory: u64, record: &[u8]) -> Result<()> {
+        let (folder, name) = path.trim_end_matches('/').rsplit_once('/').ok_or(BAD_NAME)?;
+        let wide: Vec<u16> = name.encode_utf16().collect();
+        let upcase = self.upcase()?;
+        let in_folder = self.lookup(folder)?.0 == directory;
+        let mut at = le(record, 0x14, 2)? as usize;
+        while let Some(a) = attr_at(record, at) {
+            if in_folder && le(a, 0, 4)? as u32 == AT_FILE_NAME && a[8] == 0 {
+                let value = get(a, le(a, 0x14, 2)? as usize, le(a, 0x10, 4)? as usize)?;
+                let units: Vec<u16> = get(value, 0x42, le(value, 0x40, 1)? as usize * 2)?
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                if collate(&units, &wide, &upcase) == core::cmp::Ordering::Equal {
+                    return Ok(());
+                }
+            }
+            at += a.len();
         }
-        Ok(())
+        Err("NTFS: this entry does not match the file's own name (an interrupted rename?): run chkdsk")
     }
 }

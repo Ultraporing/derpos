@@ -1,6 +1,7 @@
 //! ext2/3/4; writing (ext4 only) is in `ext4/write`, the journal in `ext4/journal`. Offsets follow the kernel.org ext4 disk layout
 //! documentation. Every on-disk value is untrusted.
 
+mod hibernate;
 mod journal;
 mod read;
 mod write;
@@ -20,6 +21,7 @@ const MAX_DIR: u64 = 8 * 1024 * 1024;
 
 // incompat features
 const RECOVER: u32 = 0x4;
+const METADATA_CSUM: u32 = 0x400; // ro_compat
 const HAS_JOURNAL: u32 = 0x4; // compat
 const META_BG: u32 = 0x10;
 const IS_64BIT: u32 = 0x80;
@@ -265,48 +267,22 @@ fn open(volume: &Volume, writable: bool, replay: bool) -> Result<Option<Box<dyn 
     if rd16(&sb, 0x38) != 0xEF53 {
         return Ok(None);
     }
-    let (log_block, incompat) = (rd32(&sb, 0x18), rd32(&sb, 0x60));
+    let incompat = rd32(&sb, 0x60);
     if incompat & !SUPPORTED != 0 {
         return Err("unsupported ext4 features");
     }
     if incompat & RECOVER != 0 && !writable {
         return Err("journal needs recovery: mount read-write (-w) to replay it, or boot Linux");
     }
-    if log_block > 6 {
-        return Err("unsupported block size");
-    }
-    let block_size = 1024usize << log_block;
-    let mut blocks = rd32(&sb, 4) as u64;
-    if incompat & IS_64BIT != 0 {
-        blocks |= (rd32(&sb, 0x150) as u64) << 32;
-    }
-    let ext = Ext4 {
-        volume: volume.clone(),
-        block_size,
-        blocks: blocks.min(volume.sectors / (block_size / 512) as u64),
-        free: rd32(&sb, 0x0C) as u64 | if incompat & IS_64BIT != 0 { (rd32(&sb, 0x158) as u64) << 32 } else { 0 },
-        blocks_per_group: rd32(&sb, 0x20),
-        inodes_per_group: rd32(&sb, 0x28),
-        inodes: rd32(&sb, 0),
-        inode_size: if rd32(&sb, 0x4C) >= 1 { rd16(&sb, 0x58) as usize } else { 128 },
-        descriptor_size: if incompat & IS_64BIT != 0 { rd16(&sb, 0xFE) as usize } else { 32 },
-        first_data_block: rd32(&sb, 0x14) as u64,
-        first_meta_bg: rd32(&sb, 0x104),
-        sparse_super: rd32(&sb, 0x64) & 1 != 0,
-        incompat,
-        last: None,
-    };
-    if ext.blocks_per_group == 0
-        || ext.inodes_per_group == 0
-        || !ext.inode_size.is_power_of_two()
-        || ext.inode_size < 128
-        || ext.inode_size > block_size
-        || !ext.descriptor_size.is_power_of_two()
-        || !(32..=64).contains(&ext.descriptor_size)
-    {
-        return Err("damaged ext4 superblock");
+    let ext = parse(volume, &sb)?;
+    if writable && replay && hibernate::found() {
+        return Err("a hibernated Linux is on this computer: resume it and shut it down before anything is written");
     }
     if incompat & RECOVER != 0 {
+        // the replay trusts what the superblock says: it must be the one that was written
+        if rd32(&sb, 0x64) & METADATA_CSUM != 0 && rd32(&sb, 0x3FC) != crate::crc32c::update(!0, &sb[..0x3FC]) {
+            return Err("ext4 superblock checksum mismatch: run e2fsck");
+        }
         let journal = if rd32(&sb, 0x5C) & HAS_JOURNAL != 0 { rd32(&sb, 0xE0) } else { 0 };
         if !replay || journal == 0 {
             return Err("journal needs recovery: boot Linux once and shut it down cleanly");
@@ -323,4 +299,56 @@ fn open(volume: &Volume, writable: bool, replay: bool) -> Result<Option<Box<dyn 
         return Ok(Some(write::mount(ext, sb)?));
     }
     Ok(Some(Box::new(ext)))
+}
+
+/// Does a writable mount of this volume replay a journal?
+pub fn needs_recovery(volume: &Volume) -> bool {
+    let mut sb = [0u8; 1024];
+    volume.sectors >= 4
+        && volume.read(2, &mut sb).is_ok()
+        && rd16(&sb, 0x38) == 0xEF53
+        && rd32(&sb, 0x60) & RECOVER != 0
+}
+
+/// The volume as the superblock `sb` describes it; the journal is not looked at.
+fn parse(volume: &Volume, sb: &[u8; 1024]) -> Result<Ext4> {
+    let (log_block, incompat) = (rd32(sb, 0x18), rd32(sb, 0x60));
+    if incompat & !SUPPORTED != 0 {
+        return Err("unsupported ext4 features");
+    }
+    if log_block > 6 {
+        return Err("unsupported block size");
+    }
+    let block_size = 1024usize << log_block;
+    let mut blocks = rd32(sb, 4) as u64;
+    if incompat & IS_64BIT != 0 {
+        blocks |= (rd32(sb, 0x150) as u64) << 32;
+    }
+    let ext = Ext4 {
+        volume: volume.clone(),
+        block_size,
+        blocks: blocks.min(volume.sectors / (block_size / 512) as u64),
+        free: rd32(sb, 0x0C) as u64 | if incompat & IS_64BIT != 0 { (rd32(sb, 0x158) as u64) << 32 } else { 0 },
+        blocks_per_group: rd32(sb, 0x20),
+        inodes_per_group: rd32(sb, 0x28),
+        inodes: rd32(sb, 0),
+        inode_size: if rd32(sb, 0x4C) >= 1 { rd16(sb, 0x58) as usize } else { 128 },
+        descriptor_size: if incompat & IS_64BIT != 0 { rd16(sb, 0xFE) as usize } else { 32 },
+        first_data_block: rd32(sb, 0x14) as u64,
+        first_meta_bg: rd32(sb, 0x104),
+        sparse_super: rd32(sb, 0x64) & 1 != 0,
+        incompat,
+        last: None,
+    };
+    if ext.blocks_per_group == 0
+        || ext.inodes_per_group == 0
+        || !ext.inode_size.is_power_of_two()
+        || ext.inode_size < 128
+        || ext.inode_size > block_size
+        || !ext.descriptor_size.is_power_of_two()
+        || !(32..=64).contains(&ext.descriptor_size)
+    {
+        return Err("damaged ext4 superblock");
+    }
+    Ok(ext)
 }
