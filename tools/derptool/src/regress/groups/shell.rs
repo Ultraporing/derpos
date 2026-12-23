@@ -97,6 +97,7 @@ pub const STICK: Group = Group {
         "32 bit Windows program: a missing function, a fault and a broken file end it, the system goes on",
         "32 bit program with an interpreter: auxv, mmap2 of a file",
         "32 bit program: epoll, eventfd, signalfd and timerfd",
+        "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg",
         "Windows program: addresses at the end of memory are refused",
         "Windows program: window classes and brushes from four threads",
         "memmap shows the reserved range",

@@ -115,6 +115,10 @@ impl Process {
 
     /// `sendmsg` with control data on a connected Unix socket: all of `data` and the descriptors, or nothing.
     pub(super) fn send_rights(&mut self, end: &PipeEnd, data: &[u8], control: (u64, u64), flags: u64) -> i64 {
+        // nothing is passed over a loopback connection, as over one of the network
+        if end.names.is_some() {
+            return EOPNOTSUPP;
+        }
         let files = match self.named_descriptors(control.0, control.1) {
             Ok(files) => files,
             Err(e) => return e,

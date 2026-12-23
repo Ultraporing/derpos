@@ -500,19 +500,24 @@ and host (no flushing of predictors or caches at exits beyond the processor's ow
 
 Programs of an installed Linux are untrusted and get the network with the rights of the session that started them (there
 is no separate network permission; the login gate covers `run` and `linux`, and `logout` ends what runs in the
-background). Loopback, broadcast and group addresses are refused, ports below 1024 cannot be bound (no posing as a DHCP
-or name server), and a run holds at most 16 sockets and 4 TCP connections. Named Unix sockets and `/proc` show one run
-only. Every pointer and length of a socket call is checked and bounded.
+background). Broadcast and group addresses are refused, ports of the network below 1024 cannot be bound (no posing as a
+DHCP or name server), and a run holds at most 16 internet sockets and 4 TCP connections of the network. Named Unix
+sockets, loopback and `/proc` show one run only. Every pointer and length of a socket call is checked and bounded.
 
 No server of a program is reached from the network without the user asking for it (a UDP client socket has a port and
 receives from any host that learns it, as on other systems): `listen` and a `bind` of a UDP port are refused
 unless the program was started with `linux --listen` or `run --listen`. Then
-a TCP port is open only while a program listens on it (`net/listen.rs`). There is no loopback, so a bind to 127.0.0.1 is
-refused instead of being opened to the network. Only a SYN to such a port, sent to this machine's address from a single
+a TCP port is open only while a program listens on it (`net/listen.rs`). Only a SYN to such a port, sent to this machine's address from a single
 other machine, is answered; other ports stay silent. A flood of SYNs pushes out the oldest of 8 half-open entries (10 s
 each) and costs no connection; a connection is made only for the ACK that matches the random initial number; inbound
 connections never take the last 2 of the stack's 8. A remote machine can still occupy the few waiting places of a port
 (denial of that server, not of the system).
+
+Loopback (127.0.0.0/8 and ::1, `sock/loopback.rs`) never touches the network stack: it is a table of the run, pipes
+for connections and queues of at most 16 datagrams of 16 KiB. A socket bound to it cannot send to or receive from the
+network, and frames with a loopback address that arrive on a card are dropped, so no other machine can pass as this one.
+Route netlink (`sock/netlink.rs`) only reads: it tells the interfaces, their MAC and IP addresses; every request to
+change something is refused, and requests and answers are bounded.
 
 Passed descriptors (`SCM_RIGHTS`, `sock/rights.rs`) cannot form a cycle: Unix sockets that are not connected and `epoll`
 descriptors are not passed, and a message that would let a pipe carry itself is refused. At most 64 are under way, so a

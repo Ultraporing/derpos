@@ -41,8 +41,8 @@ pub fn sockets(web: u16, echo: u16) {
     check("tcp", page(web));
     check("udp", udp(echo));
     check("refused", Ok(TcpStream::connect(("127.0.0.1", web)).is_err()));
-    // a port for this machine only would be one for the network: there is no loopback
-    check("listen", Ok(TcpListener::bind("127.0.0.1:8081").is_err() && TcpListener::bind("0.0.0.0:80").is_err()));
+    // low ports of the network are not for programs, and it is bound to all addresses or this machine's own one
+    check("listen", Ok(TcpListener::bind("0.0.0.0:80").is_err() && TcpListener::bind("10.0.2.99:8081").is_err()));
     check("hostile", Ok(hostile()));
 }
 
@@ -96,14 +96,30 @@ fn hostile() -> bool {
         let bad = connect(fd, 8 as *const c_void, 16) == -1 && connect(fd, [0u64; 2].as_ptr().cast(), 4000) == -1;
         let none = connect(1000, [0u64; 2].as_ptr().cast(), 16) == -1;
         // raw sockets are not there
-        fd >= 0 && bad && none && socket(2, 3, 1) == -1 && socket(10, 1, 0) == -1
+        fd >= 0 && bad && none && socket(2, 3, 1) == -1 && socket(9, 1, 0) == -1
     }
 }
 
 /// Waits on `port` for a `ping` from the network and answers it.
 pub fn serve(port: u16) {
     check("inbound udp", Ok(UdpSocket::bind(("0.0.0.0", port)).is_ok()));
+    check("dual", dual(port + 2));
     check("serve", answer(port));
+}
+
+/// A server asking for IPv6 takes IPv4 too: over loopback it is reached by both.
+fn dual(port: u16) -> std::io::Result<bool> {
+    let listener = TcpListener::bind(("::", port))?;
+    let mut fine = true;
+    for (to, seen) in [("127.0.0.1", "::ffff:127.0.0.1"), ("::1", "::1")] {
+        let mut client = TcpStream::connect((to, port))?;
+        let (mut server, peer) = listener.accept()?;
+        client.write_all(b"x")?;
+        let mut got = [0u8; 1];
+        server.read_exact(&mut got)?;
+        fine &= peer.is_ipv6() && peer.ip().to_string() == seen && &got == b"x";
+    }
+    Ok(fine)
 }
 
 fn answer(port: u16) -> std::io::Result<bool> {

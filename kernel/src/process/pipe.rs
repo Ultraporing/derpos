@@ -139,6 +139,8 @@ pub(super) struct PipeEnd {
     pub(super) instance: Option<Arc<named::Instance>>,
     /// A client end of a named pipe holds this; the instance sees it gone with the last client handle.
     pub(super) client: Option<Arc<()>>,
+    /// An end of a loopback TCP connection (sock/loopback.rs): its family and addresses.
+    pub(super) names: Option<sock::Names>,
 }
 
 impl PipeEnd {
@@ -156,6 +158,7 @@ impl PipeEnd {
             nonblock: Arc::default(),
             instance: None,
             client: None,
+            names: None,
         };
         end.count(true);
         end
@@ -198,6 +201,7 @@ impl Clone for PipeEnd {
             nonblock: self.nonblock.clone(),
             instance: self.instance.clone(),
             client: self.client.clone(),
+            names: self.names,
         };
         end.count(true);
         end

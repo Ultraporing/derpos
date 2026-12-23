@@ -46,6 +46,7 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32bad.exe",
         "run z32.exe",
         "mount d0p1",
+        "run xlibc.elf sockets",
     ]
 }
 
@@ -175,5 +176,10 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
             && o[37].contains("CPU exception 14")
             && o[38].contains("damaged PE file")
             && o[39].contains("file ok"),
+    );
+    let sockets = ["libc: tcp ok", "libc: udp ok", "libc: direct ok", "exit code 7"];
+    r.check(
+        "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg",
+        sockets.iter().all(|w| o[41].contains(w)),
     );
 }

@@ -34,7 +34,8 @@ pub fn linux_programs(r: &mut R) {
             "linux hello sleep 1 &",
             "wait",
             "linux hello size /etc/os-release &",
-            "wait"
+            "wait",
+            "linux hello tmpstat"
         ],
     );
     r.check(
@@ -63,6 +64,7 @@ pub fn linux_programs(r: &mut R) {
         "linux: named Unix sockets in the system's /tmp",
         ["unix ok", "unix fork ok", "unix passing ok", "unix passing refused ok"].iter().all(|w| o[20].contains(w)),
     );
+    r.check("linux: /tmp is there on a system volume without a tmp folder", o[25].contains("tmpstat ok"));
     let background: String = o.all().skip(21).cloned().collect();
     r.check(
         "linux: a program runs in the background with its system as its root",
