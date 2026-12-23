@@ -138,6 +138,16 @@ impl FileSystem for ExFat {
         self.finish(result)
     }
 
+    fn rename(&mut self, from: &str, to: &str) -> Result<bool> {
+        self.writable_check()?;
+        let result = self.rename_entry(from, to);
+        self.finish(result).map(|()| true)
+    }
+
+    fn renames(&self) -> bool {
+        self.writable
+    }
+
     fn sync(&mut self) -> Result<()> {
         // Every operation leaves the volume clean by itself.
         if self.writable { self.volume.flush() } else { Ok(()) }

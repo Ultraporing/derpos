@@ -237,7 +237,7 @@ impl Writer {
         Ok(new)
     }
 
-    pub(super) fn delete_entry(&self, tx: &mut Tx, dir: &Node, name: &[u8]) -> Result<()> {
+    pub(super) fn delete_entry(&self, tx: &mut Tx, dir: &Node, name: &[u8]) -> Result<u64> {
         for (number, block) in self.directory_blocks(tx, dir)?.into_iter().enumerate() {
             let Some((mut data, records)) = self.leaf(tx, dir, number, block)? else { continue };
             let mut previous: Option<Record> = None;
@@ -258,7 +258,7 @@ impl Writer {
                         }
                     }
                     self.store_leaf(tx, dir, block, data);
-                    return Ok(());
+                    return Ok(block);
                 }
                 previous = Some(r);
             }

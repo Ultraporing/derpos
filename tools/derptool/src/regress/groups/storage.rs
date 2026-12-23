@@ -124,6 +124,12 @@ pub const FS_AHCI: Group = Group {
         "DerpFS: write and re-read",
         "DerpFS: non-ASCII names round-trip",
         "DerpFS: structure",
+        "exFAT: rename and move keep the content, only the new names are left",
+        "exFAT: a folder is not moved into itself",
+        "DerpFS: rename and move keep the content, only the new names are left",
+        "DerpFS: a folder is not moved into itself",
+        "exFAT: structure after renaming",
+        "DerpFS: structure after renaming",
     ],
     run: g_fs_ahci,
 };

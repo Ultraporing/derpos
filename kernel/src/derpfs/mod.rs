@@ -24,6 +24,7 @@ mod load;
 mod mount;
 mod names;
 mod objects;
+mod rename;
 mod scrub;
 mod tree;
 mod txn;
