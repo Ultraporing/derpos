@@ -24,7 +24,8 @@ impl FwCfg {
     /// For a machine with `memory` bytes of RAM and PCI devices that use `interrupts` (device, line).
     pub fn new(memory: u64, interrupts: &[(u8, u8)]) -> FwCfg {
         let e820 = [&0u64.to_le_bytes()[..], &memory.to_le_bytes(), &1u32.to_le_bytes()].concat();
-        let tables = acpi::linked(interrupts);
+        // OVMF on this chipset places PCI devices from 2 GiB or the end of a larger RAM on
+        let tables = acpi::linked(interrupts, memory.clamp(0x8000_0000, 0xC000_0000) as u32);
         let files: [(&str, Vec<u8>); 4] = [
             ("etc/acpi/rsdp", tables.root),
             ("etc/acpi/tables", tables.tables),

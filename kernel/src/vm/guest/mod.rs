@@ -1,10 +1,12 @@
 //! A 64-bit guest that boots Linux (docs/guest.md): one virtual processor, nested paging, a serial console, the
 //! interrupt controllers of a PC with ACPI tables, the timers and virtio disks on a PCI bus; instead of Linux it can
-//! start UEFI firmware (`firmware.rs`). No device of the host, and no disk is ever written. The guest is hostile:
+//! start UEFI firmware (`firmware.rs`), which gets its disks on an AHCI controller. No device of the host, and no disk is ever written. The guest is hostile:
 //! every exit is handled here or the guest is stopped.
 
 mod acpi;
+mod ahci;
 mod apic;
+mod ata;
 mod boot;
 mod cmos;
 mod cpu;

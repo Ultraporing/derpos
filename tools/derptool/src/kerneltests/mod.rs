@@ -6,6 +6,7 @@ mod wildcard;
 use wildcard::matches;
 
 mod guest;
+mod guestahci;
 mod guestdisk;
 mod guestfirmware;
 mod guestnet;

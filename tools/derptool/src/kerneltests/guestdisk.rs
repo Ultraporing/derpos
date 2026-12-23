@@ -2,6 +2,12 @@
 //! the files to boot.
 
 #[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/ahci.rs"]
+pub mod ahci;
+#[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/ata.rs"]
+pub mod ata;
+#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/find.rs"]
 mod find;
 #[allow(dead_code)]
@@ -12,16 +18,16 @@ pub mod nat;
 mod netdev;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/overlay.rs"]
-mod overlay;
+pub mod overlay;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/pci.rs"]
-mod pci;
+pub mod pci;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/piix.rs"]
 mod piix;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/queue.rs"]
-mod queue;
+pub mod queue;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/virtio.rs"]
 mod virtio;
@@ -30,7 +36,7 @@ use overlay::{Backing, Overlay};
 use pci::Bus;
 
 /// A disk whose sector `n` is filled with the byte `n`.
-struct Numbered;
+pub struct Numbered;
 
 impl Backing for Numbered {
     fn read(&mut self, _disk: usize, sector: u64, out: &mut [u8]) -> bool {
@@ -204,7 +210,7 @@ fn the_newest_kernel_with_its_ram_disk_is_chosen() {
     assert_eq!(find::root_flags("UUID=1 / btrfs subvol=a;b 0 0\nUUID=2 / ext4 defaults 0 1"), None);
 }
 
-struct NoLink;
+pub struct NoLink;
 
 impl netdev::Link for NoLink {
     fn host(&mut self) -> Option<(nat::Ip, nat::Ip)> {

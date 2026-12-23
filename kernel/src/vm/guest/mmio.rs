@@ -1,4 +1,4 @@
-//! An access of the guest to the registers of the APICs: a nested page fault, as nothing is mapped there. The
+//! An access of the guest to device registers in memory (the APICs, the AHCI controller): a nested page fault, as nothing is mapped there. The
 //! instruction is read from the guest's memory through its page tables and carried out here.
 
 use super::insn::{self, Operation, Source};
@@ -7,8 +7,8 @@ use super::{Guest, apic, ioapic};
 use alloc::format;
 use alloc::string::String;
 
-/// Where the devices of a PC lie below 4 GiB.
-const DEVICES: core::ops::Range<u64> = 0xC000_0000..1 << 32;
+/// Where the devices of a PC lie below 4 GiB, for firmware: it may place them from 2 GiB or the end of RAM on.
+const DEVICES: core::ops::Range<u64> = 0x8000_0000..1 << 32;
 
 impl Guest {
     pub(super) fn paging(&self) -> Paging {
@@ -76,9 +76,10 @@ impl Guest {
         let page = address & !0xFFF;
         // not an instruction fetch (bit 4), and the access itself, not a walk of the guest's tables (bit 33)
         let apics = page == apic::BASE || page == ioapic::BASE;
+        let register = !apics && self.pci.decodes(address);
         // firmware looks for devices a PC may have (a TPM, an HPET): there is nothing there
         let empty = self.firmware.is_some() && DEVICES.contains(&address);
-        if !apics && !empty || error & 1 << 4 != 0 || error & 1 << 33 != 0 {
+        if !apics && !register && !empty || error & 1 << 4 != 0 || error & 1 << 33 != 0 {
             return Err(lost());
         }
         // 16 bit code does not reach these addresses
@@ -92,8 +93,14 @@ impl Guest {
         match instruction.operation {
             Operation::Load { index, high, width, signed } => {
                 // the registers are 32 bits wide; narrower reads take their part
-                let value = if apics {
-                    u64::from(self.device_read(page, offset & !3) >> (8 * u32::from(offset & 3)))
+                let value = if apics || register {
+                    let wide =
+                        if apics { self.device_read(page, offset & !3) } else { self.pci.memory_read(address & !3) };
+                    let mut value = u64::from(wide >> (8 * u32::from(offset & 3)));
+                    if register && size == 8 {
+                        value |= u64::from(self.pci.memory_read((address & !3) + 4)) << 32;
+                    }
+                    value
                 } else {
                     u64::MAX
                 };
@@ -107,6 +114,12 @@ impl Guest {
                 };
                 if apics && offset & 3 == 0 && size >= 4 {
                     self.device_write(page, offset, value as u32);
+                }
+                if register && offset & 3 == 0 && size >= 4 {
+                    self.pci.memory_write(address, value as u32, self.ram.bytes());
+                    if size == 8 {
+                        self.pci.memory_write(address + 4, (value >> 32) as u32, self.ram.bytes());
+                    }
                 }
             }
         }

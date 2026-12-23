@@ -13,6 +13,8 @@ pub const PM_TIMER: u16 = 0x608;
 pub const PM_TIMER_HZ: u64 = 3_579_545;
 /// The interrupt of power management events (none ever happens).
 const SCI: u8 = 7;
+/// Where the addresses of PCI devices begin without firmware.
+const DEVICES: u32 = 0xC000_0000;
 
 fn table(signature: &[u8; 4], revision: u8, body: &[u8]) -> Vec<u8> {
     let mut t = Vec::with_capacity(36 + body.len());
@@ -60,12 +62,12 @@ fn window(tag: u8, kind: u8, flags: u8, first: u32, last: u32, wide: usize) -> V
 }
 
 /// The differentiated system description: the PCI bus with the interrupt of each device, and how to switch off.
-fn dsdt(interrupts: &[(u8, u8)]) -> Vec<u8> {
+fn dsdt(interrupts: &[(u8, u8)], devices: u32) -> Vec<u8> {
     let mut resources = window(0x88, 2, 0, 0, 0xFF, 2);
     resources.extend_from_slice(&[0x47, 1, 0xF8, 0x0C, 0xF8, 0x0C, 1, 8]); // the configuration ports
     resources.extend(window(0x88, 1, 3, 0, 0x0CF7, 2));
     resources.extend(window(0x88, 1, 3, 0x0D00, 0xFFFF, 2));
-    resources.extend(window(0x87, 0, 1, 0xC000_0000, 0xFEBF_FFFF, 4));
+    resources.extend(window(0x87, 0, 1, devices, 0xFEBF_FFFF, 4));
     resources.extend_from_slice(&[0x79, 0]);
     let buffer = [&[0x0Bu8][..], &(resources.len() as u16).to_le_bytes(), &resources].concat();
 
@@ -129,7 +131,7 @@ struct Set {
     pointers: Vec<(u32, u8)>,
 }
 
-fn set(base: u32, interrupts: &[(u8, u8)]) -> Set {
+fn set(base: u32, interrupts: &[(u8, u8)], devices: u32) -> Set {
     let mut bytes = Vec::new();
     let mut tables = Vec::new();
     let mut place = |table: &[u8], checked: bool| -> u32 {
@@ -146,7 +148,7 @@ fn set(base: u32, interrupts: &[(u8, u8)]) -> Set {
     facs[4] = 64;
     facs[32] = 2; // version
     let facs = place(&facs, false);
-    let dsdt = place(&dsdt(interrupts), true);
+    let dsdt = place(&dsdt(interrupts, devices), true);
     let fadt = place(&fadt(facs, dsdt), true);
     let madt = place(&madt(), true);
     let list = [u64::from(fadt).to_le_bytes(), u64::from(madt).to_le_bytes()].concat();
@@ -168,7 +170,7 @@ fn set(base: u32, interrupts: &[(u8, u8)]) -> Set {
 /// Writes the tables into `ram`; `interrupts` names the line of each PCI device (by its device number).
 pub fn write(ram: &mut [u8], interrupts: &[(u8, u8)]) -> Result<(), &'static str> {
     let first = BASE + 64; // the root pointer comes first
-    let set = set(first as u32, interrupts);
+    let set = set(first as u32, interrupts, DEVICES);
     let end = first + set.bytes.len();
     ram.get_mut(first..end).filter(|_| end <= END).ok_or("no room for the ACPI tables")?.copy_from_slice(&set.bytes);
     ram.get_mut(BASE..BASE + 36).ok_or("no room for the ACPI tables")?.copy_from_slice(&set.root);
@@ -203,8 +205,9 @@ fn file(name: &[u8]) -> [u8; 56] {
     field
 }
 
-pub fn linked(interrupts: &[(u8, u8)]) -> Linked {
-    let mut set = set(0, interrupts);
+/// `devices` is where the addresses of PCI devices begin (the firmware chooses them).
+pub fn linked(interrupts: &[(u8, u8)], devices: u32) -> Linked {
+    let mut set = set(0, interrupts, devices);
     let (tables, root) = (file(TABLES_FILE), file(ROOT_FILE));
     let mut loader = command(ALLOCATE, &[&tables, &64u32.to_le_bytes(), &[1]]); // anywhere below 4 GiB
     loader.extend(command(ALLOCATE, &[&root, &16u32.to_le_bytes(), &[2]]));

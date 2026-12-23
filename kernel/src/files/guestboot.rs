@@ -2,21 +2,30 @@
 //! mounts none of them meanwhile, and the kernel and initial RAM disk of an installed Linux. Nothing is written; the
 //! names and files of the volumes are untrusted.
 
-use super::claims::{self, Exclusive};
+use super::claims::{self, Exclusive, ReadOnly};
 use super::osdetect::{Family, System};
 use super::{Files, fstab};
-use crate::block::Result;
+use crate::block::{self, BlockDevice, Result};
 use crate::fs::{FileSystem, Kind};
 use crate::vm::guest::{LINES, find};
 use crate::{mem, println};
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 /// A volume that belongs to the guest while this lives.
 pub struct GuestVolume {
     pub volume: crate::part::Volume,
     _claim: Exclusive,
+}
+
+/// A whole disk, with its partition table, that a guest reads; none of its volumes is mounted read-write while this
+/// lives.
+pub struct GuestDisk {
+    /// Fails once the medium of a removable drive is changed.
+    pub device: Arc<dyn BlockDevice>,
+    _claims: Vec<ReadOnly>,
 }
 
 /// An installed Linux, ready to boot.
@@ -66,6 +75,22 @@ impl Files {
         let at = self.find_volume(&id)?;
         let claim = claims::exclusive(&id)?;
         Ok(GuestVolume { volume: self.volumes[at].clone(), _claim: claim })
+    }
+
+    /// Takes the whole disk `number` (`d0`, `d1`, ...) for a guest, which only reads it.
+    pub fn guest_disk(&mut self, number: usize) -> Result<GuestDisk> {
+        self.sync_volumes();
+        let device = block::devices().get(number).cloned().ok_or("no such disk (see lsblk)")?;
+        if !device.present() || device.sector_count() == 0 {
+            return Err("the drive has no medium");
+        }
+        // the partition table counts in the disk's own sectors, and the guest's disks have sectors of 512 bytes
+        if device.sector_size() != 512 {
+            return Err("a disk with sectors other than 512 bytes cannot be given to a guest");
+        }
+        let claims = self.volumes.iter().filter(|v| v.disk == number);
+        let claims = claims.map(|v| claims::read_only(&format!("d{number}p{}", v.number)));
+        Ok(GuestDisk { _claims: claims.collect::<Result<_>>()?, device: block::guard(device) })
     }
 
     /// The installed Linux `want` means (its volume or name; the first one without).
