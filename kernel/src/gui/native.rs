@@ -316,6 +316,15 @@ pub fn of_process(owner: u32, mut act: impl FnMut(&mut Native)) {
     TABLE.lock().iter_mut().filter(|w| w.owner == owner && !w.closed).for_each(&mut act);
 }
 
+/// A thread ended: its windows go with it, nothing would read their messages. Memory contexts stay.
+pub fn close_thread(owner: u32, thread: u32) {
+    for w in TABLE.lock().iter_mut().filter(|w| w.owner == owner && w.thread == thread && !w.hidden && !w.closed) {
+        w.closed = true;
+        w.pixels = Vec::new();
+    }
+    touch();
+}
+
 pub fn close_all(owner: u32) {
     super::native_menu::close_all(owner);
     for w in TABLE.lock().iter_mut().filter(|w| w.owner == owner) {

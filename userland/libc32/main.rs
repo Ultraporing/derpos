@@ -89,6 +89,12 @@ unsafe fn files() -> u32 {
         let (high, mut unused) = (0xFFFF_FFF0u32, [0u32; 24]);
         bad += (!refused(syscall(197, file, high), 14) || !refused(syscall(195, high, unused.as_mut_ptr()), 14)) as u32;
         bad += !refused(syscall(195, c"nothing.there".as_ptr(), stat.as_mut_ptr()), 2) as u32;
+        // readlink: no links there, so "not one" for a file and "not there" otherwise, by both calls
+        let mut link = [0u8; 16];
+        let target = link.as_mut_ptr();
+        bad += !refused(syscall(85, c"x86.elf".as_ptr(), target, 16), 22) as u32;
+        bad += !refused(syscall(85, c"nothing.there".as_ptr(), target, 16), 2) as u32;
+        bad += !refused(syscall(305, -100i32, c"x86.elf".as_ptr(), target, 16), 22) as u32;
         close(file);
         printf(c"libc: files %s size>0 %d\n".as_ptr(), word(bad == 0), (size > 0) as c_int);
         // time: a second count, the same from time() and gettimeofday(), and the clock moves over a nanosleep of 30 ms

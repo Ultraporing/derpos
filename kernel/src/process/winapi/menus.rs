@@ -17,7 +17,7 @@ impl Process {
         } else if wide {
             self.wide(text, 256).unwrap_or_default()
         } else {
-            self.path(text).unwrap_or_default()
+            self.cstr(text, 256).unwrap_or_default()
         };
         menus::insert(self.id as u32, menu, at, flags as u32, id, &text)
     }
@@ -36,8 +36,9 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         // InsertMenu(menu, before, flags, id or submenu, text)
         "InsertMenuW" | "InsertMenuA" => {
             let text = p.stack_argument(rsp, 0);
-            let at = found(a[1], a[2]).filter(|f| f.0 == a[0]).map_or(usize::MAX, |f| f.1);
-            p.menu_insert(a[0], at, [a[2] & !(MF_BYPOSITION as u64), a[3], text], name.ends_with('W')) as u64
+            // by command id the target may be in a submenu: the new item goes there
+            let (menu, at) = found(a[1], a[2]).unwrap_or((a[0], usize::MAX));
+            p.menu_insert(menu, at, [a[2] & !(MF_BYPOSITION as u64), a[3], text], name.ends_with('W')) as u64
         }
         "DeleteMenu" | "RemoveMenu" => found(a[1], a[2]).is_some_and(|f| menus::remove(owner, f)) as u64,
         "CheckMenuItem" => {

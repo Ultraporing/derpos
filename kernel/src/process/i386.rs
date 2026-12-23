@@ -53,9 +53,9 @@ const CALLS: &[(u32, u64, u8)] = &[
     (355, 318, 1), // getrandom
     (403, 228, 2), // clock_gettime64
     // what a dynamic linker and a newer C library use
-    (85, 89, 1),         // readlink
-    (163, 25, 1),        // mremap
-    (305, 267, 2),       // readlinkat
+    (85, 89, 0b11),      // readlink
+    (163, 25, 0b10001),  // mremap (the new address with MREMAP_FIXED)
+    (305, 267, 0b110),   // readlinkat
     (307, 269, 2),       // faccessat
     (330, 292, 0),       // dup3
     (331, 293, 1),       // pipe2

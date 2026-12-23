@@ -11,6 +11,8 @@ pub(super) fn check(r: &mut R, udisk: &std::path::Path) {
             "type:gui",
             "wait:2",
             "type:run winstd.exe menus",
+            "expect:menus: inserted 1 2",
+            "expect:menus: thread window 1 0",
             "expect:menus: size kind 0 400x220",
             "wait:2",
             // the Game menu, Sound, then Level and Hard

@@ -213,6 +213,8 @@ pub(super) fn dispatch(process: &mut Process, own: &Own, frame: &mut Frame) -> b
                 own.lock();
             }
             if matches!(done, Done::ThreadExit(_)) {
+                // before the handle is signalled: who waited for the thread finds its windows gone
+                crate::gui::native::close_thread(process.id as u32, crate::task::current_tid());
                 process.thread_ends(code as u32);
                 process.release_thread_memory();
             }
