@@ -11,6 +11,9 @@ pub mod ata;
 #[path = "../../../../kernel/src/vm/guest/find.rs"]
 mod find;
 #[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/guestmem.rs"]
+pub mod guestmem;
+#[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/nat.rs"]
 pub mod nat;
 #[allow(dead_code)]
@@ -32,6 +35,7 @@ pub mod queue;
 #[path = "../../../../kernel/src/vm/guest/virtio.rs"]
 mod virtio;
 
+use guestmem::Mem;
 use overlay::{Backing, Overlay};
 use pci::Bus;
 
@@ -95,7 +99,7 @@ impl Machine {
         self.ram[AVAILABLE + 2..][..2].copy_from_slice(&(index + 1).to_le_bytes());
         self.bus.write(PORTS + 16, 2, 0);
         let mut lines = Vec::new();
-        self.bus.serve(&mut self.ram, &mut Numbered, &mut NoLink, |line, level| lines.push((line, level)));
+        self.bus.serve(Mem::new(&mut self.ram), &mut Numbered, &mut NoLink, |line, level| lines.push((line, level)));
         lines
     }
 
@@ -170,9 +174,9 @@ fn large_writes_count_against_the_work_of_one_call() {
     m.ram[AVAILABLE + 2..][..2].copy_from_slice(&10u16.to_le_bytes());
     m.bus.write(PORTS + 16, 2, 0);
     let used = |m: &Machine| u16::from_le_bytes([m.ram[USED + 2], m.ram[USED + 3]]);
-    m.bus.serve(&mut m.ram, &mut Numbered, &mut NoLink, |_, _| {});
+    m.bus.serve(Mem::new(&mut m.ram), &mut Numbered, &mut NoLink, |_, _| {});
     assert_eq!(used(&m), 2);
-    m.bus.serve(&mut m.ram, &mut Numbered, &mut NoLink, |_, _| {});
+    m.bus.serve(Mem::new(&mut m.ram), &mut Numbered, &mut NoLink, |_, _| {});
     assert_eq!(used(&m), 4, "the rest follows");
 }
 

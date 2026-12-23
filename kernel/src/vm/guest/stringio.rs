@@ -52,13 +52,17 @@ impl Vcpu {
             if string.out {
                 let mut value = [0; 4];
                 for (byte, &at) in value.iter_mut().zip(&at[..size]) {
-                    *byte = self.shared.ram.space().at(at, 1).ok_or_else(|| lost(at))?[0];
+                    if !self.shared.ram.space().read(at, core::slice::from_mut(byte)) {
+                        return Err(lost(at));
+                    }
                 }
                 self.port_out(port, string.size, u32::from_le_bytes(value))?;
             } else {
                 let value = self.port_in(port, string.size).to_le_bytes();
                 for (&byte, &at) in value.iter().zip(&at[..size]) {
-                    self.shared.ram.space().at(at, 1).ok_or_else(|| lost(at))?[0] = byte;
+                    if !self.shared.ram.space().write(at, &[byte]) {
+                        return Err(lost(at));
+                    }
                 }
             }
             let step = if backwards { pointer.wrapping_sub(size as u64) } else { pointer.wrapping_add(size as u64) };

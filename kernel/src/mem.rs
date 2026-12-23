@@ -47,9 +47,12 @@ unsafe fn alloc_top(heap: &mut Heap, layout: Layout) -> *mut u8 {
         while !(*link).is_null() {
             let block = *link;
             let start = block as usize;
-            if let Some(top) = (start + (*block).size).checked_sub(layout.size()) {
+            // only the part below 4 GiB of a block that reaches over it
+            let over = (phys::of(start as *const u8) + (*block).size as u64).saturating_sub(DMA32) as usize;
+            if let Some(top) = (start + (*block).size).checked_sub(over).and_then(|end| end.checked_sub(layout.size()))
+            {
                 let data = top & !(align - 1);
-                if data >= start + size_of::<Block>() && phys::of(data as *const u8) + layout.size() as u64 <= DMA32 {
+                if data >= start + size_of::<Block>() {
                     found = Some((link, data));
                 }
             }

@@ -122,7 +122,7 @@ fn madt(cpus: u8) -> Vec<u8> {
     for cpu in 0..cpus {
         body.extend_from_slice(&[0, 8, cpu, cpu, 1, 0, 0, 0]); // a processor and its APIC, enabled
     }
-    body.extend_from_slice(&[1, 12, 1, 0]); // the I/O APIC
+    body.extend_from_slice(&[1, 12, cpus, 0]); // the I/O APIC, with an ID above the processors
     body.extend_from_slice(&0xFEC0_0000u32.to_le_bytes());
     body.extend_from_slice(&0u32.to_le_bytes());
     body.extend_from_slice(&[2, 10, 0, 0, 2, 0, 0, 0, 0, 0]); // the timer is on pin 2
