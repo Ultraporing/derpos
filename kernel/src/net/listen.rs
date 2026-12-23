@@ -88,8 +88,7 @@ impl Net {
                     return false;
                 }
                 // connections that were reset while they waited make room again
-                let conns = &self.conns;
-                self.listeners[at].ready.retain(|id| conns.iter().any(|c| c.id == *id && c.state == 2));
+                self.drop_dead();
                 if self.listeners[at].ready.len() >= self.listeners[at].backlog || self.conns.len() >= INBOUND {
                     return false; // the peer sends it again with its data
                 }
@@ -123,6 +122,23 @@ impl Net {
                 false
             }
             _ => false,
+        }
+    }
+}
+
+impl Net {
+    /// Forgets the waiting connections that are no longer open, and their places in the stack with them.
+    fn drop_dead(&mut self) {
+        let conns = &mut self.conns;
+        for listener in &mut self.listeners {
+            listener.ready.retain(|id| {
+                let Some(at) = conns.iter().position(|c| c.id == *id) else { return false };
+                let open = conns[at].state == 2;
+                if !open {
+                    conns.remove(at);
+                }
+                open
+            });
         }
     }
 }

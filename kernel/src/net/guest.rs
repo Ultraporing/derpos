@@ -3,8 +3,20 @@
 
 use super::*;
 use crate::sync::Lock;
+use crate::vm::guest::NAT_PORTS as PORTS;
 use alloc::collections::VecDeque;
 use core::ops::Range;
+
+/// Is `port` one of a machine's translator? The host's own connections and sockets never take one, so that nothing of
+/// the host's is captured while a machine runs.
+pub fn guest_port(port: u16) -> bool {
+    PORTS.contains(&port)
+}
+
+/// A random local port from above the translator's (RFC 6056): one that others cannot guess.
+pub fn ephemeral_port() -> u16 {
+    PORTS.end + u16::from_le_bytes(crate::rng::bytes::<2>()) % (60000 - PORTS.end)
+}
 
 struct Capture {
     ports: Range<u16>,

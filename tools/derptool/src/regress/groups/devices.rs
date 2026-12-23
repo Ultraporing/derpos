@@ -186,6 +186,7 @@ pub const NET: Group = Group {
         "sockets of a Linux program: no loopback, nothing listens for this machine only, bad arguments refused",
         "sockets of a Linux program: a listening port is reached from the network",
         "sockets of a Linux program: accept names the peer and the port",
+        "sockets of a Linux program: without --listen nothing is reached from the network, said once",
         "fetch: downloads a file",
         "fetch: follows a redirect",
         "fetch: errors are reported",

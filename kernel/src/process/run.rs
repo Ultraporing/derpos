@@ -15,8 +15,9 @@ pub fn run(
     arguments: &[&str],
     serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
+    listen: bool,
 ) -> Result<i32, String> {
-    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys)
+    run_with(None, console::NO_TERMINAL, file, arguments, serve, keys, listen)
 }
 
 pub(super) fn run_with(
@@ -26,9 +27,11 @@ pub(super) fn run_with(
     arguments: &[&str],
     mut serve: impl FnMut(Request) -> Response,
     keys: Option<Target>,
+    listen: bool,
 ) -> Result<i32, String> {
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
+    process.shared.inet.listen.store(listen, Ordering::Release);
     if let Some(program) = arguments.first() {
         process.set_program_folder(program);
         process.exe = String::from(*program);
