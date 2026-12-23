@@ -60,6 +60,7 @@ pub const OSDETECT: Group = Group {
         "linux: ps sees the processes of the run in /proc",
         "linux: statfs and the mount list tell the volumes (df)",
         "linux: named Unix sockets in the system's /tmp",
+        "linux: /tmp is there on a system volume without a tmp folder",
         "linux: a program runs in the background with its system as its root",
         "lsos: a disk without a system reports none",
         "lsos: Windows is found by its kernel and SYSTEM hive",

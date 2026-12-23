@@ -103,7 +103,10 @@ impl Root {
         let clean: Vec<String> = request.paths_mut().into_iter().map(|p| normalize(&format!("/{p}"))).collect();
         let inside = clean.iter().filter(|p| tmpfs::covers(p)).count();
         if inside == 0 {
-            return serve_request(files, self.request(request));
+            // a volume without a tmp folder still has the temporary one of the run in its root
+            let top = matches!(&request, Request::List(_) if matches!(clean[0].as_str(), "/" | "/var"));
+            let answer = serve_request(files, self.request(request));
+            return if top { answer.map(|listing| with_folder(listing, "tmp")) } else { answer };
         }
         if inside != clean.len() {
             return Err("cannot move between volumes");
@@ -148,6 +151,21 @@ impl Root {
         names.dedup();
         names
     }
+}
+
+/// The listing with the folder `name` added if it has no entry of that name (process/request.rs `encode_listing`).
+fn with_folder(mut listing: Vec<u8>, name: &str) -> Vec<u8> {
+    let mut at = 0;
+    while at + 11 <= listing.len() {
+        let length = u16::from_le_bytes([listing[at + 9], listing[at + 10]]) as usize;
+        if listing.get(at + 11..at + 11 + length) == Some(name.as_bytes()) {
+            return listing;
+        }
+        at += 11 + length;
+    }
+    let entry = crate::fs::DirEntry { name: name.into(), kind: crate::fs::Kind::Directory, size: 0 };
+    listing.extend(process::encode_listing(&[entry]));
+    listing
 }
 
 /// The installed Linux systems, the one on the current volume first; only `volume` if that is given.

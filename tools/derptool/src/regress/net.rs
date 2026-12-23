@@ -57,6 +57,8 @@ pub fn g_net(r: &mut R) {
     let echo = udp_echo();
     let sockets = p.add(steps!["mount d0p1", "dhcp", format!("run --listen musl.elf sockets {web_port} {echo}")]);
     let inbound = free_port();
+    // on the port that the network is forwarded to: nothing from outside may arrive at a loopback listener
+    let local = p.add(steps!["mount d0p1", "dhcp", "run musl.elf loopback"]);
     let serve = p.add(steps!["mount d0p1", "run --listen musl.elf serve 8080"]);
     let closed = p.add(steps!["mount d0p1", "run musl.elf serve 8081"]);
     let asked = ask_server(inbound);
@@ -108,10 +110,21 @@ pub fn g_net(r: &mut R) {
     r.check("sockets of a Linux program: TCP to a web server", s.contains("tcp ok"));
     r.check("sockets of a Linux program: UDP datagrams", s.contains("udp ok"));
     r.check(
-        "sockets of a Linux program: no loopback, nothing listens for this machine only, bad arguments refused",
+        "sockets of a Linux program: low ports and foreign addresses are not bound, bad arguments refused",
         ["refused ok", "listen ok", "hostile ok"].iter().all(|w| s.contains(w)),
     );
     let served = &all.seg(serve)[1];
+    let here = &all.seg(local)[2];
+    let said = |words: &[&str]| words.iter().all(|w| here.contains(w));
+    r.check(
+        "loopback: TCP over 127.0.0.1 and ::1 without --listen, ports freed, nothing beyond reached",
+        said(&["loop tcp4 ok", "loop tcp6 ok", "loop refused ok"]),
+    );
+    r.check("loopback: UDP over 127.0.0.1 and ::1, a bounded queue", said(&["loop udp4 ok", "loop udp6 ok"]));
+    r.check("loopback: a listener there gets nothing from the network", said(&["loop outside ok"]));
+    r.check("netlink: getifaddrs names lo and eth0 with their addresses", said(&["loop netlink ok"]));
+    r.check("loopback and netlink: bad addresses and requests are refused", said(&["loop hostile ok"]));
+    r.check("sockets of a Linux program: a server on :: is reached by IPv4 and IPv6", served.contains("dual ok"));
     r.check("sockets of a Linux program: a listening port is reached from the network", answered);
     r.check("sockets of a Linux program: accept names the peer and the port", served.contains("serve ok"));
     let refused = &all.seg(closed)[1];

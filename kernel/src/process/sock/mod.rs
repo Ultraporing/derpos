@@ -1,17 +1,23 @@
-//! Sockets of Linux programs: TCP and UDP clients over the kernel's stack (inet.rs), named Unix stream sockets of one
-//! run (unix.rs) and the calls on all of them. Connected Unix sockets are pipe ends (socketpair.rs). Every pointer and
+//! Sockets of Linux programs: TCP and UDP over the kernel's stack (inet.rs, inet_io.rs) and the run's loopback
+//! (loopback.rs), named Unix stream sockets of one run (unix.rs), route netlink (netlink.rs) and the calls on them. Connected Unix sockets are pipe ends (socketpair.rs). Every pointer and
 //! length comes from the program and is checked; the network is used with the rights of the session that started the
 //! program, like `http` and `fetch`. A port is open to the network only while a program listens on it.
 
+mod addr;
 mod inet;
+mod inet_io;
+mod loopback;
 mod msg;
+mod netlink;
 mod rights;
 mod unix;
 
 use super::*;
 use pipe::PipeEnd;
 
+pub(super) use addr::{AF_INET6, Names};
 pub(super) use inet::Count;
+pub(super) use loopback::Table;
 pub(super) use rights::Passed;
 pub(super) use unix::Registry;
 
@@ -19,6 +25,7 @@ pub(super) const AF_UNIX: u64 = 1;
 pub(super) const AF_INET: u64 = 2;
 pub(super) const SOCK_STREAM: u64 = 1;
 pub(super) const SOCK_DGRAM: u64 = 2;
+pub(super) const SOCK_RAW: u64 = 3;
 pub(super) const SOCK_SEQPACKET: u64 = 5;
 pub(super) const SOCK_NONBLOCK: u64 = 0o4000;
 pub(super) const SOCK_CLOEXEC: u64 = 0o2000000;
@@ -50,6 +57,7 @@ pub(super) const CHUNK: u64 = 64 << 10;
 pub(super) enum Sock {
     Inet(inet::Inet),
     Unix(unix::Unix),
+    Netlink(netlink::Netlink),
 }
 
 impl Sock {
@@ -57,6 +65,7 @@ impl Sock {
         match self {
             Sock::Inet(s) => &s.nonblock,
             Sock::Unix(s) => &s.nonblock,
+            Sock::Netlink(s) => &s.nonblock,
         }
     }
 
@@ -64,6 +73,7 @@ impl Sock {
         match self {
             Sock::Inet(s) => s.ready(events),
             Sock::Unix(s) => s.ready(events),
+            Sock::Netlink(s) => s.ready(events),
         }
     }
 
@@ -71,6 +81,7 @@ impl Sock {
         match self {
             Sock::Inet(s) => s.activity(),
             Sock::Unix(s) => s.activity(),
+            Sock::Netlink(s) => s.activity(),
         }
     }
 }
@@ -122,15 +133,19 @@ impl Process {
             }
             // a datagram socket to a system logger that is not there
             AF_UNIX => return EPROTONOSUPPORT,
-            AF_INET => match (what, protocol) {
+            AF_INET | AF_INET6 => match (what, protocol) {
                 (SOCK_STREAM, 0 | 6) | (SOCK_DGRAM, 0 | 17) => {
-                    match inet::Inet::new(what == SOCK_DGRAM, nonblock, &self.shared.inet) {
+                    match inet::Inet::new(what == SOCK_DGRAM, domain == AF_INET6, nonblock, &self.shared.inet) {
                         Ok(s) => Sock::Inet(s),
                         Err(e) => return e,
                     }
                 }
                 _ => return EPROTONOSUPPORT, // raw sockets (ping) and others
             },
+            netlink::AF_NETLINK if protocol == 0 && matches!(what, SOCK_RAW | SOCK_DGRAM) => {
+                Sock::Netlink(netlink::Netlink::new(nonblock, self.id as u32))
+            }
+            netlink::AF_NETLINK => return EPROTONOSUPPORT,
             _ => return EAFNOSUPPORT,
         };
         let descriptor = self.add_special(fds::Special::Socket(Arc::new(sock)));
@@ -167,8 +182,9 @@ impl Process {
             Err(e) => return e,
         };
         match self.sock_of(descriptor).as_deref() {
-            Some(Sock::Inet(s)) => self.inet_connect(s, &raw),
+            Some(Sock::Inet(s)) => self.inet_connect(descriptor, s, &raw),
             Some(Sock::Unix(s)) => self.unix_connect(descriptor, s, &raw),
+            Some(Sock::Netlink(_)) => netlink_address(&raw),
             None => EISCONN,
         }
     }
@@ -181,8 +197,9 @@ impl Process {
         match self.sock_of(descriptor) {
             Some(sock) => match &*sock {
                 Sock::Inet(s) if s.unasked(&raw) => self.refuse_inbound(),
-                Sock::Inet(s) => s.bind(&raw),
+                Sock::Inet(s) => s.bind(&raw, &self.shared.loopback),
                 Sock::Unix(_) => self.unix_bind(&sock, &raw),
+                Sock::Netlink(_) => netlink_address(&raw),
             },
             None => EINVAL,
         }
@@ -192,6 +209,7 @@ impl Process {
         match self.sock_of(descriptor).as_deref() {
             Some(Sock::Unix(s)) => s.listen(backlog),
             Some(Sock::Inet(s)) => self.inet_listen(s, backlog),
+            Some(Sock::Netlink(_)) => EOPNOTSUPP,
             None => EINVAL,
         }
     }
@@ -203,17 +221,27 @@ impl Process {
         match self.sock_of(descriptor).as_deref() {
             Some(Sock::Unix(s)) => self.unix_accept(s, address, length, flags),
             Some(Sock::Inet(s)) => {
-                let (new, (ip, port)) = match self.inet_accept(s, flags & SOCK_NONBLOCK != 0) {
+                let new = match self.inet_accept(s, flags & SOCK_NONBLOCK != 0) {
                     Ok(accepted) => accepted,
                     Err(e) => return e,
                 };
-                let descriptor = self.add_special(fds::Special::Socket(Arc::new(Sock::Inet(new))));
-                if descriptor >= 0 && self.put_sockaddr(address, length, &inet::address_of(ip, port)) != 0 {
+                let (descriptor, peer) = match new {
+                    inet_io::Accepted::Network(new, peer) => {
+                        (self.add_special(fds::Special::Socket(Arc::new(Sock::Inet(new)))), peer.raw(s.v6))
+                    }
+                    inet_io::Accepted::Local(end) => {
+                        end.nonblock.store(flags & SOCK_NONBLOCK != 0, Ordering::Release);
+                        let Some(names) = end.names else { return EINVAL };
+                        (self.add_pipe(end), names.peer.raw(names.v6))
+                    }
+                };
+                if descriptor >= 0 && self.put_sockaddr(address, length, &peer) != 0 {
                     self.close(descriptor as u64);
                     return EFAULT;
                 }
                 self.close_on_exec(descriptor, flags & SOCK_CLOEXEC != 0)
             }
+            Some(Sock::Netlink(_)) => EOPNOTSUPP,
             None => EINVAL,
         }
     }
@@ -226,6 +254,7 @@ impl Process {
             return match &*sock {
                 Sock::Inet(s) => s.shutdown(how),
                 Sock::Unix(_) => ENOTCONN,
+                Sock::Netlink(_) => EOPNOTSUPP,
             };
         }
         // a connected pair: this descriptor stops writing, the peer sees the end once no copy writes
@@ -236,6 +265,7 @@ impl Process {
             let mut read = PipeEnd::new(&end.pipe, false);
             read.shut = true;
             read.message_read = end.message_read.clone();
+            read.names = end.names;
             read.nonblock.store(end.nonblock.load(Ordering::Acquire), Ordering::Release);
             file.pipe = Some(read);
         }
@@ -258,6 +288,7 @@ impl Process {
             Some(sock) => match &*sock {
                 Sock::Inet(s) => s.waiting(),
                 Sock::Unix(_) => 0,
+                Sock::Netlink(s) => s.waiting(),
             },
             None => self.file(descriptor)?.pipe.as_ref()?.pipe.bytes.lock().len(),
         };
@@ -268,19 +299,48 @@ impl Process {
 /// The address getsockname (or, with `peer`, getpeername) gives; None for a peer that is not there.
 pub(super) fn sock_name(sock: &Sock, peer: bool) -> Option<Vec<u8>> {
     match sock {
-        Sock::Inet(s) if peer => s.peer().map(|(ip, port)| inet::address_of(ip, port).to_vec()),
-        Sock::Inet(s) => Some(inet::address_of([0; 4], s.port()).to_vec()),
+        Sock::Inet(s) if peer => s.peer().map(|a| a.raw(s.v6)),
+        Sock::Inet(s) => Some(s.name().raw(s.v6)),
         Sock::Unix(_) if peer => None,
         Sock::Unix(s) => Some(unix::address_of(s.name().as_deref())),
+        Sock::Netlink(s) => Some(netlink::address(if peer { 0 } else { s.pid })),
     }
+}
+
+/// The same of a loopback connection.
+pub(super) fn connected_name(names: &Names, peer: bool) -> Vec<u8> {
+    if peer { names.peer.raw(names.v6) } else { names.local.raw(names.v6) }
 }
 
 /// (SO_TYPE, SO_DOMAIN).
 pub(super) fn sock_kind(sock: &Sock) -> (u64, u64) {
+    let family = |v6: bool| if v6 { AF_INET6 } else { AF_INET };
     match sock {
-        Sock::Inet(s) => (if s.is_datagram() { SOCK_DGRAM } else { SOCK_STREAM }, AF_INET),
+        Sock::Inet(s) => (if s.udp { SOCK_DGRAM } else { SOCK_STREAM }, family(s.v6)),
         Sock::Unix(s) => (if s.is_message() { SOCK_SEQPACKET } else { SOCK_STREAM }, AF_UNIX),
+        Sock::Netlink(_) => (SOCK_RAW, netlink::AF_NETLINK),
     }
+}
+
+pub(super) fn connected_kind(names: &Names) -> (u64, u64) {
+    (SOCK_STREAM, if names.v6 { AF_INET6 } else { AF_INET })
+}
+
+/// IPV6_V6ONLY of an IPv6 socket, set to `on` if given.
+pub(super) fn v6only(sock: Option<&Sock>, on: Option<bool>) -> Option<bool> {
+    let Some(Sock::Inet(s)) = sock else { return None };
+    if !s.v6 {
+        return None;
+    }
+    if let Some(on) = on {
+        s.v6only.store(on, Ordering::Release);
+    }
+    Some(s.v6only.load(Ordering::Acquire))
+}
+
+/// `bind` and `connect` of a netlink socket only look at the family: the port is the program's.
+fn netlink_address(raw: &[u8]) -> i64 {
+    if raw.len() >= 2 && raw[..2] == (netlink::AF_NETLINK as u16).to_le_bytes() { 0 } else { EINVAL }
 }
 
 pub(super) fn set_timeout(sock: Option<&Sock>, ticks: u64) {
