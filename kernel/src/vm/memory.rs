@@ -15,6 +15,9 @@ pub struct Block {
     layout: Layout,
 }
 
+// A block owns its memory, which no thread has a claim on.
+unsafe impl Send for Block {}
+
 impl Block {
     pub fn new(bytes: usize) -> Result<Block, &'static str> {
         Block::aligned(bytes, PAGE)
@@ -40,6 +43,13 @@ impl Block {
     }
 
     pub fn bytes(&mut self) -> &mut [u8] {
+        unsafe { core::slice::from_raw_parts_mut(self.start, self.layout.size()) }
+    }
+
+    /// Memory a guest runs on: the guest writes it while the host does, so the host takes what it reads as hostile and
+    /// checks only its own copies. No reference is kept across an entry of the block's owner.
+    #[allow(clippy::mut_from_ref)]
+    pub fn shared(&self) -> &mut [u8] {
         unsafe { core::slice::from_raw_parts_mut(self.start, self.layout.size()) }
     }
 

@@ -85,7 +85,7 @@ fn word(data: &[u8], at: usize) -> usize {
 
 #[test]
 fn the_firmware_reads_memory_and_tables_and_the_loader_links_them() {
-    let mut device = fwcfg::FwCfg::new(256 << 20, &[(2, 5)], false);
+    let mut device = fwcfg::FwCfg::new(256 << 20, &[(2, 5)], false, 4);
     assert_eq!(item(&mut device, 0, 5), b"QEMU\0");
     let directory = item(&mut device, 0x19, 4 + 64 * 4);
     assert_eq!(directory[..4], [0, 0, 0, 4]);
@@ -175,8 +175,8 @@ fn the_firmware_sets_up_a_picture_only_inside_the_memory() {
 
 #[test]
 fn only_the_picture_can_be_written() {
-    let mut without = fwcfg::FwCfg::new(256 << 20, &[], false);
-    let mut with = fwcfg::FwCfg::new(256 << 20, &[], true);
+    let mut without = fwcfg::FwCfg::new(256 << 20, &[], false, 1);
+    let mut with = fwcfg::FwCfg::new(256 << 20, &[], true, 1);
     let directory = item(&mut with, 0x19, 4 + 64 * 5);
     assert_eq!(directory[..4], [0, 0, 0, 5]);
     let key = u16::from_be_bytes([directory[4 + 64 * 4 + 4], directory[4 + 64 * 4 + 5]]);
@@ -196,7 +196,7 @@ fn only_the_picture_can_be_written() {
 
 #[test]
 fn the_tables_name_the_keyboard_and_the_mouse() {
-    let tables = acpi::linked(&[(2, 5)]).tables;
+    let tables = acpi::linked(&[(2, 5)], 0x8000_0000, 1).tables;
     for id in [0x0303_D041u32, 0x130F_D041] {
         assert!(tables.windows(4).any(|w| w == id.to_le_bytes()), "{id:#x}");
     }

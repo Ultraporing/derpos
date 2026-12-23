@@ -1,4 +1,4 @@
-//! A 64-bit guest that boots Linux (docs/guest.md): one virtual processor, nested paging, a serial console, the
+//! A 64-bit guest that boots Linux (docs/guest.md): up to eight virtual processors (`vcpu.rs`), nested paging, a serial console, the
 //! interrupt controllers of a PC with ACPI tables, the timers and virtio disks on a PCI bus; instead of Linux it can
 //! start UEFI firmware (`firmware.rs`), which gets its disks on an AHCI controller. No device of the host, and no disk is ever written. The guest is hostile:
 //! every exit is handled here or the guest is stopped.
@@ -17,6 +17,7 @@ mod i8042;
 mod insn;
 mod ioapic;
 mod irq;
+mod lapics;
 mod mmio;
 mod nat;
 mod netdev;
@@ -32,21 +33,29 @@ mod screen;
 mod space;
 mod stringio;
 mod uart;
+mod vcpu;
 mod virtio;
 
 use super::svm::{self, Control, Registers};
+use crate::cpu as processor;
 use crate::cpu::{rdtsc, tsc_per_second};
-use alloc::format;
+use crate::sync::{Lock, Mutex};
+use crate::task;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use i8042::I8042;
 use irq::Irqs;
+use lapics::{Lapics, NOWHERE};
 use pci::Bus;
 use pit::Pit;
 use ram::Ram;
 use uart::Uart;
+use vcpu::Vcpu;
 
 pub use i8042::Report;
+pub use lapics::MAX as PROCESSORS_MAX;
 pub use nat::{Ip, PORTS as NAT_PORTS};
 pub use netdev::Link;
 pub use overlay::{Backing, SECTOR};
@@ -62,8 +71,6 @@ pub trait Console {
     fn input(&mut self) -> Option<u8>;
     /// The user wants the guest gone.
     fn stop(&mut self) -> bool;
-    /// The guest waits for an interrupt that is at least `microseconds` away.
-    fn idle(&mut self, microseconds: u64);
     /// The next key or mouse report of the window of the guest.
     fn report(&mut self) -> Option<Report> {
         None
@@ -72,28 +79,194 @@ pub trait Console {
     fn picture(&mut self, _bytes: &[u8], _frame: Frame) {}
 }
 
-pub struct Guest {
-    control: Control,
-    registers: Registers,
-    ram: Ram,
+/// Bytes of serial output that wait for the screen.
+const OUTPUT_MAX: usize = 64 << 10;
+
+/// The small devices outside the PCI bus, behind one lock that is only ever held for a few instructions.
+pub(super) struct Legacy {
     irqs: Irqs,
     pit: Pit,
     uart: Uart,
     keys: I8042,
-    /// The frame buffer in `ram`, and when it was shown last (TSC).
-    screen: Option<Frame>,
-    shown: u64,
-    pci: Bus,
     cmos_index: u8,
     /// What a guest that started firmware tells it; `None` for a Linux kernel started directly.
     firmware: Option<fwcfg::FwCfg>,
+    /// The frame buffer in the RAM.
+    screen: Option<Frame>,
     output: Vec<u8>,
+    /// A line or a lot of output is complete.
+    flush: bool,
+}
+
+impl Legacy {
+    fn serial_line(&mut self, bus: &Lapics) {
+        let level = self.uart.interrupting();
+        self.irqs.set(4, level, bus);
+    }
+}
+
+/// What the processors of the guest share.
+pub(super) struct Machine {
+    ram: Ram,
+    bus: Lapics,
+    legacy: Lock<Legacy>,
+    /// The PCI bus and its devices; held while they read the disks, so waiting for it sleeps.
+    pci: Mutex<Bus>,
+    has_pci: bool,
+    firmware: bool,
     started: u64,
+    /// Processors that only a message of another one can let go.
+    quiet: AtomicU32,
+    /// A device may have work for the boot processor.
+    attention: AtomicBool,
+    stopping: AtomicBool,
+    /// Why the machine stopped: the first reason.
+    end: Lock<Option<String>>,
+}
+
+impl Machine {
+    fn memory(&self) -> usize {
+        self.ram.bytes().len()
+    }
+
+    /// Ticks of a clock of `hz` since the start.
+    fn ticks(&self, hz: u64) -> u64 {
+        let elapsed = rdtsc().saturating_sub(self.started);
+        (u128::from(elapsed) * u128::from(hz) / u128::from(tsc_per_second().max(1))) as u64
+    }
+
+    /// PIT ticks since the start.
+    fn now(&self) -> u64 {
+        self.ticks(pit::HZ)
+    }
+
+    /// Ticks of the local APICs' timers since the start.
+    fn apic_now(&self) -> u64 {
+        self.ticks(apic::HZ)
+    }
+
+    /// Microseconds until the 8254 interrupts.
+    fn until_timer(&self) -> u64 {
+        let now = self.now();
+        let ticks = self.legacy.lock().pit.until_next(now).unwrap_or(pit::HZ);
+        ticks.saturating_mul(1_000_000) / pit::HZ
+    }
+
+    /// What the thread of processor `index` sleeps on.
+    fn key(&self, index: usize) -> usize {
+        self.bus.mailbox(index) as *const _ as usize
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopping.load(SeqCst)
+    }
+
+    /// Ends the machine: every processor leaves the guest.
+    fn stop(&self, reason: String) {
+        self.end.lock().get_or_insert(reason);
+        self.stopping.store(true, SeqCst);
+        (0..self.bus.count()).for_each(|i| self.tell(i));
+    }
+
+    /// Wakes the thread of processor `index`, or interrupts the core it runs the guest on.
+    fn tell(&self, index: usize) {
+        let mailbox = self.bus.mailbox(index);
+        if mailbox.halted.load(SeqCst) {
+            task::wake(self.key(index));
+        }
+        // one interrupt per entry is enough: whoever takes the id sends it, the processor looks at everything after it
+        let host = mailbox.host.swap(NOWHERE, SeqCst);
+        if host != NOWHERE {
+            let enabled = processor::interrupts_enabled();
+            processor::cli(); // the two halves of the command belong together
+            processor::reschedule(host);
+            if enabled {
+                processor::sti();
+            }
+        }
+    }
+
+    /// Tells the processors that got a message, but not `me`, which looks before it goes on.
+    fn kick(&self, me: usize) {
+        let mut kicks = self.bus.take_kicks() & !(1 << me);
+        while kicks != 0 {
+            self.tell(kicks.trailing_zeros() as usize);
+            kicks &= kicks - 1;
+        }
+    }
+
+    /// The interrupt lines of the PCI devices follow what a register access did to them.
+    fn pci_lines(&self, pci: &mut Bus) {
+        pci.lines(|line, level| self.legacy.lock().irqs.set(line, level, &self.bus));
+    }
+
+    /// Brings the interrupt lines up to date and hands on what the guest shows; the boot processor's part.
+    fn serve(&self, outside: &mut Outside, flush: bool) {
+        let Outside { console, backing, link, shown, output } = outside;
+        self.attention.store(false, SeqCst);
+        if self.has_pci {
+            let mut pci = self.pci.lock();
+            pci.serve(self.ram.bytes(), *backing, *link, |line, level| {
+                self.legacy.lock().irqs.set(line, level, &self.bus);
+            });
+        }
+        while let Some(report) = console.report() {
+            self.legacy.lock().keys.report(report);
+        }
+        let now = self.now();
+        let mut legacy = self.legacy.lock();
+        while legacy.uart.room() {
+            let Some(byte) = console.input() else { break };
+            legacy.uart.receive(byte);
+        }
+        let (keyboard, mouse) = legacy.keys.interrupts();
+        legacy.irqs.set(1, keyboard, &self.bus);
+        legacy.irqs.set(12, mouse, &self.bus);
+        if legacy.pit.expired(now) {
+            legacy.irqs.pulse(0, &self.bus);
+        }
+        legacy.serial_line(&self.bus);
+        if flush || legacy.flush {
+            legacy.flush = false;
+            core::mem::swap(&mut legacy.output, output);
+        }
+        let screen = legacy.screen;
+        drop(legacy);
+        if !output.is_empty() {
+            console.output(output);
+            output.clear();
+        }
+        if let Some(frame) = screen
+            && rdtsc().wrapping_sub(*shown) > tsc_per_second() / 30
+        {
+            *shown = rdtsc();
+            if let Some(bytes) = self.ram.bytes().get(frame.at..frame.at + frame.bytes()) {
+                console.picture(bytes, frame);
+            }
+        }
+    }
+}
+
+/// The host's side of a running machine, which stays on the thread of the command.
+pub(super) struct Outside<'a> {
+    console: &'a mut dyn Console,
+    backing: &'a mut dyn Backing,
+    link: &'a mut dyn Link,
+    /// When the picture was shown last (TSC).
+    shown: u64,
+    /// The serial output on its way to the screen.
+    output: Vec<u8>,
+}
+
+pub struct Guest {
+    boot: Vcpu,
+    /// The other processors, which wait for the boot processor to start them.
+    others: Vec<Vcpu>,
 }
 
 impl Guest {
-    /// A guest with `bytes` of memory (a multiple of 2 MiB), ready to start the Linux kernel. It has a disk per entry
-    /// of `disks` (its size in sectors); what it writes to them may take `overlay` bytes.
+    /// A guest with `bytes` of memory (a multiple of 2 MiB) and `cpus` processors, ready to start the Linux kernel. It
+    /// has a disk per entry of `disks` (its size in sectors); what it writes to them may take `overlay` bytes.
     pub fn linux(
         bytes: usize,
         kernel: &[u8],
@@ -103,194 +276,82 @@ impl Guest {
         overlay: usize,
         screen: Option<Screen>,
         network: bool,
+        cpus: usize,
     ) -> Result<Guest, &'static str> {
         svm::available()?;
-        let mut ram = Ram::new(bytes)?;
+        let cpus = cpus.clamp(1, lapics::MAX);
+        let ram = Ram::new(bytes)?;
         let entry = boot::load(ram.bytes(), kernel, initrd, cmdline, screen)?;
         let screen = screen.and_then(|s| s.frame(bytes));
         let pci = Bus::new(disks, overlay, network);
-        acpi::write(ram.bytes(), &pci.interrupts())?;
+        acpi::write(ram.bytes(), &pci.interrupts(), cpus as u8)?;
         let mut control = Control::new(ram.root())?;
         control.long_mode(entry.cr3, entry.gdt);
         control.set_instruction(entry.rip);
         control.set_rsp_full(entry.rsp);
         let registers = Registers { rsi: entry.rsi, ..Registers::default() };
-        Ok(Guest { screen, ..Guest::assemble(control, registers, ram, pci) })
+        Guest::assemble(control, registers, ram, pci, cpus, screen, None)
     }
 
-    /// The machine around a prepared processor and memory.
-    fn assemble(control: Control, registers: Registers, ram: Ram, pci: Bus) -> Guest {
-        Guest {
-            control,
-            registers,
-            ram,
+    /// The machine around a prepared boot processor and memory.
+    fn assemble(
+        control: Control,
+        registers: Registers,
+        ram: Ram,
+        pci: Bus,
+        cpus: usize,
+        screen: Option<Frame>,
+        firmware: Option<fwcfg::FwCfg>,
+    ) -> Result<Guest, &'static str> {
+        let has_firmware = firmware.is_some();
+        let legacy = Legacy {
             irqs: Irqs::new(),
             pit: Pit::default(),
             uart: Uart::default(),
             keys: I8042::default(),
-            screen: None,
-            shown: 0,
-            pci,
             cmos_index: 0,
-            firmware: None,
+            firmware,
+            screen,
             output: Vec::new(),
+            flush: false,
+        };
+        let shared = Arc::new(Machine {
+            ram,
+            bus: Lapics::new(cpus),
+            has_pci: !pci.is_empty(),
+            legacy: Lock::new(legacy),
+            pci: Mutex::new(pci),
+            firmware: has_firmware,
             started: rdtsc(),
+            quiet: AtomicU32::new(0),
+            attention: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+            end: Lock::new(None),
+        });
+        let mut others = Vec::new();
+        for index in 1..shared.bus.count() {
+            let control = Control::new(shared.ram.root())?;
+            others.push(Vcpu::new(index, control, Registers::default(), shared.clone()));
         }
+        Ok(Guest { boot: Vcpu::new(0, control, registers, shared), others })
     }
 
-    pub fn memory(&mut self) -> usize {
-        self.ram.bytes().len()
-    }
-
-    /// PIT ticks since the start.
-    fn now(&self) -> u64 {
-        let elapsed = rdtsc().saturating_sub(self.started);
-        (u128::from(elapsed) * u128::from(pit::HZ) / u128::from(tsc_per_second().max(1))) as u64
-    }
-
-    /// Ticks of the local APIC's timer since the start.
-    fn apic_now(&self) -> u64 {
-        let elapsed = rdtsc().saturating_sub(self.started);
-        (u128::from(elapsed) * u128::from(apic::HZ) / u128::from(tsc_per_second().max(1))) as u64
+    pub fn memory(&self) -> usize {
+        self.boot.shared.memory()
     }
 
     /// Runs the guest until it ends; why it did.
     pub fn run(&mut self, console: &mut dyn Console, backing: &mut dyn Backing, link: &mut dyn Link) -> String {
-        let end = loop {
-            if console.stop() {
-                break String::from("stopped by the user");
-            }
-            self.devices(console, backing, link);
-            self.interrupt();
-            let code = self.control.run_raw(&mut self.registers);
-            self.control.redeliver();
-            // CR8 writes of the guest change the task priority without an exit
-            let class = self.control.task_class();
-            if class != self.irqs.apic.tpr >> 4 {
-                self.irqs.apic.tpr = class << 4;
-            }
-            if let Err(reason) = self.exit(code, console, backing, link) {
-                break reason;
-            }
-        };
-        self.flush(console);
-        end
-    }
-
-    fn flush(&mut self, console: &mut dyn Console) {
-        if !self.output.is_empty() {
-            console.output(&self.output);
-            self.output.clear();
+        // every further processor gets a thread, which the scheduler spreads over the host's cores
+        let threads: Vec<task::Handle> =
+            self.others.drain(..).map(|mut other| task::spawn(move || other.run(None))).collect();
+        let mut outside = Outside { console, backing, link, shown: 0, output: Vec::new() };
+        self.boot.run(Some(&mut outside));
+        threads.iter().for_each(task::Handle::join);
+        let rest = core::mem::take(&mut self.boot.shared.legacy.lock().output);
+        if !rest.is_empty() {
+            outside.console.output(&rest);
         }
-    }
-
-    /// Brings the interrupt lines up to date.
-    fn devices(&mut self, console: &mut dyn Console, backing: &mut dyn Backing, link: &mut dyn Link) {
-        if !self.pci.is_empty() {
-            let irqs = &mut self.irqs;
-            self.pci.serve(self.ram.bytes(), backing, link, |line, level| irqs.set(line, level));
-        }
-        while self.uart.room() {
-            let Some(byte) = console.input() else { break };
-            self.uart.receive(byte);
-        }
-        while let Some(report) = console.report() {
-            self.keys.report(report);
-        }
-        self.key_interrupts();
-        if let Some(frame) = self.screen
-            && rdtsc().wrapping_sub(self.shown) > tsc_per_second() / 30
-        {
-            self.shown = rdtsc();
-            if let Some(bytes) = self.ram.bytes().get(frame.at..frame.at + frame.bytes()) {
-                console.picture(bytes, frame);
-            }
-        }
-        if self.pit.expired(self.now()) {
-            self.irqs.pulse(0);
-        }
-        self.irqs.apic.tick(self.apic_now());
-        self.irqs.set(4, self.uart.interrupting());
-    }
-
-    /// Raises or lowers the interrupts of keyboard and mouse.
-    fn key_interrupts(&mut self) {
-        let (keyboard, mouse) = self.keys.interrupts();
-        self.irqs.set(1, keyboard);
-        self.irqs.set(12, mouse);
-    }
-
-    /// Delivers the next interrupt, or asks to be told when the guest can take it.
-    fn interrupt(&mut self) {
-        if !self.irqs.pending() {
-            if let Some(class) = self.irqs.apic.held_class() {
-                self.control.want_window_above_task(class);
-            }
-            return;
-        }
-        if self.control.ready()
-            && let Some(vector) = self.irqs.take()
-        {
-            self.control.inject(vector);
-        }
-        if self.irqs.pending() {
-            self.control.want_window();
-        }
-    }
-
-    fn exit(
-        &mut self,
-        code: u64,
-        console: &mut dyn Console,
-        backing: &mut dyn Backing,
-        link: &mut dyn Link,
-    ) -> Result<(), String> {
-        match code {
-            // a host interrupt; the window for an interrupt is open
-            0x60..=0x62 => self.flush(console), // INTR, NMI, SMI
-            0x64 => self.control.close_window(),
-            0x72 => self.cpuid(),
-            0x7C => self.msr(),
-            0x78 => self.halt(console, backing, link)?,
-            // INVD and WBINVD would act on the host's caches
-            0x76 => self.control.advance(2),
-            0x89 => self.control.advance(2),
-            0x7B => self.port(console)?,
-            // RDPMC, INVLPGA, the virtualisation instructions, RDTSCP, ICEBP, MONITOR, MWAIT, RDPRU: the guest's
-            // processor does not have them
-            0x6F | 0x7A | 0x80..=0x88 | 0x8A..=0x8C | 0x8E => self.control.inject_exception(6, None),
-            0x7F => return Err("the guest reset the processor".into()),
-            0x8D => self.xsetbv(),
-            0x400 => self.memory_fault()?,
-            code => return Err(format!("unsupported exit {code:#x} at {:#x}", self.control.rip_full())),
-        }
-        Ok(())
-    }
-
-    fn halt(
-        &mut self,
-        console: &mut dyn Console,
-        backing: &mut dyn Backing,
-        link: &mut dyn Link,
-    ) -> Result<(), String> {
-        if !self.control.interrupt_flag() {
-            return Err("the guest halted for good".into());
-        }
-        self.flush(console);
-        loop {
-            self.devices(console, backing, link);
-            if self.irqs.pending() {
-                break;
-            }
-            if console.stop() {
-                return Ok(()); // seen again by the run loop
-            }
-            let timer = self.pit.until_next(self.now()).unwrap_or(pit::HZ);
-            let timer = timer.saturating_mul(1_000_000) / pit::HZ;
-            let local = self.irqs.apic.until_next(self.apic_now()).unwrap_or(apic::HZ);
-            console.idle(timer.min(local.saturating_mul(1_000_000) / apic::HZ));
-        }
-        self.control.advance(1);
-        Ok(())
+        self.boot.shared.end.lock().take().unwrap_or_default()
     }
 }

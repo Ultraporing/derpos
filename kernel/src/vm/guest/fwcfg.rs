@@ -27,11 +27,11 @@ pub struct FwCfg {
 
 impl FwCfg {
     /// For a machine with `memory` bytes of RAM and PCI devices that use `interrupts` (device, line); with `screen`
-    /// the firmware may set up a picture.
-    pub fn new(memory: u64, interrupts: &[(u8, u8)], screen: bool) -> FwCfg {
+    /// the firmware may set up a picture. It has `cpus` processors.
+    pub fn new(memory: u64, interrupts: &[(u8, u8)], screen: bool, cpus: u8) -> FwCfg {
         let e820 = [&0u64.to_le_bytes()[..], &memory.to_le_bytes(), &1u32.to_le_bytes()].concat();
         // OVMF on this chipset places PCI devices from 2 GiB or the end of a larger RAM on
-        let tables = acpi::linked(interrupts, memory.clamp(0x8000_0000, 0xC000_0000) as u32);
+        let tables = acpi::linked(interrupts, memory.clamp(0x8000_0000, 0xC000_0000) as u32, cpus);
         let mut files: Vec<(&str, Vec<u8>)> = Vec::from([
             ("etc/acpi/rsdp", tables.root),
             ("etc/acpi/tables", tables.tables),
@@ -59,8 +59,8 @@ impl FwCfg {
         items.extend([
             (SIGNATURE, b"QEMU".to_vec()),
             (ID, 1u32.to_le_bytes().to_vec()), // the port interface only
-            (CPUS, 1u16.to_le_bytes().to_vec()),
-            (MAX_CPUS, 1u16.to_le_bytes().to_vec()),
+            (CPUS, u16::from(cpus).to_le_bytes().to_vec()),
+            (MAX_CPUS, u16::from(cpus).to_le_bytes().to_vec()),
             (DIRECTORY, directory),
         ]);
         FwCfg { items, selected: 0, at: 0, writable }

@@ -1,7 +1,7 @@
 //! The I/O APIC: 24 pins, each with an entry that says which vector it becomes. "Asserted" is the state of the device's
 //! line, whatever polarity the guest programs. Uses nothing of the kernel, so `derptool` tests it.
 
-use super::apic::Apic;
+use super::lapics::Lapics;
 
 pub const BASE: u64 = 0xFEC0_0000;
 const PINS: usize = 24;
@@ -23,11 +23,12 @@ impl Default for IoApic {
 }
 
 impl IoApic {
-    fn send(&mut self, pin: usize, apic: &mut Apic) {
+    fn send(&mut self, pin: usize, bus: &Lapics) {
         let entry = self.entries[pin];
         let (logical, destination) = (entry & 1 << 11 != 0, (entry >> 56) as u8);
         // fixed and lowest priority
-        if entry & MASKED != 0 || entry >> 8 & 7 > 1 || !apic.addressed(destination, logical) {
+        let mode = entry >> 8 & 7;
+        if entry & MASKED != 0 || mode > 1 {
             return;
         }
         let level = entry & LEVEL != 0;
@@ -35,13 +36,13 @@ impl IoApic {
             return; // until the guest ends the one it has
         }
         // only an accepted interrupt is ever ended
-        if apic.deliver(entry as u8, level) && level {
+        if bus.fixed(destination, logical, mode == 1, entry as u8, level) && level {
             self.entries[pin] |= REMOTE;
         }
     }
 
     /// The line of a device changes.
-    pub fn set(&mut self, pin: u8, asserted: bool, apic: &mut Apic) {
+    pub fn set(&mut self, pin: u8, asserted: bool, bus: &Lapics) {
         let at = usize::from(pin);
         if at >= PINS {
             return;
@@ -49,17 +50,17 @@ impl IoApic {
         let was = self.asserted >> at & 1 != 0;
         self.asserted = self.asserted & !(1 << at) | u32::from(asserted) << at;
         if asserted && !was {
-            self.send(at, apic);
+            self.send(at, bus);
         }
     }
 
     /// The processor finished the level triggered `vector`: lines still asserted interrupt again.
-    pub fn end(&mut self, vector: u8, apic: &mut Apic) {
+    pub fn end(&mut self, vector: u8, bus: &Lapics) {
         for pin in 0..PINS {
             if self.entries[pin] as u8 == vector && self.entries[pin] & REMOTE != 0 {
                 self.entries[pin] &= !REMOTE;
                 if self.asserted >> pin & 1 != 0 {
-                    self.send(pin, apic);
+                    self.send(pin, bus);
                 }
             }
         }
@@ -81,7 +82,7 @@ impl IoApic {
         }
     }
 
-    pub fn write(&mut self, offset: u16, value: u32, apic: &mut Apic) {
+    pub fn write(&mut self, offset: u16, value: u32, bus: &Lapics) {
         match offset {
             0x00 => self.select = value as u8,
             0x10 if self.select == 0 => self.id = value & 0x0F00_0000,
@@ -95,7 +96,7 @@ impl IoApic {
                 if *entry & LEVEL == 0 {
                     *entry &= !REMOTE;
                 } else if self.asserted >> (at / 2) & 1 != 0 {
-                    self.send(at / 2, apic);
+                    self.send(at / 2, bus);
                 }
             }
             _ => {}
