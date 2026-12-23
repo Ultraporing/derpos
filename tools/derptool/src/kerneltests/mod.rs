@@ -5,6 +5,8 @@ mod wildcard;
 
 use wildcard::matches;
 
+mod guest;
+
 #[test]
 fn a_pattern_matches_like_the_windows_find_functions() {
     for (pattern, name, expected) in [

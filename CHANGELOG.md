@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New (#26): `guest` boots a 64-bit Linux kernel and its initial RAM disk in an AMD-V virtual machine with a serial console (docs/guest.md); no disks or devices yet. The DOS machine now also hands #DB and #AC back to its guest and stops on a machine check, so they cannot hang the host.
+
 ## 0.21.0
 
 Milestone "Programs and 32-bit compatibility". Tested in QEMU only; tests on real hardware follow. What is left of its

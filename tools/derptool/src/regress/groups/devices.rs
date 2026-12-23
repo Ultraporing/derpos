@@ -44,6 +44,23 @@ pub const DOS: Group = Group {
     run: g_dos,
 };
 
+pub const GUEST: Group = Group {
+    name: "guest",
+    needs: 0,
+    heavy: false,
+    weight: 60,
+    checks: &[
+        "guest: a 64-bit kernel image starts, sees no AMD-V and no host MSR, and reboots",
+        "guest: memory beyond its own ends it",
+        "guest: a triple fault, a halt for good, a virtualisation instruction and string port access end it",
+        "guest: an endless loop is ended by the time limit and by Ctrl+]",
+        "guest: damaged and oversized kernel images are refused",
+        "guest: Linux boots with its RAM disk and a shell answers over the serial port",
+        "guest: Linux's timer and serial interrupts work and reboot ends the guest",
+    ],
+    run: crate::regress::guest::g_guest,
+};
+
 pub const MEDIA: Group = Group {
     name: "media",
     needs: 0,
