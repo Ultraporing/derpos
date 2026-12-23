@@ -1,0 +1,139 @@
+//! The guest's PCI bus, reached through ports 0xCF8 and 0xCFC: a host bridge and one virtio disk per slot after it.
+//! Uses nothing of the kernel, so `derptool` tests it.
+
+use super::overlay::{Backing, Overlay};
+use super::virtio::Block;
+use alloc::vec::Vec;
+
+/// Interrupt lines of the disks, one each.
+pub const LINES: [u8; 6] = [5, 9, 10, 11, 14, 15];
+/// Ports of one device.
+const SPAN: u16 = 64;
+/// Where the ports of the first device are until the guest moves them.
+const PORTS: u16 = 0xC000;
+
+struct Slot {
+    block: Block,
+    command: u16,
+    ports: u16,
+    line: u8,
+    /// The interrupt line as the controller saw it last.
+    raised: bool,
+}
+
+#[derive(Default)]
+pub struct Bus {
+    address: u32,
+    slots: Vec<Slot>,
+}
+
+impl Bus {
+    /// Disk `i` has the sector count `sectors[i]`; together their changes may take `limit` bytes.
+    pub fn new(sectors: &[u64], limit: usize) -> Bus {
+        let count = sectors.len().min(LINES.len());
+        let slots = sectors[..count]
+            .iter()
+            .enumerate()
+            .map(|(i, &sectors)| Slot {
+                block: Block::new(Overlay::new(i, sectors, limit / count)),
+                command: 1,
+                ports: PORTS + i as u16 * SPAN,
+                line: LINES[i],
+                raised: false,
+            })
+            .collect();
+        Bus { address: 0, slots }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// A register (32 bits) of the configuration space the address register points at.
+    fn config(&self) -> u32 {
+        let a = self.address;
+        // bus 0, function 0 only
+        if a >> 31 == 0 || a & 0x00FF_0700 != 0 {
+            return u32::MAX;
+        }
+        let (device, register) = ((a >> 11 & 31) as usize, a as u8 & 0xFC);
+        if device == 0 {
+            return match register {
+                0 => 0x1237_8086, // a host bridge
+                8 => 0x0600_0000,
+                _ => 0,
+            };
+        }
+        let Some(slot) = self.slots.get(device - 1) else { return u32::MAX };
+        match register {
+            0x00 => 0x1001_1AF4, // virtio block, transitional
+            0x04 => u32::from(slot.command),
+            0x08 => 0x0100_0000, // mass storage, revision 0 (legacy)
+            0x10 => u32::from(slot.ports) | 1,
+            0x2C => 0x0002_1AF4, // subsystem: block device
+            0x3C => 0x0100 | u32::from(slot.line),
+            _ => 0,
+        }
+    }
+
+    fn configure(&mut self, value: u32) {
+        let a = self.address;
+        let device = (a >> 11 & 31) as usize;
+        if a >> 31 == 0 || a & 0x00FF_0700 != 0 || device == 0 {
+            return;
+        }
+        let Some(slot) = self.slots.get_mut(device - 1) else { return };
+        match a as u8 & 0xFC {
+            0x04 => slot.command = value as u16 & 0x0407,
+            0x10 => slot.ports = value as u16 & !(SPAN - 1),
+            0x3C => slot.line = value as u8,
+            _ => {}
+        }
+    }
+
+    /// The device whose ports include `port`, and the register.
+    fn device(&mut self, port: u16) -> Option<(&mut Block, u16)> {
+        let slot = self
+            .slots
+            .iter_mut()
+            .find(|s| s.command & 1 != 0 && port.checked_sub(s.ports).is_some_and(|o| o < SPAN))?;
+        Some((&mut slot.block, port - slot.ports))
+    }
+
+    /// `IN` of `bytes` from `port`; `None` if the port is none of the bus.
+    pub fn read(&mut self, port: u16, bytes: u8) -> Option<u32> {
+        match port {
+            0xCF8 if bytes == 4 => Some(self.address),
+            0xCFC..=0xCFF => Some(self.config() >> (u32::from(port & 3) * 8)),
+            _ => self.device(port).map(|(block, at)| block.read(at, bytes)),
+        }
+    }
+
+    pub fn write(&mut self, port: u16, bytes: u8, value: u32) -> bool {
+        match port {
+            0xCF8 if bytes == 4 => self.address = value,
+            0xCFC..=0xCFF => {
+                let (shift, mask) = (u32::from(port & 3) * 8, u32::MAX >> (32 - u32::from(bytes.clamp(1, 4)) * 8));
+                let merged = self.config() & !(mask << shift) | (value & mask) << shift;
+                self.configure(merged);
+            }
+            _ => match self.device(port) {
+                Some((block, at)) => block.write(at, value),
+                None => return false,
+            },
+        }
+        true
+    }
+
+    /// Serves the disks; calls `change(line, level)` for every interrupt line that changed.
+    pub fn serve(&mut self, ram: &mut [u8], backing: &mut dyn Backing, mut change: impl FnMut(u8, bool)) {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            slot.block.serve(ram, backing);
+            let level = slot.block.line();
+            if level != slot.raised {
+                slot.raised = level;
+                change(LINES[i], level);
+            }
+        }
+    }
+}

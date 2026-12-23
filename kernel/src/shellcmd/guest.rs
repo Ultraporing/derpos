@@ -1,15 +1,20 @@
-//! `guest [-m MiB] [-t seconds] [-c "arguments"] <kernel> [initrd]`: boots a 64-bit Linux kernel in a virtual machine
-//! (docs/guest.md). The guest gets memory and a serial console, nothing else; the files are only read.
+//! `guest [-m MiB] [-t seconds] [-c "arguments"] [-d disk] [-o system | <kernel> [initrd]]`: boots a 64-bit Linux
+//! kernel, or the installed Linux from its volume, in a virtual machine (docs/guest.md). The guest gets memory, a
+//! serial console and copy-on-write disks; the files and volumes are only read.
+
+mod disks;
 
 use crate::files::Files;
 use crate::input::{self, Event, Mods};
-use crate::vm::guest::{Console, Guest, HUGE};
+use crate::vm::guest::{Console, Guest, HUGE, LINES};
 use crate::{console, cpu, mem, println, script, task};
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use disks::{Disks, Source};
 
-const USAGE: &str = "usage: guest [-m MiB] [-t seconds] [-c \"kernel arguments\"] <bzImage> [initrd]";
+const USAGE: &str = "usage: guest [-m MiB] [-t seconds] [-c \"kernel arguments\"] [-d volume|image]... \
+                     [-o system | <bzImage> [initrd]]";
 /// Typed bytes that wait for the guest.
 const TYPED_ROOM: usize = 4096;
 /// Memory without `-m`: half of what is free, within these.
@@ -137,31 +142,83 @@ pub fn guest(args: &str, files: &mut Files) {
     }
 }
 
-fn run(args: &str, files: &mut Files) -> bool {
+#[derive(Default)]
+struct Options {
+    mib: Option<usize>,
+    seconds: Option<u64>,
+    extra: String,
+    /// Disks besides those of the installed system.
+    disks: Vec<String>,
+    system: Option<String>,
+    paths: Vec<String>,
+}
+
+fn parse(args: &str) -> Option<Options> {
     let mut words = crate::pipe::words(args).into_iter();
-    let (mut mib, mut seconds, mut extra, mut paths) = (None, None, String::new(), Vec::new());
+    let mut o = Options::default();
     while let Some(word) = words.next() {
-        let ok = match word.as_str() {
-            "-m" => {
-                mib = words.next().and_then(|n| n.parse::<usize>().ok()).filter(|&n| n <= 3072);
-                mib.is_some()
-            }
-            "-t" => {
-                seconds = words.next().and_then(|n| n.parse::<u64>().ok()).filter(|&n| n <= 1 << 20);
-                seconds.is_some()
-            }
-            "-c" => words.next().map(|text| extra = text).is_some(),
-            _ => {
-                paths.push(word);
-                true
-            }
-        };
-        if !ok {
-            println!("{USAGE}");
-            return false;
+        match word.as_str() {
+            "-m" => o.mib = Some(words.next().and_then(|n| n.parse().ok()).filter(|&n| n <= 3072)?),
+            "-t" => o.seconds = Some(words.next().and_then(|n| n.parse().ok()).filter(|&n| n <= 1 << 20)?),
+            "-c" => o.extra = words.next()?,
+            "-d" => o.disks.push(words.next()?),
+            "-o" => o.system = Some(words.next()?),
+            _ => o.paths.push(word),
         }
     }
-    let (Some(kernel), true) = (paths.first(), paths.len() <= 2) else {
+    let both = o.system.is_some() && !o.paths.is_empty();
+    (o.paths.len() <= 2 && o.disks.len() <= LINES.len() && !both).then_some(o)
+}
+
+/// What boots: a kernel with its RAM disk, the disks and the arguments the installed system needs.
+struct Boot {
+    kernel: Vec<u8>,
+    initrd: Vec<u8>,
+    disks: Vec<Source>,
+    arguments: String,
+}
+
+/// The files named, or those of the installed Linux.
+fn prepare(o: &Options, files: &mut Files) -> Option<Boot> {
+    let mut boot = match o.paths.first() {
+        Some(kernel) => {
+            let kernel = load(files, kernel)?;
+            let initrd = match o.paths.get(1) {
+                Some(path) => load(files, path)?,
+                None => Vec::new(),
+            };
+            Boot { kernel, initrd, disks: Vec::new(), arguments: String::new() }
+        }
+        None => {
+            let found = match files.guest_system(o.system.as_deref()) {
+                Ok(found) => found,
+                Err(e) => {
+                    println!("guest: {e}");
+                    return None;
+                }
+            };
+            let flags = found.flags.unwrap_or_default();
+            // `modules` is read by Alpine's initial RAM disk, the others ignore it
+            let arguments = alloc::format!("root=/dev/vda rw modules=ext4 {flags}");
+            let disks = found.disks.into_iter().map(Source::Volume).collect();
+            Boot { kernel: found.kernel, initrd: found.initrd, disks, arguments }
+        }
+    };
+    for name in &o.disks {
+        match Source::open(files, name) {
+            Ok(source) if boot.disks.len() < LINES.len() => boot.disks.push(source),
+            Ok(_) => println!("guest: {name}: too many disks"),
+            Err(e) => {
+                println!("guest: {name}: {e}");
+                return None;
+            }
+        }
+    }
+    Some(boot)
+}
+
+fn run(args: &str, files: &mut Files) -> bool {
+    let Some(o) = parse(args) else {
         println!("{USAGE}");
         return false;
     };
@@ -169,44 +226,48 @@ fn run(args: &str, files: &mut Files) -> bool {
         println!("guest: {e}");
         return false;
     }
-    let Some(image) = load(files, kernel) else { return false };
-    let disk = match paths.get(1) {
-        Some(path) => match load(files, path) {
-            Some(data) => data,
-            None => return false,
-        },
-        None => Vec::new(),
-    };
+    let Some(boot) = prepare(&o, files) else { return false };
     let free = mem::spare() >> 20;
-    let mib = mib.unwrap_or((free / 2).clamp(*DEFAULT_MIB.start(), *DEFAULT_MIB.end()));
+    let mib = o.mib.unwrap_or((free / 2).clamp(*DEFAULT_MIB.start(), *DEFAULT_MIB.end()));
     let bytes = (mib << 20) / HUGE * HUGE;
     if bytes + (32 << 20) > mem::spare() {
         println!("guest: not enough free memory for {mib} MiB");
         return false;
     }
-    // no APIC, no PCI: the two interrupt controllers and the timer are all there is. The timer's rate is told, as it
-    // cannot be measured well from inside.
+    // what the guest writes to its disks stays in the other half of what is left
+    let overlay = ((mem::spare() - bytes - (32 << 20)) / 2).min(1 << 30);
+    // no APIC: the two interrupt controllers and the timer are all there is, and PCI only for the disks. The timer's
+    // rate is told, as it cannot be measured well from inside.
     let cmdline = alloc::format!(
-        "console=ttyS0 reboot=k panic=-1 nolapic noapic pci=off tsc=reliable tsc_early_khz={} {extra}",
-        cpu::tsc_per_second() / 1000
+        "console=ttyS0 reboot=k panic=-1 nolapic noapic pci={} tsc=reliable tsc_early_khz={} {} {}",
+        if boot.disks.is_empty() { "off" } else { "conf1" },
+        cpu::tsc_per_second() / 1000,
+        boot.arguments,
+        o.extra
     );
-    let mut machine = match Guest::linux(bytes, &image, &disk, cmdline.trim_end()) {
+    let sizes: Vec<u64> = boot.disks.iter().map(Source::sectors).collect();
+    let mut machine = match Guest::linux(bytes, &boot.kernel, &boot.initrd, cmdline.trim_end(), &sizes, overlay) {
         Ok(machine) => machine,
         Err(e) => {
             println!("guest: {e}");
             return false;
         }
     };
-    drop((image, disk));
+    let mut disks = Disks::new(files, boot.disks);
+    drop((boot.kernel, boot.initrd));
+    if !sizes.is_empty() {
+        let n = sizes.len();
+        println!("guest: {n} disk(s), never written: changes stay in memory (at most {} MiB)", overlay >> 20);
+    }
     println!("guest: starting with {} MiB; Ctrl+] stops it", machine.memory() >> 20);
     let mut terminal = Terminal {
         filter: Filter::default(),
         typed: VecDeque::new(),
         stopped: false,
         looked: 0,
-        deadline: seconds.map(|s| cpu::Deadline::after_ms(s * 1000)),
+        deadline: o.seconds.map(|s| cpu::Deadline::after_ms(s * 1000)),
     };
-    let end = machine.run(&mut terminal);
+    let end = machine.run(&mut terminal, &mut disks);
     println!("\nguest: {end}");
     true
 }
