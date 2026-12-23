@@ -141,6 +141,11 @@ and the device models and the translator also have host tests
 (`cargo test --manifest-path tools/derptool/Cargo.toml kerneltests`).
 
 Processor start-up, the interrupts between processors and Linux on four of them are tested with one emulation thread
-(`-accel tcg,thread=single`): with several, QEMU 11.1 can reset the whole test machine when guests run on more than one
-of its processors and one of them is interrupted over and over (it faults on the instruction after `VMRUN`).
-Under the firmware, Linux on several processors stalled in a few early boots on that test machine; the cause is open.
+(`-accel tcg,thread=single`). Two faults of QEMU 11.1's SVM emulation (not of KVM or real processors) show there:
+
+- With several emulation threads the whole test machine can triple fault: after `VMRUN` returns, a processor cannot
+  fetch the next host instruction or its IDT, although CR3, CR4 and EFER are the host's and another processor with the
+  same CR3 translates the same address.
+- An interrupt injected into the guest can be delivered a second time later, with the guest's interrupts off:
+  `helper_vmrun` leaves `exception_index` set for an injected interrupt. Linux then deadlocks in its interrupt handler
+  and stops early in its boot (a few boots of ten under the firmware; then run the check again).

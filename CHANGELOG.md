@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: a large guest could fail with "out of memory for the guest" after an earlier one although enough was free: what stayed allocated meanwhile (disk cache, thread stacks) split the free memory. Blocks of 16 MiB and more now come from the top of the heap (#26).
 - `guest -p N` gives the virtual machine up to 8 processors: local APICs with inter-processor interrupts, INIT and start-up messages and NMI, ACPI tables that list them, each processor on a thread of its own (#26).
 - New (#26): under UEFI firmware the guest's disks are SATA disks on an AHCI controller, and `guest -d d1` gives it a whole disk with its partition table, never written and refused while a volume of it is mounted with `-w` (docs/guest.md).
 - New (#26): `guest -f` takes `-g`: the firmware gets a screen of its own (ramfb, OVMF's GOP) that the booted system keeps using, in the desktop window with keyboard and mouse; the ACPI tables name the PS/2 keyboard and mouse (docs/guest.md).

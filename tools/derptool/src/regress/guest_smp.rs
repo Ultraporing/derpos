@@ -3,12 +3,13 @@
 
 use super::*;
 
-const NAMES: [&str; 5] = [
+const NAMES: [&str; 6] = [
     "guest: a started processor runs, and the machine ends once all of them have halted",
     "guest: a storm of INIT and start-up messages is ended by the time limit",
     "guest: a count of processors outside 1 to 8 is refused",
     "guest: Linux runs on four processors, takes one offline and starts it again, and reboots",
     "guest: Linux under the firmware finds four processors",
+    "guest: what a guest leaves behind does not keep a larger one from starting",
 ];
 
 /// mov rax,`code`; mov [0x8000],rax: what a processor started at vector 8 runs.
@@ -77,7 +78,7 @@ pub(super) fn run(r: &mut R) {
     }
 
     // one emulation thread: QEMU's SVM emulation can triple fault the test machine when several of its processors run
-    // guests at once and get interrupts
+    // guests at once (docs/guest.md, which also names why a boot of Linux stalls now and then)
     let mut extra = sv![
         "-accel",
         "tcg,thread=single",
@@ -93,6 +94,9 @@ pub(super) fn run(r: &mut R) {
         extra.clone(),
         steps![
             "mount d0p1",
+            // the stacks of seven new threads are allocated while the first one holds its memory
+            "guest -m 700 -p 8 START.BIN",
+            "guest -m 800 START.BIN",
             "guest -m 64 -p 2 START.BIN",
             "guest -m 64 -p 4 -t 3 STORM.BIN",
             "guest -m 64 -p 9 START.BIN",
@@ -100,15 +104,16 @@ pub(super) fn run(r: &mut R) {
         ],
     );
     o.0.iter().for_each(|t| eprintln!("=====\n{t}"));
-    r.check(NAMES[0], o[1].contains("A") && o[1].contains("guest: the guest halted for good"));
-    r.check(NAMES[1], o[2].contains("guest: stopped by the user"));
-    r.check(NAMES[2], o[3].contains("usage: guest") && o[4].contains("usage: guest"));
+    r.check(NAMES[0], o[3].contains("A") && o[3].contains("guest: the guest halted for good"));
+    r.check(NAMES[1], o[4].contains("guest: stopped by the user"));
+    r.check(NAMES[2], o[5].contains("usage: guest") && o[6].contains("usage: guest"));
+    r.check(NAMES[5], [&o[1], &o[2]].iter().all(|t| t.contains("guest: the guest halted for good")));
     if !linux {
         r.say(format!(
             "no Alpine kernel in {} (derptool linuxvm): Linux on four processors not tested",
             cache.display()
         ));
-        NAMES[3..].iter().for_each(|name| r.check(name, true));
+        NAMES[3..5].iter().for_each(|name| r.check(name, true));
         return;
     }
     let cpu3 = "/sys/devices/system/cpu/cpu3/online";

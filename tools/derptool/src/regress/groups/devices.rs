@@ -80,6 +80,7 @@ pub const GUEST: Group = Group {
         "guest: a count of processors outside 1 to 8 is refused",
         "guest: Linux runs on four processors, takes one offline and starts it again, and reboots",
         "guest: Linux under the firmware finds four processors",
+        "guest: what a guest leaves behind does not keep a larger one from starting",
     ],
     run: crate::regress::guest::g_guest,
 };
