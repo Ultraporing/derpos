@@ -166,13 +166,26 @@ impl Process {
         }
     }
 
-    /// faccessat: there are no access rights here, what exists may be used.
-    pub(super) fn access_at(&mut self, dirfd: u64, path: u64) -> i64 {
+    /// access and faccessat: there are no access rights here, what exists may be used. Writing to a read-only volume
+    /// says so: a program (apt) then keeps in memory what it would have written.
+    pub(super) fn access_at(&mut self, dirfd: u64, path: u64, mode: u64) -> i64 {
+        const W_OK: u64 = 2;
         match self.path_at(dirfd, path) {
             Ok(p) if super::evdev::is_device(&p) || super::devfs::is_device(&p) => 0,
-            Ok(p) => self.lookup(&p).err().unwrap_or(0),
+            Ok(p) => match self.lookup(&p) {
+                Err(e) => e,
+                Ok(_) if mode & W_OK != 0 && self.read_only(p) => EROFS,
+                Ok(_) => 0,
+            },
             Err(e) => e,
         }
+    }
+
+    fn read_only(&mut self, path: String) -> bool {
+        if ["/proc", "/dev"].iter().any(|p| path.starts_with(p)) {
+            return false;
+        }
+        self.ask(Request::Space(path)).is_ok_and(|raw| raw.get(32) == Some(&1))
     }
 
     /// unlinkat and mkdirat: one request with the path relative to a directory descriptor.

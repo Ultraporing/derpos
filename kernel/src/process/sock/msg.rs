@@ -13,6 +13,7 @@ struct Header {
     name: u64,
     name_length: u32,
     vectors: Vec<(u64, u64)>,
+    control: u64,
     control_length: u64,
 }
 
@@ -32,7 +33,7 @@ impl Process {
                 .push((u64::from_le_bytes(v[..8].try_into().unwrap()), u64::from_le_bytes(v[8..].try_into().unwrap())));
         }
         let name_length = u32::from_le_bytes(raw[8..12].try_into().unwrap());
-        Ok(Header { name: word(0), name_length, vectors, control_length: word(40) })
+        Ok(Header { name: word(0), name_length, vectors, control: word(32), control_length: word(40) })
     }
 
     /// The bytes of the vectors, at most `CHUNK`.
@@ -104,7 +105,7 @@ impl Process {
             let n = if flags & MSG_TRUNC != 0 && s.is_datagram() { whole } else { data.len() };
             return Ok((n as i64, from.map(|(ip, port)| inet::address_of(ip, port).to_vec()), cut));
         }
-        // a connected Unix socket: the first vector that has room
+        // a connected Unix socket: the first vector that has room. Passed descriptors come to `self.passed`.
         if flags & MSG_PEEK != 0 {
             return Err(EOPNOTSUPP);
         }
@@ -112,7 +113,7 @@ impl Process {
         let (at, length) = vectors.iter().copied().find(|v| v.1 > 0).unwrap_or((0, 0));
         let before = end.nonblock.load(Ordering::Acquire);
         end.nonblock.store(before || flags & MSG_DONTWAIT != 0, Ordering::Release);
-        let done = self.read(descriptor, at, length);
+        let done = self.read_pipe(&end, at, length);
         end.nonblock.store(before, Ordering::Release);
         if done < 0 { Err(done) } else { Ok((done, None, false)) }
     }
@@ -164,14 +165,14 @@ impl Process {
             Ok(h) => h,
             Err(e) => return e,
         };
-        // passing descriptors (SCM_RIGHTS) is not there: saying so beats losing them silently
-        if header.control_length != 0 && self.sock_of(descriptor).is_none() {
-            return EOPNOTSUPP;
-        }
         let data = match self.gather(&header.vectors) {
             Ok(data) => data,
             Err(e) => return e,
         };
+        if header.control_length != 0 && self.sock_of(descriptor).is_none() {
+            let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) else { return EBADF };
+            return self.send_rights(&end, &data, (header.control, header.control_length), flags);
+        }
         let named = header.name != 0 && header.name_length != 0;
         let to = match named.then(|| self.sockaddr(header.name, header.name_length as u64)) {
             Some(Ok(raw)) => Some(raw),
@@ -189,9 +190,23 @@ impl Process {
             Ok(h) => h,
             Err(e) => return e,
         };
+        if header.control_length != 0 && !self.accessible(header.control, header.control_length.min(256), true) {
+            return EFAULT;
+        }
+        self.passed = None;
         let (n, sender, cut) = match self.receive_into(descriptor, &header.vectors, flags) {
             Ok(r) => r,
             Err(e) => return e,
+        };
+        let (control_used, control_flags) = match self.passed.take() {
+            Some(passed) => {
+                let cloexec = flags & MSG_CMSG_CLOEXEC != 0;
+                match self.receive_rights(passed, header.control, header.control_length, cloexec) {
+                    Ok(written) => written,
+                    Err(e) => return e,
+                }
+            }
+            None => (0, 0),
         };
         let mut name_length = 0u32;
         if let (true, Some(sender)) = (header.name != 0, sender) {
@@ -201,10 +216,10 @@ impl Process {
             }
             name_length = sender.len() as u32;
         }
-        let flags_out: u32 = if cut { MSG_TRUNC as u32 } else { 0 };
+        let flags_out: u32 = if cut { MSG_TRUNC as u32 } else { 0 } | control_flags;
         let written = [
             self.put(message + 8, &name_length.to_le_bytes()),
-            self.put(message + 40, &0u64.to_le_bytes()), // no control data
+            self.put(message + 40, &control_used.to_le_bytes()),
             self.put(message + 48, &flags_out.to_le_bytes()),
         ];
         if written != [0; 3] { EFAULT } else { n }

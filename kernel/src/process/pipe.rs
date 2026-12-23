@@ -17,6 +17,8 @@ pub(super) struct Pipe {
     /// A pipe of message type: the length of each message in `bytes`, oldest first (always more than 0).
     marks: Lock<VecDeque<u32>>,
     message: AtomicBool,
+    /// Passed descriptors (sock/rights.rs), each with the number of bytes before the ones it came with.
+    pub(super) rights: Lock<VecDeque<(usize, sock::Passed)>>,
 }
 
 impl Pipe {
@@ -33,15 +35,45 @@ impl Pipe {
     /// Takes up to `length` bytes; in message read mode not past the end of the first message. The flag says the
     /// message goes on (ERROR_MORE_DATA).
     pub(super) fn take(&self, length: usize, message_read: bool) -> (Vec<u8>, bool) {
-        let taken = self.take_bytes(length, message_read);
-        if !taken.0.is_empty() {
-            self.taken.fetch_add(1, Ordering::AcqRel);
-        }
-        taken
+        let (data, more, _closed) = self.take_passed(length, message_read);
+        (data, more)
     }
 
-    fn take_bytes(&self, length: usize, message_read: bool) -> (Vec<u8>, bool) {
+    /// As `take`, with the descriptors that came with the bytes. A read never runs into the bytes of the next ones.
+    pub(super) fn take_passed(&self, length: usize, message_read: bool) -> (Vec<u8>, bool, Option<sock::Passed>) {
         let mut bytes = self.bytes.lock();
+        let next = self.rights.lock().iter().map(|r| r.0).find(|&at| at > 0).unwrap_or(usize::MAX);
+        let taken = self.take_bytes(&mut bytes, length.min(next), message_read);
+        let n = taken.0.len();
+        let mut passed = None;
+        if n > 0 {
+            self.taken.fetch_add(1, Ordering::AcqRel);
+            let mut rights = self.rights.lock();
+            if rights.front().is_some_and(|r| r.0 == 0) {
+                passed = rights.pop_front().map(|r| r.1);
+            }
+            rights.iter_mut().for_each(|r| r.0 = r.0.saturating_sub(n));
+        }
+        drop(bytes); // what was passed may be closed by the caller, which takes locks of its own
+        (taken.0, taken.1, passed)
+    }
+
+    /// Adds all of `data` with `passed`, or gives that back while there is no room.
+    pub(super) fn put_passing(&self, data: &[u8], passed: sock::Passed) -> Result<(), sock::Passed> {
+        let mut bytes = self.bytes.lock();
+        if bytes.len() + data.len() > PIPE_SIZE {
+            return Err(passed);
+        }
+        self.rights.lock().push_back((bytes.len(), passed));
+        bytes.extend(data);
+        if self.is_message() {
+            self.marks.lock().push_back(data.len() as u32);
+        }
+        self.added.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+
+    fn take_bytes(&self, bytes: &mut VecDeque<u8>, length: usize, message_read: bool) -> (Vec<u8>, bool) {
         if !self.is_message() {
             let n = bytes.len().min(length);
             return (bytes.drain(..n).collect(), false);

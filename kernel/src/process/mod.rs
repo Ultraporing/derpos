@@ -194,6 +194,7 @@ pub struct Process {
     command: Vec<u8>,                 // /proc/self/cmdline: the arguments, each ended by NUL
     exe: String,                      // /proc/self/exe
     cloexec: BTreeSet<u64>,           // the descriptors that execve closes
+    passed: Option<sock::Passed>,     // the descriptors the last read of a socket brought, until `recvmsg` takes them
 }
 
 /// What both threads use. Kept apart from `Process`, which the program's thread
@@ -282,6 +283,7 @@ impl Own {
     }
 }
 
+const EROFS: i64 = -30;
 const EAGAIN: i64 = -11;
 const ECHILD: i64 = -10;
 const EPIPE: i64 = -32;
@@ -325,6 +327,7 @@ impl Process {
             command: Vec::new(),
             exe: String::new(),
             cloexec: BTreeSet::new(),
+            passed: None,
         });
         p.root = p.page()?;
         // share the kernel's mappings; without the user bit they stay private

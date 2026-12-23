@@ -57,11 +57,11 @@ pub fn linux_programs(r: &mut R) {
     r.check("linux: ps sees the processes of the run in /proc", o[19].contains("ps ok"));
     r.check(
         "linux: statfs and the mount list tell the volumes (df)",
-        ["statfs ok", "mounts ok", " / vfat ro"].iter().all(|w| o[19].contains(w)),
+        ["statfs ok", "access ok", "mounts ok", " / vfat ro"].iter().all(|w| o[19].contains(w)),
     );
     r.check(
         "linux: named Unix sockets in the system's /tmp",
-        o[20].contains("unix ok") && o[20].contains("unix fork ok"),
+        ["unix ok", "unix fork ok", "unix passing ok", "unix passing refused ok"].iter().all(|w| o[20].contains(w)),
     );
     let background: String = o.all().skip(21).cloned().collect();
     r.check(

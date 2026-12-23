@@ -52,7 +52,9 @@ impl Process {
             return self.read_special(&special, address, length);
         }
         if let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) {
-            return self.read_pipe(&end, address, length);
+            let n = self.read_pipe(&end, address, length);
+            self.passed = None; // a plain read closes what came with the bytes
+            return n;
         }
         let Some(file) = self.file(descriptor).filter(|f| !f.dir) else { return EBADF };
         if let Some(size) = file.size() {
@@ -85,7 +87,7 @@ impl Process {
         length as i64
     }
 
-    fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
+    pub(super) fn read_pipe(&mut self, end: &PipeEnd, address: u64, length: u64) -> i64 {
         if !end.can_read() {
             return EBADF;
         }
@@ -99,8 +101,9 @@ impl Process {
         loop {
             // the writers are looked at first: bytes written before the last close are still read
             let open = end.pipe.writers.load(Ordering::Acquire) != 0;
-            let (data, more) = end.pipe.take(length as usize, end.message_read.load(Ordering::Relaxed));
+            let (data, more, passed) = end.pipe.take_passed(length as usize, end.message_read.load(Ordering::Relaxed));
             if !data.is_empty() || !open {
+                self.passed = passed;
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), address as *mut u8, data.len()) }
                 if !data.is_empty() {
                     task::wake(key(&*end.pipe)); // room for a waiting writer
@@ -240,19 +243,12 @@ impl Process {
         if new.is_none() && minimum >= 3 + OPEN_LIMIT as u64 {
             return EINVAL;
         }
-        if old >= 3 {
-            let error = self.write_through(old);
-            if error != 0 {
-                return error;
-            }
-        }
-        let mut copy = if old < 3 { self.stdio[old as usize].clone() } else { self.file(old).cloned() };
-        if old >= 3 && copy.is_none() {
-            return EBADF;
-        }
-        if old < 3 && copy.is_none() && new.is_none_or(|n| n >= 3) && !self.windows {
-            copy = Some(devfs::terminal(old as usize)); // a copy of the terminal (a shell saves 0, 1, 2 so)
-        }
+        let mut copy = match self.copy_of(old) {
+            Ok(copy) => Some(copy),
+            // 0, 1 or 2 that is the terminal copied onto 0, 1 or 2 stays the terminal
+            Err(EBADF) if old < 3 && (self.windows || new.is_some_and(|n| n < 3)) => None,
+            Err(e) => return e,
+        };
         // back onto 0, 1 or 2 a copy of the terminal is the terminal again
         if new.is_some_and(|n| n < 3) && copy.as_ref().is_some_and(|f| devfs::is_terminal(&f.path)) {
             copy = None;
@@ -289,6 +285,23 @@ impl Process {
                 }
                 self.add_file(Some(copy), free)
             }
+        }
+    }
+
+    /// A copy of what a descriptor stands for, as `dup` makes it. 0, 1 and 2 give a copy of the terminal (a shell
+    /// saves them so).
+    pub(super) fn copy_of(&mut self, descriptor: u64) -> Result<OpenFile, i64> {
+        if descriptor >= 3 {
+            let error = self.write_through(descriptor);
+            if error != 0 {
+                return Err(error);
+            }
+            return self.file(descriptor).cloned().ok_or(EBADF);
+        }
+        match self.stdio[descriptor as usize].clone() {
+            Some(file) => Ok(file),
+            None if !self.windows => Ok(devfs::terminal(descriptor as usize)),
+            None => Err(EBADF),
         }
     }
 

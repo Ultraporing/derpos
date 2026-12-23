@@ -104,14 +104,7 @@ pub fn syscall(frame: &mut Frame) -> bool {
         4 => process.stat_path(a, b, true),
         6 => process.stat_path(a, b, false),
         262 => process.stat_at(a, b, c, d),
-        21 => match process
-            .path(a)
-            .map(|p| if evdev::is_device(&p) || devfs::is_device(&p) { Ok((b'f', 0)) } else { process.lookup(&p) })
-        {
-            Some(Ok(_)) => 0,
-            Some(Err(e)) => e,
-            None => EFAULT,
-        },
+        21 => process.access_at(-100i64 as u64, a, b),
         217 => process.getdents(a, b, c),
         // epoll, eventfd, timerfd, signalfd and sendfile (epoll.rs, fds.rs, signalfd.rs, sendfile.rs)
         213 | 291 => process.epoll_create(a, number == 291),
