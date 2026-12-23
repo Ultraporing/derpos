@@ -3,12 +3,17 @@
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/boot.rs"]
 mod boot;
+#[path = "../../../../kernel/src/vm/guest/i8042.rs"]
+mod i8042;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/pic.rs"]
 mod pic;
 #[allow(dead_code)]
 #[path = "../../../../kernel/src/vm/guest/pit.rs"]
 mod pit;
+#[allow(dead_code)]
+#[path = "../../../../kernel/src/vm/guest/screen.rs"]
+mod screen;
 #[path = "../../../../kernel/src/vm/guest/uart.rs"]
 mod uart;
 
@@ -32,7 +37,7 @@ fn image() -> Vec<u8> {
 #[test]
 fn a_kernel_and_ram_disk_are_placed() {
     let mut ram = vec![0u8; RAM];
-    let e = boot::load(&mut ram, &image(), &[7; 5000], "console=ttyS0").unwrap();
+    let e = boot::load(&mut ram, &image(), &[7; 5000], "console=ttyS0", None).unwrap();
     assert_eq!((e.rip, e.rsi), (0x100_0200, 0x7000));
     let disk = u32::from_le_bytes(ram[0x7218..0x721C].try_into().unwrap()) as usize;
     assert_eq!((disk, ram[disk], ram[disk + 4999]), (RAM - 0x2000, 7, 7));
@@ -47,19 +52,19 @@ fn hostile_headers_are_refused_without_a_panic() {
         for byte in [0, 1, 0x7F, 0xFF] {
             let mut k = image();
             k[at] = byte;
-            let _ = boot::load(&mut ram, &k, &[1; 100], "x");
+            let _ = boot::load(&mut ram, &k, &[1; 100], "x", None);
             for wide in [4, 8] {
                 k[at..at + wide].fill(byte);
-                let _ = boot::load(&mut ram, &k, &[1; 100], "x");
+                let _ = boot::load(&mut ram, &k, &[1; 100], "x", None);
             }
         }
     }
     for length in (0..0x1000).step_by(7) {
-        let _ = boot::load(&mut ram, &image()[..length], &[], "");
+        let _ = boot::load(&mut ram, &image()[..length], &[], "", None);
     }
-    assert!(boot::load(&mut ram, &image(), &vec![0; RAM], "").is_err());
-    assert!(boot::load(&mut ram, &image(), &[], &"a".repeat(4096)).is_err());
-    assert!(boot::load(&mut ram[..16 << 20], &image(), &[], "").is_err());
+    assert!(boot::load(&mut ram, &image(), &vec![0; RAM], "", None).is_err());
+    assert!(boot::load(&mut ram, &image(), &[], &"a".repeat(4096), None).is_err());
+    assert!(boot::load(&mut ram[..16 << 20], &image(), &[], "", None).is_err());
 }
 
 #[test]
@@ -126,4 +131,63 @@ fn the_serial_port_loops_back_and_bounds_its_queue() {
         held += 1;
     }
     assert!(held <= 256);
+}
+
+#[test]
+fn a_screen_is_reserved_at_the_top_and_described_to_linux() {
+    let mut ram = vec![0u8; RAM];
+    let screen = screen::Screen { width: 1024, height: 768 };
+    let base = screen.base(RAM).unwrap();
+    assert!(base + screen.bytes() <= RAM && base % 0x10_0000 == 0);
+    let e = boot::load(&mut ram, &image(), &[7; 5000], "", Some(screen)).unwrap();
+    let zero = &ram[e.rsi as usize..e.rsi as usize + 0x1000];
+    assert_eq!(zero[0x0F], 0x23);
+    assert_eq!(u32::from_le_bytes(zero[0x18..0x1C].try_into().unwrap()), base as u32);
+    assert_eq!(zero[0x1E8], 4);
+    // the RAM disk lies below the picture
+    let disk = u32::from_le_bytes(zero[0x218..0x21C].try_into().unwrap()) as usize;
+    assert!(disk + 5000 <= base);
+    // a picture larger than what is left is refused
+    let huge = screen::Screen { width: u16::MAX, height: u16::MAX };
+    assert!(boot::load(&mut ram, &image(), &[], "", Some(huge)).is_err());
+}
+
+fn drain(keys: &mut i8042::I8042) -> Vec<u8> {
+    let mut out = Vec::new();
+    while keys.status() & 1 != 0 && out.len() < 1000 {
+        out.push(keys.data());
+    }
+    out
+}
+
+#[test]
+fn keyboard_and_mouse_answer_and_report() {
+    use i8042::Report;
+    let mut c = i8042::I8042::default();
+    c.control(0xAA);
+    assert_eq!(drain(&mut c), [0x55]);
+    c.write(0xF2);
+    assert_eq!(drain(&mut c), [0xFA, 0xAB, 0x41]);
+    c.report(Report::Key { code: 0x148, pressed: true });
+    assert_eq!(c.interrupts(), (true, false));
+    c.report(Report::Key { code: 0x1E, pressed: false });
+    assert_eq!(drain(&mut c), [0xE0, 0x48, 0x9E]);
+    // the mouse says nothing until it is switched on
+    let moved = Report::Mouse { dx: 3, dy: 2, buttons: 1, wheel: 0 };
+    c.report(moved);
+    assert!(drain(&mut c).is_empty());
+    for value in [0xF3, 200, 0xF3, 100, 0xF3, 80, 0xF2, 0xF4] {
+        c.control(0xD4);
+        c.write(value);
+    }
+    assert_eq!(drain(&mut c), [0xFA, 0xFA, 0xFA, 0xFA, 0xFA, 0xFA, 0xFA, 3, 0xFA]);
+    c.report(moved);
+    assert_eq!(c.interrupts(), (false, true));
+    assert_eq!(drain(&mut c), [0x29, 3, 0xFE, 0]);
+    // floods stay bounded and keep the newest buttons
+    for _ in 0..10_000 {
+        c.report(Report::Key { code: 0x1E, pressed: true });
+        c.report(Report::Mouse { dx: i32::MAX, dy: i32::MIN, buttons: 0, wheel: i32::MAX });
+    }
+    assert!(drain(&mut c).len() <= 1000);
 }

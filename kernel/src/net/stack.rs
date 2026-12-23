@@ -87,6 +87,9 @@ impl Net {
                 if self.ip != [0; 4] && destination != self.ip && destination != [255; 4] {
                     return;
                 }
+                if super::guest::take(&body[..total]) {
+                    return;
+                }
                 let payload = &body[header..total];
                 if body[9] == 6 {
                     let mac = frame[6..12].try_into().unwrap();

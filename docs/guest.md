@@ -1,13 +1,35 @@
 # Linux in a virtual machine (`guest`)
 
-`guest [-m MiB] [-t seconds] [-c "kernel arguments"] [-d volume|image]... [-o system | <bzImage> [initrd]]` boots a
+`guest [-m MiB] [-t seconds] [-c "kernel arguments"] [-d volume|image]... [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]`
+boots a
 64-bit Linux under AMD-V (SVM) with nested paging (#26, design in #41): a serial console in RAM and virtio disks that
-are never written. There is no network and no device of the host in the guest.
+are never written. There is no device of the host in the guest; screen and network only when asked for.
 
     guest                                      # the installed Linux, found by itself
     guest -o d1p2                              # another one, by volume or name (`lsos`)
     mount d1p1
     guest -d d0p3 -c "rdinit=/bin/sh" vmlinuz-virt initramfs-virt
+
+## Screen, keyboard and mouse
+
+`-g` (1024x768) or `-G WxH` (320x200 to 1920x1200), only on the desktop, gives the guest a frame buffer and shows it
+in a window. Linux uses it as its console and as `/dev/fb0` (`simpledrm`); the serial console stays in the terminal.
+The keys and the mouse of the window go to the guest's PS/2 keyboard and mouse; a click keeps the pointer inside until
+the start menu key. Closing the window or Ctrl+] in it stops the guest.
+
+## Network
+
+`-n` gives the guest a virtio network card (it needs the right to use the network). The guest is alone on a network of
+its own, 192.168.77.0/24, with DerpOS as router: it gets its address and the host's name server by DHCP, and its TCP,
+UDP and ping packets go out from the host's address on ports 40000 to 40255. Only answers from the address and port it
+sent to come back; it cannot reach the host itself, its link, or multicast and broadcast. Other machines of the local
+network can be reached. Fragments and other protocols are dropped, as is IPv6.
+
+## A distribution to try
+
+    derptool guestroot alpine.img      # installs Alpine Linux into a new image, with the network (needs linuxvm)
+
+Written to a disk or attached to a virtual machine, `guest -g -n` finds and boots it; root has no password.
 
 ## The installed system
 
@@ -51,6 +73,9 @@ writes fail with an I/O error. `-d` adds a disk: a volume (`lsblk`) or an image 
 | Interrupts | two 8259A (`vm/guest/pic.rs`) |
 | Timer | 8254 (`vm/guest/pit.rs`), and the time stamp counter |
 | Disks | legacy virtio block devices on a PCI bus, port I/O only (`vm/guest/pci.rs`, `virtio.rs`, `overlay.rs`) |
+| Keyboard, mouse | 8042 controller with a PS/2 keyboard and wheel mouse, interrupts 1 and 12 (`vm/guest/i8042.rs`) |
+| Screen | 32 bit frame buffer at the top of the RAM, named in the boot parameters (`vm/guest/screen.rs`) |
+| Network | legacy virtio network card, interrupt 3, and a translator (`vm/guest/netdev.rs`, `nat.rs`, `net/guest.rs`) |
 | Vector registers | the guest's own x87, SSE and AVX state, swapped on every entry |
 | Console | 16550A at 0x3F8, interrupt 4 (`vm/guest/uart.rs`) |
 | Clock | CMOS time of the host, UTC |
@@ -61,11 +86,12 @@ what it takes from the disks in `kernel/src/files/guestboot.rs`.
 ## Not yet
 
 Changes of a disk that survive the run, a partition table around the disks, a local APIC (not needed by Linux so far)
-and more processors, ACPI and UEFI firmware (needed for Windows), network, graphics, AMD-Vi with device passthrough, XSAVE/AVX for the guest, VT-x.
+and more processors, ACPI and UEFI firmware (needed for Windows), accelerated graphics, incoming connections and
+IPv6 for the network, AMD-Vi with device passthrough, XSAVE/AVX for the guest, VT-x.
 
 ## Tests
 
 `derptool regress --only guest` boots made-up kernel images that misbehave and, if `derptool linuxvm`'s Alpine files
 (`.scratch/linux`, or `LINUXVM_CACHE`) are there, Alpine Linux, also as an installed system on a volume. The loader
-and the device models also have host tests
+and the device models and the translator also have host tests
 (`cargo test --manifest-path tools/derptool/Cargo.toml kerneltests`).

@@ -7,6 +7,7 @@ use wildcard::matches;
 
 mod guest;
 mod guestdisk;
+mod guestnet;
 mod pe32;
 
 #[test]

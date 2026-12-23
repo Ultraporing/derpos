@@ -19,6 +19,7 @@ mod elf32;
 mod fixtures;
 mod fmt;
 mod fuzz;
+mod guestroot;
 #[cfg(test)]
 mod kerneltests;
 mod layout;
@@ -57,6 +58,7 @@ fn main() {
         Some("mapgen") => mapgen::run(&args[1..]),
         Some("debug") => debug::run(&args[1..]),
         Some("fuzz") => fuzz::run(&args[1..]),
+        Some("guestroot") => guestroot::run(&args[1..]),
         Some("linuxvm") => linuxvm::run(&args[1..]),
         Some("lxbuild") => lxbuild::run(&args[1..]),
         Some("regress") => regress::run(&args[1..]),

@@ -41,6 +41,7 @@ mod fs_image;
 mod fs_ntfs;
 mod groups;
 mod guest;
+mod guest_distro;
 mod gui;
 mod gui_context;
 mod gui_scroll;

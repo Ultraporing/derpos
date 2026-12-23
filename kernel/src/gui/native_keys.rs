@@ -1,7 +1,7 @@
 //! Keys of program windows beyond typing: modifiers go down, and every key that went down comes up again, which a
 //! game needs to know how long a key is held. Typing itself (`WM_KEYDOWN`, `WM_CHAR`) is `native::key_input`.
 
-use super::native::{self, WM_KEYDOWN, WM_KEYUP};
+use super::native::{self, WM_KEYDOWN, WM_KEYUP, WM_RAW_KEY};
 use super::text;
 use crate::input::{KeyEvent, Source};
 use crate::sync::Lock;
@@ -59,6 +59,14 @@ pub fn forget() {
 pub fn track(id: u32, key: &KeyEvent) {
     if key.source == Source::Serial {
         return; // a serial line has no releases
+    }
+    if native::peek(id, |w| w.raw_keys) == Some(true) {
+        // a virtual machine repeats held keys itself
+        let code = crate::input::codes::set1(key);
+        if code != 0 && !key.repeat {
+            native::post(id, WM_RAW_KEY, code.into(), key.pressed.into());
+        }
+        return;
     }
     let mut held = HELD.lock();
     let at = held.iter().position(|h| (h.0, h.1) == (key.source, key.code));
