@@ -68,6 +68,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let pair = pair.unwrap_or_else(|| fatal("cannot make the broken DLLs"));
     fs::write(&broken, pair.0).unwrap_or_else(|e| fatal(&format!("zbroken.dll: {e}")));
     fs::write(&partner, pair.1).unwrap_or_else(|e| fatal(&format!("zbrpeer.dll: {e}")));
+    let (dynamic, linker) = crate::elf32::dynamic::images();
+    let (dynamic_file, linker_file) = (work.join("x86dyn.elf"), work.join("x86ld.so"));
+    fs::write(&dynamic_file, dynamic).unwrap_or_else(|e| fatal(&format!("cannot write x86dyn.elf: {e}")));
+    fs::write(&linker_file, linker).unwrap_or_else(|e| fatal(&format!("cannot write x86ld.so: {e}")));
     let i386 = work.join("x86.elf");
     fs::write(&i386, crate::elf32::image()).unwrap_or_else(|e| fatal(&format!("cannot write x86.elf: {e}")));
     let ne: Vec<String> = [
@@ -106,6 +110,8 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("MUSL.ELF={}", musl.display()),
             format!("NOPIE.ELF={}", nopie.display()),
             format!("X86.ELF={}", i386.display()),
+            format!("X86DYN.ELF={}", dynamic_file.display()),
+            format!("X86LD.SO={}", linker_file.display()),
             format!("XLIBC.ELF={}", root.join("tools").join("fixtures").join("libc32.elf").display()),
             format!("XBAD.ELF={}", bad.display()),
             format!("XBADLD.SO={}", bad_interpreter.display()),

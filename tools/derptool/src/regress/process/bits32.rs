@@ -37,6 +37,8 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "mount d0p1",
         "run xlibc.elf faults",
         "run zneint.exe",
+        "run x86dyn.elf",
+        "run xlibc.elf events",
     ]
 }
 
@@ -144,4 +146,8 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "16 bit program: a freed selector kept in ES faults the program, not the kernel",
         stopped(&o[28], "CPU exception 13") || stopped(&o[28], "CPU exception 14"),
     );
+    let dynamic = ["x86ld: auxiliary vector and file mapping work", "x86dyn: the program runs", "exit code 7"];
+    r.check("32 bit program with an interpreter: auxv, mmap2 of a file", dynamic.iter().all(|w| o[32].contains(w)));
+    let events = ["libc: epoll eventfd ok", "libc: signalfd ok", "libc: timerfd ok", "exit code 7"];
+    r.check("32 bit program: epoll, eventfd, signalfd and timerfd", events.iter().all(|w| o[33].contains(w)));
 }

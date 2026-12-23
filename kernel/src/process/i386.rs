@@ -52,6 +52,29 @@ const CALLS: &[(u32, u64, u8)] = &[
     (258, 218, 1), // set_tid_address
     (355, 318, 1), // getrandom
     (403, 228, 2), // clock_gettime64
+    // what a dynamic linker and a newer C library use
+    (85, 89, 1),         // readlink
+    (163, 25, 1),        // mremap
+    (305, 267, 2),       // readlinkat
+    (307, 269, 2),       // faccessat
+    (330, 292, 0),       // dup3
+    (331, 293, 1),       // pipe2
+    (340, 302, 0b1100),  // prlimit64
+    (383, 332, 0b10010), // statx: the same layout on both
+    (439, 439, 2),       // faccessat2
+    // epoll_event is packed to 12 bytes on both; signal sets and signalfd records are the same too
+    (254, 213, 0),       // epoll_create
+    (255, 233, 0b1000),  // epoll_ctl
+    (256, 232, 2),       // epoll_wait
+    (319, 281, 0b10010), // epoll_pwait
+    (329, 291, 0),       // epoll_create1
+    (321, 282, 2),       // signalfd
+    (327, 289, 2),       // signalfd4
+    (323, 284, 0),       // eventfd
+    (328, 290, 0),       // eventfd2
+    (322, 283, 0),       // timerfd_create
+    (410, 287, 2),       // timerfd_gettime64
+    (411, 286, 0b1100),  // timerfd_settime64
 ];
 
 /// Handles `int 0x80` from a 32 bit program. True if the thread has ended. Interrupts are off.
@@ -91,10 +114,12 @@ pub fn syscall32(frame: &mut Frame) -> bool {
     }
     // arguments that are signed ints: a negative one must stay negative in 64 bits
     let signed: &[usize] = match number {
-        37 => &[0, 1], // kill(pid, signal)
-        168 => &[2],   // poll timeout
-        295 => &[0],   // openat directory (AT_FDCWD is -100)
-        192 => &[4],   // mmap2 descriptor (-1 for anonymous memory)
+        37 => &[0, 1],                       // kill(pid, signal)
+        168 => &[2],                         // poll timeout
+        256 | 319 => &[3],                   // epoll_wait timeout
+        295 | 305 | 307 | 383 | 439 => &[0], // directory (AT_FDCWD is -100)
+        321 | 327 => &[0],                   // signalfd descriptor (-1: a new one)
+        192 => &[4],                         // mmap2 descriptor (-1 for anonymous memory)
         _ => &[],
     };
     for &i in signed {
