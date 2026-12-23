@@ -1,6 +1,7 @@
 //! A large guest's memory: one zeroed block of host memory at guest address 0, shown to the guest through nested page
 //! tables of 2 MiB pages. Nothing else is mapped, so the guest cannot reach host memory.
 
+use super::space::Space;
 use crate::vm::memory::Block;
 use alloc::vec::Vec;
 
@@ -11,6 +12,8 @@ const LARGE: u64 = 1 << 7;
 
 pub struct Ram {
     block: Block,
+    /// Firmware: the guest's own copy, mapped so that it ends at 4 GiB.
+    rom: Option<Block>,
     tables: Vec<Block>, // PML4, PDPT, page directories
 }
 
@@ -37,7 +40,33 @@ impl Ram {
         }
         tables.insert(0, pdpt);
         tables.insert(0, pml4);
-        Ok(Ram { block, tables })
+        Ok(Ram { block, rom: None, tables })
+    }
+
+    /// RAM as `new`, and a copy of the firmware `image` (at most 16 MiB) that ends at 4 GiB.
+    pub fn with_rom(bytes: usize, image: &[u8]) -> Result<Ram, &'static str> {
+        let mut ram = Ram::new(bytes)?;
+        let size = image.len().next_multiple_of(HUGE);
+        if image.is_empty() || size > 16 << 20 {
+            return Err("bad firmware size");
+        }
+        let mut rom = Block::aligned(size, HUGE)?;
+        rom.bytes()[size - image.len()..].copy_from_slice(image);
+        // the last GiB below 4 GiB, which RAM of at most 3 GiB never reaches
+        let mut table = Block::new(4096)?;
+        for (i, at) in (512 - size / HUGE..512).zip((0..size as u64).step_by(HUGE)) {
+            table.write(i * 8, rom.phys() + at | ENTRY | LARGE);
+        }
+        ram.tables[1].write(3 * 8, table.phys() | ENTRY);
+        ram.tables.push(table);
+        ram.rom = Some(rom);
+        Ok(ram)
+    }
+
+    /// The guest's physical memory: RAM and firmware.
+    pub fn space(&mut self) -> Space<'_> {
+        let rom = self.rom.as_mut().map_or(Default::default(), |r| r.bytes());
+        Space { ram: self.block.bytes(), rom }
     }
 
     pub fn root(&self) -> u64 {

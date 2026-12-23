@@ -85,23 +85,34 @@ writes fail with an I/O error. `-d` adds a disk: a volume (`lsblk`) or an image 
 The source is in `kernel/src/vm/guest/` and `kernel/src/vm/svm/long.rs`; the command in `kernel/src/shellcmd/guest.rs`,
 what it takes from the disks in `kernel/src/files/guestboot.rs`.
 
+## UEFI firmware
+
+    guest -f OVMF_CODE.fd -d disk.img
+
+`-f` starts an unchanged OVMF (TianoCore EDK2) instead of a Linux kernel. DerpOS ships none: put the file on a volume,
+from a distribution's `ovmf` package or the `edk2-x86_64-code.fd` that comes with QEMU. The guest starts at the reset
+vector with a copy of the image that ends at 4 GiB; its console is the serial one. The firmware boots from the disks of
+`-d` (a volume, or an image with or without a partition table) and, finding nothing to boot, opens the UEFI shell,
+which runs a `startup.nsh`. At least 128 MiB; `-f` goes with `-m`, `-t`, `-d` and `-n` only.
+
+- There is no flash: the firmware keeps its variables (boot entries) in memory, and they are gone when the guest ends.
+- There is no screen yet, so a system boots this way only if it has a serial console.
+- A Linux that is not told otherwise may panic with "IO-APIC + timer doesn't work" on a slow host: give it
+  `no_timer_check`, as the direct boot does.
+- For the firmware the machine also has QEMU's `fw_cfg` (memory map and the ACPI tables through its table loader), the
+  CMOS memory size, the PIIX3 ISA bridge and the PIIX4 power management function, and string port access. Reads of
+  device addresses where nothing is (a TPM, an HPET) return all ones.
+
 ## Not yet
 
-Changes of a disk that survive the run, a partition table around the disks, more processors, UEFI firmware (needed
-for Windows), an AHCI disk, accelerated graphics, incoming connections and IPv6 for the network, AMD-Vi with device
-passthrough, VT-x.
-
-## Next: UEFI firmware
-
-The plan is to run an unchanged OVMF (TianoCore EDK2, BSD with patent grant): nothing is committed, the user (or the
-installer, from a distribution's `ovmf` package or the `edk2-x86_64-code.fd` that comes with QEMU) puts the file on a
-volume. Still needed for it: a start at the reset vector with the image below 4 GiB, string port access, `fw_cfg` or
-the CMOS memory size, the PIIX4 power management function and variable storage (flash) that OVMF can do without.
-The APICs, ACPI ports and instruction decoder above are the base for it.
+Changes of a disk that survive the run, a partition table around the disks of a directly booted Linux, more processors,
+a screen and stored variables for the firmware, an AHCI disk (Windows has no virtio driver), accelerated graphics,
+incoming connections and IPv6 for the network, AMD-Vi with device passthrough, VT-x.
 
 ## Tests
 
-`derptool regress --only guest` boots made-up kernel images that misbehave and, if `derptool linuxvm`'s Alpine files
+`derptool regress --only guest` starts the OVMF of the test machine in the guest, boots made-up kernel images that
+misbehave and, if `derptool linuxvm`'s Alpine files
 (`.scratch/linux`, or `LINUXVM_CACHE`) are there, Alpine Linux, also as an installed system on a volume. The loader
 and the device models and the translator also have host tests
 (`cargo test --manifest-path tools/derptool/Cargo.toml kerneltests`).

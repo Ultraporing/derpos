@@ -9,6 +9,9 @@ const RELOC: u32 = 0x3000;
 const SIZE: u32 = 0x4000;
 const HEADERS: usize = 0x200;
 
+mod dll;
+pub use dll::{failing_dll, failing_program, library, library_user};
+
 const KERNEL32: &[&str] = &[
     "ExitProcess",
     "GetStdHandle",
@@ -34,6 +37,12 @@ struct Program {
     /// Where the address of import `i` is put.
     slots: Vec<u32>,
     directory: u32,
+    /// Places in the data that hold an address of the image.
+    data_fixes: Vec<usize>,
+    /// A DLL: its export directory (place and size) and its TLS directory.
+    dll: bool,
+    exports: (u32, u32),
+    tls: u32,
     written: u32,
     checks: u8,
 }
@@ -49,6 +58,10 @@ impl Program {
             imports,
             slots: Vec::new(),
             directory: DATA,
+            data_fixes: Vec::new(),
+            dll: false,
+            exports: (0, 0),
+            tls: 0,
             written: 0,
             checks: 10,
         };
@@ -85,12 +98,18 @@ impl Program {
             let lookup = self.space((group.len() + 1) * 4) - BASE - DATA;
             let slots = self.space((group.len() + 1) * 4) - BASE - DATA;
             for (j, (_, function)) in group.iter().enumerate() {
-                // the hint, then the name
-                let name = self.space(function.len() + 3) - BASE - DATA;
-                let from = name as usize + 2;
-                self.data[from..from + function.len()].copy_from_slice(function.as_bytes());
-                self.set(lookup as usize + j * 4, DATA + name);
-                self.set(slots as usize + j * 4, DATA + name);
+                let value = match function.strip_prefix('#') {
+                    Some(number) => 0x8000_0000 | number.parse::<u32>().expect("an ordinal"),
+                    None => {
+                        // the hint, then the name
+                        let name = self.space(function.len() + 3) - BASE - DATA;
+                        let from = name as usize + 2;
+                        self.data[from..from + function.len()].copy_from_slice(function.as_bytes());
+                        DATA + name
+                    }
+                };
+                self.set(lookup as usize + j * 4, value);
+                self.set(slots as usize + j * 4, value);
                 self.slots.push(BASE + DATA + slots + j as u32 * 4);
             }
             self.set(i * 20, DATA + lookup);
@@ -182,12 +201,17 @@ impl Program {
     fn file(mut self, broken_imports: bool) -> Vec<u8> {
         assert!(self.code.len() <= 0x1000 && self.data.len() <= 0x1000);
         let mut reloc = Vec::new();
-        reloc.extend_from_slice(&TEXT.to_le_bytes());
-        let entries = self.fixes.len().next_multiple_of(2);
-        reloc.extend_from_slice(&(8 + entries as u32 * 2).to_le_bytes());
-        for i in 0..entries {
-            let entry = self.fixes.get(i).map_or(0, |&at| 0x3000 | at as u16);
-            reloc.extend_from_slice(&entry.to_le_bytes());
+        for (page, fixes) in [(TEXT, &self.fixes), (DATA, &self.data_fixes)] {
+            if fixes.is_empty() && page != TEXT {
+                continue;
+            }
+            reloc.extend_from_slice(&page.to_le_bytes());
+            let entries = fixes.len().next_multiple_of(2);
+            reloc.extend_from_slice(&(8 + entries as u32 * 2).to_le_bytes());
+            for i in 0..entries {
+                let entry = fixes.get(i).map_or(0, |&at| 0x3000 | at as u16);
+                reloc.extend_from_slice(&entry.to_le_bytes());
+            }
         }
         if broken_imports {
             self.directory = SIZE - 4;
@@ -202,12 +226,15 @@ impl Program {
         put(0x44, 0x14C, 2);
         put(0x46, 3, 2);
         put(0x54, 0xE0, 2);
-        put(0x56, 0x102, 2);
+        put(0x56, if self.dll { 0x2102 } else { 0x102 }, 2);
         const OPTIONAL: usize = 0x58;
         let fields = [(0, 0x10B, 2), (16, TEXT, 4), (28, BASE, 4), (32, 0x1000, 4), (36, 0x200, 4), (56, SIZE, 4)];
         let rest = [(60, HEADERS as u32, 4), (68, 3, 2), (92, 16, 4), (104, self.directory, 4), (108, 40, 4)];
         let moves = [(136, RELOC, 4), (140, reloc.len() as u32, 4)];
-        for (at, value, size) in fields.into_iter().chain(rest).chain(moves) {
+        let (exports, size) = self.exports;
+        let tables =
+            [(96, exports, 4), (100, size, 4), (168, self.tls, 4), (172, if self.tls == 0 { 0 } else { 24 }, 4)];
+        for (at, value, size) in fields.into_iter().chain(rest).chain(moves).chain(tables) {
             put(OPTIONAL + at, value, size);
         }
         let mut raw = HEADERS;

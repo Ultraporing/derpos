@@ -1,0 +1,76 @@
+//! The stubs of a 32 bit program: the code its imports of DerpOS's functions point to.
+
+use super::dlls::is_kernel;
+use super::table::FUNCTIONS;
+use super::*;
+use alloc::collections::BTreeMap;
+
+/// The number of the stub the entry point returns to, and the first one of the functions that are missing.
+pub(super) const RETURN: u32 = u32::MAX;
+pub(super) const MISSING: u32 = 0x1_0000;
+/// Different functions that are not there, over the program and all its DLLs.
+const MISSING_LIMIT: usize = 8192;
+/// The bytes of their names, all together.
+const MISSING_BYTES: usize = 1 << 20;
+
+/// `mov eax, number; int 0x80; ret n`: the callee removes the arguments (stdcall).
+fn code(number: u32, arguments: u8) -> [u8; STUB] {
+    let mut code = [0xCC; STUB];
+    code[0] = 0xB8;
+    code[1..5].copy_from_slice(&number.to_le_bytes());
+    code[5..7].copy_from_slice(&[0xCD, 0x80]);
+    code[7..10].copy_from_slice(&[0xC2, arguments * 4, 0]);
+    code
+}
+
+/// The stubs: first what the entry point returns to, then one of each function of `FUNCTIONS`, then those that are
+/// missing.
+pub(super) struct Stubs {
+    pub code: Vec<u8>,
+    /// The names of the missing ones by their number.
+    pub names: Vec<String>,
+    by_name: BTreeMap<String, u32>,
+    bytes: usize,
+}
+
+impl Stubs {
+    pub(super) fn new() -> Stubs {
+        // `mov ecx, eax` keeps the result of the entry point for the call
+        let mut bytes = alloc::vec![0x89, 0xC1];
+        bytes.extend_from_slice(&code(RETURN, 0)[..STUB - 2]);
+        for (number, function) in FUNCTIONS.iter().enumerate() {
+            bytes.extend_from_slice(&code(number as u32, function.arguments));
+        }
+        Stubs { code: bytes, names: Vec::new(), by_name: BTreeMap::new(), bytes: 0 }
+    }
+
+    /// The stub of a function of KERNEL32, if it is provided.
+    pub(super) fn function(stem: &str, name: &str) -> Option<u32> {
+        if !is_kernel(stem) {
+            return None;
+        }
+        let number = FUNCTIONS.iter().position(|f| f.name == name)?;
+        Some(STUBS as u32 + ((number + 1) * STUB) as u32)
+    }
+
+    /// A stub that ends the program with the name of the function it calls.
+    pub(super) fn missing(&mut self, stem: &str, name: &str) -> Result<u32, &'static str> {
+        // the functions of the system are named alone, those of a DLL file with it
+        let full = match is_kernel(stem) || matches!(stem, "user32" | "ntdll") {
+            true => String::from(name),
+            false => alloc::format!("{stem}.{name}"),
+        };
+        if let Some(&address) = self.by_name.get(&full) {
+            return Ok(address);
+        }
+        if self.names.len() >= MISSING_LIMIT || self.bytes + full.len() > MISSING_BYTES {
+            return Err("too many functions that are not implemented");
+        }
+        let address = STUBS as u32 + self.code.len() as u32;
+        self.code.extend_from_slice(&code(MISSING + self.names.len() as u32, 0));
+        self.bytes += full.len();
+        self.names.push(full.clone());
+        self.by_name.insert(full, address);
+        Ok(address)
+    }
+}

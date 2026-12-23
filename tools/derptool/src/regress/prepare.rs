@@ -88,6 +88,10 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
         ("Z32UNK.EXE", crate::pe32::unknown_import()),
         ("Z32FLT.EXE", crate::pe32::fault()),
         ("Z32BAD.EXE", crate::pe32::broken()),
+        ("Z32LIB.DLL", crate::pe32::library()),
+        ("Z32DLL.EXE", crate::pe32::library_user()),
+        ("Z32NO.DLL", crate::pe32::failing_dll()),
+        ("Z32NO.EXE", crate::pe32::failing_program()),
     ]
     .into_iter()
     .map(|(name, bytes)| {

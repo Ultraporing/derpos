@@ -7,6 +7,7 @@ use wildcard::matches;
 
 mod guest;
 mod guestdisk;
+mod guestfirmware;
 mod guestnet;
 mod guestplatform;
 mod pe32;

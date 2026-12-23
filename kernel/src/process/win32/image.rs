@@ -1,10 +1,15 @@
-//! Reading a PE32 console program. The whole file is hostile: every offset, size and table is checked, and the image
+//! Reading a PE32 console program or DLL. The whole file is hostile: every offset, size and table is checked, and the image
 //! is built in the kernel's own memory before any of it reaches the program. Nothing of the kernel may be used here:
 //! derptool's tests include this file by path.
 
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt::Write;
+
+#[path = "exports.rs"]
+mod exports;
+pub use exports::{Budget, Export, Target, Tls};
 
 /// The biggest image a 32 bit program may have.
 pub const IMAGE_LIMIT: u64 = 64 << 20;
@@ -12,7 +17,9 @@ const SECTION_LIMIT: u64 = 96;
 const DLL_LIMIT: u64 = 64;
 /// The most imported functions, from all DLLs together.
 pub const IMPORT_LIMIT: usize = 1024;
-const NAME_LIMIT: usize = 128;
+/// The longest name (C++ names are long).
+const NAME_LIMIT: usize = 4096;
+const MEMORY: &str = "not enough memory for the program and its DLLs";
 const RELOCATION: &str = "damaged PE file: the relocation table is broken";
 const IMPORTS: &str = "damaged PE file: the import table is broken";
 const SHORT: &str = "damaged PE file: the headers are cut off";
@@ -41,6 +48,9 @@ pub struct Image {
     pub headers: u64,
     pub sections: Vec<Section>,
     pub imports: Vec<Import>,
+    pub tls: Option<Tls>,
+    /// Of a DLL only.
+    pub exports: Vec<Export>,
 }
 
 fn number(file: &[u8], at: u64, n: u64) -> Option<u64> {
@@ -54,18 +64,34 @@ pub fn is_pe32(file: &[u8]) -> bool {
     pe.is_some_and(|pe| number(file, pe, 4) == Some(0x4550) && number(file, pe + 4, 2) == Some(0x14C))
 }
 
-/// Builds the image. It goes to its own base if all of it lies in `window`, else to `fallback`.
+/// Builds a program's image. It goes to its own base if all of it lies in `window`, else to `fallback`.
 pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result<Image, &'static str> {
+    build(file, Some(window), fallback, &mut Budget::default())
+}
+
+/// Builds a DLL's image at `base`; `budget` is shared by all DLLs of a program.
+pub fn load_dll(file: &[u8], base: u32, budget: &mut Budget) -> Result<Image, &'static str> {
+    build(file, None, base, budget)
+}
+
+/// A DLL is built without a `window`.
+fn build(
+    file: &[u8],
+    window: Option<core::ops::Range<u64>>,
+    fallback: u32,
+    budget: &mut Budget,
+) -> Result<Image, &'static str> {
     let n = |at: u64, size: u64| number(file, at, size).ok_or(SHORT);
     if !is_pe32(file) {
         return Err("not a 32-bit x86 Windows program");
     }
     let pe = n(0x3C, 4)?;
     let (count, optional_size, flags, optional) = (n(pe + 6, 2)?, n(pe + 20, 2)?, n(pe + 22, 2)?, pe + 24);
-    if n(optional, 2)? != 0x10B || flags & 0x2000 != 0 {
-        return Err("not a PE32 program");
+    let dll = window.is_none();
+    if n(optional, 2)? != 0x10B || (flags & 0x2000 != 0) != dll {
+        return Err(if dll { "not a PE32 DLL" } else { "not a PE32 program" });
     }
-    if n(optional + 68, 2)? != 3 {
+    if !dll && n(optional + 68, 2)? != 3 {
         return Err("only 32-bit console programs run, this one has windows of its own");
     }
     let (entry, preferred) = (n(optional + 16, 4)?, n(optional + 28, 4)?);
@@ -80,13 +106,12 @@ pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result
         }
         Ok((n(optional + 96 + index * 8, 4)?, n(optional + 100 + index * 8, 4)?))
     };
-    if directory(9)?.0 != 0 {
-        return Err("thread local storage is not supported in 32-bit programs");
-    }
     if count > SECTION_LIMIT {
         return Err("damaged PE file: too many sections");
     }
-    let mut data = alloc::vec![0u8; size as usize];
+    let mut data = Vec::new();
+    data.try_reserve_exact(size as usize).map_err(|_| MEMORY)?;
+    data.resize(size as usize, 0);
     let headers = headers.min(file.len() as u64);
     data[..headers as usize].copy_from_slice(&file[..headers as usize]);
     let mut sections = Vec::new();
@@ -106,7 +131,7 @@ pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result
         let flags = n(s + 36, 4)?;
         sections.push(Section { rva, length, write: flags & 0x8000_0000 != 0, execute: flags & 0x2000_0000 != 0 });
     }
-    let fits = preferred >= window.start && preferred + size <= window.end && preferred % 0x1_0000 == 0;
+    let fits = window.is_some_and(|w| preferred >= w.start && preferred + size <= w.end && preferred % 0x1_0000 == 0);
     let base = if fits { preferred as u32 } else { fallback };
     if base as u64 != preferred {
         let (rva, length) = directory(5)?;
@@ -115,8 +140,12 @@ pub fn load(file: &[u8], window: core::ops::Range<u64>, fallback: u32) -> Result
         }
         relocate(&mut data, rva, length, base.wrapping_sub(preferred as u32))?;
     }
-    let imports = imports(&data, directory(1)?.0)?;
-    Ok(Image { data, base, entry: base + entry as u32, headers, sections, imports })
+    let imports = imports(&data, directory(1)?.0, budget)?;
+    let tls = exports::tls(&data, base, directory(9)?.0)?;
+    let exports = if dll { exports::exports(&data, directory(0)?, budget)? } else { Vec::new() };
+    // a DLL without an entry point has none to call
+    let entry = if dll && entry == 0 { 0 } else { base + entry as u32 };
+    Ok(Image { data, base, entry, headers, sections, imports, tls, exports })
 }
 
 fn put(data: &mut [u8], at: u64, value: u32) -> Option<()> {
@@ -158,10 +187,33 @@ fn text(data: &[u8], at: u64) -> Result<String, &'static str> {
     if name.is_empty() || !name.iter().all(u8::is_ascii_graphic) {
         return Err(IMPORTS);
     }
-    Ok(name.iter().map(|&b| b as char).collect())
+    let mut owned = room(name.len())?;
+    owned.extend(name.iter().map(|&b| b as char));
+    Ok(owned)
 }
 
-fn imports(data: &[u8], table: u64) -> Result<Vec<Import>, &'static str> {
+/// An empty text with room for `length` bytes: an allocation that fails ends the run, not the kernel.
+fn room(length: usize) -> Result<String, &'static str> {
+    let mut text = String::new();
+    text.try_reserve_exact(length).map_err(|_| MEMORY)?;
+    Ok(text)
+}
+
+/// `#n`, the name of an export or import by number.
+fn numbered(number: u64) -> Result<String, &'static str> {
+    let mut name = room(21)?;
+    write!(name, "#{number}").map_err(|_| MEMORY)?;
+    Ok(name)
+}
+
+fn copy(bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(bytes.len()).map_err(|_| MEMORY)?;
+    copy.extend_from_slice(bytes);
+    Ok(copy)
+}
+
+fn imports(data: &[u8], table: u64, budget: &mut Budget) -> Result<Vec<Import>, &'static str> {
     let mut found = Vec::new();
     if table == 0 {
         return Ok(found);
@@ -187,10 +239,14 @@ fn imports(data: &[u8], table: u64) -> Result<Vec<Import>, &'static str> {
                 return Err(IMPORTS);
             }
             let name = match value >> 31 {
-                1 => alloc::format!("#{}", value & 0xFFFF),
+                1 => numbered(value & 0xFFFF)?,
                 _ => text(data, value + 2)?,
             };
-            found.push(Import { slot: slot as u32, dll: dll.clone(), name });
+            budget.name(dll.len() + name.len())?;
+            let mut owned = room(dll.len())?;
+            owned.push_str(&dll);
+            found.try_reserve(1).map_err(|_| MEMORY)?;
+            found.push(Import { slot: slot as u32, dll: owned, name });
         }
     }
     Err("too many imports")

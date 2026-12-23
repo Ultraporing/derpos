@@ -48,6 +48,8 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run z32c.exe alpha",
         "mount d0p1",
         "run xlibc.elf sockets",
+        "run z32dll.exe",
+        "run z32no.exe",
     ]
 }
 
@@ -195,5 +197,14 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
     r.check(
         "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg",
         sockets.iter().all(|w| o[42].contains(w)),
+    );
+    let dlls = ["DllMain and TLS ok", "ordinal and forwarder ok", "GetProcAddress ok", "TLS slots ok", "exit code 7"];
+    r.check(
+        "32 bit Windows program with a DLL: exports, DllMain, thread local storage, GetProcAddress",
+        dlls.iter().all(|w| o[43].contains(w)),
+    );
+    r.check(
+        "32 bit Windows program whose DllMain fails does not start",
+        !o[44].contains("NOT STOPPED") && o[44].contains("exit code -1073741502"),
     );
 }
