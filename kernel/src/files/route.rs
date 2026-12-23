@@ -74,6 +74,9 @@ impl Files {
         if self.program && !self.is_mounted(&spot.id) && split_volume(&self.absolute(path)).is_some() {
             self.mount_aside(&spot.id)?;
         }
+        if self.program && self.in_store(&spot) {
+            return Err(super::guard::PRIVATE);
+        }
         Ok(spot)
     }
 
@@ -190,7 +193,8 @@ impl Files {
                 }
                 prefix = next;
             }
-            return Ok(at(path));
+            let found = at(path);
+            return if self.program && self.in_store(&found) { Err(super::guard::PRIVATE) } else { Ok(found) };
         }
         Err("too many levels of symbolic links")
     }

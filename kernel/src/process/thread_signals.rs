@@ -65,3 +65,10 @@ impl Targets {
         self.list.lock().iter().any(|t| t.tid != tid && !t.handle.finished())
     }
 }
+
+impl Targets {
+    /// The ids of the threads that still run (a thread snapshot).
+    pub fn ids(&self) -> Vec<u32> {
+        self.list.lock().iter().filter(|t| !t.handle.finished()).map(|t| t.tid).collect()
+    }
+}

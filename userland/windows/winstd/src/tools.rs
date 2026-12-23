@@ -11,6 +11,9 @@ unsafe extern "system" {
     fn CreateToolhelp32Snapshot(flags: u32, process: u32) -> Handle;
     fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
     fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+    fn Thread32First(snapshot: Handle, entry: *mut [u32; 7]) -> i32;
+    fn Thread32Next(snapshot: Handle, entry: *mut [u32; 7]) -> i32;
+    fn GetCurrentThreadId() -> u32;
     fn Module32FirstW(snapshot: Handle, entry: *mut ModuleEntry) -> i32;
     fn K32GetModuleBaseNameW(process: Handle, module: *mut c_void, name: *mut u16, size: u32) -> u32;
     fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> Handle;
@@ -102,6 +105,38 @@ unsafe fn find(id: u32) -> Option<(u32, String)> {
     }
 }
 
+/// Whether a thread snapshot lists the thread `id` as one of this process.
+unsafe fn listed(id: u32) -> bool {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(4, 0);
+        // THREADENTRY32: size, usage, thread id, owner process id, priorities and flags
+        let mut entry = [28u32, 0, 0, 0, 0, 0, 0];
+        let mut found = false;
+        let mut more = Thread32First(snapshot, &mut entry);
+        while more != 0 {
+            found |= entry[2] == id && entry[3] == std::process::id();
+            more = Thread32Next(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+        found
+    }
+}
+
+fn threads() {
+    let (tell, told) = std::sync::mpsc::channel();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let other = std::thread::spawn(move || {
+        // SAFETY: takes no arguments
+        tell.send(unsafe { GetCurrentThreadId() }).unwrap();
+        let _ = stopped.recv();
+    });
+    let id = told.recv().unwrap();
+    // SAFETY: the snapshot is closed again
+    unsafe { println!("threads listed: {} {}", listed(GetCurrentThreadId()), listed(id)) };
+    drop(stop);
+    other.join().unwrap();
+}
+
 fn start(program: &str) -> (Child, Handle) {
     use std::os::windows::io::AsRawHandle;
     let child = Command::new(program).args(["tools", "wait"]).spawn().unwrap();
@@ -183,6 +218,7 @@ pub fn run(argument: &str) {
         return;
     }
     lists();
+    threads();
     jobs(argument);
     tokens();
 }

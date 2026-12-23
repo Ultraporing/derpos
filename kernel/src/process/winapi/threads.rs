@@ -124,6 +124,7 @@ impl Process {
         let pointer = self as *mut Process as usize;
         let (handle, tid) = task::spawn_frame(frame, self.root, pointer, 0, done, block);
         self.own.live.fetch_add(1, Ordering::AcqRel);
+        self.own.targets.add(tid, handle.clone()); // thread snapshots list it (toolhelp.rs)
         self.own.threads.lock().push(handle);
         let _ = self.write_qword(block + 0x48, tid as u64);
         if id_address != 0 {
