@@ -75,6 +75,11 @@ pub const GUEST: Group = Group {
         "guest: firmware boots from a whole disk on AHCI, Linux mounts its partition and the disk stays unchanged",
         "guest: the firmware keeps boot entries in memory",
         "guest: -f with -g has a picture that Linux takes over, with PS/2 keyboard and mouse in the ACPI tables",
+        "guest: a started processor runs, and the machine ends once all of them have halted",
+        "guest: a storm of INIT and start-up messages is ended by the time limit",
+        "guest: a count of processors outside 1 to 8 is refused",
+        "guest: Linux runs on four processors, takes one offline and starts it again, and reboots",
+        "guest: Linux under the firmware finds four processors",
     ],
     run: crate::regress::guest::g_guest,
 };

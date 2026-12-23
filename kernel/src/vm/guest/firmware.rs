@@ -6,7 +6,7 @@
 use super::fwcfg::FwCfg;
 use super::pci::Bus;
 use super::ram::Ram;
-use super::{Guest, svm};
+use super::{Guest, lapics, svm};
 use crate::vm::svm::{Control, Registers};
 
 const IMAGE_MIN: usize = 64 << 10;
@@ -27,6 +27,7 @@ impl Guest {
         overlay: usize,
         network: bool,
         screen: bool,
+        cpus: usize,
     ) -> Result<Guest, &'static str> {
         svm::available()?;
         if image.len() < IMAGE_MIN || image.len() > IMAGE_MAX || image.len() % 4096 != 0 {
@@ -37,10 +38,11 @@ impl Guest {
         }
         let ram = Ram::with_rom(bytes, image)?;
         let pci = Bus::with_south_bridge(disks, overlay, network);
-        let firmware = FwCfg::new(bytes as u64, &pci.interrupts(), screen);
+        let cpus = cpus.clamp(1, lapics::MAX);
+        let firmware = FwCfg::new(bytes as u64, &pci.interrupts(), screen, cpus as u8);
         let mut control = Control::new(ram.root())?;
         control.reset_vector();
         let registers = Registers { rdx: SIGNATURE, ..Registers::default() };
-        Ok(Guest { firmware: Some(firmware), ..Guest::assemble(control, registers, ram, pci) })
+        Guest::assemble(control, registers, ram, pci, cpus, None, Some(firmware))
     }
 }

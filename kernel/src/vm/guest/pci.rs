@@ -266,25 +266,28 @@ impl Bus {
         ram: &mut [u8],
         backing: &mut dyn Backing,
         link: &mut dyn Link,
-        mut change: impl FnMut(u8, bool),
+        change: impl FnMut(u8, bool),
     ) {
+        for slot in &mut self.slots {
+            match &mut slot.device {
+                Device::Disk(disk) => disk.serve(ram, backing),
+                Device::Net(nic) => nic.serve(ram, link),
+                // without bus mastering it reads and writes no memory
+                Device::Sata(sata) if slot.command & 4 != 0 => sata.serve(ram, backing),
+                Device::Sata(_) => {}
+            }
+        }
+        self.lines(change);
+    }
+
+    /// Calls `change(line, level)` for every interrupt line that changed. A register access can lower one, which the
+    /// controller has to see before the guest ends its interrupt.
+    pub fn lines(&mut self, mut change: impl FnMut(u8, bool)) {
         for (i, slot) in self.slots.iter_mut().enumerate() {
-            let (line, level) = match &mut slot.device {
-                Device::Disk(disk) => {
-                    disk.serve(ram, backing);
-                    (LINES[i], disk.line())
-                }
-                Device::Net(nic) => {
-                    nic.serve(ram, link);
-                    (NET_LINE, nic.line())
-                }
-                Device::Sata(sata) => {
-                    // without bus mastering it reads and writes no memory
-                    if slot.command & 4 != 0 {
-                        sata.serve(ram, backing);
-                    }
-                    (LINES[0], sata.line() && slot.command & 0x400 == 0)
-                }
+            let (line, level) = match &slot.device {
+                Device::Disk(disk) => (LINES[i], disk.line()),
+                Device::Net(nic) => (NET_LINE, nic.line()),
+                Device::Sata(sata) => (LINES[0], sata.line() && slot.command & 0x400 == 0),
             };
             if level != slot.raised {
                 slot.raised = level;

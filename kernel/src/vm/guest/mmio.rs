@@ -1,16 +1,18 @@
 //! An access of the guest to device registers in memory (the APICs, the AHCI controller): a nested page fault, as nothing is mapped there. The
 //! instruction is read from the guest's memory through its page tables and carried out here.
 
+use super::apic::{self, Written};
 use super::insn::{self, Operation, Source};
+use super::ioapic;
 use super::space::Paging;
-use super::{Guest, apic, ioapic};
+use super::vcpu::Vcpu;
 use alloc::format;
 use alloc::string::String;
 
 /// Where the devices of a PC lie below 4 GiB, for firmware: it may place them from 2 GiB or the end of RAM on.
 const DEVICES: core::ops::Range<u64> = 0x8000_0000..1 << 32;
 
-impl Guest {
+impl Vcpu {
     pub(super) fn paging(&self) -> Paging {
         let c = &self.control;
         Paging { cr0: c.cr0(), cr3: c.cr3(), cr4: c.cr4(), efer: c.efer() }
@@ -28,7 +30,7 @@ impl Guest {
         let base = if self.code_size().0 { 0 } else { self.control.descriptor(1).3 };
         let rip = base.wrapping_add(self.control.rip_full());
         let paging = self.paging();
-        let mut space = self.ram.space();
+        let mut space = self.shared.ram.space();
         let mut code = [0; 15];
         for (i, byte) in code.iter_mut().enumerate() {
             let at = paging.translate(&mut space, rip.wrapping_add(i as u64), false, false).ok();
@@ -76,9 +78,9 @@ impl Guest {
         let page = address & !0xFFF;
         // not an instruction fetch (bit 4), and the access itself, not a walk of the guest's tables (bit 33)
         let apics = page == apic::BASE || page == ioapic::BASE;
-        let register = !apics && self.pci.decodes(address);
+        let register = !apics && self.shared.pci.lock().decodes(address);
         // firmware looks for devices a PC may have (a TPM, an HPET): there is nothing there
-        let empty = self.firmware.is_some() && DEVICES.contains(&address);
+        let empty = self.shared.firmware && DEVICES.contains(&address);
         if !apics && !register && !empty || error & 1 << 4 != 0 || error & 1 << 33 != 0 {
             return Err(lost());
         }
@@ -94,11 +96,14 @@ impl Guest {
             Operation::Load { index, high, width, signed } => {
                 // the registers are 32 bits wide; narrower reads take their part
                 let value = if apics || register {
-                    let wide =
-                        if apics { self.device_read(page, offset & !3) } else { self.pci.memory_read(address & !3) };
+                    let wide = if apics {
+                        self.device_read(page, offset & !3)
+                    } else {
+                        self.shared.pci.lock().memory_read(address & !3)
+                    };
                     let mut value = u64::from(wide >> (8 * u32::from(offset & 3)));
                     if register && size == 8 {
-                        value |= u64::from(self.pci.memory_read((address & !3) + 4)) << 32;
+                        value |= u64::from(self.shared.pci.lock().memory_read((address & !3) + 4)) << 32;
                     }
                     value
                 } else {
@@ -116,10 +121,14 @@ impl Guest {
                     self.device_write(page, offset, value as u32);
                 }
                 if register && offset & 3 == 0 && size >= 4 {
-                    self.pci.memory_write(address, value as u32, self.ram.bytes());
+                    let mut pci = self.shared.pci.lock();
+                    pci.memory_write(address, value as u32, self.shared.ram.bytes());
                     if size == 8 {
-                        self.pci.memory_write(address + 4, (value >> 32) as u32, self.ram.bytes());
+                        pci.memory_write(address + 4, (value >> 32) as u32, self.shared.ram.bytes());
                     }
+                    self.shared.pci_lines(&mut pci);
+                    drop(pci);
+                    self.call_boot_processor();
                 }
             }
         }
@@ -130,27 +139,31 @@ impl Guest {
 
     fn device_read(&mut self, page: u64, offset: u16) -> u32 {
         if page == apic::BASE {
-            let now = self.apic_now();
-            if !self.irqs.apic.enabled {
+            let now = self.shared.apic_now();
+            if !self.apic.enabled {
                 return u32::MAX;
             }
-            self.irqs.apic.read(offset, now)
+            self.apic.read(offset, now)
         } else {
-            self.irqs.ioapic.read(offset)
+            self.shared.legacy.lock().irqs.ioapic.read(offset)
         }
     }
 
     fn device_write(&mut self, page: u64, offset: u16, value: u32) {
-        let now = self.apic_now();
-        let irqs = &mut self.irqs;
+        let shared = &self.shared;
         if page == ioapic::BASE {
-            irqs.ioapic.write(offset, value, &mut irqs.apic);
-        } else if irqs.apic.enabled {
-            if let Some(vector) = irqs.apic.write(offset, value, now) {
-                irqs.ioapic.end(vector, &mut irqs.apic);
+            shared.legacy.lock().irqs.ioapic.write(offset, value, &shared.bus);
+        } else if self.apic.enabled {
+            match self.apic.write(offset, value, shared.apic_now()) {
+                Some(Written::Ended(vector)) => shared.legacy.lock().irqs.ioapic.end(vector, &shared.bus),
+                Some(Written::Send(command, destination)) => shared.bus.send(self.index, command, destination),
+                None => {}
+            }
+            if matches!(offset, 0xD0 | 0xE0 | 0xF0) {
+                shared.bus.publish(self.index, &self.apic);
             }
             if offset == 0x80 {
-                self.control.set_task_class(irqs.apic.tpr >> 4);
+                self.control.set_task_class(self.apic.tpr >> 4);
             }
         }
     }

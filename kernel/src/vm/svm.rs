@@ -59,6 +59,43 @@ pub fn available() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The control block of a processor in real mode, with every way out of the guest intercepted.
+fn reset_block(vmcb: &mut Block, io_map: u64, msr_map: u64, nested_root: u64) {
+    // INTR, NMI, SMI, INIT, CPUID, INVD (it would drop the host's unwritten cache lines), HLT, INVLPGA, I/O, MSR,
+    // shutdown
+    let first = 0xF | 1 << 18 | 1 << 22 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
+    // VMRUN, VMMCALL, VMLOAD, VMSAVE, STGI, CLGI, SKINIT, MONITOR, MWAIT, XSETBV
+    let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
+    // #DB, #AC and #MC: delivering the first two can loop inside the processor without ever taking an interrupt of
+    // the host (CVE-2015-8104, CVE-2015-5307), a machine check is the host's
+    vmcb.write(INTERCEPT_EXCEPTIONS, 1u32 << 1 | 1 << 17 | 1 << 18);
+    vmcb.write(INTERCEPTS_1, first);
+    vmcb.write(INTERCEPTS_2, second);
+    vmcb.write(IO_MAP, io_map);
+    vmcb.write(MSR_MAP, msr_map);
+    vmcb.write(ASID, 1u32);
+    vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24); // the host's interrupt flag rules physical interrupts
+    vmcb.write(NESTED_PAGING, 1u64);
+    vmcb.write(NESTED_ROOT, nested_root);
+    // real mode: segments ES, CS, SS, DS, FS, GS, then GDTR, LDTR, IDTR, TR (selector, attributes, limit)
+    for (index, attributes) in [0x93u16, 0x9B, 0x93, 0x93, 0x93, 0x93, 0, 0x82, 0, 0x8B].into_iter().enumerate() {
+        vmcb.write(0x400 + index * 16 + 2, attributes);
+        vmcb.write(0x400 + index * 16 + 4, 0xFFFFu32);
+    }
+    vmcb.write(GUEST_EFER, 0x1000u64); // SVME must stay set
+    vmcb.write(CR0, 0x10u64);
+    vmcb.write(DR6, 0xFFFF_0FF0u64);
+    vmcb.write(DR7, 0x400u64);
+    vmcb.write(RFLAGS, 2u64);
+    vmcb.write(PAT, 0x0007_0406_0007_0406u64);
+}
+
+/// The vector state of a reset machine; XSTATE_BV (XSAVE header) stays 0, which loads the initial value of the rest.
+fn reset_fpu(fpu: &mut Block) {
+    fpu.write(0, 0x037Fu16);
+    fpu.write(24, 0x1F80u32);
+}
+
 pub struct Control {
     vmcb: Block,
     host_save: Block,  // VM_HSAVE_PA
@@ -82,38 +119,10 @@ impl Control {
         io_map.bytes().fill(0xFF); // every port leaves the guest
         msr_map.bytes().fill(0xFF); // and every MSR
         let mut vmcb = Block::new(4096)?;
-        // INTR, NMI, SMI, INIT, CPUID, INVD (it would drop the host's unwritten cache lines), HLT, INVLPGA, I/O, MSR,
-        // shutdown
-        let first = 0xF | 1 << 18 | 1 << 22 | 1 << 24 | 1 << 26 | 1 << 27 | 1 << 28 | 1u32 << 31;
-        // VMRUN, VMMCALL, VMLOAD, VMSAVE, STGI, CLGI, SKINIT, MONITOR, MWAIT, XSETBV
-        let second = 0x7Fu32 | 1 << 10 | 1 << 11 | 1 << 13;
-        // #DB, #AC and #MC: delivering the first two can loop inside the processor without ever taking an interrupt of
-        // the host (CVE-2015-8104, CVE-2015-5307), a machine check is the host's
-        vmcb.write(INTERCEPT_EXCEPTIONS, 1u32 << 1 | 1 << 17 | 1 << 18);
-        vmcb.write(INTERCEPTS_1, first);
-        vmcb.write(INTERCEPTS_2, second);
-        vmcb.write(IO_MAP, io_map.phys());
-        vmcb.write(MSR_MAP, msr_map.phys());
-        vmcb.write(ASID, 1u32);
-        vmcb.write(VIRTUAL_INTERRUPTS, 1u64 << 24); // the host's interrupt flag rules physical interrupts
-        vmcb.write(NESTED_PAGING, 1u64);
-        vmcb.write(NESTED_ROOT, nested_root);
-        // real mode: segments ES, CS, SS, DS, FS, GS, then GDTR, LDTR, IDTR, TR (selector, attributes, limit)
-        for (index, attributes) in [0x93u16, 0x9B, 0x93, 0x93, 0x93, 0x93, 0, 0x82, 0, 0x8B].into_iter().enumerate() {
-            vmcb.write(0x400 + index * 16 + 2, attributes);
-            vmcb.write(0x400 + index * 16 + 4, 0xFFFFu32);
-        }
-        vmcb.write(GUEST_EFER, 0x1000u64); // SVME must stay set
-        vmcb.write(CR0, 0x10u64);
-        vmcb.write(DR6, 0xFFFF_0FF0u64);
-        vmcb.write(DR7, 0x400u64);
-        vmcb.write(RFLAGS, 2u64);
-        vmcb.write(PAT, 0x0007_0406_0007_0406u64);
         let fpu_bytes = cpu::xsave_size().max(512).next_multiple_of(4096);
         let mut guest_fpu = Block::new(fpu_bytes)?;
-        // the state of a reset machine; XSTATE_BV (XSAVE header) stays 0, which loads the initial value of the rest
-        guest_fpu.write(0, 0x037Fu16);
-        guest_fpu.write(24, 0x1F80u32);
+        reset_block(&mut vmcb, io_map.phys(), msr_map.phys(), nested_root);
+        reset_fpu(&mut guest_fpu);
         Ok(Control {
             vmcb,
             host_save: Block::new(4096)?,
@@ -125,6 +134,17 @@ impl Control {
             _io_map: io_map,
             msr_map,
         })
+    }
+
+    /// Back to the state `new` left it in (INIT of a processor), in the same memory.
+    pub fn reset(&mut self) {
+        let nested_root = self.vmcb.read(NESTED_ROOT);
+        self.vmcb.bytes().fill(0);
+        reset_block(&mut self.vmcb, self._io_map.phys(), self.msr_map.phys(), nested_root);
+        self.msr_map.bytes().fill(0xFF);
+        self.guest_fpu.bytes().fill(0);
+        reset_fpu(&mut self.guest_fpu);
+        (self.guest_xcr0, self.guest_dr) = (1, [0; 4]);
     }
 
     pub fn set_instruction(&mut self, rip: u64) {

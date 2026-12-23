@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `guest -p N` gives the virtual machine up to 8 processors: local APICs with inter-processor interrupts, INIT and start-up messages and NMI, ACPI tables that list them, each processor on a thread of its own (#26).
 - New (#26): under UEFI firmware the guest's disks are SATA disks on an AHCI controller, and `guest -d d1` gives it a whole disk with its partition table, never written and refused while a volume of it is mounted with `-w` (docs/guest.md).
 - New (#26): `guest -f` takes `-g`: the firmware gets a screen of its own (ramfb, OVMF's GOP) that the booted system keeps using, in the desktop window with keyboard and mouse; the ACPI tables name the PS/2 keyboard and mouse (docs/guest.md).
 - Fixed (review of batch 18): 32-bit Windows DLLs may have long C++ names; all DLLs of a program share one limit for exports and names, and running out of memory fails only that run; DLLs already loaded are found at any depth; names with another extension than `.dll` load as they are; `GetModuleHandle` knows the program by stem or path, and `GetModuleFileNameW` cuts a too long name as Windows does.

@@ -10,6 +10,11 @@ pub const HUGE: usize = 2 << 20;
 const ENTRY: u64 = 7;
 const LARGE: u64 = 1 << 7;
 
+// Every processor of the guest and the thread that serves its devices reach the RAM at once, as hardware would: the
+// blocks live as long as the `Ram`, and the tables are never written after it is built.
+unsafe impl Send for Ram {}
+unsafe impl Sync for Ram {}
+
 pub struct Ram {
     block: Block,
     /// Firmware: the guest's own copy, mapped so that it ends at 4 GiB.
@@ -64,16 +69,16 @@ impl Ram {
     }
 
     /// The guest's physical memory: RAM and firmware.
-    pub fn space(&mut self) -> Space<'_> {
-        let rom = self.rom.as_mut().map_or(Default::default(), |r| r.bytes());
-        Space { ram: self.block.bytes(), rom }
+    pub fn space(&self) -> Space<'_> {
+        let rom = self.rom.as_ref().map_or(Default::default(), |r| r.shared());
+        Space { ram: self.block.shared(), rom }
     }
 
     pub fn root(&self) -> u64 {
         self.tables[0].phys()
     }
 
-    pub fn bytes(&mut self) -> &mut [u8] {
-        self.block.bytes()
+    pub fn bytes(&self) -> &mut [u8] {
+        self.block.shared()
     }
 }

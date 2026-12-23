@@ -4,7 +4,7 @@
 use super::*;
 
 /// A bzImage whose 64-bit entry runs `code`.
-fn kernel(code: &[u8]) -> Vec<u8> {
+pub(super) fn kernel(code: &[u8]) -> Vec<u8> {
     let mut k = vec![0u8; 1024 + 0x200];
     k[0x1F1] = 1; // setup sectors
     k[0x1FE..0x200].copy_from_slice(&[0x55, 0xAA]);
@@ -137,6 +137,7 @@ fn installed(r: &mut R) {
 pub fn g_guest(r: &mut R) {
     super::guest_distro::run(r);
     super::guest_firmware::run(r);
+    super::guest_smp::run(r);
     let dir = r.work.join("guest");
     let _ = fs::create_dir_all(&dir);
     let images: [(&str, Vec<u8>); 10] = [

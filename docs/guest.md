@@ -1,6 +1,6 @@
 # Linux in a virtual machine (`guest`)
 
-`guest [-m MiB] [-t seconds] [-c "kernel arguments"] [-d disk|volume|image]... [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]`
+`guest [-m MiB] [-p processors] [-t seconds] [-c "kernel arguments"] [-d disk|volume|image]... [-g | -G WxH] [-n] [-o system | <bzImage> [initrd]]`
 boots a
 64-bit Linux under AMD-V (SVM) with nested paging (#26, design in #41): a serial console in RAM and virtio disks that
 are never written (under UEFI firmware: SATA disks). There is no device of the host in the guest; screen and network only when asked for.
@@ -9,6 +9,17 @@ are never written (under UEFI firmware: SATA disks). There is no device of the h
     guest -o d1p2                              # another one, by volume or name (`lsos`)
     mount d1p1
     guest -d d0p3 -c "rdinit=/bin/sh" vmlinuz-virt initramfs-virt
+
+## Processors
+
+Without `-p` the guest has one processor; `-p 4` gives it four (at most 8; Windows 11 asks for two). Each runs on a
+thread of its own, which the scheduler spreads over the cores of the machine, so the guest may have more processors
+than the machine has cores. The first one starts the others as on a PC, with INIT and start-up messages of its local
+APIC; they talk through the same APIC (interrupts to one, several or all of them, NMI). Interrupts are handed over in
+atomic mailboxes (`lapics.rs`), and a processor's own APIC and timer need no lock. The small devices share one lock
+that is held for a few instructions, the PCI devices with their disks another one. The first processor serves disks,
+network, keyboard and screen. The guest ends when one processor resets or powers off the machine, or when all of them
+have halted with interrupts off.
 
 ## Screen, keyboard and mouse
 
@@ -70,11 +81,11 @@ read-only meanwhile, not with `-w` (and cannot be until the guest ends). Disks w
 | Part | How |
 | --- | --- |
 | Memory | one zeroed block, mapped with 2 MiB nested pages at guest address 0; at most 3 GiB |
-| Processor | one, 64-bit, started by the 64-bit Linux boot protocol (`vm/guest/boot.rs`) |
+| Processors | 1 to 8 (`-p`), 64-bit; the first starts by the 64-bit Linux boot protocol (`vm/guest/boot.rs`) or at the reset vector, the others by INIT and start-up messages (`vm/guest/vcpu.rs`) |
 | CPUID | an allow list: no AMD-V, x2APIC, MTRR, AVX-512, MONITOR, RDTSCP, performance counters, speculation controls |
 | MSRs | those swapped by VMLOAD/VMSAVE pass; EFER, PAT and the APIC base are checked; the rest reads 0, writes are ignored |
-| ACPI | tables at 0xE0000 (RSDP, XSDT, FADT, MADT, a DSDT with the PCI interrupt routing and S5), PM timer (`vm/guest/acpi.rs`) |
-| Interrupts | two 8259A, a local APIC (xAPIC) and an I/O APIC (`vm/guest/pic.rs`, `apic.rs`, `ioapic.rs`, `irq.rs`) |
+| ACPI | tables at 0xE0000 (RSDP, XSDT, FADT, MADT, a DSDT with the processors, the PCI interrupt routing and S5), PM timer (`vm/guest/acpi.rs`) |
+| Interrupts | two 8259A, a local APIC (xAPIC) per processor with inter-processor interrupts and NMI, and an I/O APIC (`vm/guest/pic.rs`, `apic.rs`, `lapics.rs`, `ioapic.rs`, `irq.rs`) |
 | Device registers in memory | the `MOV` forms that reach them are decoded and carried out (`vm/guest/insn.rs`, `mmio.rs`) |
 | Timer | 8254 (`vm/guest/pit.rs`), the APIC timer, the ACPI PM timer and the time stamp counter |
 | Disks | legacy virtio block devices on a PCI bus, port I/O only (`vm/guest/pci.rs`, `virtio.rs`, `overlay.rs`) |
@@ -116,7 +127,7 @@ nothing to boot, opens the UEFI shell, which runs a `startup.nsh`. Systems witho
 
 ## Not yet
 
-Changes of a disk that survive the run, a partition table around the disks of a directly booted Linux, more processors,
+Changes of a disk that survive the run, a partition table around the disks of a directly booted Linux, more than 8 processors, x2APIC,
 stored variables for the firmware, accelerated graphics,
 incoming connections and IPv6 for the network, AMD-Vi with device passthrough, VT-x.
 
@@ -128,3 +139,8 @@ misbehave and, if `derptool linuxvm`'s Alpine files
 controller and stays unchanged. The loader
 and the device models and the translator also have host tests
 (`cargo test --manifest-path tools/derptool/Cargo.toml kerneltests`).
+
+Processor start-up, the interrupts between processors and Linux on four of them are tested with one emulation thread
+(`-accel tcg,thread=single`): with several, QEMU 11.1 can reset the whole test machine when guests run on more than one
+of its processors and one of them is interrupted over and over (it faults on the instruction after `VMRUN`).
+Under the firmware, Linux on several processors stalled in a few early boots on that test machine; the cause is open.

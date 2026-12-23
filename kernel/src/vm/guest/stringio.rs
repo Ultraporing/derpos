@@ -3,15 +3,15 @@
 //! the instruction stays until its count is used up, so interrupts still arrive.
 
 use super::insn;
-use super::{Console, Guest};
+use super::vcpu::Vcpu;
 use alloc::format;
 use alloc::string::String;
 
 const BATCH: u64 = 4096;
 const DIRECTION: u32 = 1 << 10;
 
-impl Guest {
-    pub(super) fn string_port(&mut self, console: &mut dyn Console) -> Result<(), String> {
+impl Vcpu {
+    pub(super) fn string_port(&mut self) -> Result<(), String> {
         let (info, next) = self.control.exit_info();
         let port = (info >> 16) as u16;
         let (code, length) = self.code();
@@ -39,7 +39,7 @@ impl Guest {
             for (i, at) in at.iter_mut().enumerate().take(size) {
                 let linear = linear.wrapping_add(i as u64);
                 let linear = if long { linear } else { linear & 0xFFFF_FFFF };
-                match paging.translate(&mut self.ram.space(), linear, !string.out, user) {
+                match paging.translate(&mut self.shared.ram.space(), linear, !string.out, user) {
                     Ok(found) => *at = found,
                     Err(error) => {
                         self.control.set_cr2(linear);
@@ -52,13 +52,13 @@ impl Guest {
             if string.out {
                 let mut value = [0; 4];
                 for (byte, &at) in value.iter_mut().zip(&at[..size]) {
-                    *byte = self.ram.space().at(at, 1).ok_or_else(|| lost(at))?[0];
+                    *byte = self.shared.ram.space().at(at, 1).ok_or_else(|| lost(at))?[0];
                 }
-                self.port_out(port, string.size, u32::from_le_bytes(value), console)?;
+                self.port_out(port, string.size, u32::from_le_bytes(value))?;
             } else {
                 let value = self.port_in(port, string.size).to_le_bytes();
                 for (&byte, &at) in value.iter().zip(&at[..size]) {
-                    self.ram.space().at(at, 1).ok_or_else(|| lost(at))?[0] = byte;
+                    self.shared.ram.space().at(at, 1).ok_or_else(|| lost(at))?[0] = byte;
                 }
             }
             let step = if backwards { pointer.wrapping_sub(size as u64) } else { pointer.wrapping_add(size as u64) };

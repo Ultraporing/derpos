@@ -41,6 +41,22 @@ impl Control {
         self.set_instruction(0xFFF0);
     }
 
+    /// The state of a processor after a start-up message: real mode at `vector` * 4096.
+    pub fn start_up(&mut self, vector: u8) {
+        self.whole_machine();
+        self.set_descriptor(1, u16::from(vector) << 8, 0x9B, 0xFFFF, u64::from(vector) << 12);
+        self.set_instruction(0);
+    }
+
+    /// Does no event wait for the next entry already, and may an NMI be put there?
+    pub fn takes_nmi(&self) -> bool {
+        self.vmcb.read::<u64>(EVENT_INJECTION) >> 31 & 1 == 0 && self.vmcb.read::<u64>(INTERRUPT_SHADOW) & 1 == 0
+    }
+
+    pub fn inject_nmi(&mut self) {
+        self.vmcb.write(EVENT_INJECTION, 1u64 << 31 | 2 << 8 | 2);
+    }
+
     /// What a guest with an operating system of its own needs, however it starts.
     fn whole_machine(&mut self) {
         let first: u32 = self.vmcb.read(INTERCEPTS_1);
