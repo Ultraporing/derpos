@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- NTFS (#19): files and folders can be deleted and renamed in large directories (entries of inner index nodes, empty nodes are merged and freed, emptied folders that once were large can be removed), the MFT grows when no file record is free, and every metadata change runs with the dirty flag set in an order that `chkdsk` can repair. `$LogFile` is not written: nothing is journaled.
+
 - Safer foreign volumes: an ext4 journal is not replayed while a Linux is hibernated, nor at the start, nor with a wrong superblock checksum, a self-overlapping journal or a revoke list past the volume; an interrupted NTFS rename leaves the volume dirty and its leftover name cannot be deleted; NTFS moves copy again when the file record has no room for the new name.
 
 - ext4 writes go through the volume's journal (jbd2, ordered mode, #20): after a crash the volume is consistent once Linux, `e2fsck` or `mount -w` in DerpOS replays it. `mount -w` also replays a journal Linux left dirty (checksums, revoke records and every block number checked; a damaged journal is refused). Read-only mounts of such a volume are still refused, and after a crash of Linux that leaves orphan records DerpOS replays but does not write until Linux or `e2fsck` has run.

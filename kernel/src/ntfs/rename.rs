@@ -7,6 +7,7 @@
 use super::*;
 use core::cmp::Ordering;
 use entries::Change;
+use index::Tree;
 
 const DOS: u8 = 2;
 const UNUSUAL: &str = "NTFS: this file cannot be renamed yet (hard links or a large record)";
@@ -80,7 +81,7 @@ impl Ntfs {
 
         // everything is prepared and checked before the first write
         let all: Vec<&[u16]> = names.iter().map(|n| &n.units[..]).collect();
-        let dry = self.change_entries(source_number, drecord, number, &all, Change::Remove)?;
+        let dry = self.change_entries(source_number, drecord.clone(), number, &all, Change::Find)?;
         if dry.found != names.len() {
             return Err("damaged NTFS directory index");
         }
@@ -100,12 +101,17 @@ impl Ntfs {
         entry[8..10].copy_from_slice(&length.to_le_bytes());
         entry[10..12].copy_from_slice(&(key.len() as u16).to_le_bytes());
         entry[16..16 + key.len()].copy_from_slice(&key);
-        let inserts = self.index_insert(target_number, &trecord, &wide, &upcase, entry, &[])?;
-        // in the same directory a split could move the old entry out of its leaf, where it can be removed
-        if same && !entries::stay_leaves(&inserts, number, &all)? {
-            // copy and remove would split the same way and then fail to remove the old entry: two files
-            return Err("NTFS: this file cannot be renamed yet (its directory index would split)");
+        let mut tree = Tree::open(self, target_number, &trecord, &upcase, &[])?;
+        tree.insert(&wide, entry)?;
+        let inserts = tree.emit()?;
+        // the old names must be removable, also from the tree as it will be then
+        if !same {
+            tree = Tree::open(self, source_number, &drecord, &upcase, &[])?;
         }
+        for name in &all {
+            tree.remove(name, number)?;
+        }
+        tree.emit()?;
         let Some(renamed) = self.renamed_record(&record, &key)? else {
             // copy and remove, if the old name can be removed (not a filled folder: one of its files might refuse)
             return match self.removal(from, false) {
@@ -118,37 +124,14 @@ impl Ntfs {
             fs.apply(inserts)?;
             fs.apply(alloc::vec![fs.record_update(number, renamed)])?;
             let drecord = fs.entry_record(parent)?;
-            let removal = fs.change_entries(source_number, drecord, number, &all, Change::Remove)?;
-            fs.apply(removal.updates)
+            let mut tree = Tree::open(fs, source_number, &drecord, &upcase, &[])?;
+            for name in &all {
+                tree.remove(name, number)?;
+            }
+            let removal = tree.emit()?;
+            fs.apply(removal)
         })?;
         Ok(true)
-    }
-
-    /// Runs `writes` with the dirty flag of the volume set. If they break off, the flag stays and this mount writes
-    /// nothing more.
-    fn marked_dirty(&mut self, writes: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let done = self.set_dirty(true).and_then(|()| writes(self)).and_then(|()| self.set_dirty(false));
-        if done.is_err() {
-            self.writable = false;
-        }
-        done
-    }
-
-    /// The dirty bit of $Volume (record 3), also in its copy in $MFTMirr.
-    fn set_dirty(&mut self, dirty: bool) -> Result<()> {
-        let mut record = self.record(3)?;
-        let a = find_in_record(&record, AT_VOLUME_INFO, "", None).filter(|a| a[8] == 0).ok_or(DAMAGED)?;
-        let at = a.as_ptr() as usize - record.as_ptr() as usize + le(a, 0x14, 2)? as usize + 10;
-        let flags = record.get_mut(at).ok_or(DAMAGED)?;
-        *flags = *flags & !1 | dirty as u8;
-        protect(&mut record)?;
-        let offset = 3 * self.record_size as u64;
-        let mirror = self.attr(1, AT_DATA, "")?.filter(|a| !a.resident && a.size >= offset + self.record_size as u64);
-        let mut updates = alloc::vec![self.record_update(3, record.clone())];
-        if let Some(mirror) = mirror {
-            updates.push(Update { runs: mirror.runs, offset, data: record, protect: false });
-        }
-        self.apply(updates)
     }
 
     /// Only the case changes: the name is overwritten where it is.
@@ -180,20 +163,9 @@ impl Ntfs {
             at += a.len();
         }
         protect(&mut out)?;
-        self.apply(alloc::vec![self.record_update(number, out)])?;
-        self.apply(changed.updates)
-    }
-
-    fn record_update(&self, number: u64, data: Vec<u8>) -> Update {
-        Update { runs: self.mft.clone(), offset: number * self.record_size as u64, data, protect: false }
-    }
-
-    fn apply(&mut self, updates: Vec<Update>) -> Result<()> {
-        for update in updates {
-            self.write_runs(&update.runs, update.offset, &update.data)?;
-            self.volume.flush()?;
-        }
-        Ok(())
+        let mut updates = alloc::vec![self.record_update(number, out)];
+        updates.extend(changed.updates);
+        self.commit(updates)
     }
 
     /// The parent reference and the names of a record.

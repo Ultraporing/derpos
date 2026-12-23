@@ -183,8 +183,8 @@ temporary file (`snapshot=on`).
   New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
 - NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created
-  (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
-  dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
+  (directory indexes grow, split and merge as needed, the MFT grows), files and empty folders can be deleted and
+  renamed, and folders created (not on dirty or hibernated volumes; nothing is journaled, see docs/security.md); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
 - XFS (versions 4 and 5; existing files can be overwritten; refused while the log holds unwritten changes), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
   existing files up to 2 KiB, not in subvolumes with snapshots) and
