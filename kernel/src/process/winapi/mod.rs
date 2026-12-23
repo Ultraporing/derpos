@@ -307,7 +307,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 45] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 47] = [
     runtime::call,
     sync::call,
     timers::call,
