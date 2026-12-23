@@ -321,10 +321,13 @@ impl Process {
     }
 
     pub(super) fn file(&mut self, descriptor: u64) -> Option<&mut OpenFile> {
-        if descriptor < 3 {
-            return self.stdio.get_mut(descriptor as usize)?.as_mut();
-        }
-        self.files.get_mut(usize::try_from(descriptor.checked_sub(3)?).ok()?)?.as_mut()
+        let file = if descriptor < 3 {
+            self.stdio.get_mut(descriptor as usize)?.as_mut()?
+        } else {
+            self.files.get_mut(usize::try_from(descriptor.checked_sub(3)?).ok()?)?.as_mut()?
+        };
+        file.join_stream();
+        Some(file)
     }
 
     /// An error answer from the file server as a system call result.

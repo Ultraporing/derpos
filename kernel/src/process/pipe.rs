@@ -39,6 +39,18 @@ impl Pipe {
         (data, more)
     }
 
+    /// A look at what `take` would give, and how much there is of it: of a message the first one, else up to the
+    /// bytes that descriptors came with.
+    pub(super) fn peek(&self, length: usize) -> (Vec<u8>, usize) {
+        let bytes = self.bytes.lock();
+        let whole = if self.is_message() {
+            self.marks.lock().front().map_or(0, |&m| m as usize)
+        } else {
+            self.rights.lock().iter().map(|r| r.0).find(|&at| at > 0).unwrap_or(usize::MAX).min(bytes.len())
+        };
+        (bytes.iter().take(length.min(whole)).copied().collect(), whole)
+    }
+
     /// As `take`, with the descriptors that came with the bytes. A read never runs into the bytes of the next ones.
     pub(super) fn take_passed(&self, length: usize, message_read: bool) -> (Vec<u8>, bool, Option<sock::Passed>) {
         let mut bytes = self.bytes.lock();
@@ -135,10 +147,14 @@ pub(super) struct PipeEnd {
     pub(super) message_read: Arc<AtomicBool>,
     /// O_NONBLOCK of this handle (shared by its copies): a read or write that would wait says EAGAIN.
     pub(super) nonblock: Arc<AtomicBool>,
+    /// SO_RCVTIMEO of a socket's end: the ticks a read waits (shared by its copies); 0: no limit.
+    pub(super) timeout: Arc<AtomicU64>,
     /// The server end of a named pipe: its instance.
     pub(super) instance: Option<Arc<named::Instance>>,
     /// A client end of a named pipe holds this; the instance sees it gone with the last client handle.
     pub(super) client: Option<Arc<()>>,
+    /// An end of a loopback TCP connection (sock/loopback.rs): its family and addresses.
+    pub(super) names: Option<sock::Names>,
 }
 
 impl PipeEnd {
@@ -154,8 +170,10 @@ impl PipeEnd {
             shut: false,
             message_read: Arc::default(),
             nonblock: Arc::default(),
+            timeout: Arc::default(),
             instance: None,
             client: None,
+            names: None,
         };
         end.count(true);
         end
@@ -196,8 +214,10 @@ impl Clone for PipeEnd {
             shut: self.shut,
             message_read: self.message_read.clone(),
             nonblock: self.nonblock.clone(),
+            timeout: self.timeout.clone(),
             instance: self.instance.clone(),
             client: self.client.clone(),
+            names: self.names,
         };
         end.count(true);
         end

@@ -1,19 +1,29 @@
 //! What the guest learns about its processor: CPUID shows only features whose state is private to the guest (an allow
-//! list), and the model specific registers that the hardware does not swap are answered by the host.
+//! list), and the model specific registers that the hardware does not swap are answered by the host. The vector state
+//! the guest may switch on (XCR0) is x87, SSE and AVX, which `Control` swaps.
 
 use super::Guest;
+use crate::cpu::xsave_mask;
 use core::arch::x86_64::__cpuid_count;
 
-/// Leaf 1, edx: FPU VME DE PSE TSC MSR PAE CX8 SEP PGE CMOV PAT PSE36 CLFSH MMX FXSR SSE SSE2. Not: APIC, MTRR, MCA.
-const BASIC_EDX: u32 = bits(&[0, 1, 2, 3, 4, 5, 6, 8, 11, 13, 15, 16, 17, 19, 23, 24, 25, 26]);
-/// Leaf 1, ecx: SSE3 PCLMUL SSSE3 CX16 SSE4.1 SSE4.2 MOVBE POPCNT AES RDRAND. Not: MONITOR, x2APIC, XSAVE, AVX.
+/// Leaf 1, edx: FPU VME DE PSE TSC MSR PAE CX8 APIC SEP PGE CMOV PAT PSE36 CLFSH MMX FXSR SSE SSE2. Not: MTRR, MCA.
+const BASIC_EDX: u32 = bits(&[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 15, 16, 17, 19, 23, 24, 25, 26]);
+/// Leaf 1, ecx: SSE3 PCLMUL SSSE3 CX16 SSE4.1 SSE4.2 MOVBE POPCNT AES RDRAND. Not: MONITOR, x2APIC.
 const BASIC_ECX: u32 = bits(&[0, 1, 9, 13, 19, 20, 22, 23, 25, 30]);
+const XSAVE: u32 = 1 << 26;
+const OSXSAVE: u32 = 1 << 27;
+/// FMA, AVX, F16C; in leaf 7 AVX2.
+const AVX_ECX: u32 = bits(&[12, 28, 29]);
+const AVX2: u32 = 1 << 5;
+const CR4_OSXSAVE: u64 = 1 << 18;
+/// XCR0: x87, SSE, AVX.
+const XCR0_GUEST: u64 = 7;
 const HYPERVISOR: u32 = 1 << 31;
 /// Leaf 7: FSGSBASE BMI1 SMEP BMI2 ERMS RDSEED ADX SMAP CLFLUSHOPT SHA; UMIP.
 const EXTENDED_EBX: u32 = bits(&[0, 3, 7, 8, 9, 18, 19, 20, 23, 29]);
 const EXTENDED_ECX: u32 = bits(&[2]);
 /// Leaf 0x80000001, edx: the copies of leaf 1, SYSCALL NX MMXEXT FFXSR 1GiB-pages LM. Not: RDTSCP.
-const AMD_EDX: u32 = bits(&[0, 1, 2, 3, 4, 5, 6, 8, 11, 13, 15, 16, 17, 20, 22, 23, 24, 25, 26, 29]);
+const AMD_EDX: u32 = bits(&[0, 1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 15, 16, 17, 20, 22, 23, 24, 25, 26, 29]);
 /// ecx: LAHF ABM SSE4A MisAlignSse 3DNowPrefetch. Not: SVM.
 const AMD_ECX: u32 = bits(&[0, 5, 6, 7, 8]);
 
@@ -27,7 +37,21 @@ const fn bits(list: &[u8]) -> u32 {
     mask
 }
 
-fn cpuid(leaf: u32, sub: u32) -> (u32, u32, u32, u32) {
+/// What the guest may put into XCR0 (0: it has no XSAVE).
+fn supported() -> u64 {
+    let host = xsave_mask() & XCR0_GUEST;
+    if host & 3 == 3 { host } else { 0 }
+}
+
+/// Bytes of an XSAVE area with the components of `xcr0`.
+fn area(xcr0: u64) -> u32 {
+    if xcr0 & 4 != 0 { 832 } else { 576 }
+}
+
+/// `xcr0` is the guest's, `enabled` its CR4.OSXSAVE.
+fn cpuid(leaf: u32, sub: u32, xcr0: u64, enabled: bool) -> (u32, u32, u32, u32) {
+    let xsave = supported();
+    let avx = xsave & 4 != 0;
     // beyond the host's highest leaf (also the hypervisor leaves): zeros
     let (a, b, c, d) = if leaf <= __cpuid_count(leaf & 0x8000_0000, 0).eax {
         let host = __cpuid_count(leaf, sub);
@@ -37,10 +61,23 @@ fn cpuid(leaf: u32, sub: u32) -> (u32, u32, u32, u32) {
     };
     let word = |s: &[u8; 4]| u32::from_le_bytes(*s);
     match leaf {
-        0 => (a.min(7), b, c, d),
+        0 => (a.min(if xsave != 0 { 0xD } else { 7 }), b, c, d),
         // one processor, APIC id 0; the CLFLUSH line size stays
-        1 => (a, b & 0xFF00 | 1 << 16, c & BASIC_ECX | HYPERVISOR, d & BASIC_EDX),
-        7 if sub == 0 => (0, b & EXTENDED_EBX, c & EXTENDED_ECX, 0),
+        1 => {
+            let mut features = c & BASIC_ECX | HYPERVISOR;
+            if xsave != 0 {
+                features |= XSAVE | if enabled { OSXSAVE } else { 0 } | if avx { c & AVX_ECX } else { 0 };
+            }
+            (a, b & 0xFF00 | 1 << 16, features, d & BASIC_EDX)
+        }
+        7 if sub == 0 => (0, b & (EXTENDED_EBX | if avx { AVX2 } else { 0 }), c & EXTENDED_ECX, 0),
+        // the state components: what XCR0 may hold and the size of the area; XSAVEOPT only (no XSS register)
+        0xD if xsave != 0 => match sub {
+            0 => (xsave as u32, area(xcr0), area(xsave), 0),
+            1 => (a & 1, 0, 0, 0),
+            2 if avx => (256, 576, 0, 0),
+            _ => (0, 0, 0, 0),
+        },
         0x4000_0000 => (0x4000_0000, word(b"Derp"), word(b"OSVM"), word(b"\0\0\0\0")),
         0x8000_0000 => (a.min(0x8000_0008), b, c, d),
         0x8000_0001 => (a, b, c & AMD_ECX, d & AMD_EDX),
@@ -62,10 +99,28 @@ const EFER_SVME: u64 = 1 << 12;
 impl Guest {
     pub(super) fn cpuid(&mut self) {
         let (leaf, sub) = (self.control.eax(), self.registers.rcx as u32);
-        let (a, b, c, d) = cpuid(leaf, sub);
+        let enabled = self.control.cr4() & CR4_OSXSAVE != 0;
+        let (a, b, c, d) = cpuid(leaf, sub, self.control.xcr0(), enabled);
         self.control.set_eax(a);
         (self.registers.rbx, self.registers.rcx, self.registers.rdx) = (b.into(), c.into(), d.into());
         self.control.advance(2);
+    }
+
+    /// XSETBV: only XCR0, only what the guest is offered.
+    pub(super) fn xsetbv(&mut self) {
+        if self.control.cr4() & CR4_OSXSAVE == 0 {
+            self.control.inject_exception(6, None);
+            return;
+        }
+        let value = u64::from(self.control.eax()) | self.registers.rdx << 32;
+        // x87 cannot be switched off, AVX needs SSE
+        let valid = value & 1 != 0 && value & !supported() == 0 && (value & 4 == 0 || value & 2 != 0);
+        if self.control.cpl() != 0 || self.registers.rcx as u32 != 0 || !valid {
+            self.control.inject_exception(13, Some(0));
+            return;
+        }
+        self.control.set_xcr0(value);
+        self.control.advance(3);
     }
 
     /// RDMSR or WRMSR. Unknown registers read as zero and ignore writes.
@@ -75,7 +130,8 @@ impl Guest {
             let value = match msr {
                 MSR_EFER => self.control.efer() & !EFER_SVME,
                 MSR_PAT => self.control.pat(),
-                MSR_APIC_BASE => 0xFEE0_0100, // boot processor, APIC switched off
+                // boot processor
+                MSR_APIC_BASE => 0xFEE0_0100 | u64::from(self.irqs.apic.enabled) << 11,
                 _ => 0,
             };
             self.control.set_eax(value as u32);
@@ -85,6 +141,8 @@ impl Guest {
             let valid = match msr {
                 MSR_EFER => value & !(EFER_GUEST | EFER_SVME) == 0 && value & EFER_SVME == 0,
                 MSR_PAT => value.to_le_bytes().iter().all(|&b| matches!(b, 0 | 1 | 4..=7)),
+                // the APIC stays where it is and has no x2APIC mode
+                MSR_APIC_BASE => value & !0x900 == 0xFEE0_0000,
                 _ => true,
             };
             if !valid {
@@ -97,6 +155,7 @@ impl Guest {
                     self.control.set_efer(value & !EFER_LMA | kept | EFER_SVME);
                 }
                 MSR_PAT => self.control.set_pat(value),
+                MSR_APIC_BASE => self.irqs.apic.enabled = value & 1 << 11 != 0,
                 _ => {}
             }
         }

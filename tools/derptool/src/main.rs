@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod badelf;
+mod c32;
 mod check;
 mod cvescan;
 mod debug;

@@ -27,16 +27,21 @@ queries). The volume is read-only, so package managers only answer questions.
 Programs use the network with the rights of the session that started them, like `http` and `fetch`; `linux` needs a
 login, and `logout` ends the programs in the background.
 
-- TCP and UDP. Loopback (127.0.0.0/8), broadcast and multicast addresses are refused; ports below 1024 cannot be
-  bound; a datagram is at most 1472 bytes.
+- TCP and UDP over IPv4. Broadcast and multicast addresses are refused; ports of the network below 1024 cannot be
+  bound; a datagram of the network is at most 1472 bytes.
+- Loopback: `127.0.0.1` and `::1` connect the processes of one run (not two runs, also not a background one and another
+  program), without `--listen`; nothing outside can reach it. A datagram there is at most 16 KiB.
+- IPv6 sockets work: `::1`, IPv4 as `::ffff:a.b.c.d`, and a server on `::` takes IPv4 (with `IPV6_V6ONLY` it is one of
+  loopback only). There is no IPv6 on the network: other addresses say "network unreachable".
+- `ip addr` and `getifaddrs` (route netlink) show `lo` and the network card with its IPv4 address; nothing can be
+  changed, and no routes are told.
 - A run holds at most 16 internet sockets, 4 of them open TCP connections (the kernel has 8 in all).
 - Nobody on the network reaches a server of a program unless it was started with `--listen` (`linux --listen`, `run --listen` for a
   Linux program of a volume): without it `listen` and a `bind` of a UDP port fail with EACCES, and that is said once.
   A UDP client socket still has a port, and datagrams from any host that learns it are received, as on other systems.
 - With `--listen` a program can listen on a TCP port (`linux --listen python3 -m http.server -b 0.0.0.0`; without `-b`
-  it asks for IPv6, which is not there): **the port is then open to the network**, until the program closes the socket
-  or ends. A socket is bound to all addresses or this machine's own one; a server meant for
-  127.0.0.1 only is refused, not opened to the network. There are 4 listening ports with 4 waiting connections each,
+  it asks for `::`, which takes IPv4 too): **the port is then open to the network**, until the program closes the socket
+  or ends. A server meant for 127.0.0.1 or ::1 only needs no `--listen` and stays closed to the network. There are 4 listening ports with 4 waiting connections each,
   8 half-open ones (dropped after 10 s), and inbound connections never take the stack's last 2 places.
 - `/etc/resolv.conf` names the name server the kernel uses, whatever the file on the volume says.
 - Named Unix stream sockets (paths and abstract names) connect the processes of one run; nothing is written to a volume
@@ -54,5 +59,5 @@ login, and `logout` ends the programs in the background.
 
 ## Not yet
 
-- IPv6, raw sockets (`ping`), netlink (`ip addr`), loopback.
-- Sockets, `statfs` for 32-bit programs, and an environment for them.
+- IPv6 on the network, raw sockets (`ping`), routes (`ip route` shows none), changing interfaces.
+- `statfs` for 32-bit programs, an environment for them, and passing descriptors from them. Their sockets work.

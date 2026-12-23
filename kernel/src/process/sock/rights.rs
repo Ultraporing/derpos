@@ -15,7 +15,7 @@ const HEADER: usize = 16;
 const CONTROL: u64 = 256;
 const SOL_SOCKET: u32 = 1;
 const SCM_RIGHTS: u32 = 1;
-const MSG_CTRUNC: u32 = 8;
+pub(super) const MSG_CTRUNC: u32 = 8;
 const ETOOMANYREFS: i64 = -109;
 
 static FLYING: AtomicUsize = AtomicUsize::new(0);
@@ -115,6 +115,10 @@ impl Process {
 
     /// `sendmsg` with control data on a connected Unix socket: all of `data` and the descriptors, or nothing.
     pub(super) fn send_rights(&mut self, end: &PipeEnd, data: &[u8], control: (u64, u64), flags: u64) -> i64 {
+        // nothing is passed over a loopback connection, as over one of the network
+        if end.names.is_some() {
+            return EOPNOTSUPP;
+        }
         let files = match self.named_descriptors(control.0, control.1) {
             Ok(files) => files,
             Err(e) => return e,

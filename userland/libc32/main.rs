@@ -12,6 +12,7 @@
 mod events;
 mod faults;
 mod signals;
+mod sockets;
 
 use core::ffi::{c_char, c_int};
 
@@ -256,6 +257,8 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
                 faults::run();
             } else if strcmp(mode, c"threads".as_ptr()) == 0 {
                 threads();
+            } else if strcmp(mode, c"sockets".as_ptr()) == 0 {
+                sockets::run();
             }
             return 7;
         }

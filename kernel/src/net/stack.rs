@@ -84,6 +84,10 @@ impl Net {
                 }
                 let (source, destination): (Ip, Ip) =
                     (body[12..16].try_into().unwrap(), body[16..20].try_into().unwrap());
+                // loopback addresses never come from a card (RFC 1122): a datagram must not pass as one of this machine
+                if source[0] == 127 || destination[0] == 127 {
+                    return;
+                }
                 if self.ip != [0; 4] && destination != self.ip && destination != [255; 4] {
                     return;
                 }

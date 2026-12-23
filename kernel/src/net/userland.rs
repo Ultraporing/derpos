@@ -153,6 +153,15 @@ pub fn udp_take(port: u16, from: Option<(Ip, u16)>, keep: bool) -> Option<(Ip, u
     Some((d.1, d.2, d.3))
 }
 
+/// The card in use, for a program's list of interfaces: its MAC address, IPv4 address and mask, and whether it has a
+/// link.
+pub fn interface() -> Option<([u8; 6], Ip, Ip, bool)> {
+    let mut guard = NET.lock();
+    let net = guard.as_mut()?;
+    net.reselect();
+    Some((net.nic.mac(), net.ip, net.mask, net.nic.link_up()))
+}
+
 /// This machine's address, if it has one.
 pub fn own_ip() -> Option<Ip> {
     let mut guard = NET.lock();

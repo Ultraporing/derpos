@@ -10,6 +10,9 @@ const AT_SYMLINK_NOFOLLOW: u64 = 0x100;
 /// Handles the i386 `number` if it is one of these. `a` holds the six arguments as the program gave them (32 bit
 /// values; pointers are not yet moved to where the kernel sees them). Interrupts are off on entry and on return.
 pub(super) fn translated(number: u32, a: [u64; 6]) -> Option<i64> {
+    if super::i386_sock::covers(number) {
+        return super::i386_sock::translated(number, a);
+    }
     if !matches!(number, 13 | 78 | 265 | 162 | 19 | 93 | 140 | 180 | 194 | 195 | 196 | 197 | 300 | 325 | 326) {
         return None; // not ours: no interrupt window for the calls that go on to the general path
     }

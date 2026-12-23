@@ -198,7 +198,7 @@ impl Process {
         }
     }
 
-    fn add_pipe(&mut self, end: PipeEnd) -> i64 {
+    pub(super) fn add_pipe(&mut self, end: PipeEnd) -> i64 {
         let free = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
         if free >= OPEN_LIMIT {
             return EMFILE;

@@ -31,7 +31,8 @@ impl Process {
                     family.iter_mut().filter(|c| !c.reaped && c.parent == self.id && (pid <= 0 || c.id as i64 == pid))
                 {
                     any = true;
-                    if c.own.live.load(Ordering::Acquire) == 0 {
+                    // not `live`: it is 0 before the last thread closed the files and put the exit code in place
+                    if c.own.ended.load(Ordering::Acquire) {
                         c.reaped = !keep;
                         found = Some((c.id, c.own.exit_code.load(Ordering::Acquire)));
                         break;

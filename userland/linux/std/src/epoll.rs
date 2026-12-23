@@ -121,11 +121,14 @@ pub fn run() {
 
         // timerfd: one shot after 50 ms, then every 20 ms
         let timer = timerfd_create(1, NONBLOCK);
-        let spec = [0i64, 0, 0, 50_000_000];
+        // far ahead for "not yet": a loaded machine may take longer between two calls than any short time
+        let spec = [0i64, 0, 60, 0];
         println!("epoll: timerfd settime {}", timerfd_settime(timer, 0, &spec, std::ptr::null_mut()));
         let early = eventfd_read(timer, &mut number);
         println!("epoll: timer not yet {early} errno {}", errno());
         epoll_ctl(ep, 2, ends[0], std::ptr::null_mut());
+        let soon = [0i64, 0, 0, 50_000_000];
+        timerfd_settime(timer, 0, &soon, std::ptr::null_mut());
         let mut watch = event(1, 9);
         epoll_ctl(ep, 1, timer, &mut watch);
         let n = epoll_wait(ep, out.as_mut_ptr(), 4, 2000);
@@ -135,10 +138,13 @@ pub fn run() {
         let mut left = [9i64; 4];
         println!("epoll: gettime of a spent timer {} {} {}", timerfd_gettime(timer, &mut left), left[2], left[3]);
         let every = [0i64, 20_000_000, 0, 20_000_000];
+        let started = std::time::Instant::now();
         timerfd_settime(timer, 0, &every, std::ptr::null_mut());
         std::thread::sleep(std::time::Duration::from_millis(150));
         let got = eventfd_read(timer, &mut number);
-        println!("epoll: interval timer read {got} counted several {}", number >= 3 && number <= 8);
+        // the sleep may take much longer than asked: no more expirations than 20 ms periods that have passed
+        let most = started.elapsed().as_millis() as u64 / 20 + 1;
+        println!("epoll: interval timer read {got} counted several {}", number >= 3 && number <= most);
         timerfd_gettime(timer, &mut left);
         println!("epoll: interval kept {} {}", left[0], left[1]);
         let off = [0i64; 4];
