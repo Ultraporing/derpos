@@ -117,15 +117,19 @@ impl Container {
             let header = Header::read(&block)?;
             let superblock = header.kind == format::TYPE_SUPERBLOCK
                 && block.get(32..36) == Some(MAGIC)
-                && le32(&block, 36)? as usize == self.block_size
-                && (1..=self.blocks).contains(&le64(&block, 40)?);
+                && le32(&block, 36)? as usize == self.block_size;
             if superblock && newest.as_ref().is_none_or(|n| header.xid > n.0) {
                 newest = Some((header.xid, block));
             }
         }
         let (_, block) = newest.ok_or("damaged APFS filesystem (no valid checkpoint)")?;
         check_features(&block)?;
-        self.blocks = le64(&block, 40)?;
+        // the newest state counts: an older one that would fit is not used in its place
+        let blocks = le64(&block, 40)?;
+        if !(1..=self.blocks).contains(&blocks) {
+            return Err("damaged APFS superblock (larger than the partition)");
+        }
+        self.blocks = blocks;
         Ok(block)
     }
 

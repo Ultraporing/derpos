@@ -177,7 +177,10 @@ impl FileSystem for Apfs {
         out.try_reserve_exact(children.len()).map_err(|_| "APFS folder with too many entries")?;
         for child in children {
             let inode = self.container.inode(&self.volumes[volume], child.id)?;
-            out.push(self.entry(volume, child.name, child.id, &inode)?);
+            // only a link without a readable target fails here: it is left out, and `stat` on it says why
+            if let Ok(entry) = self.entry(volume, child.name, child.id, &inode) {
+                out.push(entry);
+            }
         }
         Ok(out)
     }
