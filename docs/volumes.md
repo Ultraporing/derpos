@@ -249,3 +249,20 @@ case-insensitive names and unknown features. Refused per operation: immutable an
 free space is so fragmented that it would need more than about 5000 extents, extended attributes too large to
 remove, a damaged structure (checksums are verified before anything is changed). Extended attributes of new files are
 not created (no SELinux label). Empty inode chunks are not given back.
+
+## Writing HFS+
+
+`mount <volume> -w` changes HFS+ and HFSX: files and folders can be created, removed, renamed and moved, and files of
+any size written, extended and cut short (the whole data fork is written anew to free blocks). The catalog and extents
+B-trees grow when needed, and both volume headers are written.
+
+**Crash safety.** There is no journal. An operation collects its metadata changes in memory, so one that is refused or
+fails while being planned changes nothing. While they are written, the volume header says "not unmounted": after a power
+cut in that moment, check the volume with `fsck.hfsplus` or macOS before writing again.
+
+Refused for writing, with a message (reading still works): journaled volumes (the macOS default; DerpOS does not write
+the journal), volumes that are locked or were not unmounted cleanly (these are not mounted at all), damaged or unusual
+B-trees, a second volume header that does not match. Refused per operation: hard links, compressed (decmpfs) files,
+locked and immutable items, removing an item with extended attributes, names with characters whose stored form DerpOS
+does not know (it creates Latin-1, common punctuation and CJK), and a B-tree that would need more than eight extents.
+The old HFS wrapper is not read.
