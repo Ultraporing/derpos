@@ -334,10 +334,13 @@ impl Process {
     pub(super) fn errno(error: &str) -> i64 {
         match error {
             "not found" => ENOENT,
-            "file exists" | "already exists" => EEXIST,
+            "file exists" | "already exists" | "that name is taken" | "the target exists" => EEXIST,
             "cannot move between volumes" => -18, // EXDEV: `mv` programs copy then
             "read-only filesystem" => -30,
-            "no space left" => -28,
+            "no space left" | "disk full" | "no free inodes" => -28,
+            // a btrfs volume whose data or metadata chunks are full
+            e if e.contains("no free data space") || e.contains("no free metadata space") => -28,
+            e if e.contains("metadata space is nearly full") => -28,
             crate::files::winscope::REFUSED_SCOPE => -13, // EACCES
             e if e.contains("not empty") => -39,
             _ => EIO,
@@ -372,8 +375,8 @@ impl Process {
         let Some(file) = self.file(descriptor).filter(|f| f.writing) else { return EBADF };
         if file.ranged.is_some() {
             let path = file.path.clone();
-            if self.ask(Request::SetLen(path, length)).is_err() {
-                return EIO;
+            if let Err(e) = self.ask(Request::SetLen(path, length)) {
+                return Self::errno(e);
             }
             if let Some(file) = self.file(descriptor) {
                 if let Some(size) = &file.ranged {
@@ -386,14 +389,14 @@ impl Process {
             // grown past what is held in memory: stored, from here on the volume keeps it
             let (path, contents) = (file.path.clone(), core::mem::take(&mut file.data));
             let size = contents.len() as u64;
-            if self.ask(Request::Store(path.clone(), contents)).is_err() {
-                return EIO;
+            if let Err(e) = self.ask(Request::Store(path.clone(), contents)) {
+                return Self::errno(e);
             }
             if let Some(file) = self.file(descriptor) {
                 file.set_ranged(size);
             }
-            if self.ask(Request::SetLen(path, length)).is_err() {
-                return EIO;
+            if let Err(e) = self.ask(Request::SetLen(path, length)) {
+                return Self::errno(e);
             }
             if let Some(file) = self.file(descriptor) {
                 if let Some(size) = &file.ranged {
@@ -414,7 +417,7 @@ impl Process {
         let (path, data) = (file.path.clone(), file.data.clone());
         match self.ask(Request::Store(path, data)) {
             Ok(_) => 0,
-            Err(_) => EIO,
+            Err(e) => Self::errno(e),
         }
     }
 
@@ -485,9 +488,9 @@ impl Process {
         if file.writing
             && !file.path.is_empty()
             && file.ranged.is_none()
-            && self.ask(Request::Store(file.path, file.data)).is_err()
+            && let Err(e) = self.ask(Request::Store(file.path, file.data))
         {
-            return EIO;
+            return Self::errno(e);
         }
         0
     }

@@ -19,6 +19,8 @@ struct Span {
     start: u64,
     end: u64,
     inline: bool,
+    /// A hole or a preallocated extent: reads as zeros, so it is cut, never written out.
+    zero: bool,
 }
 
 /// What a change does to the inode's count of bytes used.
@@ -48,7 +50,8 @@ impl Btrfs {
             if inline && key.offset != 0 || spans.last().is_some_and(|s| s.end > key.offset) {
                 return Err(BAD);
             }
-            spans.push(Span { start: key.offset, end, inline, key, data });
+            let zero = !inline && (data[20] == 2 || le64(&data, 21)? == 0);
+            spans.push(Span { start: key.offset, end, inline, zero, key, data });
         }
         Ok(spans)
     }
@@ -82,6 +85,60 @@ impl Btrfs {
         data[20] = 1;
         data[45..53].copy_from_slice(&(to - from).to_le_bytes());
         self.put_item(node, Key::new(node.ino, EXTENT_DATA, from), data)
+    }
+
+    /// Cuts `write` (and everything from `end` on, when the file shrinks) out of a hole or preallocated extent.
+    /// The parts left over stay as they are: both of them refer to the same preallocated data.
+    fn cut_zeros(
+        &mut self,
+        node: Node,
+        span: &Span,
+        write: Option<(u64, u64)>,
+        end: Option<u64>,
+        usage: &mut Usage,
+    ) -> Result<()> {
+        let write = write.filter(|&(low, high)| span.start < high && span.end > low);
+        let head_end = write.map_or(u64::MAX, |w| w.0).min(end.unwrap_or(u64::MAX)).min(span.end);
+        let head = (span.start < head_end).then_some((span.start, head_end));
+        let tail = write.filter(|w| end.is_none() && w.1 < span.end).map(|w| (w.1.max(span.start), span.end));
+        let (disk, disk_length, skip) = (le64(&span.data, 21)?, le64(&span.data, 29)?, le64(&span.data, 37)?);
+        self.modify(node.tree, span.key, |items| remove(items, span.key).map(|_| ()))?;
+        if disk != 0 {
+            usage.removed += span.end - span.start;
+            let reference = span.start.wrapping_sub(skip);
+            match (head, tail) {
+                (None, None) => self.drop_data_ref(disk, disk_length, node, reference)?,
+                (Some(_), Some(_)) => self.add_data_ref(disk, disk_length, node, reference)?,
+                _ => {}
+            }
+        }
+        for (from, to) in head.into_iter().chain(tail) {
+            let mut data = span.data.clone();
+            if disk != 0 {
+                let skip = skip.checked_add(from - span.start).ok_or(BAD)?;
+                data[37..45].copy_from_slice(&skip.to_le_bytes());
+                usage.added += to - from;
+            } else {
+                data[8..16].copy_from_slice(&(to - from).to_le_bytes());
+                data[37..45].fill(0);
+            }
+            data[45..53].copy_from_slice(&(to - from).to_le_bytes());
+            self.put_item(node, Key::new(node.ino, EXTENT_DATA, from), data)?;
+        }
+        Ok(())
+    }
+
+    /// Records a hole wherever `from..to` has no extent item (volumes without "no holes").
+    fn fill_gaps(&mut self, node: Node, from: u64, to: u64) -> Result<()> {
+        let mut at = from;
+        for s in self.spans(node)? {
+            if s.end <= at || s.start >= to {
+                continue;
+            }
+            self.put_hole(node, at, s.start)?;
+            at = s.end;
+        }
+        self.put_hole(node, at, to)
     }
 
     /// Writes `from..to` (whole sectors) as new extents: the old content up to `keep`, `patch` over it, zeros else.
@@ -127,7 +184,7 @@ impl Btrfs {
             self.put_item(node, Key::new(node.ino, EXTENT_DATA, at), item)?;
             at += length;
         }
-        Ok(to - from)
+        Ok(to.saturating_sub(from))
     }
 
     /// Writes `patch` at `offset` of a regular file and makes it `size` bytes long.
@@ -145,73 +202,41 @@ impl Btrfs {
             return Err("file too large");
         }
         let old_size = le64(&inode, 16)?;
+        // nothing to change: no new times, no rights taken away, no extent written again
+        if patch.is_empty() && size == old_size {
+            return Ok(());
+        }
         let sums = le64(&inode, 64)? & NODATASUM == 0;
         let spans = self.spans(node)?;
         let mut old = self.layout(node, old_size)?;
         let end = offset.checked_add(patch.len() as u64).ok_or("file too large")?;
-        let inline = spans.first().is_some_and(|s| s.inline);
-        let to_inline = size <= INLINE_LIMIT && size < sector;
         let up = |v: u64| v.checked_next_multiple_of(sector).ok_or("damaged btrfs: a size");
         let down = |v: u64| v / sector * sector;
-        let old_end = up(old_size)?;
+        let (old_end, new_end) = (up(old_size)?, up(size)?);
+        let shrink = size < old_size;
+        let keep = old_size.min(size);
+        // (preallocated room past the end of a small file is not given up for inline data)
+        let room = spans.iter().any(|s| !s.inline && s.end > new_end);
+        let to_inline = size <= INLINE_LIMIT && size < sector && (shrink || !room);
 
-        // which part of the file is rewritten: [low, high); and a hole in [gap.0, gap.1)
-        let (mut low, mut high, mut gap) = (0, u64::MAX, (0, 0));
-        // (an extent that reaches over the old end is rewritten like any other)
-        let straddles = spans.iter().any(|s| s.start < old_end && s.end > old_end);
-        let past = !to_inline && down(offset) > old_end && !straddles;
-        if past && !inline {
-            // a write past the end: what is there stays, the gap becomes a hole
-            low = old_end;
-            gap = (old_end, if patch.is_empty() { up(size)? } else { down(offset) });
-        } else if !to_inline && !inline {
-            low = down(offset.min(old_size));
-            if size >= old_size {
-                high = if patch.is_empty() { up(size)? } else { up(end)? };
-            }
-            for s in &spans {
-                if s.start < high && s.end > low {
-                    low = low.min(s.start);
-                    if high != u64::MAX {
-                        high = high.max(s.end);
+        let mut usage = Usage::default();
+        if to_inline {
+            let mut whole = alloc::vec![0u8; size as usize];
+            if keep > 0 {
+                if sums {
+                    for s in spans.iter().filter(|s| !s.inline && !s.zero && s.start < keep) {
+                        self.verify_extent(&s.data)?;
                     }
                 }
-            }
-        }
-
-        // the old bytes that stay must be sound, or their damage would get a fresh checksum
-        let keep = old_size.min(size);
-        let write_end = if to_inline { size } else { high.min(up(size)?) };
-        let (copy_from, copy_to) = match (past, inline) {
-            (true, false) => (0, 0), // only new bytes are written
-            (true, true) => (0, old_size),
-            (false, _) => (low, keep.min(write_end)),
-        };
-        if sums {
-            for s in spans.iter().filter(|s| !s.inline && s.start < copy_to && s.end > copy_from) {
-                let replaced = offset <= s.start && end >= s.end.min(keep);
-                if !replaced {
-                    self.verify_extent(&s.data)?;
-                }
-            }
-        }
-        let mut whole = Vec::new();
-        if to_inline {
-            whole.resize(size as usize, 0u8);
-            if keep > 0 {
                 self.fill(&mut old, 0, &mut whole[..keep as usize])?;
             }
             if offset < size {
                 let n = patch.len().min((size - offset) as usize);
                 whole[offset as usize..offset as usize + n].copy_from_slice(&patch[..n]);
             }
-        }
-
-        let mut usage = Usage::default();
-        for s in spans.iter().filter(|s| s.start < high && s.end > low) {
-            usage.removed += self.remove_extent(node, s.key, &s.data)?;
-        }
-        if to_inline {
+            for s in &spans {
+                usage.removed += self.remove_extent(node, s.key, &s.data)?;
+            }
             if size > 0 {
                 let mut item = alloc::vec![0u8; 21];
                 item[0..8].copy_from_slice(&self.txn.generation.to_le_bytes());
@@ -220,17 +245,59 @@ impl Btrfs {
                 self.put_item(node, Key::new(node.ino, EXTENT_DATA, 0), item)?;
                 usage.added += size;
             }
-        } else if past {
-            if inline {
-                usage.added += self.put_data(node, &mut old, old_size, (0, &[]), 0, old_end, sums)?;
-                gap = (old_end, if patch.is_empty() { up(size)? } else { down(offset) });
-            }
-            self.put_hole(node, gap.0, gap.1)?;
-            if !patch.is_empty() {
-                usage.added += self.put_data(node, &mut old, 0, (offset, patch), down(offset), up(end)?, sums)?;
-            }
         } else {
-            usage.added += self.put_data(node, &mut old, keep, (offset, patch), low, write_end, sums)?;
+            // the range written anew: the sectors of the patch, or the one a shorter file ends in; and the whole
+            // of every extent with data that reaches into it
+            let data = |s: &Span| !s.inline && !s.zero;
+            let mut write = if !patch.is_empty() {
+                Some((down(offset), up(end)?))
+            } else if shrink && spans.iter().any(|s| data(s) && s.start < new_end && s.end > down(size)) {
+                Some((down(size), new_end))
+            } else {
+                None
+            };
+            if let Some((low, high)) = &mut write {
+                for s in spans.iter().filter(|s| data(s)) {
+                    if s.start < *high && s.end > *low {
+                        *low = s.start.min(*low);
+                        *high = s.end.max(*high);
+                    }
+                }
+            }
+            // inline data moves into an extent of its own, together with the patch if they meet
+            let inline = spans.first().is_some_and(|s| s.inline);
+            let mut segments = [write, None];
+            if inline {
+                let head = old_end.min(new_end);
+                segments = match write {
+                    Some((low, high)) if low <= head => [Some((0, high.max(head))), None],
+                    _ => [Some((0, head)), write],
+                };
+            }
+            if sums {
+                for s in spans.iter().filter(|s| data(s)) {
+                    let touched = segments.iter().flatten().any(|&(l, h)| s.start < h.min(keep) && s.end > l);
+                    let replaced = offset <= s.start && end >= s.end.min(keep);
+                    if touched && !replaced {
+                        self.verify_extent(&s.data)?;
+                    }
+                }
+            }
+            for s in &spans {
+                let written = write.is_some_and(|(low, high)| s.start < high && s.end > low);
+                if !(s.inline || written || shrink && s.end > new_end) {
+                    continue;
+                }
+                if s.zero {
+                    self.cut_zeros(node, s, write, shrink.then_some(new_end), &mut usage)?;
+                } else {
+                    usage.removed += self.remove_extent(node, s.key, &s.data)?;
+                }
+            }
+            for (from, to) in segments.into_iter().flatten() {
+                usage.added += self.put_data(node, &mut old, keep, (offset, patch), from, to.min(new_end), sums)?;
+            }
+            self.fill_gaps(node, old_end, new_end)?;
         }
         self.drop_capability(node)?;
         self.update_inode(node, true, |inode| {

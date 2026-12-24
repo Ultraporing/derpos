@@ -211,7 +211,7 @@ blocks go to free space, then the superblocks are switched, so an interrupted ch
 What is refused, with a message, and changes nothing:
 
 - subvolumes that have (or had) snapshots, read-only subvolumes, volumes with quotas, a log that needs replay,
-  other checksum kinds, other profiles than single and DUP, unknown features;
+  other checksum kinds, other profiles than single and DUP, unknown features, an unfinished balance;
 - creating or removing subvolumes; immutable and append-only files and folders;
 - rewriting a part of a file whose data does not match its checksum;
 - running out of room in the existing data or metadata chunks: DerpOS does not allocate chunks. Linux does that

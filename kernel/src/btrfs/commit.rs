@@ -114,6 +114,7 @@ impl Btrfs {
 
     /// Brings block group use and root items up to date. `true` if something had to be changed.
     fn settle(&mut self) -> Result<bool> {
+        let mut changed = false;
         for i in 0..self.txn.groups.len() {
             let (start, end, change) = self.txn.groups[i];
             if change != 0 {
@@ -126,8 +127,12 @@ impl Btrfs {
                     data[0..8].copy_from_slice(&used.to_le_bytes());
                     Ok(())
                 })?;
-                return Ok(true);
+                changed = true;
             }
+        }
+        // the blocks just copied are recorded first
+        if changed {
+            return Ok(true);
         }
         for tree in self.trees.clone() {
             if !self.txn.dirty.contains_key(&tree.bytenr) {

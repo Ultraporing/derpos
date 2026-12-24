@@ -1,6 +1,7 @@
 //! Changing trees in memory: copy on write down to a leaf, and rebuilding a leaf from its items. Nothing reaches the
 //! disk before `commit`. Full blocks are split and empty ones dropped (`split`); half-empty ones are not merged.
 
+use super::tree::check_level;
 use super::*;
 
 pub(super) type Items = Vec<(Key, Vec<u8>)>;
@@ -118,12 +119,14 @@ impl Btrfs {
         let mut at = self.cow(root, tree)?;
         self.set_root(tree, at);
         let mut path: Vec<(u64, usize)> = Vec::new();
+        check_level(self.txn.dirty.get(&at).ok_or(BAD)?, None)?;
         loop {
             let block = self.txn.dirty.get(&at).ok_or(BAD)?;
             if block[100] == 0 {
                 break;
             }
             let count = le32(block, 96)? as usize;
+            let level = block[100];
             if count == 0 || HEADER + count.saturating_mul(33) > block.len() || path.len() > 8 {
                 return Err(BAD);
             }
@@ -134,6 +137,7 @@ impl Btrfs {
             let pointer = HEADER + slot * 33 + 17;
             let child = le64(block, pointer)?;
             let new = self.cow(child, tree)?;
+            check_level(self.txn.dirty.get(&new).ok_or(BAD)?, Some(level))?;
             let generation = self.txn.generation;
             let block = self.txn.dirty.get_mut(&at).ok_or(BAD)?;
             put64(block, pointer, new);

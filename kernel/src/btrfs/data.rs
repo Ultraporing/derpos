@@ -17,10 +17,11 @@ fn matches(r: &[u8], node: Node, offset: u64) -> Result<bool> {
     Ok(le64(r, 0)? == node.tree && le64(r, 8)? == node.ino && le64(r, 16)? == offset)
 }
 
-/// Lowers a reference count in place; `true` if it came to nothing.
-fn lower(data: &mut [u8], at: usize) -> Result<bool> {
-    let count = le32(data, at)?.checked_sub(1).ok_or(BAD)?;
-    data[at..at + 4].copy_from_slice(&count.to_le_bytes());
+/// Raises or lowers a reference count in place; `true` if it came to nothing.
+fn count(data: &mut [u8], at: usize, more: bool) -> Result<bool> {
+    let count = le32(data, at)?;
+    let count = if more { count.checked_add(1) } else { count.checked_sub(1) }.ok_or(BAD)?;
+    data.get_mut(at..at + 4).ok_or(BAD)?.copy_from_slice(&count.to_le_bytes());
     Ok(count == 0)
 }
 
@@ -91,6 +92,20 @@ impl Btrfs {
 
     /// One reference of a file to a data extent goes; the last one frees the extent and its checksums.
     pub(super) fn drop_data_ref(&mut self, bytenr: u64, length: u64, node: Node, offset: u64) -> Result<()> {
+        if self.count_data_ref(bytenr, length, node, offset, false)? != 0 {
+            return Ok(());
+        }
+        self.drop_sums(bytenr, length)?;
+        self.account(bytenr, length, false)
+    }
+
+    /// A second file extent item of the same file comes to refer to a data extent (at the same `offset`).
+    pub(super) fn add_data_ref(&mut self, bytenr: u64, length: u64, node: Node, offset: u64) -> Result<()> {
+        self.count_data_ref(bytenr, length, node, offset, true).map(|_| ())
+    }
+
+    /// Raises or lowers the count of one reference of an extent; returns the references left altogether.
+    fn count_data_ref(&mut self, bytenr: u64, length: u64, node: Node, offset: u64, more: bool) -> Result<u64> {
         const UNKNOWN: &str = "btrfs: a data extent is shared with a snapshot (not supported yet)";
         let tree = self.root_of(EXTENT_TREE)?;
         let key = Key::new(bytenr, EXTENT_ITEM, length);
@@ -98,7 +113,8 @@ impl Btrfs {
         if le64(&extent, 16)? != DATA_FLAG {
             return Err(UNKNOWN);
         }
-        let total = le64(&extent, 0)?.checked_sub(1).ok_or(BAD)?;
+        let total = le64(&extent, 0)?;
+        let total = if more { total.checked_add(1) } else { total.checked_sub(1) }.ok_or(BAD)?;
         // the reference within the item: (where it is, its length)
         let (mut at, mut inline) = (24, None);
         while at < extent.len() {
@@ -128,7 +144,7 @@ impl Btrfs {
             }
             let found = found.ok_or(UNKNOWN)?;
             self.modify(EXTENT_TREE, found, |items| {
-                if lower(item(items, found)?, 24)? {
+                if count(item(items, found)?, 24, more)? {
                     remove(items, found)?;
                 }
                 Ok(())
@@ -141,17 +157,13 @@ impl Btrfs {
             let data = item(items, key)?;
             data[0..8].copy_from_slice(&total.to_le_bytes());
             if let Some(at) = inline
-                && lower(data, at + 25)?
+                && count(data, at + 25, more)?
             {
                 data.drain(at..at + 29);
             }
             Ok(())
         })?;
-        if total != 0 {
-            return Ok(());
-        }
-        self.drop_sums(bytenr, length)?;
-        self.account(bytenr, length, false)
+        Ok(total)
     }
 
     /// The checksum items that reach into `bytenr..bytenr + length`.

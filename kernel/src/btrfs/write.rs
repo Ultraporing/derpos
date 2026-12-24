@@ -9,6 +9,10 @@ const INCOMPAT_OK: u64 = 0x1 | 0x2 | 0x8 | 0x10 | 0x20 | 0x40 | 0x100 | 0x200;
 // compat_ro: free space tree and its valid bit, block group tree
 const COMPAT_RO_OK: u64 = 0x1 | 0x2 | 0x8;
 const QUOTA_TREE: u64 = 8;
+// an unfinished balance: its saved state, and the trees of a relocation under way
+const BALANCE_OBJECT: u64 = -4i64 as u64;
+const TEMPORARY_ITEM: u8 = 248;
+const RELOC_TREE: u64 = -8i64 as u64;
 
 /// Inode flags: no data checksums, no copy on write, immutable and append-only.
 pub(super) const NODATASUM: u64 = 0x1;
@@ -36,6 +40,13 @@ impl Btrfs {
             return Err("btrfs: writing needs the free space tree and no unknown features");
         }
         self.sector_size()?;
+        let balance = Key::new(BALANCE_OBJECT, TEMPORARY_ITEM, 0);
+        let reloc = Key::new(RELOC_TREE, ROOT_ITEM, 0);
+        if !self.search(self.root_tree, balance, balance)?.is_empty()
+            || !self.search(self.root_tree, reloc, Key::new(RELOC_TREE, ROOT_ITEM, u64::MAX))?.is_empty()
+        {
+            return Err("btrfs: a balance or relocation is unfinished: let Linux finish it first");
+        }
         let quota = Key::new(QUOTA_TREE, ROOT_ITEM, 0);
         if !self.search(self.root_tree, quota, Key::new(QUOTA_TREE, ROOT_ITEM, u64::MAX))?.is_empty() {
             return Err("btrfs: volumes with quotas cannot be written yet");

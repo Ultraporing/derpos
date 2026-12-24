@@ -3,6 +3,19 @@
 use super::*;
 use crate::crc32c::crc32c;
 
+/// The most blocks one walk through a tree reads.
+const MAX_VISITS: u32 = 1 << 17;
+
+/// Does a block fit below a block of level `above` (`None`: it is a root)?
+pub(super) fn check_level(block: &[u8], above: Option<u8>) -> Result<()> {
+    let level = *block.get(100).ok_or(BAD)?;
+    let fits = match above {
+        None => level < 8,
+        Some(above) => above.checked_sub(1) == Some(level) && le32(block, 96)? != 0,
+    };
+    if fits { Ok(()) } else { Err("damaged btrfs: a tree of the wrong shape") }
+}
+
 impl Btrfs {
     pub(super) fn physical(&self, logical: u64) -> Result<u64> {
         for c in &self.chunks {
@@ -63,16 +76,25 @@ impl Btrfs {
         Ok(sum_ok && le64(block, 48)? == logical)
     }
 
-    /// The last key of a tree that is smaller than `bound`.
-    pub(super) fn last_before(&self, tree: Tree, bound: Key) -> Result<Option<Key>> {
-        self.last_in(tree.bytenr, bound, 0)
-    }
-
-    fn last_in(&self, logical: u64, bound: Key, depth: u32) -> Result<Option<Key>> {
-        if depth > 10 {
+    /// The block at `logical` below a block of level `above` (`None` for a root). Levels go down one at a time and
+    /// only a root may be empty, so no walk runs in a circle; `visits` stops trees that fan out without end.
+    fn walk_block(&self, logical: u64, above: Option<u8>, visits: &mut u32) -> Result<Vec<u8>> {
+        *visits += 1;
+        if *visits > MAX_VISITS {
             return Err(BAD);
         }
         let block = self.tree_block(logical)?;
+        check_level(&block, above)?;
+        Ok(block)
+    }
+
+    /// The last key of a tree that is smaller than `bound`.
+    pub(super) fn last_before(&self, tree: Tree, bound: Key) -> Result<Option<Key>> {
+        self.last_in(tree.bytenr, bound, None, &mut 0)
+    }
+
+    fn last_in(&self, logical: u64, bound: Key, above: Option<u8>, visits: &mut u32) -> Result<Option<Key>> {
+        let block = self.walk_block(logical, above, visits)?;
         let (count, level) = (le32(&block, 96)? as usize, block[100]);
         let size = if level == 0 { 25 } else { 33 };
         if HEADER + count.saturating_mul(size) > block.len() {
@@ -87,7 +109,7 @@ impl Btrfs {
             if level == 0 {
                 return Ok(Some(key));
             }
-            if let Some(found) = self.last_in(le64(&block, at + 17)?, bound, depth + 1)? {
+            if let Some(found) = self.last_in(le64(&block, at + 17)?, bound, Some(level), visits)? {
                 return Ok(Some(found));
             }
         }
@@ -97,18 +119,25 @@ impl Btrfs {
     /// All items of a tree with `low <= key <= high`, in key order.
     pub(super) fn search(&self, tree: Tree, low: Key, high: Key) -> Result<Vec<(Key, Vec<u8>)>> {
         let mut out = Vec::new();
-        self.descend(tree.bytenr, low, high, &mut out, 0)?;
+        self.descend(tree.bytenr, (low, high), &mut out, None, &mut 0)?;
         Ok(out)
     }
 
-    fn descend(&self, logical: u64, low: Key, high: Key, out: &mut Vec<(Key, Vec<u8>)>, depth: u32) -> Result<()> {
-        if depth > 10 || out.len() > 1 << 20 {
+    fn descend(
+        &self,
+        logical: u64,
+        (low, high): (Key, Key),
+        out: &mut Vec<(Key, Vec<u8>)>,
+        above: Option<u8>,
+        visits: &mut u32,
+    ) -> Result<()> {
+        if out.len() > 1 << 20 {
             return Err(BAD);
         }
-        let block = self.tree_block(logical)?;
+        let block = self.walk_block(logical, above, visits)?;
         let (count, level) = (le32(&block, 96)? as usize, block[100]);
         if level == 0 {
-            if HEADER + count * 25 > block.len() {
+            if HEADER + count.saturating_mul(25) > block.len() {
                 return Err(BAD);
             }
             for i in 0..count {
@@ -126,7 +155,7 @@ impl Btrfs {
             }
             return Ok(());
         }
-        if HEADER + count * 33 > block.len() {
+        if HEADER + count.saturating_mul(33) > block.len() {
             return Err(BAD);
         }
         for i in 0..count {
@@ -139,7 +168,7 @@ impl Btrfs {
             if i + 1 < count && Key::read(&block, at + 33)? <= low {
                 continue;
             }
-            self.descend(le64(&block, at + 17)?, low, high, out, depth + 1)?;
+            self.descend(le64(&block, at + 17)?, (low, high), out, Some(level), visits)?;
         }
         Ok(())
     }

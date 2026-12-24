@@ -192,7 +192,9 @@ impl Btrfs {
         inode[8..16].copy_from_slice(&generation.to_le_bytes());
         inode[40..44].copy_from_slice(&1u32.to_le_bytes()); // links
         inode[44..52].copy_from_slice(&parent[44..52]); // owner and group
-        let mode: u32 = if folder { 0o040_755 } else { 0o100_644 };
+        // a folder in a set-group-ID folder passes that on
+        let group = if folder { le32(&parent, 52)? & 0o2000 } else { 0 };
+        let mode: u32 = group | if folder { 0o040_755 } else { 0o100_644 };
         inode[52..56].copy_from_slice(&mode.to_le_bytes());
         inode[64..72].copy_from_slice(&flags.to_le_bytes());
         for time in [112, 124, 136, 148] {
