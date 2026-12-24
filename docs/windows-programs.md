@@ -173,7 +173,8 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
   `ClientToScreen`, `ScreenToClient`, `MapWindowPoints`, the pointer calls); `SetWindowPos` and `MoveWindow` move and
   resize them (the z order stays). The window procedure gets `WM_SIZE` and `WM_MOVE`, also when the user drags,
   maximises or resizes a window with a sizing frame, `WM_ERASEBKGND` when a paint begins, and `WM_MOUSEWHEEL` with
-  screen coordinates. Windows without a sizing frame keep their size. Not yet: minimise messages, `WM_GETMINMAXINFO`,
+  screen coordinates. Such a window
+  resizes at every edge and corner; windows without a sizing frame keep their size. Not yet: minimise messages, `WM_GETMINMAXINFO`,
   `WM_WINDOWPOSCHANGED`, hiding windows, the order of windows
 - Structured exception handling (#85): `RaiseException`, `__try`/`__except`/`__finally` through `__C_specific_handler`,
   `RtlCaptureContext`, `RtlLookupFunctionEntry`, `RtlVirtualUnwind`, `RtlUnwindEx`, `RtlRestoreContext` and

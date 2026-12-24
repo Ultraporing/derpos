@@ -21,6 +21,12 @@ impl Rect {
         Rect { x, y, w, h }
     }
 
+    /// The rectangle moved, and shrunk if it must be, to lie within `area`.
+    pub fn inside(&self, area: Rect) -> Rect {
+        let (w, h) = (self.w.min(area.w), self.h.min(area.h));
+        Rect::new(self.x.clamp(area.x, area.x + area.w - w), self.y.clamp(area.y, area.y + area.h - h), w, h)
+    }
+
     pub fn contains(&self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
     }
@@ -30,31 +36,10 @@ pub struct Canvas {
     pub width: i32,
     pub height: i32,
     back: Vec<u32>,
+    /// What rectangles and text may paint (`clip`).
+    clip: Rect,
     screen: Presenter,
 }
-
-// '#' outline, '.' fill
-const CURSOR: [&[u8]; 19] = [
-    b"#",
-    b"##",
-    b"#.#",
-    b"#..#",
-    b"#...#",
-    b"#....#",
-    b"#.....#",
-    b"#......#",
-    b"#.......#",
-    b"#........#",
-    b"#.....#####",
-    b"#..#..#",
-    b"#.# #..#",
-    b"##  #..#",
-    b"#    #..#",
-    b"     #..#",
-    b"      #..#",
-    b"      #..#",
-    b"       ##",
-];
 
 impl Canvas {
     /// `fb` must point to `stride * height` pixels of video memory. The canvas is upright: its size is the screen's,
@@ -66,6 +51,7 @@ impl Canvas {
             width: w as i32,
             height: h as i32,
             back: alloc::vec![0; w * h],
+            clip: Rect::new(0, 0, w as i32, h as i32),
             // SAFETY: the caller's promise about `fb`
             screen: unsafe { Presenter::new(fb, width, height, stride, bgr, mode) },
         }
@@ -80,11 +66,12 @@ impl Canvas {
     }
 
     pub fn fill(&mut self, r: Rect, color: u32) {
-        let (x0, x1) = (r.x.max(0), (r.x + r.w).min(self.width));
+        let c = self.clip;
+        let (x0, x1) = (r.x.max(c.x), (r.x + r.w).min(c.x + c.w));
         if x0 >= x1 {
             return;
         }
-        for y in r.y.max(0)..(r.y + r.h).min(self.height) {
+        for y in r.y.max(c.y)..(r.y + r.h).min(c.y + c.h) {
             let row = (y * self.width) as usize;
             self.back[row + x0 as usize..row + x1 as usize].fill(color);
         }
@@ -97,8 +84,16 @@ impl Canvas {
         self.fill(Rect::new(r.x + r.w - 1, r.y, 1, r.h), color);
     }
 
-    fn pixel(&mut self, x: i32, y: i32, color: u32) {
-        if x >= 0 && y >= 0 && x < self.width && y < self.height {
+    /// Until the next call rectangles and text paint only inside `area` (`None`: anywhere on the screen).
+    pub fn clip(&mut self, area: Option<Rect>) {
+        let (width, height) = (self.width, self.height);
+        let r = area.unwrap_or(Rect::new(0, 0, width, height));
+        let (x, y) = (r.x.max(0), r.y.max(0));
+        self.clip = Rect::new(x, y, ((r.x + r.w).min(width) - x).max(0), ((r.y + r.h).min(height) - y).max(0));
+    }
+
+    pub fn pixel(&mut self, x: i32, y: i32, color: u32) {
+        if self.clip.contains(x, y) {
             self.back[(y * self.width + x) as usize] = color;
         }
     }
@@ -145,17 +140,6 @@ impl Canvas {
         self.label(r.x + (r.w - length * 8) / 2, r.y + (r.h - 16) / 2, text, length, BLACK);
     }
 
-    pub fn cursor(&mut self, x: i32, y: i32) {
-        for (row, line) in CURSOR.iter().enumerate() {
-            for (column, &c) in line.iter().enumerate() {
-                if c != b' ' {
-                    let fill = super::theme::palette().pointer;
-                    self.pixel(x + column as i32, y + row as i32, if c == b'#' { BLACK } else { fill });
-                }
-            }
-        }
-    }
-
     /// The whole picture from `pixels` (as many as fit; a wallpaper of the canvas size).
     pub fn copy_all(&mut self, pixels: &[u32]) {
         let n = pixels.len().min(self.back.len());
@@ -164,11 +148,12 @@ impl Canvas {
 
     /// One row of a program's window.
     pub fn blit_row(&mut self, x: i32, y: i32, row: &[u32]) {
-        if y < 0 || y >= self.height {
+        let c = self.clip;
+        if y < c.y || y >= c.y + c.h {
             return;
         }
-        let from = (-x).max(0) as usize;
-        let to = row.len().min((self.width - x).max(0) as usize);
+        let from = (c.x - x).max(0) as usize;
+        let to = row.len().min((c.x + c.w - x).max(0) as usize);
         if from < to {
             let start = (y * self.width + x) as usize;
             self.back[start + from..start + to].copy_from_slice(&row[from..to]);

@@ -24,7 +24,7 @@ impl Desktop<'_> {
             return;
         }
         let (x, y) = (self.x, self.y);
-        let Some(window) = self.windows.iter().rfind(|w| w.frame.contains(x, y)) else { return };
+        let Some(window) = self.window_at(x, y).map(|i| &self.windows[i]) else { return };
         let (app, content) = (window.app, window.content());
         if !content.contains(x, y) {
             return;

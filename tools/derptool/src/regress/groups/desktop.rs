@@ -107,8 +107,12 @@ pub const GUI_RESIZE: Group = Group {
     name: "gui-resize",
     needs: 0,
     heavy: false,
-    weight: 20,
-    checks: &["desktop: terminal window can be resized"],
+    weight: 90,
+    checks: &[
+        "desktop: terminal window can be resized",
+        "desktop: windows resize at all edges and corners, with double-arrow pointers (#97)",
+        "desktop: the settings window maximises, restores, resizes and minimises (#97)",
+    ],
     run: g_gui_resize,
 };
 

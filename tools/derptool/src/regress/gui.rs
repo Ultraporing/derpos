@@ -2,6 +2,7 @@
 
 mod files;
 mod menus;
+mod resize;
 
 use super::*;
 
@@ -162,7 +163,7 @@ pub fn g_gui_win(r: &mut R) {
         "down",
         "move:601,376",
         "up",
-        "expect:sizes: size 499x251 kind 0",
+        "expect:sizes: size 500x250 kind 0",
         "wait:1",
         "move:200,118",
         "down",
@@ -174,7 +175,7 @@ pub fn g_gui_win(r: &mut R) {
         "wheel:1",
         "expect:sizes: wheel 120 at 300,300",
         "type:q",
-        "expect:sizes: end [150, 130, 665, 420] erased true",
+        "expect:sizes: end [150, 130, 666, 419] erased true",
     ]);
     steps.extend([
         "type:run winstd.exe gui",
@@ -340,6 +341,7 @@ pub fn g_gui_resize(r: &mut R) {
         ],
     );
     r.check("desktop: terminal window can be resized", ok);
+    resize::check(r);
 }
 
 /// The clock lines the desktop reports with `gui trace`: "gui: clock HH:MM:SS YYYY-MM-DD".

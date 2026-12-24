@@ -7,6 +7,7 @@
 
 use super::Browser;
 use crate::files::Files;
+use crate::gui::caption::{self, Glyph};
 use crate::gui::draw::{BLACK, Canvas, Rect, WHITE};
 use crate::gui::trace;
 use crate::session::secret::Secret;
@@ -26,6 +27,11 @@ pub(super) struct Dialog {
 
 fn frame(area: Rect) -> Rect {
     Rect::new(area.x + (area.w - WIDTH) / 2, area.y + (area.h - HEIGHT) / 3, WIDTH, HEIGHT)
+}
+
+/// The title bar's cross.
+fn close(f: Rect) -> Rect {
+    Rect::new(f.x + f.w - 21, f.y + 3, caption::SIZE, caption::SIZE)
 }
 
 /// Unlock and Cancel.
@@ -75,7 +81,7 @@ impl Browser {
         let [ok, cancel] = buttons(frame(area));
         if ok.contains(x, y) {
             self.try_unlock(files);
-        } else if cancel.contains(x, y) {
+        } else if cancel.contains(x, y) || close(frame(area)).contains(x, y) {
             trace::line("gui: unlock cancelled");
             self.unlock = None;
         }
@@ -122,6 +128,7 @@ impl Browser {
         canvas.frame(f, 0x202020);
         canvas.fill(Rect::new(f.x + 2, f.y + 2, f.w - 4, 20), 0x1C3F94);
         canvas.label(f.x + 8, f.y + 4, &format!("Unlock {}", d.volume), COLUMNS, WHITE);
+        caption::button(canvas, close(f), Glyph::Close, crate::gui::theme::palette().close);
         canvas.label(f.x + 12, f.y + 28, "Passphrase:", COLUMNS, BLACK);
         let field = Rect::new(f.x + 12, f.y + 46, f.w - 24, 20);
         canvas.fill(field, WHITE);

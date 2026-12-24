@@ -122,7 +122,7 @@ impl Desktop<'_> {
         if self.start.open {
             return false;
         }
-        let Some(i) = self.windows.iter().rposition(|w| w.frame.contains(x, y)) else { return false };
+        let Some(i) = self.window_at(x, y) else { return false };
         if !self.windows[i].menu_bar().is_some_and(|b| b.contains(x, y)) {
             return false;
         }

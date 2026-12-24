@@ -61,7 +61,7 @@ impl Desktop<'_> {
             }
             return;
         }
-        let Some(i) = self.windows.iter().rposition(|w| w.frame.contains(x, y)) else { return };
+        let Some(i) = self.window_at(x, y) else { return };
         let window = self.windows.remove(i);
         if window.close_button().contains(x, y) {
             if let App::Native(id) = window.app {
@@ -99,8 +99,9 @@ impl Desktop<'_> {
             return;
         }
         let (app, content) = (window.app, window.content());
-        if window.grip().is_some_and(|g| g.contains(x, y)) {
-            self.sizing = true;
+        if let Some(sizing) = self.sizing_at(&window) {
+            self.sizing = Some(sizing);
+            self.menu_click = true; // the button is the frame's: no program hears of it
             self.windows.push(window);
             return;
         }
@@ -164,7 +165,7 @@ impl Desktop<'_> {
         let (x, y) = (self.x, self.y);
         self.browser.close_menu();
         // the task manager does not use `files`: its menu works while a command runs
-        let tasks = self.windows.iter().rfind(|w| w.frame.contains(x, y)).is_some_and(|w| w.app == App::TaskManager);
+        let tasks = self.window_at(x, y).is_some_and(|i| self.windows[i].app == App::TaskManager);
         if self.login.is_some()
             || self.notice.is_some()
             || self.start.open
@@ -173,7 +174,7 @@ impl Desktop<'_> {
         {
             return;
         }
-        let Some(window) = self.windows.iter().rfind(|w| w.frame.contains(x, y)) else { return };
+        let Some(window) = self.window_at(x, y).map(|i| &self.windows[i]) else { return };
         if window.app == App::TaskManager && window.content().contains(x, y) {
             self.open(App::TaskManager); // raise it
             self.task_manager_right_press(x, y);
@@ -243,14 +244,9 @@ impl Desktop<'_> {
             }
         }
         if !left {
-            // a program window is resized when the button comes up: not for every step of the drag
-            if self.sizing
-                && let Some(window) = self.windows.last()
-            {
-                window.resized();
-            }
+            self.drag_edge(); // the last step may come with the button's release
+            self.end_sizing();
             self.drag = None;
-            self.sizing = false;
             if core::mem::take(&mut self.scrolling) {
                 self.release_bars();
             }
@@ -264,15 +260,7 @@ impl Desktop<'_> {
         if self.scrolling {
             self.drag_bar();
         }
-        if self.sizing {
-            let (screen_w, screen_h) = (self.canvas.width, self.canvas.height - TASKBAR);
-            if let Some(window) = self.windows.last_mut() {
-                window.frame.w = (self.x - window.frame.x + 8)
-                    .clamp(300.min(screen_w), (screen_w - window.frame.x).max(300.min(screen_w)));
-                window.frame.h = (self.y - window.frame.y + 8)
-                    .clamp(180.min(screen_h), (screen_h - window.frame.y).max(180.min(screen_h)));
-            }
-        }
+        self.drag_edge();
         if let (Some((ox, oy)), Some(window)) = (self.drag, self.windows.last_mut()) {
             // part of the title bar must stay reachable
             window.frame.x = (self.x - ox).clamp(60 - window.frame.w, self.canvas.width - 60);
