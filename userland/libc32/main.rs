@@ -7,6 +7,7 @@
 
 mod events;
 mod faults;
+mod maps;
 mod signals;
 mod sockets;
 
@@ -255,6 +256,8 @@ pub extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
                 threads();
             } else if strcmp(mode, c"sockets".as_ptr()) == 0 {
                 sockets::run();
+            } else if strcmp(mode, c"maps".as_ptr()) == 0 {
+                maps::run();
             }
             return 7;
         }

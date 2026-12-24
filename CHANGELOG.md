@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 32-bit Linux programs can pass descriptors over Unix sockets (`SCM_RIGHTS`, their 12-byte `cmsghdr`), and `mmap` of all Linux programs follows an address hint when that place is free; `MAP_FIXED_NOREPLACE` refuses with `EEXIST` instead of choosing another one (#235).
+
 ## 0.23.0
 
 - HFS+ writing (#21): files and folders can be created, removed, renamed and moved, and files written, extended and cut short, on HFS+ and HFSX volumes without a journal. Refused: journaled, locked or unclean volumes, hard links, compressed files and removing items with extended attributes. Checked with `fsck.hfsplus` and a Linux mount (docs/volumes.md).

@@ -16,6 +16,7 @@ const KEPT_HOLES: usize = 4096;
 const RANGE_LIMIT: u64 = 1 << 32;
 const MAP_FIXED: u64 = 0x10;
 const MAP_ANONYMOUS: u64 = 0x20;
+const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
 const ENODEV: i64 = -19;
 
 /// Which parts of the area that mmap chooses addresses in are free again.
@@ -49,6 +50,22 @@ impl Space {
                 self.holes.remove(&smallest);
             }
         }
+    }
+
+    /// `[start, end)` was taken at an address of the program's choice: it is no longer free.
+    pub(super) fn carve(&mut self, start: u64, end: u64) {
+        let over: Vec<(u64, u64)> =
+            self.holes.range(..end).filter(|&(_, &e)| e > start).map(|(&s, &e)| (s, e)).collect();
+        for (from, to) in over {
+            self.holes.remove(&from);
+            if from < start {
+                self.holes.insert(from, start);
+            }
+            if to > end {
+                self.holes.insert(end, to);
+            }
+        }
+        self.guards.retain(|&guard| guard < start || guard >= end);
     }
 
     /// Takes `length` bytes at a multiple of `align` out of the first hole that has them.
@@ -111,12 +128,12 @@ impl Process {
         (entry & ADDRESS != 0 && entry & RETIRED == 0).then_some(entry)
     }
 
-    fn vacant(&mut self, start: u64, pages: u64) -> bool {
+    pub(super) fn vacant(&mut self, start: u64, pages: u64) -> bool {
         (0..pages).all(|i| self.user_address(start + i * PAGE) && self.mapped(start + i * PAGE).is_none())
     }
 
     /// The pages of `[address, address + length)`, if that is a range of the user window.
-    fn page_range(&self, address: u64, length: u64) -> Option<u64> {
+    pub(super) fn page_range(&self, address: u64, length: u64) -> Option<u64> {
         if address % PAGE != 0 || length > RANGE_LIMIT {
             return None;
         }
@@ -171,7 +188,7 @@ impl Process {
     }
 
     /// Puts new zero pages at `start`, where nothing is mapped. On failure nothing is left of it.
-    fn fill(&mut self, start: u64, pages: u64, protection: u64) -> bool {
+    pub(super) fn fill(&mut self, start: u64, pages: u64, protection: u64) -> bool {
         for i in 0..pages {
             let page = start + i * PAGE;
             let done = self.user_address(page)
@@ -311,7 +328,8 @@ impl Process {
     }
 
     /// mmap: private memory, anonymous or a copy of part of an open file (nothing is shared or written back).
-    /// `MAP_FIXED` replaces what is at `address`, else the kernel chooses.
+    /// `MAP_FIXED` replaces what is at `address`, `MAP_FIXED_NOREPLACE` refuses if something is
+    /// there, else `address` is a hint and the kernel chooses if it cannot be followed.
     pub(super) fn mmap(
         &mut self,
         address: u64,
@@ -345,13 +363,19 @@ impl Process {
                 Err(error) => return error,
             }
         };
-        let start = if fixed {
+        let start = if flags & MAP_FIXED_NOREPLACE != 0 {
+            match self.map_exactly(address, pages, protection) {
+                Ok(start) => start,
+                Err(error) => return error,
+            }
+        } else if fixed {
             if !self.release(address, pages) || !self.fill(address, pages, protection) {
                 return ENOMEM;
             }
             address
         } else {
-            match self.allocate(pages, 1, protection) {
+            let hinted = (address != 0).then(|| self.allocate_at(address, pages, protection)).flatten();
+            match hinted.or_else(|| self.allocate(pages, 1, protection)) {
                 Some(start) => start,
                 None => return ENOMEM,
             }

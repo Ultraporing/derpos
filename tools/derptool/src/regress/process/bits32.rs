@@ -50,6 +50,7 @@ pub(super) fn bits32_steps() -> Vec<Step> {
         "run xlibc.elf sockets",
         "run z32dll.exe",
         "run z32no.exe",
+        "run xlibc.elf maps",
     ]
 }
 
@@ -193,9 +194,9 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit Windows program of Microsoft's compiler: static C runtime, stdio, heap, files, atexit",
         !crate::c32::available() || built.iter().all(|w| o[40].contains(w)),
     );
-    let sockets = ["libc: tcp ok", "libc: udp ok", "libc: direct ok", "exit code 7"];
+    let sockets = ["libc: tcp ok", "libc: udp ok", "libc: rights ok", "libc: direct ok", "exit code 7"];
     r.check(
-        "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg",
+        "32 bit program: sockets over loopback by socketcall and by number, sendmsg and recvmsg, passed descriptors",
         sockets.iter().all(|w| o[42].contains(w)),
     );
     let dlls = ["DllMain and TLS ok", "ordinal and forwarder ok", "GetProcAddress ok", "TLS slots ok", "exit code 7"];
@@ -203,6 +204,8 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit Windows program with a DLL: exports, DllMain, thread local storage, GetProcAddress",
         dlls.iter().all(|w| o[43].contains(w)),
     );
+    let maps = ["libc: hint ok", "libc: noreplace ok", "libc: bad hints ok", "exit code 7"];
+    r.check("32 bit program: mmap follows address hints", maps.iter().all(|w| o[45].contains(w)));
     r.check(
         "32 bit Windows program whose DllMain fails does not start",
         !o[44].contains("NOT STOPPED") && o[44].contains("exit code -1073741502"),

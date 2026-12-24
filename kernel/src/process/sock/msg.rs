@@ -1,7 +1,6 @@
 //! sendto, recvfrom, sendmsg, recvmsg, sendmmsg and recvmmsg. The vectors are copied through kernel memory.
 
 use super::*;
-use rights::MSG_CTRUNC;
 
 /// The most vectors of one message.
 const VECTORS: u64 = 16;
@@ -254,11 +253,7 @@ impl Process {
             Ok(data) => data,
             Err(e) => return e,
         };
-        // descriptors are only passed between 64 bit programs: their control data has another layout
         if header.control_length != 0 && self.sock_of(descriptor).is_none() {
-            if self.compat_root != 0 {
-                return EOPNOTSUPP;
-            }
             let Some(end) = self.file(descriptor).and_then(|f| f.pipe.clone()) else { return EBADF };
             return self.send_rights(&end, &data, (header.control, header.control_length), flags);
         }
@@ -289,8 +284,6 @@ impl Process {
             Err(e) => return e,
         };
         let (control_used, control_flags) = match self.passed.take() {
-            // a 32 bit program gets none: they are closed
-            Some(_) if self.compat_root != 0 => (0, MSG_CTRUNC),
             Some(passed) => {
                 let cloexec = flags & MSG_CMSG_CLOEXEC != 0;
                 match self.receive_rights(passed, header.control, header.control_length, cloexec) {

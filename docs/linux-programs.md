@@ -51,6 +51,8 @@ login, and `logout` ends the programs in the background.
 
 ## Processes, volumes, background
 
+- `mmap` follows an address hint if nothing is there and it lies above the first 64 KiB of the program's window, below
+  the stack and outside the room of the heap; else the kernel chooses (`MAP_FIXED_NOREPLACE`: it fails instead).
 - `/proc` has a folder per process of the run (`ps`); other programs and the kernel's threads are not listed.
 - `statfs` and `/proc/mounts` (`df`) tell the volumes of the system. The free space is known for ext4, FAT32, XFS,
   btrfs and writable exFAT volumes; others show no size.
@@ -60,4 +62,5 @@ login, and `logout` ends the programs in the background.
 ## Not yet
 
 - IPv6 on the network, raw sockets (`ping`), routes (`ip route` shows none), changing interfaces.
-- `statfs` for 32-bit programs, an environment for them, and passing descriptors from them. Their sockets work.
+- `statfs` for 32-bit programs and an environment for them. Their sockets work, passing descriptors included
+  (`socketcall` and the direct i386 numbers).
