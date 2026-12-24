@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 /// Answers one file request of a program.
 pub(super) fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
     if let process::Request::Background = request {
-        serve_background(files);
+        serve_one_background(files);
         return Ok(Vec::new());
     }
     files.for_program(|files| answer(files, request))
@@ -81,16 +81,22 @@ fn link_target(files: &mut Files, path: &str) -> process::Response {
 
 /// Serves the file requests of programs running in the background.
 pub fn serve_background(files: &mut Files) {
-    while let Some((id, request)) = process::next_background_request() {
-        let response = super::linuxjobs::serve(files, id, request).unwrap_or_else(|request| {
-            // a program in the foreground may have its own
-            let before = files.set_run_as(crate::files::installs::run_as_of(id));
-            let response = serve_request(files, request);
-            files.set_run_as(before);
-            response
-        });
-        process::answer_background(id, response);
-    }
+    while serve_one_background(files) {}
+}
+
+/// Serves the next request, if one waits. A program in the foreground takes one at a time: its keys (Ctrl+C) must not
+/// wait for a background program that keeps asking.
+fn serve_one_background(files: &mut Files) -> bool {
+    let Some((id, request)) = process::next_background_request() else { return false };
+    let response = super::linuxjobs::serve(files, id, request).unwrap_or_else(|request| {
+        // a program in the foreground may have its own
+        let before = files.set_run_as(crate::files::installs::run_as_of(id));
+        let response = serve_request(files, request);
+        files.set_run_as(before);
+        response
+    });
+    process::answer_background(id, response);
+    true
 }
 
 /// The program and its option that the `#!` line at the start of a file names (nothing if it has none). As on Linux the

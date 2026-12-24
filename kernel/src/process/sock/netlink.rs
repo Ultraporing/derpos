@@ -175,9 +175,12 @@ fn routes() -> Vec<Vec<u8>> {
         let how = if card.dhcp { DHCP } else { BOOT };
         routes.push(route_body([0; 4], 0, how, UNIVERSE, &[(GATEWAY, card.gateway)]));
     }
-    let network = core::array::from_fn(|i| card.ip[i] & card.mask[i]);
-    let prefix = u32::from_be_bytes(card.mask).count_ones() as u8;
-    routes.push(route_body(network, prefix, KERNEL, LINK, &[(SOURCE, card.ip)]));
+    // a mask of nothing names no network (and would read as a second default route)
+    let prefix = u32::from_be_bytes(card.mask).leading_ones();
+    if prefix != 0 {
+        let network = (u32::from_be_bytes(card.ip) & (u32::MAX << (32 - prefix))).to_be_bytes();
+        routes.push(route_body(network, prefix as u8, KERNEL, LINK, &[(SOURCE, card.ip)]));
+    }
     routes
 }
 

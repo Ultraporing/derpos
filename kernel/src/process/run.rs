@@ -88,6 +88,9 @@ pub(super) fn run_with(
     own.unlock();
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
+    // after a background program's request the next one is likely: look for it this many times before a whole tick
+    const SOON: u32 = 50;
+    let mut soon = 0;
     let over = || {
         handle.finished()
             && own.threads.lock().iter().all(|h| h.finished())
@@ -117,6 +120,8 @@ pub(super) fn run_with(
         // while the shell waits for a program here, those in the background (a server it talks to) still get their files
         if request.is_none() && job.is_none() && background_waiting() {
             let _ = serve(Request::Background);
+            soon = SOON;
+            continue;
         }
         if let Some(request) = request {
             let response = serve(request);
@@ -124,7 +129,12 @@ pub(super) fn run_with(
             task::wake(key(&shared.response));
             continue; // the next request may follow at once
         }
-        task::wait(key(&shared.request), 1);
+        if soon > 0 {
+            soon -= 1;
+            task::wait_us(key(&shared.request), 200);
+        } else {
+            task::wait(key(&shared.request), 1);
+        }
     }
     tty::clear_foreground(&shared);
     shared.events.end();

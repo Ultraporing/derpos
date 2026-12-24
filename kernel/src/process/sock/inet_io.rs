@@ -220,8 +220,9 @@ impl Process {
         EACCES
     }
 
-    /// `listen`. On loopback only the run itself gets in; on the network the port is open from here on, until the
-    /// socket's last descriptor is closed.
+    /// `listen`. On loopback only the run itself gets in, unless it was started with `--listen`: then the other runs of
+    /// its console's session do, too (loopback.rs). On the network (also only with `--listen`) the port is open from
+    /// here on, until the socket's last descriptor is closed.
     pub(super) fn inet_listen(&mut self, sock: &Inet, backlog: u64) -> i64 {
         if sock.udp {
             return EOPNOTSUPP;
