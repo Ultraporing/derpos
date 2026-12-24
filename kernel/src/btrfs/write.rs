@@ -61,32 +61,47 @@ impl Btrfs {
             return Err("read-only filesystem");
         }
         // the trees as they are, in case the transaction is given up
-        let before = (self.root_tree, self.trees.clone(), self.txn.superblock.clone());
+        let before = (self.root_tree, self.chunk_tree, self.trees.clone(), self.txn.superblock.clone());
+        let chunks = self.chunks.len();
         let result = self.begin().and_then(|()| change(self)).and_then(|value| self.commit().map(|()| value));
         if result.is_err() {
-            (self.root_tree, self.trees, self.txn.superblock) = before;
+            (self.root_tree, self.chunk_tree, self.trees, self.txn.superblock) = before;
+            self.chunks.truncate(chunks);
             self.txn.dirty.clear();
             self.txn.events.clear();
         }
         result
     }
 
-    /// A subvolume with snapshots shares blocks with them; one marked read-only stays as it is.
+    /// A subvolume marked read-only (most snapshots) stays as it is, and one that is being deleted too.
     pub(super) fn writable_tree(&mut self, tree: u64) -> Result<()> {
         let low = Key::new(tree, ROOT_ITEM, 0);
         let found = self.search(self.root_tree, low, Key::new(tree, ROOT_ITEM, u64::MAX))?;
         let (_, root) = found.last().ok_or(BAD)?;
-        if le64(root, 200)? != 0 {
-            return Err("btrfs: the subvolume has snapshots (writing there is not supported yet)");
+        if root.len() < 247 {
+            return Err("btrfs: old kind of root item");
         }
         if le64(root, 208)? & 1 != 0 {
             return Err("btrfs: the subvolume is read-only");
+        }
+        // no references left, or the deletion has begun
+        if le32(root, 216)? == 0 || le64(root, 220)? != 0 {
+            return Err("btrfs: the subvolume is being deleted");
+        }
+        // no snapshot is of a transaction still to come
+        if le64(root, 200)? > le64(&self.txn.superblock, 0x48)? {
+            return Err(BAD);
         }
         Ok(())
     }
 
     /// The inode item of a node, checked for its length.
     pub(super) fn inode_item(&mut self, node: Node) -> Result<Vec<u8>> {
+        if node.ino == STUB_INO {
+            let mut folder = alloc::vec![0u8; 160];
+            folder[52..56].copy_from_slice(&0o040_755u32.to_le_bytes());
+            return Ok(folder);
+        }
         let tree = self.tree(node.tree)?;
         let key = Key::new(node.ino, INODE_ITEM, 0);
         let mut found = self.search(tree, key, key)?;

@@ -62,8 +62,8 @@ impl Btrfs {
     /// A new, empty block of the same tree as `like`.
     fn sibling(&mut self, like: u64, level: u8) -> Result<u64> {
         let mut block = self.txn.dirty.get(&like).ok_or(BAD)?.clone();
-        let new = self.take_block()?;
         let owner = le64(&block, 88)?;
+        let new = self.take_block(owner)?;
         put64(&mut block, 48, new);
         block[100] = level;
         block[96..100].fill(0);

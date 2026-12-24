@@ -64,6 +64,9 @@ impl Btrfs {
         }
         let dir = self.lookup(parent)?;
         self.writable_tree(dir.tree)?;
+        if dir.ino == STUB_INO {
+            return Err("btrfs: a snapshot's placeholder for a subvolume takes no files");
+        }
         let inode = self.inode_item(dir)?;
         if le32(&inode, 52)? & 0xF000 != 0x4000 {
             return Err("not a directory");
@@ -144,6 +147,12 @@ impl Btrfs {
         // a file with very many links keeps some of them elsewhere
         let (from, to, index) = found.ok_or("btrfs: this kind of hard link cannot be changed yet")?;
         self.cut_item(dir.tree, key, from, to)?;
+        self.drop_entries(place, index)
+    }
+
+    /// Takes both folder entries of a name away; `index` is that of the one in listing order.
+    fn drop_entries(&mut self, place: &Place, index: u64) -> Result<()> {
+        let (dir, name) = (place.dir, place.name);
         let key = Key::new(dir.ino, DIR_ITEM, name_hash(name));
         let tree = self.tree(dir.tree)?;
         let (_, data) = self.search(tree, key, key)?.pop().ok_or(BAD)?;
@@ -157,6 +166,19 @@ impl Btrfs {
             Ok(())
         })?;
         self.resize_folder(dir, -2 * name.len() as i64)
+    }
+
+    /// Removes a snapshot's placeholder for a nested subvolume: folder entries only, there is nothing behind them.
+    fn drop_stub(&mut self, place: &Place) -> Result<()> {
+        let dir = place.dir;
+        let tree = self.tree(dir.tree)?;
+        let low = Key::new(dir.ino, DIR_INDEX, 0);
+        for (key, data) in self.search(tree, low, Key::new(dir.ino, DIR_INDEX, u64::MAX))? {
+            if find_entry(&data, place.name)?.is_some() {
+                return self.drop_entries(place, key.offset);
+            }
+        }
+        Err(BAD)
     }
 
     fn resize_folder(&mut self, dir: Node, change: i64) -> Result<()> {
@@ -212,6 +234,9 @@ impl Btrfs {
         let place = self.place(path)?;
         let (location, _) = self.entry(place.dir, place.name)?.ok_or("not found")?;
         if location.kind != INODE_ITEM {
+            if location.kind == ROOT_ITEM && !self.holds_subvolume(place.dir, location.object, place.name)? {
+                return self.drop_stub(&place);
+            }
             return Err("btrfs: subvolumes cannot be removed yet");
         }
         let node = Node { tree: place.dir.tree, ino: location.object };
