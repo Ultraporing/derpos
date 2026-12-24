@@ -5,7 +5,6 @@ use super::*;
 use crate::gui::native;
 use crate::gui::native_children::{self as children, BUTTON, CHECKBOX, EDIT, GROUP, LISTBOX, RADIO, STATIC};
 
-const WS_GROUP: u64 = 0x2_0000;
 const LB_ERR: u64 = u64::MAX;
 
 /// Kind and whether it is an automatic radio button, by class and style.
@@ -36,7 +35,7 @@ pub(super) fn create(p: &mut Process, rsp: u64, a: [u64; 4], class: &str, parent
     if handle == 0 {
         p.set_error(1400);
     } else {
-        children::set_child_style(handle, auto, a[3] & WS_GROUP != 0);
+        children::set_child_style(handle, auto, a[3] as u32);
     }
     Some(Done::Return(handle))
 }
@@ -59,6 +58,8 @@ fn message(p: &mut Process, handle: u64, message: u32, wparam: u64, lparam: u64)
             }
             units
         }
+        // WM_GETDLGCODE: what kind of control the dialog's keys meet
+        0x87 => children::dialog_code(handle),
         _ => children::child_message(handle, message, wparam),
     }
 }
@@ -69,8 +70,8 @@ fn check_radio_button(p: &Process, [window, first, last, checked]: [u64; 4]) -> 
     let range = first as u32..=last as u32;
     let handles: Vec<(u64, u64)> = children::children(id)
         .into_iter()
-        .filter(|(c, _)| range.contains(&(c.control as u32)))
-        .map(|(c, _)| (c.handle, c.control))
+        .filter(|(c, ..)| range.contains(&(c.control as u32)))
+        .map(|(c, ..)| (c.handle, c.control))
         .collect();
     for (handle, control) in handles {
         children::child_message(handle, 0xF1, (control as u32 == checked as u32) as u64);
@@ -100,8 +101,8 @@ pub(super) fn call(p: &mut Process, _rsp: u64, name: &str, a: [u64; 4]) -> Done 
         "GetDlgCtrlID" => match control_of(p, a[0]) {
             Some(handle) => {
                 let id = ((handle - children::CHILD_BASE) / 256) as u32;
-                let found = children::children(id).into_iter().find(|(c, _)| c.handle == handle);
-                found.map_or(0, |(c, _)| c.control)
+                let found = children::children(id).into_iter().find(|(c, ..)| c.handle == handle);
+                found.map_or(0, |(c, ..)| c.control)
             }
             None => 0,
         },

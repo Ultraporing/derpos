@@ -196,12 +196,26 @@ A DLL is a foreign program like the `.exe`: it runs in the program's own memory 
 - Menus (#96): `CreateMenu`, `CreatePopupMenu`, `AppendMenu`, `InsertMenu`, `DeleteMenu`, `CheckMenuItem`,
   `EnableMenuItem`, `SetMenu`, `TrackPopupMenu(Ex)`, `LoadMenu` (standard templates, not `MENUEX`). The desktop draws
   the bar above the client area and the popups, and sends `WM_COMMAND`; Escape closes. At most 128 menus of 64 items a
-  program, 8 popups deep. No keyboard navigation, no accelerators, and a window class's menu name is ignored
+  program, 8 popups deep. A window class's menu name is ignored
+- Menu keyboard (#240): F10 or a tap of the left Alt selects the menu bar, Alt and a letter opens a menu; arrows, Enter,
+  Escape and the `&` mnemonics (underlined) work in the bar, in popups and in `TrackPopupMenu`. Another Alt and letter
+  comes as `WM_SYSKEYDOWN` and `WM_SYSCHAR`; F1 to F12 as `WM_KEYDOWN`
+- Accelerators (#240): `CreateAcceleratorTable`, `LoadAccelerators`, `TranslateAccelerator`, `DestroyAcceleratorTable`
+  (16 tables of 128 entries a program). The command of a greyed menu item is not sent. `GetKeyState` of Shift, Ctrl and
+  Alt answers as of the key message the program took
 - Controls: `BUTTON` (push, check box, radio, group box), `STATIC`, `EDIT` (one line), `LISTBOX` (one column, 256
   rows, wheel and arrow keys). No combo boxes, scroll bars or common controls
 - Dialogs: `DialogBoxParam`, `DialogBoxIndirectParam`, `CreateDialog(Indirect)Param`, `EndDialog`, `IsDialogMessage`,
-  the `DlgItem` helpers, standard and extended templates. A dialog unit is 2 pixels; Enter presses OK, Escape Cancel.
-  No Tab between controls, no `MapDialogRect`, the owner is not disabled
+  the `DlgItem` helpers, standard and extended templates. A dialog unit is 2 pixels
+- Dialog keyboard (#240): Tab and Shift+Tab go through the `WS_TABSTOP` controls, the arrows through the buttons of a
+  `WS_GROUP` group (a radio button reached is chosen), Space presses the button with the focus, Enter that button or else
+  the default one (`BS_DEFPUSHBUTTON`, else OK), Escape Cancel, Alt and a letter the control with that mnemonic (a label:
+  the control after it). `SetFocus`, `GetFocus`, `GetNextDlgTabItem`, `GetNextDlgGroupItem`, `WM_GETDLGCODE`,
+  `BM_CLICK`. A message box moves its focus with Tab and the arrows too. No `MapDialogRect`, `DM_GETDEFID`,
+  `WM_SETFOCUS` or `EN_SETFOCUS`
+- Disabled windows (#240): `EnableWindow` and `IsWindowEnabled` for windows and controls. A modal dialog and a
+  `MessageBox` with an owner disable it: it takes no keys and clicks, and they stay above it. `GWLP_HWNDPARENT` names
+  the owner
 - Minimising: `WM_SIZE` with `SIZE_MINIMIZED` and back, `ShowWindow`, `CloseWindow`, `IsIconic`. A thread gets the
   messages of the windows it made
 

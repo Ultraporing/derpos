@@ -866,4 +866,8 @@ pub(super) const API: &[&str] = &[
     "RegisterWaitForSingleObject",
     "UnregisterWait",
     "UnregisterWaitEx",
+    "IsWindowEnabled",
+    "GetNextDlgTabItem",
+    "GetNextDlgGroupItem",
+    "DerpDialogKey",
 ];

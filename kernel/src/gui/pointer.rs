@@ -61,6 +61,10 @@ impl Desktop<'_> {
             }
             return;
         }
+        if self.disabled_press() {
+            self.menu_click = true; // the button is used up: no program hears of it
+            return;
+        }
         let Some(i) = self.window_at(x, y) else { return };
         let window = self.windows.remove(i);
         if window.close_button().contains(x, y) {
@@ -215,6 +219,9 @@ impl Desktop<'_> {
         (self.x, self.y) = (x.clamp(0, self.canvas.width - 1), y.clamp(0, self.canvas.height - 1));
         let held = core::mem::replace(&mut self.buttons, event.buttons);
         let (left, was_down) = (event.left(), held & mouse::Event::LEFT != 0);
+        if event.buttons & !held != 0 || event.wheel != 0 {
+            self.alt_alone = false; // Alt was used with the mouse: letting it go selects no menu
+        }
         if self.login.is_some() {
             return; // the login screen takes the keyboard only
         }
@@ -231,7 +238,10 @@ impl Desktop<'_> {
         self.terminal_mouse(moved, &event);
         let menu = self.menu_click || native_menu::shown().is_some();
         self.menu_click &= left;
-        if !menu && let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+        if !menu
+            && let Some(App::Native(id)) = self.windows.last().map(|w| w.app)
+            && !modal::disabled(id)
+        {
             let point = self.native_point(self.windows.last().unwrap());
             if let Some(point) = point {
                 let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);

@@ -48,6 +48,11 @@ unsafe extern "system" {
     fn GetWindowLongPtrW(window: isize, index: i32) -> isize;
     fn SetWindowLongPtrW(window: isize, index: i32, value: isize) -> isize;
     fn GetDlgItem(window: isize, id: i32) -> isize;
+    fn EnableWindow(window: isize, enable: i32) -> i32;
+    fn IsWindowEnabled(window: isize) -> i32;
+    fn SetFocus(window: isize) -> isize;
+    fn GetNextDlgTabItem(dialog: isize, control: isize, previous: i32) -> isize;
+    fn DerpDialogKey(dialog: isize, message: u32, wparam: usize) -> u32;
     fn SetWindowTextW(window: isize, text: *const u16) -> i32;
     fn GetWindowTextW(window: isize, text: *mut u16, max: i32) -> i32;
 }
@@ -63,8 +68,8 @@ const WS_CHILD: u32 = 0x4000_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
 const WM_CLOSE: u32 = 0x0010;
 const WM_KEYDOWN: u32 = 0x0100;
+const WM_SYSCHAR: u32 = 0x0106;
 const WM_INITDIALOG: u32 = 0x0110;
-const IDOK: usize = 1;
 const IDCANCEL: usize = 2;
 const USEDEFAULT: i32 = i32::MIN;
 
@@ -90,6 +95,10 @@ unsafe extern "system" fn dialog_procedure(window: isize, message: u32, wparam: 
         let procedure = GetWindowLongPtrW(window, DWLP_DLGPROC);
         if procedure != 0 {
             let procedure: DialogProc = core::mem::transmute(procedure);
+            // WM_INITDIALOG answers itself: true lets the system set the focus
+            if message == WM_INITDIALOG {
+                return procedure(window, message, wparam, lparam);
+            }
             if procedure(window, message, wparam, lparam) != 0 {
                 return GetWindowLongPtrW(window, DWLP_MSGRESULT);
             }
@@ -253,31 +262,38 @@ unsafe fn create(module: usize, template: *const u8, parent: isize, procedure: u
                 first = made;
             }
         }
-        SendMessageW(dialog, WM_INITDIALOG, first as usize, param);
+        if SendMessageW(dialog, WM_INITDIALOG, first as usize, param) != 0 {
+            let first = GetNextDlgTabItem(dialog, 0, 0);
+            if first != 0 {
+                SetFocus(first);
+            }
+        }
         dialog
     }
 }
 
-/// Enter and Escape in a dialog press OK and Cancel.
+/// Tab, the arrows, Enter, Escape and the mnemonics of a dialog; the kernel has the controls and does the rest.
 fn key(dialog: isize, msg: &Msg) -> bool {
-    if msg.hwnd != dialog || msg.message != WM_KEYDOWN {
+    if msg.hwnd != dialog || !matches!(msg.message, WM_KEYDOWN | WM_SYSCHAR) {
         return false;
     }
-    let command = match msg.wparam {
-        0x0D => IDOK,
-        0x1B => IDCANCEL,
-        _ => return false,
-    };
-    // SAFETY: a plain send
-    unsafe { SendMessageW(dialog, WM_COMMAND, command, 0) };
-    true
+    // SAFETY: the kernel checks the handle
+    unsafe { DerpDialogKey(dialog, msg.message, msg.wparam) != 0 }
 }
 
 /// The modal dialog: served until `EndDialog`, or the window or the program's message loop is to end.
 unsafe fn run(module: usize, template: *const u8, parent: isize, procedure: usize, param: isize) -> isize {
     unsafe {
+        // the owner of a modal dialog takes no input while it is open
+        let owner = if parent != 0 && IsWindowEnabled(parent) != 0 { parent } else { 0 };
+        if owner != 0 {
+            EnableWindow(owner, 0);
+        }
         let dialog = create(module, template, parent, procedure, param);
         if dialog == 0 {
+            if owner != 0 {
+                EnableWindow(owner, 1);
+            }
             return -1;
         }
         ShowWindow(dialog, 5);
@@ -289,6 +305,9 @@ unsafe fn run(module: usize, template: *const u8, parent: isize, procedure: usiz
             }
         }
         let result = GetWindowLongPtrW(dialog, RESULT);
+        if owner != 0 {
+            EnableWindow(owner, 1);
+        }
         DestroyWindow(dialog);
         result
     }

@@ -29,6 +29,10 @@ pub struct Child {
     pub text: String,
     pub auto: bool,  // a radio button that unchecks the others of its group by itself
     pub group: bool, // starts a new group (WS_GROUP)
+    pub tabstop: bool,
+    pub enabled: bool,
+    pub default: bool, // the button Enter presses in a dialog (BS_DEFPUSHBUTTON)
+    pub prefix: bool,  // `&` marks the mnemonic (not with SS_NOPREFIX)
     pub items: Vec<String>,
     pub selected: Option<usize>,
     pub top: usize, // the first row shown
@@ -58,6 +62,10 @@ pub fn add_child(id: u32, control: u64, kind: u8, rect: (i32, i32, i32, i32), te
             text,
             auto: false,
             group: false,
+            tabstop: false,
+            enabled: true,
+            default: false,
+            prefix: true,
             items: Vec::new(),
             selected: None,
             top: 0,
@@ -72,8 +80,30 @@ fn with_child<R>(handle: u64, act: impl FnOnce(&mut Child) -> R) -> Option<R> {
     with(id, |w| w.children.get_mut(index).map(act)).flatten()
 }
 
-pub fn set_child_style(handle: u64, auto: bool, group: bool) {
-    with_child(handle, |c| (c.auto, c.group) = (auto, group));
+const WS_TABSTOP: u32 = 0x1_0000;
+const WS_GROUP: u32 = 0x2_0000;
+const WS_DISABLED: u32 = 0x0800_0000;
+const SS_NOPREFIX: u32 = 0x80;
+
+/// What the window style of `CreateWindowEx` says about a control.
+pub fn set_child_style(handle: u64, auto: bool, style: u32) {
+    with_child(handle, |c| {
+        c.auto = auto;
+        c.group = style & WS_GROUP != 0;
+        c.tabstop = style & WS_TABSTOP != 0;
+        c.enabled = style & WS_DISABLED == 0;
+        c.default = c.kind == BUTTON && style & 0xF == 1;
+        c.prefix = c.kind != STATIC || style & SS_NOPREFIX == 0;
+    });
+}
+
+/// `EnableWindow` of a control: true if it was disabled before.
+pub fn enable_child(handle: u64, enable: bool) -> Option<bool> {
+    with_child(handle, |c| !core::mem::replace(&mut c.enabled, enable))
+}
+
+pub fn child_enabled(handle: u64) -> Option<bool> {
+    with_child(handle, |c| c.enabled)
 }
 
 pub fn set_child_text(handle: u64, text: String) -> bool {
@@ -84,9 +114,9 @@ pub fn child_text(handle: u64) -> Option<String> {
     with_child(handle, |c| c.text.clone())
 }
 
-fn note(w: &mut Native, code: u64, control: u64, handle: u64) {
+pub(super) fn note(w: &mut Native, code: u64, control: u64, handle: u64) {
     if w.events.len() < 256 {
-        w.events.push_back(Event { message: WM_COMMAND, wparam: code << 16 | control & 0xFFFF, lparam: handle });
+        w.events.push_back(Event::new(WM_COMMAND, code << 16 | control & 0xFFFF, handle));
         crate::task::wake(crate::task::message_key(w.owner));
     }
 }
@@ -103,7 +133,7 @@ fn show_selected(child: &mut Child) {
 pub fn child_at(w: &Native, x: i32, y: i32) -> Option<usize> {
     w.children.iter().position(|c| {
         let inside = x >= c.rect.0 && y >= c.rect.1 && x < c.rect.0 + c.rect.2 && y < c.rect.1 + c.rect.3;
-        c.kind != STATIC && c.kind != GROUP && inside
+        c.kind != STATIC && c.kind != GROUP && c.enabled && inside
     })
 }
 
@@ -121,13 +151,21 @@ pub fn press_child(w: &mut Native, index: usize, y: i32) {
                 note(w, 1, control, handle); // LBN_SELCHANGE
             }
         }
-        _ => w.pressed = Some(index),
+        _ => {
+            w.focus = Some(index);
+            w.pressed = Some(index);
+        }
     }
 }
 
 /// The button came up: a click if it is still over the control that was pressed.
 pub fn release_child(w: &mut Native, over: Option<usize>) {
     let Some(index) = w.pressed.take().filter(|&p| Some(p) == over) else { return };
+    click(w, index);
+}
+
+/// A click on a button, check box or radio button, by the mouse or the keyboard.
+pub(super) fn click(w: &mut Native, index: usize) {
     let kind = w.children[index].kind;
     if kind == CHECKBOX {
         w.children[index].checked = !w.children[index].checked;
@@ -160,7 +198,11 @@ fn check_radio(w: &mut Native, index: usize) {
 pub fn key(id: u32, c: char) -> bool {
     with(id, |w| {
         let Some(index) = w.focus else { return false };
-        let Some(child) = w.children.get_mut(index) else { return false };
+        let Some(child) = w.children.get_mut(index).filter(|c| c.enabled) else { return false };
+        if c == ' ' && matches!(child.kind, BUTTON | CHECKBOX | RADIO) {
+            click(w, index);
+            return true;
+        }
         let (control, handle) = (child.control, child.handle);
         if child.kind == LISTBOX {
             let at = match (c, child.selected) {
@@ -183,9 +225,12 @@ pub fn key(id: u32, c: char) -> bool {
             '\x08' => {
                 child.text.pop();
             }
-            c if !c.is_control() && child.text.len() < 1024 => child.text.push(c),
-            // Enter goes on to the window: it presses the default button of a dialog
-            _ => return c == '\t',
+            // the codes of cursor and function keys are private use characters, not text
+            c if !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c) && child.text.len() < 1024 => {
+                child.text.push(c)
+            }
+            // Enter, Tab and the arrows go on to the window: a dialog presses its default button or moves the focus
+            _ => return false,
         }
         note(w, 0x300, control, handle);
         true
@@ -219,8 +264,31 @@ pub fn set_child_rect(handle: u64, position: Option<(i32, i32)>, size: Option<(i
     });
 }
 
+/// The `DLGC_` bits of a control (`WM_GETDLGCODE`).
+pub fn dialog_code(handle: u64) -> u64 {
+    with_child(handle, |child| match child.kind {
+        EDIT => 0x0001 | 0x0008 | 0x0080, // arrows, selecting text, characters
+        LISTBOX => 0x0001 | 0x0080,       // arrows, characters
+        RADIO => 0x2000 | 0x0040,         // a button that is a radio button
+        BUTTON => 0x2000 | if child.default { 0x10 } else { 0x20 },
+        CHECKBOX => 0x2000,
+        _ => 0x0100, // static
+    })
+    .unwrap_or(0)
+}
+
 /// The messages to a control that carry no text: BM_GETCHECK, BM_SETCHECK and the LB_ ones; others are not understood.
 pub fn child_message(handle: u64, message: u32, wparam: u64) -> u64 {
+    // BM_CLICK: as a click of the mouse, unless the control is disabled
+    if message == 0xF5 {
+        let (id, index) = split(handle);
+        with(id, |w| {
+            if w.children.get(index).is_some_and(|c| c.enabled && matches!(c.kind, BUTTON | CHECKBOX | RADIO)) {
+                click(w, index);
+            }
+        });
+        return 0;
+    }
     const LB_ERR: u64 = u64::MAX;
     with_child(handle, |child| match message {
         0xF0 => child.checked as u64,
@@ -265,10 +333,10 @@ pub fn child_by_control(id: u32, control: u64) -> u64 {
     with(id, |w| w.children.iter().find(|c| c.control == control).map_or(0, |c| c.handle)).unwrap_or(0)
 }
 
-/// Controls to draw, with whether each is pressed or focused.
-pub fn children(id: u32) -> Vec<(Child, bool)> {
+/// Controls to draw, with whether each is pressed and whether it has the focus.
+pub fn children(id: u32) -> Vec<(Child, bool, bool)> {
     super::native::peek(id, |w| {
-        w.children.iter().enumerate().map(|(i, c)| (c.clone(), w.pressed == Some(i) || w.focus == Some(i))).collect()
+        w.children.iter().enumerate().map(|(i, c)| (c.clone(), w.pressed == Some(i), w.focus == Some(i))).collect()
     })
     .unwrap_or_default()
 }

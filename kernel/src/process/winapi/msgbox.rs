@@ -5,6 +5,8 @@
 
 use super::*;
 use crate::gui::native;
+use crate::gui::native_children as children;
+use crate::gui::native_dialog;
 
 const TEXT: u64 = 1024;
 const CAPTION: u64 = 128;
@@ -16,6 +18,8 @@ const BACKGROUND: u32 = 0xF0F0F0;
 const ICON: i32 = 44;
 /// `DerpBoxOpen` gives the answer at once with this bit, instead of a window.
 const UNASKED: u64 = 1 << 32;
+const WS_TABSTOP: u32 = 0x1_0000;
+const WS_GROUP: u32 = 0x2_0000;
 const VK_RETURN: u64 = 0x0D;
 const VK_ESCAPE: u64 = 0x1B;
 
@@ -114,8 +118,13 @@ fn open(owner: u32, caption: &str, text: &str, choices: &[(&str, u64)], flags: u
     let left = (width - row) / 2;
     for (n, &(label, answer)) in choices.iter().enumerate() {
         let rect = (left + n as i32 * (BUTTON.0 + 10), height - BUTTON.1 - 12, BUTTON.0, BUTTON.1);
-        native::add_child(id, answer, 1, rect, String::from(label));
+        let button = native::add_child(id, answer, children::BUTTON, rect, String::from(label));
+        // a tab stop each, the first one starts the group of the arrows
+        let group = if n == 0 { WS_GROUP } else { 0 };
+        children::set_child_style(button, false, WS_TABSTOP | group);
     }
+    let default = (flags >> 8 & 0xF) as usize;
+    native::with(id, |w| (w.focus, w.cues) = (Some(if default < choices.len() { default } else { 0 }), true));
     id
 }
 
@@ -207,9 +216,15 @@ fn answered(id: u32, flags: u32) -> Option<u64> {
             Some(Some(event)) => event,
         };
         let chosen = match (event.message, event.wparam) {
-            (native::WM_COMMAND, answer) => Some(answer),
+            // WM_COMMAND carries the answer as the id of the button
+            (native::WM_COMMAND, answer) => Some(answer & 0xFFFF),
             (native::WM_CLOSE, _) | (native::WM_KEYDOWN, VK_ESCAPE) => escape(choices),
-            (native::WM_KEYDOWN, VK_RETURN) => Some(default),
+            // Enter presses the button with the focus; Tab and the arrows move it
+            (native::WM_KEYDOWN, VK_RETURN) if native::peek(id, |w| w.focus) == Some(None) => Some(default),
+            (native::WM_KEYDOWN, key) => {
+                native_dialog::window_key(id, native::WM_KEYDOWN, key, event.mods & 1 != 0);
+                None
+            }
             _ => None,
         };
         if chosen.is_some() {

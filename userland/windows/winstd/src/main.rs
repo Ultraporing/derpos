@@ -15,6 +15,7 @@ mod files;
 mod gdi;
 mod gui;
 mod handlelist;
+mod keys;
 mod mapping;
 mod memtime;
 mod menus;
@@ -88,6 +89,7 @@ fn main() {
         Some("wsock") => wsock::run(),
         Some("sysui") => sysui::run(),
         Some("menus") => menus::run(),
+        Some("keys") => keys::run(),
         Some("msgbox") => msgbox::run(),
         Some("names") => names::run(),
         Some("wave") => wave::run(),

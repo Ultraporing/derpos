@@ -10,10 +10,13 @@ mod explorer;
 mod focus;
 mod login;
 mod menubar;
+mod menukeys;
+mod modal;
 pub mod mouse;
 mod msgbox;
 pub mod native;
 pub mod native_children;
+pub mod native_dialog;
 mod native_draw;
 pub mod native_keys;
 pub mod native_menu;
@@ -98,9 +101,13 @@ struct Desktop<'a> {
     shown_pointer: resize::Pointer,
     start: Start,
     tray: Tray,
-    notice: Option<MessageBox>,        // a modal message box
-    menu_click: bool,                  // the button that is down went to a menu: no window gets it
-    login: Option<login::LoginScreen>, // covers everything while the DerpOS login is on and nobody is in
+    notice: Option<MessageBox>,           // a modal message box
+    menu_click: bool,                     // the button that is down went to a menu: no window gets it
+    menu_top: Option<(u32, Option<App>)>, // the open menu's window and the window on top when it opened
+    ctrl_letter: bool,                    // the character being typed is Ctrl and a letter
+    alt_alone: bool,                      // Alt is down and nothing else happened: letting go selects the menu bar
+    alt_held: bool,                       // Alt (not AltGr) is held with the key being typed
+    login: Option<login::LoginScreen>,    // covers everything while the DerpOS login is on and nobody is in
     wallpaper: rat::Wallpaper,
     quit: bool,
 }
@@ -200,9 +207,7 @@ impl Desktop<'_> {
                 }
                 self.after_viewer();
             }
-            App::Native(id) => {
-                native::key_input(id, c);
-            }
+            App::Native(id) => self.program_window_key(id, c),
             App::Settings => self.settings_key(c),
             App::TaskManager => self.task_manager_key(c),
         }
@@ -444,6 +449,10 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 taskmgr: None,
                 natives: Vec::new(),
                 menu_click: false,
+                menu_top: None,
+                ctrl_letter: false,
+                alt_alone: false,
+                alt_held: false,
                 native_version: 0,
                 x: width as i32 / 2,
                 y: height as i32 / 2,

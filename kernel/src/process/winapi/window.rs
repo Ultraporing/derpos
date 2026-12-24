@@ -4,6 +4,8 @@ use super::*;
 use crate::gui::native_place as place;
 
 const WS_VISIBLE: u64 = 0x1000_0000;
+const WS_CHILD: u64 = 0x4000_0000;
+const WS_DISABLED: u32 = 0x0800_0000;
 
 fn erase_background(p: &mut Process, window: Option<u32>, context: u64) -> bool {
     let color = window.and_then(|id| crate::gui::native::peek(id, |w| w.background)).flatten();
@@ -81,6 +83,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                 let near = crate::gui::native::near;
                 (near(width).max(60) - 2 * border, near(height).max(60) - top - bar - border)
             };
+            let owner_window = window_of(p, parent).unwrap_or(0);
             let id = crate::gui::native::create(p.id as u32, title, width, height, wndproc, background);
             if id == 0 {
                 p.set_error(8); // not enough memory
@@ -90,6 +93,11 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             crate::gui::native::with(id, |w| {
                 w.place.style = style;
                 w.menu = menu;
+                w.disabled = style & WS_DISABLED != 0;
+                // a top window with a parent is owned by it: a dialog by the window that opened it
+                if a[3] & WS_CHILD == 0 {
+                    w.owner_window = owner_window;
+                }
                 if x != i32::MIN {
                     let near = crate::gui::native::near;
                     (w.place.x, w.place.y) = (near(x) + border, near(y) + top + bar);
@@ -114,18 +122,16 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             }
             p.call_chain(rsp, &messages, Some(hwnd))
         }
-        "EnableWindow"
-        | "SetForegroundWindow"
+        "SetForegroundWindow"
         | "BringWindowToTop"
         | "UpdateWindow"
-        | "SetFocus"
         | "SetActiveWindow"
         | "SetCapture"
-        | "ReleaseCapture" => Done::Return((name != "EnableWindow") as u64),
+        | "ReleaseCapture" => Done::Return(1),
         "IsWindow" | "IsWindowVisible" => {
             Done::Return(window_of(p, a[0]).is_some_and(|id| crate::gui::native::with(id, |_| ()).is_some()) as u64)
         }
-        "GetFocus" | "GetActiveWindow" | "GetParent" => none,
+        "GetActiveWindow" | "GetParent" => none,
         "GetDesktopWindow" => Done::Return(1),
         "DestroyWindow" => {
             let Some(id) = window_of(p, a[0]) else { return none };
@@ -145,8 +151,8 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let filter = window_of(p, a[1]);
             loop {
                 let found = crate::gui::native::next_message(p.id as u32, filter, cpu::ticks());
-                let (hwnd, message, wparam, lparam) = match found {
-                    Some((id, event)) => (WND_BASE + id as u64, event.message, event.wparam, event.lparam),
+                let (hwnd, message, wparam, lparam) = match found.as_ref() {
+                    Some((id, event)) => (WND_BASE + u64::from(*id), event.message, event.wparam, event.lparam),
                     None => match p.winx.quit.load(Ordering::Acquire) {
                         0 => {
                             if name == "PeekMessageW" {
@@ -162,6 +168,13 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
                         code => (0, 0x12, code - 1, 0),
                     },
                 };
+                let mods = found.as_ref().map_or(0, |f| f.1.mods);
+                if matches!(message, 0x100..=0x109 | 0x111 | 0x201 | 0x204) && hwnd != 0 {
+                    p.winx.focus_window = (hwnd - WND_BASE) as u32;
+                }
+                if (0x100..=0x109).contains(&message) {
+                    p.winx.key_mods = mods;
+                }
                 if !p.accessible(a[0], 48, true) {
                     return Done::Return(u64::MAX);
                 }
@@ -310,6 +323,24 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
             let set = name.starts_with("Set");
             let index = a[1] as i32;
             let value = a[2];
+            // GWLP_HWNDPARENT of a top window is its owner (the window a message box keeps disabled)
+            if index == -8 {
+                // an owner that (in a chain) belongs to this window would make a circle: refused
+                let owner = window_of(p, value);
+                let above = |o: &u32| crate::gui::native::peek(*o, |w| w.owner_window).filter(|&n| n != 0);
+                if set && core::iter::successors(owner, above).take(128).any(|o| o == id) {
+                    p.set_error(87);
+                    return none;
+                }
+                let before = crate::gui::native::with(id, |w| {
+                    let before = w.owner_window;
+                    if set {
+                        w.owner_window = owner.unwrap_or(0);
+                    }
+                    before
+                });
+                return Done::Return(before.filter(|&o| o != 0).map_or(0, |o| WND_BASE + o as u64));
+            }
             Done::Return(
                 crate::gui::native::with(id, |w| match (index, set) {
                     (-21, false) => w.userdata,

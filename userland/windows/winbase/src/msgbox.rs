@@ -8,21 +8,38 @@ unsafe extern "system" {
     fn DerpBoxAnswer(window: u64, flags: u32) -> u64;
     fn DerpMenuOpen(menu: isize, x: i32, y: i32, window: isize) -> u32;
     fn DerpMenuResult(window: isize) -> u64;
+    fn EnableWindow(window: isize, enable: i32) -> i32;
+    fn IsWindowEnabled(window: isize) -> i32;
+    fn SetWindowLongPtrW(window: isize, index: i32, value: isize) -> isize;
 }
 
 /// `DerpBoxOpen` answered at once: there is no desktop.
 const UNASKED: u64 = 1 << 32;
 
-fn message_box(text: usize, caption: usize, flags: u32, wide: u32) -> i32 {
+const GWLP_HWNDPARENT: i32 = -8;
+
+fn message_box(owner: isize, text: usize, caption: usize, flags: u32, wide: u32) -> i32 {
     // SAFETY: the kernel checks the pointers
     let window = unsafe { DerpBoxOpen(text, caption, flags, wide) };
     if window & UNASKED != 0 {
         return window as i32;
     }
+    // the owner takes no input while the box is open, and the box stays above it
+    // SAFETY: the kernel checks the handles
+    let disable = owner != 0 && unsafe { IsWindowEnabled(owner) } != 0;
+    if disable {
+        unsafe {
+            EnableWindow(owner, 0);
+            SetWindowLongPtrW(window as isize, GWLP_HWNDPARENT, owner);
+        }
+    }
     loop {
         // SAFETY: plain calls
         let answer = unsafe { DerpBoxAnswer(window, flags) };
         if answer != 0 {
+            if disable {
+                unsafe { EnableWindow(owner, 1) };
+            }
             return answer as i32;
         }
         if !matches!(step(|_| false), Step::Served) {
@@ -32,23 +49,23 @@ fn message_box(text: usize, caption: usize, flags: u32, wide: u32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn MessageBoxA(_owner: isize, text: usize, caption: usize, flags: u32) -> i32 {
-    message_box(text, caption, flags, 0)
+pub extern "system" fn MessageBoxA(owner: isize, text: usize, caption: usize, flags: u32) -> i32 {
+    message_box(owner, text, caption, flags, 0)
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn MessageBoxW(_owner: isize, text: usize, caption: usize, flags: u32) -> i32 {
-    message_box(text, caption, flags, 1)
+pub extern "system" fn MessageBoxW(owner: isize, text: usize, caption: usize, flags: u32) -> i32 {
+    message_box(owner, text, caption, flags, 1)
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn MessageBoxExA(_owner: isize, text: usize, caption: usize, flags: u32, _lang: u16) -> i32 {
-    message_box(text, caption, flags, 0)
+pub extern "system" fn MessageBoxExA(owner: isize, text: usize, caption: usize, flags: u32, _lang: u16) -> i32 {
+    message_box(owner, text, caption, flags, 0)
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn MessageBoxExW(_owner: isize, text: usize, caption: usize, flags: u32, _lang: u16) -> i32 {
-    message_box(text, caption, flags, 1)
+pub extern "system" fn MessageBoxExW(owner: isize, text: usize, caption: usize, flags: u32, _lang: u16) -> i32 {
+    message_box(owner, text, caption, flags, 1)
 }
 
 const TPM_NONOTIFY: u32 = 0x80;
