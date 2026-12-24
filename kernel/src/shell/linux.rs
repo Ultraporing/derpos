@@ -54,6 +54,9 @@ impl Root {
     /// As `answer`; a Windows or DOS program is not started here: what it writes would not be held to this tree.
     /// The mount list and the name server are those of this run, not the files on the volume.
     pub(super) fn serve(&self, files: &mut Files, tmp: &mut Tmp, request: Request) -> Response {
+        if let Request::Background = request {
+            return serve_request(files, request); // not of this tree
+        }
         if let Request::Mounts(info) = request {
             return Ok(self.mount_list(files, info).into_bytes());
         }

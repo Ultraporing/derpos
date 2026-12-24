@@ -35,7 +35,13 @@ pub fn linux_programs(r: &mut R) {
             "wait",
             "linux hello size /etc/os-release &",
             "wait",
-            "linux hello tmpstat"
+            "linux hello tmpstat",
+            "linux --listen hello lend 8091 &",
+            "linux hello borrow 8091",
+            "wait",
+            "linux hello lend 8092 &",
+            "linux hello borrow 8092",
+            "wait"
         ],
     );
     r.check(
@@ -65,11 +71,22 @@ pub fn linux_programs(r: &mut R) {
         ["unix ok", "unix fork ok", "unix passing ok", "unix passing refused ok"].iter().all(|w| o[20].contains(w)),
     );
     r.check("linux: /tmp is there on a system volume without a tmp folder", o[25].contains("tmpstat ok"));
-    let background: String = o.all().skip(21).cloned().collect();
+    let background: String = o.all().skip(21).take(4).cloned().collect();
     r.check(
         "linux: a program runs in the background with its system as its root",
         background.contains("sleeping 1 s")
             && background.contains("awake")
             && background.contains("/etc/os-release is "),
+    );
+    // the server reads the file while the client is in the foreground
+    let shared: String = o.all().skip(26).take(3).cloned().collect();
+    r.check(
+        "loopback: a server started with --listen is reached by another run, which it serves meanwhile",
+        shared.contains("borrow got PRETTY_NAME=\"Test Linux 2\"") && shared.contains("lend ok"),
+    );
+    let private: String = o.all().skip(29).take(3).cloned().collect();
+    r.check(
+        "loopback: without --listen no other run gets in",
+        private.contains("borrow refused: true") && private.contains("lend: nobody came"),
     );
 }

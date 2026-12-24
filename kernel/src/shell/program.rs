@@ -8,6 +8,10 @@ use alloc::vec::Vec;
 
 /// Answers one file request of a program.
 pub(super) fn serve_request(files: &mut Files, request: process::Request) -> process::Response {
+    if let process::Request::Background = request {
+        serve_background(files);
+        return Ok(Vec::new());
+    }
     files.for_program(|files| answer(files, request))
 }
 
@@ -48,6 +52,7 @@ fn answer(files: &mut Files, request: process::Request) -> process::Response {
         process::Request::Space(path) => files.space(&path).map(|v| process::encode_space(&v)),
         // only `linux` has a tree of mounts of its own
         process::Request::Mounts(_) => Err("not found"),
+        process::Request::Background => Ok(Vec::new()), // `serve_request` takes it
         process::Request::Installation => Ok(files.installation_text().into_bytes()),
         process::Request::MayWrite(_) => Ok(Vec::new()),
         process::Request::InOverlay(_) => Ok(alloc::vec![0]),
@@ -78,9 +83,10 @@ fn link_target(files: &mut Files, path: &str) -> process::Response {
 pub fn serve_background(files: &mut Files) {
     while let Some((id, request)) = process::next_background_request() {
         let response = super::linuxjobs::serve(files, id, request).unwrap_or_else(|request| {
-            files.set_run_as(crate::files::installs::run_as_of(id));
+            // a program in the foreground may have its own
+            let before = files.set_run_as(crate::files::installs::run_as_of(id));
             let response = serve_request(files, request);
-            files.set_run_as(None);
+            files.set_run_as(before);
             response
         });
         process::answer_background(id, response);

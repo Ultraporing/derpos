@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Linux programs: `ip route` shows the default route and the card's network, and a TCP server of a run started with `--listen` is reached over loopback by other runs of the same session; background programs get their files also while another program runs in the foreground (a `python3 -m http.server` in the background answers `curl`) (#254).
 - Hostile btrfs, XFS, HFS+ and APFS volumes (#271): an XFS extent tree whose pointers lead to the same blocks again, and an HFS+ catalog whose leaves form a circle, no longer hang the kernel (also on a read-only mount, the latter could take all memory); XFS files with overlapping extents are refused. New host tool `tools/fshost` runs the four drivers against damaged volumes, and the btrfs, XFS and HFS+ writers against sampled power cuts (`derptool regress --only fs-robustness`, also in CI).
 - Desktop windows (#97): all four edges and corners resize them, with double-arrow pointers while hovering and dragging. The title buttons look like those of Windows (line, square, cross); Settings can be maximised and enlarged, Windows programs with a sizing frame also when they have controls, and message and passphrase boxes have a close cross.
 - 32-bit Linux programs can pass descriptors over Unix sockets (`SCM_RIGHTS`, their 12-byte `cmsghdr`), and `mmap` of all Linux programs follows an address hint when that place is free; `MAP_FIXED_NOREPLACE` refuses with `EEXIST` instead of choosing another one (#235).
