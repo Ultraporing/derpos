@@ -105,5 +105,6 @@ pub const GROUPS: &[Group] = &[
     shell::CONSOLES,
     shell::MUX,
     storage::SYSTEM,
+    storage::MIGRATE,
     desktop::GUI_TERMINALS,
 ];

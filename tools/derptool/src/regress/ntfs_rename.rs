@@ -38,15 +38,10 @@ fn moves(r: &mut R, image: &Path, start: u64) {
     steps.extend(steps!["ls many"]);
     let o = r.boot(r.ide_n(&base(&disk), "m0", 1, false), steps);
     let listed = &o[count + 1];
-    // an entry that is or would become a key above the leaves is refused: copy and remove could not remove it either
-    let each = (0..count).all(|i| {
-        let (new, old) = (listed.contains(&long(i)), listed.contains(&format!(" f{i:03}.txt")));
-        new != old && (new || o[i + 1].contains("would split") || o[i + 1].contains("cannot be removed yet"))
-    });
-    let moved = (0..count).filter(|&i| listed.contains(&long(i))).count();
+    let each = (0..count).all(|i| listed.contains(&long(i)) && !listed.contains(&format!(" f{i:03}.txt")));
     r.check(
-        "NTFS: moves in a full folder work or are refused, never leaving two names",
-        each && moved > count / 2 && listed.matches(".txt").count() == 300,
+        "NTFS: moves in a full folder work, never leaving two names",
+        each && listed.matches(".txt").count() == 300,
     );
     r.check("NTFS: a rename leaves the volume clean", dirty_flag(&disk, start) == Some(false));
 }

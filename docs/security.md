@@ -318,6 +318,14 @@ says so.
 NTFS is written only when the volume is not marked dirty, Windows is not hibernated and `$LogFile` has nothing left to
 replay. An XFS volume is written only when the last thing in its log is the record of a clean unmount.
 
+Nothing DerpOS writes to NTFS is journaled: `$LogFile` is left as it is. Every metadata change (create, delete,
+rename, size change, a growing MFT) instead runs with the volume's dirty flag set, each write flushed before the next,
+bitmaps before the records that use them. A crash or a pulled stick then leaves the flag set: DerpOS writes nothing
+more, and Windows runs `chkdsk`, which rebuilds directory indexes and bitmaps from the file records. What can be left
+behind until then: clusters or records marked used and owned by nobody, a directory entry that is missing, doubled or
+in a half updated index, stale sizes in the directory. Content overwritten in place (same size) is not protected: after
+a break it can be partly old and partly new, with the flag clear.
+
 Checked once against the real tools (Alpine VM, cryptsetup 2.8.8, e2fsprogs 1.47.4, dosfstools 4.2): cryptsetup made
 a LUKS2 container (4096-byte sectors, pbkdf2) with ext4 and a LUKS1 container with FAT32 and wrote a file into each;
 DerpOS unlocked both with `unlock d0p1 -w`, wrote a new file, appended to Linux's file, made a folder with a file in

@@ -183,8 +183,8 @@ temporary file (`snapshot=on`).
   New files also work in large
   (hash-indexed) directories, up to 8 MiB per directory.
 - NTFS: reading, and overwriting existing files, also with a different size, growing takes free clusters (space is never freed), new files can be created
-  (directory indexes grow and split as needed), files and empty folders can be deleted, and folders created (not on
-  dirty or hibernated volumes; no other changes yet); NTFS reading also checked with a USB stick written by
+  (directory indexes grow, split and merge as needed, the MFT grows), files and empty folders can be deleted and
+  renamed, and folders created (not on dirty or hibernated volumes; nothing is journaled, see docs/security.md); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
 - XFS (versions 4 and 5; existing files can be overwritten; refused while the log holds unwritten changes), btrfs (one device, subvolumes, zlib, zstd and LZO compression; writing is just starting: new content for
   existing files up to 2 KiB, not in subvolumes with snapshots) and
@@ -225,6 +225,7 @@ temporary file (`snapshot=on`).
 | `eject <drive>` | unmount a volume of that drive and eject the disc (`d1` from `lsblk`, or a volume name; not the drive the system started from); a changed or removed disc is noticed within a second, its volumes are unmounted |
 | `bench disk <dX> [MiB]`, `bench disk write [MiB]`, `bench disk read <file>` | disk throughput (reads only on the disk; writes go to a temporary file; a file read whole and in pieces) |
 | `mkfs <volume> [--force]` | format a partition as DerpFS (destroys it; refused for the boot partition and DSystem) |
+| `install --migrate [<volume>] [--yes]` | move an install that is all on the boot partition to the system volume DSystem; without `--yes` only the plan ([docs/install.md](docs/install.md#moving-an-older-install)) |
 | `fsck <volume>` | check a whole DerpFS volume read-only (every tree node, key order, extents, bitmap); it must not be mounted |
 | `scrub <volume>` | erase the free space of a DerpFS volume with zeros: old copies of rewritten or removed files (copy-on-write) are gone, the files stay; it must not be mounted ([docs/derpfs.md](docs/derpfs.md#secure-delete)) |
 | `ls`, `cd`, `pwd`, `cat`, `sum` | browse and read; `ls`, `cat` and `grep` color their output on the screen (never in pipes or files), see [docs/highlight.md](docs/highlight.md) |

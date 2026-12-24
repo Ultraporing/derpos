@@ -1,13 +1,16 @@
-//! `derptool bootstick <img> <BOOTX64.EFI>`: a disk image that DerpOS boots from and can write to, for `run.bat`.
-//! A new image is `mkdisk`'s plus `/EFI/BOOT/BOOTX64.EFI`, which gets a fixed place and size (padded with zeros).
-//! An existing image only has that place overwritten, so `derpos.conf` and other files stay.
-//! A third argument (`-`: none) is a one sector file that a new image gets as `/autorun.txt`; a fourth, `log`, gives it the
-//! empty `/log.bin` that a `readonly` kernel writes into. `drivers=<folder>` (after those) gives a new image a
-//! `/DRIVERS` folder with the files of the folder (8.3 names, at most 14), for the signed driver modules.
+//! `derptool bootstick <img> <BOOTX64.EFI>`: a disk image that DerpOS boots from and can write to, for `run.bat`
+//! and real sticks, in the layout of `sysdisk` (system.rs): an ESP with only `/EFI/BOOT/BOOTX64.EFI`, which gets a
+//! fixed place and size (padded with zeros), and the DerpFS system volume DSystem.
+//! An existing image only has that place overwritten, so settings and files stay (also an image of the old layout).
+//! A third argument (`-`: none) is a file that a new image gets as `/autorun.txt` on DSystem; a fourth, `log`, gives
+//! the ESP the empty `/log.bin` that a `readonly` kernel writes into. `drivers=<folder>` puts the files of the
+//! folder into `/drivers/` of DSystem, `size=<MiB>` sets the size of DSystem. `layout=old` makes an install as
+//! before #62 instead, everything on the ESP (8.3 names, at most 14 drivers).
 
 use super::common::*;
 use super::mkdisk::{self, FAT_START_LBA, SECTOR};
-use std::io::{Seek, SeekFrom, Write};
+use super::system::SYSTEM_NAME;
+use std::io::{Read, Seek, SeekFrom, Write};
 
 const KERNEL_BYTES: usize = 16 << 20;
 /// Clusters (one sector each) that `mkdisk` leaves free: EFI, EFI/BOOT, then the kernel.
@@ -107,39 +110,146 @@ fn add_drivers(img: &mut [u8], dir: &str) -> R<()> {
     Ok(())
 }
 
-pub fn run(args: &[String]) -> R<i32> {
-    let [path, efi, rest @ ..] = args else { return Err("usage: bootstick <img> <BOOTX64.EFI> [autorun]".into()) };
-    let mut extra = Vec::new();
-    if let Some(file) = rest.first().filter(|f| *f != "-") {
-        let text = read_file(file)?;
-        if text.len() > SECTOR {
-            return Err(format!("{file}: more than {SECTOR} bytes"));
+/// What a new image gets.
+#[derive(Default)]
+pub struct Plan {
+    /// `HOSTFILE=/path` on DSystem.
+    pub files: Vec<String>,
+    drivers: Option<String>,
+    /// DSystem in MiB; 0: the default (a 96 MiB disk).
+    system_mib: usize,
+    log: bool,
+    /// Everything on the ESP, as installs before #62 (for testing `install --migrate`).
+    old: bool,
+}
+
+const SYSTEM_MIB: usize = 30;
+
+impl Plan {
+    /// `size=`, `drivers=` and `layout=old`; false for another word.
+    pub fn option(&mut self, word: &str) -> R<bool> {
+        if let Some(mib) = word.strip_prefix("size=") {
+            let mib = mib.parse().ok().filter(|m| (8..=65536).contains(m));
+            self.system_mib = mib.ok_or_else(|| format!("{word}: 8 to 65536 MiB"))?;
+        } else if let Some(dir) = word.strip_prefix("drivers=") {
+            self.drivers = Some(dir.into());
+        } else if word == "layout=old" {
+            self.old = true;
+        } else {
+            return Ok(false);
         }
-        extra.push(("autorun.txt".to_string(), text));
+        Ok(true)
     }
+}
+
+/// The loader-only ESP and an empty DSystem partition behind it.
+fn create_system_disk(path: &str, plan: &Plan) -> R<()> {
+    let mib = if plan.system_mib == 0 { SYSTEM_MIB } else { plan.system_mib };
+    let total = mkdisk::LINUX_START + (mib + 1) * 2048;
+    let mut img = vec![0u8; mkdisk::LINUX_START * SECTOR];
+    let (head, tail) = mkdisk::gpt(
+        total,
+        &[
+            (Uuid::parse(GPT_ESP), FAT_START_LBA, mkdisk::FAT_SECTORS_TOTAL, "EFI system partition"),
+            (Uuid::parse(GPT_DERPFS), mkdisk::LINUX_START, mib * 2048, SYSTEM_NAME),
+        ],
+    );
+    put(&mut img, 0, &head);
+    mkdisk::fat32_boot_sectors(&mut img);
+    for fat in 0..mkdisk::FATS {
+        let table = (FAT_START_LBA + mkdisk::RESERVED + fat * mkdisk::FATSZ) * SECTOR;
+        for (cluster, next) in [0x0FFF_FFF8, 0x0FFF_FFFF, 0x0FFF_FFFF].into_iter().enumerate() {
+            p32(&mut img, table + cluster * 4, next);
+        }
+    }
+    add_kernel_file(&mut img)?;
+    if plan.log {
+        add_log_file(&mut img)?;
+    }
+    let mut file = io(std::fs::OpenOptions::new().write(true).create_new(true).open(path))?;
+    io(file.write_all(&img))?;
+    io(file.set_len((total * SECTOR) as u64))?;
+    io(file.seek(SeekFrom::Start(((total - 33) * SECTOR) as u64)))?;
+    io(file.write_all(&tail))
+}
+
+fn format_system(path: &str, plan: &Plan) -> R<()> {
+    let mut args: Vec<String> = ["format", path, "2", "--label", SYSTEM_NAME].map(String::from).to_vec();
+    let mut add = |file: String| args.extend(["--add".to_string(), file]);
+    if let Some(dir) = &plan.drivers {
+        let mut names: Vec<_> = io(std::fs::read_dir(dir))?.flatten().filter(|e| e.path().is_file()).collect();
+        names.sort_by_key(|e| e.file_name());
+        for entry in names {
+            add(format!("{}=/drivers/{}", entry.path().display(), entry.file_name().to_string_lossy()));
+        }
+    }
+    plan.files.iter().for_each(|f| add(f.clone()));
+    super::mkderpfs::run(&args).map(drop)
+}
+
+fn create_old_disk(path: &str, plan: &Plan) -> R<()> {
+    let mut extra = Vec::new();
+    for file in &plan.files {
+        let (host, name) = file.split_once("=/").ok_or_else(|| format!("{file}: expected HOSTFILE=/path"))?;
+        extra.push((name.to_string(), read_file(host)?));
+    }
+    mkdisk::create(path, &extra)?;
+    let mut img = read_file(path)?;
+    add_kernel_file(&mut img)?;
+    if plan.log {
+        add_log_file(&mut img)?;
+    }
+    if let Some(dir) = &plan.drivers {
+        add_drivers(&mut img, dir)?;
+    }
+    io(std::fs::write(path, img))
+}
+
+/// Makes `path` if it is not there, else only replaces its kernel. True if it was made.
+pub fn install(path: &str, efi: &str, plan: &Plan) -> R<bool> {
     let mut kernel = read_file(efi)?;
     if kernel.len() > KERNEL_BYTES {
         return Err(format!("{efi}: larger than the {KERNEL_BYTES} bytes the stick has for it"));
     }
     kernel.resize(KERNEL_BYTES, 0);
-    if !std::path::Path::new(path).exists() {
-        mkdisk::create(path, &extra)?;
-        let mut img = read_file(path)?;
-        add_kernel_file(&mut img)?;
-        if rest.get(1).is_some_and(|word| word == "log") {
-            add_log_file(&mut img)?;
+    let fresh = !std::path::Path::new(path).exists();
+    if fresh {
+        let made = if plan.old {
+            create_old_disk(path, plan)
+        } else {
+            create_system_disk(path, plan).and_then(|()| format_system(path, plan))
+        };
+        if let Err(e) = made {
+            let _ = std::fs::remove_file(path); // half an install is no install
+            return Err(e);
         }
-        if let Some(dir) = rest.iter().find_map(|word| word.strip_prefix("drivers=")) {
-            add_drivers(&mut img, dir)?;
-        }
-        io(std::fs::write(path, img))?;
     }
     let mut file = io(std::fs::OpenOptions::new().read(true).write(true).open(path))?;
-    let entry = read_file(path)?.get(offset(BOOT_DIR) + 64..offset(BOOT_DIR) + 75).map(<[u8]>::to_vec);
-    if entry.as_deref() != Some(b"BOOTX64 EFI") {
+    let mut entry = [0u8; 11];
+    io(file.seek(SeekFrom::Start(offset(BOOT_DIR) as u64 + 64)))?;
+    if file.read_exact(&mut entry).is_err() || &entry != b"BOOTX64 EFI" {
         return Err(format!("{path}: not made by bootstick; delete it to get a new one"));
     }
     io(file.seek(SeekFrom::Start(offset(KERNEL) as u64)))?;
     io(file.write_all(&kernel))?;
+    Ok(fresh)
+}
+
+pub fn run(args: &[String]) -> R<i32> {
+    let [path, efi, rest @ ..] = args else {
+        return Err("usage: bootstick <img> <BOOTX64.EFI> [autorun|-] [log] [size=<MiB>] [drivers=<folder>]".into());
+    };
+    let mut plan = Plan::default();
+    let mut words = Vec::new();
+    for word in rest {
+        if !plan.option(word)? {
+            words.push(word);
+        }
+    }
+    if let Some(file) = words.first().filter(|f| f.as_str() != "-") {
+        plan.files.push(format!("{file}=/autorun.txt"));
+    }
+    plan.log = words.get(1).is_some_and(|word| word.as_str() == "log");
+    install(path, efi, &plan)?;
     Ok(0)
 }

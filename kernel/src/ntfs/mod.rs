@@ -16,6 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 mod clusters;
+mod commit;
 mod create;
 mod delete;
 mod dir;
@@ -24,6 +25,7 @@ mod format;
 mod fs_impl;
 mod index;
 pub mod logfile;
+mod mft;
 mod modify;
 mod read;
 mod rename;

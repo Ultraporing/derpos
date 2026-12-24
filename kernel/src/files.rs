@@ -9,6 +9,8 @@ mod fstab;
 mod guard;
 mod guestboot;
 mod held;
+mod install;
+mod install_copy;
 pub mod installs;
 mod label;
 pub mod mounttab;

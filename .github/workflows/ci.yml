@@ -249,13 +249,13 @@ jobs:
           # the volume label and the free cluster count were never set by the test image or are left unknown
           # on purpose (legal): those two remarks are fine, any other problem is not
           sudo fsck.fat -n -v "$loop" | tee fsck.txt || true
-          ! grep -Ei "bad|invalid|illegal|corrupt|orphan|lost|differ|dirty|garbage|long" fsck.txt
+          if grep -Ei "bad|invalid|illegal|corrupt|orphan|lost|differ|dirty|garbage|long" fsck.txt; then exit 1; fi
           sudo losetup -d "$loop"
           mdir -i "$img@@1048576" ::  | tee listing
           grep "MixedCase.txt" listing
           grep "a_really_long_file_name_number_two.document" listing
           grep "Dokumente_und_Bilder" listing
-          ! grep "tmp_to_remove" listing
+          if grep "tmp_to_remove" listing; then exit 1; fi
           mdir -i "$img@@1048576" ::/Copy_of_the_folder | grep "Datei_äöü_€.txt"
           mtype -i "$img@@1048576" ::/Dokumente_und_Bilder/Datei_äöü_€.txt | grep two
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -318,16 +318,19 @@ jobs:
           ntfscp fs.img small small.bin
           ntfscp fs.img old gone1.bin
           ntfscp fs.img small gone2.txt
-          # DerpOS cannot grow the MFT yet: Linux grows it with files and frees the records again
-          mkdir mnt
-          sudo mount -t ntfs-3g -o loop fs.img mnt
-          sudo sh -c 'for i in $(seq 1 320); do : > mnt/pad_$i; done; rm mnt/pad_*'
-          sudo umount mnt
+          # the MFT is left as mkntfs made it: DerpOS has to grow it for the files below
           "$DT" mbrwrap fs.img disk.img
           # enough new files to split directory indexes: a folder that had only a root in its file record, and the volume's root
           steps=()
           for i in $(seq 1 200); do steps+=("cmd:cp small.bin newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
           for i in $(seq 1 80); do steps+=("cmd:cp small.bin root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
+          # entries taken out of the grown indexes again (also inner ones), and a grown folder emptied and removed
+          for i in $(seq 3 3 198); do steps+=("cmd:rm newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
+          for i in $(seq 2 2 80); do steps+=("cmd:rm root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt"); done
+          steps+=("cmd:mkdir emptied")
+          for i in $(seq 1 60); do steps+=("cmd:cp small.bin emptied/file_with_a_rather_long_name_$i.txt"); done
+          for i in $(seq 1 60); do steps+=("cmd:rm emptied/file_with_a_rather_long_name_$((i * 7 % 61)).txt"); done
+          steps+=("cmd:rm emptied")
           # the driver works on a copy of the disk, which it leaves in its work directory
           "$DT" drive --work "$RUNNER_TEMP/ntfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' 'cmd:cp source.bin target.bin' 'cmd:cp short.bin shrink.bin' 'cmd:cp long.bin grow.bin' 'cmd:cp huge.bin grow2.bin' 'cmd:cp small.bin created_small.txt' 'cmd:cp long.bin created_long.bin' 'cmd:cp huge.bin Created_Huge.bin' 'cmd:rm gone1.bin' 'cmd:rm gone2.txt' 'cmd:cp small.bin tmp_created.txt' 'cmd:rm tmp_created.txt' 'cmd:cp small.bin reused.txt' 'cmd:mkdir newdir' 'cmd:cp small.bin newdir/inside.txt' 'cmd:mkdir tmpdir' 'cmd:rm tmpdir' "${steps[@]}" 'cmd:umount'
@@ -338,11 +341,11 @@ jobs:
           ntfscat after.img grow.bin | cmp - long
           ntfscat after.img grow2.bin | cmp - huge
           ntfsls after.img > listing
-          ! grep -E "^(gone1.bin|gone2.txt|tmp_created.txt)$" listing
+          if grep -E "^(gone1.bin|gone2.txt|tmp_created.txt)$" listing; then exit 1; fi
           grep -x reused.txt listing
           ntfscat after.img reused.txt | cmp - small
           grep -x newdir listing
-          ! grep -x tmpdir listing
+          if grep -x tmpdir listing; then exit 1; fi
           ntfscat after.img newdir/inside.txt | cmp - small
           ntfscat after.img created_small.txt | cmp - small
           ntfscat after.img created_long.bin | cmp - long
@@ -352,14 +355,39 @@ jobs:
           ntfsls -l after.img | grep -E " 3000 .* shrink.bin"
           ntfsls -l after.img | grep -E " 61000 .* grow.bin"
           # the grown indexes: ntfs-3g finds the files through the B+trees, and a checker walks the trees
-          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 200
-          n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 80
+          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 134
+          n=$(ntfsls after.img | grep -c root_file_with_a_rather_long_name_ || true); echo "root lists $n new files"; test "$n" = 40
+          if grep -x emptied listing; then exit 1; fi
           for i in 1 100 200; do ntfscat after.img "newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt" | cmp - small; done
-          for i in 1 40 80; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
+          for i in 1 41 79; do ntfscat after.img "root_file_with_a_rather_long_name_$(printf %04d $((i * 17 % 991))).txt" | cmp - small; done
           "$DT" ntfs-check after.img 0 newdir inside.txt
           "$DT" ntfs-check after.img 0 "" reused.txt newdir
           ntfsfix --no-action after.img
+          ntfsresize --info --force after.img # also checks the cluster accounting
           qemu-img convert -f raw -O vpc -o subformat=fixed,force_size=on boot/disk.img ntfs.vhd
+      - name: Directory indexes on NTFS with 64 KiB clusters
+        run: |
+          mkdir -p "$RUNNER_TEMP/ntfs-64k" && cd "$RUNNER_TEMP/ntfs-64k"
+          "$DT" fixture ntfs-files .
+          truncate -s 256M fs.img
+          mkntfs -F -Q -q -s 512 -c 65536 -p 2048 -H 255 -S 63 fs.img
+          ntfscp fs.img small small.bin
+          # made by ntfs-3g: with these clusters the root directory's record is in $MFTMirr, DerpOS creates nothing there
+          mkdir mnt && sudo mount -t ntfs-3g -o loop fs.img mnt
+          sudo mkdir mnt/newdir
+          sudo umount mnt
+          "$DT" mbrwrap fs.img disk.img
+          steps=()
+          for i in $(seq 1 200); do steps+=("cmd:cp small.bin newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
+          for i in $(seq 1 2 199); do steps+=("cmd:rm newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt"); done
+          "$DT" drive --work "$RUNNER_TEMP/ntfs-64k/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(NTFS) read-write' "${steps[@]}" 'cmd:umount'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          n=$(ntfsls -p newdir after.img | grep -c file_with_a_rather_long_name_ || true); echo "newdir lists $n files"; test "$n" = 100
+          for i in 2 100 200; do ntfscat after.img "newdir/file_with_a_rather_long_name_$(printf %04d $((i * 13 % 997))).txt" | cmp - small; done
+          "$DT" ntfs-check after.img 0 newdir
+          ntfsfix --no-action after.img
+          ntfsresize --info --force after.img
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ntfs-written
