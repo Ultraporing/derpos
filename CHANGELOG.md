@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.23.0
 
 - HFS+ writing (#21): files and folders can be created, removed, renamed and moved, and files written, extended and cut short, on HFS+ and HFSX volumes without a journal. Refused: journaled, locked or unclean volumes, hard links, compressed files and removing items with extended attributes. Checked with `fsck.hfsplus` and a Linux mount (docs/volumes.md).
 - APFS can be read (#21, read only): containers, checkpoints, object maps, volumes, folders, files (sparse ones too) and symbolic links; a container with several volumes lists them as folders. Refused: encrypted volumes, sealed macOS system volumes, Fusion drives and compressed files. ReFS stays recognized only (there is no public specification of its on-disk format).
