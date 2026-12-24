@@ -63,7 +63,7 @@ More: [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
 ## Requirements (Windows)
 - QEMU with the bundled EDK2 firmware (default `F:\qemu`, override with `QEMU_DIR`)
-- [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none x86_64-pc-windows-msvc`
+- [rustup](https://rustup.rs), then `rustup target add x86_64-unknown-uefi x86_64-unknown-none x86_64-pc-windows-msvc x86_64-unknown-linux-musl i686-unknown-linux-musl`
 - Test tools: derptool (Rust, std only; `cargo build --release --manifest-path tools/derptool/Cargo.toml`)
 
 An earlier C version of the kernel is kept under the tag `c-reference`.

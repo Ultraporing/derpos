@@ -1,0 +1,15 @@
+[package]
+name = "libc32"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "A static i386 Linux program with the musl C library, for the 32-bit regression tests"
+
+[[bin]]
+name = "libc32"
+path = "main.rs"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+strip = "symbols"

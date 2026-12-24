@@ -3,6 +3,7 @@
 ## Unreleased
 
 - btrfs writing (#21): files and folders can be created, removed, renamed and moved, and files of any size written (new data extents with their checksums, all metadata and DUP copies, free space tree), copy on write with a new superblock only at the end. Refused: subvolumes with snapshots, quotas, unknown features, immutable or append-only files, damaged data in a part that would be rewritten; no new chunks are allocated (a full data or metadata area is reported). Checked with `btrfs check --check-data-csum` and a Linux read-write mount (docs/volumes.md).
+- The 32-bit C library test program (`XLIBC.ELF`) is no longer a checked-in binary: `derptool regress` builds it from `userland/libc32/` (target `i686-unknown-linux-musl`).
 - Data loss fixes from a review: merging NTFS index nodes writes the merged entries to a new block before the parent lets go of them, and grows indexes on volumes with clusters larger than index blocks; `install --migrate` moves `gui.ds` too, says that a named partition is formatted and looks harder whether it is empty, finishes an interrupted removal of `derpos.conf`/`derpos.users`, and never rewrites an intact GPT of unusual layout.
 - NTFS (#19): files and folders can be deleted and renamed in large directories (entries of inner index nodes, empty nodes are merged and freed, emptied folders that once were large can be removed), the MFT grows when no file record is free, and every metadata change runs with the dirty flag set in an order that `chkdsk` can repair. `$LogFile` is not written: nothing is journaled.
 
