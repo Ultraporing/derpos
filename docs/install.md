@@ -6,7 +6,7 @@ the ESP small and puts everything else on its own file system (issue #62):
 | Partition | GPT type | Name | Holds |
 |---|---|---|---|
 | 1 | EFI system partition | `DBoot` (unless it has a label) | the loader `EFI/BOOT/BOOTX64.EFI` (signed for Secure Boot) and `derpos.res`, the screen size the firmware stage reads (it can only read FAT) |
-| 2 | DerpFS (`2B19E5D2-438F-4091-BCD7-4EAB682C685D`) | `DSystem` (GPT name and DerpFS label) | `derpos.conf`, `derpos.users`, `drivers/`, start scripts (`boot.ds`, `terminal.ds`), `autorun.txt`, user data |
+| 2 | DerpFS (`2B19E5D2-438F-4091-BCD7-4EAB682C685D`) | `DSystem` (GPT name and DerpFS label) | `derpos.conf`, `derpos.users`, `drivers/`, start scripts (`boot.ds`, `terminal.ds`, `gui.ds`), `autorun.txt`, user data |
 
 ## Making a disk
 
@@ -65,14 +65,18 @@ accounts, unmounts the current volume, and no console may have a volume of that 
 - `install --migrate` prints the plan and changes nothing; `--yes` carries it out.
 - The target is the largest unused space of the disk (at least 8 MiB, more if the files need it), or an empty
   partition named as argument (`install --migrate d0p2 --yes`): type Linux, Windows data or DerpFS, no attributes,
-  no file system DerpOS knows, zeros in its first MiB and last 64 KiB. It grows over unused space right behind it.
+  no file system DerpOS knows, and only zeros where it is looked at (all of it up to 1 GiB; of a larger one the first
+  64 MiB, the last 16 MiB and samples of 64 KiB in between). A named partition is formatted: anything on it is lost,
+  as the plan says. It grows over unused space right behind it.
   No partition is shrunk or moved, and no other partition is written.
 - Everything on the boot partition is copied, except `EFI/`, `derpos.res`, `log.bin` and Windows' `System Volume
   Information`. `derpos.conf` and `derpos.users` are then overwritten with zeros and removed there; the other files
   stay as copies. DSystem is used at once, without a restart.
 
 Interrupted at any point, the old layout stays in use: the partition is named `DerpOS new` while it is filled, and
-gets the label and name `DSystem` only after the copy was checked and compared. Run the command again to finish.
+gets the label and name `DSystem` only after the copy was checked and compared. Run the command again to finish. Once
+DSystem is in use, running it again removes a `derpos.conf`/`derpos.users` that is still on the boot partition.
 Each table change writes one GPT copy (entries, header, flush) before the other, so one copy is complete at any
 moment. A table whose checksums, bounds or copies are not as expected, or with overlapping partitions, is refused;
-one damaged copy is rewritten from the other. The kernel reads the backup when the primary table is damaged.
+one damaged copy is rewritten from the other. A copy whose checksums are right but whose layout is unusual (other
+header size, entries elsewhere) is not damaged: it is left alone and the command refuses. The kernel reads the backup when the primary table is damaged.

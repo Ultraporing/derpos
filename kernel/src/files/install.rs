@@ -4,7 +4,8 @@
 //! The order makes every interruption harmless: the partition is added (or an empty one taken over) under a name the
 //! kernel does not take for the system volume, formatted, filled and checked; only then does it get the label and the
 //! name `DSystem`. Until then the old layout stays in use, and running the command again picks the partition up.
-//! Other partitions are never written.
+//! Settings and accounts leave the ESP last; a run with DSystem in use finishes that. Other partitions are never
+//! written.
 
 use super::install_copy;
 use super::{DRIVERS, Files, claims, word};
@@ -46,7 +47,7 @@ impl Files {
         let boot = crate::settings::boot::boot_partition().ok_or("the partition DerpOS started from is unknown")?;
         match system::state() {
             State::Absent => {}
-            State::Ready(..) => return Err("this disk has a system volume DSystem already"),
+            State::Ready(..) => return self.finish_removal(&boot, yes),
             State::Damaged(..) => return Err(system::DAMAGED),
         }
         let chosen = match named {
@@ -79,6 +80,9 @@ impl Files {
         if let Some(what) = table.damaged {
             println!("install: {what}; both tables are written anew");
         }
+        if target.exists {
+            println!("install: d{}p{} is FORMATTED, everything on it is lost", boot.disk, target.index + 1);
+        }
         if !yes {
             println!("install: nothing was changed. Run it again with --yes");
             return Ok(());
@@ -94,22 +98,53 @@ impl Files {
         install_copy::verify(esp.as_mut(), fs.as_mut(), &items)?;
         drop((fs, esp));
         // from here on the volume is DSystem (label and name each suffice)
-        derpfs::set_label(&volume, NAME)?;
-        let mut entry = target.entry;
-        entry.set_name(NAME);
-        table.set(target.index, &entry)?;
-        table.commit(device.as_ref())?;
+        let named = derpfs::set_label(&volume, NAME).and_then(|()| {
+            let mut entry = target.entry;
+            entry.set_name(NAME);
+            table.set(target.index, &entry)?;
+            table.commit(device.as_ref())
+        });
+        // also after a failure: whatever the disk says now decides where the next save goes
         block::changed();
-        if !system::adopt() {
+        let adopted = system::adopt();
+        named?;
+        if !adopted {
             return Err("the new system volume is not accepted (see settings path); the boot partition is unchanged");
         }
-        drop(turn);
         println!("install: done, settings, accounts, drivers and scripts are on {NAME} now");
-        if !install_copy::remove_originals(&boot) {
-            println!("install: the old derpos.conf/derpos.users on the boot partition could not be removed (unused)");
-        }
+        remove_originals(&boot);
+        drop(turn);
         self.sync_volumes();
         Ok(())
+    }
+
+    /// DSystem is in use: what an interrupted run left of settings and accounts on the boot partition is removed.
+    fn finish_removal(&mut self, boot: &Volume, yes: bool) -> Result<()> {
+        if !install_copy::has_originals(boot)? {
+            return Err("this disk has a system volume DSystem already");
+        }
+        println!("install: {NAME} is in use; the boot partition still holds derpos.conf/derpos.users (unused)");
+        if !yes {
+            println!("install: they would be removed. Nothing was changed. Run it again with --yes");
+            return Ok(());
+        }
+        if self.mounted.is_some() {
+            self.unmount()?;
+            println!("unmounted the current volume");
+        }
+        let _disk = claims::exclusive_disk(boot.disk)?;
+        let _turn = crate::settings::boot::writing()?;
+        remove_originals(boot);
+        self.sync_volumes();
+        Ok(())
+    }
+}
+
+fn remove_originals(boot: &Volume) {
+    if install_copy::remove_originals(boot) {
+        println!("install: derpos.conf/derpos.users are gone from the boot partition");
+    } else {
+        println!("install: the old derpos.conf/derpos.users on the boot partition could not be removed (unused)");
     }
 }
 
@@ -117,18 +152,28 @@ fn leftover(e: &gpt::Entry) -> bool {
     e.kind == gpt::DERPFS && e.named(UNFINISHED)
 }
 
-/// Nothing that DerpOS knows is on it, and its start and end hold only zeros.
+/// Nothing that DerpOS knows is on it, and what is looked at holds only zeros: all of a partition up to 1 GiB; of a
+/// larger one the first 64 MiB, the last 16 MiB and 64 KiB every 64 MiB (at most 4096 such samples).
 fn empty(v: &Volume) -> Result<bool> {
     if v.identify().is_some() || DRIVERS.iter().any(|(_, mount)| !matches!(mount(v, false), Ok(None))) {
         return Ok(false);
     }
     let mut buffer = alloc::vec![0u8; 64 * 1024];
-    let step = (buffer.len() / 512) as u64;
-    let head = (0..16).map(|i| i * step);
-    for at in head.chain([v.sectors.saturating_sub(step)]).filter(|&at| at + step <= v.sectors) {
-        v.read(at, &mut buffer)?;
-        if buffer.iter().any(|&b| b != 0) {
+    let chunk = (buffer.len() / 512) as u64;
+    let mib = |n: u64| n * 2048;
+    let (head, tail) = if v.sectors <= mib(1024) { (v.sectors, 0) } else { (mib(64), mib(16)) };
+    let stride = mib(64).max(v.sectors / 4096).next_multiple_of(chunk);
+    let mut at = 0;
+    while at < v.sectors {
+        let n = chunk.min(v.sectors - at);
+        let part = &mut buffer[..n as usize * 512];
+        v.read(at, part)?;
+        if part.iter().any(|&b| b != 0) {
             return Ok(false);
+        }
+        at += n;
+        if at >= head && at < v.sectors - tail {
+            at = at.next_multiple_of(stride).min(v.sectors - tail);
         }
     }
     Ok(true)

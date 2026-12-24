@@ -12,8 +12,7 @@ use alloc::vec::Vec;
 /// Stay on the ESP: the loader, the stored screen size, the log of a readonly build, Windows' folder.
 const STAYS: [&str; 4] = ["EFI", "derpos.res", "log.bin", "System Volume Information"];
 /// DerpOS reads these by exactly this name, and DerpFS names are case-sensitive.
-const SYSTEM: [&str; 7] =
-    ["derpos.conf", "derpos.users", "autorun.txt", "boot.ds", "terminal.ds", "drivers", "scripts"];
+const SYSTEM: [&str; 5] = ["derpos.conf", "derpos.users", "autorun.txt", "drivers", "scripts"];
 const MAX_ITEMS: usize = 4096;
 const MAX_DEPTH: usize = 8;
 const MAX_FILE: u64 = 256 << 20;
@@ -38,7 +37,8 @@ pub(super) fn list(esp: &mut dyn FileSystem) -> Result<Vec<Item>> {
             if depth == 0 && STAYS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
                 continue;
             }
-            let known = SYSTEM.iter().find(|s| depth == 0 && s.eq_ignore_ascii_case(name));
+            let mut system_names = SYSTEM.iter().chain(&crate::autostart::NAMES);
+            let known = system_names.find(|s| depth == 0 && s.eq_ignore_ascii_case(name));
             let new = match known {
                 Some(known) => String::from(*known),
                 None if to == "/drivers" => name.to_ascii_lowercase(),
@@ -80,10 +80,17 @@ pub(super) fn verify(esp: &mut dyn FileSystem, system: &mut dyn FileSystem, item
     Ok(())
 }
 
+const ORIGINALS: [&str; 2] = [crate::session::store::FILE_NAME, crate::settings::store::FILE_NAME];
+
+/// Is a settings or accounts file still on the ESP?
+pub(super) fn has_originals(boot: &Volume) -> Result<bool> {
+    let mut esp = crate::fat32::mount(boot, false)?.ok_or("the boot partition is not FAT32")?;
+    Ok(ORIGINALS.iter().any(|name| esp.stat(&format!("/{name}")).is_ok()))
+}
+
 /// Settings and accounts leave the ESP (overwritten in place, then removed): a stale password hash must not stay on
 /// a partition that everything can read. All other files stay as a copy.
 pub(super) fn remove_originals(boot: &Volume) -> bool {
     let Ok(Some(mut esp)) = crate::fat32::mount(boot, true) else { return false };
-    let files = [crate::session::store::FILE_NAME, crate::settings::store::FILE_NAME];
-    files.iter().fold(true, |ok, name| crate::session::persist::scrub_in(esp.as_mut(), name) && ok)
+    ORIGINALS.iter().fold(true, |ok, name| crate::session::persist::scrub_in(esp.as_mut(), name) && ok)
 }
