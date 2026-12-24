@@ -92,6 +92,6 @@ speed, input, graphics, 16/32-bit compatibility first, then security and hardwar
 | 0.20 | Real hardware and drivers | released as v0.20.1: #9 interrupts, #10 USB, Linux network drivers through the translation layer (#39), I225/I226 (#78) and USB Ethernet drivers, #67 faster reads and USB UAS, #93 display resolution. Tested in QEMU; hardware tests and what needs them are in the milestone "Hardware tests" (#8, #11, #12, #39, #66, #72, #78, #94, #153), which blocks no release |
 | 0.21 | Programs and 32-bit compatibility | released as v0.21.0: 32-bit Linux programs (#33), Windows programs with sound, menus and installed Windows DLLs (#34, #77, #96), first 16-bit Windows programs (#95), DOS follow-ups (#65), #83 to #89, #92, #14, #16, #18, #43 scripting, #68; #15 kernel in the high half (identity map stays). Tested in QEMU. |
 | 0.22 | Interop with installed systems | released as v0.22.0: #26 guest (Linux and Windows PE), #27, #28 programs of installed systems, #41, #238. Tested in QEMU. |
-| 0.23 | Filesystems | #35, #21, #20, #19, #71 installer migration to DSystem |
-| 0.24 | Desktop and program follow-ups | #69 leftovers of the 0.22 desktop issues, #97; rest of the 0.21 issues: #234, #235, #236, #237, #239, #240; rest of 0.22: #253, #254 |
+| 0.23 | Filesystems | released: #35, #21, #20, #19, #122, #71 installer migration to DSystem |
+| 0.24 | Desktop and program follow-ups | #69 leftovers of the 0.22 desktop issues, #97; rest of the 0.21 issues: #234, #235, #236, #237, #239, #240; rest of 0.22: #253, #254; rest of 0.23: #271 |
 | 1.0 | Remote and platforms | #47 headless server and viewers, #13 ARM64 |
