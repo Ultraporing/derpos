@@ -9,8 +9,6 @@ use crate::sync::Lock;
 const PER_MESSAGE: usize = 16;
 /// Descriptors sent and not yet received, in all runs.
 const IN_FLIGHT: usize = 64;
-/// `struct cmsghdr`: length, level, type.
-const HEADER: usize = 16;
 /// The most control data looked at.
 const CONTROL: u64 = 256;
 const SOL_SOCKET: u32 = 1;
@@ -71,6 +69,12 @@ fn leads_to(files: &[OpenFile], target: &Arc<Pipe>) -> bool {
 }
 
 impl Process {
+    /// The width of the program's `long`: `struct cmsghdr` is a length that wide, level and type, and messages are
+    /// aligned to it.
+    fn long(&self) -> usize {
+        if self.compat_root != 0 { 4 } else { 8 }
+    }
+
     /// The descriptors the control data of a message names, as copies.
     fn named_descriptors(&mut self, control: u64, length: u64) -> Result<Vec<OpenFile>, i64> {
         if length > CONTROL {
@@ -81,24 +85,27 @@ impl Process {
         }
         // SAFETY: checked above to be readable
         let raw = unsafe { core::slice::from_raw_parts(control as *const u8, length as usize) }.to_vec();
+        let (long, header) = (self.long(), self.long() + 8);
         let (mut at, mut files) = (0, Vec::new());
-        while at + HEADER <= raw.len() {
-            let size = u64::from_le_bytes(raw[at..at + 8].try_into().unwrap());
+        while at + header <= raw.len() {
+            let mut length = [0; 8];
+            length[..long].copy_from_slice(&raw[at..at + long]);
+            let size = u64::from_le_bytes(length);
             let word = |i: usize| u32::from_le_bytes(raw[at + i..at + i + 4].try_into().unwrap());
-            if size < HEADER as u64 || size > (raw.len() - at) as u64 {
+            if size < header as u64 || size > (raw.len() - at) as u64 {
                 return Err(EINVAL);
             }
-            if (word(8), word(12)) != (SOL_SOCKET, SCM_RIGHTS) {
+            if (word(long), word(long + 4)) != (SOL_SOCKET, SCM_RIGHTS) {
                 return Err(EOPNOTSUPP); // credentials and the like are not there
             }
-            for number in raw[at + HEADER..at + size as usize].chunks_exact(4) {
+            for number in raw[at + header..at + size as usize].chunks_exact(4) {
                 if files.len() >= PER_MESSAGE {
                     return Err(EINVAL);
                 }
                 let descriptor = u32::from_le_bytes(number.try_into().unwrap()) as u64;
                 files.push(self.passable(descriptor)?);
             }
-            at += (size as usize).next_multiple_of(8);
+            at += (size as usize).next_multiple_of(long);
         }
         Ok(files)
     }
@@ -173,7 +180,8 @@ impl Process {
         cloexec: bool,
     ) -> Result<(u64, u32), i64> {
         let files = passed.take();
-        let fits = (room.saturating_sub(HEADER as u64) / 4).min(files.len() as u64) as usize;
+        let (long, header) = (self.long(), self.long() + 8);
+        let fits = (room.saturating_sub(header as u64) / 4).min(files.len() as u64) as usize;
         let mut cut = fits < files.len();
         let mut numbers = Vec::new();
         for file in files.into_iter().take(fits) {
@@ -190,14 +198,18 @@ impl Process {
         if numbers.is_empty() {
             return Ok((0, flags));
         }
-        let size = (HEADER + numbers.len()) as u64;
-        let mut message = size.to_le_bytes().to_vec();
+        let size = (header + numbers.len()) as u64;
+        let mut message = size.to_le_bytes()[..long].to_vec();
         message.extend_from_slice(&SOL_SOCKET.to_le_bytes());
         message.extend_from_slice(&SCM_RIGHTS.to_le_bytes());
         message.extend_from_slice(&numbers);
         if self.put(control, &message) != 0 {
+            // the program never learns their numbers
+            for number in numbers.chunks_exact(4) {
+                self.close(u32::from_le_bytes(number.try_into().unwrap()) as u64);
+            }
             return Err(EFAULT);
         }
-        Ok((size.next_multiple_of(8).min(room), flags))
+        Ok((size.next_multiple_of(long as u64).min(room), flags))
     }
 }
