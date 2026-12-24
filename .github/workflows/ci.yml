@@ -736,6 +736,53 @@ jobs:
             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb" \
             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:1500' 'cmd:umount'
           cd "$RUNNER_TEMP" && rm -rf hfsplus-read
+      - name: Write files and directories on HFS+
+        run: |
+          mkdir -p "$RUNNER_TEMP/hfsplus-write" && cd "$RUNNER_TEMP/hfsplus-write"
+          truncate -s 96M fs.img
+          mkfs.hfsplus -v DerpTest fs.img
+          mkdir mnt
+          sudo modprobe hfsplus || true
+          sudo mount -t hfsplus -o loop,rw,force fs.img mnt
+          sudo chown "$USER" mnt
+          dd if=/dev/urandom of=mnt/big.bin bs=1M count=3 status=none
+          echo gone > mnt/gone.txt
+          cat > mnt/t.ds <<'DS'
+          mkdir /d
+          repeat 300 I
+            write /d/file-$I.txt content $I
+          end
+          repeat 150 I
+            rm /d/file-$(( I * 2 )).txt
+          end
+          cp /big.bin /copy.bin
+          write -a /copy.bin tail
+          mkdir /d/sub
+          mv /d/file-1.txt /d/sub/renamed.txt
+          mv /d/sub /moved
+          write /grown.bin abc
+          truncate /grown.bin 500000
+          rm /gone.txt
+          echo DONE-HFS
+          DS
+          big=$(sha256sum mnt/big.bin | cut -d' ' -f1)
+          sudo umount mnt
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/hfsplus-write/boot" --disk disk.img \
+            'cmd:mount d0p1 -w' 'expect:(HFS+) read-write' 'cmd:ds -q -n 100000 /t.ds' 'expect:DONE-HFS' \
+            'cmd:umount' 'wait:1'
+          dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
+          fsck.hfsplus -f -n after.img
+          sudo mount -t hfsplus -o loop,ro,force after.img mnt
+          test "$(head -c 3145728 mnt/copy.bin | sha256sum | cut -d' ' -f1)" = "$big"
+          test "$(tail -c 4 mnt/copy.bin)" = tail
+          test "$(ls mnt/d | wc -l)" = 149
+          test "$(cat mnt/d/file-299.txt)" = "content 299"
+          test "$(cat mnt/moved/renamed.txt)" = "content 1"
+          test "$(stat -c %s mnt/grown.bin)" = 500000
+          test ! -e mnt/gone.txt
+          sudo umount mnt
+          cd "$RUNNER_TEMP" && rm -rf hfsplus-write
 
   # DerpOS runs a real Linux program, Alpine's static busybox (and a dynamically linked one with musl's ld.so).
   busybox:

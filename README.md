@@ -188,8 +188,9 @@ temporary file (`snapshot=on`).
   Windows 10 (compressed files are refused)
 - XFS (versions 4 and 5; with `mount -w` version 5 can be written: create, remove, rename, any size, through the log, [docs/volumes.md](docs/volumes.md#writing-xfs)), btrfs (one device, subvolumes, zlib, zstd and LZO compression; with `mount -w` files and folders can be
   created, removed, renamed and written, also in subvolumes with snapshots, [docs/volumes.md](docs/volumes.md#writing-btrfs)) and
-  HFS+/HFSX (macOS Extended) can be read (CI checks what is written with `xfs_repair`, `btrfs check` and a Linux
-  mount); all three are tested against images made by
+  HFS+/HFSX (macOS Extended) can be read and, without a journal, written ([docs/volumes.md](docs/volumes.md#writing-hfs);
+  CI checks what is written with `xfs_repair`, `btrfs check`, `fsck.hfsplus` and a Linux mount); all three are tested
+  against images made by
   `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS (macOS) can be read, unencrypted volumes only ([docs/volumes.md](docs/volumes.md#reading-apfs)); ReFS is recognized and named only, its on-disk format has no public specification; LUKS and BitLocker (Windows 7 and later, To Go; password, 48-digit recovery password or startup key file .BEK via `unlock --key`; AES-XTS, AES-CBC, Elephant diffuser) can be unlocked, see [docs/security.md](docs/security.md)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
