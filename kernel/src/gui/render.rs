@@ -1,5 +1,6 @@
 //! Draws the desktop: windows, taskbar, menus, message box, pointer.
 
+use super::caption::{self, Glyph};
 use super::draw::{BLACK, Rect};
 use super::tray::{self, Tray};
 use super::widgets::Ui;
@@ -40,11 +41,12 @@ impl Desktop<'_> {
             canvas.frame(window.frame, theme.window_edge);
             canvas.fill(window.title_bar(), if focused { theme.title_active } else { theme.title_inactive });
             canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 76) / 8, theme.title_text);
-            canvas.button(window.minimise_button(), "_", theme.face);
+            caption::button(canvas, window.minimise_button(), Glyph::Minimise, theme.face);
             if let Some(button) = window.maximise_button() {
-                canvas.button(button, if window.restore.is_some() { "\u{2750}" } else { "\u{25A1}" }, theme.face);
+                let glyph = if window.restore.is_some() { Glyph::Restore } else { Glyph::Maximise };
+                caption::button(canvas, button, glyph, theme.face);
             }
-            canvas.button(window.close_button(), "x", theme.close);
+            caption::button(canvas, window.close_button(), Glyph::Close, theme.close);
             if let Some(grip) = window.grip() {
                 for k in [4, 8, 12] {
                     canvas.fill(Rect::new(grip.x + grip.w - k, grip.y + grip.h - 2, k, 1), 0x606060);
@@ -118,7 +120,7 @@ impl Desktop<'_> {
         if let Some(login) = &self.login {
             login.draw(&mut self.canvas);
         }
-        self.canvas.cursor(self.x, self.y);
+        self.draw_pointer();
         self.canvas.present();
     }
 }

@@ -3,6 +3,8 @@
 //! task. While it runs it owns `files`, so the file browser ignores input.
 
 mod actions;
+mod caption;
+mod cursor;
 mod draw;
 mod explorer;
 mod focus;
@@ -22,6 +24,7 @@ mod pointer;
 mod present;
 mod rat;
 mod render;
+mod resize;
 mod scrollback;
 mod settings;
 mod slots;
@@ -91,7 +94,8 @@ struct Desktop<'a> {
     buttons: u8,
     device: (i32, i32),       // where the pointing device is, not held back by a program's ClipCursor
     drag: Option<(i32, i32)>, // pointer offset in the top window's frame
-    sizing: bool,             // the top window's corner is being dragged
+    sizing: Option<resize::Sizing>, // a window's edge or corner is being dragged
+    shown_pointer: resize::Pointer,
     start: Start,
     tray: Tray,
     notice: Option<MessageBox>,        // a modal message box
@@ -129,7 +133,7 @@ impl Desktop<'_> {
             App::Terminal(n) => (8 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
             App::Files => (width - 616, 90, 608, 360),
             App::Viewer => (220, 180, 560, 360),
-            App::Settings => (160, 40, 760, 540),
+            App::Settings => (160, 40, resize::SETTINGS_SIZE.0, resize::SETTINGS_SIZE.1),
             App::TaskManager => (180, 60, 780, 520),
             App::Native(id) => {
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
@@ -443,7 +447,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 buttons: 0,
                 device: (width as i32 / 2, height as i32 / 2),
                 drag: None,
-                sizing: false,
+                sizing: None,
+                shown_pointer: resize::Pointer::default(),
                 start: Start::default(),
                 tray: Tray::new(),
                 notice: None,

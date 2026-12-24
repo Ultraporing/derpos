@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Desktop windows (#97): all four edges and corners resize them, with double-arrow pointers while hovering and dragging. The title buttons look like those of Windows (line, square, cross); Settings can be maximised and enlarged, Windows programs with a sizing frame also when they have controls, and message and passphrase boxes have a close cross.
+
 ## 0.23.0
 
 - HFS+ writing (#21): files and folders can be created, removed, renamed and moved, and files written, extended and cut short, on HFS+ and HFSX volumes without a journal. Refused: journaled, locked or unclean volumes, hard links, compressed files and removing items with extended attributes. Checked with `fsck.hfsplus` and a Linux mount (docs/volumes.md).

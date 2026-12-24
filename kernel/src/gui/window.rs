@@ -1,6 +1,7 @@
-//! A window's frame: title bar, its three buttons, the corner that resizes, and minimise and maximise.
+//! A window's frame: title bar, its three buttons, the grip in the corner, and minimise and maximise.
 //! Minimised windows are kept aside (`Desktop::hidden`): they are not drawn, hit or given keys.
 
+use super::caption::SIZE;
 use super::draw::Rect;
 use super::{App, Desktop, TASKBAR, TITLE, native, native_menu, native_place, trace};
 
@@ -17,7 +18,7 @@ impl Window {
     }
 
     pub fn close_button(&self) -> Rect {
-        Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, 18, 18)
+        Rect::new(self.frame.x + self.frame.w - 22, self.frame.y + 4, SIZE, SIZE)
     }
 
     /// Tells a program window that the user gave it a new size.
@@ -32,14 +33,12 @@ impl Window {
         }
     }
 
-    /// Settings has a fixed layout; a program window with controls or without a sizing frame keeps the size its
-    /// program gave it (the windows of DOS programs, owned by no process, are scaled).
-    fn sizable(&self) -> bool {
+    /// A program window without a sizing frame keeps the size its program gave it (the windows of DOS programs,
+    /// owned by no process, are scaled). Every other window can be resized and maximised.
+    pub fn sizable(&self) -> bool {
         match self.app {
-            App::Settings => false,
             App::Native(id) => {
-                let frame = native::peek(id, |w| w.owner == 0 || w.place.style & native_place::THICK_FRAME != 0);
-                frame == Some(true) && native::children(id).is_empty()
+                native::peek(id, |w| w.owner == 0 || w.place.style & native_place::THICK_FRAME != 0) == Some(true)
             }
             _ => true,
         }
@@ -47,16 +46,16 @@ impl Window {
 
     pub fn maximise_button(&self) -> Option<Rect> {
         let close = self.close_button();
-        self.sizable().then(|| Rect::new(close.x - 20, close.y, 18, 18))
+        self.sizable().then(|| Rect::new(close.x - 20, close.y, SIZE, SIZE))
     }
 
     pub fn minimise_button(&self) -> Rect {
         let close = self.close_button();
         let left = if self.sizable() { 40 } else { 20 };
-        Rect::new(close.x - left, close.y, 18, 18)
+        Rect::new(close.x - left, close.y, SIZE, SIZE)
     }
 
-    /// The corner that resizes the window.
+    /// The marked corner that resizes the window (`resize.rs` has the other edges).
     pub fn grip(&self) -> Option<Rect> {
         (self.sizable() && self.restore.is_none())
             .then(|| Rect::new(self.frame.x + self.frame.w - 16, self.frame.y + self.frame.h - 16, 14, 14))
@@ -102,6 +101,8 @@ impl Desktop<'_> {
             }
         }
         window.resized();
+        let change = if window.restore.is_some() { "maximised" } else { "restored" };
+        trace::line(&alloc::format!("gui: window {change}"));
         self.drag = None;
     }
 
@@ -112,6 +113,7 @@ impl Desktop<'_> {
                 native_place::set_minimised(id, true, false);
             }
             self.hidden.push(window);
+            trace::line("gui: window minimised");
         }
         self.drag = None;
     }
