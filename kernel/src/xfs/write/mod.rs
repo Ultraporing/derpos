@@ -12,6 +12,7 @@ mod btree;
 mod dir;
 mod dirbuild;
 mod file;
+mod guard;
 mod ialloc;
 pub mod inode;
 mod logrec;

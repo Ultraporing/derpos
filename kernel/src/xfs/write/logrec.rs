@@ -95,7 +95,7 @@ impl<'a> Log<'a> {
     /// What a structure is (`XFS_BLFT_*`), so that recovery checks it with the right verifier.
     fn buffer_type(data: &[u8]) -> u16 {
         match &data[..4] {
-            b"AB3B" | b"AB3C" | b"IAB3" | b"FIB3" | b"RMB3" | b"R3FC" => 4,
+            b"AB3B" | b"AB3C" | b"IAB3" | b"FIB3" | b"RMB3" | b"R3FC" | b"BMA3" => 4,
             b"XAGF" => 5,
             b"XAFL" => 6,
             b"XAGI" => 7,

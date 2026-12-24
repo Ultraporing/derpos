@@ -120,7 +120,7 @@ impl Ag {
             ag.load_rmap(txn)?;
         }
         ag.load_free_list(txn)?;
-        ag.check_blocks()?;
+        ag.check_blocks(txn)?;
         ag.check_log(txn)?;
         Ok(ag)
     }
@@ -177,12 +177,13 @@ impl Ag {
     }
 
     /// The trees and the free list share their blocks among each other at the end, so each is there once and in use.
-    fn check_blocks(&self) -> Result<()> {
+    fn check_blocks(&self, txn: &Txn) -> Result<()> {
+        let log = |b: u32| super::guard::in_log(txn, self.no, b, 1);
         let mut all = self.tree_blocks.concat();
         all.extend_from_slice(&self.agfl);
         all.sort_unstable();
         let twice = all.windows(2).any(|w| w[0] == w[1]);
-        if twice || all.iter().any(|&b| b < self.first || b >= self.length || self.is_free(b, 1)) {
+        if twice || all.iter().any(|&b| b < self.first || b >= self.length || self.is_free(b, 1) || log(b)) {
             return Err("damaged XFS: a tree block is used twice or marked free");
         }
         Ok(())

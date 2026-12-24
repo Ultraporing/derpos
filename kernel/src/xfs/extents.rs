@@ -104,7 +104,7 @@ impl Xfs {
             if e.unwritten || e.start >= limit_block {
                 continue;
             }
-            let start = e.start * self.block_size;
+            let start = e.start.checked_mul(self.block_size).ok_or(BAD)?;
             if start >= size {
                 continue;
             }

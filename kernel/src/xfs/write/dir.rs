@@ -148,7 +148,7 @@ impl Txn<'_> {
             Image::Blocks { blocks, size } => {
                 let list = self.place_directory(inode.number, blocks, &mut mapped)?;
                 let tree = self.store_extents(inode, &list, &tree)?;
-                inode.set_blocks(list.iter().map(|e| e.count).sum::<u64>() + tree + attributes);
+                inode.set_fork_blocks(&list, tree, attributes)?;
                 inode.set_size(size);
             }
         }

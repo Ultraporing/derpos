@@ -32,6 +32,10 @@ pub struct Refcounts {
 }
 
 impl Refcounts {
+    pub fn tree_blocks(&self) -> &[u32] {
+        &self.blocks
+    }
+
     fn load(txn: &Txn, ag: &Ag) -> Result<Refcounts> {
         let (root, levels) = (be32(&ag.agf, 88)?, be32(&ag.agf, 92)?);
         let tree = btree::load(txn, ag.no, Tree::Refcount, root, levels)?;
@@ -65,6 +69,18 @@ impl Refcounts {
                 out.push(part(first, start as u64, r.owners));
             }
             let (from, to) = (first.max(start as u64), last.min(end));
+            if r.owners == u32::MAX {
+                // the true number of files is not known any more: the blocks are never given back
+                if from > at {
+                    free.push((at as u32, (from - at) as u32));
+                }
+                at = to;
+                out.push(part(from, to, r.owners));
+                if last > end {
+                    out.push(part(end, last, r.owners));
+                }
+                continue;
+            }
             if from > at {
                 free.push((at as u32, (from - at) as u32));
             }
@@ -96,10 +112,14 @@ impl Refcounts {
 impl Ag {
     /// Gives back the data blocks of one file; returns the pieces no other file holds.
     pub fn unshare(&mut self, txn: &Txn, start: u32, count: u32) -> Result<Vec<(u32, u32)>> {
+        Ok(self.refcounts(txn)?.drop_one(start, count))
+    }
+
+    pub fn refcounts(&mut self, txn: &Txn) -> Result<&mut Refcounts> {
         if self.refcounts.is_none() {
             self.refcounts = Some(Refcounts::load(txn, self)?);
         }
-        Ok(self.refcounts.as_mut().ok_or(BAD)?.drop_one(start, count))
+        self.refcounts.as_mut().ok_or(BAD)
     }
 }
 
@@ -142,5 +162,8 @@ pub fn selftest() -> bool {
     // from three files to two: one record with its neighbour of the same count
     let other = shared.drop_one(30, 5);
     let rest: Vec<(u32, u32, u32)> = shared.records.iter().map(|r| (r.start, r.count, r.owners)).collect();
-    free == [(8, 2), (20, 5)] && other.is_empty() && rest == [(30, 5, 2)]
+    let mut full = Refcounts { records: alloc::vec![record(10, 10, u32::MAX)], blocks: Vec::new(), changed: false };
+    let beside = full.drop_one(12, 10);
+    let stays = full.records.iter().map(|r| r.count).sum::<u32>() == 10 && full.records[0].owners == u32::MAX;
+    free == [(8, 2), (20, 5)] && other.is_empty() && rest == [(30, 5, 2)] && beside == [(20, 2)] && stays
 }

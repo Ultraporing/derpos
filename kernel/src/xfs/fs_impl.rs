@@ -140,7 +140,8 @@ impl Xfs {
         out.fill(0);
         let end = offset + n as u64;
         for e in self.extent_list(inode)? {
-            let (from, to) = (e.start * self.block_size, (e.start + e.count) * self.block_size);
+            let bytes = |block: u64| block.checked_mul(self.block_size).ok_or(BAD);
+            let (from, to) = (bytes(e.start)?, bytes(e.start.checked_add(e.count).ok_or(BAD)?)?);
             if e.unwritten || to <= offset || from >= end {
                 continue;
             }

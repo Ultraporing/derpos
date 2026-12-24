@@ -25,6 +25,7 @@ pub fn finish(txn: &mut Txn) -> Result<()> {
             alloc::vec![(block as u32, freed.count)]
         };
         for (start, count) in pieces {
+            super::guard::check(txn, &mut ag, start, count)?;
             ag.release(start, count)?;
         }
         txn.ags.insert(no, ag);
@@ -61,6 +62,11 @@ fn records(ag: &Ag) -> [Vec<u8>; 3] {
     [by_block, by_size, rmap]
 }
 
+/// The old blocks each tree keeps: its first ones that are still in the pool, as many as it needs.
+fn kept(ag: &Ag, need: &[usize; 3], pool: &[u32]) -> [Vec<u32>; 3] {
+    core::array::from_fn(|i| ag.tree_blocks[i].iter().copied().filter(|b| pool.contains(b)).take(need[i]).collect())
+}
+
 /// Moves blocks between the free space and the free list until the trees fit and the list has a sensible length.
 /// Returns how many blocks each tree takes; `pool` holds all blocks of the trees and the list.
 fn balance(txn: &Txn, ag: &mut Ag, pool: &mut Vec<u32>) -> Result<[usize; 3]> {
@@ -88,7 +94,10 @@ fn balance(txn: &Txn, ag: &mut Ag, pool: &mut Vec<u32>) -> Result<[usize; 3]> {
             }
         }
         if pool.len() > used + max {
-            let block = pool.pop().ok_or(BAD)?;
+            // never a block that a tree stays in: it would be free and a root at once
+            let kept = kept(ag, &need, pool);
+            let at = pool.iter().rposition(|b| !kept.iter().any(|mine| mine.contains(b))).ok_or(BAD)?;
+            let block = pool.remove(at);
             ag.unmap(block, 1, OWN_AG, 0)?;
             ag.release(block, 1)?;
             continue;
@@ -107,13 +116,9 @@ fn free_space(txn: &mut Txn, ag: &mut Ag) -> Result<()> {
     let need = balance(txn, ag, &mut pool)?;
     let records = records(ag);
     let mut roots = [(0, 0); 3];
-    let mut blocks: [Vec<u32>; 3] = Default::default();
-    let mut spare = Vec::new();
     // each tree keeps its own old blocks; what is missing comes from the others' surplus and the list
-    for i in 0..3 {
-        let old = &ag.tree_blocks[i];
-        blocks[i] = old[..need[i].min(old.len())].to_vec();
-    }
+    let mut blocks = kept(ag, &need, &pool);
+    let mut spare = Vec::new();
     spare.extend(pool.iter().copied().filter(|b| !blocks.iter().any(|mine| mine.contains(b))));
     spare.reverse();
     for i in 0..3 {

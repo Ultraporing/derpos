@@ -239,7 +239,8 @@ inode, reverse map and reference count B+trees. New chunks of inodes are allocat
 **Crash safety.** Every operation is one transaction in the XFS log: the changed metadata blocks are written to the
 log first, then in place, then the log is closed with an unmount record. File data is on disk before the log record.
 After a power cut Linux replays the log at the next mount and the operation is there as a whole or not at all.
-DerpOS does not replay XFS logs itself: it then mounts the volume read-only until Linux has done that.
+DerpOS does not replay XFS logs itself: `mount -w` of such a volume fails with a message until Linux has mounted it
+cleanly. Without `-w` it mounts, and shows the state before the replay, which may be half written.
 
 Refused for writing, with a message (reading still works): XFS version 4, block sizes other than 4096, directory
 blocks larger than a block, quotas, a realtime device, an external log, parent pointers, the metadata directory

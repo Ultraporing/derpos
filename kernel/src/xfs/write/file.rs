@@ -1,11 +1,11 @@
 //! The data of files: changing a range, cutting off and extending, always into new blocks (copy on write), so that the
 //! old content stays until the transaction is in the log.
 
-use super::Txn;
 use super::ag::{ATTR_FORK, BMBT_BLOCK, UNWRITTEN};
 use super::inode::{BTREE, Dinode, EXTENTS};
+use super::{Txn, verify};
 use crate::block::Result;
-use crate::xfs::{BAD, Extent};
+use crate::xfs::{BAD, Extent, be16, be64};
 use alloc::vec::Vec;
 
 /// The biggest file DerpOS makes (sparse beyond what is written).
@@ -64,10 +64,34 @@ impl Txn<'_> {
             self.fs.tree_blocks(&inode.view(), &mut tree)?;
         }
         let list = self.fs.extent_list(&inode.view())?;
+        if inode.format() == BTREE {
+            self.check_tree(inode, &tree, list.len() as u64)?;
+        }
         if list.windows(2).any(|w| w[0].start + w[0].count > w[1].start) {
             return Err("damaged XFS: overlapping extents");
         }
         Ok((list, tree))
+    }
+
+    /// Every block of an extent tree belongs to this file and this place and is intact, and its leaves hold as many
+    /// extents as the inode counts.
+    fn check_tree(&self, inode: &Dinode, blocks: &[u64], extents: u64) -> Result<()> {
+        let mut in_leaves = 0;
+        for &fsblock in blocks {
+            let position = self.fs.block_offset(fsblock)?;
+            let data = self.read(position, self.fs.block_size as usize)?;
+            verify(&data, 64)?;
+            if data[40..56] != self.geo.uuid || be64(&data, 24)? != position / 512 || be64(&data, 56)? != inode.number {
+                return Err("damaged XFS: an extent tree block of another file or place");
+            }
+            if be16(&data, 4)? == 0 {
+                in_leaves += be16(&data, 6)? as u64;
+            }
+        }
+        if in_leaves != extents || extents != inode.extent_count() {
+            return Err("damaged XFS: the extent tree and the inode do not agree");
+        }
+        Ok(())
     }
 
     /// Frees everything the attribute fork holds outside the inode.
@@ -200,8 +224,9 @@ impl Txn<'_> {
         }
         self.free_extents(inode.number, &removed, 0)?;
         let tree = self.store_extents(inode, &list, &tree)?;
-        inode.set_blocks(list.iter().map(|e| e.count).sum::<u64>() + tree + attributes);
+        inode.set_fork_blocks(&list, tree, attributes)?;
         inode.set_size(new_size);
+        inode.drop_privileges();
         inode.touch(true);
         Ok(())
     }

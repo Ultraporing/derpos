@@ -42,6 +42,21 @@ impl Dinode {
     pub fn set_blocks(&mut self, blocks: u64) {
         put64(&mut self.raw, 64, blocks);
     }
+    /// The block count: the extents of the data fork, the blocks of its tree and what the attribute fork holds.
+    pub fn set_fork_blocks(&mut self, list: &[Extent], tree: u64, attributes: u64) -> Result<()> {
+        let data = list.iter().try_fold(tree, |sum, e| sum.checked_add(e.count));
+        let all = data.and_then(|sum| sum.checked_add(attributes)).ok_or("damaged XFS: the block count is wrong")?;
+        self.set_blocks(all);
+        Ok(())
+    }
+    /// A file whose content or size changes loses set-user-ID, and set-group-ID if its group may run it (as Linux).
+    pub fn drop_privileges(&mut self) {
+        let mut mode = self.mode() & !0o4000;
+        if mode & 0o010 != 0 {
+            mode &= !0o2000;
+        }
+        put16(&mut self.raw, 2, mode);
+    }
     pub fn format(&self) -> u8 {
         self.raw[5]
     }

@@ -67,6 +67,19 @@ impl Inodes {
         Ok(Inodes { agi, chunks, tree_blocks: [tree.blocks, free_blocks], changed: false })
     }
 
+    pub fn tree_blocks(&self) -> impl Iterator<Item = &u32> {
+        self.tree_blocks.iter().flatten()
+    }
+
+    /// Is a block of `start..end` one that holds inodes? `per_log`: inodes per block, as a power of two.
+    pub fn in_chunks(&self, per_log: u32, start: u32, end: u64) -> bool {
+        let (first, limit) = ((start as u64) << per_log, end << per_log);
+        let from = first.saturating_sub(PER_CHUNK as u64 - 1).min(u32::MAX as u64) as u32;
+        self.chunks.range(from..).take_while(|(at, _)| (**at as u64) < limit).any(|(&at, chunk)| {
+            (0..PER_CHUNK).any(|slot| !chunk.hole(slot) && (first..limit).contains(&(at as u64 + slot as u64)))
+        })
+    }
+
     fn records(&self, sparse: bool, only_free: bool) -> Vec<u8> {
         let mut out = Vec::new();
         for (start, chunk) in self.chunks.iter().filter(|(_, c)| !only_free || c.free_count > 0) {
@@ -80,6 +93,15 @@ impl Inodes {
             out.extend_from_slice(&chunk.free.to_be_bytes());
         }
         out
+    }
+}
+
+impl Ag {
+    pub fn inodes(&mut self, txn: &Txn) -> Result<&mut Inodes> {
+        if self.inodes.is_none() {
+            self.inodes = Some(Inodes::load(txn, self.no)?);
+        }
+        self.inodes.as_mut().ok_or(BAD)
     }
 }
 
@@ -97,10 +119,11 @@ fn empty_inode(txn: &Txn, number: u64) -> Vec<u8> {
 
 impl Txn<'_> {
     fn inodes(&mut self, no: u64) -> Result<&mut Inodes> {
-        if self.ag(no)?.inodes.is_none() {
-            let inodes = Inodes::load(self, no)?;
-            self.ag(no)?.inodes = Some(inodes);
-        }
+        self.ag(no)?;
+        let mut ag = self.ags.remove(&no).ok_or(BAD)?;
+        let loaded = ag.inodes(self).map(|_| ());
+        self.ags.insert(no, ag);
+        loaded?;
         self.ag(no)?.inodes.as_mut().ok_or(BAD)
     }
 
