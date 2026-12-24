@@ -213,7 +213,10 @@ Out of scope for now: physical attacks, side channels between processes on one C
 - **Volumes mount read-only** unless `-w` is given; the writers check the file system state before they change it.
 - **Parsers return errors**: the file system drivers read fields through checked helpers (`le(...)?`) and refuse
   damaged structures instead of trusting sizes, counts and offsets. Tools: `derptool fuzz` damages images at
-  random and checks that mounting and walking never panics.
+  random and checks that mounting and walking never panics. `tools/fshost` (`derptool regress --only fs-robustness`)
+  runs the btrfs, XFS, HFS+ and APFS drivers on the host: fields of their metadata are changed with the checksums
+  made right again, known hostile shapes (pointers and chains that lead back) are built, and reading and writing
+  must end without panic, hang or huge allocation.
 - **TLS**: certificate chains are verified against built-in roots (`tls.rs`, `crypto/`); the crypto code has self
   tests with known vectors (`crypto/selftest.rs`). RSA keys under 2048 or over 8192 bits are refused. A stream that ends
   without `close_notify` is reported as cut off, and a clock set back before the build does not revive certificates that
@@ -235,8 +238,8 @@ Out of scope for now: physical attacks, side channels between processes on one C
 2. **No address space randomization**: programs and the window base are at fixed addresses (a program can still
    be linked as PIE). Stack canaries and a hardened allocator inside the kernel are missing.
 3. **Fuzzing is shallow**: the certificate parser and the decompressors are fuzzed with coverage guidance (`fuzz/`,
-   weekly in CI). The file systems only get random byte damage (`derptool fuzz`); structure-aware mutation and
-   coverage guidance would find more there. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
+   weekly in CI). btrfs, XFS, HFS+ and APFS get structure-aware mutation (`tools/fshost`), the other file systems
+   random byte damage (`derptool fuzz`); coverage guidance would find more in all of them. Network input (IP/TCP/TLS/DNS/DHCP) and PE/ELF loaders are not fuzzed yet.
 4. **Limits on work done for untrusted input**: recursion depth, directory sizes and allocation sizes taken from
    disk data need one audit pass (`mem::file_limit()` exists for file reads).
 5. **Process isolation inside Windows/Linux layers**: handles, registry, window messages and the `ranged` file

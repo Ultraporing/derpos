@@ -66,6 +66,7 @@ pub const GROUPS: &[Group] = &[
     storage::FS_4K,
     storage::EXT4_JOURNAL,
     storage::APFS,
+    storage::FS_ROBUSTNESS,
     storage::FS_IMAGES,
     devices::DOS_SOUND,
     devices::SOUND,

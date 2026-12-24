@@ -66,7 +66,7 @@ The root stays small: a new top-level entry needs a reason, a line here and in `
 | `userland/windows/` | Windows test programs and DerpOS's own DLLs |
 | `userland/doom/` | the Doom port |
 | `examples/` | example DerpScript files |
-| `tools/` | host tools: `derptool`, `run/` (the `run*.bat` start scripts), fixtures |
+| `tools/` | host tools: `derptool`, `fshost` (the file system drivers built for the host: power cuts, damaged volumes), `run/` (the `run*.bat` start scripts), fixtures |
 | `docs/` | documentation and screenshots |
 | `fuzz/` | fuzz targets |
 | `.scratch/`, `build-rs/` | not in git: temporary files and build output; clean `.scratch/` after tests |
