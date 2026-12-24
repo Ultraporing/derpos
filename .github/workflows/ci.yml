@@ -81,6 +81,11 @@ jobs:
           ./target/x86_64-unknown-linux-musl/release/hello-std x | grep "sum 55"
           ./target/x86_64-unknown-linux-musl/release/hello-std ls . | grep "Cargo.toml"
           ./target/x86_64-unknown-linux-musl/release/hello-std size Cargo.toml | grep "bytes"
+      - name: The 32-bit C library test program builds
+        working-directory: userland/libc32
+        run: |
+          rustup target add i686-unknown-linux-musl
+          cargo build --release --locked
       - name: Build the Windows test program for the boot test
         working-directory: userland/windows/win
         run: |

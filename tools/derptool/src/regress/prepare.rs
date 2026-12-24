@@ -26,11 +26,20 @@ fn tone_wav() -> Vec<u8> {
     w
 }
 
-/// Builds the guest programs (the five cargo builds run side by side).
+/// Where the i386 program's standard library is, if rustup did not install it: DERP_I686_SYSROOT names an unpacked
+/// `rust-std-i686-unknown-linux-musl` (a path without spaces).
+fn libc32_env() -> Vec<(&'static str, String)> {
+    let sysroot = std::env::var("DERP_I686_SYSROOT").ok().filter(|p| !p.is_empty());
+    let flags = sysroot.map(|p| ("CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_RUSTFLAGS", format!("--sysroot={p}")));
+    flags.into_iter().collect()
+}
+
+/// Builds the guest programs (the six cargo builds run side by side).
 fn build_guests(root: &Path, tmp: &Path, nopie_dir: &Path) {
     let flags = "-C target-feature=+crt-static -C relocation-model=static -C linker=rust-lld -C link-self-contained=yes -C link-arg=-no-pie";
     std::thread::scope(|s| {
         s.spawn(|| cargo_build(root, tmp, "userland/linux/std", &[]));
+        s.spawn(|| cargo_build(root, tmp, "userland/libc32", &libc32_env()));
         s.spawn(|| {
             let env = [("CARGO_TARGET_DIR", s_(nopie_dir)), ("RUSTFLAGS", flags.to_string())];
             cargo_build(root, tmp, "userland/linux/std", &env)
@@ -51,6 +60,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
     let demo = root.join("userland/linux/demo/target").join("x86_64-unknown-none").join("release").join("demo");
     let musl = linux(&root.join("userland/linux/std").join("target"));
     let nopie = linux(&nopie_dir);
+    let libc32 = root.join("userland/libc32/target").join("i686-unknown-linux-musl").join("release").join("libc32");
     let winexe = windows("userland/windows/win", "hello-win.exe");
     let winstd = root.join("userland/windows/winstd").join("target").join("release").join("hello-winstd.exe");
     // the same program with a 96 MiB longer image (#84), and one with an image no program may have
@@ -124,7 +134,7 @@ pub fn prepare_programs(root: &Path, tmp: &Path, work: &Path, udisk: &Path) {
             format!("X86.ELF={}", i386.display()),
             format!("X86DYN.ELF={}", dynamic_file.display()),
             format!("X86LD.SO={}", linker_file.display()),
-            format!("XLIBC.ELF={}", root.join("tools").join("fixtures").join("libc32.elf").display()),
+            format!("XLIBC.ELF={}", libc32.display()),
             format!("XBAD.ELF={}", bad.display()),
             format!("XBADLD.SO={}", bad_interpreter.display()),
             format!("TONE.WAV={}", tone.display()),

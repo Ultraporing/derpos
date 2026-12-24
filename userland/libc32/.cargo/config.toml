@@ -1,0 +1,10 @@
+# A static i386 program for Linux with the musl C library, linked by the linker that comes with Rust.
+# Needs: rustup target add i686-unknown-linux-musl
+[build]
+target = "i686-unknown-linux-musl"
+
+[target.i686-unknown-linux-musl]
+rustflags = [
+    "-C", "target-feature=+crt-static", "-C", "relocation-model=static", "-C", "link-self-contained=yes",
+    "-C", "linker-flavor=ld.lld", "-C", "linker=rust-lld",
+]
