@@ -1,5 +1,6 @@
 //! Draws the desktop: windows, taskbar, menus, message box, pointer.
 
+use super::caption::{self, Glyph};
 use super::draw::{BLACK, Rect};
 use super::tray::{self, Tray};
 use super::widgets::Ui;
@@ -40,11 +41,12 @@ impl Desktop<'_> {
             canvas.frame(window.frame, theme.window_edge);
             canvas.fill(window.title_bar(), if focused { theme.title_active } else { theme.title_inactive });
             canvas.label(window.frame.x + 8, window.frame.y + 5, &title, (window.frame.w - 76) / 8, theme.title_text);
-            canvas.button(window.minimise_button(), "_", theme.face);
+            caption::button(canvas, window.minimise_button(), Glyph::Minimise, theme.face);
             if let Some(button) = window.maximise_button() {
-                canvas.button(button, if window.restore.is_some() { "\u{2750}" } else { "\u{25A1}" }, theme.face);
+                let glyph = if window.restore.is_some() { Glyph::Restore } else { Glyph::Maximise };
+                caption::button(canvas, button, glyph, theme.face);
             }
-            canvas.button(window.close_button(), "x", theme.close);
+            caption::button(canvas, window.close_button(), Glyph::Close, theme.close);
             if let Some(grip) = window.grip() {
                 for k in [4, 8, 12] {
                     canvas.fill(Rect::new(grip.x + grip.w - k, grip.y + grip.h - 2, k, 1), 0x606060);
@@ -77,13 +79,15 @@ impl Desktop<'_> {
                 }
                 App::Native(id) => {
                     let size = self.natives.iter().find(|n| n.0 == id).map_or((content.w, content.h), |n| (n.2, n.3));
-                    let shown = window::fit(content, size);
+                    let shown = window::shown(id, content, size);
+                    canvas.clip(Some(content));
                     if shown.w == size.0 && shown.h == size.1 {
                         native::pixels(id, |y, row| canvas.blit_row(shown.x, shown.y + y, row));
                     } else {
                         canvas.fill(content, 0x000000);
                         scaled(canvas, id, shown, size);
                     }
+                    canvas.clip(None);
                     super::native_widgets::draw(canvas, content, id);
                     super::menubar::draw_bar(canvas, window, (self.x, self.y));
                 }
@@ -118,7 +122,7 @@ impl Desktop<'_> {
         if let Some(login) = &self.login {
             login.draw(&mut self.canvas);
         }
-        self.canvas.cursor(self.x, self.y);
+        self.draw_pointer();
         self.canvas.present();
     }
 }

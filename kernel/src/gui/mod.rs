@@ -3,6 +3,8 @@
 //! task. While it runs it owns `files`, so the file browser ignores input.
 
 mod actions;
+mod caption;
+mod cursor;
 mod draw;
 mod explorer;
 mod focus;
@@ -22,6 +24,7 @@ mod pointer;
 mod present;
 mod rat;
 mod render;
+mod resize;
 mod scrollback;
 mod settings;
 mod slots;
@@ -91,7 +94,8 @@ struct Desktop<'a> {
     buttons: u8,
     device: (i32, i32),       // where the pointing device is, not held back by a program's ClipCursor
     drag: Option<(i32, i32)>, // pointer offset in the top window's frame
-    sizing: bool,             // the top window's corner is being dragged
+    sizing: Option<resize::Sizing>, // a window's edge or corner is being dragged
+    shown_pointer: resize::Pointer,
     start: Start,
     tray: Tray,
     notice: Option<MessageBox>,        // a modal message box
@@ -129,7 +133,7 @@ impl Desktop<'_> {
             App::Terminal(n) => (8 + 36 * n as i32, 40 + 30 * n as i32, 652, 412),
             App::Files => (width - 616, 90, 608, 360),
             App::Viewer => (220, 180, 560, 360),
-            App::Settings => (160, 40, 760, 540),
+            App::Settings => (160, 40, resize::SETTINGS_SIZE.0, resize::SETTINGS_SIZE.1),
             App::TaskManager => (180, 60, 780, 520),
             App::Native(id) => {
                 let (w, h) = self.natives.iter().find(|n| n.0 == id).map_or((300, 200), |n| (n.2, n.3));
@@ -259,11 +263,10 @@ impl Desktop<'_> {
     fn native_point(&self, window: &Window) -> Option<u64> {
         let App::Native(id) = window.app else { return None };
         let size = self.natives.iter().find(|n| n.0 == id).map(|n| (n.2, n.3))?;
-        let shown = window::fit(window.content(), size);
+        let shown = window::shown(id, window.content(), size);
         let back =
             |at: i32, from: i32, to: i32| (i64::from(at) * i64::from(to) / i64::from(from.max(1))) as u64 & 0xFFFF;
-        shown
-            .contains(self.x, self.y)
+        (shown.contains(self.x, self.y) && window.content().contains(self.x, self.y))
             .then(|| back(self.y - shown.y, shown.h, size.1) << 16 | back(self.x - shown.x, shown.w, size.0))
     }
 
@@ -295,12 +298,16 @@ impl Desktop<'_> {
         // SAFETY: the console's framebuffer, as when the desktop started
         self.canvas = unsafe { Canvas::new(fb, width, height, stride, bgr) };
         let (width, height) = (self.canvas.width, self.canvas.height);
-        for window in &mut self.windows {
-            let f = &mut window.frame;
-            f.w = f.w.min(width);
-            f.h = f.h.min(height - TASKBAR);
-            f.x = f.x.clamp(0, width - f.w);
-            f.y = f.y.clamp(0, height - TASKBAR - f.h);
+        let screen = Rect::new(0, 0, width, height - TASKBAR);
+        for window in self.windows.iter_mut().chain(&mut self.hidden) {
+            match &mut window.restore {
+                Some(old) => {
+                    *old = old.inside(screen);
+                    window.frame = screen;
+                    window.resized();
+                }
+                None => window.frame = window.frame.inside(screen),
+            }
         }
         self.x = self.x.min(width - 1);
         self.y = self.y.min(height - 1);
@@ -443,7 +450,8 @@ pub fn run(runtime: &efi::RuntimeServices, files: &mut Files) {
                 buttons: 0,
                 device: (width as i32 / 2, height as i32 / 2),
                 drag: None,
-                sizing: false,
+                sizing: None,
+                shown_pointer: resize::Pointer::default(),
                 start: Start::default(),
                 tray: Tray::new(),
                 notice: None,

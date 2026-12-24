@@ -1,5 +1,6 @@
 //! A modal message box: errors of the desktop (a mount that failed, an encrypted volume) are shown here.
 
+use super::caption::{self, Glyph};
 use super::draw::{BLACK, Canvas, Rect, WHITE};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,9 +42,14 @@ impl MessageBox {
         Rect::new(f.x + (f.w - 80) / 2, f.y + f.h - 40, 80, 26)
     }
 
-    /// Did the click hit OK?
+    fn close(&self, screen: (i32, i32)) -> Rect {
+        let f = self.frame(screen);
+        Rect::new(f.x + f.w - 22, f.y + 4, caption::SIZE, caption::SIZE)
+    }
+
+    /// Did the click hit OK or the close button?
     pub fn press(&self, screen: (i32, i32), x: i32, y: i32) -> bool {
-        self.ok(screen).contains(x, y)
+        self.ok(screen).contains(x, y) || self.close(screen).contains(x, y)
     }
 
     pub fn draw(&self, canvas: &mut Canvas, pointer: (i32, i32), pressed: bool) {
@@ -53,7 +59,8 @@ impl MessageBox {
         canvas.fill(f, 0xC0C0C0);
         canvas.frame(f, 0x202020);
         canvas.fill(Rect::new(f.x + 2, f.y + 2, f.w - 4, 22), 0xA02020);
-        canvas.label(f.x + 8, f.y + 5, &self.title, (f.w - 16) / 8, WHITE);
+        canvas.label(f.x + 8, f.y + 5, &self.title, (f.w - 40) / 8, WHITE);
+        caption::button(canvas, self.close(screen), Glyph::Close, super::theme::palette().close);
         for (n, line) in self.lines.iter().enumerate() {
             canvas.label(f.x + 12, f.y + 38 + n as i32 * 18, line, COLUMNS as i32, BLACK);
         }

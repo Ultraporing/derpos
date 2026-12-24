@@ -56,6 +56,8 @@ fn list(canvas: &mut Canvas, r: Rect, child: &Child) {
 }
 
 pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
+    // a window the user made smaller than its program laid it out does not show what hangs over
+    canvas.clip(Some(content));
     for (child, pressed) in super::native_children::children(id) {
         let (x, y, w, h) = child.rect;
         let r = Rect::new(content.x + x, content.y + y, w, h);
@@ -68,4 +70,5 @@ pub(super) fn draw(canvas: &mut Canvas, content: Rect, id: u32) {
             _ => canvas.label(r.x, r.y + (r.h - 16).max(0) / 2, &child.text, r.w, 0x000000),
         }
     }
+    canvas.clip(None);
 }
