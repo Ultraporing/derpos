@@ -44,6 +44,12 @@ pub struct Place {
     pub encrypted: Option<bool>,
 }
 
+/// APFS is told by an exact magic in the first sector: when its driver refuses such a volume, no later one may mount
+/// what an older file system left on it.
+fn refusal_is_final(driver: &str) -> bool {
+    driver == "APFS"
+}
+
 impl Files {
     /// The volume that is mounted and whether it is writable.
     pub fn mounted_volume(&self) -> Option<(&str, bool)> {
@@ -164,7 +170,12 @@ impl Files {
                 }
                 Ok(None) => {}
                 // recognized, but could not mount
-                Err(reason) => error = MountError { driver: Some(driver), identified: None, reason },
+                Err(reason) => {
+                    error = MountError { driver: Some(driver), identified: None, reason };
+                    if refusal_is_final(driver) {
+                        break;
+                    }
+                }
             }
         }
         super::claims::release_one(&name);
@@ -188,9 +199,11 @@ impl Files {
         if volume.foreign().is_some() {
             return Err("no supported filesystem");
         }
-        for (_, mount) in DRIVERS {
-            if let Ok(Some(fs)) = mount(&volume, false) {
-                return Ok(fs);
+        for (driver, mount) in DRIVERS {
+            match mount(&volume, false) {
+                Ok(Some(fs)) => return Ok(fs),
+                Err(reason) if refusal_is_final(driver) => return Err(reason),
+                _ => {}
             }
         }
         Err("no supported filesystem")

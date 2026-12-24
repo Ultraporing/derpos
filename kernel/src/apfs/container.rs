@@ -29,26 +29,37 @@ pub struct Container {
     cache: BTreeMap<u64, Arc<Vec<u8>>>,
 }
 
-/// One volume of the container. `refused` names why it is not read (its tree is then meaningless).
+/// One volume of the container. `refused` names why it is not read, damage included (its tree is then meaningless).
 pub struct Fs {
     pub name: String,
     pub refused: Option<&'static str>,
     pub case_insensitive: bool,
-    /// Names are stored with their hash (volumes that ignore case or normalization).
-    pub hashed_names: bool,
     pub tree: Tree,
 }
 
 impl Container {
     /// Bytes at `offset` of the partition.
     pub fn read_bytes(&self, offset: u64, out: &mut [u8]) -> Result<()> {
-        let skip = (offset % 512) as usize;
-        if skip == 0 && out.len().is_multiple_of(512) {
-            return self.device.read(offset / 512, out);
+        // only a partial first or last sector goes through a buffer of its own
+        let (mut sector, skip) = (offset / 512, (offset % 512) as usize);
+        let mut partial = [0u8; 512];
+        let mut out = out;
+        if skip != 0 {
+            self.device.read(sector, &mut partial)?;
+            let (head, rest) = out.split_at_mut((512 - skip).min(out.len()));
+            head.copy_from_slice(&partial[skip..skip + head.len()]);
+            out = rest;
+            sector += 1;
         }
-        let mut buffer = alloc::vec![0u8; (skip + out.len()).div_ceil(512) * 512];
-        self.device.read(offset / 512, &mut buffer)?;
-        out.copy_from_slice(&buffer[skip..skip + out.len()]);
+        let whole = out.len() / 512 * 512;
+        let (middle, tail) = out.split_at_mut(whole);
+        if !middle.is_empty() {
+            self.device.read(sector, middle)?;
+        }
+        if !tail.is_empty() {
+            self.device.read(sector + whole as u64 / 512, &mut partial)?;
+            tail.copy_from_slice(&partial[..tail.len()]);
+        }
         Ok(())
     }
 
@@ -79,11 +90,8 @@ impl Container {
         if !(4096..=65536).contains(&block_size) || !block_size.is_power_of_two() {
             return Err("damaged APFS superblock");
         }
-        let blocks = le64(first, 40)?;
-        let fits = blocks.checked_mul(block_size as u64 / 512).is_some_and(|sectors| sectors <= device.sectors);
-        if blocks == 0 || !fits {
-            return Err("damaged APFS superblock (larger than the partition)");
-        }
+        // until the newest superblock says how large the container is, the partition is the bound
+        let blocks = device.sectors / (block_size as u64 / 512);
         let mut container = Container { device: device.clone(), block_size, blocks, cache: BTreeMap::new() };
         let superblock = container.newest_superblock()?;
         let volumes = container.volumes(&superblock)?;
@@ -110,13 +118,14 @@ impl Container {
             let superblock = header.kind == format::TYPE_SUPERBLOCK
                 && block.get(32..36) == Some(MAGIC)
                 && le32(&block, 36)? as usize == self.block_size
-                && le64(&block, 40)? == self.blocks;
+                && (1..=self.blocks).contains(&le64(&block, 40)?);
             if superblock && newest.as_ref().is_none_or(|n| header.xid > n.0) {
                 newest = Some((header.xid, block));
             }
         }
         let (_, block) = newest.ok_or("damaged APFS filesystem (no valid checkpoint)")?;
         check_features(&block)?;
+        self.blocks = le64(&block, 40)?;
         Ok(block)
     }
 
@@ -133,18 +142,20 @@ impl Container {
             if oid == 0 {
                 continue;
             }
-            let paddr = self.resolve(map, oid)?;
-            let block = self.block(paddr)?;
-            let header = Header::read(&block)?;
-            if header.kind != format::TYPE_VOLUME || header.oid != oid || block.get(32..36) != Some(VOLUME_MAGIC) {
-                return Err(BAD);
-            }
-            out.push(self.volume(&block, xid)?);
+            // a damaged volume is named as such and does not keep the others from being read
+            out.push(self.volume(map, oid).unwrap_or_else(Fs::damaged));
         }
         Ok(out)
     }
 
-    fn volume(&mut self, block: &[u8], xid: u64) -> Result<Fs> {
+    fn volume(&mut self, map: Omap, oid: u64) -> Result<Fs> {
+        let paddr = self.resolve(map, oid)?;
+        let block = self.block(paddr)?;
+        let header = Header::read(&block)?;
+        if header.kind != format::TYPE_VOLUME || header.oid != oid || block.get(32..36) != Some(VOLUME_MAGIC) {
+            return Err(BAD);
+        }
+        let block: &[u8] = &block;
         let features = le64(block, 56)?;
         let raw = block.get(704..960).ok_or(BAD)?;
         let name = String::from_utf8_lossy(raw.split(|&b| b == 0).next().unwrap_or_default()).into_owned();
@@ -158,21 +169,23 @@ impl Container {
         } else {
             None
         };
-        let mut tree = Tree { root: le64(block, 136)?, map: None, subtype: format::TYPE_FSTREE };
+        let hashed = features & (CASE_INSENSITIVE | NORMALIZATION_INSENSITIVE) != 0;
+        let mut tree = Tree { root: le64(block, 136)?, map: None, subtype: format::TYPE_FSTREE, hashed };
         if refused.is_none() {
-            let map: Omap = self.omap(le64(block, 128)?, xid)?;
+            let volume_map: Omap = self.omap(le64(block, 128)?, map.xid)?;
             // the storage class in the type: physical trees need no map
             if le32(block, 116)? & 0x4000_0000 == 0 {
-                tree.map = Some(map);
+                tree.map = Some(volume_map);
             }
         }
-        Ok(Fs {
-            name,
-            refused,
-            case_insensitive: features & CASE_INSENSITIVE != 0,
-            hashed_names: features & (CASE_INSENSITIVE | NORMALIZATION_INSENSITIVE) != 0,
-            tree,
-        })
+        Ok(Fs { name, refused, case_insensitive: features & CASE_INSENSITIVE != 0, tree })
+    }
+}
+
+impl Fs {
+    fn damaged(reason: &'static str) -> Fs {
+        let tree = Tree { root: 0, map: None, subtype: format::TYPE_FSTREE, hashed: false };
+        Fs { name: String::new(), refused: Some(reason), case_insensitive: false, tree }
     }
 }
 

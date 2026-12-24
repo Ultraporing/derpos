@@ -29,9 +29,12 @@ struct Apfs {
     volumes: Vec<Fs>,
     /// The extents of the file read last: (volume, data stream, extents).
     last: Option<(usize, u64, Vec<Extent>)>,
+    /// The path looked up last and what it named: a file read in pieces is not searched for each time.
+    found: Option<(String, Target)>,
 }
 
 /// What a path names.
+#[derive(Clone, Copy)]
 enum Target {
     /// The list of volumes (containers with several).
     Volumes,
@@ -55,6 +58,17 @@ impl Apfs {
     }
 
     fn lookup(&mut self, path: &str) -> Result<Target> {
+        if let Some((last, target)) = &self.found
+            && last == path
+        {
+            return Ok(*target);
+        }
+        let target = self.search_path(path)?;
+        self.found = Some((String::from(path), target));
+        Ok(target)
+    }
+
+    fn search_path(&mut self, path: &str) -> Result<Target> {
         let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
         let volume = if self.volumes.len() == 1 {
             0
@@ -84,19 +98,19 @@ impl Apfs {
         Ok(Target::Object { volume, id, inode })
     }
 
-    fn entry(&mut self, volume: usize, name: String, id: u64, inode: &Inode) -> DirEntry {
+    fn entry(&mut self, volume: usize, name: String, id: u64, inode: &Inode) -> Result<DirEntry> {
         let fs = &self.volumes[volume];
         let (kind, size) = match inode.mode & TYPE_MASK {
             DIRECTORY => (Kind::Directory, 0),
             SYMLINK => {
-                let target = self.container.attribute(fs, id, "com.apple.fs.symlink").ok().flatten();
-                let target = target.unwrap_or_default();
+                let target = self.container.attribute(fs, id, "com.apple.fs.symlink")?;
+                let target = target.ok_or("damaged APFS filesystem (a link without its target)")?;
                 let target = target.split(|&b| b == 0).next().unwrap_or_default();
                 (Kind::Symlink(String::from_utf8_lossy(target).into_owned()), target.len() as u64)
             }
             _ => (Kind::File, inode.size),
         };
-        DirEntry { name, kind, size }
+        Ok(DirEntry { name, kind, size })
     }
 
     /// The volumes as folders; names a path cannot hold are replaced, and doubles numbered.
@@ -147,7 +161,7 @@ impl FileSystem for Apfs {
     }
 
     fn case_sensitive(&self) -> bool {
-        self.volumes.iter().all(|fs| !fs.case_insensitive)
+        self.volumes.iter().filter(|fs| fs.refused.is_none()).all(|fs| !fs.case_insensitive)
     }
 
     fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
@@ -159,10 +173,11 @@ impl FileSystem for Apfs {
         let mut children = self.container.children(&self.volumes[volume], id)?;
         // the tree keeps hashed names in the order of their hashes
         children.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut out = Vec::with_capacity(children.len());
+        let mut out = Vec::new();
+        out.try_reserve_exact(children.len()).map_err(|_| "APFS folder with too many entries")?;
         for child in children {
             let inode = self.container.inode(&self.volumes[volume], child.id)?;
-            out.push(self.entry(volume, child.name, child.id, &inode));
+            out.push(self.entry(volume, child.name, child.id, &inode)?);
         }
         Ok(out)
     }
@@ -171,7 +186,7 @@ impl FileSystem for Apfs {
         let name = String::from(path.trim_end_matches('/').rsplit('/').next().unwrap_or_default());
         Ok(match self.lookup(path)? {
             Target::Volumes => DirEntry { name: String::from("/"), kind: Kind::Directory, size: 0 },
-            Target::Object { volume, id, inode } => self.entry(volume, name, id, &inode),
+            Target::Object { volume, id, inode } => self.entry(volume, name, id, &inode)?,
         })
     }
 
@@ -230,16 +245,16 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         return Err("APFS can only be read (mount without -w)");
     }
     let (container, mut volumes) = Container::open(volume, &first)?;
-    if volumes.iter().all(|fs| fs.refused.is_some()) {
-        return Err(volumes.first().and_then(|fs| fs.refused).unwrap_or("APFS container without volumes"));
-    }
     folder_names(&mut volumes);
-    let mut apfs = Apfs { container, volumes, last: None };
+    let mut apfs = Apfs { container, volumes, last: None, found: None };
     // the root must be there, so that a damaged tree is said at once
-    for i in 0..apfs.volumes.len() {
-        if apfs.volumes[i].refused.is_none() {
-            apfs.container.inode(&apfs.volumes[i], ROOT_FOLDER)?;
+    for fs in &mut apfs.volumes {
+        if fs.refused.is_none() {
+            fs.refused = apfs.container.inode(fs, ROOT_FOLDER).err();
         }
+    }
+    if apfs.volumes.iter().all(|fs| fs.refused.is_some()) {
+        return Err(apfs.volumes.first().and_then(|fs| fs.refused).unwrap_or("APFS container without volumes"));
     }
     Ok(Some(Box::new(apfs)))
 }

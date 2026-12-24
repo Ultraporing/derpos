@@ -1,10 +1,12 @@
 //! B-trees and object maps (Apple File System Reference, "B-Trees", "Object Maps"). A tree is descended only towards
-//! the records asked for; levels must fall by one at each step and the number of nodes per search is bounded, so a
-//! tree built to loop or to fan out ends in an error.
+//! the records asked for. Levels fall by one at each step, keys rise within a node, no node is entered twice and one
+//! small budget covers a search with the object map lookups inside it, so a tree built to loop or to fan out ends in an
+//! error.
 
 use super::Container;
 use super::format::{self, BAD, Header, le16, le32, le64};
 use crate::block::Result;
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use core::cmp::Ordering;
 
@@ -15,7 +17,14 @@ const UNSUPPORTED: u16 = 0x8 | 0x10; // hashed (sealed volumes), no object heade
 const NODE_HEADER: usize = 56;
 const INFO: usize = 40;
 const MAX_LEVEL: u16 = 12;
-const MAX_NODES: u32 = 1 << 18;
+/// Nodes one search may read; a folder of 2^18 entries needs about a third.
+const MAX_WORK: u32 = 1 << 16;
+const XATTR: u64 = 4;
+const SIBLING_LINK: u64 = 5;
+const FILE_EXTENT: u64 = 8;
+const DIR_RECORD: u64 = 9;
+const SNAPSHOT_NAME: u64 = 11;
+const FILE_INFO: u64 = 13;
 
 /// Where a tree starts and how its child pointers are to be read.
 #[derive(Clone, Copy)]
@@ -24,6 +33,8 @@ pub struct Tree {
     /// `root` and the pointers below it are block numbers (no map), or object ids resolved by this object map.
     pub map: Option<Omap>,
     pub subtype: u32,
+    /// Directory keys carry the hash of their name (volumes that ignore case or normalization).
+    pub hashed: bool,
 }
 
 /// An object map as of one transaction.
@@ -96,21 +107,62 @@ pub struct Search<'a> {
 struct Walk {
     tree: Tree,
     sizes: (usize, usize),
-    nodes: u32,
+    seen: BTreeSet<u64>,
+}
+
+/// The numbers a key is ordered by, then its name.
+fn rank(tree: Tree, key: &[u8]) -> Result<((u64, u64, u64), &[u8])> {
+    let head = le64(key, 0)?;
+    if tree.subtype == format::TYPE_OMAP {
+        return Ok(((head, le64(key, 8)?, 0), &[]));
+    }
+    let (id, kind) = (head & 0x0FFF_FFFF_FFFF_FFFF, head >> 60);
+    let (number, name_at) = match kind {
+        DIR_RECORD if tree.hashed => (u64::from(le32(key, 8)?), Some(12)),
+        DIR_RECORD | XATTR | SNAPSHOT_NAME => (0, Some(10)),
+        SIBLING_LINK | FILE_EXTENT | FILE_INFO => (le64(key, 8)?, None),
+        _ => (0, None),
+    };
+    let name = match name_at {
+        Some(at) => key.get(at..).ok_or(BAD)?,
+        None => &[],
+    };
+    Ok(((id, kind, number), name))
+}
+
+/// May `key` come after `previous` in a node? Names with one hash have an order of their own (case folding), so they
+/// only have to differ.
+fn follows(tree: Tree, previous: &[u8], key: &[u8]) -> Result<bool> {
+    let ((before, first), (after, second)) = (rank(tree, previous)?, rank(tree, key)?);
+    Ok(match before.cmp(&after) {
+        Ordering::Less => true,
+        Ordering::Greater => false,
+        Ordering::Equal if tree.hashed && after.1 == DIR_RECORD => first != second,
+        Ordering::Equal => first < second,
+    })
 }
 
 impl Container {
     /// Visits, in key order, every record of `tree` that `search.order` calls equal.
     pub fn search(&mut self, tree: Tree, search: &mut Search<'_>) -> Result<()> {
-        let mut walk = Walk { tree, sizes: (0, 0), nodes: 0 };
-        self.descend(&mut walk, tree.root, None, search).map(|_| ())
+        self.search_within(tree, search, &mut { MAX_WORK })
     }
 
-    fn node(&mut self, tree: Tree, id: u64, root: bool) -> Result<Node> {
+    fn search_within(&mut self, tree: Tree, search: &mut Search<'_>, budget: &mut u32) -> Result<()> {
+        let mut walk = Walk { tree, sizes: (0, 0), seen: BTreeSet::new() };
+        self.descend(&mut walk, tree.root, None, search, budget).map(|_| ())
+    }
+
+    fn node(&mut self, walk: &mut Walk, id: u64, root: bool, budget: &mut u32) -> Result<Node> {
+        let tree = walk.tree;
+        *budget = budget.checked_sub(1).ok_or(BAD)?;
         let paddr = match tree.map {
-            Some(map) => self.resolve(map, id)?,
+            Some(map) => self.lookup_object(map, id, budget)?,
             None => id,
         };
+        if !walk.seen.insert(paddr) {
+            return Err(BAD);
+        }
         let block = self.block(paddr)?;
         let header = Header::read(&block)?;
         let kind = if root { format::TYPE_BTREE } else { format::TYPE_BTREE_NODE };
@@ -125,12 +177,15 @@ impl Container {
     }
 
     /// `false`: the visitor has seen enough.
-    fn descend(&mut self, walk: &mut Walk, id: u64, level: Option<u16>, search: &mut Search<'_>) -> Result<bool> {
-        walk.nodes += 1;
-        if walk.nodes > MAX_NODES {
-            return Err(BAD);
-        }
-        let node = self.node(walk.tree, id, level.is_none())?;
+    fn descend(
+        &mut self,
+        walk: &mut Walk,
+        id: u64,
+        level: Option<u16>,
+        search: &mut Search<'_>,
+        budget: &mut u32,
+    ) -> Result<bool> {
+        let node = self.node(walk, id, level.is_none(), budget)?;
         match level {
             Some(level) if node.level != level => return Err(BAD),
             Some(_) => {}
@@ -140,8 +195,14 @@ impl Container {
                 walk.sizes = (le32(&node.block, info + 8)? as usize, le32(&node.block, info + 12)? as usize);
             }
         }
+        let mut previous: Option<&[u8]> = None;
         for i in 0..node.count {
             let (key, value) = node.key_and_value(i, walk.sizes)?;
+            if let Some(previous) = previous.replace(key)
+                && !follows(walk.tree, previous, key)?
+            {
+                return Err(BAD);
+            }
             let order = (search.order)(key)?;
             if order == Ordering::Greater {
                 break;
@@ -157,7 +218,7 @@ impl Container {
                 continue;
             }
             let child = le64(value, 0)?;
-            if !self.descend(walk, child, Some(node.level - 1), search)? {
+            if !self.descend(walk, child, Some(node.level - 1), search, budget)? {
                 return Ok(false);
             }
         }
@@ -166,7 +227,11 @@ impl Container {
 
     /// The block of a virtual object: its newest mapping that is not newer than the map's transaction.
     pub fn resolve(&mut self, map: Omap, oid: u64) -> Result<u64> {
-        let tree = Tree { root: map.root, map: None, subtype: format::TYPE_OMAP };
+        self.lookup_object(map, oid, &mut { MAX_WORK })
+    }
+
+    fn lookup_object(&mut self, map: Omap, oid: u64, budget: &mut u32) -> Result<u64> {
+        let tree = Tree { root: map.root, map: None, subtype: format::TYPE_OMAP, hashed: false };
         let mut best: Option<(u64, u32, u64)> = None;
         let order = |key: &[u8]| Ok(le64(key, 0)?.cmp(&oid));
         let mut visit = |key: &[u8], value: &[u8]| {
@@ -176,7 +241,7 @@ impl Container {
             }
             Ok(true)
         };
-        self.search(tree, &mut Search { order: &order, visit: &mut visit })?;
+        self.search_within(tree, &mut Search { order: &order, visit: &mut visit }, budget)?;
         let (_, flags, paddr) = best.ok_or(BAD)?;
         match flags {
             f if f & 0x1 != 0 => Err(BAD), // deleted

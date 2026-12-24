@@ -18,14 +18,25 @@ const STREAM_FIELD: u8 = 8;
 const UF_COMPRESSED: u32 = 0x20;
 const EMBEDDED: u16 = 0x2;
 const MAX_ENTRIES: usize = 1 << 18;
+const MAX_NAME_BYTES: usize = 8 << 20;
+const HAS_UNCOMPRESSED_SIZE: u64 = 0x40000;
+const COMPRESSION_MAGIC: &[u8] = b"fpmc";
+const TOO_MANY: &str = "APFS folder with too many entries";
 const MAX_EXTENTS: usize = 1 << 20;
 
+#[derive(Clone, Copy)]
 pub struct Inode {
     /// The id the file's data is stored under.
     pub stream: u64,
     pub mode: u16,
     pub compressed: bool,
     pub size: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Compressed {
+    /// The inode itself holds the size of the content.
+    sized: bool,
 }
 
 pub struct Child {
@@ -62,12 +73,21 @@ impl Container {
             found = Some(parse_inode(value)?);
             Ok(false)
         })?;
-        found.ok_or(BAD)
+        let (mut inode, compressed) = found.ok_or(BAD)?;
+        // without the inode's own figure, the header of the compression attribute has the size
+        if compressed.is_some_and(|c| !c.sized)
+            && let Some(header) = self.attribute(fs, id, "com.apple.decmpfs")?
+            && header.get(..4) == Some(COMPRESSION_MAGIC)
+        {
+            inode.size = le64(&header, 8)?;
+        }
+        Ok(inode)
     }
 
     pub fn children(&mut self, fs: &Fs, folder: u64) -> Result<Vec<Child>> {
         let mut out = Vec::new();
-        let hashed = fs.hashed_names;
+        let hashed = fs.tree.hashed;
+        let mut bytes = 0;
         self.records(fs, folder, DIR_RECORD, &mut |key, value| {
             let (at, length) =
                 if hashed { (12, (le32(key, 8)? & 0x3FF) as usize) } else { (10, usize::from(le16(key, 8)?)) };
@@ -75,9 +95,11 @@ impl Container {
             let name = String::from_utf8_lossy(name).into_owned();
             // a name that would be read as a path is not offered at all
             if !matches!(name.as_str(), "" | "." | "..") && !name.contains(['/', '\0']) {
-                if out.len() >= MAX_ENTRIES {
-                    return Err("APFS folder with too many entries");
+                bytes += name.len();
+                if out.len() >= MAX_ENTRIES || bytes > MAX_NAME_BYTES {
+                    return Err(TOO_MANY);
                 }
+                out.try_reserve(1).map_err(|_| TOO_MANY)?;
                 out.push(Child { name, id: le64(value, 0)? });
             }
             Ok(true)
@@ -123,11 +145,12 @@ impl Container {
     }
 }
 
-fn parse_inode(value: &[u8]) -> Result<Inode> {
+fn parse_inode(value: &[u8]) -> Result<(Inode, Option<Compressed>)> {
     let mode = le16(value, 80)?;
-    let compressed = le32(value, 68)? & UF_COMPRESSED != 0;
-    let size = if compressed { le64(value, 84)? } else { stream_size(value)? };
-    Ok(Inode { stream: le64(value, 8)?, mode, compressed, size })
+    let compressed = (le32(value, 68)? & UF_COMPRESSED != 0)
+        .then_some(Compressed { sized: le64(value, 48)? & HAS_UNCOMPRESSED_SIZE != 0 });
+    let size = if compressed.is_some_and(|c| c.sized) { le64(value, 84)? } else { stream_size(value)? };
+    Ok((Inode { stream: le64(value, 8)?, mode, compressed: compressed.is_some(), size }, compressed))
 }
 
 /// The size in the data stream field among the extended fields; a file without one is empty.

@@ -66,7 +66,7 @@ fn encrypted(image: Vec<u8>) -> Vec<u8> {
     })
 }
 
-/// The same volume twice in the container.
+/// The same volume twice in the container, and one that is not there.
 fn two_volumes(image: Vec<u8>) -> Vec<u8> {
     patch(image, |b| {
         let found = &b[32..36] == CONTAINER_MAGIC;
@@ -74,6 +74,7 @@ fn two_volumes(image: Vec<u8>) -> Vec<u8> {
             b[180..184].copy_from_slice(&100u32.to_le_bytes());
             let first: [u8; 8] = b[184..192].try_into().unwrap();
             b[192..200].copy_from_slice(&first);
+            b[200..208].copy_from_slice(&0xDEADu64.to_le_bytes());
         }
         found
     })
@@ -236,7 +237,10 @@ pub fn g_apfs(r: &mut R) {
     let two = all.seg(two);
     r.check(
         "apfs: a container with two volumes lists them as folders",
-        two[1].contains("DerpApfs (2)") && two[2].contains("deep down") && two[3].contains("26830 bytes"),
+        two[1].contains("DerpApfs (2)")
+            && two[1].contains("volume 3")
+            && two[2].contains("deep down")
+            && two[3].contains("26830 bytes"),
     );
     let damaged = all.seg(damaged);
     r.check("apfs: a wrong checksum is refused", damaged[0].contains("bad checksum"));
