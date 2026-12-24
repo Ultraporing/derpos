@@ -207,6 +207,15 @@ pub const EXT4_JOURNAL: Group = Group {
     run: g_ext4_journal,
 };
 
+pub const FS_ROBUSTNESS: Group = Group {
+    name: "fs-robustness",
+    needs: 0,
+    heavy: false,
+    weight: 70,
+    checks: crate::regress::fs_robustness::CHECKS,
+    run: crate::regress::fs_robustness::g_fs_robustness,
+};
+
 pub const APFS: Group = Group {
     name: "apfs",
     needs: 0,

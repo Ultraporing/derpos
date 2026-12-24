@@ -59,6 +59,7 @@ userland/windows/windll/target/
 .regress/
 .scratch/
 tools/derptool/target/
+tools/fshost/target/
 userland/doom/target/
 userland/libc32/target/
 *.wad

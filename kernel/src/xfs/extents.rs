@@ -2,6 +2,7 @@
 
 use super::{BAD, Extent, Inode, Xfs, be16, be32, be64};
 use crate::block::Result;
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 impl Xfs {
@@ -38,7 +39,7 @@ impl Xfs {
                 for i in 0..count {
                     pointers.push(be64(fork, 4 + max * 8 + i * 8)?);
                 }
-                self.collect(level, &pointers, &mut list, 0)?;
+                self.collect(level, &pointers, &mut list, &mut BTreeSet::new())?;
             }
             _ => return Err("unsupported XFS fork format"),
         }
@@ -51,15 +52,24 @@ impl Xfs {
             }
         }
         list.sort_by_key(|e| e.start);
+        // one file block in two extents: listing the same data over and over could take without end
+        if list.windows(2).any(|w| w[0].start + w[0].count > w[1].start) {
+            return Err("damaged XFS: extents of a file overlap");
+        }
         Ok(list)
     }
 
-    /// Walks the B+tree blocks below `pointers` (blocks at `level`) and gathers the extents.
-    fn collect(&self, level: u32, pointers: &[u64], list: &mut Vec<Extent>, depth: u32) -> Result<()> {
-        if depth > 8 || list.len() > 1 << 20 {
+    /// Walks the B+tree blocks below `pointers` (blocks at `level`) and gathers the extents. No block is read twice:
+    /// pointers that lead to one block again and again would be read without end.
+    fn collect(&self, level: u32, pointers: &[u64], list: &mut Vec<Extent>, seen: &mut BTreeSet<u64>) -> Result<()> {
+        // a level never exceeds 8 in a sound tree; it falls by one at each step
+        if level > 8 {
             return Err(BAD);
         }
         for &fsblock in pointers {
+            if list.len() > 1 << 20 || seen.len() >= 1 << 16 || !seen.insert(fsblock) {
+                return Err("damaged XFS: the extent tree loops or is too big");
+            }
             let block = self.block(fsblock)?;
             let magic = be32(&block, 0)?;
             if magic != 0x424D4150 && magic != 0x424D4133 {
@@ -86,7 +96,7 @@ impl Xfs {
                 for i in 0..count {
                     next.push(be64(&block, header + max * 8 + i * 8)?);
                 }
-                self.collect(node_level, &next, list, depth + 1)?;
+                self.collect(node_level, &next, list, seen)?;
             }
         }
         Ok(())

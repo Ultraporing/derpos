@@ -9,7 +9,7 @@ use crate::fs::Walk;
 use crate::fs::{DirEntry, FileSystem, Kind, Space};
 use crate::part::Volume;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -199,10 +199,10 @@ impl Hfs {
     fn scan(&self, parent: u32, visit: &mut dyn FnMut(Vec<u16>, &[u8]) -> Result<()>) -> Result<()> {
         let tree = self.catalog_tree()?;
         let Some(place) = self.find(&tree, &Key::Catalog(parent, &[]))? else { return Ok(()) };
-        // along the leaves: a node is visited once, so a chain that runs in a circle ends at the number of nodes
-        let nodes = self.nodes(&tree);
+        // along the leaves: the number of nodes is what the disk says, so only meeting one again ends a circle
+        let mut seen = BTreeSet::from([place.number]);
         let mut leaf = place.node;
-        for _ in 0..=nodes {
+        loop {
             if leaf.kind != node::LEAF {
                 return Err(BAD);
             }
@@ -218,9 +218,11 @@ impl Hfs {
             if leaf.next == 0 {
                 return Ok(());
             }
+            if !seen.insert(leaf.next) {
+                return Err(BAD);
+            }
             leaf = self.load(&tree, leaf.next)?;
         }
-        Err(BAD)
     }
 
     fn entries(&self, folder: u32) -> Result<Vec<Entry>> {

@@ -41,6 +41,7 @@ mod ext4_journal;
 mod fs_fat;
 mod fs_image;
 mod fs_ntfs;
+mod fs_robustness;
 mod groups;
 mod guest;
 mod guest_distro;

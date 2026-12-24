@@ -1,0 +1,19 @@
+# The kernel's btrfs, XFS, HFS+ and APFS drivers built for the host, from the same source files, to cut the power
+# at every write and to feed them damaged volumes (issue #271). std only; see src/main.rs.
+[package]
+name = "fshost"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[profile.release]
+panic = "unwind"
+overflow-checks = true
+debug-assertions = true
+debug = "line-tables-only"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
+dead_code = "allow"

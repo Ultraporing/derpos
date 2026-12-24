@@ -10,6 +10,7 @@ use super::node::{Key, Tree, Which, data_at};
 use super::{BAD, Fork, Found, Hfs, ROOT, be16, be32};
 use crate::block::Result;
 use crate::fs::Walk;
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 type Freed = Result<Vec<(u32, u32)>>;
@@ -81,13 +82,12 @@ impl Hfs {
         let tree = self.open_tree(Which::Attributes, self.complete(&fork, 8, DATA, &extents)?)?;
         let head = self.head(&tree)?;
         let id = be32(&found.data, 8)?;
-        let (mut number, mut visited) = (head.first_leaf, 0u64);
+        let (mut number, mut seen) = (head.first_leaf, BTreeSet::new());
         while number != 0 {
-            let node = self.load(&tree, number)?;
-            visited += 1;
-            if visited > self.nodes(&tree) {
+            if !seen.insert(number) {
                 return Err(BAD);
             }
+            let node = self.load(&tree, number)?;
             for r in &node.records {
                 if be32(r, 4)? == id {
                     return Ok(true);
