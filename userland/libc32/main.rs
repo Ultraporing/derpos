@@ -1,11 +1,7 @@
 //! `XLIBC.ELF`: a static i386 Linux program with a real C library (musl, MIT licence), for the 32 bit part of the
-//! regression test. It is kept built as `tools/fixtures/libc32.elf`, so that no further toolchain is needed. To
-//! build it again, unpack `rust-std-<version>-i686-unknown-linux-musl` (static.rust-lang.org/dist) and run
-//!
-//!     rustc --edition 2024 --target i686-unknown-linux-musl --sysroot <unpacked>/rust-std-i686-unknown-linux-musl
-//!         -C panic=abort -C opt-level=s -C strip=symbols -C relocation-model=static -C target-feature=+crt-static
-//!         -C link-self-contained=yes -C linker-flavor=ld.lld -C linker=<rustc sysroot>/lib/rustlib/<host>/bin/rust-lld
-//!         -o tools/fixtures/libc32.elf userland/libc32/main.rs
+//! regression test. `derptool regress` builds it (`cargo
+//! build --release` in this folder; needs `rustup target add i686-unknown-linux-musl`, or
+//! `DERP_I686_SYSROOT` naming an unpacked `rust-std-i686-unknown-linux-musl`).
 #![no_std]
 #![no_main]
 
