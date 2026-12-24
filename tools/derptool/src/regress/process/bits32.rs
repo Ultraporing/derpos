@@ -204,7 +204,7 @@ pub(super) fn bits32_checks(r: &mut R, o: &Outs) {
         "32 bit Windows program with a DLL: exports, DllMain, thread local storage, GetProcAddress",
         dlls.iter().all(|w| o[43].contains(w)),
     );
-    let maps = ["libc: hint ok", "libc: noreplace ok", "libc: bad hints ok", "exit code 7"];
+    let maps = ["libc: room ok", "libc: hint ok", "libc: noreplace ok", "libc: bad hints ok", "exit code 7"];
     r.check("32 bit program: mmap follows address hints", maps.iter().all(|w| o[45].contains(w)));
     r.check(
         "32 bit Windows program whose DllMain fails does not start",

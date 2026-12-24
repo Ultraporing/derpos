@@ -14,8 +14,24 @@ unsafe fn unmap(at: u32, length: u32) -> bool {
     unsafe { syscall(91, at, length) == 0 }
 }
 
+/// A mapping by hint above the ones the kernel chose: the room below it is still handed out.
+unsafe fn room_below() -> bool {
+    unsafe {
+        const MIB: u32 = 1 << 20;
+        let low = map(0, 4096, 0) as u32;
+        let high = low + 8 * MIB;
+        let placed = map(high, 4096, 0) as u32 == high;
+        // too big for the room below: it goes above the hinted page, and a smaller one then into the room
+        let big = map(0, 16 * MIB, 0) as u32;
+        let small = map(0, 4 * MIB, 0) as u32;
+        let right = placed && big > high && small > low && small + 4 * MIB <= high;
+        unmap(low, 4096) && unmap(high, 4096) && unmap(big, 16 * MIB) && unmap(small, 4 * MIB) && right
+    }
+}
+
 pub(super) unsafe fn run() {
     unsafe {
+        printf(c"libc: room %s\n".as_ptr(), word(room_below()));
         const AT: u32 = 0x2345_0000;
         const NOREPLACE: u32 = 0x10_0000;
         let first = map(AT, 8192, 0) as u32;

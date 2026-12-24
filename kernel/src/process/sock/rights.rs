@@ -204,6 +204,10 @@ impl Process {
         message.extend_from_slice(&SCM_RIGHTS.to_le_bytes());
         message.extend_from_slice(&numbers);
         if self.put(control, &message) != 0 {
+            // the program never learns their numbers
+            for number in numbers.chunks_exact(4) {
+                self.close(u32::from_le_bytes(number.try_into().unwrap()) as u64);
+            }
             return Err(EFAULT);
         }
         Ok((size.next_multiple_of(long as u64).min(room), flags))

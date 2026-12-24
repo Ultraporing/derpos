@@ -8,12 +8,14 @@ const LOWEST: u64 = 0x1_0000;
 
 impl Process {
     /// `pages` of new zeroed memory at `hint` (rounded down to a page), if all of that is free, below the stack and
-    /// outside the room of the heap.
+    /// outside the room of the heap. A program that is not position independent has its low window too.
     pub(super) fn allocate_at(&mut self, hint: u64, pages: u64, protection: u64) -> Option<u64> {
         let start = hint & !(PAGE - 1);
         let end = start.checked_add(pages.checked_mul(PAGE)?)?;
         let heap = start < self.brk_limit && end > (self.brk & !(PAGE - 1));
-        if start < BASE + LOWEST || end > self.map_limit || heap {
+        let low = self.low && start >= LOW_START && end <= mem::low_end();
+        let high = start >= BASE + LOWEST && end <= self.map_limit;
+        if !(low || high) || heap {
             return None;
         }
         if pages + pages / 512 + 4 > self.page_budget() || !self.vacant(start, pages) {

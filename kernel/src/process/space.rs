@@ -45,10 +45,14 @@ impl Space {
             end = end.max(its_end);
         }
         self.holes.insert(start, end);
-        if self.holes.len() > KEPT_HOLES {
-            if let Some(smallest) = self.holes.iter().min_by_key(|&(&s, &e)| e - s).map(|(&s, _)| s) {
-                self.holes.remove(&smallest);
-            }
+        self.trim();
+    }
+
+    /// Forgets the smallest holes beyond the number that is kept.
+    fn trim(&mut self) {
+        while self.holes.len() > KEPT_HOLES {
+            let Some(smallest) = self.holes.iter().min_by_key(|&(&s, &e)| e - s).map(|(&s, _)| s) else { return };
+            self.holes.remove(&smallest);
         }
     }
 
@@ -66,6 +70,7 @@ impl Space {
             }
         }
         self.guards.retain(|&guard| guard < start || guard >= end);
+        self.trim();
     }
 
     /// Takes `length` bytes at a multiple of `align` out of the first hole that has them.
@@ -166,12 +171,20 @@ impl Process {
             if start.checked_add(length)? > self.map_limit {
                 return None; // the stack is above
             }
-            self.next_mapping = start + length + PAGE;
-            self.space.guards.insert(start + length);
-            if self.vacant(start, pages) {
-                self.space.low = Some(self.space.low.map_or(start, |low| low.min(start)));
+            // something may sit there that was put at an address of the program's choice
+            let taken = (0..pages).map(|i| start + i * PAGE).find(|&page| !self.vacant(page, 1));
+            let lowest = Some(self.space.low.map_or(start, |low| low.min(start)));
+            let Some(taken) = taken else {
+                (self.next_mapping, self.space.low) = (start + length + PAGE, lowest);
+                self.space.guards.insert(start + length);
                 return Some(start);
+            };
+            // the room before it stays usable
+            if taken > start {
+                self.space.add_hole(start, taken);
+                self.space.low = lowest;
             }
+            self.next_mapping = taken + PAGE;
         }
     }
 
@@ -372,6 +385,7 @@ impl Process {
             if !self.release(address, pages) || !self.fill(address, pages, protection) {
                 return ENOMEM;
             }
+            self.space.carve(address, address + pages * PAGE);
             address
         } else {
             let hinted = (address != 0).then(|| self.allocate_at(address, pages, protection)).flatten();
