@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The 32-bit C library test program (`XLIBC.ELF`) is no longer a checked-in binary: `derptool regress` builds it from `userland/libc32/` (target `i686-unknown-linux-musl`).
+
 ## 0.22.0
 
 - Windows PE runs as a guest under UEFI firmware, up to the Windows 11 setup screen (#26): a firmware guest is told of MCE, MTRR and MCA and of an APIC timer that always runs, sees no hypervisor bit, and CR8 writes are carried out while an interrupt waits.
