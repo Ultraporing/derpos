@@ -156,7 +156,8 @@ pub fn image_base(boot: &BootServices, image: Handle) -> Option<u64> {
     if is_error((boot.handle_protocol)(image, &LOADED_IMAGE_GUID, &mut loaded)) || loaded.is_null() {
         return None;
     }
-    Some(unsafe { (*(loaded as *const LoadedImage)).image_base } as u64)
+    // SAFETY: the firmware's LoadedImage protocol of this image
+    unsafe { loaded.cast::<LoadedImage>().as_ref() }.map(|l| l.image_base as u64)
 }
 
 /// The device `image` was loaded from.
