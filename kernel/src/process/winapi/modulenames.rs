@@ -125,6 +125,14 @@ pub(super) const USER_NAMES: &[&str] = &[
     "GetDlgItemInt",
     "LoadMenuW",
     "LoadMenuIndirectW",
+    // accelerator tables are the program's own (accel.rs)
+    "CreateAcceleratorTableW",
+    "CreateAcceleratorTableA",
+    "DestroyAcceleratorTable",
+    "LoadAcceleratorsW",
+    "LoadAcceleratorsA",
+    "TranslateAcceleratorW",
+    "TranslateAcceleratorA",
     "_initterm",
     "_initterm_e",
     // fibers switch stacks in the program itself (fibers.rs)

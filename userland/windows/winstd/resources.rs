@@ -2,6 +2,7 @@
 // (Included by build.rs; a source archive needs no resource compiler for it.)
 
 /// `RT_MENU` 5: one popup "Context" with two items. `RT_DIALOG` 6: an edit field, a check box, a number, OK, Cancel.
+/// `RT_ACCELERATOR` 7 and `RT_DIALOG` 8 are for the keyboard (keys.rs).
 fn write_resources(to: &Path) {
     let mut res = Vec::new();
     // the empty entry that marks a 32 bit resource file
@@ -21,7 +22,7 @@ fn write_resources(to: &Path) {
     dialog.extend(words(&[8]));
     dialog.extend(text("MS Shell Dlg"));
     let controls: [(u32, [u16; 4], u16, u16, &str); 5] = [
-        (0x0080_0000, [10, 10, 90, 14], 10, 0x81, ""),
+        (0x0081_0000, [10, 10, 90, 14], 10, 0x81, ""),
         (0x0003, [10, 30, 90, 12], 11, 0x80, "Fast"),
         (0, [110, 12, 30, 10], 12, 0x82, "0"),
         (0x0001, [20, 65, 45, 14], 1, 0x80, "OK"),
@@ -38,7 +39,47 @@ fn write_resources(to: &Path) {
         dialog.extend(words(&[0]));
     }
     entry(&mut res, 5, 6, &dialog);
+    entry(&mut res, 9, 7, &accelerators());
+    entry(&mut res, 5, 8, &key_dialog());
     std::fs::write(to, res).expect("cannot write the resources");
+}
+
+/// Ctrl+R is command 107 (FVIRTKEY and FCONTROL, the end mark).
+fn accelerators() -> Vec<u8> {
+    words(&[0x80 | 0x09, b'R' as u16, 107, 0])
+}
+
+/// A label and its edit field, a check box, a group of two radio buttons and the buttons, with tab stops, groups and
+/// mnemonics.
+fn key_dialog() -> Vec<u8> {
+    const TABSTOP: u32 = 0x1_0000;
+    const GROUP: u32 = 0x2_0000;
+    let style: u32 = 0x8000_0000 | 0x00C0_0000 | 0x0008_0000 | 0x80;
+    let mut dialog = dwords(&[style, 0]);
+    dialog.extend(words(&[9, 0, 0, 150, 90, 0, 0]));
+    dialog.extend(text("Keyboard dialog"));
+    let controls: [(u32, [u16; 4], u16, u16, &str); 9] = [
+        (0, [8, 10, 30, 10], 9, 0x82, "&Name:"),
+        (0x0080_0000 | GROUP | TABSTOP, [45, 8, 90, 14], 10, 0x81, ""),
+        (GROUP | TABSTOP | 0x0003, [8, 28, 60, 12], 11, 0x80, "&Fast"),
+        (GROUP | TABSTOP | 0x0009, [8, 44, 50, 12], 21, 0x80, "&Left"),
+        (0x0009, [62, 44, 50, 12], 22, 0x80, "&Right"),
+        (GROUP | TABSTOP | 0x0001, [8, 66, 40, 14], 1, 0x80, "OK"),
+        (TABSTOP, [54, 66, 40, 14], 20, 0x80, "&Apply"),
+        (TABSTOP | 0x0800_0000, [100, 28, 40, 14], 30, 0x80, "Never"),
+        (TABSTOP, [100, 66, 40, 14], 2, 0x80, "Cancel"),
+    ];
+    for (style, place, id, class, label) in controls {
+        while dialog.len() % 4 != 0 {
+            dialog.push(0);
+        }
+        dialog.extend(dwords(&[style | 0x5000_0000, 0]));
+        dialog.extend(words(&place));
+        dialog.extend(words(&[id, 0xFFFF, class]));
+        dialog.extend(text(label));
+        dialog.extend(words(&[0]));
+    }
+    dialog
 }
 
 fn words(values: &[u16]) -> Vec<u8> {

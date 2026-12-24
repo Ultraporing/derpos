@@ -81,6 +81,8 @@ pub(super) struct State {
     sockets: u32,                       // WSAStartup calls not yet matched by WSACleanup (winsock.rs)
     pub(super) more_data: bool,         // the last pipe read took part of a message (namedpipes.rs)
     cursor_count: i32,                  // ShowCursor's display counter (user32x.rs)
+    key_mods: u8,                       // Shift, Ctrl and Alt of the last key message the program took
+    focus_window: u32,                  // the window of that message or of `SetFocus`, for `GetFocus`
     monitor_rect: u64,                  // the RECT EnumDisplayMonitors passes, made when first needed
     ov: overlapped::Overlapped,         // overlapped I/O waiting for its end (overlapped.rs)
     waves: waveout::Waves,              // open sound devices (waveout.rs)
@@ -121,6 +123,7 @@ mod coninput;
 mod controls;
 mod crtsup;
 mod devices;
+mod dialogkeys;
 mod dib;
 mod dll;
 mod dllcalls;
@@ -322,7 +325,7 @@ fn deadline_in(milliseconds: u64) -> Option<u64> {
 }
 
 /// The groups of Win32 functions, each a file.
-const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 51] = [
+const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 52] = [
     runtime::call,
     sync::call,
     timers::call,
@@ -355,6 +358,7 @@ const GROUPS: [fn(&mut Process, u64, &str, [u64; 4]) -> Done; 51] = [
     winpos::call,
     msgbox::call,
     menus::call,
+    dialogkeys::call,
     controls::call,
     window::call,
     dib::call,
@@ -410,6 +414,7 @@ pub(super) fn selftest() -> bool {
         && dllcalls::selftest()
         && wavefmt::selftest()
         && msgbox::selftest()
+        && crate::gui::native_dialog::selftest()
         && sidebyside::selftest()
         && regoverlay::selftest()
         && tokens::selftest()

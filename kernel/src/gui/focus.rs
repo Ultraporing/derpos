@@ -16,6 +16,8 @@ static SWITCH: AtomicBool = AtomicBool::new(false);
 static TASKS: AtomicBool = AtomicBool::new(false);
 const TAB_PS2: u16 = 0x0F;
 const TAB_USB: u16 = 0x2B;
+/// The set 1 code of the left Alt key.
+pub(super) const LEFT_ALT: u16 = 0x38;
 
 /// The Win key (PS/2: 0xE0 0x5B and 0x5C) and Ctrl+Esc open the start menu; the menu belongs to the desktop even
 /// when a program in a window has the keys, so the hook hands it a `MENU` key.
@@ -23,7 +25,22 @@ const WIN_KEYS: [u16; 2] = [0x15B, 0x15C];
 const ESC_PS2: u16 = 0x01;
 const ESC_USB: u16 = 0x29;
 
+/// A chord of the desktop used Alt (Alt+Tab): letting Alt go is then no tap for the menu bar. Kept by the hook, which
+/// sees the keys in their order (the desktop may read Alt's press only after Tab was taken).
+static ALT_CHORD: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn alt_chord() -> bool {
+    ALT_CHORD.load(Ordering::Acquire)
+}
+
 fn desktop_keys(event: &Event) -> Action {
+    if let Event::Key(key) = event
+        && key.pressed
+        && !key.repeat
+        && crate::input::codes::set1(key) == LEFT_ALT
+    {
+        ALT_CHORD.store(false, Ordering::Release);
+    }
     match event {
         Event::Key(key) if key.chord(LEAVE_MODS, Q_PS2, Q_USB) => {
             LEAVE.store(true, Ordering::Release);
@@ -45,6 +62,7 @@ fn desktop_keys(event: &Event) -> Action {
         }
         Event::Key(key) if !key.repeat && key.chord(Mods::ALT, TAB_PS2, TAB_USB) => {
             SWITCH.store(true, Ordering::Release);
+            ALT_CHORD.store(true, Ordering::Release);
             Action::Consume
         }
         _ => Action::Pass,
@@ -84,7 +102,7 @@ impl Desktop<'_> {
     fn key_window(&self) -> Option<u32> {
         let covered = self.start.open || self.notice.is_some() || self.login.is_some() || self.unlock_box_open();
         match self.windows.last().map(|w| w.app) {
-            Some(App::Native(id)) if !covered => Some(id),
+            Some(App::Native(id)) if !covered && !super::modal::disabled(id) => Some(id),
             _ => None,
         }
     }
@@ -123,12 +141,21 @@ impl Desktop<'_> {
             let Some(event) = input::next_event(Target::DESKTOP) else { break };
             match event {
                 Event::Key(key) => {
-                    if let Some(id) = self.key_window() {
+                    let bits = [Mods::SHIFT, Mods::CTRL, Mods::ALT].into_iter().filter(|&m| key.mods.has(m));
+                    super::native::set_key_mods(bits.fold(0, |all, m| all | m));
+                    // while a menu is open its keys do not go down in the program
+                    if let Some(id) = self.key_window()
+                        && (!key.pressed || super::native_menu::shown().is_none())
+                    {
                         super::native_keys::track(id, &key);
                     }
+                    self.menu_key_event(&key);
                     if let Some(c) = key.typed() {
+                        self.alt_held = key.mods.has(Mods::ALT) && !key.mods.has(Mods::ALTGR);
                         self.key(c);
+                        self.alt_held = false;
                     }
+                    super::native::set_key_mods(0);
                 }
                 Event::Mouse(report) => self.pointer(report),
             }
@@ -154,6 +181,7 @@ impl Desktop<'_> {
             self.switch_window();
             any = true;
         }
+        self.keep_modal_on_top();
         self.release_pointer_if_covered();
         if LEAVE.swap(false, Ordering::AcqRel) {
             self.quit = true;

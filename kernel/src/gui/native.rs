@@ -12,6 +12,7 @@ use crate::text;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 pub const WM_CREATE: u32 = 0x0001;
 pub const WM_DESTROY: u32 = 0x0002;
@@ -22,6 +23,8 @@ pub const WM_QUIT: u32 = 0x0012;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_KEYUP: u32 = 0x0101;
 pub const WM_CHAR: u32 = 0x0102;
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+pub const WM_SYSCHAR: u32 = 0x0106;
 pub const WM_TIMER: u32 = 0x0113;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -35,6 +38,21 @@ pub struct Event {
     pub message: u32,
     pub wparam: u64,
     pub lparam: u64,
+    /// Shift, Ctrl and Alt (the bits of `input::Mods`) held when it happened: what `GetKeyState` answers about it.
+    pub mods: u8,
+}
+
+/// The modifiers of the key event the desktop is working on, 0 between events.
+static KEY_MODS: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_key_mods(mods: u8) {
+    KEY_MODS.store(mods, Relaxed);
+}
+
+impl Event {
+    pub fn new(message: u32, wparam: u64, lparam: u64) -> Event {
+        Event { message, wparam, lparam, mods: KEY_MODS.load(Relaxed) }
+    }
 }
 
 /// What the device context of a window holds (every window has one, GetDC and BeginPaint give it out).
@@ -69,7 +87,10 @@ pub struct Native {
     pub timers: Vec<(u64, u64, u64, u64)>, // id, interval in ticks, next tick, timer function
     pub children: Vec<Child>,
     pub pressed: Option<usize>,   // the button held down by the mouse
-    pub focus: Option<usize>,     // the edit that gets the keys
+    pub focus: Option<usize>,     // the control that gets the keys
+    pub cues: bool,               // the focus was moved by the keyboard: it is marked
+    pub disabled: bool,           // EnableWindow(FALSE): no keys, clicks or commands
+    pub owner_window: u32,        // the window this one belongs to (a dialog's owner), 0 for none
     pub hidden: bool,             // a memory device context (CreateCompatibleDC): never shown, no messages
     pub bitmap: u64,              // the bitmap selected into a memory device context
     pub dib: Option<(u64, bool)>, // a DIB section is selected: its memory and whether the first row is the top one
@@ -153,6 +174,9 @@ fn make(
         children: Vec::new(),
         pressed: None,
         focus: None,
+        cues: false,
+        disabled: false,
+        owner_window: 0,
         hidden,
         bitmap: 0,
         dib: None,
@@ -227,7 +251,7 @@ pub fn post_latest(id: u32, message: u32, wparam: u64, lparam: u64) {
     with(id, |w| {
         w.events.retain(|e| e.message != message);
         if w.events.len() < 256 {
-            w.events.push_back(Event { message, wparam, lparam });
+            w.events.push_back(Event::new(message, wparam, lparam));
             crate::task::wake(crate::task::message_key(w.owner));
         }
     });
@@ -253,7 +277,7 @@ pub fn post(id: u32, message: u32, wparam: u64, lparam: u64) {
             w.events.remove(at);
         }
         if w.events.len() < 256 {
-            w.events.push_back(Event { message, wparam, lparam });
+            w.events.push_back(Event::new(message, wparam, lparam));
             crate::task::wake(crate::task::message_key(w.owner));
         }
     });
@@ -274,6 +298,9 @@ pub fn mouse(id: u32, message: u32, wparam: u64, x: i32, y: i32) {
     let hit = with(id, |w| {
         w.cursor = (x, y);
         let over = child_at(w, x, y);
+        if message == WM_LBUTTONDOWN {
+            w.cues = false;
+        }
         match (message, over) {
             (WM_LBUTTONDOWN, Some(index)) => {
                 press_child(w, index, y);
@@ -359,13 +386,13 @@ pub fn next_message(owner: u32, filter: Option<u32>, now: u64) -> Option<(u32, E
         for timer in w.timers.iter_mut() {
             if now >= timer.2 {
                 timer.2 = now + timer.1;
-                return Some((w.id, Event { message: WM_TIMER, wparam: timer.0, lparam: timer.3 }));
+                return Some((w.id, Event::new(WM_TIMER, timer.0, timer.3)));
             }
         }
     }
     for w in table.iter_mut().filter(|w| mine(w)) {
         if w.paint {
-            return Some((w.id, Event { message: WM_PAINT, wparam: 0, lparam: 0 }));
+            return Some((w.id, Event::new(WM_PAINT, 0, 0)));
         }
     }
     None
@@ -456,10 +483,12 @@ pub fn key_input(id: u32, c: char) {
     // both at once: a DOS program takes the character together with the key, and would miss it if it came later
     with(id, |w| {
         let down = (vk != 0).then_some((WM_KEYDOWN, vk as u64));
-        let char = typed.then_some((WM_CHAR, c as u64));
+        // cursor and function keys are private use characters, which type nothing in a Windows program
+        let private = w.owner != 0 && ('\u{E000}'..='\u{F8FF}').contains(&c);
+        let char = (typed && !private).then_some((WM_CHAR, c as u64));
         for (message, wparam) in down.into_iter().chain(char) {
             if w.events.len() < 256 {
-                w.events.push_back(Event { message, wparam, lparam: 1 });
+                w.events.push_back(Event::new(message, wparam, 1));
             }
         }
         crate::task::wake(crate::task::message_key(w.owner));

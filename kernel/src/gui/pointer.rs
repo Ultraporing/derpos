@@ -5,6 +5,7 @@ use super::*;
 impl Desktop<'_> {
     /// The left button went down at the pointer.
     pub(super) fn press(&mut self) {
+        self.alt_alone = false;
         let (x, y) = (self.x, self.y);
         if self.login.is_some() {
             return;
@@ -14,6 +15,10 @@ impl Desktop<'_> {
             if self.notice.as_ref().is_some_and(|n| n.press(screen, x, y)) {
                 self.notice = None;
             }
+            return;
+        }
+        if !self.start.open && native_menu::shown().is_none() && self.disabled_press() {
+            self.menu_click = true;
             return;
         }
         if self.menu_press() {
@@ -231,7 +236,10 @@ impl Desktop<'_> {
         self.terminal_mouse(moved, &event);
         let menu = self.menu_click || native_menu::shown().is_some();
         self.menu_click &= left;
-        if !menu && let Some(App::Native(id)) = self.windows.last().map(|w| w.app) {
+        if !menu
+            && let Some(App::Native(id)) = self.windows.last().map(|w| w.app)
+            && !modal::disabled(id)
+        {
             let point = self.native_point(self.windows.last().unwrap());
             if let Some(point) = point {
                 let (x, y) = ((point & 0xFFFF) as i32, (point >> 16) as i32);

@@ -323,7 +323,17 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "LoadCursorW" | "LoadCursorA" | "LoadIconW" | "LoadIconA" | "LoadImageW" | "LoadImageA" | "CreateCursor"
         | "CreateIconIndirect" | "CopyIcon" => Done::Return(1),
         "DestroyCursor" | "DestroyIcon" => Done::Return(1),
-        "GetKeyState" | "GetAsyncKeyState" => Done::Return(if held(a[0] as u32) { 0x8000 } else { 0 }),
+        // GetKeyState answers as of the key message the program is working on, GetAsyncKeyState as of now
+        "GetKeyState" => {
+            let as_of_message = match a[0] as u32 {
+                0x10 | 0xA0 | 0xA1 => p.winx.key_mods & 1 != 0,
+                0x11 | 0xA2 | 0xA3 => p.winx.key_mods & 2 != 0,
+                0x12 | 0xA4 | 0xA5 => p.winx.key_mods & 4 != 0,
+                _ => false,
+            };
+            Done::Return(if as_of_message || held(a[0] as u32) { 0x8000 } else { 0 })
+        }
+        "GetAsyncKeyState" => Done::Return(if held(a[0] as u32) { 0x8000 } else { 0 }),
         "GetKeyboardState" => {
             if !p.accessible(a[0], 256, true) {
                 return none;

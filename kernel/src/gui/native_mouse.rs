@@ -42,7 +42,7 @@ fn post_raw(id: u32, dx: i32, dy: i32, changes: u16, wheel: i32) {
             }
         }
         if w.events.len() < 256 {
-            w.events.push_back(Event { message: WM_INPUT, wparam: 0, lparam: pack(dx, dy, changes, wheel) });
+            w.events.push_back(Event::new(WM_INPUT, 0, pack(dx, dy, changes, wheel)));
             crate::task::wake(crate::task::message_key(w.owner));
         }
     });
@@ -52,7 +52,9 @@ impl Desktop<'_> {
     /// The program window that has the mouse: the top one, with nothing of the desktop open above it.
     fn mouse_window(&self) -> Option<u32> {
         match self.windows.last().map(|w| w.app) {
-            Some(App::Native(id)) if !self.start.open && self.notice.is_none() => Some(id),
+            Some(App::Native(id)) if !self.start.open && self.notice.is_none() && !super::modal::disabled(id) => {
+                Some(id)
+            }
             _ => None,
         }
     }
@@ -63,7 +65,9 @@ impl Desktop<'_> {
             *holding = false;
         }
         if self.windows.len() > 1 {
-            self.windows.rotate_right(1);
+            // a dialog and the window it keeps disabled go to the back together
+            let together = if self.owned_on_top() { 2 } else { 1 };
+            self.windows.rotate_right(together);
             self.sync_focus();
         }
     }

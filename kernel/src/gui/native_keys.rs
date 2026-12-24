@@ -1,7 +1,7 @@
 //! Keys of program windows beyond typing: modifiers go down, and every key that went down comes up again, which a
 //! game needs to know how long a key is held. Typing itself (`WM_KEYDOWN`, `WM_CHAR`) is `native::key_input`.
 
-use super::native::{self, WM_KEYDOWN, WM_KEYUP, WM_RAW_KEY};
+use super::native::{self, WM_KEYDOWN, WM_KEYUP, WM_RAW_KEY, WM_SYSCHAR, WM_SYSKEYDOWN};
 use super::text;
 use crate::input::{KeyEvent, Source};
 use crate::sync::Lock;
@@ -52,6 +52,15 @@ fn modifier(source: Source, code: u16) -> u32 {
         (Source::Ps2, 0x2A | 0x36) | (Source::Usb, 0xE1 | 0xE5) => 0x10,
         (Source::Ps2, 0x1D | 0x11D) | (Source::Usb, 0xE0 | 0xE4) => 0x11,
         (Source::Ps2, 0x38 | 0x138) | (Source::Usb, 0xE2 | 0xE6) => 0x12,
+        _ => 0,
+    }
+}
+
+/// The virtual key code of F1 to F12 by their set 1 code, which type no character; 0 for other keys.
+fn function(set1: u16) -> u32 {
+    match set1 {
+        0x3B..=0x44 => 0x70 + u32::from(set1 - 0x3B),
+        0x57 | 0x58 => 0x7A + u32::from(set1 - 0x57),
         _ => 0,
     }
 }
@@ -107,7 +116,7 @@ pub fn track(id: u32, key: &KeyEvent) {
         c @ '\x01'..='\x1a' if vk(c) == 0 => 0x40 + c as u32,
         _ => 0,
     };
-    let alone = modifier(key.source, key.code).max(control);
+    let alone = modifier(key.source, key.code).max(control).max(function(crate::input::codes::set1(key)));
     let code = if alone != 0 { alone } else { vk(key.key) };
     if code == 0 {
         return;
@@ -116,4 +125,12 @@ pub fn track(id: u32, key: &KeyEvent) {
     if alone != 0 {
         native::post(id, WM_KEYDOWN, alone as u64, 1);
     }
+}
+
+/// A letter typed with Alt held, which no menu took: `WM_SYSKEYDOWN` and `WM_SYSCHAR`, as dialogs and programs expect
+/// their mnemonics.
+pub fn sys_key_input(id: u32, c: char) {
+    const CONTEXT: u64 = 1 << 29; // Alt is down
+    native::post(id, WM_SYSKEYDOWN, vk(c).into(), CONTEXT | 1);
+    native::post(id, WM_SYSCHAR, c as u64, CONTEXT | 1);
 }

@@ -1,6 +1,7 @@
 //! gui
 
 mod files;
+mod keys;
 mod menus;
 mod resize;
 
@@ -261,6 +262,7 @@ pub fn g_gui_win(r: &mut R) {
     );
     r.check("desktop: a 16 bit Windows program opens a window and runs its message loop", ok);
     menus::check(r, &udisk);
+    keys::check(r, &udisk);
 }
 
 pub fn g_gui_bgout(r: &mut R) {

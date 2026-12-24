@@ -29,6 +29,9 @@ pub struct Item {
     pub flags: u32,
     pub text: String,
     pub sub: u64, // the submenu, 0 for none
+    /// The key that picks the item (lower case) and the underlined character of `text`.
+    pub mnemonic: Option<char>,
+    pub mark: Option<usize>,
 }
 
 struct Menu {
@@ -37,10 +40,26 @@ struct Menu {
     items: Vec<Item>,
 }
 
-/// The menu that is open: the popups from the first to the deepest, each with its place on the screen.
-pub struct Open {
+/// One open popup: its menu, its place on the screen and the row the keyboard is on.
+#[derive(Clone, Copy)]
+pub struct Level {
+    pub menu: u64,
+    pub x: i32,
+    pub y: i32,
+    pub selected: Option<usize>,
+}
+
+/// What is open, to draw and to hit. Without popups the menu bar itself is selected (`bar`).
+pub struct Shown {
     pub window: u32,
-    pub levels: Vec<(u64, i32, i32)>,
+    pub levels: Vec<Level>,
+    /// The item of the menu bar the popups belong to.
+    pub bar: Option<usize>,
+}
+
+/// The menu that is open: the popups from the first to the deepest.
+struct Open {
+    shown: Shown,
     /// A `TrackPopupMenu` waits for the choice instead of a `WM_COMMAND`.
     tracked: bool,
     chosen: u64,
@@ -78,14 +97,16 @@ pub fn items(handle: u64) -> Vec<Item> {
 /// Adds an item before position `at` (at the end if there is none).
 pub fn insert(owner: u32, handle: u64, at: usize, flags: u32, id: u64, text: &str) -> bool {
     let sub = if flags & MF_POPUP != 0 && valid(owner, id) { id } else { 0 };
-    // the mnemonic marks are not shown, the accelerator text stands apart
-    let text = text.chars().filter(|&c| c != '&').map(|c| if c == '\t' { ' ' } else { c }).take(TEXT).collect();
+    // the mnemonic is underlined, the accelerator text stands apart
+    let text: String = text.chars().map(|c| if c == '\t' { ' ' } else { c }).take(TEXT).collect();
+    let mnemonic = super::native_dialog::mnemonic(&text);
+    let (text, mark) = super::native_dialog::split_mnemonic(&text);
     with(owner, handle, |items| {
         if items.len() >= ITEMS {
             return false;
         }
         let at = at.min(items.len());
-        items.insert(at, Item { id: if sub != 0 { 0 } else { id }, flags, text, sub });
+        items.insert(at, Item { id: if sub != 0 { 0 } else { id }, flags, text, sub, mnemonic, mark });
         true
     })
     .unwrap_or(false)
@@ -148,24 +169,55 @@ pub fn close_all(owner: u32) {
     MENUS.lock().retain(|m| m.owner != owner);
 }
 
-/// Opens a popup at (x, y) of the screen.
-pub fn open(window: u32, menu: u64, (x, y): (i32, i32), tracked: bool) {
-    *OPEN.lock() = Some(Open { window, levels: alloc::vec![(menu, x, y)], tracked, chosen: 0 });
+fn show(window: u32, levels: Vec<Level>, bar: Option<usize>, tracked: bool) {
+    *OPEN.lock() = Some(Open { shown: Shown { window, levels, bar }, tracked, chosen: 0 });
     native::touch();
 }
 
-/// The window and popups that are open, to draw and to hit.
-pub fn shown() -> Option<(u32, Vec<(u64, i32, i32)>)> {
-    OPEN.lock().as_ref().filter(|o| !o.levels.is_empty()).map(|o| (o.window, o.levels.clone()))
+/// Opens a popup at (x, y) of the screen below the bar item `bar`; without one a `TrackPopupMenu` waits for it.
+pub fn open(window: u32, menu: u64, (x, y): (i32, i32), bar: Option<usize>) {
+    show(window, alloc::vec![Level { menu, x, y, selected: None }], bar, bar.is_none());
+}
+
+/// Selects item `n` of the menu bar and closes its popups.
+pub fn bar(window: u32, n: usize) {
+    show(window, Vec::new(), Some(n), false);
+}
+
+fn is_open(o: &Open) -> bool {
+    !o.shown.levels.is_empty() || o.shown.bar.is_some()
+}
+
+/// The window, popups and bar item that are open.
+pub fn shown() -> Option<Shown> {
+    let open = OPEN.lock();
+    let o = open.as_ref().filter(|o| is_open(o))?;
+    Some(Shown { window: o.shown.window, levels: o.shown.levels.clone(), bar: o.shown.bar })
+}
+
+/// Moves the keyboard's row in the deepest popup.
+pub fn select(row: Option<usize>) {
+    if let Some(level) = OPEN.lock().as_mut().and_then(|o| o.shown.levels.last_mut()) {
+        level.selected = row;
+    }
+    native::touch();
 }
 
 /// Shows the submenu below level `level`, or none with `sub` 0.
-pub fn descend(level: usize, sub: u64, at: (i32, i32)) {
+pub fn descend(level: usize, sub: u64, (x, y): (i32, i32)) {
     if let Some(o) = OPEN.lock().as_mut() {
-        o.levels.truncate(level + 1);
-        if sub != 0 && o.levels.len() < DEPTH {
-            o.levels.push((sub, at.0, at.1));
+        o.shown.levels.truncate(level + 1);
+        if sub != 0 && o.shown.levels.len() < DEPTH {
+            o.shown.levels.push(Level { menu: sub, x, y, selected: None });
         }
+    }
+    native::touch();
+}
+
+/// Closes the deepest popup.
+pub fn ascend() {
+    if let Some(o) = OPEN.lock().as_mut() {
+        o.shown.levels.pop();
     }
     native::touch();
 }
@@ -173,13 +225,11 @@ pub fn descend(level: usize, sub: u64, at: (i32, i32)) {
 /// Closes what is open; `command` is what was chosen, 0 for nothing.
 pub fn choose(command: u64) {
     let mut open = OPEN.lock();
-    let Some(o) = open.as_mut() else { return };
-    if o.levels.is_empty() {
-        return;
-    }
-    o.levels.clear();
+    let Some(o) = open.as_mut().filter(|o| is_open(o)) else { return };
+    o.shown.levels.clear();
+    o.shown.bar = None;
     o.chosen = command;
-    let (window, tracked) = (o.window, o.tracked);
+    let (window, tracked) = (o.shown.window, o.tracked);
     if !tracked {
         *open = None;
     }
@@ -194,8 +244,8 @@ pub fn choose(command: u64) {
 pub fn result(window: u32) -> Option<u64> {
     let mut open = OPEN.lock();
     match open.as_ref() {
-        Some(o) if o.window == window && o.tracked && !o.levels.is_empty() => None,
-        Some(o) if o.window == window && o.tracked => {
+        Some(o) if o.shown.window == window && o.tracked && !o.shown.levels.is_empty() => None,
+        Some(o) if o.shown.window == window && o.tracked => {
             let chosen = o.chosen;
             *open = None;
             Some(chosen)

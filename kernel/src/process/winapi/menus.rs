@@ -75,7 +75,7 @@ pub(super) fn call(p: &mut Process, rsp: u64, name: &str, a: [u64; 4]) -> Done {
         "DerpMenuOpen" => match window_of(p, a[3]) {
             Some(id) if menus::valid(owner, a[0]) && crate::gui::active() => {
                 let near = crate::gui::native::near;
-                menus::open(id, a[0], (near(a[1] as i32), near(a[2] as i32)), true);
+                menus::open(id, a[0], (near(a[1] as i32), near(a[2] as i32)), None);
                 1
             }
             _ => 0,

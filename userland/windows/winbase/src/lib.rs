@@ -6,6 +6,7 @@
 // the loops of strlen and memset must not become calls of themselves
 #![no_builtins]
 
+mod accel;
 mod cmem;
 mod dialog;
 mod fibers;
