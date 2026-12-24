@@ -3,37 +3,46 @@
 use super::*;
 
 impl Tree<'_> {
+    /// A block of the allocation that is free on the disk: not one this plan freed, which the disk still points to.
+    fn spare_block(&mut self) -> Option<u64> {
+        let s = &mut self.space;
+        let free = |i: &u64| s.used.get(*i as usize / 8).is_some_and(|b| b >> (i % 8) & 1 == 0);
+        let i = (0..s.blocks).find(|i| free(i) && !s.freed.contains(i))?;
+        s.used[i as usize / 8] |= 1 << (i % 8);
+        s.dirty = true;
+        Some(i)
+    }
+
     /// A free block of the index allocation, which grows if there is none.
     fn take_block(&mut self) -> Result<u64> {
-        let s = &mut self.space;
-        if !s.resident {
+        if !self.space.resident {
             return Err("NTFS: this directory's index bitmap is not resident, the index cannot grow");
         }
-        s.dirty = true;
-        let free = (0..s.blocks).find(|&i| s.used.get(i as usize / 8).is_some_and(|b| b >> (i % 8) & 1 == 0));
-        if let Some(i) = free {
-            s.used[i as usize / 8] |= 1 << (i % 8);
+        if let Some(i) = self.spare_block() {
             return Ok(i);
         }
-        if s.block_size < self.fs.cluster || s.block_size % self.fs.cluster != 0 {
-            return Err("NTFS: the index blocks are smaller than a cluster, the index cannot grow");
-        }
+        let s = &mut self.space;
         let number = s.blocks;
-        let need = s.block_size / self.fs.cluster;
-        let near = s.runs.last().map_or(0, |r| r.lcn + r.len);
-        let (pieces, update) = self.fs.allocate_avoiding(need, near, &s.avoid)?;
-        s.updates.push(update);
-        let mut vcn = s.blocks * need;
-        for (lcn, len) in pieces {
-            s.avoid.push((lcn, len));
-            match s.runs.last_mut() {
-                Some(r) if r.lcn != SPARSE && r.lcn + r.len == lcn => r.len += len,
-                _ => s.runs.push(Run { vcn, len, lcn }),
+        // the allocation is in whole clusters and may have room for the block already
+        let have: u64 = s.runs.iter().map(|r| r.len).sum();
+        let need = ((number + 1) * s.block_size).div_ceil(self.fs.cluster).saturating_sub(have);
+        if need > 0 {
+            let near = s.runs.last().map_or(0, |r| r.lcn + r.len);
+            let (pieces, update) = self.fs.allocate_avoiding(need, near, &s.avoid)?;
+            s.updates.push(update);
+            let mut vcn = have;
+            for (lcn, len) in pieces {
+                s.avoid.push((lcn, len));
+                match s.runs.last_mut() {
+                    Some(r) if r.lcn != SPARSE && r.lcn + r.len == lcn => r.len += len,
+                    _ => s.runs.push(Run { vcn, len, lcn }),
+                }
+                vcn += len;
             }
-            vcn += len;
         }
         s.blocks += 1;
         s.extended = true;
+        s.dirty = true;
         while number as usize / 8 >= s.used.len() {
             s.used.extend_from_slice(&[0; 8]);
         }
@@ -41,9 +50,29 @@ impl Tree<'_> {
         Ok(number)
     }
 
+    /// Where `node`, which gains entries of a neighbour, is written: a block nothing on disk points to, so that the
+    /// one write of the parent switches over. With no such block it stays and is written before its parent, unless
+    /// its own entry moved further up (that write would have to come first and last), then the index grows.
+    fn place_gainer(&mut self, node: &mut Level) -> Result<()> {
+        let number = node.block.ok_or(BAD)?;
+        let fresh = match self.spare_block() {
+            Some(n) => n,
+            None if self.gave != Some(number) => {
+                self.gainers.push(number);
+                return Ok(());
+            }
+            None => self.take_block()?,
+        };
+        self.free_block(number)?;
+        node.node.buffer = Vec::new();
+        node.block = Some(fresh);
+        Ok(())
+    }
+
     fn free_block(&mut self, number: u64) -> Result<()> {
         *self.space.used.get_mut(number as usize / 8).ok_or(BAD)? &= !(1 << (number % 8));
         self.space.dirty = true;
+        self.space.freed.push(number);
         self.blocks.remove(&number);
         Ok(())
     }
@@ -105,6 +134,7 @@ impl Tree<'_> {
             let last = leaf.node.entries.len().checked_sub(2).ok_or(BAD)?;
             let moved = leaf.node.entries.remove(last);
             leaf.changed = true;
+            self.gave = leaf.block;
             path[k].node.entries[at] = repointed(&moved, child);
         }
         self.rebalance(path)
@@ -219,9 +249,12 @@ impl Tree<'_> {
         all.append(&mut right.node.entries);
         let left_number = left.block.ok_or(BAD)?;
         if total(&all) <= self.capacity() {
-            // all into the right block, which the pointer after the separator leads to
+            // all into the block which the pointer after the separator leads to
             right.node.entries = all;
+            self.place_gainer(&mut right)?;
             parent.node.entries.remove(separator);
+            let to = self.space.vcn(right.block.ok_or(BAD)?);
+            parent.node.entries[separator] = with_child(&parent.node.entries[separator], to);
             self.free_block(left_number)?;
             return self.store(right);
         }
@@ -242,7 +275,11 @@ impl Tree<'_> {
         let mid = all.pop().ok_or(BAD)?;
         all.push(end_entry(child_of(&mid)));
         left.node.entries = all;
-        parent.node.entries[separator] = with_child(&mid, self.space.vcn(left_number));
+        // the one that had no keys gains the other's
+        self.place_gainer(if at > 0 { &mut right } else { &mut left })?;
+        parent.node.entries[separator] = with_child(&mid, self.space.vcn(left.block.ok_or(BAD)?));
+        let to = self.space.vcn(right.block.ok_or(BAD)?);
+        parent.node.entries[separator + 1] = with_child(&parent.node.entries[separator + 1], to);
         self.store(left)?;
         self.store(right)
     }

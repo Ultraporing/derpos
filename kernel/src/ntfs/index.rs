@@ -6,7 +6,8 @@
 //! created for a directory that still had only a root.
 //!
 //! Everything is computed in memory first (several changes can be made to one `Tree`); `emit` returns the writes in a
-//! safe order and nothing touches the disk before the caller starts writing them.
+//! safe order and nothing touches the disk before the caller starts writing them. Entries that change their block are
+//! written where they go before anything lets go of them: a merged node goes into a block nothing on disk points to.
 
 mod balance;
 mod build;
@@ -127,6 +128,7 @@ struct Space {
     dirty: bool,    // the bitmap changed
     extended: bool, // the allocation grew
     avoid: Vec<(u64, u64)>,
+    freed: Vec<u64>,      // blocks given up by this plan; the disk may still point to them
     updates: Vec<Update>, // changes of the volume's cluster bitmap
 }
 
@@ -154,6 +156,8 @@ pub(super) struct Tree<'a> {
     bitmap: Option<Attr>,
     space: Space,
     blocks: BTreeMap<u64, Node>, // changed and new blocks
+    gainers: Vec<u64>,           // blocks changed in place that must be written before their parents
+    gave: Option<u64>,           // the leaf whose entry moved up in place of the removed one
 }
 
 impl<'a> Tree<'a> {
@@ -187,6 +191,7 @@ impl<'a> Tree<'a> {
             dirty: false,
             extended: false,
             avoid: avoid.to_vec(),
+            freed: Vec::new(),
             updates: Vec::new(),
         };
         match (&alloc, &bitmap) {
@@ -196,7 +201,10 @@ impl<'a> Tree<'a> {
                     || a.size > 64 << 20
                     || a.size % block_size != 0
                     || b.size > 1 << 16
-                    || a.runs.iter().map(|r| r.len).sum::<u64>() * fs.cluster != a.size
+                    // whole clusters: more than the data, if clusters are larger than blocks
+                    || a.runs.iter().try_fold(0u64, |n, r| n.checked_add(r.len)).is_none_or(|n| {
+                        n.checked_mul(fs.cluster).is_none_or(|bytes| bytes < a.size)
+                    })
                     || a.runs.iter().any(|r| r.lcn == SPARSE)
                 {
                     return Err("NTFS: unusual directory index allocation");
@@ -225,6 +233,8 @@ impl<'a> Tree<'a> {
             bitmap,
             space,
             blocks: BTreeMap::new(),
+            gainers: Vec::new(),
+            gave: None,
         })
     }
 
@@ -312,7 +322,8 @@ impl<'a> Tree<'a> {
         &self.space.avoid
     }
 
-    /// The writes: clusters, new blocks, the directory record, then the changed blocks from the top down.
+    /// The writes: clusters, new blocks, the blocks that gain entries in place (the deepest first), the directory
+    /// record, then the other changed blocks from the top down.
     pub(super) fn emit(&mut self) -> Result<Vec<Update>> {
         let s = &self.space;
         let block_size = s.block_size;
@@ -321,15 +332,20 @@ impl<'a> Tree<'a> {
             .iter()
             .map(|u| Update { runs: u.runs.clone(), offset: u.offset, data: u.data.clone(), protect: false })
             .collect();
+        let rank = |number: u64, node: &Node| match () {
+            () if node.buffer.is_empty() => (0, 0),
+            () if self.gainers.contains(&number) => (1, u32::MAX - node.depth),
+            () => (2, node.depth),
+        };
         let mut order: Vec<(&u64, &Node)> = self.blocks.iter().collect();
-        order.sort_by_key(|(_, n)| (!n.buffer.is_empty(), n.depth));
+        order.sort_by_key(|&(&number, node)| rank(number, node));
         let mut old = Vec::new();
         for (&number, node) in order {
             let children = node.entries.iter().any(|e| child_of(e).is_some());
             let previous = (!node.buffer.is_empty()).then_some(&node.buffer[..]);
             let data = self.fs.build_block(previous, block_size as usize, s.vcn(number), &node.entries, children)?;
             let update = Update { runs: s.runs.clone(), offset: number * block_size, data, protect: false };
-            if previous.is_none() { updates.push(update) } else { old.push(update) }
+            if rank(number, node).0 < 2 { updates.push(update) } else { old.push(update) }
         }
         if self.root_changed || s.extended || (s.dirty && s.resident) {
             let root = root_attr(&self.root_attr, &self.root)?;
@@ -338,11 +354,20 @@ impl<'a> Tree<'a> {
             let data = self.fs.rebuild_record(&self.record, root, alloc, bitmap)?;
             updates.push(self.fs.record_update(self.directory, data));
         }
-        updates.extend(old);
         if s.dirty && !s.resident {
+            // new blocks are marked before the old ones point to them, freed ones only afterwards
             let bitmap = self.bitmap.as_ref().ok_or(BAD)?;
-            updates.push(bit_update(bitmap, &s.used, 0, s.used.len().saturating_sub(1)));
+            let mut marked = s.used.clone();
+            for &n in &s.freed {
+                *marked.get_mut(n as usize / 8).ok_or(BAD)? |= 1 << (n % 8);
+            }
+            let last = s.used.len().saturating_sub(1);
+            updates.push(bit_update(bitmap, &marked, 0, last));
+            updates.extend(old);
+            updates.push(bit_update(bitmap, &s.used, 0, last));
+            return Ok(updates);
         }
+        updates.extend(old);
         Ok(updates)
     }
 }

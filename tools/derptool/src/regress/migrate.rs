@@ -88,6 +88,9 @@ pub fn g_migrate(r: &mut R) {
     s.c("settings save");
     s.typed("user add alice", &[(NEW, PW), (AGAIN, PW)]);
     s.login("alice", PW);
+    s.c("mount d0p1 -w");
+    s.c("write GUI.DS echo hi");
+    s.c("umount");
     let foreign = s.c("install --migrate d0p2 --yes");
     let esp = s.c("install --migrate d0p1 --yes");
     let plan = s.c("install --migrate");
@@ -99,6 +102,15 @@ pub fn g_migrate(r: &mut R) {
     let esp_ls = s.c("ls");
     s.c("umount");
     let fsck = s.c("fsck d0p3");
+    // as if the first run had stopped before the removal
+    s.c("mount d0p1 -w");
+    s.c("write derpos.users stale");
+    s.c("umount");
+    let left = s.c("install --migrate");
+    let finish = s.c("install --migrate --yes");
+    s.c("mount d0p1");
+    let after_ls = s.c("ls");
+    s.c("umount");
     let o = r.boot(disk.clone(), s.list);
     r.check(
         "migrate: a partition with data and the boot partition are refused",
@@ -128,6 +140,13 @@ pub fn g_migrate(r: &mut R) {
             && code == 0
             && ["derpos.conf", "derpos.users", "manifest.txt", "HELLO.TXT"].iter().all(|f| listed.contains(f)),
     );
+    r.check(
+        "migrate: the start script gui.ds moves along, a rerun removes originals left on the boot partition",
+        listed.contains("gui.ds")
+            && o[left].contains("would be removed")
+            && o[finish].contains("gone from the boot partition")
+            && !o[after_ls].contains("derpos.users"),
+    );
     let mut s = Steps::default();
     let seconds = s.c("settings get clock.seconds");
     let login = s.login("alice", PW);
@@ -142,6 +161,7 @@ pub fn g_migrate(r: &mut R) {
     img[1024 + 300] ^= 0x55;
     write_img(&r.work.join("torn.img"), &img);
     let mut s = Steps::default();
+    let plan = s.c("install --migrate d0p2");
     let apply = s.c("install --migrate d0p2 --yes");
     let o = r.boot(booting(r.ide_n("torn.img", "t", 1, false)), s.list);
     let img = read_img(&r.work.join("torn.img"));
@@ -149,7 +169,7 @@ pub fn g_migrate(r: &mut R) {
         .is_some_and(|t| entry(&t, 2).2 == "DSystem" && entry(&t, 2).1 > GAP && entry(&t, 3) == (0, 0, String::new()));
     r.check(
         "migrate: an empty partition becomes DSystem and grows, a damaged table copy is rewritten",
-        o[apply].contains("install: done") && grown,
+        o[plan].contains("is FORMATTED") && o[apply].contains("install: done") && grown,
     );
 
     // 3. an interrupted migration: its partition is picked up again
@@ -173,8 +193,18 @@ pub fn g_migrate(r: &mut R) {
     hybrid[462 + 4] = 0x83;
     hybrid[462 + 8] = 1;
     hybrid[462 + 12] = 1;
+    // checksums right, but a header of 96 bytes: not damaged, so not to be replaced by the backup
+    let mut unusual = pristine.clone();
+    unusual[512 + 12] = 96;
+    unusual[512 + 16..512 + 20].fill(0);
+    let own = crc32(&unusual[512..512 + 96]);
+    unusual[512 + 16..512 + 20].copy_from_slice(&own.to_le_bytes());
     let mut refused = true;
-    for (name, img, why) in [("overlap.img", overlap, "overlap"), ("hybrid.img", hybrid, "no plain GPT")] {
+    for (name, img, why) in [
+        ("overlap.img", overlap, "overlap"),
+        ("hybrid.img", hybrid, "no plain GPT"),
+        ("odd.img", unusual, "unexpected partition"),
+    ] {
         write_img(&r.work.join(name), &img);
         let mut s = Steps::default();
         let apply = s.c("install --migrate --yes");
@@ -182,7 +212,10 @@ pub fn g_migrate(r: &mut R) {
         let after = read_img(&r.work.join(name));
         refused &= o[apply].contains(why) && after[..34 * 512] == img[..34 * 512] && after[P2..] == img[P2..];
     }
-    r.check("migrate: overlapping partitions and a hybrid MBR are refused, nothing is written", refused);
+    r.check(
+        "migrate: overlapping partitions, a hybrid MBR and an unusual GPT are refused, nothing is written",
+        refused,
+    );
 
     // 5. the kernel reads the backup of a disk whose primary table is torn (plugged in, so no firmware repairs it)
     let mut img = pristine;

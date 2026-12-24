@@ -80,6 +80,34 @@ fn half(dev: &dyn BlockDevice, lba: u64) -> Option<Half> {
     Some(Half { lba, other, table_lba, first_usable, last_usable, guid, count, entries: table })
 }
 
+/// A header whose own checksum and entry checksum fit, whatever else it says. Such a copy that `half` does not take
+/// is not damaged but laid out in a way that is not known here: it is read, never rewritten.
+fn intact(dev: &dyn BlockDevice, lba: u64) -> bool {
+    let size = dev.sector_size();
+    let mut h = alloc::vec![0u8; size];
+    if !(512..=4096).contains(&size) || lba >= dev.sector_count() || dev.read(lba, &mut h).is_err() {
+        return false;
+    }
+    let length = le32(&h, 12) as usize;
+    if &h[..8] != b"EFI PART" || !(HEADER..=size).contains(&length) {
+        return false;
+    }
+    let stored = le32(&h, 16);
+    h[16..20].fill(0);
+    if crc32(&h[..length]) != stored {
+        return false;
+    }
+    let bytes = (le32(&h, 80) as u64).saturating_mul(le32(&h, 84) as u64);
+    if bytes > 1 << 20 {
+        return true; // too large to check, so it is left alone
+    }
+    let mut table = alloc::vec![0u8; (bytes as usize).div_ceil(size) * size];
+    if !table.is_empty() && dev.read(le64(&h, 72), &mut table).is_err() {
+        return false;
+    }
+    crc32(&table[..bytes as usize]) == le32(&h, 88)
+}
+
 /// Where the backup header of this disk can be: where a readable primary header says, else in the last sector.
 fn backup_places(dev: &dyn BlockDevice) -> [Option<u64>; 2] {
     let mut h = alloc::vec![0u8; dev.sector_size()];
@@ -94,7 +122,7 @@ fn backup_half(dev: &dyn BlockDevice) -> Option<Half> {
 
 /// The table to read instead of a damaged primary one: (table sector, entry count) of a valid backup.
 pub(super) fn fallback(dev: &dyn BlockDevice) -> Option<(u64, usize)> {
-    if half(dev, PRIMARY).is_some() {
+    if half(dev, PRIMARY).is_some() || intact(dev, PRIMARY) {
         return None;
     }
     backup_half(dev).map(|b| (b.table_lba, b.count))
@@ -153,6 +181,11 @@ impl Table {
         let sector = dev.sector_size();
         let primary = half(dev, PRIMARY);
         let backup = backup_half(dev);
+        let unknown = |found: bool, lba: u64| !found && intact(dev, lba);
+        let mut places = backup_places(dev).into_iter().flatten().filter(|&l| l > PRIMARY);
+        if unknown(primary.is_some(), PRIMARY) || places.any(|l| unknown(backup.is_some(), l)) {
+            return Err(REFUSED);
+        }
         let table = match (primary, backup) {
             (Some(p), b) => {
                 let sectors = table_sectors(p.count, sector);

@@ -24,7 +24,7 @@ pub enum Which {
     Gui = 2,
 }
 
-const NAMES: [&str; 3] = ["boot.ds", "terminal.ds", "gui.ds"];
+pub(crate) const NAMES: [&str; 3] = ["boot.ds", "terminal.ds", "gui.ds"];
 
 static TEXTS: Lock<[Option<String>; 3]> = Lock::new([None, None, None]);
 /// An autostart script is running: nothing started by it starts autostart again.
