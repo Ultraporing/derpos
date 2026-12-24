@@ -263,11 +263,10 @@ impl Desktop<'_> {
     fn native_point(&self, window: &Window) -> Option<u64> {
         let App::Native(id) = window.app else { return None };
         let size = self.natives.iter().find(|n| n.0 == id).map(|n| (n.2, n.3))?;
-        let shown = window::fit(window.content(), size);
+        let shown = window::shown(id, window.content(), size);
         let back =
             |at: i32, from: i32, to: i32| (i64::from(at) * i64::from(to) / i64::from(from.max(1))) as u64 & 0xFFFF;
-        shown
-            .contains(self.x, self.y)
+        (shown.contains(self.x, self.y) && window.content().contains(self.x, self.y))
             .then(|| back(self.y - shown.y, shown.h, size.1) << 16 | back(self.x - shown.x, shown.w, size.0))
     }
 
@@ -299,12 +298,16 @@ impl Desktop<'_> {
         // SAFETY: the console's framebuffer, as when the desktop started
         self.canvas = unsafe { Canvas::new(fb, width, height, stride, bgr) };
         let (width, height) = (self.canvas.width, self.canvas.height);
-        for window in &mut self.windows {
-            let f = &mut window.frame;
-            f.w = f.w.min(width);
-            f.h = f.h.min(height - TASKBAR);
-            f.x = f.x.clamp(0, width - f.w);
-            f.y = f.y.clamp(0, height - TASKBAR - f.h);
+        let screen = Rect::new(0, 0, width, height - TASKBAR);
+        for window in self.windows.iter_mut().chain(&mut self.hidden) {
+            match &mut window.restore {
+                Some(old) => {
+                    *old = old.inside(screen);
+                    window.frame = screen;
+                    window.resized();
+                }
+                None => window.frame = window.frame.inside(screen),
+            }
         }
         self.x = self.x.min(width - 1);
         self.y = self.y.min(height - 1);

@@ -3,13 +3,15 @@
 
 use super::draw::Rect;
 use super::window::Window;
-use super::{App, Desktop, TASKBAR, native_menu, trace};
+use super::{App, Desktop, TASKBAR, TITLE, native_menu, trace};
 
 /// How far the grab zone of an edge reaches outside and inside the frame.
 const OUTSIDE: i32 = 3;
-const INSIDE: i32 = 4;
+const INSIDE: i32 = 2; // the border only: no pixel of the content
 /// Length of a corner along its edges.
 const CORNER: i32 = 12;
+/// How much of the title bar stays reachable sideways, as when the window is moved.
+pub(super) const REACHABLE: i32 = 60;
 /// The smallest a window can be dragged to (less if it already is smaller).
 const MIN_SIZE: (i32, i32) = (300, 180);
 /// Settings has pages of a fixed layout: it grows, but does not shrink below the size it opens with.
@@ -119,15 +121,19 @@ impl Sizing {
         let (dx, dy) = (to.0 - self.from.0, to.1 - self.from.1);
         let (min_w, min_h) = (smallest.0.min(screen.0).min(old.w), smallest.1.min(screen.1).min(old.h));
         let (mut left, mut top, mut right, mut bottom) = (old.x, old.y, old.x + old.w, old.y + old.h);
-        // an edge stays on the screen, unless the window was dragged off it before
+        // an edge stays on the screen, unless the window was dragged off it before; the title bar stays within
+        // reach as when the window is moved
         if e.left {
-            left = (left + dx).clamp(old.x.min(0), right - min_w);
+            let most = (right - min_w).min((screen.0 - REACHABLE).max(old.x));
+            left = (left + dx).clamp(old.x.min(0), most);
         }
         if e.right {
-            right = (right + dx).clamp(left + min_w, (old.x + old.w).max(screen.0));
+            let least = (left + min_w).max(REACHABLE.min(old.x + old.w));
+            right = (right + dx).clamp(least, (old.x + old.w).max(screen.0));
         }
         if e.top {
-            top = (top + dy).clamp(old.y.min(0), bottom - min_h);
+            let most = (bottom - min_h).min((screen.1 - TITLE).max(old.y));
+            top = (top + dy).clamp(old.y.min(0), most);
         }
         if e.bottom {
             bottom = (bottom + dy).clamp(top + min_h, (old.y + old.h).max(screen.1));
@@ -144,6 +150,10 @@ impl Desktop<'_> {
 
     /// The drag that a press at the pointer starts on `window`, if it is on an edge.
     pub(super) fn sizing_at(&self, window: &Window) -> Option<Sizing> {
+        // a program that holds the pointer keeps it: no edge takes a click from it
+        if matches!(self.grip, Some((_, true))) {
+            return None;
+        }
         let (x, y) = (self.x, self.y);
         let edges = window.edges_at(x, y).filter(|_| !window.on_button(x, y))?;
         Some(Sizing { app: window.app, edges, frame: window.frame, from: (x, y) })
@@ -162,7 +172,8 @@ impl Desktop<'_> {
     /// The button went up: a program hears of its new size now, not at every step of the drag.
     pub(super) fn end_sizing(&mut self) {
         let Some(sizing) = self.sizing.take() else { return };
-        if let Some(window) = self.windows.iter().find(|w| w.app == sizing.app) {
+        // a program may have minimised its window while the edge was held
+        if let Some(window) = self.windows.iter().chain(&self.hidden).find(|w| w.app == sizing.app) {
             window.resized();
             let f = window.frame;
             trace::line(&alloc::format!("gui: window sized {}x{} at {},{}", f.w, f.h, f.x, f.y));

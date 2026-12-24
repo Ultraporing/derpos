@@ -80,6 +80,12 @@ impl Window {
     }
 }
 
+/// Where the picture of program window `id` lies in `content`. Controls are drawn at their own size, so the picture
+/// of a window that has some is not scaled while the frame differs from it (an edge is being dragged).
+pub(super) fn shown(id: u32, content: Rect, size: (i32, i32)) -> Rect {
+    if native::children(id).is_empty() { fit(content, size) } else { Rect::new(content.x, content.y, size.0, size.1) }
+}
+
 /// Where a program's picture of `size` is shown in `content`: as large as fits with its proportions.
 pub(super) fn fit(content: Rect, size: (i32, i32)) -> Rect {
     let (w, h) = (size.0.max(1) as i64, size.1.max(1) as i64);

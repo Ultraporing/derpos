@@ -7,24 +7,24 @@ use super::super::*;
 const HOVER: [(&str, &str); 8] = [
     ("move:658,250", "size-we"),
     ("move:300,450", "size-ns"),
-    ("move:10,42", "size-nwse"),
-    ("move:658,42", "size-nesw"),
-    ("move:10,250", "size-we"),
+    ("move:9,41", "size-nwse"),
+    ("move:658,41", "size-nesw"),
+    ("move:9,250", "size-we"),
     ("move:300,41", "size-ns"),
     ("move:658,450", "size-nwse"),
-    ("move:10,450", "size-nesw"),
+    ("move:9,450", "size-nesw"),
 ];
 
 /// A drag from a place to another, the frame it leaves.
 const DRAGS: [(&str, &str, &str); 9] = [
-    ("move:10,250", "move:60,250", "602x412 at 58,40"),
+    ("move:9,250", "move:59,250", "602x412 at 58,40"),
     ("move:300,41", "move:300,61", "602x392 at 58,60"),
     ("move:658,250", "move:698,250", "642x392 at 58,60"),
     ("move:300,450", "move:300,490", "642x432 at 58,60"),
-    ("move:60,62", "move:40,42", "662x452 at 38,40"),
+    ("move:59,61", "move:39,41", "662x452 at 38,40"),
     ("move:698,490", "move:658,450", "622x412 at 38,40"),
-    ("move:658,42", "move:678,62", "642x392 at 38,60"),
-    ("move:40,450", "move:20,470", "662x412 at 18,60"),
+    ("move:658,41", "move:678,61", "642x392 at 38,60"),
+    ("move:39,450", "move:19,470", "662x412 at 18,60"),
     // no smaller than the smallest a window gets
     ("move:678,250", "move:100,250", "300x412 at 18,60"),
 ];

@@ -79,13 +79,15 @@ impl Desktop<'_> {
                 }
                 App::Native(id) => {
                     let size = self.natives.iter().find(|n| n.0 == id).map_or((content.w, content.h), |n| (n.2, n.3));
-                    let shown = window::fit(content, size);
+                    let shown = window::shown(id, content, size);
+                    canvas.clip(Some(content));
                     if shown.w == size.0 && shown.h == size.1 {
                         native::pixels(id, |y, row| canvas.blit_row(shown.x, shown.y + y, row));
                     } else {
                         canvas.fill(content, 0x000000);
                         scaled(canvas, id, shown, size);
                     }
+                    canvas.clip(None);
                     super::native_widgets::draw(canvas, content, id);
                     super::menubar::draw_bar(canvas, window, (self.x, self.y));
                 }

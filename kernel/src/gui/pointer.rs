@@ -165,7 +165,7 @@ impl Desktop<'_> {
         let (x, y) = (self.x, self.y);
         self.browser.close_menu();
         // the task manager does not use `files`: its menu works while a command runs
-        let tasks = self.windows.iter().rfind(|w| w.frame.contains(x, y)).is_some_and(|w| w.app == App::TaskManager);
+        let tasks = self.window_at(x, y).is_some_and(|i| self.windows[i].app == App::TaskManager);
         if self.login.is_some()
             || self.notice.is_some()
             || self.start.open
@@ -174,7 +174,7 @@ impl Desktop<'_> {
         {
             return;
         }
-        let Some(window) = self.windows.iter().rfind(|w| w.frame.contains(x, y)) else { return };
+        let Some(window) = self.window_at(x, y).map(|i| &self.windows[i]) else { return };
         if window.app == App::TaskManager && window.content().contains(x, y) {
             self.open(App::TaskManager); // raise it
             self.task_manager_right_press(x, y);
