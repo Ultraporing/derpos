@@ -54,7 +54,7 @@ pub fn g_stick(r: &mut R) {
     input_checks(r, &all.seg(keys));
     let od = all.seg(detect);
     r.check("lsblk names BitLocker and APFS", od[0].contains("BitLocker") && od[0].contains("APFS"));
-    r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("not supported yet"));
+    r.check("mount explains an unsupported volume", od[2].contains("APFS") && od[2].contains("damaged APFS"));
 }
 
 /// signatures of filesystems DerpOS cannot mount are named: BitLocker in partition 1, APFS in partition 2

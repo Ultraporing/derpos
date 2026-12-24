@@ -207,6 +207,39 @@ pub const EXT4_JOURNAL: Group = Group {
     run: g_ext4_journal,
 };
 
+pub const APFS: Group = Group {
+    name: "apfs",
+    needs: 0,
+    heavy: false,
+    weight: 40,
+    checks: &[
+        "apfs ignoring case: mounted read-only",
+        "apfs ignoring case: names listed",
+        "apfs ignoring case: file contents",
+        "apfs ignoring case: a folder of 300 files",
+        "apfs ignoring case: a file in many extents, whole and from the middle",
+        "apfs ignoring case: a sparse file",
+        "apfs ignoring case: symbolic and hard link",
+        "apfs ignoring case: case of names as on the volume",
+        "apfs ignoring case: nothing is written",
+        "apfs case-sensitive: mounted read-only",
+        "apfs case-sensitive: names listed",
+        "apfs case-sensitive: file contents",
+        "apfs case-sensitive: a folder of 300 files",
+        "apfs case-sensitive: a file in many extents, whole and from the middle",
+        "apfs case-sensitive: a sparse file",
+        "apfs case-sensitive: symbolic and hard link",
+        "apfs case-sensitive: case of names as on the volume",
+        "apfs case-sensitive: nothing is written",
+        "apfs: a compressed file is refused",
+        "apfs: an encrypted volume is refused",
+        "apfs: a container with two volumes lists them as folders",
+        "apfs: a wrong checksum is refused",
+        "apfs: a tree that points back to itself ends in an error",
+    ],
+    run: super::super::apfs::g_apfs,
+};
+
 pub const FS_IMAGES: Group = Group {
     name: "fs-images",
     needs: IMAGE,

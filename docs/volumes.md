@@ -266,3 +266,31 @@ B-trees, a second volume header that does not match. Refused per operation: hard
 locked and immutable items, removing an item with extended attributes, names with characters whose stored form DerpOS
 does not know (it creates Latin-1, common punctuation and CJK), and a B-tree that would need more than eight extents.
 The old HFS wrapper is not read.
+
+## Reading APFS
+
+APFS (macOS) is read only; `mount -w` is refused. The driver follows Apple's "Apple File System Reference": the
+newest checkpoint superblock, the container's and the volume's object map, the file system tree. Every object's
+Fletcher-64 checksum is verified, and every search through a tree is bounded.
+
+A container with one volume shows that volume. With several, `/` lists them as folders by their names (a name that
+is there twice gets a number).
+
+Read: folders, files (also sparse, hard linked and in many extents) and symbolic links, on volumes that ignore case
+and on case-sensitive ones. Names are compared as stored, without Unicode normalization.
+
+Refused:
+
+- encrypted volumes (FileVault),
+- sealed volumes (the macOS system volume of macOS 11 and later; the data volume is not sealed),
+- Fusion drives,
+- transparently compressed files (their format is not in Apple's reference),
+- volumes and containers with features the driver does not know.
+
+Snapshots are not shown, and `df` has no free space figure for APFS.
+
+Tested on 16 MiB images made with `mkapfs` of [apfsprogs](https://github.com/linux-apfs/apfsprogs), filled through
+the Linux driver linux-apfs-rw and checked with `apfsck` (`tools/fixtures/apfs`, `derptool regress --only apfs`), not
+yet on a volume written by macOS.
+
+ReFS (Windows) stays recognized and named only: Microsoft publishes no specification of its on-disk format.

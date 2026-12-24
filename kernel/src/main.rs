@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod acpi;
 mod ahci;
+mod apfs;
 mod arith;
 mod art;
 mod autostart;
