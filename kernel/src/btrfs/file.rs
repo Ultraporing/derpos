@@ -25,6 +25,11 @@ impl Btrfs {
                 let name = data.get(at + 30..at + 30 + name_len).ok_or(BAD)?;
                 // a subvolume is entered at the root folder of its own tree
                 let node = if location.kind == ROOT_ITEM {
+                    // a snapshot keeps the name of a subvolume nested in its source, which is not part of it
+                    if !self.holds_subvolume(dir, location.object, name)? {
+                        at += 30 + name_len + data_len;
+                        continue;
+                    }
                     Node { tree: location.object, ino: 256 }
                 } else {
                     Node { tree: dir.tree, ino: location.object }
@@ -34,6 +39,14 @@ impl Btrfs {
             }
         }
         Ok(out)
+    }
+
+    /// Is the subvolume `child` really in this folder of this tree under this name?
+    fn holds_subvolume(&mut self, dir: Node, child: u64, name: &[u8]) -> Result<bool> {
+        let key = Key::new(dir.tree, ROOT_REF, child);
+        let Some((_, data)) = self.search(self.root_tree, key, key)?.pop() else { return Ok(false) };
+        let length = le16(&data, 16)? as usize;
+        Ok(le64(&data, 0)? == dir.ino && data.get(18..18 + length) == Some(name))
     }
 
     pub(super) fn lookup(&mut self, path: &str) -> Result<Node> {

@@ -208,14 +208,22 @@ and current distributions make). Files and folders can be created, removed, rena
 subvolume; elsewhere the data is copied), and files written at any place. Every change is one transaction: new
 blocks go to free space, then the superblocks are switched, so an interrupted change leaves the old state.
 
+Subvolumes with snapshots (a root kept by snapper or Timeshift) are written like any other, and writable
+snapshots too: a shared block or extent is copied, never written over, and the back references and counts follow
+as Linux keeps them, so the other snapshots stay as they were. A folder that is a snapshot's leftover of a nested
+subvolume is not shown.
+
+When the data or metadata block groups fill up, DerpOS allocates another chunk from the unused part of the device,
+with the profile (single or DUP) of the chunks there are. It does not allocate system chunks.
+
 What is refused, with a message, and changes nothing:
 
-- subvolumes that have (or had) snapshots, read-only subvolumes, volumes with quotas, a log that needs replay,
+- read-only subvolumes (snapper makes its snapshots read-only), subvolumes being deleted, volumes with quotas,
+  mixed block groups, a log that needs replay,
   other checksum kinds, other profiles than single and DUP, unknown features, an unfinished balance;
 - creating or removing subvolumes; immutable and append-only files and folders;
 - rewriting a part of a file whose data does not match its checksum;
-- running out of room in the existing data or metadata chunks: DerpOS does not allocate chunks. Linux does that
-  on its next writes (`btrfs filesystem usage` shows what is left).
+- a full volume: no free space in the chunks and no room on the device for another one.
 
 Written data is not compressed. Files keep their no-copy-on-write and no-checksum settings for new files made in
 such folders; extended attributes of a folder (default ACLs) are not inherited.
