@@ -144,6 +144,14 @@ impl Btrfs {
         }
         list.remove(slot);
         if list.is_empty() {
+            if above.is_empty() {
+                // the root would have no children left: an empty leaf takes its place
+                let leaf = self.sibling(node, 0)?;
+                let block = self.txn.dirty.remove(&node).ok_or(BAD)?;
+                self.txn.events.push_back(Event { taken: false, bytenr: node, level: block[100], owner: tree });
+                self.set_root(tree, leaf);
+                return Ok(());
+            }
             return self.drop_block(tree, above, node);
         }
         self.store_node(tree, above, node, list)

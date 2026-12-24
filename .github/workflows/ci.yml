@@ -525,6 +525,24 @@ jobs:
           test "$(cat mnt/sub/inside.txt)" = again
           sudo umount mnt
           btrfs check --readonly written.img
+          # creating, removing, renaming and data extents
+          sudo mount -o loop,ro written.img mnt
+          medium=$(sha256sum mnt/medium.bin | cut -d' ' -f1)
+          sudo umount mnt
+          "$DT" mbrwrap written.img disk2.img
+          "$DT" drive --work "$RUNNER_TEMP/btrfs-read/names" --disk disk2.img 'cmd:mount d0p1 -w' 'expect:(btrfs) read-write' 'cmd:mkdir made' 'cmd:cp medium.bin made/copy.bin' 'cmd:cp medium.bin poked.bin' 'cmd:poke poked.bin 8190 ABCDEFGH' 'cmd:truncate poked.bin 100000' 'cmd:truncate poked.bin 300000' 'cmd:write made/new.txt hello' 'cmd:write -a made/new.txt again' 'cmd:mv small.txt made/moved.txt' 'cmd:rm medium.bin' 'cmd:mkdir gone' 'cmd:rm gone' 'cmd:rm -r many' 'cmd:umount'
+          dd if=names/disk.img of=names.img bs=1M skip=1 status=none
+          btrfs check --readonly --check-data-csum names.img
+          sudo mount -o loop names.img mnt
+          test "$(sha256sum mnt/made/copy.bin | cut -d' ' -f1)" = "$medium"
+          test "$(stat -c %s mnt/poked.bin)" = 300000
+          test "$(dd if=mnt/poked.bin bs=1 skip=8190 count=8 status=none)" = ABCDEFGH
+          test "$(cat mnt/made/moved.txt)" = 'written by DerpOS'
+          test ! -e mnt/small.txt -a ! -e mnt/medium.bin -a ! -e mnt/many -a ! -e mnt/gone
+          echo linux > mnt/made/from-linux
+          sync
+          sudo umount mnt
+          btrfs check --readonly names.img
           cd "$RUNNER_TEMP" && rm -rf btrfs-read
       - name: The readonly build leaves disks unchanged
         run: |

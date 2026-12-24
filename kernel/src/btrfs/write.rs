@@ -1,15 +1,22 @@
-//! What can be written so far: new content for an existing small file (kept inline in its leaf). Everything else is
-//! refused with the reason. A volume only becomes writable if every feature on it is one this code keeps up to date.
+//! Writing: the transaction around every change, and what may be written at all. Everything else is refused with the
+//! reason. A volume only becomes writable if every feature on it is one this code keeps up to date.
 
-use super::txn::{insert, item, remove};
+use super::txn::item;
 use super::*;
 
-const INLINE_LIMIT: usize = 2048;
 // incompat: backrefs, default subvolume, LZO, zstd, big metadata, extended irefs, skinny metadata, no holes
 const INCOMPAT_OK: u64 = 0x1 | 0x2 | 0x8 | 0x10 | 0x20 | 0x40 | 0x100 | 0x200;
 // compat_ro: free space tree and its valid bit, block group tree
 const COMPAT_RO_OK: u64 = 0x1 | 0x2 | 0x8;
 const QUOTA_TREE: u64 = 8;
+// an unfinished balance: its saved state, and the trees of a relocation under way
+const BALANCE_OBJECT: u64 = -4i64 as u64;
+const TEMPORARY_ITEM: u8 = 248;
+const RELOC_TREE: u64 = -8i64 as u64;
+
+/// Inode flags: no data checksums, no copy on write, immutable and append-only.
+pub(super) const NODATASUM: u64 = 0x1;
+const PROTECTED: u64 = 0x40 | 0x80;
 
 impl Btrfs {
     /// Why this volume must not be written, if there is a reason.
@@ -32,6 +39,14 @@ impl Btrfs {
         if compat_ro & !COMPAT_RO_OK != 0 || compat_ro & 3 != 3 {
             return Err("btrfs: writing needs the free space tree and no unknown features");
         }
+        self.sector_size()?;
+        let balance = Key::new(BALANCE_OBJECT, TEMPORARY_ITEM, 0);
+        let reloc = Key::new(RELOC_TREE, ROOT_ITEM, 0);
+        if !self.search(self.root_tree, balance, balance)?.is_empty()
+            || !self.search(self.root_tree, reloc, Key::new(RELOC_TREE, ROOT_ITEM, u64::MAX))?.is_empty()
+        {
+            return Err("btrfs: a balance or relocation is unfinished: let Linux finish it first");
+        }
         let quota = Key::new(QUOTA_TREE, ROOT_ITEM, 0);
         if !self.search(self.root_tree, quota, Key::new(QUOTA_TREE, ROOT_ITEM, u64::MAX))?.is_empty() {
             return Err("btrfs: volumes with quotas cannot be written yet");
@@ -39,26 +54,27 @@ impl Btrfs {
         Ok(())
     }
 
-    pub(super) fn not_yet(&self, reason: &'static str) -> &'static str {
-        if self.writable { reason } else { "read-only filesystem" }
-    }
-
-    pub(super) fn overwrite(&mut self, path: &str, data: &[u8]) -> Result<()> {
+    /// One change of the volume: all of `change` or nothing. Nothing that is in use now is written over before the
+    /// new superblock is on the disk.
+    pub(super) fn transact<T>(&mut self, change: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         if !self.writable {
             return Err("read-only filesystem");
         }
-        let node = self.lookup(path).map_err(|e| match e {
-            "not found" => "btrfs: creating files is not supported yet",
-            other => other,
-        })?;
-        if self.inode(node)?.mode & 0xF000 != 0x8000 {
-            return Err("not a regular file");
+        // the trees as they are, in case the transaction is given up
+        let before = (self.root_tree, self.trees.clone(), self.txn.superblock.clone());
+        let result = self.begin().and_then(|()| change(self)).and_then(|value| self.commit().map(|()| value));
+        if result.is_err() {
+            (self.root_tree, self.trees, self.txn.superblock) = before;
+            self.txn.dirty.clear();
+            self.txn.events.clear();
         }
-        if data.len() > INLINE_LIMIT {
-            return Err("btrfs: only files up to 2 KiB can be written yet");
-        }
-        let roots = Key::new(node.tree, ROOT_ITEM, 0);
-        let found = self.search(self.root_tree, roots, Key::new(node.tree, ROOT_ITEM, u64::MAX))?;
+        result
+    }
+
+    /// A subvolume with snapshots shares blocks with them; one marked read-only stays as it is.
+    pub(super) fn writable_tree(&mut self, tree: u64) -> Result<()> {
+        let low = Key::new(tree, ROOT_ITEM, 0);
+        let found = self.search(self.root_tree, low, Key::new(tree, ROOT_ITEM, u64::MAX))?;
         let (_, root) = found.last().ok_or(BAD)?;
         if le64(root, 200)? != 0 {
             return Err("btrfs: the subvolume has snapshots (writing there is not supported yet)");
@@ -66,57 +82,52 @@ impl Btrfs {
         if le64(root, 208)? & 1 != 0 {
             return Err("btrfs: the subvolume is read-only");
         }
-        let tree = self.tree(node.tree)?;
-        let extents = Key::new(node.ino, EXTENT_DATA, 0);
-        let extents = self.search(tree, extents, Key::new(node.ino, EXTENT_DATA, u64::MAX))?;
-        // an inline extent, compressed or not (byte 16), is replaced as a whole; no encryption or other encoding
-        let inline = |e: &[u8]| e.len() >= 21 && e[20] == 0 && e[17..20] == [0; 3];
-        match extents.as_slice() {
-            [] => {}
-            [(key, e)] if key.offset == 0 && inline(e) => {}
-            _ => return Err("btrfs: only files stored inline can be changed yet"),
-        }
-        // the trees as they are, in case the transaction is given up (nothing is on the disk before `commit`)
-        let before = (self.root_tree, self.trees.clone(), self.txn.superblock.clone());
-        let result = self.replace_inline(node, data, !extents.is_empty()).and_then(|()| self.commit());
-        if result.is_err() {
-            (self.root_tree, self.trees, self.txn.superblock) = before;
-            self.txn.dirty.clear();
-        }
-        result
+        Ok(())
     }
 
-    fn replace_inline(&mut self, node: Node, data: &[u8], present: bool) -> Result<()> {
-        self.begin()?;
+    /// The inode item of a node, checked for its length.
+    pub(super) fn inode_item(&mut self, node: Node) -> Result<Vec<u8>> {
+        let tree = self.tree(node.tree)?;
+        let key = Key::new(node.ino, INODE_ITEM, 0);
+        let mut found = self.search(tree, key, key)?;
+        match found.pop() {
+            Some((_, data)) if data.len() >= 160 => Ok(data),
+            Some(_) => Err(BAD),
+            None => Err("not found"),
+        }
+    }
+
+    /// Refuses immutable and append-only files and folders.
+    pub(super) fn unprotected(inode: &[u8]) -> Result<()> {
+        if le64(inode, 64)? & PROTECTED != 0 {
+            return Err("btrfs: protected against changes (immutable or append-only)");
+        }
+        Ok(())
+    }
+
+    /// Changes an inode item and marks it as written in this transaction; `modified` for a change of the content.
+    pub(super) fn update_inode(
+        &mut self,
+        node: Node,
+        modified: bool,
+        change: impl FnOnce(&mut [u8]) -> Result<()>,
+    ) -> Result<()> {
         let (generation, now) = (self.txn.generation, crate::clock::unix_time());
         let key = Key::new(node.ino, INODE_ITEM, 0);
         self.modify(node.tree, key, |items| {
             let inode = item(items, key)?;
-            if inode.len() < 160 || le64(inode, 64)? & 0xC0 != 0 {
-                return Err("btrfs: the file is protected against changes");
+            if inode.len() < 160 {
+                return Err(BAD);
             }
-            let size = (data.len() as u64).to_le_bytes();
+            change(inode)?;
             inode[8..16].copy_from_slice(&generation.to_le_bytes());
-            inode[16..24].copy_from_slice(&size);
-            inode[24..32].copy_from_slice(&size); // bytes used
             let sequence = le64(inode, 72)?.wrapping_add(1);
             inode[72..80].copy_from_slice(&sequence.to_le_bytes());
-            for time in [124, 136] {
-                inode[time..time + 8].copy_from_slice(&now.to_le_bytes());
-                inode[time + 8..time + 12].fill(0);
+            for time in if modified { &[124, 136][..] } else { &[124][..] } {
+                inode[*time..*time + 8].copy_from_slice(&now.to_le_bytes());
+                inode[*time + 8..*time + 12].fill(0);
             }
             Ok(())
-        })?;
-        let key = Key::new(node.ino, EXTENT_DATA, 0);
-        let mut extent = alloc::vec![0u8; 21];
-        extent[0..8].copy_from_slice(&generation.to_le_bytes());
-        extent[8..16].copy_from_slice(&(data.len() as u64).to_le_bytes());
-        extent.extend_from_slice(data);
-        self.modify(node.tree, key, |items| {
-            if present {
-                remove(items, key)?;
-            }
-            if data.is_empty() { Ok(()) } else { insert(items, key, extent) }
         })
     }
 }

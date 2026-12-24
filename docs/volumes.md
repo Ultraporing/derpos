@@ -200,3 +200,22 @@ removed. Two things differ:
   `-f` is understood by `rm` (`rm -f`, `rm -rf`), `write -f`, `cp -f` and `mv -f`, and counts for that one command.
   Programs, the DOS machine and the editor reach the files through the same place and are refused; they have no
   `-f`. On a Secure Boot machine a replaced kernel must be signed again, see [secureboot.md](secureboot.md).
+
+## Writing btrfs
+
+`mount <volume> -w` writes btrfs on one device with crc32c checksums and the free space tree (what `mkfs.btrfs`
+and current distributions make). Files and folders can be created, removed, renamed and moved (within one
+subvolume; elsewhere the data is copied), and files written at any place. Every change is one transaction: new
+blocks go to free space, then the superblocks are switched, so an interrupted change leaves the old state.
+
+What is refused, with a message, and changes nothing:
+
+- subvolumes that have (or had) snapshots, read-only subvolumes, volumes with quotas, a log that needs replay,
+  other checksum kinds, other profiles than single and DUP, unknown features, an unfinished balance;
+- creating or removing subvolumes; immutable and append-only files and folders;
+- rewriting a part of a file whose data does not match its checksum;
+- running out of room in the existing data or metadata chunks: DerpOS does not allocate chunks. Linux does that
+  on its next writes (`btrfs filesystem usage` shows what is left).
+
+Written data is not compressed. Files keep their no-copy-on-write and no-checksum settings for new files made in
+such folders; extended attributes of a folder (default ACLs) are not inherited.

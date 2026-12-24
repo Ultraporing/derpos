@@ -17,7 +17,7 @@ pub(super) struct Free {
 }
 
 impl Btrfs {
-    fn sector_size(&self) -> Result<u64> {
+    pub(super) fn sector_size(&self) -> Result<u64> {
         let size = le32(&self.txn.superblock, 0x90)? as u64;
         if size.is_power_of_two() && (512..=65536).contains(&size) { Ok(size) } else { Err(BAD) }
     }

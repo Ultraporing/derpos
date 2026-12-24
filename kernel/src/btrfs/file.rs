@@ -104,19 +104,55 @@ impl FileSystem for Btrfs {
     }
 
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
-        self.overwrite(path, data)
+        self.transact(|fs| {
+            let node = match fs.lookup(path) {
+                Ok(node) => {
+                    fs.writable_tree(node.tree)?;
+                    node
+                }
+                Err("not found") => fs.create(path, false)?,
+                Err(e) => return Err(e),
+            };
+            fs.change_content(node, 0, data, data.len() as u64)
+        })
     }
 
-    fn mkdir(&mut self, _path: &str) -> Result<()> {
-        Err(self.not_yet("btrfs: creating folders is not supported yet"))
+    fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        self.transact(|fs| {
+            let node = fs.lookup(path)?;
+            fs.writable_tree(node.tree)?;
+            let size = le64(&fs.inode_item(node)?, 16)?;
+            let end = offset.checked_add(data.len() as u64).ok_or("file too large")?;
+            fs.change_content(node, offset, data, size.max(end))
+        })
     }
 
-    fn remove(&mut self, _path: &str) -> Result<()> {
-        Err(self.not_yet("btrfs: removing is not supported yet"))
+    fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.transact(|fs| {
+            let node = fs.lookup(path)?;
+            fs.writable_tree(node.tree)?;
+            fs.change_content(node, len, &[], len)
+        })
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<()> {
+        self.transact(|fs| fs.create(path, true).map(|_| ()))
+    }
+
+    fn remove(&mut self, path: &str) -> Result<()> {
+        self.transact(|fs| fs.unlink(path))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<bool> {
+        self.transact(|fs| fs.move_name(from, to))
+    }
+
+    fn renames(&self) -> bool {
+        self.writable
     }
 
     fn ranges(&self) -> bool {
-        true // for reading; writing falls back to the whole file
+        true
     }
 
     /// Reads only the extents that overlap the range.
