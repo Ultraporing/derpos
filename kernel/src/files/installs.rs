@@ -81,8 +81,9 @@ impl Files {
     }
 
     /// The user the next requests of a program are served for ("Run as", `run --as`); `None`: the default.
-    pub fn set_run_as(&mut self, user: Option<String>) {
-        self.run_as = user;
+    /// Gives back what was set.
+    pub fn set_run_as(&mut self, user: Option<String>) -> Option<String> {
+        core::mem::replace(&mut self.run_as, user)
     }
 
     /// A file of `\Windows\<folder>` of the Windows the program runs under (its C runtime), read-only; of the first

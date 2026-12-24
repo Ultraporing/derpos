@@ -127,6 +127,7 @@ pub fn g_net(r: &mut R) {
     );
     r.check("loopback: a listener there gets nothing from the network", said(&["loop outside ok"]));
     r.check("netlink: getifaddrs names lo and eth0 with their addresses", said(&["loop netlink ok"]));
+    r.check("netlink: the default route and the card's network are told", said(&["loop routes ok"]));
     r.check("loopback and netlink: bad addresses and requests are refused", said(&["loop hostile ok"]));
     r.check("sockets of a Linux program: a server on :: is reached by IPv4 and IPv6", served.contains("dual ok"));
     r.check("sockets of a Linux program: a listening port is reached from the network", answered);

@@ -76,6 +76,8 @@ fn main() {
         Some("unixsock") => net::unix(),
         Some("loopback") => local::run(),
         Some("tmpstat") => local::tmpstat(),
+        Some("lend") => local::lend(args[2].parse().unwrap()),
+        Some("borrow") => local::borrow(args[2].parse().unwrap()),
         Some("serve") => net::serve(args.get(2).and_then(|s| s.parse().ok()).unwrap_or(8080)),
         Some("procs") => net::procs(),
         Some("sys") => sys::run(),

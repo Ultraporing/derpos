@@ -1,10 +1,13 @@
-//! Loopback (127.0.0.0/8 and ::1) of one run: the program and the processes it forks. Nothing here touches the network
-//! stack or a card, so nothing outside the run can reach it and no permission is needed. A TCP connection is a pair of
-//! pipes, as for named Unix sockets; a datagram is queued at the socket that has the port. All queues are bounded.
+//! Loopback (127.0.0.0/8 and ::1). Nothing here touches the network stack or a card, so nothing outside the machine can
+//! reach it. A port belongs to one run (the program and the processes it forks); the TCP ports of a run started with
+//! `--listen` are also reached by the other programs of the same console's session. A TCP connection is a pair of
+//! pipes, as for named Unix sockets (it passes no descriptors); a datagram is queued at the socket that has the port.
+//! All queues are bounded.
 
 use super::*;
 use addr::{Addr, Names};
 use alloc::collections::VecDeque;
+use core::sync::atomic::AtomicU8;
 use pipe::{Pipe, PipeEnd};
 
 /// Connections that wait to be accepted, per listener.
@@ -74,6 +77,8 @@ impl Local {
 }
 
 struct Entry {
+    /// The session of the run that has it, for the shared ports.
+    session: u8,
     udp: bool,
     /// The families under which it is found.
     v4: bool,
@@ -82,17 +87,39 @@ struct Entry {
     local: Weak<Local>,
 }
 
+impl Entry {
+    fn serves(&self, udp: bool, v4: bool, v6: bool, port: u16) -> bool {
+        self.udp == udp && self.port == port && (self.v4 && v4 || self.v6 && v6)
+    }
+}
+
+/// The TCP ports of runs started with `--listen`, for the other runs of their session.
+static SHARED: Lock<Vec<Entry>> = Lock::new(Vec::new());
+
 /// The ports of one run. An entry lives as long as its socket.
 #[derive(Default)]
-pub(in super::super) struct Table(Lock<Vec<Entry>>);
+pub(in super::super) struct Table {
+    own: Lock<Vec<Entry>>,
+    /// The console whose session started the run (`console::home`), and whether its TCP ports are shared.
+    session: AtomicU8,
+    shares: AtomicBool,
+}
 
 impl Table {
+    /// Before the program starts.
+    pub(in super::super) fn join(&self, session: u8, shares: bool) {
+        self.session.store(session, Ordering::Release);
+        self.shares.store(shares, Ordering::Release);
+    }
+
     /// Takes `port` (0: a free one) for a socket of family `own_v6`, found under the families `v4` and `v6`.
     pub(super) fn claim(&self, udp: bool, v4: bool, v6: bool, port: u16, own_v6: bool) -> Result<Arc<Local>, i64> {
-        let mut entries = self.0.lock();
+        let session = self.session.load(Ordering::Acquire);
+        let shared = !udp && self.shares.load(Ordering::Acquire);
+        let mut entries = if shared { SHARED.lock() } else { self.own.lock() };
         entries.retain(|e| e.local.strong_count() > 0);
         let used = |p: u16, entries: &[Entry]| {
-            entries.iter().any(|e| e.udp == udp && e.port == p && (e.v4 && v4 || e.v6 && v6))
+            entries.iter().any(|e| (!shared || e.session == session) && e.serves(udp, v4, v6, p))
         };
         let port = match port {
             // far fewer sockets than ports
@@ -112,16 +139,20 @@ impl Table {
             datagrams: Lock::default(),
             arrived: AtomicU64::new(0),
         });
-        entries.push(Entry { udp, v4, v6, port, local: Arc::downgrade(&local) });
+        entries.push(Entry { session, udp, v4, v6, port, local: Arc::downgrade(&local) });
         Ok(local)
     }
 
-    /// Who has the port a packet to `to` would reach.
+    /// Who has the port a packet to `to` would reach: a socket of this run first.
     pub(super) fn find(&self, udp: bool, to: Addr) -> Option<Arc<Local>> {
         let v4 = to.v4().is_some();
-        let entries = self.0.lock();
-        let entries = entries.iter().filter(|e| e.udp == udp && e.port == to.port && if v4 { e.v4 } else { e.v6 });
-        entries.filter_map(|e| e.local.upgrade()).next()
+        let session = self.session.load(Ordering::Acquire);
+        let first = |entries: &[Entry]| {
+            let here = entries.iter().filter(|e| e.session == session && e.serves(udp, v4, !v4, to.port));
+            here.filter_map(|e| e.local.upgrade()).next()
+        };
+        let own = first(&self.own.lock());
+        own.or_else(|| first(&SHARED.lock()))
     }
 }
 

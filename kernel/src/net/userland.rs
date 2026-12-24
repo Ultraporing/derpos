@@ -153,13 +153,25 @@ pub fn udp_take(port: u16, from: Option<(Ip, u16)>, keep: bool) -> Option<(Ip, u
     Some((d.1, d.2, d.3))
 }
 
-/// The card in use, for a program's list of interfaces: its MAC address, IPv4 address and mask, and whether it has a
-/// link.
-pub fn interface() -> Option<([u8; 6], Ip, Ip, bool)> {
+/// The card in use, for a program's lists of interfaces and routes.
+pub struct Interface {
+    pub mac: [u8; 6],
+    /// All zero: no address yet.
+    pub ip: Ip,
+    pub mask: Ip,
+    /// All zero: none.
+    pub gateway: Ip,
+    /// The address and the gateway came from DHCP.
+    pub dhcp: bool,
+    pub link: bool,
+}
+
+pub fn interface() -> Option<Interface> {
     let mut guard = NET.lock();
     let net = guard.as_mut()?;
     net.reselect();
-    Some((net.nic.mac(), net.ip, net.mask, net.nic.link_up()))
+    let (mac, link) = (net.nic.mac(), net.nic.link_up());
+    Some(Interface { mac, ip: net.ip, mask: net.mask, gateway: net.gateway, dhcp: net.dhcp, link })
 }
 
 /// This machine's address, if it has one.

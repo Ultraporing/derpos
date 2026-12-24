@@ -1,7 +1,7 @@
 //! Running a program on its own thread and serving its requests.
 
 use super::environ;
-use super::jobs::JOBS;
+use super::jobs::{JOBS, background_waiting};
 use super::*;
 use crate::input::{self, Target};
 
@@ -32,6 +32,9 @@ pub(super) fn run_with(
     let mut process = Process::new()?;
     process.output_terminal = output_terminal;
     process.shared.inet.listen.store(listen, Ordering::Release);
+    // a job's thread does not say which console started it
+    let console = job.and_then(|id| JOBS.lock().iter().find(|j| j.id == id).map(|j| j.console));
+    process.shared.loopback.join(crate::console::home(console.unwrap_or_else(task::console)), listen);
     if let Some(program) = arguments.first() {
         process.set_program_folder(program);
         process.exe = String::from(*program);
@@ -85,6 +88,9 @@ pub(super) fn run_with(
     own.unlock();
     shared.input_end.store(keys.is_none(), Ordering::Release);
     let mut line = String::new();
+    // after a background program's request the next one is likely: look for it this many times before a whole tick
+    const SOON: u32 = 50;
+    let mut soon = 0;
     let over = || {
         handle.finished()
             && own.threads.lock().iter().all(|h| h.finished())
@@ -111,13 +117,24 @@ pub(super) fn run_with(
             task::wake(key(&*shared.events));
         }
         let request = shared.request.lock().take();
+        // while the shell waits for a program here, those in the background (a server it talks to) still get their files
+        if request.is_none() && job.is_none() && background_waiting() {
+            let _ = serve(Request::Background);
+            soon = SOON;
+            continue;
+        }
         if let Some(request) = request {
             let response = serve(request);
             *shared.response.lock() = Some(response);
             task::wake(key(&shared.response));
             continue; // the next request may follow at once
         }
-        task::wait(key(&shared.request), 1);
+        if soon > 0 {
+            soon -= 1;
+            task::wait_us(key(&shared.request), 200);
+        } else {
+            task::wait(key(&shared.request), 1);
+        }
     }
     tty::clear_foreground(&shared);
     shared.events.end();

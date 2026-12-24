@@ -205,6 +205,7 @@ pub const NET: Group = Group {
         "loopback: receive timeouts, peek and wait-all, copied descriptors, the sender's address",
         "loopback: a listener there gets nothing from the network",
         "netlink: getifaddrs names lo and eth0 with their addresses",
+        "netlink: the default route and the card's network are told",
         "loopback and netlink: bad addresses and requests are refused",
         "sockets of a Linux program: a server on :: is reached by IPv4 and IPv6",
         "sockets of a Linux program: a listening port is reached from the network",
