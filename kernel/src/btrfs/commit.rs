@@ -12,6 +12,25 @@ const METADATA_ITEM: u8 = 169;
 const TREE_BLOCK_REF: u8 = 176;
 const SUPER_MIRRORS: [u64; 3] = [SUPER_OFFSET, 64 << 20, 256 << 30];
 
+/// The free space tree may list the places of the superblock copies as free: nothing else may be put there.
+fn exclude_supers(chunk: &Chunk, free: &mut Vec<(u64, u64)>) {
+    for physical in core::iter::once(chunk.physical).chain(chunk.mirror) {
+        for at in SUPER_MIRRORS {
+            let low = at.max(physical);
+            let high = (at + 0x10000).min(physical.saturating_add(chunk.length));
+            if low >= high {
+                continue;
+            }
+            let (from, to) = (chunk.start + (low - physical), chunk.start + (high - physical));
+            let mut left = Vec::with_capacity(free.len() + 1);
+            for &(start, end) in free.iter() {
+                left.extend([(start, end.min(from)), (start.max(to), end)].into_iter().filter(|r| r.0 < r.1));
+            }
+            *free = left;
+        }
+    }
+}
+
 impl Btrfs {
     fn block_group_tree(&self) -> Result<u64> {
         Ok(if le64(&self.txn.superblock, 0xB4)? & 8 != 0 { BLOCK_GROUP_TREE } else { EXTENT_TREE })
@@ -23,6 +42,8 @@ impl Btrfs {
         self.txn.dirty.clear();
         self.txn.events.clear();
         self.txn.free.clear();
+        self.txn.data_free.clear();
+        self.txn.reserve = 0;
         self.txn.groups.clear();
         self.txn.sizes.clear();
         self.txn.grown = 0;
@@ -36,14 +57,23 @@ impl Btrfs {
             let found = self.search(tree, key, key)?;
             let (_, data) = found.first().ok_or("damaged btrfs: a chunk without block group")?;
             self.txn.groups.push((chunk.start, end, 0));
-            if le64(data, 16)? & 4 != 0 {
-                // metadata: new blocks come from here
+            let kind = le64(data, 16)?;
+            if kind & 5 != 0 {
+                let mut usable = Vec::new();
                 for (start, length) in self.free_space(chunk.start, end)?.extents {
-                    self.txn.free.push((start, start + length));
+                    usable.push((start, start.checked_add(length).ok_or(BAD)?));
                 }
+                exclude_supers(&chunk, &mut usable);
+                let list = if kind & 4 != 0 { &mut self.txn.free } else { &mut self.txn.data_free };
+                list.append(&mut usable);
             }
         }
         Ok(())
+    }
+
+    /// Room that later changes (also those of Linux) need must stay: not for removing, which frees it.
+    pub(super) fn keep_reserve(&mut self) {
+        self.txn.reserve = (64 * self.node_size as u64).max(1 << 20);
     }
 
     /// Records one block in the extent tree and the free space tree.
@@ -132,11 +162,19 @@ impl Btrfs {
     }
 
     pub(super) fn commit(&mut self) -> Result<()> {
+        // nothing changed: a new superblock would name a generation that no tree root has
+        if self.txn.dirty.is_empty() && self.txn.events.is_empty() {
+            return Ok(());
+        }
         for _ in 0..1000 {
             while let Some(event) = self.txn.events.pop_front() {
                 self.record(event)?;
             }
             if !self.settle()? && self.txn.events.is_empty() {
+                let left: u64 = self.txn.free.iter().map(|r| r.1.saturating_sub(r.0)).sum();
+                if left < self.txn.reserve {
+                    return Err("btrfs: the metadata space is nearly full (allocating a chunk is not supported yet)");
+                }
                 // after a failed write the disk may hold either state: nothing more is written
                 return self.write_out().inspect_err(|_| self.writable = false);
             }
@@ -145,19 +183,15 @@ impl Btrfs {
     }
 
     fn write_out(&mut self) -> Result<()> {
-        for (&logical, block) in &mut self.txn.dirty {
+        let mut dirty = core::mem::take(&mut self.txn.dirty);
+        for (&logical, block) in &mut dirty {
             let sum = crc32c(&block[32..]);
             block[0..4].copy_from_slice(&sum.to_le_bytes());
-            let chunk = self
-                .chunks
-                .iter()
-                .find(|c| logical >= c.start && logical - c.start + block.len() as u64 <= c.length)
-                .ok_or("damaged btrfs: unmapped block")?;
-            for start in core::iter::once(chunk.physical).chain(chunk.mirror) {
-                self.volume.write((start + logical - chunk.start) / 512, block)?;
-            }
+            self.write_logical(logical, block)?;
         }
+        self.txn.dirty = dirty;
         self.volume.flush()?;
+
         let root_level = self.txn.dirty.get(&self.root_tree.bytenr).map_or(self.txn.superblock[0xC6], |b| b[100]);
         // copies only inside the file system, which may be smaller than its partition
         let size = le64(&self.txn.superblock, 0xD1)?.min(self.volume.sectors * 512);

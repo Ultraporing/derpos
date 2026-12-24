@@ -1,4 +1,4 @@
-//! btrfs, read only. Offsets follow the kernel.org btrfs on-disk format
+//! btrfs. Offsets follow the kernel.org btrfs on-disk format
 //! documentation. One device, profiles single, DUP and RAID1 (one copy is
 //! read); subvolumes show up as folders; files stored plain or
 //! compressed (zlib, LZO, zstd; inline, regular and preallocated extents). Checksums are not
@@ -6,10 +6,13 @@
 
 use crate::block::Result;
 mod commit;
+mod content;
+mod data;
 mod extents;
 mod file;
 mod freespace;
 mod mount;
+mod namespace;
 mod split;
 mod tree;
 mod txn;
@@ -109,6 +112,10 @@ struct Transaction {
     events: VecDeque<txn::Event>,
     /// Unused metadata space (start, end).
     free: Vec<(u64, u64)>,
+    /// Unused data space (start, end).
+    data_free: Vec<(u64, u64)>,
+    /// Metadata space that must be left over after this change.
+    reserve: u64,
     /// Block groups: start, end, bytes taken (or freed) and not yet recorded.
     groups: Vec<(u64, u64, i64)>,
     /// Bytes each tree grew or shrank by, not yet in its root item.

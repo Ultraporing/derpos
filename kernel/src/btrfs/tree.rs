@@ -63,6 +63,37 @@ impl Btrfs {
         Ok(sum_ok && le64(block, 48)? == logical)
     }
 
+    /// The last key of a tree that is smaller than `bound`.
+    pub(super) fn last_before(&self, tree: Tree, bound: Key) -> Result<Option<Key>> {
+        self.last_in(tree.bytenr, bound, 0)
+    }
+
+    fn last_in(&self, logical: u64, bound: Key, depth: u32) -> Result<Option<Key>> {
+        if depth > 10 {
+            return Err(BAD);
+        }
+        let block = self.tree_block(logical)?;
+        let (count, level) = (le32(&block, 96)? as usize, block[100]);
+        let size = if level == 0 { 25 } else { 33 };
+        if HEADER + count.saturating_mul(size) > block.len() {
+            return Err(BAD);
+        }
+        for i in (0..count).rev() {
+            let at = HEADER + i * size;
+            let key = Key::read(&block, at)?;
+            if key >= bound {
+                continue;
+            }
+            if level == 0 {
+                return Ok(Some(key));
+            }
+            if let Some(found) = self.last_in(le64(&block, at + 17)?, bound, depth + 1)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+
     /// All items of a tree with `low <= key <= high`, in key order.
     pub(super) fn search(&self, tree: Tree, low: Key, high: Key) -> Result<Vec<(Key, Vec<u8>)>> {
         let mut out = Vec::new();
