@@ -67,7 +67,9 @@ impl Hfs {
 
     /// Removes the record with this key.
     pub(super) fn delete(&mut self, tree: &mut Tree, key: &Key) -> Result<()> {
-        self.reserve(tree)?; // a shorter first key higher up can be a longer one
+        // A split is possible (a shorter first key higher up can be a longer one) but rare: a full volume must still
+        // allow removing, so only take_node fails if a node is really needed and there is none.
+        self.try_reserve(tree);
         let mut place = self.find(tree, key)?.ok_or(BAD)?;
         let Ok(at) = place.at else { return Err(BAD) };
         place.node.records.remove(at);
@@ -75,11 +77,14 @@ impl Hfs {
         self.store(tree, place.path, place.number, place.node)
     }
 
-    /// Replaces the record with this key; the new one carries the same key.
+    /// Replaces the record with this key; the new one carries the same key and is as long, so nothing splits and no
+    /// space is needed.
     pub(super) fn replace(&mut self, tree: &mut Tree, key: &Key, record: Vec<u8>) -> Result<()> {
-        self.reserve(tree)?;
         let mut place = self.find(tree, key)?.ok_or(BAD)?;
         let Ok(at) = place.at else { return Err(BAD) };
+        if place.node.records[at].len() != record.len() {
+            return Err(BAD);
+        }
         place.node.records[at] = record;
         self.store(tree, place.path, place.number, place.node)
     }

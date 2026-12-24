@@ -12,6 +12,13 @@ const WRITE_COUNT: usize = 68;
 /// Seconds from 1904 (the epoch of HFS+) to 1970.
 const EPOCH: u64 = 2_082_844_800;
 
+/// What an operation changes in memory besides the collected sectors, to go back to.
+pub(super) struct Snapshot {
+    header: Vec<u8>,
+    catalog: Fork,
+    reserved: usize,
+}
+
 pub(super) fn now() -> u32 {
     (crate::clock::unix_time() + EPOCH).min(u64::from(u32::MAX)) as u32
 }
@@ -53,17 +60,27 @@ impl Hfs {
         if self.failed {
             return Err("HFS+: an earlier write failed; check the volume with fsck.hfsplus or macOS");
         }
-        let (header, catalog) = (self.header.clone(), self.catalog.clone());
+        let before = self.snapshot();
+        let header = before.header.clone();
         let planned = plan(self).and_then(|freed| self.release(&freed));
         let done = match planned {
-            Ok(()) => self.commit(header.clone()).inspect_err(|_| self.failed = true),
+            Ok(()) => self.commit(header).inspect_err(|_| self.failed = true),
             Err(e) => Err(e),
         };
         self.overlay.clear();
         if done.is_err() {
-            (self.header, self.catalog) = (header, catalog);
+            self.restore(before);
         }
         done
+    }
+
+    pub(super) fn snapshot(&self) -> Snapshot {
+        Snapshot { header: self.header.clone(), catalog: self.catalog.clone(), reserved: self.reserved.len() }
+    }
+
+    pub(super) fn restore(&mut self, to: Snapshot) {
+        (self.header, self.catalog) = (to.header, to.catalog);
+        self.reserved.truncate(to.reserved);
     }
 
     fn put_header(&self, header: &[u8], lba: u64) -> Result<()> {

@@ -81,11 +81,11 @@ impl Hfs {
         let tree = self.open_tree(Which::Attributes, self.complete(&fork, 8, DATA, &extents)?)?;
         let head = self.head(&tree)?;
         let id = be32(&found.data, 8)?;
-        let (mut number, mut visited) = (head.first_leaf, 0);
+        let (mut number, mut visited) = (head.first_leaf, 0u64);
         while number != 0 {
             let node = self.load(&tree, number)?;
             visited += 1;
-            if visited > head.total {
+            if visited > self.nodes(&tree) {
                 return Err(BAD);
             }
             for r in &node.records {

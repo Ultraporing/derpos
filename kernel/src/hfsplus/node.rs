@@ -170,8 +170,15 @@ impl Hfs {
         Ok(Tree { which, fork, node_size })
     }
 
+    /// How many nodes the tree file can really hold: the size on disk is not trusted alone. Bounds node numbers and
+    /// walks along the leaves.
+    pub(super) fn nodes(&self, tree: &Tree) -> u64 {
+        let mapped = tree.fork.mapped().min(self.total_blocks) * self.block_size;
+        tree.fork.size.min(mapped) / tree.node_size as u64
+    }
+
     pub(super) fn load(&self, tree: &Tree, number: u32) -> Result<Node> {
-        if u64::from(number) >= tree.fork.size / tree.node_size as u64 {
+        if u64::from(number) >= self.nodes(tree) {
             return Err(BAD);
         }
         Node::parse(&self.node(&tree.fork, number, tree.node_size)?)

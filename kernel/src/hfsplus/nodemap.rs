@@ -86,7 +86,7 @@ impl Hfs {
             }
             first += map.length as u64 * 8;
         }
-        Err("damaged HFS+: no free B-tree node")
+        Err("no space left on the HFS+ volume (no free B-tree node)")
     }
 
     /// Frees a node and erases it (fsck reports unused nodes that are not).
@@ -109,6 +109,17 @@ impl Hfs {
         }
         let wanted = 2 * u32::from(head.depth.min(16)) + 2;
         if head.free < wanted { self.grow(tree, wanted - head.free) } else { Ok(()) }
+    }
+
+    /// `reserve` for an operation that may well do without: a tree that cannot grow is left exactly as it was.
+    pub(super) fn try_reserve(&mut self, tree: &mut Tree) {
+        let saved = (self.overlay.clone(), self.snapshot(), tree.fork.clone());
+        if self.reserve(tree).is_err() {
+            let (overlay, snapshot, fork) = saved;
+            self.overlay = overlay;
+            self.restore(snapshot);
+            tree.fork = fork;
+        }
     }
 
     fn grow(&mut self, tree: &mut Tree, at_least: u32) -> Result<()> {
@@ -181,6 +192,8 @@ impl Hfs {
         // the blocks are free so far, so they can be cleared at once
         for &(start, count) in &new {
             self.zero_blocks(start, count)?;
+            // from now on part of the file system: never given away or back
+            self.reserved.push((u64::from(start), u64::from(start) + u64::from(count)));
         }
         let size = tree.fork.size.checked_add(blocks * self.block_size).ok_or(BAD)?;
         let fork = Fork { size, blocks: tree.fork.blocks + blocks, extents };

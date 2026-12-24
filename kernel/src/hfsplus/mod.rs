@@ -200,7 +200,7 @@ impl Hfs {
         let tree = self.catalog_tree()?;
         let Some(place) = self.find(&tree, &Key::Catalog(parent, &[]))? else { return Ok(()) };
         // along the leaves: a node is visited once, so a chain that runs in a circle ends at the number of nodes
-        let nodes = self.catalog.size / tree.node_size as u64;
+        let nodes = self.nodes(&tree);
         let mut leaf = place.node;
         for _ in 0..=nodes {
             if leaf.kind != node::LEAF {
