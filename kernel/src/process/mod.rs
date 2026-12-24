@@ -29,6 +29,7 @@ mod i386_sock;
 mod io;
 mod jobs;
 mod loader;
+mod maphint;
 mod memory;
 mod named;
 mod pipe;
