@@ -219,3 +219,23 @@ What is refused, with a message, and changes nothing:
 
 Written data is not compressed. Files keep their no-copy-on-write and no-checksum settings for new files made in
 such folders; extended attributes of a folder (default ACLs) are not inherited.
+
+## Writing XFS
+
+`mount <volume> -w` changes XFS version 5: files and folders can be created, removed, renamed and moved (within the
+volume), and files of any size written, extended and cut short. New data always goes to new blocks (copy on write),
+so shared (reflinked) files can be changed and removed; their reference counts are kept, as are the free space,
+inode, reverse map and reference count B+trees. New chunks of inodes are allocated as needed.
+
+**Crash safety.** Every operation is one transaction in the XFS log: the changed metadata blocks are written to the
+log first, then in place, then the log is closed with an unmount record. File data is on disk before the log record.
+After a power cut Linux replays the log at the next mount and the operation is there as a whole or not at all.
+DerpOS does not replay XFS logs itself: it then mounts the volume read-only until Linux has done that.
+
+Refused for writing, with a message (reading still works): XFS version 4, block sizes other than 4096, directory
+blocks larger than a block, quotas, a realtime device, an external log, parent pointers, the metadata directory
+(both are defaults of `mkfs.xfs` 7: format with `-n parent=0 -m metadir=0` for a volume DerpOS can write),
+case-insensitive names and unknown features. Refused per operation: immutable and append-only files, a file whose
+free space is so fragmented that it would need more than about 5000 extents, extended attributes too large to
+remove, a damaged structure (checksums are verified before anything is changed). Extended attributes of new files are
+not created (no SELinux label). Empty inode chunks are not given back.

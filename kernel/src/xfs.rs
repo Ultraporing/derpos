@@ -1,14 +1,17 @@
-//! XFS (versions 4 and 5), read, and write of existing files that fit in the blocks they already have. Offsets follow the kernel.org XFS
-//! documentation: all values are big endian. Files and directories in the
-//! formats mkfs.xfs makes (local, extent list, B+tree fork; short form, block,
-//! leaf and node directories). Checksums are not verified. A dirty log is not
-//! replayed: mount only volumes that were unmounted cleanly. Every value read
-//! from the disk is untrusted.
+//! XFS: read versions 4 and 5, change version 5 (`write/`). Offsets follow the kernel.org XFS documentation: all
+//! values are big endian. Files and directories in the formats mkfs.xfs makes (local, extent list, B+tree fork; short
+//! form, block, leaf and node directories). Reading does not verify checksums; writing does, for all it changes. A
+//! dirty log is not replayed: only volumes that were unmounted cleanly are written. Every value read from the disk is
+//! untrusted.
 
 mod dir;
 mod extents;
 mod fs_impl;
+mod fs_write;
 pub mod log;
+mod write;
+
+pub use write::selftest as write_selftest;
 
 use crate::block::Result;
 use crate::fs::FileSystem;
@@ -33,8 +36,9 @@ const INCOMPAT_SPINODES: u32 = 0x2;
 const INCOMPAT_META_UUID: u32 = 0x4;
 const INCOMPAT_BIGTIME: u32 = 0x8;
 const INCOMPAT_NREXT64: u32 = 0x20;
+// exchange-range, parent pointers and the metadata directory change nothing that reading looks at
 const SUPPORTED_INCOMPAT: u32 =
-    INCOMPAT_FTYPE | INCOMPAT_SPINODES | INCOMPAT_META_UUID | INCOMPAT_BIGTIME | INCOMPAT_NREXT64;
+    INCOMPAT_FTYPE | INCOMPAT_SPINODES | INCOMPAT_META_UUID | INCOMPAT_BIGTIME | INCOMPAT_NREXT64 | 0x1C0;
 
 fn be16(b: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_be_bytes(b.get(at..at + 2).ok_or(BAD)?.try_into().unwrap()))
@@ -58,10 +62,10 @@ struct Xfs {
     root: u64,
     v5: bool,
     ftype: bool,
-    nrext64: bool,
-    writable: bool,
-    sector: u64,
-    reflink: bool,
+    /// Set while the volume may be written.
+    geo: Option<write::Geometry>,
+    /// Where the log goes on, with `Volume::writes` as it was then.
+    head: Option<(log::Head, u64)>,
     /// The file read last: a file read in pieces is looked up once. Cleared by every change.
     last: Option<(String, Inode, u64)>, // with `Volume::writes` at the lookup
 }
@@ -103,15 +107,6 @@ impl Xfs {
         self.volume.read(first, &mut buffer)?;
         out.copy_from_slice(&buffer[skip..skip + out.len()]);
         Ok(())
-    }
-
-    fn log_is_clean(&self, start: u64, blocks: u64) -> bool {
-        let Ok(base) = self.block_offset(start) else { return false };
-        let read = |i: u64| {
-            let mut block = [0u8; 512];
-            self.read_raw(base + i * 512, &mut block).ok().map(|()| block)
-        };
-        log::clean(blocks.saturating_mul(self.block_size) / 512, read) == Some(true)
     }
 
     fn block(&self, fsblock: u64) -> Result<Vec<u8>> {
@@ -160,7 +155,8 @@ impl Xfs {
         };
         let fork_start = core;
         let fork_end = if raw[82] != 0 { (raw[82] as usize * 8 + core).min(self.inode_size) } else { self.inode_size };
-        let extents = if self.nrext64 { be64(&raw, 24)? } else { be32(&raw, 76)? as u64 };
+        let wide = version == 3 && be64(&raw, 120)? & write::inode::NREXT64 != 0;
+        let extents = if wide { be64(&raw, 24)? } else { be32(&raw, 76)? as u64 };
         Ok(Inode {
             number,
             mode: be16(&raw, 2)?,
@@ -169,65 +165,6 @@ impl Xfs {
             extents,
             fork: raw.get(fork_start..fork_end).ok_or(BAD)?.to_vec(),
         })
-    }
-
-    /// Could one of these blocks be shared by another file? Only if the volume has reflinks and the allocation group
-    /// has a reference count B+tree with records.
-    fn shared(&self, plan: &[(u64, u64)]) -> Result<bool> {
-        if !self.reflink {
-            return Ok(false);
-        }
-        let mut seen = Vec::new();
-        for &(block, _) in plan {
-            let ag = block >> self.ag_blk_log;
-            if seen.contains(&ag) {
-                continue;
-            }
-            seen.push(ag);
-            let mut agf = [0u8; 0x60];
-            self.read_raw(ag * self.ag_blocks * self.block_size + self.sector, &mut agf)?;
-            if be32(&agf, 0)? != 0x58414746 {
-                return Err("damaged XFS: bad allocation group header");
-            }
-            let (root, level) = (be32(&agf, 0x58)? as u64, be32(&agf, 0x5C)?);
-            if level == 0 {
-                continue;
-            }
-            let header = self.block(ag << self.ag_blk_log | root)?;
-            if level != 1 || be16(&header, 4)? != 0 || be16(&header, 6)? != 0 {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Sets the size of an inode and its times; a version 3 inode gets a new checksum.
-    fn set_size(&self, number: u64, size: u64) -> Result<()> {
-        let offset = self.inode_offset(number)?;
-        let mut raw = alloc::vec![0u8; self.inode_size];
-        self.read_raw(offset, &mut raw)?;
-        if be16(&raw, 0)? != 0x494E {
-            return Err("damaged XFS: bad inode");
-        }
-        raw[56..64].copy_from_slice(&size.to_be_bytes());
-        let now = crate::clock::unix_time();
-        let bigtime = raw[4] == 3 && be64(&raw, 120)? & 8 != 0;
-        for at in [40usize, 48] {
-            if bigtime {
-                raw[at..at + 8].copy_from_slice(&((now + 2_147_483_648) * 1_000_000_000).to_be_bytes());
-            } else {
-                raw[at..at + 4].copy_from_slice(&(now as u32).to_be_bytes());
-                raw[at + 4..at + 8].copy_from_slice(&0u32.to_be_bytes());
-            }
-        }
-        if raw[4] == 3 {
-            let changes = be64(&raw, 104)?.wrapping_add(1);
-            raw[104..112].copy_from_slice(&changes.to_be_bytes());
-            raw[100..104].copy_from_slice(&[0; 4]);
-            let crc = crate::crc32c::crc32c(&raw);
-            raw[100..104].copy_from_slice(&crc.to_le_bytes());
-        }
-        self.write_raw(offset, &raw)
     }
 
     fn lookup(&self, path: &str) -> Result<Inode> {
@@ -262,7 +199,7 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     let (block_size, version) = (be32(&sb, 4)? as u64, be16(&sb, 0x64)? & 0xF);
     let (ag_blocks, ag_count) = (be32(&sb, 0x54)? as u64, be32(&sb, 0x58)? as u64);
     let (inode_size, inop_blk_log, ag_blk_log) = (be16(&sb, 0x68)? as usize, sb[0x7B] as u32, sb[0x7C] as u32);
-    let (v5, mut ftype, mut nrext64) = (version == 5, false, false);
+    let (v5, mut ftype) = (version == 5, false);
     if version != 4 && version != 5 {
         return Err("unsupported XFS version");
     }
@@ -272,7 +209,6 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
             return Err("unsupported XFS features");
         }
         ftype = incompat & INCOMPAT_FTYPE != 0;
-        nrext64 = incompat & INCOMPAT_NREXT64 != 0;
         if incompat & INCOMPAT_SPINODES != 0 && ag_blocks == 0 {
             return Err(BAD);
         }
@@ -299,18 +235,9 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
     if be64(&sb, 0x30)? == 0 {
         return Err("XFS with an external log is not supported");
     }
-    let (mut reflink, mut ro_compat) = (false, 0);
-    if v5 {
-        ro_compat = be32(&sb, 0xD4)?;
-        reflink = ro_compat & 0x4 != 0;
-    }
-    if writable && (ro_compat & !0xF != 0 || (v5 && be32(&sb, 0xDC)? != 0)) {
-        return Err("XFS has features that DerpOS cannot write safely (mount without -w)");
-    }
-    let xfs = Xfs {
-        writable,
-        sector: be16(&sb, 0x66)?.max(512) as u64,
-        reflink,
+    let mut xfs = Xfs {
+        geo: None,
+        head: None,
         last: None,
         volume: volume.clone(),
         block_size,
@@ -323,14 +250,12 @@ pub fn mount(volume: &Volume, writable: bool) -> Result<Option<Box<dyn FileSyste
         root: be64(&sb, 0x38)?,
         v5,
         ftype,
-        nrext64,
     };
     if xfs.inode(xfs.root)?.mode & TYPE_MASK != TYPE_DIR {
         return Err("damaged XFS: no root directory");
     }
-    // writing under a log that is replayed later would be undone, or worse
-    if writable && !xfs.log_is_clean(be64(&sb, 0x30)?, be32(&sb, 0x60)? as u64) {
-        return Err("the log holds changes that are not written yet (unmount it cleanly in Linux, or no -w)");
+    if writable {
+        xfs.open_for_writing(&sb)?;
     }
     Ok(Some(Box::new(xfs)))
 }

@@ -117,3 +117,39 @@ impl Xfs {
         Ok(out)
     }
 }
+
+impl Xfs {
+    /// The blocks of a fork's extent tree (not the data).
+    pub(super) fn tree_blocks(&self, inode: &Inode, out: &mut Vec<u64>) -> Result<()> {
+        let fork = &inode.fork;
+        let (level, count) = (be16(fork, 0)?, be16(fork, 2)? as usize);
+        let max = fork.len().saturating_sub(4) / 16;
+        if count > max || level == 0 || level > 8 {
+            return Err(BAD);
+        }
+        let mut pending = Vec::new();
+        for i in 0..count {
+            pending.push((be64(fork, 4 + max * 8 + i * 8)?, level - 1));
+        }
+        while let Some((fsblock, level)) = pending.pop() {
+            if out.len() >= 1 << 12 || out.contains(&fsblock) {
+                return Err("damaged XFS: the extent tree loops or is too big");
+            }
+            out.push(fsblock);
+            let block = self.block(fsblock)?;
+            if be32(&block, 0)? != 0x424D4133 || be16(&block, 4)? != level {
+                return Err("damaged XFS: bad B+tree block");
+            }
+            if level > 0 {
+                let (count, max) = (be16(&block, 6)? as usize, (block.len() - 72) / 16);
+                if count > max {
+                    return Err(BAD);
+                }
+                for i in 0..count {
+                    pending.push((be64(&block, 72 + max * 8 + i * 8)?, level - 1));
+                }
+            }
+        }
+        Ok(())
+    }
+}

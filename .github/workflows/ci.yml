@@ -280,7 +280,7 @@ jobs:
             'type:gui' 'wait:2' 'type:run winstd.exe gui' 'wait:3' 'move:186,241' 'click' 'wait:1' 'move:136,293' 'click' 'wait:1' 'type:hi' 'wait:1' 'move:146,317' 'click' 'wait:1' 'move:386,177' 'click' 'wait:1' 'type:q' 'wait:2' 'expect:buttons 1 edit "hi" checked 1'
 
   # DerpOS writes to NTFS (the ntfs-3g tools check the result, Windows checks it later in the ntfs-chkdsk job) and
-  # reads and overwrites files on XFS made by mkfs.xfs: small and fragmented files, big directories.
+  # reads and writes files on XFS made by mkfs.xfs: small and fragmented files, big directories.
   ntfs-xfs:
     needs: build
     runs-on: ubuntu-latest
@@ -420,7 +420,7 @@ jobs:
           "$DT" mbrwrap fs.img disk.img
           "$DT" drive --work "$RUNNER_TEMP/xfs-read/boot" --disk disk.img             'cmd:mount d0p1' 'expect:(XFS) read-only' 'cmd:ls /' 'expect:frag_a.bin' 'expect:link'             "cmd:sha256 /small.txt" "expect:$small" "cmd:sha256 /medium.bin" "expect:$medium"             "cmd:sha256 /frag_a.bin" "expect:$fa" "cmd:sha256 /frag_b.bin" "expect:$fb"             'cmd:ls /few | wc -l' 'expect:5' 'cmd:ls /many | wc -l' 'expect:300' 'cmd:ls /huge | wc -l' 'expect:3000'             'cmd:ls /huge | grep 02999' 'expect:file_with_a_rather_long_name_02999' 'cmd:umount'
           cd "$RUNNER_TEMP" && rm -rf xfs-read
-      - name: Overwrite files on XFS
+      - name: Write files on XFS
         run: |
           mkdir -p "$RUNNER_TEMP/xfs-write" && cd "$RUNNER_TEMP/xfs-write"
           truncate -s 512M fs.img
@@ -436,7 +436,8 @@ jobs:
           "$DT" drive --work "$RUNNER_TEMP/xfs-write/boot" --disk disk.img \
             'cmd:mount d0p1 -w' 'expect:(XFS) read-write' \
             'cmd:cp new.bin target.bin' 'cmd:peek shrink.bin 4798 8' 'new:8 bytes' 'cmd:cp short.bin shrink.bin' 'cmd:peek shrink.bin 4798 8' 'new:2 bytes' 'cmd:cp mid.bin regrow.bin' \
-            'cmd:cp toobig.bin tiny.txt' 'expect:does not fit' \
+            'cmd:cp toobig.bin tiny.txt' 'cmd:mkdir made' 'cmd:mkdir made/inner' 'cmd:write made/inner/note.txt hello' \
+            'cmd:cp target.bin made/gone.bin' 'cmd:rm made/gone.bin' 'cmd:mv made/inner/note.txt made/note.txt' 'cmd:rm made/inner' \
             'cmd:stat target.bin' 'expect:39600 bytes' 'cmd:stat shrink.bin' 'expect:4800 bytes' 'cmd:stat regrow.bin' 'expect:14000 bytes' \
             'cmd:umount' 'wait:1'
           dd if=boot/disk.img of=after.img bs=512 skip=2048 status=none
@@ -444,6 +445,12 @@ jobs:
           sudo mount -o loop,ro after.img mnt
           "$DT" verify xfs-verify mnt
           sudo umount mnt
+          # a read-write mount of Linux takes what DerpOS wrote
+          sudo mount -o loop after.img mnt
+          sudo cp mnt/target.bin mnt/made/linux.bin
+          sudo rm -r mnt/made
+          sudo umount mnt
+          xfs_repair -n after.img
           cd "$RUNNER_TEMP" && rm -rf xfs-write
 
   # DerpOS reads btrfs made by mkfs.btrfs (compressed files, big directories, a subvolume) and HFS+ made by

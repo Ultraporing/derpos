@@ -19,14 +19,24 @@ fn pass(b: &Block) -> u32 {
     if be32(b, 0) == MAGIC { be32(b, 4) } else { be32(b, 0) }
 }
 
-/// `read` gives block `i` of the log, which has `blocks` blocks. `None`: a read failed or the log is not one.
-pub fn clean(blocks: u64, mut read: impl FnMut(u64) -> Option<Block>) -> Option<bool> {
+/// Where the next record goes, in a log that was closed cleanly.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Head {
+    pub block: u64,
+    pub cycle: u32,
+    /// The block of the last record.
+    pub previous: u64,
+}
+
+/// `read` gives block `i` of the log, which has `blocks` blocks. Outer `None`: a read failed or the log is not one;
+/// inner `None`: it holds changes that are not written yet.
+pub fn head(blocks: u64, mut read: impl FnMut(u64) -> Option<Block>) -> Option<Option<Head>> {
     if blocks < 4 {
         return None;
     }
     let first = pass(&read(0)?);
     if first == 0 {
-        return Some(false); // mkfs writes a first record
+        return Some(None); // mkfs writes a first record
     }
     // the end (head): the first block that still belongs to the pass before
     let (mut low, mut high) = (0, blocks);
@@ -42,7 +52,7 @@ pub fn clean(blocks: u64, mut read: impl FnMut(u64) -> Option<Block>) -> Option<
     // blocks of this pass behind the end: writes were under way
     for i in head..blocks.min(head + IN_FLIGHT) {
         if pass(&read(i)?) == first {
-            return Some(false);
+            return Some(None);
         }
     }
     // the last record before the end
@@ -56,12 +66,15 @@ pub fn clean(blocks: u64, mut read: impl FnMut(u64) -> Option<Block>) -> Option<
         let headers = if version & 2 != 0 { be32(&header, 320).div_ceil(32768).max(1) as u64 } else { 1 };
         let end = (at + headers + (length as u64).div_ceil(512)) % blocks;
         if operations != 1 || end != head % blocks {
-            return Some(false);
+            return Some(None);
         }
         // the flags of the first operation; only the first four bytes of a block are replaced by the pass
-        return Some(read((at + headers) % blocks)?[9] & UNMOUNT != 0);
+        let clean = read((at + headers) % blocks)?[9] & UNMOUNT != 0;
+        // a head at the very end is the start of the next pass
+        let cycle = if head == blocks { first.checked_add(1)? } else { first };
+        return Some(clean.then_some(Head { block: head % blocks, cycle, previous: at }));
     }
-    Some(false)
+    Some(None)
 }
 
 pub fn selftest() -> bool {
@@ -85,10 +98,12 @@ pub fn selftest() -> bool {
             Some(b)
         }
     };
-    clean(64, log(10, UNMOUNT, u64::MAX)) == Some(true)
-        && clean(64, log(64, UNMOUNT, u64::MAX)) == Some(true)
-        && clean(64, log(10, 0, u64::MAX)) == Some(false)
-        && clean(64, log(10, UNMOUNT, 14)) == Some(false)
-        && clean(64, |_| Some([0; 512])) == Some(false)
-        && clean(64, |_| None) == None
+    let clean = |read: &dyn Fn(u64) -> Option<Block>| head(64, read).map(|h| h.is_some());
+    let at = |block, cycle, previous| Some(Some(Head { block, cycle, previous }));
+    head(64, log(10, UNMOUNT, u64::MAX)) == at(10, 7, 8)
+        && head(64, log(64, UNMOUNT, u64::MAX)) == at(0, 8, 62)
+        && clean(&log(10, 0, u64::MAX)) == Some(false)
+        && clean(&log(10, UNMOUNT, 14)) == Some(false)
+        && clean(&|_| Some([0; 512])) == Some(false)
+        && clean(&|_| None).is_none()
 }

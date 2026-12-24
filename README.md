@@ -186,10 +186,10 @@ temporary file (`snapshot=on`).
   (directory indexes grow, split and merge as needed, the MFT grows), files and empty folders can be deleted and
   renamed, and folders created (not on dirty or hibernated volumes; nothing is journaled, see docs/security.md); NTFS reading also checked with a USB stick written by
   Windows 10 (compressed files are refused)
-- XFS (versions 4 and 5; existing files can be overwritten; refused while the log holds unwritten changes), btrfs (one device, subvolumes, zlib, zstd and LZO compression; with `mount -w` files and folders can be
+- XFS (versions 4 and 5; with `mount -w` version 5 can be written: create, remove, rename, any size, through the log, [docs/volumes.md](docs/volumes.md#writing-xfs)), btrfs (one device, subvolumes, zlib, zstd and LZO compression; with `mount -w` files and folders can be
   created, removed, renamed and written, not in subvolumes with snapshots, [docs/volumes.md](docs/volumes.md#writing-btrfs)) and
-  HFS+/HFSX (macOS Extended) can be read; XFS can be written only to overwrite
-  existing files (CI checks the result with `xfs_repair`, `btrfs check` and a Linux mount); all three are tested against images made by
+  HFS+/HFSX (macOS Extended) can be read (CI checks what is written with `xfs_repair`, `btrfs check` and a Linux
+  mount); all three are tested against images made by
   `mkfs.xfs`, `mkfs.btrfs` and `mkfs.hfsplus`. APFS and ReFS are recognized and named; LUKS and BitLocker (Windows 7 and later, To Go; password, 48-digit recovery password or startup key file .BEK via `unlock --key`; AES-XTS, AES-CBC, Elephant diffuser) can be unlocked, see [docs/security.md](docs/security.md)
 - exFAT read and write; written volumes pass Linux `fsck.exfat` (512-byte sectors, 4 KiB
   clusters tested). Windows 10 reads files written by DerpOS (32 KiB clusters) with
