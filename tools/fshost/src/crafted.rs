@@ -4,6 +4,7 @@
 use crate::disk::Disk;
 use crate::part::Volume;
 use crate::walk::{self, Mount};
+use crate::watch::{Step, Watch};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -83,7 +84,7 @@ pub fn run(fs: &str, mount: Mount, image: &[u8], keep: Option<&Path>) -> Vec<Str
         _ => &[],
     };
     let mut failures = Vec::new();
-    for &(name, build) in cases {
+    for (number, &(name, build)) in cases.iter().enumerate() {
         let mut disk = Disk::new(image);
         build(&mut disk);
         if let Some(folder) = keep
@@ -92,13 +93,14 @@ pub fn run(fs: &str, mount: Mount, image: &[u8], keep: Option<&Path>) -> Vec<Str
             failures.push(format!("{name}: {e}"));
         }
         disk.budget = Some(200_000);
-        crate::hostile::ROUND.store(1, Ordering::Relaxed);
+        let watch = Watch::new(Step::Case, number as u64);
         crate::hostile::INSIDE.store(true, Ordering::Relaxed);
         let result = catch_unwind(AssertUnwindSafe(|| match mount(&Volume::new(disk.clone()), false) {
             Ok(Some(mut fs)) => walk::tree(&mut *fs).values().any(|v| v.starts_with("error")),
             _ => true,
         }));
         crate::hostile::INSIDE.store(false, Ordering::Relaxed);
+        drop(watch);
         match result {
             Ok(true) => println!("{fs}: {name}: refused"),
             Ok(false) => failures.push(format!("{name}: not noticed")),

@@ -28,7 +28,7 @@ pub fn run() -> Result<bool, String> {
     let mut ok = true;
     for fs in POWER_CUT {
         let settings = powercut::Settings { many: 24, per_change: 24, keep: None };
-        let found = powercut::run(walk::driver(fs), &fixture(&format!("fshost/{fs}"))?, &settings)?;
+        let found = powercut::run(fs, walk::driver(fs), &fixture(&format!("fshost/{fs}"))?, &settings)?;
         ok &= report(format!("fs robustness: {fs} survives power cuts"), &found.failures);
     }
     for fs in ["xfs", "hfsplus"] {
@@ -39,8 +39,16 @@ pub fn run() -> Result<bool, String> {
         let (found, reached) = hostile::run(fs, walk::driver(fs), &fixture(image)?, 1, rounds, None);
         // a run that only meets refused mounts would test nothing
         let mut failures = found;
-        if reached.read < rounds / 2 {
-            failures.push(format!("only {} of {rounds} damaged volumes could be read", reached.read));
+        // APFS is only read; the others must get as far as writing, and change things there
+        let (written, changes) = if fs == "apfs" { (0, 0) } else { (rounds / 2, rounds * 10) };
+        for (what, got, least) in [
+            ("damaged volumes read", reached.read, rounds / 2),
+            ("damaged volumes written to", reached.written, written),
+            ("changes made to them", reached.changes, changes),
+        ] {
+            if got < least {
+                failures.push(format!("only {got} {what}, at least {least} expected"));
+            }
         }
         ok &= report(format!("fs robustness: {fs} takes damaged volumes"), &failures);
     }

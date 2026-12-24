@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Hostile btrfs, XFS, HFS+ and APFS volumes (#271): an XFS extent tree whose pointers lead to the same blocks again, and an HFS+ catalog whose leaves form a circle, no longer hang the kernel (also on a read-only mount, the latter could take all memory); XFS files with overlapping extents are refused. New host tool `tools/fshost` runs the four drivers against power cuts at every write and damaged volumes (`derptool regress --only fs-robustness`, also in CI).
+- Hostile btrfs, XFS, HFS+ and APFS volumes (#271): an XFS extent tree whose pointers lead to the same blocks again, and an HFS+ catalog whose leaves form a circle, no longer hang the kernel (also on a read-only mount, the latter could take all memory); XFS files with overlapping extents are refused. New host tool `tools/fshost` runs the four drivers against damaged volumes, and the btrfs, XFS and HFS+ writers against sampled power cuts (`derptool regress --only fs-robustness`, also in CI).
 - 32-bit Linux programs can pass descriptors over Unix sockets (`SCM_RIGHTS`, their 12-byte `cmsghdr`), and `mmap` of all Linux programs follows an address hint when that place is free; `MAP_FIXED_NOREPLACE` refuses with `EEXIST` instead of choosing another one (#235).
 
 ## 0.23.0

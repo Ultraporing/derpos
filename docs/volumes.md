@@ -270,7 +270,8 @@ The old HFS wrapper is not read.
 ## Power cuts
 
 `tools/fshost` records every write the btrfs, XFS and HFS+ drivers make and rebuilds the disk as a power cut can
-leave it: at each write, with writes since the last flush missing or torn. Where DerpOS still writes to such a volume
+leave it: at each write, with writes since the last flush missing or torn (the regress and CI run tries a sample of
+these cuts; the command below all of them). Where DerpOS still writes to such a volume
 it shows the state before or after the change. Where it refuses, the file system's own tools take over: Linux replays
 the XFS log (the change is there as a whole or not at all); HFS+ has no journal here, so `fsck.hfsplus` has to repair
 the volume, and the change under way may be incomplete. Sample images were checked with `btrfs check

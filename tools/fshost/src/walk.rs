@@ -3,11 +3,15 @@
 use crate::disk::Disk;
 use crate::fs::{FileSystem, Kind};
 use crate::part::Volume;
+use crate::watch::{FILE_SYSTEM, FILE_SYSTEMS};
 use std::collections::BTreeMap;
 
 pub type Mount = fn(&Volume, bool) -> crate::block::Result<Option<Box<dyn FileSystem>>>;
 
 pub fn driver(name: &str) -> Mount {
+    if let Some(index) = FILE_SYSTEMS.iter().position(|&fs| fs == name) {
+        FILE_SYSTEM.store(index, std::sync::atomic::Ordering::Relaxed);
+    }
     match name {
         "btrfs" => crate::btrfs::mount,
         "xfs" => crate::xfs::mount,
@@ -79,4 +83,9 @@ pub fn read(mount: Mount, disk: &Disk) -> Result<Tree, &'static str> {
 /// One line per entry, as `fshost walk` prints it.
 pub fn text(tree: &Tree) -> String {
     tree.iter().map(|(path, what)| format!("{path}: {what}\n")).collect()
+}
+
+/// Does anything in the tree end in an error?
+pub fn has_errors(tree: &Tree) -> bool {
+    tree.values().any(|what| what.starts_with("error: "))
 }

@@ -22,6 +22,7 @@ mod seal;
 mod sparse;
 mod suite;
 mod walk;
+mod watch;
 
 pub use kernel::{block, clock, cpu, files, mem, part};
 
@@ -39,6 +40,7 @@ mod shared {
 pub use shared::{apfs, btrfs, crc32c, crypto, fs, hfsplus, hw, xfs};
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -50,7 +52,10 @@ struct Watched;
 unsafe impl GlobalAlloc for Watched {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // whole images are held outside of the driver only
-        if layout.size() > HUGE && hostile::INSIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        if layout.size() > HUGE && watch::ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            // neither the formatting of numbers nor standard error allocates
+            let (fs, step, number) = watch::place();
+            let _ = writeln!(std::io::stderr(), "FAIL {fs}: allocation of {} bytes in {step} {number}", layout.size());
             return std::ptr::null_mut();
         }
         unsafe { System.alloc(layout) }
@@ -70,7 +75,7 @@ fn main() -> ExitCode {
     };
     if args.first().is_some_and(|a| a == "suite") {
         set_panic_hook();
-        hostile::watchdog(30);
+        watch::start_watchdog();
         return match suite::run() {
             Ok(ok) => ExitCode::from(u8::from(!ok)),
             Err(e) => {
@@ -92,8 +97,9 @@ fn main() -> ExitCode {
     };
     let mount = walk::driver(fs);
     set_panic_hook();
+    watch::start_watchdog();
     let failed = match command.as_str() {
-        "walk" => match walk::read(mount, &disk::Disk::new(&image)) {
+        "walk" => match watched(|| walk::read(mount, &disk::Disk::new(&image))) {
             Ok(tree) => {
                 print!("{}", walk::text(&tree));
                 false
@@ -104,7 +110,8 @@ fn main() -> ExitCode {
             }
         },
         // is the image in one of the states of the file (separated by an empty line)?
-        "compare" => match (walk::read(mount, &disk::Disk::new(&image)), std::fs::read_to_string(&args[3])) {
+        "compare" => match (watched(|| walk::read(mount, &disk::Disk::new(&image))), std::fs::read_to_string(&args[3]))
+        {
             (Ok(tree), Ok(states)) => {
                 // what the Linux tools add is not a difference
                 let ours: String = walk::text(&tree)
@@ -138,7 +145,7 @@ fn main() -> ExitCode {
                 per_change: number("--per-change", u64::from(u32::MAX)) as usize,
                 keep,
             };
-            match powercut::run(mount, &image, &settings) {
+            match powercut::run(fs, mount, &image, &settings) {
                 Ok(r) => {
                     println!(
                         "{fs} power cut: {} changes, {} cuts, {} refused to be written, {} images kept, {} failures",
@@ -165,7 +172,6 @@ fn main() -> ExitCode {
         "hostile" => {
             let (rounds, seed) = (number("--rounds", 2000), number("--seed", 1));
             let only = args.iter().any(|a| a == "--round").then(|| number("--round", 0));
-            hostile::watchdog(30);
             let (found, reached) = hostile::run(fs, mount, &image, seed, rounds, only);
             println!(
                 "{fs} hostile: {rounds} rounds, seed {seed} ({} read, {} written to, {} changes), {} kinds of crash",
@@ -183,6 +189,11 @@ fn main() -> ExitCode {
         }
     };
     ExitCode::from(u8::from(failed))
+}
+
+fn watched<T>(call: impl FnOnce() -> T) -> T {
+    let _watch = watch::Watch::new(watch::Step::Call, 0);
+    call()
 }
 
 /// Panics of the driver are collected by the test that runs it, all others are printed.

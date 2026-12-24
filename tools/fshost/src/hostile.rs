@@ -6,31 +6,14 @@ use crate::ops::script;
 use crate::part::Volume;
 use crate::seal::{self, Sealed};
 use crate::walk::{self, Mount};
+use crate::watch::{Step, Watch};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
 
-/// What is running, for the watchdog and the allocator.
-pub static ROUND: AtomicU64 = AtomicU64::new(0);
-static STARTED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Set while the driver runs: its panics are collected, all others printed.
 pub static INSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub static PANIC: Mutex<String> = Mutex::new(String::new());
-
-/// A loop that reads nothing is not seen by the read budget: the process is ended.
-pub fn watchdog(seconds: u64) {
-    std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_secs(1));
-            let started = *STARTED.lock().unwrap();
-            if started.is_some_and(|at| at.elapsed() > Duration::from_secs(seconds)) {
-                eprintln!("HANG in round {}", ROUND.load(Ordering::Relaxed));
-                std::process::exit(3);
-            }
-        }
-    });
-}
 
 pub struct Rng(pub u64);
 
@@ -128,6 +111,7 @@ fn exercise(mount: Mount, disk: &Disk, reached: &mut Reached) {
 
 fn filled(mount: Mount, disk: &Disk) -> Disk {
     let volume = Volume::new(disk.clone());
+    let _watch = Watch::new(Step::Call, 0);
     if let Ok(Some(mut fs)) = mount(&volume, true) {
         // the changes without the removals at the end
         for (name, change) in script(150) {
@@ -162,7 +146,6 @@ pub fn run(fs: &str, mount: Mount, image: &[u8], seed: u64, rounds: u64, only: O
     let sorts: Vec<Vec<Sealed>> = sorts.into_values().collect();
     let mut found: Vec<(String, u64, u64)> = Vec::new();
     for round in only.map_or(0..rounds, |r| r..r + 1) {
-        ROUND.store(round + 1, Ordering::Relaxed);
         let mut rng = Rng(seed.wrapping_mul(1_000_003).wrapping_add(round));
         let mut disk = base.clone();
         let mut touched = Vec::new();
@@ -184,11 +167,11 @@ pub fn run(fs: &str, mount: Mount, image: &[u8], seed: u64, rounds: u64, only: O
         for s in touched {
             s.seal(&mut disk);
         }
-        *STARTED.lock().unwrap() = Some(Instant::now());
+        let watch = Watch::new(Step::Round, round);
         INSIDE.store(true, Ordering::Relaxed);
         let result = catch_unwind(AssertUnwindSafe(|| exercise(mount, &disk, &mut reached)));
         INSIDE.store(false, Ordering::Relaxed);
-        *STARTED.lock().unwrap() = None;
+        drop(watch);
         if result.is_err() {
             let what = PANIC.lock().unwrap().clone();
             match found.iter_mut().find(|f| f.0 == what) {
