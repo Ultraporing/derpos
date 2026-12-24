@@ -36,11 +36,12 @@ pub fn xfs_verify(dir: &Path) -> R<()> {
     let read = |n: &str| io(fs::read(dir.join(n)));
     let new = b"NEW CONTENT\n".repeat(3300);
     let short = b"short\n".repeat(800);
-    let checks: [(&str, &[u8]); 7] = [
+    let checks: [(&str, &[u8]); 8] = [
+        ("made/note.txt", b"hello"),
         ("target.bin", &new),
         ("shrink.bin", &short),
         ("regrow.bin", &vec![b'm'; 14000]),
-        ("tiny.txt", b"tiny"),
+        ("tiny.txt", &vec![b'b'; 100000]),
         ("toobig.bin", &vec![b'b'; 100000]),
         ("new.bin", &new),
         ("short.bin", &short),
@@ -50,6 +51,9 @@ pub fn xfs_verify(dir: &Path) -> R<()> {
             return Err(format!("{n} differs from the expected contents"));
         }
     }
-    println!("XFS overwrite ok");
+    if dir.join("made/gone.bin").exists() || dir.join("made/inner").exists() {
+        return Err("removed names are still there".into());
+    }
+    println!("XFS writing ok");
     Ok(())
 }

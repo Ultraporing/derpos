@@ -14,7 +14,6 @@ impl Xfs {
             let (count, wide) = (*d.first().ok_or(BAD)? as usize, *d.get(1).ok_or(BAD)? as usize);
             let width = if wide > 0 { 8 } else { 4 };
             let mut at = 2 + width; // the parent
-            let count = if wide > 0 { wide } else { count };
             for _ in 0..count {
                 let length = *d.get(at).ok_or(BAD)? as usize;
                 at += 3; // length and offset

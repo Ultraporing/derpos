@@ -1,4 +1,4 @@
-//! The `FileSystem` interface of XFS: listing, reading and the in-place write.
+//! The `FileSystem` interface of XFS: listing and reading; the changes are in `fs_write.rs`.
 
 use super::{BAD, Inode, MAX_FILE, TYPE_DIR, TYPE_FILE, TYPE_LINK, TYPE_MASK, Xfs};
 use crate::block::Result;
@@ -47,59 +47,36 @@ impl FileSystem for Xfs {
         Ok(out)
     }
 
-    /// Replaces the content of an existing file. The new content has to fit in the blocks the file has (no
-    /// allocation yet): a file can be overwritten, and shortened or lengthened up to its last block.
     fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
-        self.last = None;
-        if !self.writable {
-            return Err("read-only filesystem");
-        }
-        let inode = self
-            .lookup(path)
-            .map_err(|e| if e == "not found" { "XFS: creating files is not supported yet" } else { e })?;
-        if inode.mode & TYPE_MASK != TYPE_FILE {
-            return Err("not a regular file");
-        }
-        if data.len() as u64 > MAX_FILE {
-            return Err("file too big for DerpOS (64 MiB)");
-        }
-        let needed = (data.len() as u64).div_ceil(self.block_size);
-        let mut plan: Vec<(u64, u64)> = Vec::new();
-        let mut next = 0;
-        for e in self.extent_list(&inode)? {
-            if next >= needed {
-                break;
-            }
-            if e.start > next {
-                return Err("XFS: the file has holes; not supported for writing");
-            }
-            if e.start < next || e.unwritten {
-                return Err("XFS: unwritten or overlapping extents are not supported for writing");
-            }
-            let take = e.count.min(needed - next);
-            plan.push((e.block, take));
-            next += take;
-        }
-        if next < needed {
-            return Err("XFS: the new content does not fit in the blocks of the file (growing is not supported yet)");
-        }
-        if self.shared(&plan)? {
-            return Err("XFS: the file shares blocks with another (reflink); not supported for writing");
-        }
-        let mut at = 0usize;
-        for (block, count) in plan {
-            let length = (count * self.block_size) as usize;
-            let mut buffer = alloc::vec![0u8; length];
-            let n = length.min(data.len() - at);
-            buffer[..n].copy_from_slice(&data[at..at + n]);
-            self.write_raw(self.block_offset(block)?, &buffer)?;
-            at += n;
-        }
-        self.set_size(inode.number, data.len() as u64)
+        self.replace_file(path, data)
+    }
+
+    fn write_at(&mut self, path: &str, offset: u64, data: &[u8]) -> Result<()> {
+        self.write_piece(path, offset, data)
+    }
+
+    fn set_len(&mut self, path: &str, len: u64) -> Result<()> {
+        self.resize(path, len)
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<()> {
+        self.make_folder(path)
+    }
+
+    fn remove(&mut self, path: &str) -> Result<()> {
+        self.remove_name(path)
+    }
+
+    fn renames(&self) -> bool {
+        true
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<bool> {
+        self.move_name(from, to).map(|()| true)
     }
 
     fn ranges(&self) -> bool {
-        true // for reading; writing falls back to the whole file
+        true
     }
 
     fn stat(&mut self, path: &str) -> Result<DirEntry> {
@@ -163,7 +140,8 @@ impl Xfs {
         out.fill(0);
         let end = offset + n as u64;
         for e in self.extent_list(inode)? {
-            let (from, to) = (e.start * self.block_size, (e.start + e.count) * self.block_size);
+            let bytes = |block: u64| block.checked_mul(self.block_size).ok_or(BAD);
+            let (from, to) = (bytes(e.start)?, bytes(e.start.checked_add(e.count).ok_or(BAD)?)?);
             if e.unwritten || to <= offset || from >= end {
                 continue;
             }

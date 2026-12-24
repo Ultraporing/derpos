@@ -316,7 +316,9 @@ written unless the volume is mounted with `-w` or the tick box, and a driver tha
 says so.
 
 NTFS is written only when the volume is not marked dirty, Windows is not hibernated and `$LogFile` has nothing left to
-replay. An XFS volume is written only when the last thing in its log is the record of a clean unmount.
+replay. An XFS volume is written only when the last thing in its log is the record of a clean unmount. Writing it
+verifies the checksum of every structure it changes, checks free space, reverse map and free list against each other
+and refuses unknown features; each operation is one transaction in the XFS log (docs/volumes.md).
 
 Nothing DerpOS writes to NTFS is journaled: `$LogFile` is left as it is. Every metadata change (create, delete,
 rename, size change, a growing MFT) instead runs with the volume's dirty flag set, each write flushed before the next,

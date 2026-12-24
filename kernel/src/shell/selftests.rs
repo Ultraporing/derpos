@@ -38,6 +38,7 @@ pub(super) fn selftest() {
     ));
     results.push(("ntfs: an unfinished log is noticed", crate::ntfs::logfile::selftest()));
     results.push(("xfs: an unfinished log is noticed", crate::xfs::log::selftest()));
+    results.push(("xfs: checksums, shared blocks and folder formats", crate::xfs::write_selftest()));
     results.push(("aes and aes-xts", crypto::aes::selftest() && crypto::xts::selftest()));
     results
         .push(("blake2b and argon2 (rfc 7693, rfc 9106)", crypto::blake2b::selftest() && crypto::argon2::selftest()));
