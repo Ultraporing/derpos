@@ -347,20 +347,24 @@ impl<'a> Tree<'a> {
             let update = Update { runs: s.runs.clone(), offset: number * block_size, data, protect: false };
             if rank(number, node).0 < 2 { updates.push(update) } else { old.push(update) }
         }
-        if self.root_changed || s.extended || (s.dirty && s.resident) {
+        // new blocks are marked before something points to them, freed ones only after nothing does
+        let mut marked = s.used.clone();
+        for &n in &s.freed {
+            *marked.get_mut(n as usize / 8).ok_or(BAD)? |= 1 << (n % 8);
+        }
+        let in_record = self.root_changed || s.extended || (s.dirty && s.resident);
+        let record = |fs: &Ntfs, bits: &[u8]| -> Result<Update> {
             let root = root_attr(&self.root_attr, &self.root)?;
-            let alloc = s.extended.then(|| alloc_attr(&s.runs, s.blocks, block_size, self.fs.cluster));
-            let bitmap = (s.dirty && s.resident).then(|| bitmap_attr(&s.used));
-            let data = self.fs.rebuild_record(&self.record, root, alloc, bitmap)?;
-            updates.push(self.fs.record_update(self.directory, data));
+            let alloc = s.extended.then(|| alloc_attr(&s.runs, s.blocks, block_size, fs.cluster));
+            let bitmap = (s.dirty && s.resident).then(|| bitmap_attr(bits));
+            let data = fs.rebuild_record(&self.record, root, alloc, bitmap)?;
+            Ok(fs.record_update(self.directory, data))
+        };
+        if in_record {
+            updates.push(record(self.fs, &marked)?);
         }
         if s.dirty && !s.resident {
-            // new blocks are marked before the old ones point to them, freed ones only afterwards
             let bitmap = self.bitmap.as_ref().ok_or(BAD)?;
-            let mut marked = s.used.clone();
-            for &n in &s.freed {
-                *marked.get_mut(n as usize / 8).ok_or(BAD)? |= 1 << (n % 8);
-            }
             let last = s.used.len().saturating_sub(1);
             updates.push(bit_update(bitmap, &marked, 0, last));
             updates.extend(old);
@@ -368,6 +372,9 @@ impl<'a> Tree<'a> {
             return Ok(updates);
         }
         updates.extend(old);
+        if s.dirty && s.resident && !s.freed.is_empty() {
+            updates.push(record(self.fs, &s.used)?);
+        }
         Ok(updates)
     }
 }
