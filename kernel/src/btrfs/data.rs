@@ -1,29 +1,14 @@
 //! File data on the volume: finding room, the records of extents and their references, and their checksums.
 
-use super::txn::{insert, item, remove};
+use super::chunk::Space;
+use super::refs::{DATA_FLAG, DATA_REF, EXTENT_ITEM, EXTENT_TREE, Ref};
+use super::txn::{insert, remove};
 use super::*;
 use crate::crc32c::crc32c;
 
-const EXTENT_TREE: u64 = 2;
 const CSUM_TREE: u64 = 7;
 const CSUM_OBJECT: u64 = -10i64 as u64;
 const EXTENT_CSUM: u8 = 128;
-const EXTENT_ITEM: u8 = 168;
-const DATA_REF: u8 = 178;
-const DATA_FLAG: u64 = 1;
-
-/// Does this data reference name this place in this file?
-fn matches(r: &[u8], node: Node, offset: u64) -> Result<bool> {
-    Ok(le64(r, 0)? == node.tree && le64(r, 8)? == node.ino && le64(r, 16)? == offset)
-}
-
-/// Raises or lowers a reference count in place; `true` if it came to nothing.
-fn count(data: &mut [u8], at: usize, more: bool) -> Result<bool> {
-    let count = le32(data, at)?;
-    let count = if more { count.checked_add(1) } else { count.checked_sub(1) }.ok_or(BAD)?;
-    data.get_mut(at..at + 4).ok_or(BAD)?.copy_from_slice(&count.to_le_bytes());
-    Ok(count == 0)
-}
 
 impl Btrfs {
     /// Writes to a logical address, every copy. Only for blocks that are free in the committed state.
@@ -48,11 +33,16 @@ impl Btrfs {
             let start = start.next_multiple_of(sector);
             (start, end.saturating_sub(start) / sector * sector)
         };
-        let ranges = &self.txn.data_free;
-        let slot = ranges.iter().position(|r| aligned(r).1 >= want).or_else(|| {
-            (0..ranges.len()).filter(|&i| aligned(&ranges[i]).1 >= sector).max_by_key(|&i| aligned(&ranges[i]).1)
-        });
-        let slot = slot.ok_or("btrfs: no free data space (allocating a chunk is not supported yet)")?;
+        let pick = |ranges: &[(u64, u64)]| {
+            ranges.iter().position(|r| aligned(r).1 >= want).or_else(|| {
+                (0..ranges.len()).filter(|&i| aligned(&ranges[i]).1 >= sector).max_by_key(|&i| aligned(&ranges[i]).1)
+            })
+        };
+        let mut slot = pick(&self.txn.data_free);
+        if slot.is_none() && self.grow(Space::Data)? {
+            slot = pick(&self.txn.data_free);
+        }
+        let slot = slot.ok_or("btrfs: no free data space and no room on the disk for another chunk")?;
         let (start, length) = aligned(&self.txn.data_free[slot]);
         let length = length.min(want);
         self.txn.data_free[slot].0 = start + length;
@@ -92,7 +82,8 @@ impl Btrfs {
 
     /// One reference of a file to a data extent goes; the last one frees the extent and its checksums.
     pub(super) fn drop_data_ref(&mut self, bytenr: u64, length: u64, node: Node, offset: u64) -> Result<()> {
-        if self.count_data_ref(bytenr, length, node, offset, false)? != 0 {
+        let what = Ref::Data { root: node.tree, ino: node.ino, offset };
+        if self.change_ref(Key::new(bytenr, EXTENT_ITEM, length), what, false)? != 0 {
             return Ok(());
         }
         self.drop_sums(bytenr, length)?;
@@ -101,69 +92,8 @@ impl Btrfs {
 
     /// A second file extent item of the same file comes to refer to a data extent (at the same `offset`).
     pub(super) fn add_data_ref(&mut self, bytenr: u64, length: u64, node: Node, offset: u64) -> Result<()> {
-        self.count_data_ref(bytenr, length, node, offset, true).map(|_| ())
-    }
-
-    /// Raises or lowers the count of one reference of an extent; returns the references left altogether.
-    fn count_data_ref(&mut self, bytenr: u64, length: u64, node: Node, offset: u64, more: bool) -> Result<u64> {
-        const UNKNOWN: &str = "btrfs: a data extent is shared with a snapshot (not supported yet)";
-        let tree = self.root_of(EXTENT_TREE)?;
-        let key = Key::new(bytenr, EXTENT_ITEM, length);
-        let (_, extent) = self.search(tree, key, key)?.pop().ok_or("damaged btrfs: data without extent record")?;
-        if le64(&extent, 16)? != DATA_FLAG {
-            return Err(UNKNOWN);
-        }
-        let total = le64(&extent, 0)?;
-        let total = if more { total.checked_add(1) } else { total.checked_sub(1) }.ok_or(BAD)?;
-        // the reference within the item: (where it is, its length)
-        let (mut at, mut inline) = (24, None);
-        while at < extent.len() {
-            let size = match extent[at] {
-                DATA_REF => 29,
-                184 => 13, // shared by a tree block
-                _ => return Err(UNKNOWN),
-            };
-            if at + size > extent.len() {
-                return Err(BAD);
-            }
-            if extent[at] == DATA_REF && matches(&extent[at + 1..], node, offset)? {
-                inline = Some(at);
-                break;
-            }
-            at += size;
-        }
-        if inline.is_none() {
-            let low = Key::new(bytenr, DATA_REF, 0);
-            let keyed = self.search(tree, low, Key::new(bytenr, DATA_REF, u64::MAX))?;
-            let mut found = None;
-            for (key, data) in keyed {
-                if matches(&data, node, offset)? {
-                    found = Some(key);
-                    break;
-                }
-            }
-            let found = found.ok_or(UNKNOWN)?;
-            self.modify(EXTENT_TREE, found, |items| {
-                if count(item(items, found)?, 24, more)? {
-                    remove(items, found)?;
-                }
-                Ok(())
-            })?;
-        }
-        self.modify(EXTENT_TREE, key, |items| {
-            if total == 0 {
-                return remove(items, key).map(|_| ());
-            }
-            let data = item(items, key)?;
-            data[0..8].copy_from_slice(&total.to_le_bytes());
-            if let Some(at) = inline
-                && count(data, at + 25, more)?
-            {
-                data.drain(at..at + 29);
-            }
-            Ok(())
-        })?;
-        Ok(total)
+        let what = Ref::Data { root: node.tree, ino: node.ino, offset };
+        self.change_ref(Key::new(bytenr, EXTENT_ITEM, length), what, true).map(|_| ())
     }
 
     /// The checksum items that reach into `bytenr..bytenr + length`.

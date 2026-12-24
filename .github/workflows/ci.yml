@@ -551,6 +551,37 @@ jobs:
           sudo umount mnt
           btrfs check --readonly names.img
           cd "$RUNNER_TEMP" && rm -rf btrfs-read
+      - name: Write btrfs subvolumes with snapshots, and allocate chunks
+        run: |
+          mkdir -p "$RUNNER_TEMP/btrfs-snap/mnt" && cd "$RUNNER_TEMP/btrfs-snap"
+          truncate -s 1G fs.img
+          mkfs.btrfs -q fs.img
+          # the root in @ (the default subvolume) with its snapshots beside it, as snapper has it
+          sudo mount -o loop fs.img mnt && sudo chown "$(id -u):$(id -g)" mnt
+          btrfs subvolume create mnt/@ && mkdir mnt/@snapshots mnt/@/many
+          head -c 40000000 /dev/urandom > mnt/@/src
+          cp --reflink=always mnt/@/src mnt/@/twin
+          for i in $(seq 1 1000); do echo "file $i" > mnt/@/many/f$i; done
+          for i in $(seq 1 40); do btrfs subvolume snapshot -r mnt/@ mnt/@snapshots/$i >/dev/null; done
+          btrfs subvolume snapshot mnt/@ mnt/@snapshots/rw >/dev/null
+          sudo btrfs subvolume set-default mnt/@
+          manifest() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum); }
+          before=$(manifest mnt/@snapshots/1)
+          cp mnt/@/src expected && printf SHARED | dd of=expected bs=1 seek=5000000 conv=notrunc status=none
+          sudo umount mnt
+          "$DT" mbrwrap fs.img disk.img
+          "$DT" drive --work "$RUNNER_TEMP/btrfs-snap/boot" --disk disk.img 'cmd:mount d0p1 -w' 'expect:(btrfs) read-write' 'cmd:poke src 5000000 SHARED' 'cmd:rm twin' 'cmd:write many/f5 changed' 'cmd:rm many/f6' 'cmd:cp src c1' 'cmd:cp src c2' 'cmd:cp src c3' 'cmd:cp src c4' 'cmd:cp src c5' 'cmd:umount'
+          dd if=boot/disk.img of=written.img bs=1M skip=1 status=none
+          btrfs check --readonly --check-data-csum written.img
+          sudo mount -o loop,subvolid=5 written.img mnt
+          for i in 1 2 40 rw; do test "$(manifest mnt/@snapshots/$i)" = "$before"; done
+          cmp mnt/@/src expected && cmp mnt/@/c5 expected
+          test "$(cat mnt/@/many/f5)" = changed && test ! -e mnt/@/many/f6 -a ! -e mnt/@/twin
+          sudo btrfs subvolume delete mnt/@snapshots/* >/dev/null && sudo btrfs subvolume sync mnt
+          sudo btrfs balance start --full-balance mnt
+          sudo umount mnt
+          btrfs check --readonly --check-data-csum written.img
+          cd "$RUNNER_TEMP" && rm -rf btrfs-snap
       - name: The readonly build leaves disks unchanged
         run: |
           mkdir -p "$RUNNER_TEMP/readonly" && cd "$RUNNER_TEMP/readonly"

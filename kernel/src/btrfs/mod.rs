@@ -5,6 +5,7 @@
 //! verified, the log tree is not replayed. Every on-disk value is untrusted.
 
 use crate::block::Result;
+mod chunk;
 mod commit;
 mod content;
 mod data;
@@ -13,6 +14,8 @@ mod file;
 mod freespace;
 mod mount;
 mod namespace;
+mod refs;
+mod share;
 mod split;
 mod tree;
 mod txn;
@@ -40,6 +43,11 @@ const EXTENT_DATA: u8 = 108;
 const ROOT_ITEM: u8 = 132;
 const DIR_ITEM: u8 = 84;
 const CHUNK_ITEM: u8 = 228;
+const ROOT_REF: u8 = 156;
+const CHUNK_TREE: u64 = 3;
+/// What a snapshot shows where its source had a nested subvolume: an empty folder with this number and no inode
+/// item, as Linux has it. It takes no files and can be removed.
+const STUB_INO: u64 = 2;
 
 // block group types
 const UNSUPPORTED_PROFILES: u64 = 0x8 | 0x40 | 0x80 | 0x100; // RAID0, RAID10, RAID5, RAID6
@@ -93,6 +101,7 @@ struct Btrfs {
     checksums: bool, // crc32c; other kinds are not verified
     chunks: Vec<Chunk>,
     root_tree: Tree,
+    chunk_tree: Tree,
     default_subvolume: u64,
     trees: Vec<Tree>,
     writable: bool,
@@ -103,7 +112,7 @@ struct Btrfs {
 }
 
 /// The change being made; it exists in memory only until `commit`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Transaction {
     superblock: Vec<u8>,
     generation: u64,
@@ -114,6 +123,8 @@ struct Transaction {
     free: Vec<(u64, u64)>,
     /// Unused data space (start, end).
     data_free: Vec<(u64, u64)>,
+    /// Unused space of the chunk tree (start, end).
+    system_free: Vec<(u64, u64)>,
     /// Metadata space that must be left over after this change.
     reserve: u64,
     /// Block groups: start, end, bytes taken (or freed) and not yet recorded.
