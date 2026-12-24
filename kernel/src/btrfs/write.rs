@@ -97,6 +97,11 @@ impl Btrfs {
 
     /// The inode item of a node, checked for its length.
     pub(super) fn inode_item(&mut self, node: Node) -> Result<Vec<u8>> {
+        if node.ino == STUB_INO {
+            let mut folder = alloc::vec![0u8; 160];
+            folder[52..56].copy_from_slice(&0o040_755u32.to_le_bytes());
+            return Ok(folder);
+        }
         let tree = self.tree(node.tree)?;
         let key = Key::new(node.ino, INODE_ITEM, 0);
         let mut found = self.search(tree, key, key)?;

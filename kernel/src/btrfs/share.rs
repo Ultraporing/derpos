@@ -10,8 +10,9 @@ use super::refs::{DATA_FLAG, EXTENT_ITEM, FULL_BACKREF, METADATA_ITEM, Ref, TREE
 use super::txn::{item, leaf_items};
 use super::*;
 
-/// Block header flags: written for a relocation; the high byte counts the format of back references.
-const RELOC_FLAG: u64 = 2;
+/// Block header flag: written for a relocation (balance). Such a block stays in the tree afterwards and is like any
+/// other. The high byte of the flags counts the format of back references.
+pub(super) const RELOC_FLAG: u64 = 2;
 
 /// Only the trees of files and folders are ever shared.
 pub(super) fn shareable(tree: u64) -> bool {
@@ -23,7 +24,7 @@ impl Btrfs {
     /// caller then drops the tree's own reference to the old block, which frees it if that was the last.
     pub(super) fn unshare(&mut self, block: &[u8], tree: u64) -> Result<()> {
         let (bytenr, header, owner) = (le64(block, 48)?, le64(block, 56)?, le64(block, 88)?);
-        if header >> 56 != 1 || header & RELOC_FLAG != 0 {
+        if header >> 56 != 1 {
             return Err("btrfs: a tree block of a kind that cannot be copied");
         }
         let key = Key::new(bytenr, METADATA_ITEM, *block.get(100).ok_or(BAD)? as u64);

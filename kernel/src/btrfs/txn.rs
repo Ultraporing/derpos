@@ -1,13 +1,14 @@
 //! Changing trees in memory: copy on write down to a leaf, and rebuilding a leaf from its items. Nothing reaches the
 //! disk before `commit`. Full blocks are split and empty ones dropped (`split`); half-empty ones are not merged.
 
-use super::share::shareable;
+use super::share::{RELOC_FLAG, shareable};
 use super::tree::check_level;
 use super::*;
 
 pub(super) type Items = Vec<(Key, Vec<u8>)>;
 
 /// A tree block that came into use or fell out of use in this transaction.
+#[derive(Clone, Copy)]
 pub(super) struct Event {
     pub taken: bool,
     pub bytenr: u64,
@@ -117,6 +118,9 @@ impl Btrfs {
         put64(&mut block, 48, new);
         put64(&mut block, 80, self.txn.generation);
         put64(&mut block, 88, tree);
+        // the mark of a block a balance wrote does not go on to its copy
+        let flags = le64(&block, 56)? & !RELOC_FLAG;
+        put64(&mut block, 56, flags);
         self.txn.dirty.insert(new, block);
         self.txn.events.push_back(Event { taken: false, bytenr, level, owner: tree });
         self.txn.events.push_back(Event { taken: true, bytenr: new, level, owner: tree });

@@ -114,9 +114,21 @@ impl Btrfs {
         Ok(kind.or((space == Space::Data).then_some(1)).filter(|k| k & PROFILES & !DUP == 0))
     }
 
-    /// Allocates a chunk as part of the running transaction. `false`: the device has no room for one (or is of a
-    /// kind no chunk is made for), and nothing was changed.
+    /// Allocates a chunk as part of the running transaction. `false`: there is none (no room on the device or for its
+    /// records, a kind no chunk is made for, damaged records), and the transaction is as it was: the change goes on
+    /// in the space there is.
     pub(super) fn grow(&mut self, space: Space) -> Result<bool> {
+        let saved = (self.root_tree, self.chunk_tree, self.trees.clone(), self.txn.clone(), self.chunks.len());
+        let grown = self.make_chunk(space);
+        if !matches!(grown, Ok(true)) {
+            let chunks;
+            (self.root_tree, self.chunk_tree, self.trees, self.txn, chunks) = saved;
+            self.chunks.truncate(chunks);
+        }
+        Ok(grown.unwrap_or(false))
+    }
+
+    fn make_chunk(&mut self, space: Space) -> Result<bool> {
         let dev = |at: usize| le64(&self.txn.superblock, SUPER_DEV_ITEM + at);
         let (device, total, device_used) = (dev(0)?, dev(8)?, dev(16)?);
         let uuid = self.txn.superblock.get(SUPER_DEV_ITEM + 66..SUPER_DEV_ITEM + 82).ok_or(BAD)?.to_vec();
@@ -134,6 +146,15 @@ impl Btrfs {
         let chunk = Chunk { start: logical, length, physical: physical[0], mirror: physical.get(1).copied() };
         self.chunks.push(chunk);
         self.txn.groups.push((logical, end, 0));
+        // usable at once, behind what there is: its own records may not fit anywhere else. They are all made before
+        // the commit records the blocks taken from it.
+        let mut usable = alloc::vec![(logical, end)];
+        exclude_supers(&chunk, &mut usable);
+        match space {
+            Space::Data => self.txn.data_free.append(&mut usable),
+            Space::Metadata => self.txn.free.append(&mut usable),
+            Space::System => self.txn.system_free.append(&mut usable),
+        }
         self.add_chunk_items(logical, length, kind, (device, &uuid), &physical)?;
         for &at in &physical {
             let mut extent = Vec::with_capacity(48);
@@ -156,15 +177,6 @@ impl Btrfs {
         })?;
         self.txn.superblock[SUPER_DEV_ITEM + 16..SUPER_DEV_ITEM + 24].copy_from_slice(&grown.to_le_bytes());
         self.add_block_group(logical, length, kind)?;
-
-        // only now is the space there to be taken
-        let mut usable = alloc::vec![(logical, end)];
-        exclude_supers(&chunk, &mut usable);
-        match space {
-            Space::Data => self.txn.data_free.append(&mut usable),
-            Space::Metadata => self.txn.free.append(&mut usable),
-            Space::System => self.txn.system_free.append(&mut usable),
-        }
         Ok(true)
     }
 

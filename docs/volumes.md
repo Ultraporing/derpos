@@ -210,8 +210,9 @@ blocks go to free space, then the superblocks are switched, so an interrupted ch
 
 Subvolumes with snapshots (a root kept by snapper or Timeshift) are written like any other, and writable
 snapshots too: a shared block or extent is copied, never written over, and the back references and counts follow
-as Linux keeps them, so the other snapshots stay as they were. A folder that is a snapshot's leftover of a nested
-subvolume is not shown.
+as Linux keeps them, so the other snapshots stay as they were (also after a `btrfs balance`). Where a snapshot's
+source had a nested subvolume there is an empty folder, as in Linux: it takes no files, can be removed, and its
+name is then free.
 
 When the data or metadata block groups fill up, DerpOS allocates another chunk from the unused part of the device,
 with the profile (single or DUP) of the chunks there are. It does not allocate system chunks.
