@@ -189,7 +189,7 @@ fn interfaces() -> bool {
     while !at.is_null() {
         // SAFETY: a list of getifaddrs; an address is a sockaddr_in or sockaddr_in6 of its family
         unsafe {
-            let entry = &*at;
+            let Some(entry) = at.as_ref() else { break };
             let name = CStr::from_ptr(entry.name).to_string_lossy().into_owned();
             if !entry.address.is_null() {
                 let ip = match entry.address.cast::<u16>().read_unaligned() {

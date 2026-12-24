@@ -174,9 +174,9 @@ fn jobs(program: &str) {
         let assigned = AssignProcessToJobObject(job, handle);
         let mut inside = 0;
         IsProcessInJob(handle, job, &mut inside);
-        let mut account = [0u8; 48];
-        QueryInformationJobObject(job, 1, account.as_mut_ptr(), 48, std::ptr::null_mut());
-        println!("job: limit {set} assigned {assigned} inside {inside} active {}", account[40]);
+        let mut usage = [0u8; 48];
+        QueryInformationJobObject(job, 1, usage.as_mut_ptr(), 48, std::ptr::null_mut());
+        println!("job: limit {set} assigned {assigned} inside {inside} active {}", usage[40]);
         CloseHandle(job);
         println!("closing the job ends the child: {}", child.wait().is_ok());
         let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
